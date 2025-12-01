@@ -1,0 +1,8 @@
+[workspace]
+members = [
+    "desktop",
+    "crates/ui"
+]
+
+exclude = ["maplibre-rs"]
+resolver = "2"

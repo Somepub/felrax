@@ -1,0 +1,18 @@
+[package]
+name = "felrax-desktop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+felrax-ui = { path = "../crates/ui", features = [] }
+felrax-winit = { path = "../crates/winit" }
+maplibre = { path = "../maplibre-rs/maplibre", features = ["thread-safe-futures"] }
+tokio = "1.32.0"
+log = "0.4"
+env_logger = "0.11"
+winit = "0.30"
+instant = "0.1"
+
+[[bin]]
+name = "felrax"
+path = "src/main.rs"
