@@ -1,8 +1,20 @@
 [workspace]
 members = [
     "desktop",
-    "crates/ui"
+    "crate/ui",
 ]
 
-exclude = ["maplibre-rs"]
 resolver = "2"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.dependencies]
+galileo = { path = "galileo/galileo" }
+galileo-types = { path = "galileo/galileo-types" }
+galileo-egui = { path = "galileo/galileo-egui" }
+
+eframe = "0.31"
+log = "0.4"
+env_logger = "0.11"

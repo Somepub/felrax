@@ -1,25 +1,21 @@
-use maplibre::render::settings::WgpuSettings;
-use std::path::PathBuf;
+use atak_ui::AtakApp;
 
 fn main() {
-    env_logger::Builder::from_default_env()
-        .filter_level(log::LevelFilter::Info)
-        .init();
+    // Optional but recommended: enables logging from galileo/wgpu/etc.
+    env_logger::init();
 
-    log::info!("===========================================");
-    log::info!(" Felrax - Maplibre + egui UI");
-    log::info!("===========================================");
+    // Create the initial map via your UI crate.
+    let map = AtakApp::create_initial_map();
 
-    log::info!("Starting Felrax with integrated egui overlay...");
-
-    felrax_winit::run_headed_map_with_ui(
-        Some(PathBuf::from("./maplibre-cache")),
-        felrax_winit::WinitMapWindowConfig::new("Felrax Map Viewer".to_string()),
-        WgpuSettings {
-            backends: Some(maplibre::render::settings::Backends::all()),
-            ..WgpuSettings::default()
-        },
-    );
-
-    log::info!("Application shutting down");
+    // InitBuilder owns the eframe / wgpu / egui setup for desktop runs.
+    // This is essentially the official quick-start pattern. :contentReference[oaicite:3]{index=3}
+    galileo_egui::InitBuilder::new(map)
+        .with_title("ATAK-like Rust app")
+        // Let your app own EguiMapState:
+        .with_app_builder(|egui_map_state, _cc| {
+            // _cc is eframe::CreationContext if you ever want it.
+            Box::new(AtakApp::new(egui_map_state))
+        })
+        .init()
+        .expect("Couldn't create desktop window");
 }

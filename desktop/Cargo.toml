@@ -1,18 +1,15 @@
 [package]
-name = "felrax-desktop"
-version = "0.1.0"
-edition = "2021"
+name = "desktop"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-felrax-ui = { path = "../crates/ui", features = [] }
-felrax-winit = { path = "../crates/winit" }
-maplibre = { path = "../maplibre-rs/maplibre", features = ["thread-safe-futures"] }
-tokio = "1.32.0"
-log = "0.4"
-env_logger = "0.11"
-winit = "0.30"
-instant = "0.1"
+atak_ui = { path = "../crate/ui" }
 
-[[bin]]
-name = "felrax"
-path = "src/main.rs"
+galileo = { workspace = true }
+galileo-types = { workspace = true }
+galileo-egui = { workspace = true }
+eframe = { workspace = true }
+
+log = { workspace = true }
+env_logger = { workspace = true }

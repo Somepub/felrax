@@ -1,0 +1,13 @@
+[package]
+name = "atak_ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+# Path deps from workspace
+galileo = { workspace = true }
+galileo-types = { workspace = true }
+galileo-egui = { workspace = true }
+
+# eframe re-exports egui as eframe::egui
+eframe = { workspace = true }
