@@ -11,3 +11,5 @@ galileo-egui = { workspace = true }
 
 # eframe re-exports egui as eframe::egui
 eframe = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
