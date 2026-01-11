@@ -6,10 +6,12 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-galileo = { path = "../../galileo/galileo" }
-galileo-types = { path = "../../galileo/galileo-types" }
+galileo = { workspace = true, features = ["wgpu","winit","fontconfig-dlopen", "rustybuzz"] }
+galileo-types = { workspace = true }
+eframe = {workspace = true}
 log = "0.4"
 tokio = {version = "1", features = ["rt-multi-thread"]}
+atak_ui = {workspace = true}
 
 # Use this version until https://github.com/sfackler/rust-openssl/issues/2163 is fixed
 openssl-sys = "=0.9.92"

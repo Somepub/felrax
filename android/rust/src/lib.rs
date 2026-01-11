@@ -1,51 +1,31 @@
-extern crate galileo;
-extern crate tokio;
+#![cfg(target_os = "android")]
 
 use android_activity::AndroidApp;
-use galileo::{MapBuilder, TileSchema};
-use galileo_types::latlon;
-use tokio::runtime::Runtime;
+use android_logger::Config;
+use galileo_egui::InitBuilder;
+use log::LevelFilter;
+use winit::platform::android::EventLoopBuilderExtAndroid;
 
-#[cfg(target_os = "android")]
+use atak_ui::FelraxUi; // your app type
+
 #[no_mangle]
-fn android_main(app: AndroidApp) {
-    use winit::platform::android::EventLoopBuilderExtAndroid;
+pub fn android_main(app: AndroidApp) {
+    // Android-friendly logging; disable InitBuilder’s env_logger to avoid stdout logging
+    android_logger::init_once(Config::default().with_max_level(LevelFilter::Info));
+    log::info!("Starting Felrax (egui + galileo_egui) on Android");
 
-    android_logger::init_once(
-        android_logger::Config::default().with_max_level(log::LevelFilter::Info),
-    );
+    let map = FelraxUi::create_initial_map();
 
-    log::info!("Starting up Galileo");
+    // Tell winit to use the Android activity when building the event loop
+    let mut native_options = eframe::NativeOptions::default();
+    native_options.event_loop_builder = Some(Box::new(move |builder| {
+        builder.with_android_app(app.clone());
+    }));
 
-    FontService::init();
-    let fonts = FontService::load().unwrap().system_font_list();
-    log::warn!("{fonts:?}");
-
-    Runtime::new()
-        .expect("failed to create tokio runtime")
-        .block_on(async move {
-            let event_loop = winit::event_loop::EventLoopBuilder::new()
-                .with_android_app(app)
-                .build()
-                .expect("failed to create event loop");
-
-            log::info!("Building the map");
-
-            MapBuilder::new()
-                .with_event_loop(event_loop)
-                .center(latlon!(37.566, 126.9784))
-                .resolution(TileSchema::web(18).lod_resolution(8).unwrap())
-                .with_raster_tiles(
-                    |index| {
-                        format!(
-                            "https://tile.openstreetmap.org/{}/{}/{}.png",
-                            index.z, index.x, index.y
-                        )
-                    },
-                    TileSchema::web(18),
-                )
-                .build()
-                .await
-                .run();
-        });
+    InitBuilder::new(map)
+        .with_native_options(native_options)
+        .with_logging(false) // skip env_logger on Android
+        .with_app_builder(|map_state, cc| Box::new(FelraxUi::new(map_state, cc)))
+        .init()
+        .expect("Couldn't create Android window");
 }
