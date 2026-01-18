@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-atak_ui = { workspace = true }
+felrax_ui = { workspace = true }
 
 galileo = { workspace = true }
 galileo-types = { workspace = true }

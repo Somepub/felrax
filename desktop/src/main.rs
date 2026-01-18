@@ -1,12 +1,30 @@
-use atak_ui::FelraxUi;
+use felrax_ui::{FelraxUi, create_click_handler};
+use galileo::control::UserEventHandler;
 
 fn main() {
-    //env_logger::init();
+    let (map, drawing_mode, draw_color, draw_size, current_layer, drawing_in_progress) =
+        FelraxUi::create_initial_map_with_layers();
 
-    let map = FelraxUi::create_initial_map();
+    let handler = create_click_handler(
+        drawing_mode.clone(),
+        draw_color.clone(),
+        draw_size.clone(),
+        current_layer.clone(),
+        drawing_in_progress.clone(),
+    );
 
     galileo_egui::InitBuilder::new(map)
-        .with_app_builder(|egui_map_state, _cc| Box::new(FelraxUi::new(egui_map_state, _cc)))
+        .with_handlers([Box::new(handler) as Box<dyn UserEventHandler>])
+        .with_app_builder(move |map_state, cc| {
+            Box::new(FelraxUi::new_with_layers(
+                map_state,
+                cc,
+                drawing_mode.clone(),
+                draw_color.clone(),
+                draw_size.clone(),
+                current_layer.clone(),
+            ))
+        })
         .init()
         .expect("Couldn't create desktop window");
 }

@@ -29,4 +29,5 @@ serde       = "1.0"
 serde_json  = "1.0"
 naga       = { version = "27.0.3", features = ["termcolor"] }
 
-atak_ui = { path = "crate/ui" }
+felrax_ui = { path = "crate/ui" }
+core = { path = "crate/core" }

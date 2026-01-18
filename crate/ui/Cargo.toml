@@ -1,5 +1,5 @@
 [package]
-name = "atak_ui"
+name = "felrax_ui"
 version.workspace = true
 edition.workspace = true
 
@@ -13,3 +13,8 @@ galileo-egui = { workspace = true }
 eframe = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+log = { workspace = true }
+egui_extras = { version = "0.33.3", features = ["svg"] }
+parking_lot = { version = "0.12.5" }
+
+core = { workspace = true }

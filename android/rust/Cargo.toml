@@ -14,7 +14,8 @@ eframe = {workspace = true, features = ["wgpu", "android-native-activity"]}
 wgpu = { workspace = true }
 log = "0.4"
 tokio = {version = "1", features = ["rt-multi-thread"]}
-atak_ui = {workspace = true}
+felrax_ui = {workspace = true}
+core = { workspace = true }
 
 # Use this version until https://github.com/sfackler/rust-openssl/issues/2163 is fixed
 openssl-sys = "=0.9.92"
