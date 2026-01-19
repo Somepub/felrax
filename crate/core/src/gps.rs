@@ -1,4 +1,4 @@
-use log::{debug, error};
+use log::{debug, error, info};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone)]
@@ -8,6 +8,7 @@ pub struct GpsLocation {
     pub accuracy: f64,
     pub altitude: Option<f64>,
     pub speed: Option<f64>,
+    pub heading_deg: Option<f64>,
     pub timestamp: u64,
 }
 
@@ -178,8 +179,11 @@ mod android_gps {
         accuracy: jdouble,
         altitude: jdouble,
         speed: jdouble,
+        bearing: f64,
     ) {
-        debug!("GPS {} {} acc={}", latitude, longitude, accuracy);
+        info!("GPS {} {} acc={}", latitude, longitude, accuracy);
+
+        let heading_deg = if bearing >= 0.0 { Some(bearing) } else { None };
 
         let location = GpsLocation {
             latitude,
@@ -187,6 +191,7 @@ mod android_gps {
             accuracy,
             altitude: Some(altitude),
             speed: Some(speed),
+            heading_deg,
             timestamp: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -243,7 +248,7 @@ impl DesktopGpsManager {
 
         thread::spawn(move || match GpsdConnection::new("127.0.0.1", 2947) {
             Ok(mut conn) => {
-                debug!("Connected to GPSD");
+                info!("Connected to GPSD");
 
                 if let Err(e) = conn.watch(true, Some(true)) {
                     error!("Failed to enable GPS watch: {}", e);
@@ -283,7 +288,7 @@ impl DesktopGpsManager {
                 }
             }
             Err(e) => {
-                debug!("Failed to connect to GPSD: {}", e);
+                error!("Failed to connect to GPSD: {}", e);
             }
         });
 
@@ -299,7 +304,7 @@ impl DesktopGpsManager {
 
         thread::spawn(move || match WindowsLocationAPI::connect() {
             Ok(api) => {
-                debug!("Connected to Windows Location API");
+                info!("Connected to Windows Location API");
 
                 let cb = callback.clone();
                 let _handler = api.on_location_changed(move |windows_coord| {
@@ -310,6 +315,7 @@ impl DesktopGpsManager {
                             accuracy: 999.0,
                             altitude: Some(coord.get_altitude().unwrap().value().value()),
                             speed: Some(windows_coord.speed().unwrap().value()),
+                            heading_deg: Some(windows_coord.heading().unwrap().angle().value()),
                             timestamp: windows_coord
                                 .timestamp()
                                 .map(|ts| ts.get_time().get_seconds() as u64)
@@ -336,6 +342,7 @@ impl DesktopGpsManager {
                                 accuracy: 999.0,
                                 altitude: Some(coord.get_altitude().unwrap().value().value()),
                                 speed: Some(windows_coord.speed().unwrap().value()),
+                                heading_deg: Some(windows_coord.heading().unwrap().angle().value()),
                                 timestamp: windows_coord
                                     .timestamp()
                                     .map(|ts| ts.get_time().get_seconds() as u64)

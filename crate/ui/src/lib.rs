@@ -6,7 +6,12 @@ pub use drawing::{
     CurrentLayers, CurrentLayersState, DrawingInProgressState, DrawingMode, create_click_handler,
 };
 
+#[cfg(target_os = "android")]
+use felrax_core::gps::GpsLocation;
+#[cfg(target_os = "android")]
 pub use pli_manager::PliManager;
+#[cfg(target_os = "android")]
+use std::sync::mpsc::Receiver;
 
 use components::{DrawingIndicator, FeatureSelectionPopup, MenuIcons};
 use eframe::egui;
@@ -14,6 +19,7 @@ use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
 use galileo::{Map, MapBuilder};
 use galileo_egui::{EguiMap, EguiMapState};
 use parking_lot::RwLock;
+
 use std::sync::Arc;
 
 use crate::drawing::{DrawColorState, DrawSizeState, DrawingModeState};
@@ -35,6 +41,10 @@ pub struct FelraxUi {
     draw_color: DrawColorState,
     draw_size: DrawSizeState,
     _current_layers: CurrentLayersState,
+    #[cfg(target_os = "android")]
+    gps_rx: Receiver<GpsLocation>,
+    #[cfg(target_os = "android")]
+    pli_manager: Arc<RwLock<PliManager>>,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
@@ -75,14 +85,22 @@ impl FelraxUi {
     }
 
     pub fn new_with_layers(
-        map_state: EguiMapState,
+        mut map_state: EguiMapState,
         cc: &eframe::CreationContext<'_>,
         drawing_mode: DrawingModeState,
         draw_color: DrawColorState,
         draw_size: DrawSizeState,
         current_layers: CurrentLayersState,
+        #[cfg(target_os = "android")] gps_rx: Receiver<GpsLocation>,
+        #[cfg(target_os = "android")] pli_manager: Arc<RwLock<PliManager>>,
     ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+
+        #[cfg(target_os = "android")]
+        {
+            let mut pli = pli_manager.write();
+            pli.init_layer(map_state.map_mut());
+        }
 
         let storage: AppStorage = cc
             .storage
@@ -97,6 +115,10 @@ impl FelraxUi {
             draw_color,
             draw_size,
             _current_layers: current_layers,
+            #[cfg(target_os = "android")]
+            gps_rx,
+            #[cfg(target_os = "android")]
+            pli_manager,
         }
     }
 }
@@ -107,6 +129,21 @@ impl eframe::App for FelraxUi {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        {
+            let mut updated = false;
+
+            while let Ok(loc) = self.gps_rx.try_recv() {
+                let mut pli = self.pli_manager.write();
+                pli.update_my_position(loc.latitude, loc.longitude, loc.heading_deg.unwrap_or(0.0));
+                updated = true;
+            }
+
+            if updated {
+                self.map_state.request_redraw();
+            }
+        }
+
         #[cfg(target_os = "android")]
         let margin = egui::Margin {
             top: 32,
