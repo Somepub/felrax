@@ -5,6 +5,7 @@ use galileo::{Color, Map};
 use galileo_types::cartesian::Point2;
 use galileo_types::geo::Crs;
 use galileo_types::geometry_type::CartesianSpace2d;
+use log::debug;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
@@ -25,10 +26,12 @@ impl PliManager {
     }
 
     pub fn update_my_position(&mut self, map: &mut Map, lat: f64, lon: f64) {
+        debug!("Updating my position to ({}, {})", lat, lon);
         let pli = Pli::my_position(lat, lon);
-        *self.my_position.write() = Some(pli.clone());
+        *self.my_position.write() = Some(pli);
 
         if self.pli_layer.is_none() {
+            debug!("Creating new PLI layer");
             let point_symbol = CirclePointSymbol::new(Color::WHITE, 8.0);
             let layer: PliLayer = Arc::new(RwLock::new(FeatureLayer::new(
                 vec![],
@@ -40,18 +43,28 @@ impl PliManager {
         }
 
         if let Some(ref layer) = self.pli_layer {
+            debug!("has layer");
             let mut l = layer.write();
             let feature_ids: Vec<_> = l.features_mut().iter_mut().map(|(id, _)| id).collect();
+
             for id in feature_ids {
                 l.features_mut().remove(id);
             }
-            let point = Point2::new(lon, lat);
-            let id = l.features_mut().add(point);
+
+            let (x, y) = self.latlon_to_web_mercator(lat, lon);
+            let id = l.features_mut().add(Point2::new(x, y));
             l.update_feature(id);
+            debug!("Updated my position");
         }
     }
 
     pub fn get_my_position(&self) -> Option<Pli> {
         self.my_position.read().clone()
+    }
+
+    fn latlon_to_web_mercator(&self, lat: f64, lon: f64) -> (f64, f64) {
+        let x = lon.to_radians() * 6378137.0;
+        let y = (lat.to_radians().tan().ln()) * 6378137.0;
+        (x, y)
     }
 }
