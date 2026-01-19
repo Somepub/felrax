@@ -1,5 +1,5 @@
 [package]
-name = "raster_tiles_android"
+name = "felrax_android"
 edition = "2021"
 
 [lib]
@@ -15,7 +15,7 @@ wgpu = { workspace = true }
 log = "0.4"
 tokio = {version = "1", features = ["rt-multi-thread"]}
 felrax_ui = {workspace = true}
-core = { workspace = true }
+felrax_core = { workspace = true }
 
 # Use this version until https://github.com/sfackler/rust-openssl/issues/2163 is fixed
 openssl-sys = "=0.9.92"

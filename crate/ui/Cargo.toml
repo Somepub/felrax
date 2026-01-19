@@ -17,4 +17,4 @@ log = { workspace = true }
 egui_extras = { version = "0.33.3", features = ["svg"] }
 parking_lot = { version = "0.12.5" }
 
-core = { workspace = true }
+felrax_core = { workspace = true }

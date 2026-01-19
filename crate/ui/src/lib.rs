@@ -6,6 +6,8 @@ pub use drawing::{
     CurrentLayers, CurrentLayersState, DrawingInProgressState, DrawingMode, create_click_handler,
 };
 
+pub use pli_manager::PliManager;
+
 use components::{DrawingIndicator, FeatureSelectionPopup, MenuIcons};
 use eframe::egui;
 use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;

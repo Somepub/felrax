@@ -594,20 +594,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "core"
-version = "0.1.0"
-dependencies = [
- "gpsd_proto",
- "irox-winlocation-api",
- "jni",
- "log",
- "ndk",
- "ndk-sys",
- "serde",
- "serialport",
-]
-
-[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1141,6 +1127,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "env_logger 0.11.8",
+ "felrax_core",
  "felrax_ui",
  "galileo",
  "galileo-egui",
@@ -1149,12 +1136,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "felrax_android"
+version = "0.0.0"
+dependencies = [
+ "android-activity",
+ "android_logger",
+ "eframe",
+ "egui-wgpu",
+ "felrax_core",
+ "felrax_ui",
+ "galileo",
+ "galileo-egui",
+ "galileo-types",
+ "log",
+ "openssl-sys",
+ "tokio",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "felrax_core"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "gpsd_proto",
+ "irox-winlocation-api",
+ "jni",
+ "lazy_static",
+ "log",
+ "ndk",
+ "ndk-context",
+ "ndk-sys",
+ "serde",
+ "serialport",
+]
+
+[[package]]
 name = "felrax_ui"
 version = "0.1.0"
 dependencies = [
- "core",
  "eframe",
  "egui_extras",
+ "felrax_core",
  "galileo",
  "galileo-egui",
  "galileo-types",
@@ -3619,26 +3643,6 @@ name = "range-alloc"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d6831663a5098ea164f89cff59c6284e95f4e3c76ce9848d4529f5ccca9bde"
-
-[[package]]
-name = "raster_tiles_android"
-version = "0.0.0"
-dependencies = [
- "android-activity",
- "android_logger",
- "core",
- "eframe",
- "egui-wgpu",
- "felrax_ui",
- "galileo",
- "galileo-egui",
- "galileo-types",
- "log",
- "openssl-sys",
- "tokio",
- "wgpu",
- "winit",
-]
 
 [[package]]
 name = "raw-window-handle"

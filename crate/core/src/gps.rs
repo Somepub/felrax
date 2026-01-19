@@ -14,6 +14,9 @@ pub struct GpsLocation {
 pub type GpsCallback = Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>;
 
 #[cfg(target_os = "android")]
+use android_activity::AndroidApp;
+
+#[cfg(target_os = "android")]
 pub struct AndroidGpsManager {
     callback: GpsCallback,
 }
@@ -34,120 +37,167 @@ impl AndroidGpsManager {
         android_gps::set_global_callback(self.callback.clone());
     }
 
-    pub fn start_location_updates(&self) -> Result<(), String> {
-        android_gps::request_location_updates()
+    pub fn start_location_updates(&self, _app: &AndroidApp) -> Result<(), String> {
+        android_gps::start_location_updates()
     }
 
-    pub fn stop_location_updates(&self) {
-        android_gps::stop_location_updates();
+    pub fn stop_location_updates(&self, _app: &AndroidApp) -> Result<(), String> {
+        android_gps::stop_location_updates()
     }
 }
 
 #[cfg(target_os = "android")]
 mod android_gps {
     use super::*;
-    use jni::JNIEnv;
     use jni::objects::{JClass, JObject, JValue};
-    use ndk::native_activity::NativeActivity;
-    use std::sync::{Arc, Mutex};
+    use jni::sys::jdouble;
+    use jni::{JNIEnv, JavaVM};
+    use ndk_context::android_context;
 
     lazy_static::lazy_static! {
-        static ref GPS_CALLBACK: Arc<Mutex<Option<GpsCallback>>> = Arc::new(Mutex::new(None));
+        static ref GPS_CALLBACK: Arc<Mutex<Option<GpsCallback>>> =
+            Arc::new(Mutex::new(None));
     }
 
     pub fn set_global_callback(callback: GpsCallback) {
         *GPS_CALLBACK.lock().unwrap() = Some(callback);
     }
 
-    pub fn request_location_updates() -> Result<(), String> {
-        let activity = NativeActivity::from_ptr(ndk::native_activity()).ok_or("No activity")?;
-        let vm = unsafe { jni::JavaVM::from_raw(activity.vm().cast())? };
-        let env = vm
-            .attach_current_thread()
-            .map_err(|e| format!("JNI error: {}", e))?;
+    pub fn start_location_updates() -> Result<(), String> {
+        let ctx = ndk_context::android_context();
 
-        let activity_class = env
-            .find_class("android/app/NativeActivity")
-            .map_err(|e| format!("Class not found: {}", e))?;
+        let vm =
+            unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{:?}", e))?;
 
-        let context_class = env
-            .find_class("android/content/Context")
-            .map_err(|e| format!("Context class not found: {}", e))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("{:?}", e))?;
 
-        let location_service = env
-            .get_static_field(context_class, "LOCATION_SERVICE", "Ljava/lang/String;")
-            .map_err(|e| format!("LOCATION_SERVICE not found: {}", e))?;
+        let activity =
+            unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
+        let activity = env
+            .new_global_ref(activity)
+            .map_err(|e| format!("{:?}", e))?;
 
-        let get_system_service = env
-            .get_method_id(
-                activity_class,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
+        let class_loader = env
+            .call_method(
+                activity.as_obj(),
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                &[],
             )
-            .map_err(|e| format!("getSystemService method not found: {}", e))?;
+            .map_err(|e| format!("{:?}", e))?
+            .l()
+            .map_err(|e| format!("{:?}", e))?;
 
-        let location_manager = env
-            .call_method_unchecked(
-                activity.activity(),
-                get_system_service,
-                jni::signature::JavaType::Object("java/lang/Object".to_string()),
-                &[location_service],
+        let name = env
+            .new_string("ee.felrax.android.LocationProvider")
+            .map_err(|e| format!("{:?}", e))?;
+
+        let name_obj = jni::objects::JObject::from(name);
+
+        let location_provider_class = env
+            .call_method(
+                class_loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[jni::objects::JValue::Object(&name_obj)],
             )
-            .map_err(|e| format!("getSystemService call failed: {}", e))?;
+            .map_err(|e| format!("{:?}", e))?
+            .l()
+            .map_err(|e| format!("{:?}", e))?;
 
-        let location_manager_class = env
-            .find_class("android/location/LocationManager")
-            .map_err(|e| format!("LocationManager class not found: {}", e))?;
+        env.call_static_method(
+            jni::objects::JClass::from(location_provider_class),
+            "start",
+            "(Landroid/app/Activity;)V",
+            &[jni::objects::JValue::Object(activity.as_obj())],
+        )
+        .map_err(|e| format!("{:?}", e))?;
 
-        let request_updates = env
-            .get_method_id(
-                location_manager_class,
-                "requestLocationUpdates",
-                "(Ljava/lang/String;JFLandroid/location/LocationListener;)V",
-            )
-            .map_err(|e| format!("requestLocationUpdates method not found: {}", e))?;
-
-        let gps_provider = env
-            .new_string("gps")
-            .map_err(|e| format!("Failed to create GPS provider string: {}", e))?;
-
-        debug!("GPS setup initiated via JNI");
         Ok(())
     }
 
-    pub fn stop_location_updates() {
-        debug!("GPS stopped");
+    pub fn stop_location_updates() -> Result<(), String> {
+        let ctx = ndk_context::android_context();
+
+        let vm =
+            unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{:?}", e))?;
+
+        let mut env = vm.attach_current_thread().map_err(|e| format!("{:?}", e))?;
+
+        let activity =
+            unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
+        let activity = env
+            .new_global_ref(activity)
+            .map_err(|e| format!("{:?}", e))?;
+
+        let class_loader = env
+            .call_method(
+                activity.as_obj(),
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                &[],
+            )
+            .map_err(|e| format!("{:?}", e))?
+            .l()
+            .map_err(|e| format!("{:?}", e))?;
+
+        let name = env
+            .new_string("ee.felrax.android.LocationProvider")
+            .map_err(|e| format!("{:?}", e))?;
+
+        let name_obj = jni::objects::JObject::from(name);
+
+        let location_provider_class = env
+            .call_method(
+                class_loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[jni::objects::JValue::Object(&name_obj)],
+            )
+            .map_err(|e| format!("{:?}", e))?
+            .l()
+            .map_err(|e| format!("{:?}", e))?;
+
+        env.call_static_method(
+            jni::objects::JClass::from(location_provider_class),
+            "stop",
+            "(Landroid/app/Activity;)V",
+            &[jni::objects::JValue::Object(activity.as_obj())],
+        )
+        .map_err(|e| format!("{:?}", e))?;
+
+        Ok(())
     }
 
-    #[no_mangle]
-    pub extern "system" fn Java_android_location_LocationListener_onLocationChanged(
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_ee_felrax_android_LocationProvider_nativeOnLocationChanged(
         _env: JNIEnv,
         _class: JClass,
-        latitude: f64,
-        longitude: f64,
-        accuracy: f64,
-        altitude: f64,
-        speed: f64,
+        latitude: jdouble,
+        longitude: jdouble,
+        accuracy: jdouble,
+        altitude: jdouble,
+        speed: jdouble,
     ) {
+        debug!("GPS {} {} acc={}", latitude, longitude, accuracy);
+
         let location = GpsLocation {
             latitude,
             longitude,
             accuracy,
-            altitude: if altitude != 0.0 {
-                Some(altitude)
-            } else {
-                None
-            },
-            speed: if speed != 0.0 { Some(speed) } else { None },
+            altitude: Some(altitude),
+            speed: Some(speed),
             timestamp: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs(),
         };
 
-        if let Some(ref callback_ref) = *GPS_CALLBACK.lock().unwrap() {
-            if let Some(ref callback) = *callback_ref.lock().unwrap() {
-                callback(location);
+        let cb_opt = { GPS_CALLBACK.lock().unwrap().clone() };
+
+        if let Some(cb_arc) = cb_opt {
+            if let Some(cb) = cb_arc.lock().unwrap().as_ref() {
+                cb(location);
             }
         }
     }

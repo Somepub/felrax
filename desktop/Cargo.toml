@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 felrax_ui = { workspace = true }
+felrax_core = { workspace = true }
 
 galileo = { workspace = true }
 galileo-types = { workspace = true }

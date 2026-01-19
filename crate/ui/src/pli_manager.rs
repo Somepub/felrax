@@ -1,4 +1,4 @@
-use core::pli::Pli;
+use felrax_core::pli::Pli;
 use galileo::layer::FeatureLayer;
 use galileo::symbol::CirclePointSymbol;
 use galileo::{Color, Map};
@@ -49,8 +49,6 @@ impl PliManager {
             let id = l.features_mut().add(point);
             l.update_feature(id);
         }
-
-        map.redraw();
     }
 
     pub fn get_my_position(&self) -> Option<Pli> {
