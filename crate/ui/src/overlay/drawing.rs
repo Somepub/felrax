@@ -1,4 +1,4 @@
-use eframe::egui;
+use eframe::egui::{self, Color32};
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::layer::FeatureLayer;
 use galileo::layer::feature_layer::Feature as _;
@@ -47,11 +47,11 @@ pub struct CurrentLayers {
     pub dot: Option<DotLayer>,
     pub rect: Option<RectLayer>,
     pub circle: Option<CircleLayer>,
-    pub dot_color: egui::Color32,
+    pub dot_color: Color32,
     pub dot_size: f32,
-    pub rect_color: egui::Color32,
+    pub rect_color: Color32,
     pub rect_size: f32,
-    pub circle_color: egui::Color32,
+    pub circle_color: Color32,
     pub circle_size: f32,
 }
 
@@ -61,11 +61,11 @@ impl Default for CurrentLayers {
             dot: None,
             rect: None,
             circle: None,
-            dot_color: egui::Color32::WHITE,
+            dot_color: Color32::WHITE,
             dot_size: 8.0,
-            rect_color: egui::Color32::WHITE,
+            rect_color: Color32::WHITE,
             rect_size: 8.0,
-            circle_color: egui::Color32::WHITE,
+            circle_color: Color32::WHITE,
             circle_size: 8.0,
         }
     }
@@ -129,6 +129,7 @@ pub fn create_click_handler(
                     }
                 }
                 DrawingMode::Rectangle => {
+                    // TODO:: not working - make it work
                     // Rectangle needs multiple points to define its shape
                     if in_progress.first_point.is_none() {
                         in_progress.first_point = Some(GeoPoint2d::latlon(
@@ -173,6 +174,7 @@ pub fn create_click_handler(
                 }
 
                 DrawingMode::Circle => {
+                    // TODO:: not working - make it work
                     if in_progress.first_point.is_none() {
                         in_progress.first_point = Some(GeoPoint2d::latlon(
                             position.geometry().y(),

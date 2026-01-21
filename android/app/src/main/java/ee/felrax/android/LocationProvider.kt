@@ -28,6 +28,7 @@ object LocationProvider : LocationListener {
     private const val CHECK_INTERVAL_MS = 5_000L
     private const val PERMISSION_CHECK_INTERVAL_MS = 500L
 
+    // Todo:: polling settings in UI
     @JvmStatic
     fun start(activity: Activity) {
         activity.runOnUiThread {

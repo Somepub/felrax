@@ -6,56 +6,77 @@ use galileo_types::cartesian::Point2;
 use galileo_types::geo::Crs;
 use galileo_types::geometry_type::CartesianSpace2d;
 
+use log::info;
 use parking_lot::RwLock;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use crate::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
+use crate::symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
 
-pub type PliLayer = Arc<RwLock<FeatureLayer<Point2, Point2, ArrowPointSymbol, CartesianSpace2d>>>;
+pub type MarkerLayer =
+    Arc<RwLock<FeatureLayer<Point2, Point2, ArrowPointSymbol, CartesianSpace2d>>>;
 
-pub struct PliManager {
-    pli_layer: Option<PliLayer>,
+pub struct SelfMarker {
+    marker_layer: Option<MarkerLayer>,
     my_feature_id: Option<FeatureId>,
     heading_idx: Arc<AtomicU16>,
+    outline_enabled: Arc<AtomicBool>,
 }
 
-impl PliManager {
+impl SelfMarker {
     pub fn new() -> Self {
         Self {
-            pli_layer: None,
+            marker_layer: None,
             my_feature_id: None,
             heading_idx: Arc::new(AtomicU16::new(0)),
+            outline_enabled: Arc::new(AtomicBool::new(true)),
         }
     }
 
     pub fn init_layer(&mut self, map: &mut Map) {
-        if self.pli_layer.is_some() {
+        if self.marker_layer.is_some() {
             return;
         }
 
-        let symbol =
-            ArrowPointSymbol::new(0.3, self.heading_idx.clone()).with_outline(Color::BLACK, 0.1);
+        // Desktop and Android sizes behave differently
+        // TODO:: Prevent size based on OS
+        let symbol_size = if cfg!(target_os = "android") {
+            0.5
+        } else {
+            7.0
+        };
 
-        let layer: PliLayer = Arc::new(RwLock::new(FeatureLayer::new(
+        let symbol = ArrowPointSymbol::new(
+            symbol_size,
+            self.heading_idx.clone(),
+            self.outline_enabled.clone(),
+        );
+
+        let layer: MarkerLayer = Arc::new(RwLock::new(FeatureLayer::new(
             Vec::new(),
             symbol,
             Crs::EPSG3857,
         )));
 
         map.add_layer(layer.clone());
-        self.pli_layer = Some(layer);
+        self.marker_layer = Some(layer);
     }
 
     pub fn update_my_position(&mut self, lat: f64, lon: f64, heading_rad: f64) {
-        let Some(layer) = &self.pli_layer else {
+        let Some(layer) = &self.marker_layer else {
             return;
         };
 
         self.heading_idx
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
+        info!(
+            "Self Marker world coords before mercator: x={}, y={}",
+            lat, lon
+        );
         let (x, y) = latlon_to_web_mercator(lat, lon);
+        info!("Self Marker world coords: x={}, y={}", x, y);
         let mut layer = layer.write();
 
         match self.my_feature_id {
@@ -75,10 +96,18 @@ impl PliManager {
     }
 
     pub fn invalidate(&mut self) {
-        let Some(layer) = &self.pli_layer else { return };
+        let Some(layer) = &self.marker_layer else {
+            return;
+        };
         let Some(id) = self.my_feature_id else { return };
 
         layer.write().update_feature(FeatureId::from(id));
+    }
+
+    pub fn set_outline_enabled(&mut self, enabled: bool) {
+        if self.outline_enabled.swap(enabled, Ordering::Relaxed) != enabled {
+            self.invalidate();
+        }
     }
 }
 

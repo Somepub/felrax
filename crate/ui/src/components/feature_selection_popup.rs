@@ -1,5 +1,6 @@
-use crate::drawing::{DrawColorState, DrawSizeState, DrawingMode, DrawingModeState};
-use eframe::egui;
+use eframe::egui::{Align2, Slider, Ui, Window};
+
+use crate::overlay::drawing::{DrawColorState, DrawSizeState, DrawingMode, DrawingModeState};
 
 pub struct FeatureSelectionPopup<'a> {
     show_overlay: &'a mut bool,
@@ -23,16 +24,16 @@ impl<'a> FeatureSelectionPopup<'a> {
         }
     }
 
-    pub fn show(self, ui: &mut egui::Ui) {
+    pub fn show(self, ui: &mut Ui) {
         if !*self.show_overlay {
             return;
         }
 
-        egui::Window::new("Choose feature")
+        Window::new("Choose feature")
             .collapsible(false)
             .resizable(false)
             .default_width(150.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("Dot").clicked() {
@@ -62,7 +63,7 @@ impl<'a> FeatureSelectionPopup<'a> {
                 ui.horizontal(|ui| {
                     ui.label("Size:");
                     let mut size = *self.draw_size.read();
-                    if ui.add(egui::Slider::new(&mut size, 2.0..=50.0)).changed() {
+                    if ui.add(Slider::new(&mut size, 2.0..=50.0)).changed() {
                         *self.draw_size.write() = size;
                     }
                 });

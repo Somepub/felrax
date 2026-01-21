@@ -1,5 +1,5 @@
-use crate::drawing::{DrawColorState, DrawSizeState, DrawingMode, DrawingModeState};
-use eframe::egui;
+use crate::overlay::drawing::{DrawColorState, DrawSizeState, DrawingMode, DrawingModeState};
+use eframe::egui::{Align2, Area, Frame, Id, Slider, Ui};
 
 pub struct DrawingIndicator<'a> {
     drawing_mode: &'a DrawingModeState,
@@ -20,16 +20,16 @@ impl<'a> DrawingIndicator<'a> {
         }
     }
 
-    pub fn show(self, ui: &mut egui::Ui) {
+    pub fn show(self, ui: &mut Ui) {
         let current_mode = *self.drawing_mode.read();
         if current_mode == DrawingMode::None {
             return;
         }
 
-        egui::Area::new(egui::Id::new("drawing_indicator"))
-            .anchor(egui::Align2::CENTER_TOP, [0.0, super::get_top_margin()])
+        Area::new(Id::new("drawing_indicator"))
+            .anchor(Align2::CENTER_TOP, [0.0, super::get_top_margin()])
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
                     #[cfg(target_os = "android")]
                     self.render_android(ui, current_mode);
 
@@ -40,7 +40,7 @@ impl<'a> DrawingIndicator<'a> {
     }
 
     #[cfg(target_os = "android")]
-    fn render_android(&self, ui: &mut egui::Ui, current_mode: DrawingMode) {
+    fn render_android(&self, ui: &mut Ui, current_mode: DrawingMode) {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("Drawing: {}", current_mode.as_str()));
@@ -61,7 +61,7 @@ impl<'a> DrawingIndicator<'a> {
                 ui.label("Size:");
                 let mut size = *self.draw_size.read();
                 if ui
-                    .add(egui::Slider::new(&mut size, 2.0..=50.0).show_value(false))
+                    .add(Slider::new(&mut size, 2.0..=50.0).show_value(false))
                     .changed()
                 {
                     *self.draw_size.write() = size;
@@ -71,7 +71,7 @@ impl<'a> DrawingIndicator<'a> {
     }
 
     #[cfg(not(target_os = "android"))]
-    fn render_desktop(&self, ui: &mut egui::Ui, current_mode: DrawingMode) {
+    fn render_desktop(&self, ui: &mut Ui, current_mode: DrawingMode) {
         ui.horizontal(|ui| {
             ui.label(format!("Drawing: {}", current_mode.as_str()));
             if ui.button("✕ Cancel").clicked() {
@@ -87,7 +87,7 @@ impl<'a> DrawingIndicator<'a> {
 
             ui.label("Size:");
             let mut size = *self.draw_size.read();
-            if ui.add(egui::Slider::new(&mut size, 2.0..=50.0)).changed() {
+            if ui.add(Slider::new(&mut size, 2.0..=50.0)).changed() {
                 *self.draw_size.write() = size;
             }
         });

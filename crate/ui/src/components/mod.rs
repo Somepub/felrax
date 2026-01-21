@@ -1,9 +1,11 @@
 mod drawing_indicator;
 mod feature_selection_popup;
+mod info;
 mod menu_icons;
 
 pub use drawing_indicator::DrawingIndicator;
 pub use feature_selection_popup::FeatureSelectionPopup;
+pub use info::Info;
 pub use menu_icons::MenuIcons;
 
 pub fn get_top_margin() -> f32 {

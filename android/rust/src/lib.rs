@@ -3,9 +3,11 @@ use android_activity::AndroidApp;
 
 use egui_wgpu::WgpuSetup;
 use felrax_core::gps::{GpsLocation, GpsManager};
-use felrax_ui::{create_click_handler, FelraxUi, PliManager};
-use galileo::control::UserEventHandler;
+use felrax_ui::{create_click_handler, FelraxUi, SelfMarker};
 use galileo::Map;
+use galileo::{
+    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
+};
 use galileo_egui::InitBuilder;
 use log::info;
 use log::LevelFilter;
@@ -20,10 +22,25 @@ pub fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
 
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
-    let pli_manager = Arc::new(parking_lot::RwLock::new(PliManager::new()));
+    let marker = Arc::new(parking_lot::RwLock::new(SelfMarker::new()));
+    let data_dir = app.internal_data_path().unwrap();
+
+    let tile_cache_dir = data_dir.join("tile_cache");
+    std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
+
+    let raster_layer = RasterTileLayerBuilder::new_osm()
+        .with_file_cache_checked(&tile_cache_dir)
+        .build()
+        .expect("failed to create layer");
+
+    let init_map = MapBuilder::default()
+        .with_latlon(59.437, 24.7536)
+        .with_z_level(8)
+        .with_layer(raster_layer)
+        .build();
 
     let (map, drawing_mode, draw_color, draw_size, current_layers, drawing_in_progress) =
-        FelraxUi::create_initial_map_with_layers();
+        FelraxUi::create_initial_map_with_layers(init_map);
 
     let handler = create_click_handler(
         drawing_mode.clone(),
@@ -33,16 +50,19 @@ pub fn android_main(app: AndroidApp) {
         drawing_in_progress.clone(),
     );
 
+    let persistence_file = data_dir.join("felrax.ron");
     let mut native_options = eframe::NativeOptions::default();
     native_options.android_app = Some(app.clone());
+    native_options.persist_window = true;
+    native_options.persistence_path = Some(persistence_file.into());
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
+            // Vulkan crashes - I have wasted many weeks and read countless tombstones - no fucking clue why it dosent work
+            // Make sure to force GL otherwise it will crash
             create_new.instance_descriptor.backends = Backends::GL;
         }
         WgpuSetup::Existing(_) => {}
     }
-    native_options.wgpu_options.present_mode = wgpu::PresentMode::Fifo;
-    native_options.wgpu_options.desired_maximum_frame_latency = Some(1);
 
     let gps_manager = GpsManager::new();
     gps_manager.set_location_callback(move |location: GpsLocation| {
@@ -65,7 +85,7 @@ pub fn android_main(app: AndroidApp) {
                 draw_size.clone(),
                 current_layers.clone(),
                 gps_rx,
-                pli_manager.clone(),
+                marker.clone(),
             ))
         })
         .init()

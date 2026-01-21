@@ -4,17 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-# Path deps from workspace
 galileo = { workspace = true }
 galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
 
-# eframe re-exports egui as eframe::egui
 eframe = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
+parking_lot = { workspace = true }
 egui_extras = { version = "0.33.3", features = ["svg"] }
-parking_lot = { version = "0.12.5" }
 
 felrax_core = { workspace = true }

@@ -27,7 +27,7 @@ log         = "0.4"
 env_logger  = "0.11"
 serde       = "1.0"
 serde_json  = "1.0"
-naga       = { version = "27.0.3", features = ["termcolor"] }
+parking_lot = { version = "0.12.5" }
 
 felrax_ui = { path = "crate/ui" }
 felrax_core = { path = "crate/core" }
