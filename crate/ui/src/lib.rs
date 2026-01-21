@@ -1,3 +1,4 @@
+mod arrow_point;
 mod components;
 mod drawing;
 mod pli_manager;
@@ -6,12 +7,10 @@ pub use drawing::{
     CurrentLayers, CurrentLayersState, DrawingInProgressState, DrawingMode, create_click_handler,
 };
 
-#[cfg(target_os = "android")]
 use felrax_core::gps::GpsLocation;
-#[cfg(target_os = "android")]
 pub use pli_manager::PliManager;
-#[cfg(target_os = "android")]
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use components::{DrawingIndicator, FeatureSelectionPopup, MenuIcons};
 use eframe::egui;
@@ -41,10 +40,9 @@ pub struct FelraxUi {
     draw_color: DrawColorState,
     draw_size: DrawSizeState,
     _current_layers: CurrentLayersState,
-    #[cfg(target_os = "android")]
     gps_rx: Receiver<GpsLocation>,
-    #[cfg(target_os = "android")]
     pli_manager: Arc<RwLock<PliManager>>,
+    last_resolution: Option<f64>,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
@@ -91,8 +89,8 @@ impl FelraxUi {
         draw_color: DrawColorState,
         draw_size: DrawSizeState,
         current_layers: CurrentLayersState,
-        #[cfg(target_os = "android")] gps_rx: Receiver<GpsLocation>,
-        #[cfg(target_os = "android")] pli_manager: Arc<RwLock<PliManager>>,
+        gps_rx: Receiver<GpsLocation>,
+        pli_manager: Arc<RwLock<PliManager>>,
     ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
@@ -115,10 +113,9 @@ impl FelraxUi {
             draw_color,
             draw_size,
             _current_layers: current_layers,
-            #[cfg(target_os = "android")]
             gps_rx,
-            #[cfg(target_os = "android")]
             pli_manager,
+            last_resolution: None,
         }
     }
 }
@@ -129,11 +126,12 @@ impl eframe::App for FelraxUi {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        #[cfg(target_os = "android")]
+        ctx.request_repaint_after(Duration::from_millis(100));
         {
             let mut updated = false;
 
             while let Ok(loc) = self.gps_rx.try_recv() {
+                //info!("Received GPS location: {:?}", loc);
                 let mut pli = self.pli_manager.write();
                 pli.update_my_position(loc.latitude, loc.longitude, loc.heading_deg.unwrap_or(0.0));
                 updated = true;
@@ -141,6 +139,19 @@ impl eframe::App for FelraxUi {
 
             if updated {
                 self.map_state.request_redraw();
+            }
+        }
+
+        {
+            let resolution = self.map_state.map().view().resolution();
+            let zoom_changed = self
+                .last_resolution
+                .map(|r| (r - resolution).abs() > 0.01)
+                .unwrap_or(true);
+
+            if zoom_changed {
+                self.last_resolution = Some(resolution);
+                self.pli_manager.write().invalidate();
             }
         }
 
