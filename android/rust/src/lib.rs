@@ -28,10 +28,12 @@ pub fn android_main(app: AndroidApp) {
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
 
-    let raster_layer = RasterTileLayerBuilder::new_osm()
+    let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(&tile_cache_dir)
         .build()
         .expect("failed to create layer");
+    // perf: prevent lag when panning
+    raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
     let init_map = MapBuilder::default()
         .with_latlon(59.437, 24.7536)

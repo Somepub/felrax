@@ -1141,6 +1141,7 @@ dependencies = [
  "log",
  "openssl-sys",
  "parking_lot 0.12.5",
+ "web-time",
  "wgpu",
  "winit",
 ]
