@@ -2,6 +2,7 @@ mod components;
 mod overlay;
 mod storage;
 mod symbols;
+mod util;
 
 use felrax_core::device::Device;
 // Not sure if "overlay" is best module to use here / or move it to core
@@ -20,17 +21,21 @@ use std::time::Duration;
 
 use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons};
 use eframe::egui::{CentralPanel, Color32, Context, Frame, Margin};
-use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
-use galileo::{Map, MapBuilder};
+use galileo::Map;
 use galileo_egui::{EguiMap, EguiMapState};
 
-use crate::storage::AppStorage;
+use crate::{
+    components::TileSwitch,
+    storage::AppStorage,
+    util::tile_layer::{BaseTile, switch_base_layer},
+};
 
 pub struct FelraxUi {
     map_state: EguiMapState,
     storage: AppStorage,
     drawing_mode: DrawingModeState,
-    show_overlay: bool,
+    show_menu_overlay: bool,
+    show_tiles_overlay: bool,
     draw_color: DrawColorState,
     draw_size: DrawSizeState,
     _current_layers: CurrentLayersState,
@@ -38,6 +43,8 @@ pub struct FelraxUi {
     self_marker: Arc<RwLock<SelfMarker>>,
     current_gps: Option<RwLock<GpsLocation>>,
     device: Device,
+    tile_cache_dir: std::path::PathBuf,
+    base_tile: BaseTile,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
@@ -80,8 +87,11 @@ impl FelraxUi {
         current_layers: CurrentLayersState,
         gps_rx: Receiver<GpsLocation>,
         self_marker: Arc<RwLock<SelfMarker>>,
+        tile_cache_dir: std::path::PathBuf,
     ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+
+        let base_tile = BaseTile::Osm;
 
         let mut marker = self_marker.write();
         marker.init_layer(map_state.map_mut());
@@ -93,6 +103,7 @@ impl FelraxUi {
 
         let device = storage.load_or_create_device();
 
+        // This "renders" device to UI
         // TODO:: find a better way
         cc.egui_ctx
             .request_repaint_after(std::time::Duration::from_millis(100));
@@ -101,7 +112,8 @@ impl FelraxUi {
             map_state,
             storage,
             drawing_mode,
-            show_overlay: false,
+            show_menu_overlay: false,
+            show_tiles_overlay: false,
             draw_color,
             draw_size,
             _current_layers: current_layers,
@@ -109,6 +121,8 @@ impl FelraxUi {
             self_marker: self_marker.clone(),
             current_gps: None,
             device,
+            tile_cache_dir,
+            base_tile,
         }
     }
 }
@@ -173,12 +187,12 @@ impl eframe::App for FelraxUi {
         CentralPanel::default().frame(frame).show(ctx, |ui| {
             EguiMap::new(&mut self.map_state).show_ui(ui);
 
-            MenuIcons::new(&mut self.show_overlay).show(ui);
+            MenuIcons::new(&mut self.show_menu_overlay, &mut self.show_tiles_overlay).show(ui);
 
             DrawingIndicator::new(&self.drawing_mode, &self.draw_color, &self.draw_size).show(ui);
 
             FeatureSelectionPopup::new(
-                &mut self.show_overlay,
+                &mut self.show_menu_overlay,
                 &self.drawing_mode,
                 &self.draw_color,
                 &self.draw_size,
@@ -188,6 +202,15 @@ impl eframe::App for FelraxUi {
             if let Some(gps) = self.current_gps.as_ref() {
                 Info::new(&gps.read(), self.device.clone()).show(ui);
             }
+
+            TileSwitch {
+                show_tiles_overlay: &mut self.show_tiles_overlay,
+                current: &mut self.base_tile,
+                on_change: &mut |tile| {
+                    switch_base_layer(&mut self.map_state, tile, Some(&self.tile_cache_dir));
+                },
+            }
+            .show(ui);
         });
     }
 }

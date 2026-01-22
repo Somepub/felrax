@@ -29,7 +29,7 @@ pub fn android_main(app: AndroidApp) {
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
 
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
-        .with_file_cache_checked(&tile_cache_dir)
+        .with_file_cache_checked(&tile_cache_dir.clone())
         .build()
         .expect("failed to create layer");
     // perf: prevent lag when panning
@@ -88,6 +88,7 @@ pub fn android_main(app: AndroidApp) {
                 current_layers.clone(),
                 gps_rx,
                 marker.clone(),
+                tile_cache_dir.clone(),
             ))
         })
         .init()
