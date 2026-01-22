@@ -1,4 +1,3 @@
-use galileo::Color;
 use galileo::Map;
 use galileo::layer::{FeatureId, FeatureLayer};
 

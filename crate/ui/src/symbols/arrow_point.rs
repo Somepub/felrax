@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 const STEPS: usize = 256;
 
 pub struct ArrowPointSymbol {
-    size_px: f32,
     heading_idx: Arc<AtomicU16>,
     outline_enabled: Arc<AtomicBool>,
 
@@ -60,7 +59,6 @@ impl ArrowPointSymbol {
         }
 
         Self {
-            size_px,
             heading_idx,
             outline_enabled,
             halo_on: Arc::new(halo_on),
