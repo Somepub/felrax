@@ -36,6 +36,11 @@ impl<'a> FeatureSelectionPopup<'a> {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
+                    if ui.button("✕ Cancel").clicked() {
+                        *self.show_overlay = false;
+                    }
+                    ui.separator();
+
                     if ui.button("Dot").clicked() {
                         *self.drawing_mode.write() = DrawingMode::Dot;
                         *self.show_overlay = false;

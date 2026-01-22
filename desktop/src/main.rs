@@ -1,4 +1,9 @@
-use std::sync::{Arc, mpsc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+};
+
+use eframe::WindowBuilderHook;
 
 use felrax_core::gps::{GpsLocation, GpsManager};
 use felrax_ui::{FelraxUi, SelfMarker, create_click_handler};
@@ -7,8 +12,12 @@ use galileo::{
 };
 
 fn main() {
+    #[cfg(debug_assertions)]
+    let cache_path = PathBuf::from(".tile_cache");
+    #[cfg(not(debug_assertions))]
+    let cache_path = std::env::temp_dir().join("felrax_tile_cache");
     let raster_layer = RasterTileLayerBuilder::new_osm()
-        .with_file_cache_checked(".tile_cache")
+        .with_file_cache_checked(cache_path.clone())
         .build()
         .expect("failed to create layer");
 
@@ -39,7 +48,12 @@ fn main() {
         .start_location_updates()
         .expect("Failed to start GPS");
 
+    let mut native_options = eframe::NativeOptions::default();
+    // Prevent tiny window when app starts
+    native_options.viewport = native_options.viewport.with_inner_size([1200.0, 800.0]);
+
     galileo_egui::InitBuilder::new(map)
+        .with_native_options(native_options)
         .with_handlers([Box::new(handler) as Box<dyn UserEventHandler>])
         .with_app_builder(move |map_state, cc| {
             Box::new(FelraxUi::new_with_layers(
@@ -51,6 +65,7 @@ fn main() {
                 current_layer.clone(),
                 gps_rx,
                 marker.clone(),
+                cache_path.clone(),
             ))
         })
         .init()
