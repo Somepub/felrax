@@ -10,8 +10,8 @@ pub struct TileSwitch<'a> {
 impl<'a> TileSwitch<'a> {
     pub fn show(&mut self, ui: &Ui) {
         if *self.show_tiles_overlay {
-            Window::new("Map Style")
-                .title_bar(false)
+            Window::new("Tiles")
+                .title_bar(true)
                 .resizable(false)
                 .anchor(Align2::RIGHT_TOP, [0.0, 50.0])
                 .show(ui.ctx(), |ui| {

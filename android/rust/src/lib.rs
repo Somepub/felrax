@@ -41,15 +41,29 @@ pub fn android_main(app: AndroidApp) {
         .with_layer(raster_layer)
         .build();
 
-    let (map, drawing_mode, draw_color, draw_size, current_layers, drawing_in_progress) =
-        FelraxUi::create_initial_map_with_layers(init_map);
+    let (
+        map,
+        drawing_mode,
+        draw_color,
+        draw_size,
+        current_layer,
+        drawing_in_progress,
+        drawing_fill,
+        temp_marker_layer,
+        text_layer,
+        pending_text_label,
+    ) = FelraxUi::create_initial_map_with_layers(init_map);
 
     let handler = create_click_handler(
         drawing_mode.clone(),
         draw_color.clone(),
         draw_size.clone(),
-        current_layers.clone(),
+        current_layer.clone(),
         drawing_in_progress.clone(),
+        drawing_fill.clone(),
+        temp_marker_layer.clone(),
+        text_layer.clone(),
+        pending_text_label.clone(),
     );
 
     let persistence_file = data_dir.join("felrax.ron");
@@ -85,7 +99,10 @@ pub fn android_main(app: AndroidApp) {
                 drawing_mode.clone(),
                 draw_color.clone(),
                 draw_size.clone(),
-                current_layers.clone(),
+                drawing_fill.clone(),
+                drawing_in_progress.clone(),
+                pending_text_label.clone(),
+                current_layer.clone(),
                 gps_rx,
                 marker.clone(),
                 tile_cache_dir.clone(),

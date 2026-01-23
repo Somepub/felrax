@@ -7,8 +7,8 @@ mod util;
 use felrax_core::device::Device;
 // Not sure if "overlay" is best module to use here / or move it to core
 pub use overlay::drawing::{
-    CurrentLayers, CurrentLayersState, DrawColorState, DrawSizeState, DrawingInProgressState,
-    DrawingMode, DrawingModeState, create_click_handler,
+    CurrentLayers, CurrentLayersState, DrawColorState, DrawFillState, DrawSizeState,
+    DrawingInProgressState, DrawingMode, DrawingModeState, create_click_handler,
 };
 
 use felrax_core::gps::GpsLocation;
@@ -26,10 +26,13 @@ use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::{
     components::TileSwitch,
+    overlay::drawing::{TempMarkerLayerState, TextLayerState},
     storage::AppStorage,
+    symbols::text::PendingTextLabelState,
     util::tile_layer::{BaseTile, switch_base_layer},
 };
 
+// TODO:: make seperate struct for drawing, menu, etc
 pub struct FelraxUi {
     map_state: EguiMapState,
     storage: AppStorage,
@@ -38,6 +41,9 @@ pub struct FelraxUi {
     show_tiles_overlay: bool,
     draw_color: DrawColorState,
     draw_size: DrawSizeState,
+    drawing_fill: DrawFillState,
+    drawing_in_progress: DrawingInProgressState,
+    pending_text_label: PendingTextLabelState,
     _current_layers: CurrentLayersState,
     gps_rx: Receiver<GpsLocation>,
     self_marker: Arc<RwLock<SelfMarker>>,
@@ -59,14 +65,21 @@ impl FelraxUi {
         DrawSizeState,
         CurrentLayersState,
         DrawingInProgressState,
+        DrawFillState,
+        TempMarkerLayerState,
+        TextLayerState,
+        PendingTextLabelState,
     ) {
-        // Todo:: Move this to seperate file?
         let drawing_mode: DrawingModeState = Arc::new(RwLock::new(DrawingMode::None));
         let draw_color: DrawColorState = Arc::new(RwLock::new(Color32::WHITE));
         let draw_size: DrawSizeState = Arc::new(RwLock::new(8.0));
 
         let current_layers: CurrentLayersState = Arc::new(RwLock::new(CurrentLayers::default()));
         let drawing_in_progress: DrawingInProgressState = Arc::new(RwLock::new(Default::default()));
+        let drawing_fill: DrawFillState = Arc::new(RwLock::new(Default::default()));
+        let temp_marker_layer: TempMarkerLayerState = Arc::new(RwLock::new(Default::default()));
+        let text_layer: TextLayerState = Arc::new(RwLock::new(Default::default()));
+        let pending_text_label: PendingTextLabelState = Arc::new(RwLock::new(Default::default()));
 
         (
             map,
@@ -75,6 +88,10 @@ impl FelraxUi {
             draw_size,
             current_layers,
             drawing_in_progress,
+            drawing_fill,
+            temp_marker_layer,
+            text_layer,
+            pending_text_label,
         )
     }
 
@@ -84,6 +101,9 @@ impl FelraxUi {
         drawing_mode: DrawingModeState,
         draw_color: DrawColorState,
         draw_size: DrawSizeState,
+        drawing_fill: DrawFillState,
+        drawing_in_progress: DrawingInProgressState,
+        pending_text_label: PendingTextLabelState,
         current_layers: CurrentLayersState,
         gps_rx: Receiver<GpsLocation>,
         self_marker: Arc<RwLock<SelfMarker>>,
@@ -116,6 +136,9 @@ impl FelraxUi {
             show_tiles_overlay: false,
             draw_color,
             draw_size,
+            drawing_fill,
+            drawing_in_progress,
+            pending_text_label,
             _current_layers: current_layers,
             gps_rx,
             self_marker: self_marker.clone(),
@@ -189,15 +212,17 @@ impl eframe::App for FelraxUi {
 
             MenuIcons::new(&mut self.show_menu_overlay, &mut self.show_tiles_overlay).show(ui);
 
-            DrawingIndicator::new(&self.drawing_mode, &self.draw_color, &self.draw_size).show(ui);
-
-            FeatureSelectionPopup::new(
-                &mut self.show_menu_overlay,
+            DrawingIndicator::new(
                 &self.drawing_mode,
                 &self.draw_color,
                 &self.draw_size,
+                &self.drawing_fill,
+                &self.drawing_in_progress,
+                &self.pending_text_label,
             )
             .show(ui);
+
+            FeatureSelectionPopup::new(&mut self.show_menu_overlay, &self.drawing_mode).show(ui);
 
             if let Some(gps) = self.current_gps.as_ref() {
                 Info::new(&gps.read(), self.device.clone()).show(ui);
