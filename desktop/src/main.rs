@@ -1,12 +1,7 @@
-use std::{
-    path::PathBuf,
-    sync::{Arc, mpsc},
-};
-
-use eframe::WindowBuilderHook;
+use std::{path::PathBuf, sync::mpsc};
 
 use felrax_core::gps::{GpsLocation, GpsManager};
-use felrax_ui::{FelraxUi, SelfMarker, create_click_handler};
+use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
@@ -27,18 +22,21 @@ fn main() {
         .with_layer(raster_layer)
         .build();
 
-    let (map, drawing_mode, draw_color, draw_size, current_layer, drawing_in_progress) =
-        FelraxUi::create_initial_map_with_layers(init_map);
+    let (map, overlay_state) = FelraxUi::create_initial_map_with_layers(init_map);
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
-    let marker = Arc::new(parking_lot::RwLock::new(SelfMarker::new()));
 
-    let handler = create_click_handler(
-        drawing_mode.clone(),
-        draw_color.clone(),
-        draw_size.clone(),
-        current_layer.clone(),
-        drawing_in_progress.clone(),
-    );
+    let (draw_meta, marker_meta, drawing_in_progress, layer_manager) = {
+        let overlay = overlay_state.read();
+        (
+            overlay.draw_meta.clone(),
+            overlay.marker_meta.clone(),
+            overlay.drawing_in_progress.clone(),
+            overlay.layer_manager.clone(),
+        )
+    };
+
+    let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
+    let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
 
     let gps_manager = GpsManager::new();
     gps_manager.set_location_callback(move |location: GpsLocation| {
@@ -54,18 +52,17 @@ fn main() {
 
     galileo_egui::InitBuilder::new(map)
         .with_native_options(native_options)
-        .with_handlers([Box::new(handler) as Box<dyn UserEventHandler>])
+        .with_handlers([
+            Box::new(draw_handler) as Box<dyn UserEventHandler>,
+            Box::new(marker_handler) as Box<dyn UserEventHandler>,
+        ])
         .with_app_builder(move |map_state, cc| {
-            Box::new(FelraxUi::new_with_layers(
+            Box::new(FelraxUi::new(
                 map_state,
                 cc,
-                drawing_mode.clone(),
-                draw_color.clone(),
-                draw_size.clone(),
-                current_layer.clone(),
                 gps_rx,
-                marker.clone(),
                 cache_path.clone(),
+                overlay_state.clone(),
             ))
         })
         .init()

@@ -1,32 +1,20 @@
-use eframe::egui::{self, Color32};
+use eframe::egui::Color32;
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
-use galileo::layer::FeatureLayer;
-use galileo::layer::feature_layer::Feature as _;
-use galileo::symbol::{CirclePointSymbol, SimplePolygonSymbol};
+use galileo::layer::FeatureId;
 use galileo::{Color, Map};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
-use galileo_types::geo::impls::GeoPoint2d;
-use galileo_types::geo::{Crs, GeoPoint as _, NewGeoPoint as _};
-use galileo_types::geometry_type::{CartesianSpace2d, GeoSpace2d};
+use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
 use parking_lot::RwLock;
 use std::sync::Arc;
 
-pub type DotLayer = Arc<RwLock<FeatureLayer<Point2, Point2, CirclePointSymbol, CartesianSpace2d>>>;
-pub type RectLayer =
-    Arc<RwLock<FeatureLayer<GeoPoint2d, Polygon<GeoPoint2d>, SimplePolygonSymbol, GeoSpace2d>>>;
-pub type CircleLayer =
-    Arc<RwLock<FeatureLayer<GeoPoint2d, Polygon<GeoPoint2d>, SimplePolygonSymbol, GeoSpace2d>>>;
-
-pub type DrawingModeState = Arc<RwLock<DrawingMode>>;
-pub type DrawColorState = Arc<RwLock<egui::Color32>>;
-pub type DrawSizeState = Arc<RwLock<f32>>;
+use crate::overlay::layer::LayerManager;
+use crate::overlay::{ShapeFeature, ShapeStyle};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub enum DrawingMode {
     #[default]
     None,
-    Dot,
     Rectangle,
     Circle,
 }
@@ -35,203 +23,205 @@ impl DrawingMode {
     pub fn as_str(&self) -> &'static str {
         match self {
             DrawingMode::None => "None",
-            DrawingMode::Dot => "Dot",
             DrawingMode::Rectangle => "Rectangle",
             DrawingMode::Circle => "Circle",
         }
     }
 }
 
-#[derive(Clone)]
-pub struct CurrentLayers {
-    pub dot: Option<DotLayer>,
-    pub rect: Option<RectLayer>,
-    pub circle: Option<CircleLayer>,
-    pub dot_color: Color32,
-    pub dot_size: f32,
-    pub rect_color: Color32,
-    pub rect_size: f32,
-    pub circle_color: Color32,
-    pub circle_size: f32,
-}
-
-impl Default for CurrentLayers {
-    fn default() -> Self {
-        Self {
-            dot: None,
-            rect: None,
-            circle: None,
-            dot_color: Color32::WHITE,
-            dot_size: 8.0,
-            rect_color: Color32::WHITE,
-            rect_size: 8.0,
-            circle_color: Color32::WHITE,
-            circle_size: 8.0,
-        }
-    }
-}
-
-pub type CurrentLayersState = Arc<RwLock<CurrentLayers>>;
-
 #[derive(Default, Clone)]
 pub struct DrawingInProgress {
-    pub first_point: Option<GeoPoint2d>,
+    pub first_point: Option<Point2>,
+    pub temp_marker_id: Option<FeatureId>,
 }
-pub type DrawingInProgressState = Arc<RwLock<DrawingInProgress>>;
+pub type DrawingInProgressHandle = Arc<RwLock<DrawingInProgress>>;
 
-pub fn create_click_handler(
-    drawing_mode: DrawingModeState,
-    draw_color: DrawColorState,
-    draw_size: DrawSizeState,
-    current_layers: CurrentLayersState,
-    drawing_in_progress: DrawingInProgressState,
+pub struct DrawMeta {
+    pub mode: DrawingMode,
+    pub color: Color32,
+    pub fill: bool,
+}
+
+pub type DrawMetaHandle = Arc<RwLock<DrawMeta>>;
+
+pub fn create_draw_handler(
+    draw_meta: Arc<RwLock<DrawMeta>>,
+    drawing_progress: DrawingInProgressHandle,
+    layer_manager: LayerManager,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
-        if let UserEvent::Click(_, event) = ev {
-            let mode = *drawing_mode.read();
-            if mode == DrawingMode::None {
-                return EventPropagation::Propagate;
-            }
+        let UserEvent::Click(_, event) = ev else {
+            return EventPropagation::Propagate;
+        };
 
-            let Some(position) = map.view().screen_to_map(event.screen_pointer_position) else {
-                return EventPropagation::Stop;
-            };
-
-            let color = *draw_color.read();
-            let size = *draw_size.read();
-            let gal_color = Color::rgba(color.r(), color.g(), color.b(), color.a());
-
-            let mut layers = current_layers.write();
-            let mut in_progress = drawing_in_progress.write();
-
-            match mode {
-                DrawingMode::Dot => {
-                    let need_new_layer = layers.dot.is_none()
-                        || layers.dot_color != color
-                        || layers.dot_size != size;
-
-                    if need_new_layer {
-                        let new_layer: DotLayer = Arc::new(RwLock::new(FeatureLayer::new(
-                            vec![],
-                            CirclePointSymbol::new(gal_color, size as f64),
-                            Crs::EPSG3857,
-                        )));
-                        map.add_layer(new_layer.clone());
-                        layers.dot = Some(new_layer);
-                        layers.dot_color = color;
-                        layers.dot_size = size;
-                    }
-
-                    if let Some(ref layer) = layers.dot {
-                        let mut l = layer.write();
-                        let id = l.features_mut().add(position);
-                        l.update_feature(id);
-                    }
-                }
-                DrawingMode::Rectangle => {
-                    // TODO:: not working - make it work
-                    // Rectangle needs multiple points to define its shape
-                    if in_progress.first_point.is_none() {
-                        in_progress.first_point = Some(GeoPoint2d::latlon(
-                            position.geometry().y(),
-                            position.geometry().x(),
-                        ));
-                        return EventPropagation::Stop;
-                    }
-                    let start = in_progress.first_point.take().unwrap();
-                    let end = position.geometry().clone();
-
-                    let need_new_layer = layers.rect.is_none()
-                        || layers.rect_color != color
-                        || layers.rect_size != size;
-
-                    if need_new_layer {
-                        let new_layer: RectLayer = Arc::new(RwLock::new(FeatureLayer::new(
-                            vec![],
-                            SimplePolygonSymbol::new(gal_color),
-                            Crs::EPSG3857,
-                        )));
-                        map.add_layer(new_layer.clone());
-                        layers.rect = Some(new_layer);
-                        layers.rect_color = color;
-                        layers.rect_size = size;
-                    }
-
-                    let rect_points = vec![
-                        GeoPoint2d::latlon(start.lat(), start.lon()),
-                        GeoPoint2d::latlon(end.y(), start.lon()),
-                        GeoPoint2d::latlon(end.y(), end.x()),
-                        GeoPoint2d::latlon(start.lat(), end.x()),
-                    ];
-                    let contour = ClosedContour::new(rect_points);
-                    let polygon = Polygon::new(contour, vec![]);
-
-                    if let Some(ref layer) = layers.rect {
-                        let mut l = layer.write();
-                        let id = l.features_mut().add(polygon);
-                        l.update_feature(id);
-                    }
-                }
-
-                DrawingMode::Circle => {
-                    // TODO:: not working - make it work
-                    if in_progress.first_point.is_none() {
-                        in_progress.first_point = Some(GeoPoint2d::latlon(
-                            position.geometry().y(),
-                            position.geometry().x(),
-                        ));
-                        return EventPropagation::Stop;
-                    }
-                    let center = in_progress.first_point.take().unwrap();
-                    let edge = GeoPoint2d::latlon(position.geometry().y(), position.geometry().x());
-
-                    let radius = ((center.lat() - edge.lat()).powi(2)
-                        + (center.lon() - edge.lon()).powi(2))
-                    .sqrt();
-
-                    let need_new_layer = layers.circle.is_none()
-                        || layers.circle_color != color
-                        || layers.circle_size != size;
-
-                    if need_new_layer {
-                        let new_layer: CircleLayer = Arc::new(RwLock::new(FeatureLayer::new(
-                            vec![],
-                            SimplePolygonSymbol::new(gal_color),
-                            Crs::EPSG3857,
-                        )));
-                        map.add_layer(new_layer.clone());
-                        layers.circle = Some(new_layer);
-                        layers.circle_color = color;
-                        layers.circle_size = size;
-                    }
-
-                    let n = 32;
-                    let mut circle_points = Vec::with_capacity(n);
-                    for i in 0..n {
-                        let theta = (i as f64) * 2.0 * std::f64::consts::PI / (n as f64);
-                        circle_points.push(GeoPoint2d::latlon(
-                            center.lat() + radius * theta.cos(),
-                            center.lon() + radius * theta.sin(),
-                        ));
-                    }
-                    circle_points.push(circle_points[0].clone());
-                    let contour = ClosedContour::new(circle_points);
-                    let polygon = Polygon::new(contour, vec![]);
-
-                    if let Some(ref layer) = layers.circle {
-                        let mut l = layer.write();
-                        let id = l.features_mut().add(polygon);
-                        l.update_feature(id);
-                    }
-                }
-
-                DrawingMode::None => {}
-            }
-
-            map.redraw();
-            return EventPropagation::Stop;
+        let draw_meta = draw_meta.read();
+        let mode = draw_meta.mode;
+        if mode == DrawingMode::None {
+            return EventPropagation::Propagate;
         }
 
-        EventPropagation::Propagate
+        let Some(position) = map.view().screen_to_map(event.screen_pointer_position) else {
+            return EventPropagation::Stop;
+        };
+
+        let outline = Color::rgba(
+            draw_meta.color.r(),
+            draw_meta.color.g(),
+            draw_meta.color.b(),
+            draw_meta.color.a(),
+        );
+
+        let layer = layer_manager.set_draw_layer(map);
+        let mut in_progress = drawing_progress.write();
+
+        let fill_enabled = draw_meta.fill;
+        let fill = if fill_enabled {
+            outline
+        } else {
+            Color::rgba(outline.r(), outline.g(), outline.b(), 20)
+        };
+
+        match mode {
+            DrawingMode::Rectangle => {
+                // Visualize the rectangle first point
+                if in_progress.first_point.is_none() {
+                    in_progress.first_point = Some(position);
+
+                    let marker_size = screen_px_to_symbol_diameter(map, 7.0);
+                    let marker_color = Color::rgba(255, 255, 255, 220);
+
+                    let temp_dot_id = {
+                        let mut l = layer.write();
+                        l.features_mut().add(ShapeFeature {
+                            geom: Geom::Point(position),
+                            style: ShapeStyle::Point {
+                                color: marker_color,
+                                size: marker_size,
+                            },
+                        })
+                    };
+                    in_progress.temp_marker_id = Some(temp_dot_id);
+                    layer.read().update_feature(temp_dot_id);
+
+                    return EventPropagation::Stop;
+                }
+
+                // Remove the temporary marker after second point is set
+                if let Some(temp_dot_id) = in_progress.temp_marker_id {
+                    let mut curr_layer = layer.write();
+                    curr_layer.update_feature(temp_dot_id);
+                    curr_layer.features_mut().remove(temp_dot_id);
+                    in_progress.temp_marker_id = None;
+                }
+
+                let start = in_progress.first_point.take().unwrap();
+                let end = position;
+
+                let min_x = start.x().min(end.x());
+                let max_x = start.x().max(end.x());
+                let min_y = start.y().min(end.y());
+                let max_y = start.y().max(end.y());
+
+                // TODO:: Acquire 3 points for the rectangle, atm 2 points is good enough
+                let p1 = Point2::new(min_x, min_y);
+                let p2 = Point2::new(min_x, max_y);
+                let p3 = Point2::new(max_x, max_y);
+                let p4 = Point2::new(max_x, min_y);
+
+                let contour = ClosedContour::new(vec![p1, p2, p3, p4, p1]);
+                let poly = Polygon::new(contour, vec![]);
+
+                let rectangle_uid = {
+                    let mut l = layer.write();
+                    l.features_mut().add(ShapeFeature {
+                        geom: Geom::Polygon(poly),
+                        style: ShapeStyle::Polygon {
+                            fill,
+                            outline,
+                            stroke_width: 2.0,
+                        },
+                    })
+                };
+
+                layer.read().update_feature(rectangle_uid);
+
+                EventPropagation::Stop
+            }
+
+            DrawingMode::Circle => {
+                if in_progress.first_point.is_none() {
+                    in_progress.first_point = Some(position);
+
+                    let marker_size = screen_px_to_symbol_diameter(map, 7.0);
+                    let marker_color = Color::rgba(255, 255, 255, 220);
+
+                    let temp_dot_id = {
+                        let mut l = layer.write();
+                        l.features_mut().add(ShapeFeature {
+                            geom: Geom::Point(position),
+                            style: ShapeStyle::Point {
+                                color: marker_color,
+                                size: marker_size,
+                            },
+                        })
+                    };
+                    in_progress.temp_marker_id = Some(temp_dot_id);
+                    layer.read().update_feature(temp_dot_id);
+
+                    return EventPropagation::Stop;
+                }
+
+                if let Some(temp_dot_id) = in_progress.temp_marker_id {
+                    let mut curr_layer = layer.write();
+                    curr_layer.update_feature(temp_dot_id);
+                    curr_layer.features_mut().remove(temp_dot_id);
+                    in_progress.temp_marker_id = None;
+                }
+
+                let center = in_progress.first_point.take().unwrap();
+                let edge = position;
+                let dx = edge.x() - center.x();
+                let dy = edge.y() - center.y();
+                let radius = (dx * dx + dy * dy).sqrt();
+
+                let n = 64usize;
+                let mut pts = Vec::with_capacity(n + 1);
+                for i in 0..n {
+                    let t = (i as f64) * 2.0 * std::f64::consts::PI / (n as f64);
+                    pts.push(Point2::new(
+                        center.x() + radius * t.cos(),
+                        center.y() + radius * t.sin(),
+                    ));
+                }
+                if let Some(first) = pts.first().copied() {
+                    pts.push(first);
+                }
+
+                let contour = ClosedContour::new(pts);
+                let poly = Polygon::new(contour, vec![]);
+
+                let circle_id = {
+                    let mut l = layer.write();
+                    l.features_mut().add(ShapeFeature {
+                        geom: Geom::Polygon(poly),
+                        style: ShapeStyle::Polygon {
+                            fill,
+                            outline,
+                            stroke_width: 2.0,
+                        },
+                    })
+                };
+
+                layer.read().update_feature(circle_id);
+
+                EventPropagation::Stop
+            }
+
+            DrawingMode::None => EventPropagation::Propagate,
+        }
     }
+}
+
+fn screen_px_to_symbol_diameter(map: &Map, desired_px: f64) -> f64 {
+    desired_px / map.view().dpi_scale_factor() as f64
 }

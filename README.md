@@ -31,14 +31,15 @@ If something missing - add it
 Error in Buffer::get_mapped_range: Validation Error
 Caused by:
   Buffer with '' label is invalid ```~~ Should be fixed
+- ~~Add tiles switch~~
+- Fix Android crash
 - Better menu icons
 - Settings UI (change name, change GPS polling, etc)
 - Fix current drawing
-- Add more drawing capabilities
+- Add more drawing features
 - Horizontal Android view
 - Improve Android performance
 - Android 16kb alignment
-- Add tiles switch
 - Add map controls (zoom, pan, center, etc.)
 - Add plugin system (maybe implement networking/transport on plugin side?)
 - milsymbol MIL-STD-2525 and STANAG APP-6(D)
