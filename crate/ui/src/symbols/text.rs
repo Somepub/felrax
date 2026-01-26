@@ -33,6 +33,7 @@ impl Feature for TextPoint {
     }
 }
 
+#[derive(Clone)]
 pub struct TextSymbol {
     pub style: TextStyle,
     pub attach_to_map: bool,

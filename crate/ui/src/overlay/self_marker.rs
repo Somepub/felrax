@@ -1,27 +1,27 @@
 use galileo::Map;
 use galileo::layer::{FeatureId, FeatureLayer};
 
-use galileo_types::cartesian::Point2;
-use galileo_types::geo::Crs;
-use galileo_types::geometry_type::CartesianSpace2d;
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
+use galileo_types::geo::{Crs, NewGeoPoint};
 
+use galileo_types::geo::impls::GeoPoint2d;
 use log::info;
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, Ordering};
 
+use crate::overlay::layer::{LayerManager, SelfMarkerLayer};
 use crate::symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
 
-pub type MarkerLayer =
-    Arc<RwLock<FeatureLayer<Point2, Point2, ArrowPointSymbol, CartesianSpace2d>>>;
-
 pub struct SelfMarker {
-    marker_layer: Option<MarkerLayer>,
+    marker_layer: Option<SelfMarkerLayer>,
     my_feature_id: Option<FeatureId>,
     heading_idx: Arc<AtomicU16>,
     outline_enabled: Arc<AtomicBool>,
 }
+
+pub type SelfMarkerRef = Arc<RwLock<SelfMarker>>;
 
 impl SelfMarker {
     pub fn new() -> Self {
@@ -33,7 +33,7 @@ impl SelfMarker {
         }
     }
 
-    pub fn init_layer(&mut self, map: &mut Map) {
+    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager) {
         if self.marker_layer.is_some() {
             return;
         }
@@ -52,14 +52,14 @@ impl SelfMarker {
             self.outline_enabled.clone(),
         );
 
-        let layer: MarkerLayer = Arc::new(RwLock::new(FeatureLayer::new(
+        let layer: SelfMarkerLayer = Arc::new(RwLock::new(FeatureLayer::new(
             Vec::new(),
             symbol,
             Crs::EPSG3857,
         )));
 
-        map.add_layer(layer.clone());
-        self.marker_layer = Some(layer);
+        let registered = manager.set_self_marker_layer(map, layer);
+        self.marker_layer = Some(registered);
     }
 
     pub fn update_my_position(&mut self, lat: f64, lon: f64, heading_rad: f64) {
@@ -71,11 +71,20 @@ impl SelfMarker {
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
         info!(
-            "Self Marker world coords before mercator: x={}, y={}",
+            "Self Marker lat/lon before project: lat={}, lon={}",
             lat, lon
         );
-        let (x, y) = latlon_to_web_mercator(lat, lon);
+
+        let projected = Crs::EPSG3857
+            .get_projection::<GeoPoint2d, Point2>()
+            .and_then(|proj| proj.project(&GeoPoint2d::latlon(lat, lon)))
+            .expect("failed to project lat/lon to map projection");
+
+        let x = projected.x();
+        let y = projected.y();
+
         info!("Self Marker world coords: x={}, y={}", x, y);
+
         let mut layer = layer.write();
 
         match self.my_feature_id {
@@ -108,11 +117,4 @@ impl SelfMarker {
             self.invalidate();
         }
     }
-}
-
-fn latlon_to_web_mercator(lat: f64, lon: f64) -> (f64, f64) {
-    let r = 6_378_137.0;
-    let x = lon.to_radians() * r;
-    let y = (lat.to_radians().tan().asinh()) * r;
-    (x, y)
 }

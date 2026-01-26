@@ -1,28 +1,26 @@
 use eframe::{
     egui::{
-        Align, Align2, Area, Color32, Frame, Id, Image, ImageSource, Layout, Margin, Rect,
-        Response, Sense, SizeHint, TextureOptions, Ui, Vec2, include_image, load::TexturePoll,
-        pos2, vec2,
+        Align, Align2, Area, Color32, Id, ImageSource, Layout, Rect, Response, Sense, SizeHint,
+        TextureOptions, Ui, Vec2, include_image, load::TexturePoll, pos2, vec2,
     },
     emath::OrderedFloat,
 };
 
+use crate::components::UiStateHandle;
+
 enum IconType {
-    Pointer,
+    Marker,
     Tiles,
+    Drawer,
 }
 
-pub struct MenuIcons<'a> {
-    show_drawing_features: &'a mut bool,
-    show_tiles_switch: &'a mut bool,
+pub struct MenuIcons {
+    ui_state: UiStateHandle,
 }
 
-impl<'a> MenuIcons<'a> {
-    pub fn new(show_drawing_features: &'a mut bool, show_tiles_switch: &'a mut bool) -> Self {
-        Self {
-            show_drawing_features,
-            show_tiles_switch,
-        }
+impl MenuIcons {
+    pub fn new(ui_state: UiStateHandle) -> Self {
+        Self { ui_state }
     }
 
     pub fn show(mut self, ui: &mut Ui) {
@@ -39,18 +37,17 @@ impl<'a> MenuIcons<'a> {
         let icon_size = vec2(48.0, 48.0);
 
         let icons: &[(IconType, ImageSource<'static>)] = &[
-            (
-                IconType::Pointer,
-                include_image!("../../assets/pointer.svg"),
-            ),
+            (IconType::Marker, include_image!("../../assets/pointer.svg")),
             (IconType::Tiles, include_image!("../../assets/tiles.svg")),
+            (IconType::Drawer, include_image!("../../assets/pencil.svg")),
         ];
 
         for (label, image) in icons {
             if self.shadow_icon(ui, icon_size, image.clone()).clicked() {
                 match label {
-                    IconType::Pointer => *self.show_drawing_features = true,
-                    IconType::Tiles => *self.show_tiles_switch = true,
+                    IconType::Marker => self.ui_state.write().show_marker_selection = true,
+                    IconType::Tiles => self.ui_state.write().show_tiles_overlay = true,
+                    IconType::Drawer => self.ui_state.write().show_draw_selection = true,
                 }
             }
             ui.add_space(6.0);
