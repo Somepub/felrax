@@ -1,21 +1,23 @@
 mod draw_selection_popup;
 mod drawing_indicator;
+mod feature_action_popup;
 mod info;
 mod marker_indicator;
 mod marker_selection_popup;
 mod menu_icons;
 mod tile_switch;
 
+use eframe::egui::Frame;
+use parking_lot::RwLock;
 use std::sync::Arc;
 
 pub use draw_selection_popup::FeatureSelectionPopup;
 pub use drawing_indicator::DrawingIndicator;
-use eframe::egui::Frame;
+pub use feature_action_popup::FeatureActionPopup;
 pub use info::Info;
 pub use marker_indicator::MarkerIndicator;
 pub use marker_selection_popup::MarkerSelectionPopup;
 pub use menu_icons::MenuIcons;
-use parking_lot::RwLock;
 pub use tile_switch::TileSwitch;
 
 pub fn get_main_frame() -> Frame {
@@ -57,6 +59,7 @@ pub struct UiState {
     pub show_tiles_overlay: bool,
     pub show_draw_selection: bool,
     pub show_marker_selection: bool,
+    pub show_feature_action: bool,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -67,6 +70,7 @@ impl UiState {
             show_tiles_overlay: false,
             show_draw_selection: false,
             show_marker_selection: false,
+            show_feature_action: false,
         }
     }
 }

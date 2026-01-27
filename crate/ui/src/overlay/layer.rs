@@ -89,7 +89,17 @@ impl LayerManager {
         layer
     }
 
-    pub fn set_self_marker_layer(&self, map: &mut Map, layer: SelfMarkerLayer) -> SelfMarkerLayer {
+    pub fn set_self_marker_layer(
+        &self,
+        map: &mut Map,
+        symbol: ArrowPointSymbol,
+    ) -> SelfMarkerLayer {
+        let layer: SelfMarkerLayer = Arc::new(RwLock::new(FeatureLayer::new(
+            Vec::new(),
+            symbol,
+            Crs::EPSG3857,
+        )));
+
         map.add_layer(layer.clone());
         self.state.write().self_marker_layer = Some(layer.clone());
         layer

@@ -1,14 +1,15 @@
 pub mod drawing;
 pub mod layer;
 pub mod marker;
+pub mod selection;
 pub mod self_marker;
 
 use std::sync::Arc;
 
-use eframe::egui::Color32;
-use parking_lot::RwLock;
-pub use self_marker::SelfMarker;
-
+use eframe::egui::{
+    Color32,
+    ahash::{HashMap, HashMapExt as _},
+};
 use galileo::{
     Color,
     layer::feature_layer::Feature,
@@ -19,6 +20,7 @@ use galileo_types::{
     cartesian::{Point2, Point3},
     geometry::Geom,
 };
+use parking_lot::RwLock;
 
 use crate::{
     DrawingInProgressHandle, DrawingMode,
@@ -26,9 +28,17 @@ use crate::{
         drawing::{DrawMeta, DrawMetaHandle},
         layer::LayerManager,
         marker::{MarkerMeta, MarkerMetaHandle, MarkerMode},
-        self_marker::SelfMarkerRef,
+        selection::SelectionItemsHandle,
+        selection::create_selection_handler,
+        self_marker::{SelfMarker, SelfMarkerRef},
     },
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LayerType {
+    Draw,
+    Marker,
+}
 
 #[derive(Clone)]
 pub enum ShapeStyle {
@@ -92,6 +102,7 @@ pub struct Overlay {
     pub drawing_in_progress: DrawingInProgressHandle,
     pub layer_manager: LayerManager,
     pub self_marker: SelfMarkerRef,
+    pub selection_items: SelectionItemsHandle,
 }
 
 pub type OverlayState = Arc<RwLock<Overlay>>;
@@ -130,6 +141,7 @@ impl Overlay {
             drawing_in_progress,
             layer_manager,
             self_marker,
+            selection_items: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 

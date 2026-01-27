@@ -38,8 +38,8 @@ impl MenuIcons {
 
         let icons: &[(IconType, ImageSource<'static>)] = &[
             (IconType::Marker, include_image!("../../assets/pointer.svg")),
-            (IconType::Tiles, include_image!("../../assets/tiles.svg")),
             (IconType::Drawer, include_image!("../../assets/pencil.svg")),
+            (IconType::Tiles, include_image!("../../assets/tiles.svg")),
         ];
 
         for (label, image) in icons {

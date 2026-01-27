@@ -52,13 +52,7 @@ impl SelfMarker {
             self.outline_enabled.clone(),
         );
 
-        let layer: SelfMarkerLayer = Arc::new(RwLock::new(FeatureLayer::new(
-            Vec::new(),
-            symbol,
-            Crs::EPSG3857,
-        )));
-
-        let registered = manager.set_self_marker_layer(map, layer);
+        let registered = manager.set_self_marker_layer(map, symbol);
         self.marker_layer = Some(registered);
     }
 

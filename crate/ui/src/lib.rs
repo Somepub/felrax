@@ -9,9 +9,9 @@ use galileo::Map;
 // Not sure if "overlay" is best module to use here
 pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
+pub use overlay::selection::create_selection_handler;
 
 use felrax_core::gps::GpsLocation;
-pub use overlay::SelfMarker;
 
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons};
 use eframe::egui::{CentralPanel, Context};
 use galileo_egui::{EguiMap, EguiMapState};
 
-use crate::components::{MarkerIndicator, MarkerSelectionPopup};
+use crate::components::{FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup};
 use crate::{
     components::{TileSwitch, UiState, UiStateHandle, get_main_frame},
     overlay::{Overlay, OverlayState},
@@ -45,10 +45,11 @@ pub struct FelraxUi {
 const STORAGE_KEY: &str = "FELRAX";
 
 impl FelraxUi {
-    pub fn create_initial_map_with_layers(map: Map) -> (Map, OverlayState) {
+    pub fn create_initial_map_with_layers(map: Map) -> (Map, OverlayState, UiStateHandle) {
         let overlay_state = Arc::new(RwLock::new(Overlay::new()));
+        let menu_state: UiStateHandle = Arc::new(RwLock::new(UiState::new()));
 
-        (map, overlay_state.clone())
+        (map, overlay_state, menu_state)
     }
 
     pub fn new(
@@ -57,12 +58,11 @@ impl FelraxUi {
         gps_rx: Receiver<GpsLocation>,
         tile_cache_dir: std::path::PathBuf,
         overlay_state: OverlayState,
+        menu_state: UiStateHandle,
     ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
         let base_tile = BaseTile::Osm;
-
-        let menu_state: UiStateHandle = Arc::new(RwLock::new(UiState::new()));
 
         let mut overlay = overlay_state.write();
         overlay.init_self_marker_layer(map_state.map_mut());
@@ -150,10 +150,6 @@ impl eframe::App for FelraxUi {
                 MarkerSelectionPopup::new(self.menu_state.clone(), overlay.marker_meta.clone())
                     .show(ui);
 
-                if let Some(gps) = self.current_gps.as_ref() {
-                    Info::new(&gps.read(), self.device.clone()).show(ui);
-                }
-
                 TileSwitch {
                     menu_state: self.menu_state.clone(),
                     current: self.base_tile,
@@ -162,6 +158,17 @@ impl eframe::App for FelraxUi {
                     },
                 }
                 .show(ui);
+
+                FeatureActionPopup::new(
+                    self.menu_state.clone(),
+                    overlay.selection_items.clone(),
+                    overlay.layer_manager.clone(),
+                )
+                .show(ui);
+
+                if let Some(gps) = self.current_gps.as_ref() {
+                    Info::new(&gps.read(), self.device.clone()).show(ui);
+                }
             });
     }
 }

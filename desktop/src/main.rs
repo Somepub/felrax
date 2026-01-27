@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::mpsc};
 
 use felrax_core::gps::{GpsLocation, GpsManager};
-use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler};
+use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
@@ -22,7 +22,7 @@ fn main() {
         .with_layer(raster_layer)
         .build();
 
-    let (map, overlay_state) = FelraxUi::create_initial_map_with_layers(init_map);
+    let (map, overlay_state, menu_state) = FelraxUi::create_initial_map_with_layers(init_map);
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
 
     let (draw_meta, marker_meta, drawing_in_progress, layer_manager) = {
@@ -37,6 +37,8 @@ fn main() {
 
     let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
     let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
+    let feature_action_handler =
+        create_selection_handler(menu_state.clone(), overlay_state.clone());
 
     let gps_manager = GpsManager::new();
     gps_manager.set_location_callback(move |location: GpsLocation| {
@@ -55,6 +57,7 @@ fn main() {
         .with_handlers([
             Box::new(draw_handler) as Box<dyn UserEventHandler>,
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
+            Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
         .with_app_builder(move |map_state, cc| {
             Box::new(FelraxUi::new(
@@ -63,6 +66,7 @@ fn main() {
                 gps_rx,
                 cache_path.clone(),
                 overlay_state.clone(),
+                menu_state.clone(),
             ))
         })
         .init()
