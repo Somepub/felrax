@@ -7,7 +7,7 @@ use galileo::{Color, Map};
 use galileo_types::geometry::Geom;
 
 use crate::overlay::layer::LayerManager;
-use crate::overlay::{ShapeFeature, ShapeStyle};
+use crate::overlay::{ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MarkerMode {
@@ -58,7 +58,7 @@ pub fn create_marker_handler(
 
         match mode {
             MarkerMode::Dot => {
-                let size = meta.size;
+                let size = screen_px_to_symbol_diameter(map, meta.size);
                 let outline = Color::rgba(
                     meta.color.r(),
                     meta.color.g(),

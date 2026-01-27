@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use crate::overlay::layer::{LayerManager, SelfMarkerLayer};
+use crate::overlay::screen_px_to_symbol_diameter;
 use crate::symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
 
 pub struct SelfMarker {
@@ -40,11 +41,7 @@ impl SelfMarker {
 
         // Desktop and Android sizes behave differently
         // TODO:: Prevent size based on OS
-        let symbol_size = if cfg!(target_os = "android") {
-            0.5
-        } else {
-            7.0
-        };
+        let symbol_size = screen_px_to_symbol_diameter(map, 7.0);
 
         let symbol = ArrowPointSymbol::new(
             symbol_size,

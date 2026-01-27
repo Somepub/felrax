@@ -5,11 +5,12 @@ use galileo::{Color, Map};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
+use log::info;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
 use crate::overlay::layer::LayerManager;
-use crate::overlay::{ShapeFeature, ShapeStyle};
+use crate::overlay::{ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub enum DrawingMode {
@@ -96,7 +97,7 @@ pub fn create_draw_handler(
                             geom: Geom::Point(position),
                             style: ShapeStyle::Point {
                                 color: marker_color,
-                                size: marker_size,
+                                size: marker_size as f64,
                             },
                         })
                     };
@@ -161,7 +162,7 @@ pub fn create_draw_handler(
                             geom: Geom::Point(position),
                             style: ShapeStyle::Point {
                                 color: marker_color,
-                                size: marker_size,
+                                size: marker_size as f64,
                             },
                         })
                     };
@@ -220,8 +221,4 @@ pub fn create_draw_handler(
             DrawingMode::None => EventPropagation::Propagate,
         }
     }
-}
-
-fn screen_px_to_symbol_diameter(map: &Map, desired_px: f64) -> f64 {
-    desired_px / map.view().dpi_scale_factor() as f64
 }

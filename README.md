@@ -1,5 +1,7 @@
 # Developing
 
+git submodule update --init
+
 ## Android
 NB! Use Linux or WSL to build this; It is possible on Windows but need correct OpenSSL installation and configuration.
 

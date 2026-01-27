@@ -11,7 +11,7 @@ use eframe::egui::{
     ahash::{HashMap, HashMapExt as _},
 };
 use galileo::{
-    Color,
+    Color, Map,
     layer::feature_layer::Feature,
     render::render_bundle::RenderBundle,
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
@@ -94,6 +94,21 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             }
         }
     }
+}
+
+pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
+    let dpi_scale = map.view().dpi_scale_factor();
+    let diameter = desired_px / dpi_scale;
+
+    // Android devices typically have much higher density so shrink the symbol size
+    #[cfg(target_os = "android")]
+    {
+        let mut diameter = diameter;
+        const ANDROID_SHRINK: f32 = 0.25;
+        diameter *= ANDROID_SHRINK;
+    }
+
+    diameter
 }
 
 pub struct Overlay {

@@ -3,7 +3,7 @@ use android_activity::AndroidApp;
 
 use egui_wgpu::WgpuSetup;
 use felrax_core::gps::{GpsLocation, GpsManager};
-use felrax_ui::{create_draw_handler, create_marker_handler, FelraxUi, SelfMarker};
+use felrax_ui::{create_draw_handler, create_marker_handler, create_selection_handler, FelraxUi};
 use galileo::Map;
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
@@ -40,7 +40,7 @@ pub fn android_main(app: AndroidApp) {
         .with_layer(raster_layer)
         .build();
 
-    let (map, overlay_state) = FelraxUi::create_initial_map_with_layers(init_map);
+    let (map, overlay_state, menu_state) = FelraxUi::create_initial_map_with_layers(init_map);
 
     let (draw_meta, marker_meta, drawing_in_progress, layer_manager) = {
         let overlay = overlay_state.read();
@@ -54,6 +54,8 @@ pub fn android_main(app: AndroidApp) {
 
     let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
     let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
+    let feature_action_handler =
+        create_selection_handler(menu_state.clone(), overlay_state.clone());
 
     let persistence_file = data_dir.join("felrax.ron");
     let mut native_options = eframe::NativeOptions::default();
@@ -83,6 +85,7 @@ pub fn android_main(app: AndroidApp) {
         .with_handlers([
             Box::new(draw_handler) as Box<dyn UserEventHandler>,
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
+            Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
         .with_app_builder(move |mut map_state, cc| {
             Box::new(FelraxUi::new(
@@ -91,6 +94,7 @@ pub fn android_main(app: AndroidApp) {
                 gps_rx,
                 tile_cache_dir.clone(),
                 overlay_state.clone(),
+                menu_state.clone(),
             ))
         })
         .init()
