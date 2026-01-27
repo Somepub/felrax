@@ -22,7 +22,7 @@ use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons};
 use eframe::egui::{CentralPanel, Context};
 use galileo_egui::{EguiMap, EguiMapState};
 
-use crate::components::{FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup};
+use crate::components::{FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, ScaleBar};
 use crate::{
     components::{TileSwitch, UiState, UiStateHandle, get_main_frame},
     overlay::{Overlay, OverlayState},
@@ -165,6 +165,8 @@ impl eframe::App for FelraxUi {
                     overlay.layer_manager.clone(),
                 )
                 .show(ui);
+
+                ScaleBar::show(ui, self.map_state.map());
 
                 if let Some(gps) = self.current_gps.as_ref() {
                     Info::new(&gps.read(), self.device.clone()).show(ui);

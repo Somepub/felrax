@@ -5,6 +5,7 @@ mod info;
 mod marker_indicator;
 mod marker_selection_popup;
 mod menu_icons;
+mod scale_bar;
 mod tile_switch;
 
 use eframe::egui::Frame;
@@ -18,6 +19,7 @@ pub use info::Info;
 pub use marker_indicator::MarkerIndicator;
 pub use marker_selection_popup::MarkerSelectionPopup;
 pub use menu_icons::MenuIcons;
+pub use scale_bar::ScaleBar;
 pub use tile_switch::TileSwitch;
 
 pub fn get_main_frame() -> Frame {
