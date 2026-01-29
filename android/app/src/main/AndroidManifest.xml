@@ -38,6 +38,14 @@
                 android:value="felrax_android"
                 />
         </activity>
+
+        <service
+            android:name=".ipc.FelraxBusService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="ee.felrax.android.ipc.BIND_BUS" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

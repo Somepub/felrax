@@ -1,5 +1,6 @@
 mod components;
 mod overlay;
+mod plugin;
 mod storage;
 mod symbols;
 mod util;
@@ -10,8 +11,10 @@ use galileo::Map;
 pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
 pub use overlay::selection::create_selection_handler;
+use plugin::apply_plugin_command;
 
 use felrax_core::gps::GpsLocation;
+use felrax_core::plugin::bus::PluginBus;
 
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -23,6 +26,7 @@ use eframe::egui::{CentralPanel, Context};
 use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::{FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, ScaleBar};
+use crate::plugin::PluginFeatureIndex;
 use crate::{
     components::{TileSwitch, UiState, UiStateHandle, get_main_frame},
     overlay::{Overlay, OverlayState},
@@ -40,6 +44,8 @@ pub struct FelraxUi {
     device: Device,
     tile_cache_dir: std::path::PathBuf,
     base_tile: BaseTile,
+    plugin_bus: Arc<PluginBus>,
+    plugin_index: PluginFeatureIndex,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
@@ -60,6 +66,9 @@ impl FelraxUi {
         overlay_state: OverlayState,
         menu_state: UiStateHandle,
     ) -> Self {
+        let plugin_bus = felrax_core::plugin::host_bus();
+        let plugin_index = PluginFeatureIndex::default();
+
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
         let base_tile = BaseTile::Osm;
@@ -89,6 +98,8 @@ impl FelraxUi {
             device,
             tile_cache_dir,
             base_tile,
+            plugin_bus,
+            plugin_index,
         }
     }
 }
@@ -100,6 +111,18 @@ impl eframe::App for FelraxUi {
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        while let Some(env) = self.plugin_bus.try_recv_command() {
+            if let Some(evt) = apply_plugin_command(
+                &self.overlay_state.read().layer_manager,
+                self.map_state.map_mut(),
+                &mut self.plugin_index,
+                env,
+            ) {
+                self.plugin_bus.publish_event(evt);
+                self.map_state.request_redraw();
+            }
+        }
+
         // There is probably a better way to do this, but it works for now.
         // This is needed so marker renders without panning the map.
         ctx.request_repaint_after(Duration::from_millis(500));

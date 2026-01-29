@@ -1,6 +1,7 @@
 pub mod drawing;
 pub mod layer;
 pub mod marker;
+pub mod ops;
 pub mod selection;
 pub mod self_marker;
 

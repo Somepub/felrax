@@ -21,6 +21,8 @@ use wgpu::Backends;
 pub fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
 
+    let _bus = felrax_core::plugin::init_host_bus();
+
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
     let data_dir = app.internal_data_path().unwrap();
 
