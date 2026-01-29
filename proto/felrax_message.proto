@@ -1,0 +1,100 @@
+syntax = "proto3";
+package felrax_message;
+
+import "google/protobuf/timestamp.proto";
+
+option java_multiple_files = false;
+option java_outer_classname = "FelraxMessage";
+option java_package = "felrax_message";
+
+enum Version {
+  VERSION_UNSPECIFIED = 0;
+  VERSION_1 = 1;
+}
+
+message Envelope {
+  Version version = 1;
+  string uid = 2;
+  google.protobuf.Timestamp ts = 3;
+  string sender_uid = 4;
+
+  oneof body {
+    Command command = 10;
+    Event event = 11;
+    Ack ack = 12;
+  }
+}
+
+message Ack {
+  string uid = 1;
+  bool ok = 2;
+}
+
+message Command {
+  oneof cmd {
+    AddFeature add_feature = 1;
+    RemoveFeature remove_feature = 2;
+  }
+}
+
+message Event {
+  oneof ev {
+    FeatureAdded feature_added = 1;
+    FeatureRemoved feature_removed = 2;
+  }
+}
+
+message AddFeature {
+  Feature feature = 1;
+}
+
+message RemoveFeature {
+  string uid = 1;
+}
+
+message FeatureAdded {
+  Feature feature = 1;
+}
+
+message FeatureRemoved {
+  string uid = 1;
+}
+
+message Feature {
+  string uid = 1;
+  Style style = 2;
+  Point pos = 3;
+
+  oneof geom {
+    Point point = 10;
+    Rectangle rectangle = 11;
+    Circle circle = 12;
+    Text text = 13;
+  }
+}
+
+message Style {
+  uint32 rgba = 1;
+  float stroke = 2;
+  float size = 3;
+  bool fill = 4;
+  uint32 fill_rgba = 5;
+}
+
+message Point {
+  double lat = 1;
+  double lon = 2;
+}
+
+message Rectangle {
+  double width_m = 1;
+  double height_m = 2;
+}
+
+message Circle {
+  double radius_m = 1;
+}
+
+message Text {
+  string value = 1;
+}
