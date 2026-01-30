@@ -19,12 +19,19 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
-    kotlinOptions {
-        jvmTarget = "11"
+
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+        }
     }
 }
 
 dependencies {
     implementation(files("libs/felrax-sdk.aar"))
-    implementation("com.google.protobuf:protobuf-javalite:3.25.3")
+
+    implementation("io.grpc:grpc-okhttp:1.78.0")
+    implementation("io.grpc:grpc-protobuf-lite:1.78.0")
+    implementation("io.grpc:grpc-stub:1.78.0")
+    implementation("com.google.protobuf:protobuf-javalite:4.33.4")
 }

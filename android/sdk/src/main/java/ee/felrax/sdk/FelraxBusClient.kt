@@ -5,8 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
-import com.google.protobuf.Timestamp
-import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import ee.felrax.android.ipc.IFelraxBus
 import ee.felrax.android.ipc.IFelraxBusListener
@@ -48,7 +46,7 @@ class FelraxBusClient private constructor(
             onError: (Throwable) -> Unit
         ): ServiceConnection {
             val appCtx = context.applicationContext
-            val intent = Intent("com.felrax.ipc.BIND_BUS").apply { setPackage(hostPackage) }
+            val intent = Intent("ee.felrax.android.ipc.BIND_BUS").apply { setPackage(hostPackage) }
 
             val conn = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -68,36 +66,6 @@ class FelraxBusClient private constructor(
             val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
             if (!ok) onError(IllegalStateException("bindService returned false"))
             return conn
-        }
-
-        fun makeAddPointEnvelope(senderUid: String, featureUid: String, lat: Double, lon: Double, rgba: Int, size: Float): FelraxMessage.Envelope {
-            val ts = Timestamp.newBuilder().setSeconds(System.currentTimeMillis() / 1000).build()
-
-            val style = FelraxMessage.Style.newBuilder()
-                .setRgba(rgba)
-                .setSize(size)
-                .build()
-
-            val p = FelraxMessage.Point.newBuilder().setLat(lat).setLon(lon).build()
-
-            val feature = FelraxMessage.Feature.newBuilder()
-                .setUid(featureUid)
-                .setStyle(style)
-                .setPos(p)
-                .setPoint(p)
-                .build()
-
-            val cmd = FelraxMessage.Command.newBuilder()
-                .setAddFeature(FelraxMessage.AddFeature.newBuilder().setFeature(feature).build())
-                .build()
-
-            return FelraxMessage.Envelope.newBuilder()
-                .setVersion(FelraxMessage.Version.VERSION_1)
-                .setUid(UUID.randomUUID().toString())
-                .setTs(ts)
-                .setSenderUid(senderUid)
-                .setCommand(cmd)
-                .build()
         }
     }
 }

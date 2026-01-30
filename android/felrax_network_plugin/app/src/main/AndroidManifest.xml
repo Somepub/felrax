@@ -1,5 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <queries>
+        <package android:name="ee.felrax.android" />
+        <intent>
+            <action android:name="ee.felrax.android.ipc.BIND_BUS" />
+        </intent>
+    </queries>
+
     <application
         android:label="Felrax Network Plugin"
         android:exported="true">

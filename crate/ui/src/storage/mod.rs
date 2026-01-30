@@ -12,12 +12,7 @@ impl Default for AppStorage {
 }
 
 impl AppStorage {
-    pub fn load_or_create_device(&mut self) -> Device {
-        if let Some(device) = &self.device {
-            return device.clone();
-        }
-
-        let device = Device::new();
+    pub fn load_device(&mut self, device: Device) -> Device {
         self.device = Some(device.clone());
         device
     }

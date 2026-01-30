@@ -1,5 +1,3 @@
-#![cfg(target_os = "android")]
-
 use crate::plugin::host_bus;
 use jni::{
     JNIEnv,
@@ -7,7 +5,7 @@ use jni::{
     sys::jbyteArray,
 };
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
     mut env: JNIEnv,
     _class: JClass,
@@ -27,7 +25,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_pollEvent(
     mut env: JNIEnv,
     _class: JClass,

@@ -16,6 +16,7 @@ parking_lot = { workspace = true }
 web-time = { workspace = true }
 prost-types = { workspace = true }
 egui_extras = { version = "0.33.3", features = ["svg"] }
+short-uuid = "0.2.1"
 
 
 felrax_core = { workspace = true }

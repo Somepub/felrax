@@ -41,6 +41,7 @@
 
         <service
             android:name=".ipc.FelraxBusService"
+            android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="ee.felrax.android.ipc.BIND_BUS" />

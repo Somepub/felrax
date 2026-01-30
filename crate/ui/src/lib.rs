@@ -7,6 +7,7 @@ mod util;
 
 use felrax_core::device::Device;
 use galileo::Map;
+use log::info;
 // Not sure if "overlay" is best module to use here
 pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
@@ -17,6 +18,7 @@ use felrax_core::gps::GpsLocation;
 use felrax_core::plugin::bus::PluginBus;
 
 use parking_lot::RwLock;
+use serde_json::de;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -41,11 +43,11 @@ pub struct FelraxUi {
     overlay_state: OverlayState,
     gps_rx: Receiver<GpsLocation>,
     current_gps: Option<RwLock<GpsLocation>>,
-    device: Device,
     tile_cache_dir: std::path::PathBuf,
     base_tile: BaseTile,
     plugin_bus: Arc<PluginBus>,
     plugin_index: PluginFeatureIndex,
+    device: Device,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
@@ -65,6 +67,7 @@ impl FelraxUi {
         tile_cache_dir: std::path::PathBuf,
         overlay_state: OverlayState,
         menu_state: UiStateHandle,
+        device: Device,
     ) -> Self {
         let plugin_bus = felrax_core::plugin::host_bus();
         let plugin_index = PluginFeatureIndex::default();
@@ -81,7 +84,7 @@ impl FelraxUi {
             .and_then(|s| eframe::get_value(s, STORAGE_KEY))
             .unwrap_or_default();
 
-        let device = storage.load_or_create_device();
+        let device = storage.load_device(device);
 
         // This "renders" device to UI
         // TODO:: find a better way
@@ -112,6 +115,7 @@ impl eframe::App for FelraxUi {
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         while let Some(env) = self.plugin_bus.try_recv_command() {
+            info!("Received plugin command: {:?}", env);
             if let Some(evt) = apply_plugin_command(
                 &self.overlay_state.read().layer_manager,
                 self.map_state.map_mut(),
@@ -120,6 +124,7 @@ impl eframe::App for FelraxUi {
             ) {
                 self.plugin_bus.publish_event(evt);
                 self.map_state.request_redraw();
+                info!("Plugin command processed");
             }
         }
 
