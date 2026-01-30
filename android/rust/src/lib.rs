@@ -2,6 +2,7 @@
 use android_activity::AndroidApp;
 
 use egui_wgpu::WgpuSetup;
+use felrax_core::device::Device;
 use felrax_core::gps::{GpsLocation, GpsManager};
 use felrax_ui::{create_draw_handler, create_marker_handler, create_selection_handler, FelraxUi};
 use galileo::Map;
@@ -21,7 +22,8 @@ use wgpu::Backends;
 pub fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
 
-    let _bus = felrax_core::plugin::init_host_bus();
+    let bus = felrax_core::plugin::init_host_bus();
+    let device = Device::new();
 
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
     let data_dir = app.internal_data_path().unwrap();
@@ -55,7 +57,12 @@ pub fn android_main(app: AndroidApp) {
     };
 
     let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
-    let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
+    let marker_handler = create_marker_handler(
+        marker_meta,
+        layer_manager.clone(),
+        bus.clone(),
+        device.clone(),
+    );
     let feature_action_handler =
         create_selection_handler(menu_state.clone(), overlay_state.clone());
 
@@ -97,6 +104,7 @@ pub fn android_main(app: AndroidApp) {
                 tile_cache_dir.clone(),
                 overlay_state.clone(),
                 menu_state.clone(),
+                device.clone(),
             ))
         })
         .init()

@@ -1,6 +1,9 @@
 use std::{path::PathBuf, sync::mpsc};
 
-use felrax_core::gps::{GpsLocation, GpsManager};
+use felrax_core::{
+    device,
+    gps::{GpsLocation, GpsManager},
+};
 use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
@@ -15,6 +18,7 @@ fn main() {
         .with_file_cache_checked(cache_path.clone())
         .build()
         .expect("failed to create layer");
+    let device = device::Device::new();
 
     let init_map = MapBuilder::default()
         .with_latlon(59.437, 24.7536)
@@ -67,6 +71,7 @@ fn main() {
                 cache_path.clone(),
                 overlay_state.clone(),
                 menu_state.clone(),
+                device,
             ))
         })
         .init()

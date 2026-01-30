@@ -8,10 +8,3 @@ pub mod pli;
 pub mod plugin;
 
 use crate::plugin::bus::PluginBus;
-
-#[cfg(target_os = "android")]
-mod jni {
-    pub mod plugin_jni {
-        include!("plugin/jni.rs");
-    }
-}

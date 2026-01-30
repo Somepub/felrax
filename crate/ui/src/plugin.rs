@@ -65,11 +65,11 @@ fn shape_from_proto(
     f: felrax_core::felrax_message::Feature,
 ) -> Option<(LayerType, ShapeFeature)> {
     let style = f.style.unwrap_or_default();
+    let color = f.style.unwrap().rgba.unwrap();
 
     match f.geom? {
-        feature::Geom::Point(p) => {
-            let pos = latlon_to_epsg3857(p.lat, p.lon);
-            let color = color_from_rgba_u32(style.rgba);
+        feature::Geom::Dot(p) => {
+            let pos = latlon_to_epsg3857(f.pos.unwrap().lat, f.pos.unwrap().lon);
             let size = screen_px_to_symbol_diameter(map, style.size.max(1.0));
 
             Some((
@@ -77,7 +77,12 @@ fn shape_from_proto(
                 ShapeFeature {
                     geom: Geom::Point(pos),
                     style: ShapeStyle::Point {
-                        color,
+                        color: Color::rgba(
+                            color.r as u8,
+                            color.g as u8,
+                            color.b as u8,
+                            color.a as u8,
+                        ),
                         size: size as f64,
                     },
                 },
@@ -99,23 +104,19 @@ fn shape_from_proto(
             let contour = ClosedContour::new(vec![p1, p2, p3, p4, p1]);
             let poly = Polygon::new(contour, vec![]);
 
-            let outline = color_from_rgba_u32(style.rgba);
-            let fill = if style.fill {
-                color_from_rgba_u32(if style.fill_rgba != 0 {
-                    style.fill_rgba
-                } else {
-                    style.rgba
-                })
-            } else {
-                Color::rgba(outline.r(), outline.g(), outline.b(), 20)
-            };
+            let fill = f.style.unwrap().fill_rgba.unwrap();
+            let outline = Color::rgba(color.r as u8, color.g as u8, color.b as u8, color.a as u8);
 
             Some((
                 LayerType::Draw,
                 ShapeFeature {
                     geom: Geom::Polygon(poly),
                     style: ShapeStyle::Polygon {
-                        fill,
+                        fill: if style.fill {
+                            Color::rgba(fill.r as u8, fill.g as u8, fill.b as u8, fill.a as u8)
+                        } else {
+                            Color::rgba(outline.r(), outline.g(), outline.b(), 20)
+                        },
                         outline,
                         stroke_width: style.stroke.max(1.0) as f64,
                     },
@@ -144,23 +145,19 @@ fn shape_from_proto(
             let contour = ClosedContour::new(pts);
             let poly = Polygon::new(contour, vec![]);
 
-            let outline = color_from_rgba_u32(style.rgba);
-            let fill = if style.fill {
-                color_from_rgba_u32(if style.fill_rgba != 0 {
-                    style.fill_rgba
-                } else {
-                    style.rgba
-                })
-            } else {
-                Color::rgba(outline.r(), outline.g(), outline.b(), 20)
-            };
+            let fill = f.style.unwrap().fill_rgba.unwrap();
+            let outline = Color::rgba(color.r as u8, color.g as u8, color.b as u8, color.a as u8);
 
             Some((
                 LayerType::Draw,
                 ShapeFeature {
                     geom: Geom::Polygon(poly),
                     style: ShapeStyle::Polygon {
-                        fill,
+                        fill: if style.fill {
+                            Color::rgba(fill.r as u8, fill.g as u8, fill.b as u8, fill.a as u8)
+                        } else {
+                            Color::rgba(outline.r(), outline.g(), outline.b(), 20)
+                        },
                         outline,
                         stroke_width: style.stroke.max(1.0) as f64,
                     },

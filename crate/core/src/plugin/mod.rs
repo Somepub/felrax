@@ -1,4 +1,5 @@
 pub mod bus;
+#[cfg(target_os = "android")]
 pub mod jni;
 
 use std::sync::{Arc, OnceLock};

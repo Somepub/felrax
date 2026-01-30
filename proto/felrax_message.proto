@@ -66,25 +66,34 @@ message Feature {
   Point pos = 3;
 
   oneof geom {
-    Point point = 10;
+    Dot dot = 10;
     Rectangle rectangle = 11;
     Circle circle = 12;
     Text text = 13;
   }
 }
 
+message Rgba {
+  uint32 r = 1;
+  uint32 g = 2;
+  uint32 b = 3;
+  uint32 a = 4;
+}
+
 message Style {
-  uint32 rgba = 1;
+  Rgba rgba = 1;
   float stroke = 2;
   float size = 3;
   bool fill = 4;
-  uint32 fill_rgba = 5;
+  Rgba fill_rgba = 5;
 }
 
 message Point {
   double lat = 1;
   double lon = 2;
 }
+
+message Dot {}
 
 message Rectangle {
   double width_m = 1;
@@ -97,4 +106,9 @@ message Circle {
 
 message Text {
   string value = 1;
+}
+
+service FelraxBus {
+  rpc Stream(stream Envelope) returns (stream Envelope);
+  rpc Send(Envelope) returns (Ack);
 }

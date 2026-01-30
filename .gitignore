@@ -4,3 +4,6 @@ target
 .idea
 .kotlin
 build
+node_modules
+tools
+*.aar
