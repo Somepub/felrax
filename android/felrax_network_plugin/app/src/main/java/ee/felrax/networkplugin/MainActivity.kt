@@ -22,7 +22,13 @@ class MainActivity : Activity() {
 
         client = GrpcClient("192.168.1.42", 50051) { envelope ->
             Log.i(TAG, "RECV envelope uid=${envelope.uid}, BUS: ${busClient}")
-            busClient?.send(envelope)
+            val cmdEnv = eventToCommand(envelope)
+            if (cmdEnv != null) {
+                Log.i(TAG, "Forwarding COMMAND uid=${cmdEnv.uid}")
+                busClient?.send(cmdEnv)
+            } else {
+                Log.w(TAG, "Ignoring unsupported envelope")
+            }
         }
         client.start()
 
@@ -70,6 +76,65 @@ class MainActivity : Activity() {
             .build()
 
         client.sendEnvelope(env)
+    }
+
+    private fun eventToCommand(env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
+        if (!env.hasEvent()) return null
+
+        val uid = UUID.randomUUID().toString()
+
+        return when {
+            env.event.hasFeatureAdded() -> {
+                val feature = env.event.featureAdded.feature
+
+                FelraxMessage.Envelope.newBuilder()
+                    .setVersion(env.version)
+                    .setUid(uid)
+                    .setSenderUid(env.senderUid)
+                    .setTs(env.ts)
+                    .setCommand(
+                        FelraxMessage.Command.newBuilder()
+                            .setAddFeature(
+                                FelraxMessage.AddFeature.newBuilder()
+                                    .setFeature(feature)
+                                    .build()
+                            )
+                            .build()
+                    )
+                    .build()
+            }
+
+            env.event.hasFeatureRemoved() -> {
+                val uidToRemove = env.event.featureRemoved.uid
+
+                FelraxMessage.Envelope.newBuilder()
+                    .setVersion(env.version)
+                    .setUid(uid)
+                    .setSenderUid(env.senderUid)
+                    .setTs(env.ts)
+                    .setCommand(
+                        FelraxMessage.Command.newBuilder()
+                            .setRemoveFeature(
+                                FelraxMessage.RemoveFeature.newBuilder()
+                                    .setUid(uidToRemove)
+                                    .build()
+                            )
+                            .build()
+                    )
+                    .build()
+            }
+
+            else -> null
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        try {
+            busConn?.let { unbindService(it) }
+        } catch (_: Throwable) {}
+        busConn = null
+        busClient = null
     }
 
     override fun onDestroy() {

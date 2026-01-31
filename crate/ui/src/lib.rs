@@ -5,9 +5,17 @@ mod storage;
 mod symbols;
 mod util;
 
+use egui_toast::Toasts;
 use felrax_core::device::Device;
 use galileo::Map;
-use log::info;
+use galileo::error::GalileoError;
+use log::{debug, error, info};
+use parking_lot::RwLock;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+use thiserror::Error;
+
 // Not sure if "overlay" is best module to use here
 pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
@@ -17,14 +25,8 @@ use plugin::apply_plugin_command;
 use felrax_core::gps::GpsLocation;
 use felrax_core::plugin::bus::PluginBus;
 
-use parking_lot::RwLock;
-use serde_json::de;
-use std::sync::Arc;
-use std::sync::mpsc::Receiver;
-use std::time::Duration;
-
-use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons};
-use eframe::egui::{CentralPanel, Context};
+use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons, Toast};
+use eframe::egui::{Align2, CentralPanel, Context, Direction};
 use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::{FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, ScaleBar};
@@ -35,6 +37,24 @@ use crate::{
     storage::AppStorage,
     util::tile_layer::{BaseTile, switch_base_layer},
 };
+
+#[derive(Debug, Error)]
+pub enum UiError {
+    #[error(transparent)]
+    Galileo(#[from] GalileoError),
+
+    #[error("Missing required field: {0}")]
+    MissingField(&'static str),
+
+    #[error("Unsupported geometry: {0}")]
+    UnsupportedGeom(String),
+
+    #[error("Protobuf conversion error: {0}")]
+    ProtoConversion(String),
+
+    #[error("Layer operation failed: {0}")]
+    LayerOp(String),
+}
 
 pub struct FelraxUi {
     map_state: EguiMapState,
@@ -68,8 +88,8 @@ impl FelraxUi {
         overlay_state: OverlayState,
         menu_state: UiStateHandle,
         device: Device,
+        plugin_bus: Arc<PluginBus>,
     ) -> Self {
-        let plugin_bus = felrax_core::plugin::host_bus();
         let plugin_index = PluginFeatureIndex::default();
 
         egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -122,7 +142,6 @@ impl eframe::App for FelraxUi {
                 &mut self.plugin_index,
                 env,
             ) {
-                self.plugin_bus.publish_event(evt);
                 self.map_state.request_redraw();
                 info!("Plugin command processed");
             }
@@ -157,6 +176,10 @@ impl eframe::App for FelraxUi {
             }
         }
 
+        let mut toasts = Toasts::new()
+            .anchor(Align2::RIGHT_BOTTOM, (-10.0, -10.0))
+            .direction(Direction::BottomUp);
+
         CentralPanel::default()
             .frame(get_main_frame())
             .show(ctx, |ui| {
@@ -181,8 +204,16 @@ impl eframe::App for FelraxUi {
                 TileSwitch {
                     menu_state: self.menu_state.clone(),
                     current: self.base_tile,
-                    on_change: |tile| {
-                        switch_base_layer(&mut self.map_state, tile, Some(&self.tile_cache_dir));
+                    on_change: |tile| match switch_base_layer(
+                        &mut self.map_state,
+                        tile,
+                        Some(&self.tile_cache_dir),
+                    ) {
+                        Ok(tile) => debug!("Base layer switched to {}", tile),
+                        Err(e) => {
+                            error!("Failed to switch base layer: {}", e);
+                            Toast::e(e)
+                        }
                     },
                 }
                 .show(ui);
@@ -199,6 +230,8 @@ impl eframe::App for FelraxUi {
                 if let Some(gps) = self.current_gps.as_ref() {
                     Info::new(&gps.read(), self.device.clone()).show(ui);
                 }
+
+                toasts.show(ctx);
             });
     }
 }

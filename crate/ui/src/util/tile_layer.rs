@@ -1,10 +1,15 @@
+use std::fmt;
+use std::path::Path;
+
 use galileo::Messenger;
 use galileo::layer::RasterTileLayer;
 use galileo::layer::data_provider::remove_parameters_modifier;
 use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
 use galileo::tile_schema::TileIndex;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+use crate::UiError;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BaseTile {
     Osm,
     Streets,
@@ -15,7 +20,7 @@ pub enum BaseTile {
 }
 
 impl BaseTile {
-    pub fn id(&self) -> Option<&'static str> {
+    pub fn id(&self) -> Option<&str> {
         match self {
             BaseTile::Osm => None,
             BaseTile::Streets => Some("streets-v4"),
@@ -27,20 +32,33 @@ impl BaseTile {
     }
 }
 
+impl fmt::Display for BaseTile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            BaseTile::Osm => "OSM",
+            BaseTile::Streets => "Streets",
+            BaseTile::Winter => "Winter",
+            BaseTile::Satellite => "Satellite",
+            BaseTile::SatelliteHybrid => "Satellite Hybrid",
+            BaseTile::Topo => "Topo",
+        };
+        write!(f, "{}", s)
+    }
+}
+
 pub fn build_tile_layer(
     tile: BaseTile,
     messenger: Option<impl Messenger + 'static>,
-    tile_cache_dir: Option<&std::path::Path>,
-) -> RasterTileLayer {
+    tile_cache_dir: Option<&Path>,
+) -> Result<RasterTileLayer, UiError> {
     match tile {
         BaseTile::Osm => {
             let mut layer = RasterTileLayerBuilder::new_osm()
                 .with_file_cache_checked(tile_cache_dir.expect("tile cache dir required for OSM"))
-                .build()
-                .unwrap();
+                .build()?;
 
             layer.set_fade_in_duration(web_time::Duration::ZERO);
-            layer
+            Ok(layer)
         }
 
         _ => {
@@ -66,7 +84,7 @@ pub fn build_tile_layer(
                 builder = builder.with_messenger(messenger);
             }
 
-            builder.build().unwrap()
+            builder.build().map_err(Into::into)
         }
     }
 }
@@ -75,8 +93,8 @@ pub fn switch_base_layer(
     map_state: &mut galileo_egui::EguiMapState,
     tile: BaseTile,
     tile_cache_dir: Option<&std::path::Path>,
-) {
-    let layer = build_tile_layer(tile, Some(map_state.messenger()), tile_cache_dir);
+) -> Result<BaseTile, UiError> {
+    let layer = build_tile_layer(tile, Some(map_state.messenger()), tile_cache_dir)?;
 
     let layers = map_state.map_mut().layers_mut();
     if !layers.is_empty() {
@@ -84,4 +102,5 @@ pub fn switch_base_layer(
     }
     layers.insert(0, layer);
     map_state.request_redraw();
+    Ok(tile)
 }

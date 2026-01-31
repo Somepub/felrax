@@ -22,7 +22,7 @@ use wgpu::Backends;
 pub fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
 
-    let bus = felrax_core::plugin::init_host_bus();
+    let plugin_bus = felrax_core::plugin::get_host_bus();
     let device = Device::new();
 
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
@@ -60,7 +60,7 @@ pub fn android_main(app: AndroidApp) {
     let marker_handler = create_marker_handler(
         marker_meta,
         layer_manager.clone(),
-        bus.clone(),
+        plugin_bus.clone(),
         device.clone(),
     );
     let feature_action_handler =
@@ -105,8 +105,11 @@ pub fn android_main(app: AndroidApp) {
                 overlay_state.clone(),
                 menu_state.clone(),
                 device.clone(),
+                plugin_bus.clone(),
             ))
         })
         .init()
         .expect("Couldn't create Android window");
+
+    std::process::exit(0);
 }
