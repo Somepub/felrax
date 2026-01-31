@@ -1,7 +1,6 @@
 pub mod drawing;
 pub mod layer;
 pub mod marker;
-pub mod ops;
 pub mod selection;
 pub mod self_marker;
 
@@ -13,7 +12,7 @@ use eframe::egui::{
 };
 use galileo::{
     Color, Map,
-    layer::feature_layer::Feature,
+    layer::{FeatureId, feature_layer::Feature},
     render::render_bundle::RenderBundle,
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
@@ -21,6 +20,7 @@ use galileo_types::{
     cartesian::{Point2, Point3},
     geometry::Geom,
 };
+use log::info;
 use parking_lot::RwLock;
 
 use crate::{
@@ -30,7 +30,6 @@ use crate::{
         layer::LayerManager,
         marker::{MarkerMeta, MarkerMetaHandle, MarkerMode},
         selection::SelectionItemsHandle,
-        selection::create_selection_handler,
         self_marker::{SelfMarker, SelfMarkerRef},
     },
 };
@@ -41,7 +40,7 @@ pub enum LayerType {
     Marker,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum ShapeStyle {
     Point {
         color: Color,
@@ -54,7 +53,7 @@ pub enum ShapeStyle {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ShapeFeature {
     pub geom: Geom<Point2>,
     pub style: ShapeStyle,
@@ -164,5 +163,42 @@ impl Overlay {
         self.self_marker
             .write()
             .init_layer(map, &self.layer_manager);
+    }
+
+    pub fn add_shape(
+        layer_manager: &LayerManager,
+        map: &mut Map,
+        kind: LayerType,
+        feature: ShapeFeature,
+    ) -> FeatureId {
+        let layer = match kind {
+            LayerType::Marker => layer_manager.set_marker_layer(map),
+            LayerType::Draw => layer_manager.set_draw_layer(map),
+        };
+
+        info!("Adding feature, feat: {:?}", feature);
+        let id = {
+            let mut l = layer.write();
+            l.features_mut().add(feature)
+        };
+
+        layer.read().update_feature(id);
+        info!("Feature added, id: {:?}", id);
+        id
+    }
+
+    pub fn remove_shape(
+        layer_manager: &LayerManager,
+        map: &mut Map,
+        kind: LayerType,
+        id: FeatureId,
+    ) {
+        let layer = match kind {
+            LayerType::Marker => layer_manager.set_marker_layer(map),
+            LayerType::Draw => layer_manager.set_draw_layer(map),
+        };
+
+        let mut l = layer.write();
+        l.features_mut().remove(id);
     }
 }

@@ -8,6 +8,7 @@ use felrax_core::felrax_message::{
 use felrax_core::plugin::bus::PluginBus;
 use galileo::layer::feature_layer::Feature as _;
 use galileo_types::cartesian::CartesianPoint2d;
+use log::info;
 use parking_lot::RwLock;
 use prost_types::Timestamp;
 use short_uuid::short;
@@ -91,9 +92,11 @@ pub fn create_marker_handler(
                             size: size as f64,
                         },
                     };
+                    info!("Adding feature, feat: {:?}", shape);
                     l.features_mut().add(shape)
                 };
 
+                info!("Feature added, id: {:?}", dot_id);
                 layer.read().update_feature(dot_id);
 
                 let env = feature_added_point(

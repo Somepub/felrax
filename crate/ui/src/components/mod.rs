@@ -7,6 +7,7 @@ mod marker_selection_popup;
 mod menu_icons;
 mod scale_bar;
 mod tile_switch;
+mod toast;
 
 use eframe::egui::Frame;
 use parking_lot::RwLock;
@@ -21,6 +22,7 @@ pub use marker_selection_popup::MarkerSelectionPopup;
 pub use menu_icons::MenuIcons;
 pub use scale_bar::ScaleBar;
 pub use tile_switch::TileSwitch;
+pub use toast::Toast;
 
 pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]
