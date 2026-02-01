@@ -1,33 +1,53 @@
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use log::{error, info};
+use log::{debug, error};
+use parking_lot::RwLock;
 use prost::Message;
 use prost_types::Timestamp;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::felrax_message::{Ack, Envelope, Version, envelope};
 
 #[derive(Clone)]
 pub struct PluginBus {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
     tx_cmd: Sender<Envelope>,
     rx_cmd: Receiver<Envelope>,
     tx_evt: Sender<Vec<u8>>,
     rx_evt: Receiver<Vec<u8>>,
+    on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl PluginBus {
     pub fn new() -> Self {
         let (tx_cmd, rx_cmd) = unbounded::<Envelope>();
         let (tx_evt, rx_evt) = unbounded::<Vec<u8>>();
+
         Self {
-            tx_cmd,
-            rx_cmd,
-            tx_evt,
-            rx_evt,
+            inner: Arc::new(Inner {
+                tx_cmd,
+                rx_cmd,
+                tx_evt,
+                rx_evt,
+                on_wake: RwLock::new(None),
+            }),
+        }
+    }
+
+    pub fn set_wake_hook(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.inner.on_wake.write() = Some(Box::new(f));
+    }
+
+    fn wake(&self) {
+        if let Some(cb) = self.inner.on_wake.read().as_ref() {
+            cb();
         }
     }
 
     pub fn submit_message(&self, bytes: &[u8]) -> Vec<u8> {
-        info!("Submitting env message");
         let env = match Envelope::decode(bytes) {
             Ok(v) => v,
             Err(e) => {
@@ -37,39 +57,41 @@ impl PluginBus {
         };
 
         match env.body {
-            Some(envelope::Body::Command(_)) => {
-                info!("Received command");
-            }
+            Some(envelope::Body::Command(_)) => {}
             _ => {
                 error!("Invalid envelope body");
                 return self.encode_ack_envelope(&env.uid, false);
             }
         }
 
-        if self.tx_cmd.send(env.clone()).is_err() {
+        if self.inner.tx_cmd.send(env.clone()).is_err() {
             error!("Failed to send envelope");
             return self.encode_ack_envelope(&env.uid, false);
         }
 
-        info!("Submitted env message");
+        self.wake();
+
         self.encode_ack_envelope(&env.uid, true)
     }
 
     pub fn try_recv_command(&self) -> Option<Envelope> {
-        self.rx_cmd.try_recv().ok()
+        self.inner.rx_cmd.try_recv().ok()
     }
 
     pub fn publish_event(&self, env: Envelope) {
-        info!("Publishing event");
+        debug!(
+            "Publishing event: {} {:?}",
+            env.uid,
+            env.body.as_ref().unwrap()
+        );
         let mut out = Vec::with_capacity(env.encoded_len());
         if env.encode(&mut out).is_ok() {
-            let _ = self.tx_evt.send(out);
-            info!("Published event");
+            let _ = self.inner.tx_evt.send(out);
         }
     }
 
     pub fn try_poll_event_bytes(&self) -> Option<Vec<u8>> {
-        self.rx_evt.try_recv().ok()
+        self.inner.rx_evt.try_recv().ok()
     }
 
     fn encode_ack_envelope(&self, uid: &str, ok: bool) -> Vec<u8> {

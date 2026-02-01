@@ -1170,6 +1170,7 @@ version = "0.1.0"
 dependencies = [
  "android-activity",
  "crossbeam-channel",
+ "galileo",
  "gpsd_proto",
  "irox-winlocation-api",
  "jni",
@@ -1178,12 +1179,15 @@ dependencies = [
  "ndk",
  "ndk-context",
  "ndk-sys",
+ "parking_lot 0.12.5",
  "prost 0.14.3",
  "prost-build 0.14.3",
  "prost-types 0.14.3",
  "rand 0.9.2",
  "serde",
+ "serde_json",
  "serialport",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

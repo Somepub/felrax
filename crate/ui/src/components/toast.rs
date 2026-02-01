@@ -1,7 +1,7 @@
 use eframe::egui::WidgetText;
 use egui_toast::ToastKind;
 
-struct Toast {}
+pub struct Toast {}
 
 impl Toast {
     pub fn error(e: &str) -> egui_toast::Toast {

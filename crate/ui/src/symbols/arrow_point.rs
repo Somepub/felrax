@@ -18,8 +18,6 @@ const STEPS: usize = 256;
 pub struct ArrowPointSymbol {
     heading_idx: Arc<AtomicU16>,
     outline_enabled: Arc<AtomicBool>,
-
-    // precomputed, owned paints (NO borrows)
     halo_on: Arc<Vec<PointPaint<'static>>>,
     main_on: Arc<Vec<PointPaint<'static>>>,
     halo_off: Arc<Vec<PointPaint<'static>>>,

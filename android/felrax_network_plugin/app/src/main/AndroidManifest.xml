@@ -1,25 +1,28 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.felrax.networkplugin">
 
     <uses-permission android:name="android.permission.INTERNET" />
-
-    <queries>
-        <package android:name="ee.felrax.android" />
-        <intent>
-            <action android:name="ee.felrax.android.ipc.BIND_BUS" />
-        </intent>
-    </queries>
-
     <application
-        android:label="Felrax Network Plugin"
-        android:exported="true">
+        android:allowBackup="false"
+        android:label="Felrax Network Plugin">
 
-        <activity android:name=".MainActivity"
+
+        <service
+            android:name=".NetworkPluginService"
             android:exported="true">
+
             <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
+                <action android:name="ee.felrax.PLUGIN" />
             </intent-filter>
-        </activity>
+
+            <meta-data
+                android:name="felrax.plugin.id"
+                android:value="network" />
+
+            <meta-data
+                android:name="felrax.plugin.name"
+                android:value="Simple Network Plugin" />
+            <meta-data android:name="felrax.plugin.version" android:value="1.0.0"/>
+        </service>
 
     </application>
 </manifest>

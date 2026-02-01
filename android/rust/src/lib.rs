@@ -4,6 +4,7 @@ use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::device::Device;
 use felrax_core::gps::{GpsLocation, GpsManager};
+use felrax_core::plugin::jni::init_discovery_from_app;
 use felrax_ui::{create_draw_handler, create_marker_handler, create_selection_handler, FelraxUi};
 use galileo::Map;
 use galileo::{
@@ -20,16 +21,20 @@ use wgpu::Backends;
 
 #[no_mangle]
 pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
+    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Debug));
 
+    init_discovery_from_app(&app);
     let plugin_bus = felrax_core::plugin::get_host_bus();
-    let device = Device::new();
 
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
+
     let data_dir = app.internal_data_path().unwrap();
 
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
+
+    let device = Device::new(&data_dir);
+    let _ = felrax_core::text::init_text_service();
 
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(&tile_cache_dir.clone())
@@ -60,7 +65,7 @@ pub fn android_main(app: AndroidApp) {
     let marker_handler = create_marker_handler(
         marker_meta,
         layer_manager.clone(),
-        plugin_bus.clone(),
+        Some(plugin_bus.clone()),
         device.clone(),
     );
     let feature_action_handler =
@@ -80,14 +85,6 @@ pub fn android_main(app: AndroidApp) {
         WgpuSetup::Existing(_) => {}
     }
 
-    let gps_manager = GpsManager::new();
-    gps_manager.set_location_callback(move |location: GpsLocation| {
-        let _ = gps_tx.send(location);
-    });
-    gps_manager
-        .start_location_updates(&app)
-        .expect("Failed to start GPS");
-
     InitBuilder::new(map)
         .with_native_options(native_options)
         .with_logging(false)
@@ -97,6 +94,30 @@ pub fn android_main(app: AndroidApp) {
             Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
         .with_app_builder(move |mut map_state, cc| {
+            let repaint_ctx = cc.egui_ctx.clone();
+            let gps_manager = GpsManager::new();
+
+            gps_manager.set_location_callback({
+                let repaint_ctx = repaint_ctx.clone();
+                move |location: GpsLocation| {
+                    let _ = gps_tx.send(location);
+                    repaint_ctx.request_repaint();
+                }
+            });
+
+            gps_manager
+                .start_location_updates(&app)
+                .expect("Failed to start GPS");
+
+            plugin_bus.set_wake_hook({
+                let ctx = cc.egui_ctx.clone();
+                let waker = app.create_waker();
+                move || {
+                    ctx.request_repaint();
+                    waker.wake();
+                }
+            });
+
             Box::new(FelraxUi::new(
                 map_state,
                 cc,
@@ -105,7 +126,7 @@ pub fn android_main(app: AndroidApp) {
                 overlay_state.clone(),
                 menu_state.clone(),
                 device.clone(),
-                plugin_bus.clone(),
+                Some(plugin_bus.clone()),
             ))
         })
         .init()

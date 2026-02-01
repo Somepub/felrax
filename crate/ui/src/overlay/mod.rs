@@ -1,6 +1,7 @@
 pub mod drawing;
 pub mod layer;
 pub mod marker;
+pub mod pli;
 pub mod selection;
 pub mod self_marker;
 
@@ -29,6 +30,7 @@ use crate::{
         drawing::{DrawMeta, DrawMetaHandle},
         layer::LayerManager,
         marker::{MarkerMeta, MarkerMetaHandle, MarkerMode},
+        pli::{Pli, PliHandle},
         selection::SelectionItemsHandle,
         self_marker::{SelfMarker, SelfMarkerRef},
     },
@@ -98,6 +100,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
 
 pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
     let dpi_scale = map.view().dpi_scale_factor();
+    #[allow(unused_mut)]
     let mut diameter = desired_px / dpi_scale;
 
     // Android devices typically have much higher density so shrink the symbol size
@@ -117,9 +120,10 @@ pub struct Overlay {
     pub layer_manager: LayerManager,
     pub self_marker: SelfMarkerRef,
     pub selection_items: SelectionItemsHandle,
+    pub pli: PliHandle,
 }
 
-pub type OverlayState = Arc<RwLock<Overlay>>;
+pub type OverlayHandle = Arc<RwLock<Overlay>>;
 
 impl Overlay {
     pub fn new() -> Self {
@@ -148,6 +152,7 @@ impl Overlay {
         };
 
         let self_marker = Arc::new(RwLock::new(SelfMarker::new()));
+        let pli = Arc::new(RwLock::new(Pli::new()));
 
         Self {
             draw_meta: Arc::new(RwLock::new(draw_meta)),
@@ -156,6 +161,7 @@ impl Overlay {
             layer_manager,
             self_marker,
             selection_items: Arc::new(RwLock::new(HashMap::new())),
+            pli,
         }
     }
 
@@ -163,6 +169,12 @@ impl Overlay {
         self.self_marker
             .write()
             .init_layer(map, &self.layer_manager);
+    }
+
+    pub fn init_pli_layer(&mut self, map: &mut galileo::Map) {
+        self.pli
+            .write()
+            .init_layer(map, &self.layer_manager, map.view().dpi_scale_factor());
     }
 
     pub fn add_shape(

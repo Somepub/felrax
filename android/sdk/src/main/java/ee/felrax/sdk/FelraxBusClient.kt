@@ -4,7 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import java.util.concurrent.CopyOnWriteArrayList
 import ee.felrax.android.ipc.IFelraxBus
@@ -44,16 +46,7 @@ class FelraxBusClient private constructor(
 
     companion object {
         private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        fun try_connect(busHandle: Long, onConnected: (FelraxBusClient) -> Unit, onError: (Throwable) -> Unit, appCtx: Context, service: IBinder) {
-            try {
-                val bus = IFelraxBus.Stub.asInterface(service)
-                val client = FelraxBusClient(appCtx, bus, busHandle)
-                bus.registerListener(busHandle, client.stubListener)
-                onConnected(client)
-            } catch (t: Throwable) {
-                onError(t)
-            }
-        }
+
         fun connect(
             context: Context,
             hostPackage: String,
@@ -61,33 +54,44 @@ class FelraxBusClient private constructor(
             onConnected: (FelraxBusClient) -> Unit,
             onError: (Throwable) -> Unit
         ): ServiceConnection {
-            val retryMs: Long = 1000
+
             val appCtx = context.applicationContext
-            val intent = Intent("ee.felrax.android.ipc.BIND_BUS").apply { setPackage(hostPackage) }
+            val handler = Handler(Looper.getMainLooper())
+            val intent = Intent("ee.felrax.android.ipc.BIND_BUS").apply {
+                setPackage(hostPackage)
+            }
 
-            val conn = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                    try_connect(busHandle, onConnected, onError, appCtx, service)
-                }
+            lateinit var conn: ServiceConnection
 
-                override fun onServiceDisconnected(name: ComponentName) {
-                    Log.i("felrax-sdk", "Faild to connect to service, retrying..")
-                    handler.postDelayed({
-                        if (bus == null) {
-                            Log.w("felrax-sdk", "Bus not usable yet, retrying")
-                            try {
-                                busConn?.let { unbindService(it) }
-                            } catch (_: Throwable) {}
-                            busConn = null
-                            connectBusWithRetry()
-                        }
-                    }, retryMs)
+            fun bind() {
+                val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+                if (!ok) {
+                    handler.postDelayed({ bind() }, 1000)
                 }
             }
 
-            val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
-            if (!ok) onError(IllegalStateException("bindService returned false"))
+            conn = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                    try {
+                        val bus = IFelraxBus.Stub.asInterface(service)
+                        val client = FelraxBusClient(appCtx, bus, busHandle)
+                        bus.registerListener(busHandle, client.stubListener)
+                        onConnected(client)
+                    } catch (t: Throwable) {
+                        onError(t)
+                        handler.postDelayed({ bind() }, 1000)
+                    }
+                }
+
+                override fun onServiceDisconnected(name: ComponentName) {
+                    Log.w("felrax-sdk", "Bus disconnected, retrying")
+                    handler.postDelayed({ bind() }, 1000)
+                }
+            }
+
+            bind()
             return conn
         }
+
     }
 }

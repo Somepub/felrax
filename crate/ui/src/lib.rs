@@ -1,26 +1,26 @@
 mod components;
 mod overlay;
-mod plugin;
 mod storage;
 mod symbols;
 mod util;
 
 use egui_toast::Toasts;
 use felrax_core::device::Device;
+use felrax_core::plugin::discover::PluginDiscovery;
 use galileo::Map;
 use galileo::error::GalileoError;
-use log::{debug, error, info};
+use log::{debug, error};
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
 use thiserror::Error;
 
 // Not sure if "overlay" is best module to use here
-pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
+pub use overlay::drawing::{
+    DrawingInProgressHandle, DrawingMode, create_draw_handler, update_draw_outline,
+};
 pub use overlay::marker::create_marker_handler;
 pub use overlay::selection::create_selection_handler;
-use plugin::apply_plugin_command;
 
 use felrax_core::gps::GpsLocation;
 use felrax_core::plugin::bus::PluginBus;
@@ -29,11 +29,14 @@ use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons, Toast
 use eframe::egui::{Align2, CentralPanel, Context, Direction};
 use galileo_egui::{EguiMap, EguiMapState};
 
-use crate::components::{FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, ScaleBar};
-use crate::plugin::PluginFeatureIndex;
+use crate::components::{
+    FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, Plugins, ScaleBar,
+};
+use crate::util::plugin::PluginFeatureIndex;
+use crate::util::polling;
 use crate::{
     components::{TileSwitch, UiState, UiStateHandle, get_main_frame},
-    overlay::{Overlay, OverlayState},
+    overlay::{Overlay, OverlayHandle},
     storage::AppStorage,
     util::tile_layer::{BaseTile, switch_base_layer},
 };
@@ -48,32 +51,66 @@ pub enum UiError {
 
     #[error("Unsupported geometry: {0}")]
     UnsupportedGeom(String),
-
-    #[error("Protobuf conversion error: {0}")]
-    ProtoConversion(String),
-
-    #[error("Layer operation failed: {0}")]
-    LayerOp(String),
 }
 
 pub struct FelraxUi {
     map_state: EguiMapState,
     storage: AppStorage,
     menu_state: UiStateHandle,
-    overlay_state: OverlayState,
+    overlay_state: OverlayHandle,
     gps_rx: Receiver<GpsLocation>,
     current_gps: Option<RwLock<GpsLocation>>,
     tile_cache_dir: std::path::PathBuf,
     base_tile: BaseTile,
-    plugin_bus: Arc<PluginBus>,
+    plugin_bus: Option<Arc<PluginBus>>,
     plugin_index: PluginFeatureIndex,
     device: Device,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
 
+impl polling::PollingAccess for FelraxUi {
+    fn with_plugin_ctx<R>(
+        &mut self,
+        f: impl FnOnce(
+            Option<&PluginBus>,
+            &OverlayHandle,
+            &mut EguiMapState,
+            &mut PluginFeatureIndex,
+            &Device,
+        ) -> R,
+    ) -> R {
+        f(
+            self.plugin_bus.as_deref(),
+            &self.overlay_state,
+            &mut self.map_state,
+            &mut self.plugin_index,
+            &self.device,
+        )
+    }
+
+    fn with_gps_ctx<R>(
+        &mut self,
+        f: impl FnOnce(
+            Option<&PluginBus>,
+            &Device,
+            &OverlayHandle,
+            &Receiver<GpsLocation>,
+            &mut Option<RwLock<GpsLocation>>,
+        ) -> R,
+    ) -> R {
+        f(
+            self.plugin_bus.as_deref(),
+            &self.device,
+            &self.overlay_state,
+            &self.gps_rx,
+            &mut self.current_gps,
+        )
+    }
+}
+
 impl FelraxUi {
-    pub fn create_initial_map_with_layers(map: Map) -> (Map, OverlayState, UiStateHandle) {
+    pub fn create_initial_map_with_layers(map: Map) -> (Map, OverlayHandle, UiStateHandle) {
         let overlay_state = Arc::new(RwLock::new(Overlay::new()));
         let menu_state: UiStateHandle = Arc::new(RwLock::new(UiState::new()));
 
@@ -85,10 +122,10 @@ impl FelraxUi {
         cc: &eframe::CreationContext<'_>,
         gps_rx: Receiver<GpsLocation>,
         tile_cache_dir: std::path::PathBuf,
-        overlay_state: OverlayState,
+        overlay_state: OverlayHandle,
         menu_state: UiStateHandle,
         device: Device,
-        plugin_bus: Arc<PluginBus>,
+        plugin_bus: Option<Arc<PluginBus>>,
     ) -> Self {
         let plugin_index = PluginFeatureIndex::default();
 
@@ -97,6 +134,7 @@ impl FelraxUi {
         let base_tile = BaseTile::Osm;
 
         let mut overlay = overlay_state.write();
+        overlay.init_pli_layer(map_state.map_mut());
         overlay.init_self_marker_layer(map_state.map_mut());
 
         let mut storage: AppStorage = cc
@@ -106,10 +144,12 @@ impl FelraxUi {
 
         let device = storage.load_device(device);
 
-        // This "renders" device to UI
-        // TODO:: find a better way
-        cc.egui_ctx
-            .request_repaint_after(std::time::Duration::from_millis(100));
+        let plugins = PluginDiscovery::discover_plugins();
+        for p in &plugins {
+            if storage.is_plugin_enabled(&p.id) {
+                PluginDiscovery::start_plugin(p);
+            }
+        }
 
         Self {
             map_state,
@@ -134,47 +174,19 @@ impl eframe::App for FelraxUi {
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        while let Some(env) = self.plugin_bus.try_recv_command() {
-            info!("Received plugin command: {:?}", env);
-            if let Some(evt) = apply_plugin_command(
-                &self.overlay_state.read().layer_manager,
-                self.map_state.map_mut(),
-                &mut self.plugin_index,
-                env,
-            ) {
-                self.map_state.request_redraw();
-                info!("Plugin command processed");
-            }
-        }
+        //debug!("UI update tick");
+        polling::poll_and_schedule(ctx, self);
 
-        // There is probably a better way to do this, but it works for now.
-        // This is needed so marker renders without panning the map.
-        ctx.request_repaint_after(Duration::from_millis(500));
-
-        let overlay = self.overlay_state.read();
-
-        {
-            while let Ok(loc) = self.gps_rx.try_recv() {
-                //info!("UI Received GPS location: {:?}", loc);
-                overlay.self_marker.write().update_my_position(
-                    loc.latitude,
-                    loc.longitude,
-                    loc.heading_deg.unwrap_or(0.0),
-                );
-                self.current_gps = Some(RwLock::new(loc));
-            }
-        }
-
-        {
-            let res = self.map_state.map().view().resolution();
-            let outline_on = res > 0.8;
-
-            overlay.self_marker.write().set_outline_enabled(outline_on);
-
-            if outline_on {
-                self.map_state.request_redraw();
-            }
-        }
+        let (draw_meta, drawing_in_progress, marker_meta, selection_items, layer_manager) = {
+            let overlay = self.overlay_state.read();
+            (
+                overlay.draw_meta.clone(),
+                overlay.drawing_in_progress.clone(),
+                overlay.marker_meta.clone(),
+                overlay.selection_items.clone(),
+                overlay.layer_manager.clone(),
+            )
+        };
 
         let mut toasts = Toasts::new()
             .anchor(Align2::RIGHT_BOTTOM, (-10.0, -10.0))
@@ -187,19 +199,15 @@ impl eframe::App for FelraxUi {
 
                 MenuIcons::new(self.menu_state.clone()).show(ui);
 
-                DrawingIndicator::new(
-                    overlay.draw_meta.clone(),
-                    overlay.drawing_in_progress.clone(),
-                )
-                .show(ui);
+                DrawingIndicator::new(draw_meta.clone(), drawing_in_progress.clone()).show(ui);
 
-                FeatureSelectionPopup::new(self.menu_state.clone(), overlay.draw_meta.clone())
-                    .show(ui);
+                FeatureSelectionPopup::new(self.menu_state.clone(), draw_meta.clone()).show(ui);
 
-                MarkerIndicator::new(overlay.marker_meta.clone()).show(ui);
+                MarkerIndicator::new(marker_meta.clone()).show(ui);
 
-                MarkerSelectionPopup::new(self.menu_state.clone(), overlay.marker_meta.clone())
-                    .show(ui);
+                MarkerSelectionPopup::new(self.menu_state.clone(), marker_meta.clone()).show(ui);
+
+                Plugins::new(self.menu_state.clone(), &self.storage).show(ui, &mut self.storage);
 
                 TileSwitch {
                     menu_state: self.menu_state.clone(),
@@ -212,7 +220,7 @@ impl eframe::App for FelraxUi {
                         Ok(tile) => debug!("Base layer switched to {}", tile),
                         Err(e) => {
                             error!("Failed to switch base layer: {}", e);
-                            Toast::e(e)
+                            Toast::error(&e.to_string());
                         }
                     },
                 }
@@ -220,8 +228,8 @@ impl eframe::App for FelraxUi {
 
                 FeatureActionPopup::new(
                     self.menu_state.clone(),
-                    overlay.selection_items.clone(),
-                    overlay.layer_manager.clone(),
+                    selection_items.clone(),
+                    layer_manager.clone(),
                 )
                 .show(ui);
 

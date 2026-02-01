@@ -4,7 +4,5 @@ pub mod felrax_message {
 
 pub mod device;
 pub mod gps;
-pub mod pli;
 pub mod plugin;
-
-use crate::plugin::bus::PluginBus;
+pub mod text;
