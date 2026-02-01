@@ -1,20 +1,38 @@
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use felrax_core::device::Device;
+use felrax_core::plugin::PluginError;
 use galileo::layer::FeatureId;
 use galileo::{Color, Map};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
-use prost_types::Timestamp;
 
-use felrax_core::felrax_message::{
-    Envelope, Event, FeatureAdded, FeatureRemoved, Version, command, envelope, event,
-    feature as proto_feature,
-};
+use felrax_core::felrax_message::{Envelope, command, envelope, feature as proto_feature};
+use log::debug;
 
 use crate::overlay::layer::LayerManager;
-use crate::overlay::{LayerType, Overlay, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter};
+use crate::overlay::pli::PliHandle;
+use crate::overlay::{
+    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter,
+};
+
+pub enum PluginAction {
+    Shape {
+        uid: String,
+        kind: LayerType,
+        feature: ShapeFeature,
+    },
+    Remove {
+        uid: String,
+    },
+    PliUpdate {
+        uid: String,
+        callsign: String,
+        lat: f64,
+        lon: f64,
+    },
+}
 
 #[derive(Default)]
 pub struct PluginFeatureIndex {
@@ -25,52 +43,74 @@ pub fn apply_plugin_command(
     layer_manager: &LayerManager,
     map: &mut Map,
     index: &mut PluginFeatureIndex,
+    overlay_state: &OverlayHandle,
     env: Envelope,
-) -> Option<Envelope> {
-    let uid = env.uid.clone();
-
-    let Some(envelope::Body::Command(cmd)) = env.body else {
-        return None;
+    device: &Device,
+) -> Result<(), PluginError> {
+    let Some(envelope::Body::Command(cmd_body)) = env.body else {
+        return Err(PluginError::InvalidPluginBody);
     };
 
-    match cmd.cmd {
+    match cmd_body.cmd {
         Some(command::Cmd::AddFeature(add)) => {
-            let feature_msg = add.feature?;
-            let (kind, shape) = shape_from_proto(map, feature_msg.clone())?;
+            let feature_msg = add.feature.ok_or(PluginError::MissingFeature)?;
 
-            let id = Overlay::add_shape(layer_manager, map, kind, shape);
-            index.by_uid.insert(feature_msg.uid.clone(), (kind, id));
+            debug!(
+                "Adding feature: {} {:?}",
+                feature_msg.uid,
+                feature_msg.geom.as_ref()
+            );
 
-            Some(event_envelope_feature_added(&uid, feature_msg))
+            match feature_msg.geom.clone().ok_or(PluginError::MissingGeom)? {
+                proto_feature::Geom::Pli(pli) => {
+                    let pos = feature_msg.pos.ok_or(PluginError::MissingPos)?;
+                    if device.uid != env.sender_uid {
+                        overlay_state.write().pli.write().update_from_proto(
+                            feature_msg.uid.clone(),
+                            pli.callsign.clone(),
+                            pos.lat,
+                            pos.lon,
+                            map,
+                            &layer_manager,
+                        );
+                    }
+                }
+
+                _ => {
+                    let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
+                    let kind = get_geo_kind(&feature_msg)?;
+                    let id = Overlay::add_shape(layer_manager, map, kind, shape);
+                    index.by_uid.insert(feature_msg.uid.clone(), (kind, id));
+                }
+            }
         }
 
         Some(command::Cmd::RemoveFeature(rem)) => {
-            let Some((kind, id)) = index.by_uid.remove(&rem.uid) else {
-                return None;
-            };
-            Overlay::remove_shape(layer_manager, map, kind, id);
-            Some(event_envelope_feature_removed(&uid, rem.uid))
+            if let Some((kind, id)) = index.by_uid.remove(&rem.uid) {
+                Overlay::remove_shape(layer_manager, map, kind, id);
+            }
         }
 
-        None => None,
-    }
+        None => return Err(PluginError::InvalidPluginCommand),
+    };
+
+    Ok(())
 }
 
 impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
-    type Error = &'static str;
+    type Error = PluginError;
 
     fn try_from(
         (f, map): (felrax_core::felrax_message::Feature, &Map),
-    ) -> Result<Self, Self::Error> {
+    ) -> Result<Self, PluginError> {
         let style_msg = f.style.unwrap_or_default();
         let rgba_msg = style_msg.rgba.unwrap_or_default();
 
-        match f.geom.ok_or("missing geom")? {
+        match f.geom.ok_or(PluginError::MissingGeom)? {
             proto_feature::Geom::Dot(_p) => {
-                let ll = f.pos.ok_or("missing pos for dot")?;
-                let pos = Point2::new(ll.lat, ll.lon);
-                let size =
-                    crate::overlay::screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
+                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
+                let pos = Point2::new(env_pos.lat, env_pos.lon);
+                let size = screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(pos),
@@ -87,8 +127,8 @@ impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
             }
 
             proto_feature::Geom::Rectangle(r) => {
-                let center_ll = f.pos.ok_or("missing pos for rectangle")?;
-                let center = latlon_to_epsg3857(center_ll.lat, center_ll.lon);
+                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
+                let center = Point2::new(env_pos.lat, env_pos.lon);
 
                 let half_w = (r.width_m as f64) * 0.5;
                 let half_h = (r.height_m as f64) * 0.5;
@@ -129,8 +169,8 @@ impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
             }
 
             proto_feature::Geom::Circle(c) => {
-                let center_ll = f.pos.ok_or("missing pos for circle")?;
-                let center = latlon_to_epsg3857(center_ll.lat, center_ll.lon);
+                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
+                let center = Point2::new(env_pos.lat, env_pos.lon);
 
                 let radius = c.radius_m as f64;
                 let n = 64usize;
@@ -176,51 +216,19 @@ impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
                 })
             }
 
-            proto_feature::Geom::Text(_t) => Err("text geom not supported"),
+            proto_feature::Geom::Text(_t) => todo!("text geom not supported"),
+            _ => todo!("unsupported geom type"),
         }
     }
 }
 
-fn latlon_to_epsg3857(lat: f64, lon: f64) -> Point2 {
-    let x = lon * 20037508.34 / 180.0;
-    let y = ((90.0 + lat) * std::f64::consts::PI / 360.0).tan().ln() * 20037508.34
-        / std::f64::consts::PI;
-    Point2::new(x, y)
-}
-
-fn now_ts() -> Timestamp {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    Timestamp {
-        seconds: d.as_secs() as i64,
-        nanos: 0,
-    }
-}
-
-fn event_envelope_feature_added(
-    req_uid: &str,
-    f: felrax_core::felrax_message::Feature,
-) -> Envelope {
-    Envelope {
-        version: Version::Version1 as i32,
-        uid: format!("evt:{req_uid}"),
-        ts: Some(now_ts()),
-        sender_uid: "host".to_string(),
-        body: Some(envelope::Body::Event(Event {
-            ev: Some(event::Ev::FeatureAdded(FeatureAdded { feature: Some(f) })),
-        })),
-    }
-}
-
-fn event_envelope_feature_removed(req_uid: &str, uid: String) -> Envelope {
-    Envelope {
-        version: Version::Version1 as i32,
-        uid: format!("evt:{req_uid}"),
-        ts: Some(now_ts()),
-        sender_uid: "host".to_string(),
-        body: Some(envelope::Body::Event(Event {
-            ev: Some(event::Ev::FeatureRemoved(FeatureRemoved { uid })),
-        })),
+fn get_geo_kind(f: &felrax_core::felrax_message::Feature) -> Result<LayerType, PluginError> {
+    match f.geom.as_ref() {
+        Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
+        Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
+        None => Err(PluginError::MissingGeom),
+        Some(_) => todo!("unsupported geom type"),
     }
 }

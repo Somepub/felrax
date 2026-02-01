@@ -1,29 +1,49 @@
+use felrax_core::felrax_message::Pli as PliEntry;
+use galileo_types::geometry::Geom;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
-use galileo::Map;
 use galileo::layer::FeatureLayer;
 use galileo::layer::feature_layer::FeatureLayerOptions;
+use galileo::{Map, layer::feature_layer::Feature};
 use galileo_types::cartesian::Point2;
 use galileo_types::geo::Crs;
 use galileo_types::geometry_type::CartesianSpace2d;
 
 use crate::{
     overlay::{ShapeFeature, ShapeSymbol},
-    symbols::arrow_point::ArrowPointSymbol,
+    symbols::{arrow_point::ArrowPointSymbol, pli_point::PliArrowSymbol},
 };
+
+// cant use proto type
+#[derive(Debug, Clone)]
+pub struct PliFeature {
+    pub uid: String,
+    pub callsign: String,
+    pub geom: Geom<Point2>,
+}
+
+impl Feature for PliFeature {
+    type Geom = Geom<Point2>;
+
+    fn geometry(&self) -> &Self::Geom {
+        &self.geom
+    }
+}
 
 pub type DrawLayer = Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
 pub type MarkerLayer =
     Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
 pub type SelfMarkerLayer =
     Arc<RwLock<FeatureLayer<Point2, Point2, ArrowPointSymbol, CartesianSpace2d>>>;
+pub type PliLayer = Arc<RwLock<FeatureLayer<Point2, PliFeature, PliArrowSymbol, CartesianSpace2d>>>;
 
 #[derive(Clone, Default)]
 pub struct CurrentLayers {
     pub self_marker_layer: Option<SelfMarkerLayer>,
     pub draw_layer: Option<DrawLayer>,
     pub marker_layer: Option<MarkerLayer>,
+    pub pli_layer: Option<PliLayer>,
 }
 pub type CurrentLayersState = Arc<RwLock<CurrentLayers>>;
 
@@ -102,6 +122,22 @@ impl LayerManager {
 
         map.add_layer(layer.clone());
         self.state.write().self_marker_layer = Some(layer.clone());
+        layer
+    }
+
+    pub fn set_pli_layer(&self, map: &mut Map, symbol: PliArrowSymbol) -> PliLayer {
+        if let Some(existing) = self.state.read().pli_layer.clone() {
+            return existing;
+        }
+
+        let layer: PliLayer = Arc::new(RwLock::new(FeatureLayer::new(
+            Vec::new(),
+            symbol,
+            Crs::EPSG3857,
+        )));
+
+        map.add_layer(layer.clone());
+        self.state.write().pli_layer = Some(layer.clone());
         layer
     }
 }

@@ -2,18 +2,16 @@ use eframe::egui::Color32;
 use felrax_core::device::Device;
 use felrax_core::felrax_message::feature::Geom as ProtoGeom;
 use felrax_core::felrax_message::{
-    Dot, Envelope, Event, Feature, FeatureAdded, Point as ProtoPoint, Rgba as ProtoRgba, Style,
-    Version, envelope, event,
+    Dot, Envelope, Event, Feature, FeatureAdded, Pli, Point as ProtoPoint, Rgba as ProtoRgba,
+    Style, Version, envelope, event,
 };
 use felrax_core::plugin::bus::PluginBus;
-use galileo::layer::feature_layer::Feature as _;
 use galileo_types::cartesian::CartesianPoint2d;
 use log::info;
 use parking_lot::RwLock;
 use prost_types::Timestamp;
 use short_uuid::short;
 use std::fmt::Debug;
-use std::hash::Hash;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,7 +51,7 @@ pub type MarkerMetaHandle = Arc<RwLock<MarkerMeta>>;
 pub fn create_marker_handler(
     marker_meta: Arc<RwLock<MarkerMeta>>,
     layer_manager: LayerManager,
-    plugin_bus: Arc<PluginBus>,
+    plugin_bus: Option<Arc<PluginBus>>,
     device: Device,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
@@ -99,15 +97,19 @@ pub fn create_marker_handler(
                 info!("Feature added, id: {:?}", dot_id);
                 layer.read().update_feature(dot_id);
 
-                let env = feature_added_point(
-                    &device.uid,
-                    &dot_id.uuid_string(),
-                    position.x(),
-                    position.y(),
-                    meta.size,
-                    meta.color,
-                );
-                plugin_bus.publish_event(env);
+                if let Some(ref bus) = plugin_bus {
+                    let env = feature_added_point(
+                        &device.uid,
+                        &dot_id.uuid_string(),
+                        position.x(),
+                        position.y(),
+                        meta.size,
+                        meta.color,
+                    );
+                    bus.publish_event(env);
+                }
+
+                map.redraw();
 
                 EventPropagation::Stop
             }
@@ -151,6 +153,34 @@ pub fn feature_added_point(
         }),
         pos: Some(ProtoPoint { lat, lon }),
         geom: Some(ProtoGeom::Dot(Dot::default())),
+    };
+
+    Envelope {
+        version: Version::Version1 as i32,
+        uid: short!().to_string(),
+        ts: Some(now_ts()),
+        sender_uid: sender_uid.to_string(),
+        body: Some(envelope::Body::Event(Event {
+            ev: Some(event::Ev::FeatureAdded(FeatureAdded {
+                feature: Some(feature),
+            })),
+        })),
+    }
+}
+
+pub fn feature_added_pli(
+    sender_uid: &str,
+    feature_uid: &str,
+    lat: f64,
+    lon: f64,
+    uid: String,
+    callsign: String,
+) -> Envelope {
+    let feature = Feature {
+        uid: feature_uid.to_string(),
+        style: None,
+        pos: Some(ProtoPoint { lat, lon }),
+        geom: Some(ProtoGeom::Pli(Pli { uid, callsign })),
     };
 
     Envelope {

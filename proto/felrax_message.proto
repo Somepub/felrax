@@ -70,6 +70,7 @@ message Feature {
     Rectangle rectangle = 11;
     Circle circle = 12;
     Text text = 13;
+    Pli pli = 14;
   }
 }
 
@@ -106,6 +107,11 @@ message Circle {
 
 message Text {
   string value = 1;
+}
+
+message Pli {
+  string uid = 1;
+  string callsign = 2;
 }
 
 service FelraxBus {

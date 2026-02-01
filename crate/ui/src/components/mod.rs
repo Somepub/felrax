@@ -5,6 +5,7 @@ mod info;
 mod marker_indicator;
 mod marker_selection_popup;
 mod menu_icons;
+mod plugins;
 mod scale_bar;
 mod tile_switch;
 mod toast;
@@ -20,6 +21,7 @@ pub use info::Info;
 pub use marker_indicator::MarkerIndicator;
 pub use marker_selection_popup::MarkerSelectionPopup;
 pub use menu_icons::MenuIcons;
+pub use plugins::Plugins;
 pub use scale_bar::ScaleBar;
 pub use tile_switch::TileSwitch;
 pub use toast::Toast;
@@ -64,6 +66,14 @@ pub struct UiState {
     pub show_draw_selection: bool,
     pub show_marker_selection: bool,
     pub show_feature_action: bool,
+    pub show_plugins_selection: bool,
+}
+
+pub enum Panel {
+    Marker,
+    Tiles,
+    Drawer,
+    Plugins,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -75,6 +85,30 @@ impl UiState {
             show_draw_selection: false,
             show_marker_selection: false,
             show_feature_action: false,
+            show_plugins_selection: false,
+        }
+    }
+
+    pub fn toggle_panel(&mut self, panel: Panel) {
+        let was_open = match panel {
+            Panel::Marker => self.show_marker_selection,
+            Panel::Tiles => self.show_tiles_overlay,
+            Panel::Drawer => self.show_draw_selection,
+            Panel::Plugins => self.show_plugins_selection,
+        };
+
+        self.show_marker_selection = false;
+        self.show_tiles_overlay = false;
+        self.show_draw_selection = false;
+        self.show_plugins_selection = false;
+
+        if !was_open {
+            match panel {
+                Panel::Marker => self.show_marker_selection = true,
+                Panel::Tiles => self.show_tiles_overlay = true,
+                Panel::Drawer => self.show_draw_selection = true,
+                Panel::Plugins => self.show_plugins_selection = true,
+            }
         }
     }
 }

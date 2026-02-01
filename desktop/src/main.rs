@@ -14,11 +14,14 @@ fn main() {
     let cache_path = PathBuf::from(".tile_cache");
     #[cfg(not(debug_assertions))]
     let cache_path = std::env::temp_dir().join("felrax_tile_cache");
+    let device_path = PathBuf::from("./");
+    let _ = felrax_core::text::init_text_service();
+
     let raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(cache_path.clone())
         .build()
         .expect("failed to create layer");
-    let device = device::Device::new();
+    let device = device::Device::new(device_path);
 
     let init_map = MapBuilder::default()
         .with_latlon(59.437, 24.7536)
@@ -40,17 +43,10 @@ fn main() {
     };
 
     let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
-    let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
+    let marker_handler =
+        create_marker_handler(marker_meta, layer_manager.clone(), None, device.clone());
     let feature_action_handler =
         create_selection_handler(menu_state.clone(), overlay_state.clone());
-
-    let gps_manager = GpsManager::new();
-    gps_manager.set_location_callback(move |location: GpsLocation| {
-        let _ = gps_tx.send(location);
-    });
-    gps_manager
-        .start_location_updates()
-        .expect("Failed to start GPS");
 
     let mut native_options = eframe::NativeOptions::default();
     // Prevent tiny window when app starts
@@ -64,6 +60,21 @@ fn main() {
             Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
         .with_app_builder(move |map_state, cc| {
+            let repaint_ctx = cc.egui_ctx.clone();
+            let gps_manager = GpsManager::new();
+
+            gps_manager.set_location_callback({
+                let repaint_ctx = repaint_ctx.clone();
+                move |location: GpsLocation| {
+                    let _ = gps_tx.send(location);
+                    repaint_ctx.request_repaint();
+                }
+            });
+
+            gps_manager
+                .start_location_updates()
+                .expect("Failed to start GPS");
+
             Box::new(FelraxUi::new(
                 map_state,
                 cc,
@@ -71,7 +82,8 @@ fn main() {
                 cache_path.clone(),
                 overlay_state.clone(),
                 menu_state.clone(),
-                device,
+                device.clone(),
+                None,
             ))
         })
         .init()

@@ -1,5 +1,5 @@
 use galileo::Map;
-use galileo::layer::{FeatureId, FeatureLayer};
+use galileo::layer::FeatureId;
 
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geo::{Crs, NewGeoPoint};
@@ -103,9 +103,11 @@ impl SelfMarker {
         layer.write().update_feature(FeatureId::from(id));
     }
 
-    pub fn set_outline_enabled(&mut self, enabled: bool) {
-        if self.outline_enabled.swap(enabled, Ordering::Relaxed) != enabled {
+    pub fn set_outline_enabled(&mut self, enabled: bool) -> bool {
+        let changed = self.outline_enabled.swap(enabled, Ordering::Relaxed) != enabled;
+        if changed {
             self.invalidate();
         }
+        changed
     }
 }

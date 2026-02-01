@@ -5,12 +5,11 @@ use galileo::{Color, Map};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
-use log::info;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
 use crate::overlay::layer::LayerManager;
-use crate::overlay::{ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter};
+use crate::overlay::{OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub enum DrawingMode {
@@ -104,6 +103,8 @@ pub fn create_draw_handler(
                     in_progress.temp_marker_id = Some(temp_dot_id);
                     layer.read().update_feature(temp_dot_id);
 
+                    map.redraw();
+
                     return EventPropagation::Stop;
                 }
 
@@ -146,6 +147,8 @@ pub fn create_draw_handler(
 
                 layer.read().update_feature(rectangle_uid);
 
+                map.redraw();
+
                 EventPropagation::Stop
             }
 
@@ -168,6 +171,8 @@ pub fn create_draw_handler(
                     };
                     in_progress.temp_marker_id = Some(temp_dot_id);
                     layer.read().update_feature(temp_dot_id);
+
+                    map.redraw();
 
                     return EventPropagation::Stop;
                 }
@@ -215,10 +220,24 @@ pub fn create_draw_handler(
 
                 layer.read().update_feature(circle_id);
 
+                map.redraw();
+
                 EventPropagation::Stop
             }
 
             DrawingMode::None => EventPropagation::Propagate,
         }
     }
+}
+
+pub fn update_draw_outline(overlay_state: &OverlayHandle, resolution: f64) -> bool {
+    let threshold = 0.8;
+    let outline_on = resolution > threshold;
+
+    let self_marker = {
+        let overlay = overlay_state.read();
+        overlay.self_marker.clone()
+    };
+
+    self_marker.write().set_outline_enabled(outline_on)
 }

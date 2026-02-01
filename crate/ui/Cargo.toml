@@ -15,9 +15,9 @@ log = { workspace = true }
 parking_lot = { workspace = true }
 web-time = { workspace = true }
 prost-types = { workspace = true }
+thiserror = { workspace = true }
 egui_extras = { version = "0.33.3", features = ["svg"] }
 short-uuid = "0.2.1"
-thiserror = "2.0.18"
 egui-toast = "0.19.1"
 
 felrax_core = { workspace = true }
