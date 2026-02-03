@@ -27,8 +27,8 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 irox-winlocation-api = "0.5.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpsd_proto = "1.0.0"
-serialport = "4.8.1"
+gpsd_client = "0.1.5"
+chrono = { version = "0.4.43", features = ["serde"] }
 
 [build-dependencies]
 prost-build = "0.14.3"
