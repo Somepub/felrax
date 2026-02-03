@@ -19,7 +19,37 @@ If you want it to work on Android emulator add ``` -t x86_64 ```
 
 After that you can run the application from the Android Studio.
 
-## Windows, Linux
+## Windows
+openssl
+protobuf-compiler
+
+## Debian
+```shell
+sudo apt update
+sudo apt install \
+  pkg-config \
+  build-essential \
+  libssl-dev \
+  libfontconfig1-dev \
+  libsystemd-dev \
+  protobuf-compiler \
+  libprotobuf-dev \
+  gpsd \
+  gpsd-clients
+```
+
+## Fedora
+```shell
+sudo dnf install \
+  pkg-config \
+  gcc \
+  openssl-devel \
+  fontconfig-devel \
+  systemd-devel \
+  protobuf-compiler \
+  protobuf-devel \
+  gpsd
+``
 
 ```shell
 cd .\dev\felrax\

@@ -129,7 +129,7 @@ impl FelraxUi {
     ) -> Self {
         let plugin_index = PluginFeatureIndex::default();
 
-        egui_extras::install_image_loaders(&cc.egui_ctx);
+        //egui_extras::install_image_loaders(&cc.egui_ctx);
 
         let base_tile = BaseTile::Osm;
 
@@ -197,7 +197,7 @@ impl eframe::App for FelraxUi {
             .show(ctx, |ui| {
                 EguiMap::new(&mut self.map_state).show_ui(ui);
 
-                MenuIcons::new(self.menu_state.clone()).show(ui);
+                //MenuIcons::new(self.menu_state.clone()).show(ui);
 
                 DrawingIndicator::new(draw_meta.clone(), drawing_in_progress.clone()).show(ui);
 
