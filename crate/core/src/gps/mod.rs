@@ -45,7 +45,7 @@ impl DesktopGpsManager {
         return linux::start_gpsd(self.callback.clone());
 
         #[cfg(target_os = "windows")]
-        return start_windows_location(self.callback.clone());
+        return win::start_windows_location(self.callback.clone());
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         Err("GPS not supported on this platform".to_string())

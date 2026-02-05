@@ -3,8 +3,10 @@ target
 .zed
 .idea
 .kotlin
+.gradle
 build
 node_modules
 tools
 *.aar
 device.json
+local.properties

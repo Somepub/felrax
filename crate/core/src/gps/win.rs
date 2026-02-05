@@ -3,7 +3,9 @@ use log::{debug, error, info};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-fn start_windows_location(
+use crate::gps::GpsLocation;
+
+pub fn start_windows_location(
     callback: Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>,
 ) -> Result<(), String> {
     thread::spawn(move || match WindowsLocationAPI::connect() {

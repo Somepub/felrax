@@ -1,4 +1,5 @@
 pub mod bus;
+pub mod desktop_ipc;
 pub mod discover;
 #[cfg(target_os = "android")]
 pub mod jni;

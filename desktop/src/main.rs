@@ -3,6 +3,7 @@ use std::{path::PathBuf, sync::mpsc};
 use felrax_core::{
     device,
     gps::{GpsLocation, GpsManager},
+    plugin::{desktop_ipc::run_host_ipc, get_host_bus},
 };
 use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
 use galileo::{
@@ -16,6 +17,8 @@ fn main() {
     let cache_path = std::env::temp_dir().join("felrax_tile_cache");
     let device_path = PathBuf::from("./");
     let _ = felrax_core::text::init_text_service();
+
+    let plugin_bus = get_host_bus();
 
     let raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(cache_path.clone())
@@ -43,8 +46,12 @@ fn main() {
     };
 
     let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
-    let marker_handler =
-        create_marker_handler(marker_meta, layer_manager.clone(), None, device.clone());
+    let marker_handler = create_marker_handler(
+        marker_meta,
+        layer_manager.clone(),
+        Some(plugin_bus.clone()),
+        device.clone(),
+    );
     let feature_action_handler =
         create_selection_handler(menu_state.clone(), overlay_state.clone());
 
@@ -59,6 +66,7 @@ fn main() {
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
             Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
+        .with_app_name("Felrax")
         .with_app_builder(move |map_state, cc| {
             let repaint_ctx = cc.egui_ctx.clone();
             let gps_manager = GpsManager::new();
@@ -75,6 +83,20 @@ fn main() {
                 .start_location_updates()
                 .expect("Failed to start GPS");
 
+            std::thread::spawn({
+                let bus = plugin_bus.clone();
+                move || {
+                    if let Err(e) = run_host_ipc(bus) {
+                        eprintln!("host ipc failed: {e}");
+                    }
+                }
+            });
+
+            plugin_bus.set_wake_hook({
+                let ctx = cc.egui_ctx.clone();
+                move || ctx.request_repaint()
+            });
+
             Box::new(FelraxUi::new(
                 map_state,
                 cc,
@@ -83,7 +105,7 @@ fn main() {
                 overlay_state.clone(),
                 menu_state.clone(),
                 device.clone(),
-                None,
+                Some(plugin_bus.clone()),
             ))
         })
         .init()

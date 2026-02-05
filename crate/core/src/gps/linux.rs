@@ -53,7 +53,6 @@ pub fn start_gpsd(
                 cb(location);
             }
 
-            // gpsd_client is blocking but polite sleeping avoids tight loop
             thread::sleep(Duration::from_millis(1000));
         }
 

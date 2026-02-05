@@ -15,6 +15,7 @@ galileo = { workspace = true }
 lazy_static = "1.5.0"
 rand = "0.9.2"
 crossbeam-channel = "0.5.15"
+libloading = "0.9.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"
@@ -25,6 +26,7 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 irox-winlocation-api = "0.5.3"
+named_pipe = "0.4.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpsd_client = "0.1.5"
