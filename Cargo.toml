@@ -2,6 +2,8 @@
 members = [
     "desktop",
     "crate/ui",
+    "crate/core",
+    "crate/desktop_sdk",
     "android/rust"
 ]
 exclude = ["galileo"]

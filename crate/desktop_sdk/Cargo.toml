@@ -1,0 +1,20 @@
+[package]
+name = "felrax_desktop_sdk"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+prost = { workspace = true }
+prost-types = { workspace = true }
+parking_lot = { workspace = true }
+crossbeam-channel = "0.5"
+uuid = { version = "1", features = ["v4"] }
+log = "0.4"
+
+felrax_core = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+named_pipe = "0.4"
