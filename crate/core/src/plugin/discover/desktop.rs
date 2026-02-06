@@ -1,151 +1,138 @@
-use libloading::{Library, Symbol};
+use log::{error, warn};
 use parking_lot::RwLock;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    sync::OnceLock,
+};
 
-use crate::plugin::discover::DiscoveredPlugin;
+use super::DiscoveredPlugin;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PluginInfoFFI {
-    pub id: *const std::ffi::c_char,
-    pub name: *const std::ffi::c_char,
-    pub version: *const std::ffi::c_char,
+struct RunningPlugin {
+    child: Child,
 }
 
-type GetInfoFn = unsafe extern "C" fn() -> PluginInfoFFI;
-type StartFn = unsafe extern "C" fn() -> bool;
-type StopFn = unsafe extern "C" fn() -> bool;
+static RUNNING: OnceLock<RwLock<HashMap<String, RunningPlugin>>> = OnceLock::new();
 
-#[allow(dead_code)]
-struct LoadedPlugin {
-    lib: Library,
-    start: StartFn,
-    stop: StopFn,
+fn running() -> &'static RwLock<HashMap<String, RunningPlugin>> {
+    RUNNING.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-static LOADED: OnceLock<RwLock<HashMap<String, LoadedPlugin>>> = OnceLock::new();
-
-fn loaded() -> &'static RwLock<HashMap<String, LoadedPlugin>> {
-    LOADED.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-fn is_plugin_lib(p: &Path) -> bool {
-    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
-    if cfg!(target_os = "windows") {
-        ext.eq_ignore_ascii_case("dll")
-    } else {
-        ext.eq_ignore_ascii_case("so")
+fn is_plugin_binary(path: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("dll"))
+            .unwrap_or(false)
     }
-}
 
-unsafe fn cstr(ptr: *const std::ffi::c_char) -> String {
-    if ptr.is_null() {
-        return String::new();
+    #[cfg(target_os = "linux")]
+    {
+        use is_executable::IsExecutable;
+        if path.extension().is_some() {
+            return false;
+        }
+
+        path.is_executable()
     }
-    unsafe { std::ffi::CStr::from_ptr(ptr).to_string_lossy().to_string() }
-}
-
-pub fn is_running(id: &str) -> bool {
-    loaded().read().contains_key(id)
 }
 
 pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
-    // TODO:: Figure out how to get proper path
-    let dir = PathBuf::from("./plugins");
     let mut out = Vec::new();
+    let plugins_root = PathBuf::from("plugins");
 
-    let rd = match std::fs::read_dir(dir) {
-        Ok(v) => v,
-        Err(_) => return out,
+    let Ok(dir_iter) = fs::read_dir(&plugins_root) else {
+        warn!(
+            "Failed to read plugins directory: {}",
+            plugins_root.display()
+        );
+        return out;
     };
 
-    for e in rd.flatten() {
-        let path = e.path();
-        if !path.is_file() || !is_plugin_lib(&path) {
+    for entry in dir_iter.flatten() {
+        let plugin_dir = entry.path();
+        if !plugin_dir.is_dir() {
+            error!("Not a directory: {}", plugin_dir.display());
             continue;
         }
 
-        unsafe {
-            let lib = match Library::new(&path) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            let get_info: Symbol<GetInfoFn> = match lib.get(b"felrax_plugin_info\0") {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            let info = get_info();
-            let id = cstr(info.id);
-            if id.is_empty() {
+        let meta_path = plugin_dir.join("meta.json");
+        let meta_bytes = match fs::read(&meta_path) {
+            Ok(v) => v,
+            Err(_) => {
+                error!("Failed to read plugin metadata: {}", meta_path.display());
                 continue;
             }
-            let name = cstr(info.name);
-            let version = cstr(info.version);
+        };
 
-            out.push(DiscoveredPlugin {
-                package_name: path.to_string_lossy().to_string(),
-                service_name: String::new(),
-                id,
-                name,
-                version,
-                path,
-            });
+        let meta: DiscoveredPlugin = match serde_json::from_slice(&meta_bytes) {
+            Ok(v) => v,
+            Err(_) => {
+                error!("Failed to parse plugin metadata: {}", meta_path.display());
+                continue;
+            }
+        };
+
+        let mut binary_path = None;
+
+        let Ok(files) = fs::read_dir(&plugin_dir) else {
+            continue;
+        };
+
+        for f in files.flatten() {
+            let p = f.path();
+            if p.is_file() && is_plugin_binary(&p) {
+                binary_path = Some(p);
+                break;
+            }
         }
+
+        let Some(binary_path) = binary_path else {
+            continue;
+        };
+
+        out.push(DiscoveredPlugin {
+            id: meta.id,
+            name: meta.name,
+            version: meta.version,
+            path: binary_path.to_string_lossy().to_string(),
+        });
     }
 
     out
 }
 
 pub fn start_plugin(p: &DiscoveredPlugin) -> bool {
-    if is_running(&p.id) {
+    if running().read().contains_key(&p.id) {
         return true;
     }
 
-    unsafe {
-        let lib = match Library::new(PathBuf::from(&p.package_name)) {
-            Ok(v) => v,
-            Err(_) => return false,
-        };
+    let child = match Command::new(&p.path).spawn() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
 
-        let start_sym: Symbol<StartFn> = match lib.get(b"felrax_plugin_start\0") {
-            Ok(v) => v,
-            Err(_) => return false,
-        };
-        let stop_sym: Symbol<StopFn> = match lib.get(b"felrax_plugin_stop\0") {
-            Ok(v) => v,
-            Err(_) => return false,
-        };
+    running()
+        .write()
+        .insert(p.id.clone(), RunningPlugin { child });
 
-        let start_fn: StartFn = *start_sym;
-        let stop_fn: StopFn = *stop_sym;
-
-        let ok = start_fn();
-        if !ok {
-            return false;
-        }
-
-        loaded().write().insert(
-            p.id.clone(),
-            LoadedPlugin {
-                lib,
-                start: start_fn,
-                stop: stop_fn,
-            },
-        );
-
-        true
-    }
+    true
 }
 
 pub fn stop_plugin(p: &DiscoveredPlugin) -> bool {
-    let mut map = loaded().write();
-    let Some(lp) = map.remove(&p.id) else {
+    let mut map = running().write();
+    let Some(mut rp) = map.remove(&p.id) else {
         return false;
     };
 
-    unsafe { (lp.stop)() }
+    let _ = rp.child.kill();
+    let _ = rp.child.wait();
+    true
+}
+
+pub fn is_running(id: &str) -> bool {
+    running().read().contains_key(id)
 }

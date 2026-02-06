@@ -58,6 +58,6 @@ impl ClientInner {
     }
 
     pub fn poll_event(&mut self) -> std::io::Result<Option<Vec<u8>>> {
-        self.imp.poll_event()
+        Ok(self.imp.poll_event())
     }
 }

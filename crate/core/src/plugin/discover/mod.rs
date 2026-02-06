@@ -1,20 +1,25 @@
 #[cfg(not(target_os = "android"))]
 mod desktop;
+
 #[cfg(not(target_os = "android"))]
-use std::path::PathBuf;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "android")]
 use crate::plugin;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredPlugin {
+    #[cfg(target_os = "android")]
     pub package_name: String,
+    #[cfg(target_os = "android")]
     pub service_name: String,
     pub id: String,
     pub name: String,
     pub version: String,
     #[cfg(not(target_os = "android"))]
-    pub path: PathBuf,
+    pub path: String,
 }
 
 pub struct PluginDiscovery;
