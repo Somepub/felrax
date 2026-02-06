@@ -1,0 +1,25 @@
+[package]
+name = "felrax-desktop-network-plugin"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "felrax_desktop_network_plugin"
+path = "src/main.rs"
+
+[dependencies]
+env_logger = "0.11.8"
+tokio = { version = "1.49.0", features = ["rt", "macros", "sync", "time"] }
+tokio-stream = "0.1.18"
+tonic = { version = "0.14.3", features = ["transport"] }
+uuid = { version = "1.20.0", features = ["v4"] }
+anyhow = "1.0.66"
+libloading = "0.9.0"
+futures = "0.3.31"
+prost = { workspace = true }
+log = { workspace = true }
+
+felrax_core = { workspace = true }
+
+[build-dependencies]
+tonic-prost-build = "0.14.3"

@@ -4,7 +4,8 @@ members = [
     "crate/ui",
     "crate/core",
     "crate/desktop_sdk",
-    "android/rust"
+    "android/rust",
+    "plugins/desktop_network_plugin"
 ]
 exclude = ["galileo"]
 resolver = "2"

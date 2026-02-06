@@ -20,15 +20,6 @@ struct DiscoveryJni {
 
 type JniResult<T> = Result<T, JniError>;
 
-#[derive(Debug, Clone)]
-pub struct DiscoveredPlugin {
-    pub package_name: String,
-    pub service_name: String,
-    pub id: String,
-    pub name: String,
-    pub version: String,
-}
-
 pub fn init_discovery(vm: Arc<JavaVM>, ctx: GlobalRef) {
     let _ = DISCOVERY.set(DiscoveryJni { vm, ctx });
 }

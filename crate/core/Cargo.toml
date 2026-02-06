@@ -31,6 +31,7 @@ named_pipe = "0.4.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 gpsd_client = "0.1.5"
 chrono = { version = "0.4.43", features = ["serde"] }
+is_executable = "1.0.5"
 
 [build-dependencies]
 prost-build = "0.14.3"

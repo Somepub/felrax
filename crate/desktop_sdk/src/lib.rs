@@ -7,21 +7,11 @@ pub const FELRAX_OK: i32 = 0;
 pub const FELRAX_NO_MSG: i32 = 1;
 pub const FELRAX_ERR: i32 = -1;
 
+static INIT_LOGGER: std::sync::Once = std::sync::Once::new();
+
 #[repr(C)]
 pub struct Client {
     inner: ClientInner,
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
-    if p.is_null() || len == 0 {
-        return;
-    }
-
-    let raw = ptr::slice_from_raw_parts_mut(p, len);
-    unsafe {
-        drop(Box::<[u8]>::from_raw(raw));
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -29,6 +19,7 @@ pub unsafe extern "C" fn felrax_client_connect(
     endpoint: *const u8,
     endpoint_len: usize,
 ) -> *mut Client {
+    init_logger();
     let ep: Option<&str> = if endpoint.is_null() || endpoint_len == 0 {
         None
     } else {
@@ -113,4 +104,24 @@ pub unsafe extern "C" fn felrax_client_close(client: *mut Client) {
     unsafe {
         drop(Box::from_raw(client));
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
+    if p.is_null() || len == 0 {
+        return;
+    }
+
+    let raw = ptr::slice_from_raw_parts_mut(p, len);
+    unsafe {
+        drop(Box::<[u8]>::from_raw(raw));
+    }
+}
+
+fn init_logger() {
+    INIT_LOGGER.call_once(|| {
+        let _ = env_logger::builder()
+            .is_test(false)
+            .try_init();
+    });
 }
