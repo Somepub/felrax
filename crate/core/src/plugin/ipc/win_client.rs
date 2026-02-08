@@ -4,7 +4,7 @@ use std::{io, thread};
 
 use named_pipe::PipeClient;
 
-use crate::plugin::desktop_ipc::frame::{read_frame, write_frame};
+use crate::plugin::ipc::frame::{read_frame, write_frame};
 
 pub struct ClientImpl {
     pipe: Arc<Mutex<PipeClient>>,

@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::mpsc};
 use felrax_core::{
     device,
     gps::{GpsLocation, GpsManager},
-    plugin::{desktop_ipc::run_host_ipc, get_host_bus},
+    plugin::{get_host_bus, ipc::run_host_ipc},
 };
 use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
 use galileo::{

@@ -1,3 +1,4 @@
+use crate::gps::GpsCallback;
 use android_activity::AndroidApp;
 use log::{debug, error, info};
 use std::sync::{Arc, Mutex};

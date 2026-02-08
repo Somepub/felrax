@@ -1,9 +1,6 @@
 #[cfg(not(target_os = "android"))]
 mod desktop;
 
-#[cfg(not(target_os = "android"))]
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "android")]
