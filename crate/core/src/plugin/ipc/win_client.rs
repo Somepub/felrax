@@ -1,78 +1,86 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use std::{io, thread};
 
+use log::debug;
 use named_pipe::PipeClient;
 
 use crate::plugin::ipc::frame::{read_frame, write_frame};
 
 pub struct ClientImpl {
-    pipe: Arc<Mutex<PipeClient>>,
-    queued_events: Arc<Mutex<VecDeque<Vec<u8>>>>,
+    pipe: PipeClient,
+    queued_events: VecDeque<Vec<u8>>,
+    queued_acks: VecDeque<Vec<u8>>,
 }
 
 impl ClientImpl {
     pub fn connect(endpoint: Option<&str>) -> io::Result<Self> {
         let name = endpoint.unwrap_or(r"\\.\pipe\felrax_bus");
-        let pipe = PipeClient::connect_ms(name, 2000)?;
-
-        let pipe = Arc::new(Mutex::new(pipe));
-        let queued_events = Arc::new(Mutex::new(VecDeque::new()));
-
-        {
-            let pipe = pipe.clone();
-            let queued_events = queued_events.clone();
-            thread::spawn(move || {
-                loop {
-                    let frame = {
-                        let mut p = pipe.lock().unwrap();
-                        match read_frame(&mut *p) {
-                            Ok(f) => f,
-                            Err(_) => break,
-                        }
-                    };
-
-                    if frame.is_empty() {
-                        continue;
-                    }
-
-                    match frame[0] {
-                        0x02 => {
-                            queued_events.lock().unwrap().push_back(frame[1..].to_vec());
-                        }
-                        _ => {}
-                    }
-                }
-            });
-        }
+        let mut pipe = PipeClient::connect_ms(name, 2000)?;
+        pipe.set_read_timeout(None);
 
         Ok(Self {
             pipe,
-            queued_events,
+            queued_events: VecDeque::new(),
+            queued_acks: VecDeque::new(),
         })
     }
 
-    pub fn send_command(&self, envelope_bytes: &[u8]) -> io::Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(1 + envelope_bytes.len());
-        out.push(0x00);
-        out.extend_from_slice(envelope_bytes);
+    pub fn send_command(&mut self, bytes: &[u8]) -> io::Result<()> {
+        debug!("send_command");
+        let mut frame = Vec::with_capacity(1 + bytes.len());
+        frame.push(0x00);
+        frame.extend_from_slice(bytes);
+        write_frame(&mut self.pipe, &frame)
+    }
 
-        let mut pipe = self.pipe.lock().unwrap();
-        write_frame(&mut *pipe, &out)?;
-
+    pub fn wait_for_ack(&mut self) -> io::Result<Vec<u8>> {
         loop {
-            let frame = read_frame(&mut *pipe)?;
+            if let Some(ack) = self.queued_acks.pop_front() {
+                return Ok(ack);
+            }
+
+            let frame = read_frame(&mut self.pipe)?;
             if frame.is_empty() {
                 continue;
             }
 
-            if frame[0] == 0x01 {
-                return Ok(frame[1..].to_vec());
+            let kind = frame[0];
+            let payload = frame[1..].to_vec();
+
+            match kind {
+                0x01 => return Ok(payload),
+                0x02 => self.queued_events.push_back(payload),
+                _ => {}
             }
         }
     }
 
-    pub fn poll_event(&self) -> Option<Vec<u8>> {
-        self.queued_events.lock().unwrap().pop_front()
+    pub fn poll_event(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if let Some(evt) = self.queued_events.pop_front() {
+            return Ok(Some(evt));
+        }
+
+        match read_frame(&mut self.pipe) {
+            Ok(frame) => {
+                if frame.is_empty() {
+                    return Ok(None);
+                }
+                let kind = frame[0];
+                let payload = frame[1..].to_vec();
+
+                match kind {
+                    0x02 => Ok(Some(payload)),
+                    0x01 => {
+                        self.queued_acks.push_back(payload);
+                        Ok(None)
+                    }
+                    _ => Ok(None),
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }

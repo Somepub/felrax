@@ -1,15 +1,13 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, OnceLock};
 
-use crate::plugin::get_host_bus;
+use super::DiscoveredPlugin;
 use android_activity::AndroidApp;
 use jni::{
     JNIEnv, JavaVM,
     errors::Error as JniError,
-    objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue},
-    sys::jbyteArray,
+    objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue},
 };
-use log::{debug, error};
+use log::error;
 
 static DISCOVERY: OnceLock<DiscoveryJni> = OnceLock::new();
 
@@ -183,7 +181,7 @@ pub fn init_discovery_from_app(app: &AndroidApp) {
         )
     };
 
-    let mut env = vm
+    let env = vm
         .attach_current_thread()
         .expect("attach_current_thread failed");
 
