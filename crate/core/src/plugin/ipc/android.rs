@@ -1,15 +1,15 @@
 use crate::plugin::get_host_bus;
-use android_activity::AndroidApp;
 use jni::{
-    JNIEnv, JavaVM,
-    errors::Error as JniError,
-    objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue},
+    JNIEnv,
+    objects::{JByteArray, JClass},
     sys::jbyteArray,
 };
+use std::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     _bus_handle: i64,
     bytes: JByteArray,
@@ -29,7 +29,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_pollEvent(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     _bus_handle: i64,
 ) -> jbyteArray {

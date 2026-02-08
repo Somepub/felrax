@@ -4,7 +4,7 @@ mod desktop;
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "android")]
-use crate::plugin;
+pub mod android;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredPlugin {
@@ -25,7 +25,7 @@ impl PluginDiscovery {
     pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
         #[cfg(target_os = "android")]
         {
-            return jni::discover_plugins()
+            return android::discover_plugins()
                 .into_iter()
                 .map(|p| DiscoveredPlugin {
                     package_name: p.package_name,
@@ -46,7 +46,7 @@ impl PluginDiscovery {
     pub fn start_plugin(p: &DiscoveredPlugin) -> bool {
         #[cfg(target_os = "android")]
         {
-            return jni::start_plugin(&p.package_name, &p.service_name);
+            return android::start_plugin(&p.package_name, &p.service_name);
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -57,7 +57,7 @@ impl PluginDiscovery {
     pub fn stop_plugin(p: &DiscoveredPlugin) -> bool {
         #[cfg(target_os = "android")]
         {
-            return jni::stop_plugin(&p.package_name, &p.service_name);
+            return android::stop_plugin(&p.package_name, &p.service_name);
         }
         #[cfg(not(target_os = "android"))]
         {

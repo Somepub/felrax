@@ -1,7 +1,7 @@
-use std::{ptr, slice};
+use std::{ptr, slice, sync::Arc};
 
-use felrax_core::plugin::ipc::ClientInner;
-use log::debug;
+use felrax_core::{device::Device, plugin::ipc::ClientInner};
+use log::{debug, error};
 
 pub const FELRAX_OK: i32 = 0;
 pub const FELRAX_NO_MSG: i32 = 1;
@@ -48,21 +48,24 @@ pub unsafe extern "C" fn felrax_client_send(
     }
 
     unsafe {
-        let c = &mut *client;
-        let msg = slice::from_raw_parts(in_ptr, in_len);
+        let result = std::panic::catch_unwind(|| {
+            let c = &mut (*client).inner;
+            let msg = slice::from_raw_parts(in_ptr, in_len);
+            c.send_command(msg)
+        });
 
-        debug!("Sending to endpoint: {:?}", msg);
-        match c.inner.send_command(msg) {
-            Ok(ack_bytes) => {
-                let boxed: Box<[u8]> = ack_bytes.into_boxed_slice();
-                let len = boxed.len();
-                let p = Box::into_raw(boxed) as *mut u8;
-
-                *out_ptr = p;
-                *out_len = len;
+        match result {
+            Ok(Ok(ack)) => {
+                let boxed: Box<[u8]> = ack.into_boxed_slice();
+                *out_len = boxed.len();
+                *out_ptr = Box::into_raw(boxed) as *mut u8;
                 FELRAX_OK
             }
-            Err(_) => FELRAX_ERR,
+            Ok(Err(_)) => FELRAX_ERR,
+            Err(_) => {
+                error!("panic in send_command (caught)");
+                FELRAX_ERR
+            }
         }
     }
 }

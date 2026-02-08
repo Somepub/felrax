@@ -1,5 +1,7 @@
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 
+#[cfg(not(target_os = "android"))]
 use crate::plugin::{bus::PluginBus, ipc::win_client::ClientImpl};
 
 pub mod frame;
@@ -16,6 +18,7 @@ pub mod linux;
 #[cfg(target_os = "android")]
 pub mod android;
 
+#[cfg(not(target_os = "android"))]
 pub fn run_host_ipc(bus: Arc<PluginBus>) -> std::io::Result<()> {
     #[cfg(windows)]
     {
@@ -31,10 +34,12 @@ pub fn run_host_ipc(bus: Arc<PluginBus>) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 pub struct ClientInner {
     imp: ClientImpl,
 }
 
+#[cfg(not(target_os = "android"))]
 impl ClientInner {
     pub fn connect(endpoint: Option<&str>) -> std::io::Result<Self> {
         #[cfg(windows)]
@@ -57,10 +62,11 @@ impl ClientInner {
     }
 
     pub fn send_command(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-        self.imp.send_command(bytes)
+        self.imp.send_command(bytes)?;
+        self.imp.wait_for_ack()
     }
 
     pub fn poll_event(&mut self) -> std::io::Result<Option<Vec<u8>>> {
-        Ok(self.imp.poll_event())
+        self.imp.poll_event()
     }
 }

@@ -4,19 +4,14 @@ use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::device::Device;
 use felrax_core::gps::{GpsLocation, GpsManager};
-use felrax_core::plugin::jni::init_discovery_from_app;
+use felrax_core::plugin::discover::android::init_discovery_from_app;
 use felrax_ui::{create_draw_handler, create_marker_handler, create_selection_handler, FelraxUi};
-use galileo::Map;
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
 };
 use galileo_egui::InitBuilder;
-use log::info;
 use log::LevelFilter;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use wgpu::Backends;
 
 #[no_mangle]
@@ -93,7 +88,7 @@ pub fn android_main(app: AndroidApp) {
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
             Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
-        .with_app_builder(move |mut map_state, cc| {
+        .with_app_builder(move |map_state, cc| {
             let repaint_ctx = cc.egui_ctx.clone();
             let gps_manager = GpsManager::new();
 
