@@ -1,6 +1,6 @@
 use std::{ptr, slice};
 
-use felrax_core::plugin::desktop_ipc::ClientInner;
+use felrax_core::plugin::ipc::ClientInner;
 use log::debug;
 
 pub const FELRAX_OK: i32 = 0;
@@ -120,8 +120,6 @@ pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
 
 fn init_logger() {
     INIT_LOGGER.call_once(|| {
-        let _ = env_logger::builder()
-            .is_test(false)
-            .try_init();
+        let _ = env_logger::builder().is_test(false).try_init();
     });
 }

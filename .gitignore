@@ -10,3 +10,4 @@ tools
 *.aar
 device.json
 local.properties
+desktop/plugins/*

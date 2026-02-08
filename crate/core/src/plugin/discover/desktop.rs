@@ -1,5 +1,6 @@
 use log::{error, warn};
 use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
@@ -12,6 +13,13 @@ use super::DiscoveredPlugin;
 
 struct RunningPlugin {
     child: Child,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PluginMetadata {
+    id: String,
+    name: String,
+    version: String,
 }
 
 static RUNNING: OnceLock<RwLock<HashMap<String, RunningPlugin>>> = OnceLock::new();
@@ -68,10 +76,14 @@ pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
             }
         };
 
-        let meta: DiscoveredPlugin = match serde_json::from_slice(&meta_bytes) {
+        let meta: PluginMetadata = match serde_json::from_slice(&meta_bytes) {
             Ok(v) => v,
-            Err(_) => {
-                error!("Failed to parse plugin metadata: {}", meta_path.display());
+            Err(e) => {
+                error!(
+                    "Failed to parse plugin metadata: {}, {:?}",
+                    meta_path.display(),
+                    e
+                );
                 continue;
             }
         };

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::plugin::{bus::PluginBus, desktop_ipc::win_client::ClientImpl};
+use crate::plugin::{bus::PluginBus, ipc::win_client::ClientImpl};
 
 pub mod frame;
 
@@ -12,6 +12,9 @@ pub mod win_client;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+
+#[cfg(target_os = "android")]
+pub mod android;
 
 pub fn run_host_ipc(bus: Arc<PluginBus>) -> std::io::Result<()> {
     #[cfg(windows)]

@@ -1,10 +1,11 @@
+use crate::felrax_message::Envelope;
 use crate::felrax_message::felrax_bus_client::FelraxBusClient;
-use crate::felrax_message::{self, Envelope};
+
 use anyhow::Context;
+use async_stream::stream;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 use tokio::time::{Duration, sleep};
-use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::transport::Channel;
 
 pub struct GrpcClient {
@@ -17,14 +18,15 @@ impl GrpcClient {
         F: Fn(Envelope) + Send + Sync + 'static,
     {
         let (tx, rx) = mpsc::unbounded_channel::<Envelope>();
+        let rx = Arc::new(Mutex::new(rx));
+
         let addr = addr.to_string();
         let on_event = Arc::new(on_event);
 
         tokio::spawn({
+            let rx = rx.clone();
             let on_event = on_event.clone();
             async move {
-                let mut rx = rx;
-
                 loop {
                     let channel = match Channel::from_shared(format!("http://{}", addr))
                         .context("bad grpc url")
@@ -44,9 +46,20 @@ impl GrpcClient {
 
                     let mut client = FelraxBusClient::new(channel);
 
-                    let req_stream = UnboundedReceiverStream::new(&mut rx);
+                    let outbound = {
+                        let rx = rx.clone();
+                        stream! {
+                            loop {
+                                let next = { rx.lock().await.recv().await };
+                                match next {
+                                    Some(env) => yield env,
+                                    None => break,
+                                }
+                            }
+                        }
+                    };
 
-                    let resp = client.stream(tonic::Request::new(req_stream)).await;
+                    let resp = client.stream(tonic::Request::new(outbound)).await;
 
                     if let Ok(mut resp) = resp {
                         let mut inbound = resp.into_inner();
