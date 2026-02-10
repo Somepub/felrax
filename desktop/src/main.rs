@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::mpsc};
 use felrax_core::{
     device,
     gps::{GpsLocation, GpsManager},
-    plugin::{desktop_ipc::run_host_ipc, get_host_bus},
+    plugin::{get_host_bus, init_host_bus, ipc::run_host_ipc},
 };
 use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
 use galileo::{
@@ -17,14 +17,14 @@ fn main() {
     let cache_path = std::env::temp_dir().join("felrax_tile_cache");
     let device_path = PathBuf::from("./");
     let _ = felrax_core::text::init_text_service();
+    let device = device::Device::new(device_path);
 
-    let plugin_bus = get_host_bus();
+    let plugin_bus = init_host_bus(&device);
 
     let raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(cache_path.clone())
         .build()
         .expect("failed to create layer");
-    let device = device::Device::new(device_path);
 
     let init_map = MapBuilder::default()
         .with_latlon(59.437, 24.7536)

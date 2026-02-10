@@ -188,14 +188,12 @@ impl Overlay {
             LayerType::Draw => layer_manager.set_draw_layer(map),
         };
 
-        info!("Adding feature, feat: {:?}", feature);
         let id = {
             let mut l = layer.write();
             l.features_mut().add(feature)
         };
 
         layer.read().update_feature(id);
-        info!("Feature added, id: {:?}", id);
         id
     }
 

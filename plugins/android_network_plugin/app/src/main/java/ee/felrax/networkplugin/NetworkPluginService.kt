@@ -25,7 +25,7 @@ class NetworkPluginService : Service() {
     override fun onCreate() {
         super.onCreate()
 
-        client = GrpcClient("62.65.233.63", 50051) { envelope ->
+        client = GrpcClient("192.168.1.42", 50051) { envelope ->
             Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
 
             val cmdEnv = eventToCommand(envelope)
