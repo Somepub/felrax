@@ -11,3 +11,5 @@ tools
 device.json
 local.properties
 desktop/plugins/*
+felrax_message_pb*
+__pycache__
