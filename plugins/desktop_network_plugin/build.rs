@@ -25,6 +25,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bindgen::Builder::default()
         .header(header.to_string_lossy())
         .allowlist_function("felrax_.*")
+        .allowlist_type("FelraxResult")
+        .allowlist_var("FELRAX_.*")
         .generate()
         .expect("bindgen failed")
         .write_to_file(out_path.join("felrax_sdk.rs"))

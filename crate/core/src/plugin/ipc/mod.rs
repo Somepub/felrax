@@ -1,3 +1,7 @@
+// Platform IPC, selects Windows/Linux/Android implementations based on target_os.
+// Exposes run_host_ipc() for the host, and ClientInner for plugins.
+// ClientInner is a small wrapper that normalizes the per-OS ClientImpl API.
+
 #[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 
@@ -5,6 +9,9 @@ use std::sync::Arc;
 use crate::plugin::{bus::PluginBus, ipc::win_client::ClientImpl};
 
 pub mod frame;
+
+#[cfg(target_os = "windows")]
+pub mod win_pipe;
 
 #[cfg(target_os = "windows")]
 pub mod win_host;

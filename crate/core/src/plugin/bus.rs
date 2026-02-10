@@ -1,13 +1,15 @@
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use log::{debug, error};
+use log::{debug, error, warn};
 use parking_lot::RwLock;
 use prost::Message;
 use prost_types::Timestamp;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::device::Device;
 use crate::felrax_message::{Ack, Envelope, Version, envelope};
 
+// In-process message bus between host and plugins: commands in and events out.
 #[derive(Clone)]
 pub struct PluginBus {
     inner: Arc<Inner>,
@@ -19,10 +21,11 @@ struct Inner {
     tx_evt: Sender<Vec<u8>>,
     rx_evt: Receiver<Vec<u8>>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
+    device: Device,
 }
 
 impl PluginBus {
-    pub fn new() -> Self {
+    pub fn new(device: &Device) -> Self {
         let (tx_cmd, rx_cmd) = unbounded::<Envelope>();
         let (tx_evt, rx_evt) = unbounded::<Vec<u8>>();
 
@@ -33,6 +36,7 @@ impl PluginBus {
                 tx_evt,
                 rx_evt,
                 on_wake: RwLock::new(None),
+                device: device.clone(),
             }),
         }
     }
@@ -55,6 +59,8 @@ impl PluginBus {
                 return self.encode_ack_envelope("", false);
             }
         };
+
+        debug!("submit_message: {:?}", env);
 
         match env.body {
             Some(envelope::Body::Command(_)) => {}

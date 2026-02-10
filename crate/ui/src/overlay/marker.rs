@@ -90,11 +90,9 @@ pub fn create_marker_handler(
                             size: size as f64,
                         },
                     };
-                    info!("Adding feature, feat: {:?}", shape);
                     l.features_mut().add(shape)
                 };
 
-                info!("Feature added, id: {:?}", dot_id);
                 layer.read().update_feature(dot_id);
 
                 if let Some(ref bus) = plugin_bus {

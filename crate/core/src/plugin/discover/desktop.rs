@@ -48,6 +48,8 @@ fn is_plugin_binary(path: &Path) -> bool {
     }
 }
 
+// Currently only supporting executables, but its possible to support
+// script languages as well like Python, Node.
 pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
     let mut out = Vec::new();
     let plugins_root = PathBuf::from("plugins");
