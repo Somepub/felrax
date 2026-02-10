@@ -61,11 +61,6 @@ impl SelfMarker {
         self.heading_idx
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
-        info!(
-            "Self Marker lat/lon before project: lat={}, lon={}",
-            lat, lon
-        );
-
         let projected = Crs::EPSG3857
             .get_projection::<GeoPoint2d, Point2>()
             .and_then(|proj| proj.project(&GeoPoint2d::latlon(lat, lon)))
@@ -73,8 +68,6 @@ impl SelfMarker {
 
         let x = projected.x();
         let y = projected.y();
-
-        info!("Self Marker world coords: x={}, y={}", x, y);
 
         let mut layer = layer.write();
 

@@ -19,6 +19,9 @@ pub struct DiscoveredPlugin {
     pub path: String,
 }
 
+// Cross-platform plugin discovery.
+// Defines DiscoveredPlugin metadata and routes discover/start/stop to the platform module.
+// Desktop variant includes plugin path, Android variant uses package/service identifiers.
 pub struct PluginDiscovery;
 
 impl PluginDiscovery {

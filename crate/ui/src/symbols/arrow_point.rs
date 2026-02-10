@@ -79,11 +79,6 @@ impl<F> Symbol<F> for ArrowPointSymbol {
         min_resolution: f64,
         bundle: &mut RenderBundle,
     ) {
-        info!(
-            "Rendering arrow point symbol is_outlined: {}",
-            self.outline_enabled.load(Ordering::Relaxed)
-        );
-
         let idx = (self.heading_idx.load(Ordering::Relaxed) as usize) % self.main_on.len();
 
         let outlined = self.outline_enabled.load(Ordering::Relaxed);

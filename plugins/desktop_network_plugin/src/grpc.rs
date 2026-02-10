@@ -3,7 +3,7 @@ use crate::felrax_message::felrax_bus_client::FelraxBusClient;
 
 use anyhow::Context;
 use async_stream::stream;
-use log::{debug, error};
+use log::error;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tonic::transport::Channel;
