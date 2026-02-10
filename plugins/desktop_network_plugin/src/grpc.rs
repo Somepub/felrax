@@ -1,10 +1,11 @@
+use crate::felrax_message::Envelope;
 use crate::felrax_message::felrax_bus_client::FelraxBusClient;
-use crate::felrax_message::{self, Envelope};
+
 use anyhow::Context;
+use async_stream::stream;
+use log::error;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tokio::time::{Duration, sleep};
-use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::transport::Channel;
 
 pub struct GrpcClient {
@@ -16,46 +17,36 @@ impl GrpcClient {
     where
         F: Fn(Envelope) + Send + Sync + 'static,
     {
-        let (tx, rx) = mpsc::unbounded_channel::<Envelope>();
-        let addr = addr.to_string();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Envelope>();
         let on_event = Arc::new(on_event);
+
+        let channel = Channel::from_shared(format!("http://{}", addr))
+            .context("bad grpc url")?
+            .connect()
+            .await?;
+
+        let mut client = FelraxBusClient::new(channel);
 
         tokio::spawn({
             let on_event = on_event.clone();
             async move {
-                let mut rx = rx;
+                let outbound = stream! {
+                    while let Some(env) = rx.recv().await {
+                        //debug!("grpc send");
+                        yield env;
+                    }
+                };
 
-                loop {
-                    let channel = match Channel::from_shared(format!("http://{}", addr))
-                        .context("bad grpc url")
-                    {
-                        Ok(c) => match c.connect().await {
-                            Ok(ch) => ch,
-                            Err(_) => {
-                                sleep(Duration::from_secs(1)).await;
-                                continue;
-                            }
-                        },
-                        Err(_) => {
-                            sleep(Duration::from_secs(1)).await;
-                            continue;
-                        }
-                    };
-
-                    let mut client = FelraxBusClient::new(channel);
-
-                    let req_stream = UnboundedReceiverStream::new(&mut rx);
-
-                    let resp = client.stream(tonic::Request::new(req_stream)).await;
-
-                    if let Ok(mut resp) = resp {
-                        let mut inbound = resp.into_inner();
-                        while let Ok(Some(env)) = inbound.message().await {
+                match client.stream(tonic::Request::new(outbound)).await {
+                    Ok(mut resp) => {
+                        while let Ok(Some(env)) = resp.get_mut().message().await {
+                            //debug!("grpc recv");
                             (on_event)(env);
                         }
                     }
-
-                    sleep(Duration::from_secs(1)).await;
+                    Err(e) => {
+                        error!("grpc stream failed: {:#}", e);
+                    }
                 }
             }
         });

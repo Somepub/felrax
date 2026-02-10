@@ -1,6 +1,9 @@
+use crate::gps::GpsCallback;
 use android_activity::AndroidApp;
-use log::{debug, error, info};
+use log::debug;
 use std::sync::{Arc, Mutex};
+
+use crate::gps::GpsLocation;
 
 pub struct AndroidGpsManager {
     callback: GpsCallback,
@@ -32,10 +35,9 @@ impl AndroidGpsManager {
 
 mod android_gps {
     use super::*;
-    use jni::objects::{JClass, JObject, JValue};
+    use jni::JNIEnv;
+    use jni::objects::JClass;
     use jni::sys::jdouble;
-    use jni::{JNIEnv, JavaVM};
-    use ndk_context::android_context;
 
     lazy_static::lazy_static! {
         static ref GPS_CALLBACK: Arc<Mutex<Option<GpsCallback>>> =
@@ -163,7 +165,7 @@ mod android_gps {
         speed: jdouble,
         bearing: f64,
     ) {
-        info!("GPS {} {} acc={}", latitude, longitude, accuracy);
+        debug!("GPS {} {} acc={}", latitude, longitude, accuracy);
 
         let heading_deg = if bearing >= 0.0 { Some(bearing) } else { None };
 

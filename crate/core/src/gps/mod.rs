@@ -5,6 +5,9 @@ pub mod linux;
 #[cfg(target_os = "windows")]
 mod win;
 
+#[cfg(target_os = "android")]
+use android::AndroidGpsManager;
+
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone)]

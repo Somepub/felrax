@@ -5,7 +5,6 @@ use galileo::render::render_bundle::RenderBundle;
 use galileo::render::text::{
     FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment,
 };
-use galileo_types::MultiPoint as _;
 use galileo_types::cartesian::{Point2, Point3, Vector2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
@@ -17,7 +16,6 @@ use crate::overlay::layer::PliFeature;
 
 pub struct PliArrowSymbol {
     outline_enabled: Arc<AtomicBool>,
-    body: PointPaint<'static>,
     body_outline: PointPaint<'static>,
     label_style: TextStyle,
 }
@@ -26,8 +24,6 @@ impl PliArrowSymbol {
     pub fn new(size_px: f32, outline_enabled: Arc<AtomicBool>, dpi_factor: f32) -> Self {
         let contour = Box::leak(Box::new(pli_arrow_contour()));
 
-        let body = PointPaint::shape(Color::rgba(40, 77, 122, 220), contour, size_px);
-
         let body_outline = PointPaint::shape(Color::rgba(40, 77, 122, 220), contour, size_px)
             .with_outline(Color::WHITE, 0.25);
 
@@ -35,7 +31,6 @@ impl PliArrowSymbol {
 
         Self {
             outline_enabled,
-            body,
             body_outline,
             label_style,
         }
@@ -80,7 +75,7 @@ fn pli_label_style(dpi_factor: f32) -> TextStyle {
         vertical_alignment: VerticalAlignment::Top,
         weight: FontWeight::BOLD,
         style: FontStyle::Normal,
-        outline_width: 12.0,
+        outline_width: 5.0 * dpi_factor,
         outline_color: Color::BLACK,
     }
 }

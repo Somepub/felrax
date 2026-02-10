@@ -134,6 +134,7 @@ pub fn poll_plugin_cmd(
     let mut changed = false;
 
     while let Some(env) = plugin_bus.try_recv_command() {
+        debug!("Received plugin command: {:?}", env);
         match apply_plugin_command(
             &layer_manager,
             map_state.map_mut(),

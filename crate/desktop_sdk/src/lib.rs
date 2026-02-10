@@ -1,7 +1,7 @@
 use std::{ptr, slice};
 
-use felrax_core::plugin::desktop_ipc::ClientInner;
-use log::debug;
+use felrax_core::plugin::ipc::ClientInner;
+use log::{debug, error};
 
 pub const FELRAX_OK: i32 = 0;
 pub const FELRAX_NO_MSG: i32 = 1;
@@ -9,6 +9,9 @@ pub const FELRAX_ERR: i32 = -1;
 
 static INIT_LOGGER: std::sync::Once = std::sync::Once::new();
 
+// C FFI boundary, compiles to the DLL/so that plugins link against.
+// Exposes felrax_client_connect/send/poll/close/free.
+// Wraps ClientInner behind an opaque *mut Client pointer.
 #[repr(C)]
 pub struct Client {
     inner: ClientInner,
@@ -31,7 +34,10 @@ pub unsafe extern "C" fn felrax_client_connect(
     debug!("Connecting to endpoint: {:?}", ep);
     match ClientInner::connect(ep) {
         Ok(inner) => Box::into_raw(Box::new(Client { inner })),
-        Err(_) => ptr::null_mut(),
+        Err(e) => {
+            error!("ClientInner::connect failed: {}", e);
+            ptr::null_mut()
+        }
     }
 }
 
@@ -48,21 +54,27 @@ pub unsafe extern "C" fn felrax_client_send(
     }
 
     unsafe {
-        let c = &mut *client;
-        let msg = slice::from_raw_parts(in_ptr, in_len);
+        let result = std::panic::catch_unwind(|| {
+            let c = &mut (*client).inner;
+            let msg = slice::from_raw_parts(in_ptr, in_len);
+            c.send_command(msg)
+        });
 
-        debug!("Sending to endpoint: {:?}", msg);
-        match c.inner.send_command(msg) {
-            Ok(ack_bytes) => {
-                let boxed: Box<[u8]> = ack_bytes.into_boxed_slice();
-                let len = boxed.len();
-                let p = Box::into_raw(boxed) as *mut u8;
-
-                *out_ptr = p;
-                *out_len = len;
+        match result {
+            Ok(Ok(ack)) => {
+                let boxed: Box<[u8]> = ack.into_boxed_slice();
+                *out_len = boxed.len();
+                *out_ptr = Box::into_raw(boxed) as *mut u8;
                 FELRAX_OK
             }
-            Err(_) => FELRAX_ERR,
+            Ok(Err(e)) => {
+                error!("send_command error: {}", e);
+                FELRAX_ERR
+            }
+            Err(_) => {
+                error!("panic in send_command (caught)");
+                FELRAX_ERR
+            }
         }
     }
 }
@@ -78,20 +90,30 @@ pub unsafe extern "C" fn felrax_client_poll_event(
     }
 
     unsafe {
-        let c = &mut *client;
-        match c.inner.poll_event() {
-            Ok(Some(evt_bytes)) => {
+        let result = std::panic::catch_unwind(|| {
+            let c = &mut (*client).inner;
+            c.poll_event()
+        });
+
+        match result {
+            Ok(Ok(Some(evt_bytes))) => {
                 debug!("Received from endpoint: {:?}", evt_bytes);
                 let boxed: Box<[u8]> = evt_bytes.into_boxed_slice();
                 let len = boxed.len();
                 let p = Box::into_raw(boxed) as *mut u8;
-
                 *out_ptr = p;
                 *out_len = len;
                 FELRAX_OK
             }
-            Ok(None) => FELRAX_NO_MSG,
-            Err(_) => FELRAX_ERR,
+            Ok(Ok(None)) => FELRAX_NO_MSG,
+            Ok(Err(e)) => {
+                error!("poll_event error: {}", e);
+                FELRAX_ERR
+            }
+            Err(_) => {
+                error!("panic in poll_event (caught)");
+                FELRAX_ERR
+            }
         }
     }
 }
@@ -120,8 +142,6 @@ pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
 
 fn init_logger() {
     INIT_LOGGER.call_once(|| {
-        let _ = env_logger::builder()
-            .is_test(false)
-            .try_init();
+        let _ = env_logger::builder().is_test(false).try_init();
     });
 }
