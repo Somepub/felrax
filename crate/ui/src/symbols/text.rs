@@ -58,6 +58,8 @@ impl Symbol<TextPoint> for TextSymbol {
             &self.style,
             Vector2::new(0.0, 0.0),
             self.attach_to_map,
+            false,
+            None,
         );
     }
 }

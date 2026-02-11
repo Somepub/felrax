@@ -21,7 +21,6 @@ use galileo_types::{
     cartesian::{Point2, Point3},
     geometry::Geom,
 };
-use log::info;
 use parking_lot::RwLock;
 
 use crate::{
@@ -52,6 +51,12 @@ pub enum ShapeStyle {
         fill: Color,
         outline: Color,
         stroke_width: f64,
+    },
+    ScreenCircle {
+        fill_rgba: [u8; 4],
+        radius_px: f32,
+        outline: Option<(f32, [u8; 4])>,
+        hide_on_overlay: bool,
     },
 }
 
@@ -94,6 +99,25 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                     .with_stroke_width(*stroke_width);
                 sym.render(feature, geometry, min_resolution, bundle);
             }
+            ShapeStyle::ScreenCircle {
+                fill_rgba,
+                radius_px,
+                outline,
+                hide_on_overlay,
+            } => {
+                let Geom::Point(p) = geometry else {
+                    return;
+                };
+
+                bundle.add_screen_circle(
+                    p,
+                    *radius_px,
+                    *fill_rgba,
+                    *outline,
+                    galileo_types::cartesian::Vector2::new(0.0, 0.0),
+                    *hide_on_overlay,
+                );
+            }
         }
     }
 }
@@ -111,6 +135,12 @@ pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
     }
 
     diameter
+}
+
+pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
+    let ppp = map.view().dpi_scale_factor();
+
+    desired_points * ppp
 }
 
 pub struct Overlay {
@@ -172,9 +202,7 @@ impl Overlay {
     }
 
     pub fn init_pli_layer(&mut self, map: &mut galileo::Map) {
-        self.pli
-            .write()
-            .init_layer(map, &self.layer_manager, map.view().dpi_scale_factor());
+        self.pli.write().init_layer(map, &self.layer_manager);
     }
 
     pub fn add_shape(
@@ -210,5 +238,6 @@ impl Overlay {
 
         let mut l = layer.write();
         l.features_mut().remove(id);
+        map.redraw();
     }
 }

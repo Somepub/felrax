@@ -2,25 +2,23 @@ use eframe::egui::Color32;
 use felrax_core::device::Device;
 use felrax_core::felrax_message::feature::Geom as ProtoGeom;
 use felrax_core::felrax_message::{
-    Dot, Envelope, Event, Feature, FeatureAdded, Pli, Point as ProtoPoint, Rgba as ProtoRgba,
-    Style, Version, envelope, event,
+    Dot, Envelope, Event, Feature, FeatureAdded, Point as ProtoPoint, Rgba as ProtoRgba, Style,
+    Version, envelope, event,
 };
 use felrax_core::plugin::bus::PluginBus;
 use galileo_types::cartesian::CartesianPoint2d;
-use log::info;
 use parking_lot::RwLock;
-use prost_types::Timestamp;
 use short_uuid::short;
 use std::fmt::Debug;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::{Color, Map};
 use galileo_types::geometry::Geom;
 
 use crate::overlay::layer::LayerManager;
-use crate::overlay::{ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter};
+use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
+use crate::util::now_ts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MarkerMode {
@@ -73,7 +71,9 @@ pub fn create_marker_handler(
 
         match mode {
             MarkerMode::Dot => {
-                let size = screen_px_to_symbol_diameter(map, meta.size);
+                let diameter_px = screen_points_to_symbol_diameter_px(map, meta.size);
+                let radius_px = diameter_px * 0.5;
+
                 let outline = Color::rgba(
                     meta.color.r(),
                     meta.color.g(),
@@ -85,9 +85,11 @@ pub fn create_marker_handler(
                     let mut l = layer.write();
                     let shape = ShapeFeature {
                         geom: Geom::Point(position),
-                        style: ShapeStyle::Point {
-                            color: outline,
-                            size: size as f64,
+                        style: ShapeStyle::ScreenCircle {
+                            fill_rgba: [outline.r(), outline.g(), outline.b(), outline.a()],
+                            radius_px,
+                            outline: None,
+                            hide_on_overlay: false,
                         },
                     };
                     l.features_mut().add(shape)
@@ -117,16 +119,6 @@ pub fn create_marker_handler(
     }
 }
 
-fn now_ts() -> Timestamp {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    Timestamp {
-        seconds: d.as_secs() as i64,
-        nanos: 0,
-    }
-}
-
 pub fn feature_added_point(
     sender_uid: &str,
     feature_uid: &str,
@@ -151,34 +143,6 @@ pub fn feature_added_point(
         }),
         pos: Some(ProtoPoint { lat, lon }),
         geom: Some(ProtoGeom::Dot(Dot::default())),
-    };
-
-    Envelope {
-        version: Version::Version1 as i32,
-        uid: short!().to_string(),
-        ts: Some(now_ts()),
-        sender_uid: sender_uid.to_string(),
-        body: Some(envelope::Body::Event(Event {
-            ev: Some(event::Ev::FeatureAdded(FeatureAdded {
-                feature: Some(feature),
-            })),
-        })),
-    }
-}
-
-pub fn feature_added_pli(
-    sender_uid: &str,
-    feature_uid: &str,
-    lat: f64,
-    lon: f64,
-    uid: String,
-    callsign: String,
-) -> Envelope {
-    let feature = Feature {
-        uid: feature_uid.to_string(),
-        style: None,
-        pos: Some(ProtoPoint { lat, lon }),
-        geom: Some(ProtoGeom::Pli(Pli { uid, callsign })),
     };
 
     Envelope {

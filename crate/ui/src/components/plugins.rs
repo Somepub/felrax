@@ -10,7 +10,7 @@ pub struct Plugins {
 }
 
 impl Plugins {
-    pub fn new(menu_state: UiStateHandle, storage: &AppStorage) -> Self {
+    pub fn new(menu_state: UiStateHandle) -> Self {
         let plugins = PluginDiscovery::discover_plugins();
 
         Self {

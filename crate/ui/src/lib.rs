@@ -16,9 +16,7 @@ use std::sync::mpsc::Receiver;
 use thiserror::Error;
 
 // Not sure if "overlay" is best module to use here
-pub use overlay::drawing::{
-    DrawingInProgressHandle, DrawingMode, create_draw_handler, update_draw_outline,
-};
+pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
 pub use overlay::selection::create_selection_handler;
 
@@ -134,8 +132,8 @@ impl FelraxUi {
         let base_tile = BaseTile::Osm;
 
         let mut overlay = overlay_state.write();
-        overlay.init_pli_layer(map_state.map_mut());
         overlay.init_self_marker_layer(map_state.map_mut());
+        overlay.init_pli_layer(map_state.map_mut());
 
         let mut storage: AppStorage = cc
             .storage
@@ -207,7 +205,7 @@ impl eframe::App for FelraxUi {
 
                 MarkerSelectionPopup::new(self.menu_state.clone(), marker_meta.clone()).show(ui);
 
-                Plugins::new(self.menu_state.clone(), &self.storage).show(ui, &mut self.storage);
+                Plugins::new(self.menu_state.clone()).show(ui, &mut self.storage);
 
                 TileSwitch {
                     menu_state: self.menu_state.clone(),

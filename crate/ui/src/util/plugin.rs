@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use felrax_core::device::Device;
+use felrax_core::felrax_message::feature::Geom as GeomProto;
 use felrax_core::plugin::PluginError;
 use galileo::layer::FeatureId;
 use galileo::{Color, Map};
@@ -8,31 +9,18 @@ use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
 
-use felrax_core::felrax_message::{Envelope, command, envelope, feature as proto_feature};
+use felrax_core::felrax_message::{
+    Envelope, Event, Feature, FeatureAdded, Pli, Point, Version, command, envelope, event,
+    feature as proto_feature,
+};
 use log::debug;
+use short_uuid::short;
 
 use crate::overlay::layer::LayerManager;
-use crate::overlay::pli::PliHandle;
 use crate::overlay::{
     LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter,
 };
-
-pub enum PluginAction {
-    Shape {
-        uid: String,
-        kind: LayerType,
-        feature: ShapeFeature,
-    },
-    Remove {
-        uid: String,
-    },
-    PliUpdate {
-        uid: String,
-        callsign: String,
-        lat: f64,
-        lon: f64,
-    },
-}
+use crate::util::now_ts;
 
 #[derive(Default)]
 pub struct PluginFeatureIndex {
@@ -70,8 +58,6 @@ pub fn apply_plugin_command(
                             pli.callsign.clone(),
                             pos.lat,
                             pos.lon,
-                            map,
-                            &layer_manager,
                         );
                     }
                 }
@@ -219,6 +205,34 @@ impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
             proto_feature::Geom::Text(_t) => todo!("text geom not supported"),
             _ => todo!("unsupported geom type"),
         }
+    }
+}
+
+pub fn feature_added_pli(
+    sender_uid: &str,
+    feature_uid: &str,
+    lat: f64,
+    lon: f64,
+    uid: String,
+    callsign: String,
+) -> Envelope {
+    let feature = Feature {
+        uid: feature_uid.to_string(),
+        style: None,
+        pos: Some(Point { lat, lon }),
+        geom: Some(GeomProto::Pli(Pli { uid, callsign })),
+    };
+
+    Envelope {
+        version: Version::Version1 as i32,
+        uid: short!().to_string(),
+        ts: Some(now_ts()),
+        sender_uid: sender_uid.to_string(),
+        body: Some(envelope::Body::Event(Event {
+            ev: Some(event::Ev::FeatureAdded(FeatureAdded {
+                feature: Some(feature),
+            })),
+        })),
     }
 }
 

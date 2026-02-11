@@ -5,14 +5,13 @@ use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geo::{Crs, NewGeoPoint};
 
 use galileo_types::geo::impls::GeoPoint2d;
-use log::info;
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use crate::overlay::layer::{LayerManager, SelfMarkerLayer};
-use crate::overlay::screen_px_to_symbol_diameter;
+use crate::overlay::screen_points_to_symbol_diameter_px;
 use crate::symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
 
 pub struct SelfMarker {
@@ -39,15 +38,14 @@ impl SelfMarker {
             return;
         }
 
-        // Desktop and Android sizes behave differently
-        // TODO:: Prevent size based on OS
-        let symbol_size = screen_px_to_symbol_diameter(map, 7.0);
+        #[cfg(not(target_os = "android"))]
+        let symbol_diameter_points = 9.0;
+        #[cfg(target_os = "android")]
+        let symbol_diameter_points = 6.5;
 
-        let symbol = ArrowPointSymbol::new(
-            symbol_size,
-            self.heading_idx.clone(),
-            self.outline_enabled.clone(),
-        );
+        let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
+
+        let symbol = ArrowPointSymbol::new(size_px, self.heading_idx.clone());
 
         let registered = manager.set_self_marker_layer(map, symbol);
         self.marker_layer = Some(registered);

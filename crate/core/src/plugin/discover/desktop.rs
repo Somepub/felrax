@@ -1,4 +1,4 @@
-use log::{error, warn};
+use log::error;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::{

@@ -57,7 +57,13 @@ pub fn android_main(app: AndroidApp) {
         )
     };
 
-    let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
+    let draw_handler = create_draw_handler(
+        draw_meta,
+        drawing_in_progress,
+        layer_manager.clone(),
+        Some(plugin_bus.clone()),
+        device.clone(),
+    );
     let marker_handler = create_marker_handler(
         marker_meta,
         layer_manager.clone(),

@@ -20,7 +20,7 @@ If you want it to work on Android emulator add ``` -t x86_64 ```
 After that you can run the application from the Android Studio.
 
 ## Windows
-openssl
+gcc/gcc++ compiler
 protobuf-compiler
 
 ## Debian
@@ -29,7 +29,6 @@ sudo apt update
 sudo apt install \
   pkg-config \
   build-essential \
-  libssl-dev \
   libfontconfig1-dev \
   libsystemd-dev \
   protobuf-compiler \
@@ -38,18 +37,15 @@ sudo apt install \
   gpsd-clients
 ```
 
-## Fedora
-```shell
+~~Fedora
 sudo dnf install \
   pkg-config \
   gcc \
-  openssl-devel \
   fontconfig-devel \
   systemd-devel \
   protobuf-compiler \
   protobuf-devel \
-  gpsd
-``
+  gpsd~~ - Crashes
 
 ```shell
 cd .\dev\felrax\
@@ -58,23 +54,34 @@ cargo run felrax-desktop
 
 If something missing - add it
 
+# Features
+- Tiles switch
+- SDK
+- Plugin system (network grpc plugin Android, Windows)
+- Few Drawing features
+- Few Marker features
+- Basic icons
+- Self GPS location
+- PLI
+- Callsign and info box, tiles zoom info
+
 # TODO
--  ~~Fix Windows crash ```thread 'main' (20188) panicked at C:\Users\Mallor\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-27.0.1\src\backend\wgpu_core.rs:2169:18:
-Error in Buffer::get_mapped_range: Validation Error
-Caused by:
-  Buffer with '' label is invalid ```~~ Should be fixed
-- ~~Add tiles switch~~
-- Fix Android crash
-- Better menu icons
-- Settings UI (change name, change GPS polling, etc)
-- Fix current drawing
+- Linux pipe for plugin, sdk
+- README for plugins, SDK
+- Features sizes differ from platform
+- Settings UI (change callsign, change GPS polling, etc)
+- milsymbol MIL-STD-2525 and STANAG APP-6(D)
+- Tactical symbols
 - Add more drawing features
+- Feature info (on click)
+- Better menu icons
+- Groups system (?)
+- Layer manager
+- Improve performance
 - Horizontal Android view
-- Improve Android performance
+- Fedora build, Arch build, etc - Figure out why it crashes
 - Android 16kb alignment
 - Add map controls (zoom, pan, center, etc.)
-- Add plugin system (maybe implement networking/transport on plugin side?)
-- milsymbol MIL-STD-2525 and STANAG APP-6(D)
 - Fix Android debug crash (build without --release); something to do with debug_symbol
 - Android Vulkan backend
 - Routes
