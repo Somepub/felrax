@@ -6,21 +6,18 @@ use galileo_types::geo::impls::GeoPoint2d;
 use galileo_types::geo::{Crs, NewGeoPoint as _};
 
 use galileo_types::geometry::Geom;
-use log::{debug, warn};
+use log::debug;
 use parking_lot::RwLock;
-use serde_json::de;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use crate::overlay::layer::{LayerManager, PliFeature, PliLayer};
-use crate::overlay::screen_px_to_symbol_diameter;
+use crate::overlay::screen_points_to_symbol_diameter_px;
 use crate::symbols::pli_point::PliArrowSymbol;
 use felrax_core::felrax_message::Pli as PliEntry;
 
 pub struct Pli {
     layer: Option<PliLayer>,
     features: HashMap<String, FeatureId>,
-    outline_enabled: Arc<AtomicBool>,
     entries: HashMap<String, PliEntry>,
 }
 
@@ -31,19 +28,20 @@ impl Pli {
         Self {
             layer: None,
             features: HashMap::new(),
-            outline_enabled: Arc::new(AtomicBool::new(true)),
             entries: HashMap::new(),
         }
     }
 
-    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager, dpi_factor: f32) {
+    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager) {
         if self.layer.is_some() {
             return;
         }
 
-        let size = screen_px_to_symbol_diameter(map, 7.0);
+        let symbol_diameter_points = 7.0;
 
-        let symbol = PliArrowSymbol::new(size, self.outline_enabled.clone(), dpi_factor);
+        let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
+
+        let symbol = PliArrowSymbol::new(size_px);
         let layer = manager.set_pli_layer(map, symbol);
 
         self.layer = Some(layer);
@@ -91,15 +89,7 @@ impl Pli {
         layer.write().features_mut().remove(id);
     }
 
-    pub fn update_from_proto(
-        &mut self,
-        uid: String,
-        callsign: String,
-        lat: f64,
-        lon: f64,
-        map: &mut Map,
-        manager: &LayerManager,
-    ) {
+    pub fn update_from_proto(&mut self, uid: String, callsign: String, lat: f64, lon: f64) {
         self.entries.insert(
             uid.clone(),
             PliEntry {

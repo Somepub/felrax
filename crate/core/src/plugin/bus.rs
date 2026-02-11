@@ -1,5 +1,5 @@
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use log::{debug, error, warn};
+use log::{debug, error};
 use parking_lot::RwLock;
 use prost::Message;
 use prost_types::Timestamp;
@@ -21,7 +21,8 @@ struct Inner {
     tx_evt: Sender<Vec<u8>>,
     rx_evt: Receiver<Vec<u8>>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
-    device: Device,
+    // Maybe i do smth with it later
+    _device: Device,
 }
 
 impl PluginBus {
@@ -36,7 +37,7 @@ impl PluginBus {
                 tx_evt,
                 rx_evt,
                 on_wake: RwLock::new(None),
-                device: device.clone(),
+                _device: device.clone(),
             }),
         }
     }

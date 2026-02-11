@@ -1,4 +1,3 @@
-use felrax_core::felrax_message::Pli as PliEntry;
 use galileo_types::geometry::Geom;
 use parking_lot::RwLock;
 use std::sync::Arc;

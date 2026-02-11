@@ -22,10 +22,6 @@ impl AppStorage {
         device
     }
 
-    pub fn save_device(&mut self, device: Device) {
-        self.device = Some(device);
-    }
-
     pub fn is_plugin_enabled(&self, id: &str) -> bool {
         self.enabled_plugins.contains(id)
     }

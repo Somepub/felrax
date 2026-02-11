@@ -8,9 +8,8 @@ use parking_lot::RwLock;
 
 use crate::{
     components::Toast,
-    overlay::{OverlayHandle, marker::feature_added_pli},
-    update_draw_outline,
-    util::plugin::{PluginFeatureIndex, apply_plugin_command},
+    overlay::OverlayHandle,
+    util::plugin::{PluginFeatureIndex, apply_plugin_command, feature_added_pli},
 };
 
 pub trait PollingAccess {
@@ -38,26 +37,23 @@ pub trait PollingAccess {
 }
 
 pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
-    let (plugin_changed, res) = ui.with_plugin_ctx(
+    let plugin_changed = ui.with_plugin_ctx(
         |plugin_bus, overlay_state, map_state, plugin_index, device| {
             let changed = match plugin_bus {
                 Some(bus) => poll_plugin_cmd(bus, overlay_state, map_state, plugin_index, device),
                 None => false,
             };
 
-            let res = map_state.map().view().resolution();
-            (changed, res)
+            changed
         },
     );
 
-    let (gps_changed, outline_changed) =
-        ui.with_gps_ctx(|plugin_bus, device, overlay_state, gps_rx, current_gps| {
-            let gps_changed = poll_gps(plugin_bus, device, overlay_state, gps_rx, current_gps);
-            let outline_changed = update_draw_outline(overlay_state, res);
-            (gps_changed, outline_changed)
-        });
+    let gps_changed = ui.with_gps_ctx(|plugin_bus, device, overlay_state, gps_rx, current_gps| {
+        let gps_changed = poll_gps(plugin_bus, device, overlay_state, gps_rx, current_gps);
+        gps_changed
+    });
 
-    let need_redraw = plugin_changed || gps_changed || outline_changed;
+    let need_redraw = plugin_changed || gps_changed;
     let need_repaint = need_redraw;
 
     if need_redraw {
