@@ -1,18 +1,17 @@
 use galileo::Map;
-use galileo::layer::{FeatureId, FeatureLayer};
+use galileo::layer::FeatureId;
 
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geo::{Crs, NewGeoPoint};
 
 use galileo_types::geo::impls::GeoPoint2d;
-use log::info;
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use crate::overlay::layer::{LayerManager, SelfMarkerLayer};
-use crate::overlay::screen_px_to_symbol_diameter;
+use crate::overlay::screen_points_to_symbol_diameter_px;
 use crate::symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
 
 pub struct SelfMarker {
@@ -39,15 +38,14 @@ impl SelfMarker {
             return;
         }
 
-        // Desktop and Android sizes behave differently
-        // TODO:: Prevent size based on OS
-        let symbol_size = screen_px_to_symbol_diameter(map, 7.0);
+        #[cfg(not(target_os = "android"))]
+        let symbol_diameter_points = 9.0;
+        #[cfg(target_os = "android")]
+        let symbol_diameter_points = 6.5;
 
-        let symbol = ArrowPointSymbol::new(
-            symbol_size,
-            self.heading_idx.clone(),
-            self.outline_enabled.clone(),
-        );
+        let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
+
+        let symbol = ArrowPointSymbol::new(size_px, self.heading_idx.clone());
 
         let registered = manager.set_self_marker_layer(map, symbol);
         self.marker_layer = Some(registered);
@@ -61,11 +59,6 @@ impl SelfMarker {
         self.heading_idx
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
-        info!(
-            "Self Marker lat/lon before project: lat={}, lon={}",
-            lat, lon
-        );
-
         let projected = Crs::EPSG3857
             .get_projection::<GeoPoint2d, Point2>()
             .and_then(|proj| proj.project(&GeoPoint2d::latlon(lat, lon)))
@@ -73,8 +66,6 @@ impl SelfMarker {
 
         let x = projected.x();
         let y = projected.y();
-
-        info!("Self Marker world coords: x={}, y={}", x, y);
 
         let mut layer = layer.write();
 
@@ -103,9 +94,11 @@ impl SelfMarker {
         layer.write().update_feature(FeatureId::from(id));
     }
 
-    pub fn set_outline_enabled(&mut self, enabled: bool) {
-        if self.outline_enabled.swap(enabled, Ordering::Relaxed) != enabled {
+    pub fn set_outline_enabled(&mut self, enabled: bool) -> bool {
+        let changed = self.outline_enabled.swap(enabled, Ordering::Relaxed) != enabled;
+        if changed {
             self.invalidate();
         }
+        changed
     }
 }

@@ -1,0 +1,248 @@
+use std::collections::HashMap;
+
+use felrax_core::device::Device;
+use felrax_core::felrax_message::feature::Geom as GeomProto;
+use felrax_core::plugin::PluginError;
+use galileo::layer::FeatureId;
+use galileo::{Color, Map};
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
+use galileo_types::geometry::Geom;
+use galileo_types::impls::{ClosedContour, Polygon};
+
+use felrax_core::felrax_message::{
+    Envelope, Event, Feature, FeatureAdded, Pli, Point, Version, command, envelope, event,
+    feature as proto_feature,
+};
+use log::debug;
+use short_uuid::short;
+
+use crate::overlay::layer::LayerManager;
+use crate::overlay::{
+    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter,
+};
+use crate::util::now_ts;
+
+#[derive(Default)]
+pub struct PluginFeatureIndex {
+    by_uid: HashMap<String, (LayerType, FeatureId)>,
+}
+
+pub fn apply_plugin_command(
+    layer_manager: &LayerManager,
+    map: &mut Map,
+    index: &mut PluginFeatureIndex,
+    overlay_state: &OverlayHandle,
+    env: Envelope,
+    device: &Device,
+) -> Result<(), PluginError> {
+    let Some(envelope::Body::Command(cmd_body)) = env.body else {
+        return Err(PluginError::InvalidPluginBody);
+    };
+
+    match cmd_body.cmd {
+        Some(command::Cmd::AddFeature(add)) => {
+            let feature_msg = add.feature.ok_or(PluginError::MissingFeature)?;
+
+            debug!(
+                "Adding feature: {} {:?}",
+                feature_msg.uid,
+                feature_msg.geom.as_ref()
+            );
+
+            match feature_msg.geom.clone().ok_or(PluginError::MissingGeom)? {
+                proto_feature::Geom::Pli(pli) => {
+                    let pos = feature_msg.pos.ok_or(PluginError::MissingPos)?;
+                    if device.uid != env.sender_uid {
+                        overlay_state.write().pli.write().update_from_proto(
+                            feature_msg.uid.clone(),
+                            pli.callsign.clone(),
+                            pos.lat,
+                            pos.lon,
+                        );
+                    }
+                }
+
+                _ => {
+                    let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
+                    let kind = get_geo_kind(&feature_msg)?;
+                    let id = Overlay::add_shape(layer_manager, map, kind, shape);
+                    index.by_uid.insert(feature_msg.uid.clone(), (kind, id));
+                }
+            }
+        }
+
+        Some(command::Cmd::RemoveFeature(rem)) => {
+            if let Some((kind, id)) = index.by_uid.remove(&rem.uid) {
+                Overlay::remove_shape(layer_manager, map, kind, id);
+            }
+        }
+
+        None => return Err(PluginError::InvalidPluginCommand),
+    };
+
+    Ok(())
+}
+
+impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
+    type Error = PluginError;
+
+    fn try_from(
+        (f, map): (felrax_core::felrax_message::Feature, &Map),
+    ) -> Result<Self, PluginError> {
+        let style_msg = f.style.unwrap_or_default();
+        let rgba_msg = style_msg.rgba.unwrap_or_default();
+
+        match f.geom.ok_or(PluginError::MissingGeom)? {
+            proto_feature::Geom::Dot(_p) => {
+                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
+                let pos = Point2::new(env_pos.lat, env_pos.lon);
+                let size = screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(pos),
+                    style: ShapeStyle::Point {
+                        color: Color::rgba(
+                            rgba_msg.r as u8,
+                            rgba_msg.g as u8,
+                            rgba_msg.b as u8,
+                            rgba_msg.a as u8,
+                        ),
+                        size: size as f64,
+                    },
+                })
+            }
+
+            proto_feature::Geom::Rectangle(r) => {
+                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
+                let center = Point2::new(env_pos.lat, env_pos.lon);
+
+                let half_w = (r.width_m as f64) * 0.5;
+                let half_h = (r.height_m as f64) * 0.5;
+
+                let p1 = Point2::new(center.x() - half_w, center.y() - half_h);
+                let p2 = Point2::new(center.x() - half_w, center.y() + half_h);
+                let p3 = Point2::new(center.x() + half_w, center.y() + half_h);
+                let p4 = Point2::new(center.x() + half_w, center.y() - half_h);
+
+                let contour = ClosedContour::new(vec![p1, p2, p3, p4, p1]);
+                let poly = Polygon::new(contour, vec![]);
+
+                let fill_msg = style_msg.fill_rgba.unwrap_or_default();
+                let outline = Color::rgba(
+                    rgba_msg.r as u8,
+                    rgba_msg.g as u8,
+                    rgba_msg.b as u8,
+                    rgba_msg.a as u8,
+                );
+
+                Ok(ShapeFeature {
+                    geom: Geom::Polygon(poly),
+                    style: ShapeStyle::Polygon {
+                        fill: if style_msg.fill {
+                            Color::rgba(
+                                fill_msg.r as u8,
+                                fill_msg.g as u8,
+                                fill_msg.b as u8,
+                                fill_msg.a as u8,
+                            )
+                        } else {
+                            Color::rgba(outline.r(), outline.g(), outline.b(), 20)
+                        },
+                        outline,
+                        stroke_width: style_msg.stroke.max(1.0) as f64,
+                    },
+                })
+            }
+
+            proto_feature::Geom::Circle(c) => {
+                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
+                let center = Point2::new(env_pos.lat, env_pos.lon);
+
+                let radius = c.radius_m as f64;
+                let n = 64usize;
+                let mut pts = Vec::with_capacity(n + 1);
+                for i in 0..n {
+                    let t = (i as f64) * 2.0 * std::f64::consts::PI / (n as f64);
+                    pts.push(Point2::new(
+                        center.x() + radius * t.cos(),
+                        center.y() + radius * t.sin(),
+                    ));
+                }
+                if let Some(first) = pts.first().copied() {
+                    pts.push(first);
+                }
+
+                let contour = ClosedContour::new(pts);
+                let poly = Polygon::new(contour, vec![]);
+
+                let fill_msg = style_msg.fill_rgba.unwrap_or_default();
+                let outline = Color::rgba(
+                    rgba_msg.r as u8,
+                    rgba_msg.g as u8,
+                    rgba_msg.b as u8,
+                    rgba_msg.a as u8,
+                );
+
+                Ok(ShapeFeature {
+                    geom: Geom::Polygon(poly),
+                    style: ShapeStyle::Polygon {
+                        fill: if style_msg.fill {
+                            Color::rgba(
+                                fill_msg.r as u8,
+                                fill_msg.g as u8,
+                                fill_msg.b as u8,
+                                fill_msg.a as u8,
+                            )
+                        } else {
+                            Color::rgba(outline.r(), outline.g(), outline.b(), 20)
+                        },
+                        outline,
+                        stroke_width: style_msg.stroke.max(1.0) as f64,
+                    },
+                })
+            }
+
+            proto_feature::Geom::Text(_t) => todo!("text geom not supported"),
+            _ => todo!("unsupported geom type"),
+        }
+    }
+}
+
+pub fn feature_added_pli(
+    sender_uid: &str,
+    feature_uid: &str,
+    lat: f64,
+    lon: f64,
+    uid: String,
+    callsign: String,
+) -> Envelope {
+    let feature = Feature {
+        uid: feature_uid.to_string(),
+        style: None,
+        pos: Some(Point { lat, lon }),
+        geom: Some(GeomProto::Pli(Pli { uid, callsign })),
+    };
+
+    Envelope {
+        version: Version::Version1 as i32,
+        uid: short!().to_string(),
+        ts: Some(now_ts()),
+        sender_uid: sender_uid.to_string(),
+        body: Some(envelope::Body::Event(Event {
+            ev: Some(event::Ev::FeatureAdded(FeatureAdded {
+                feature: Some(feature),
+            })),
+        })),
+    }
+}
+
+fn get_geo_kind(f: &felrax_core::felrax_message::Feature) -> Result<LayerType, PluginError> {
+    match f.geom.as_ref() {
+        Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
+        Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
+        None => Err(PluginError::MissingGeom),
+        Some(_) => todo!("unsupported geom type"),
+    }
+}

@@ -1,4 +1,4 @@
-use crate::overlay::marker::{MarkerMeta, MarkerMetaHandle, MarkerMode};
+use crate::overlay::marker::{MarkerMetaHandle, MarkerMode};
 use eframe::egui::{Align2, Area, Frame, Id, Slider, Ui};
 
 pub struct MarkerIndicator {
