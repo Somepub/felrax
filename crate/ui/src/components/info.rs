@@ -26,7 +26,7 @@ impl<'a> Info<'a> {
                         ui.set_width(120.0);
 
                         // TODO:: Maybe no clone or clone with Arc?
-                        self.row(ui, "Callsign", self.device.callsign.clone());
+                        self.row(ui, "CAL", self.device.callsign.clone());
 
                         self.row(ui, "LAT", format!("{:.6}", self.gps.latitude));
                         self.row(ui, "LON", format!("{:.6}", self.gps.longitude));

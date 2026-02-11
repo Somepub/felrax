@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.felrax.networkplugin">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:allowBackup="false"
+        android:label="Felrax Network Plugin">
+
+
+        <service
+            android:name=".NetworkPluginService"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="ee.felrax.PLUGIN" />
+            </intent-filter>
+
+            <meta-data
+                android:name="felrax.plugin.id"
+                android:value="network" />
+
+            <meta-data
+                android:name="felrax.plugin.name"
+                android:value="Simple Network Plugin" />
+            <meta-data android:name="felrax.plugin.version" android:value="1.0.0"/>
+        </service>
+
+    </application>
+</manifest>

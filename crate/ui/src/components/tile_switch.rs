@@ -19,7 +19,7 @@ where
             Window::new("Tiles")
                 .title_bar(true)
                 .resizable(false)
-                .anchor(Align2::RIGHT_TOP, [0.0, 50.0])
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ui.ctx(), |ui| {
                     #[cfg(target_os = "android")]
                     {

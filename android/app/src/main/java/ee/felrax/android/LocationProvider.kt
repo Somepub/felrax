@@ -42,7 +42,7 @@ object LocationProvider : LocationListener {
                     1001
                 )
 
-                Log.i("ee.felrax.android ", "Requested location permission")
+                Log.i("ee.felrax.android", "Requested location permission")
                 waitForPermission(activity)
                 return@runOnUiThread
             }
@@ -69,7 +69,7 @@ object LocationProvider : LocationListener {
                     android.Manifest.permission.ACCESS_FINE_LOCATION
                 ) == PackageManager.PERMISSION_GRANTED
             ) {
-                Log.i("ee.felrax.android ", "Permission granted")
+                Log.i("ee.felrax.android", "Permission granted")
                 startLocationInternal(activity)
             } else {
                 waitForPermission(activity)
@@ -78,7 +78,7 @@ object LocationProvider : LocationListener {
     }
 
     private fun startLocationInternal(activity: Activity) {
-        Log.i("ee.felrax.android ", "Start location interval")
+        Log.i("ee.felrax.android", "Start location interval")
 
         locationManager =
             activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -117,9 +117,9 @@ object LocationProvider : LocationListener {
                     Log.d("GPS", "Using last known GPS location")
                     onLocationChanged(location)
                 }
-            Log.i("ee.felrax.android ", "Using GPS provider")
+            Log.i("ee.felrax.android", "Using GPS provider")
         } catch (e: SecurityException) {
-            Log.e("ee.felrax.android ", "GPS permission missing", e)
+            Log.e("ee.felrax.android", "GPS permission missing", e)
             startNetwork()
         }
     }
@@ -136,9 +136,9 @@ object LocationProvider : LocationListener {
                 this,
                 handlerThread!!.looper
             )
-            Log.i("ee.felrax.android ", "Using NETWORK provider")
+            Log.i("ee.felrax.android", "Using NETWORK provider")
         } catch (e: SecurityException) {
-            Log.e("ee.felrax.android ", "Network location permission missing", e)
+            Log.e("ee.felrax.android", "Network location permission missing", e)
         }
     }
 
@@ -162,7 +162,7 @@ object LocationProvider : LocationListener {
         if (usingGps && lastGpsFixTime > 0) {
             val now = System.currentTimeMillis()
             if (now - lastGpsFixTime > GPS_TIMEOUT_MS) {
-                Log.i("ee.felrax.android ", "GPS stale → switching to NETWORK")
+                Log.i("ee.felrax.android", "GPS stale → switching to NETWORK")
                 startNetwork()
             }
         }
@@ -178,7 +178,7 @@ object LocationProvider : LocationListener {
         }
 
         Log.i(
-            "ee.felrax.android ",
+            "ee.felrax.android",
             "Location ${location.latitude}, ${location.longitude} acc=${location.accuracy}"
         )
 
@@ -193,14 +193,14 @@ object LocationProvider : LocationListener {
     }
 
     override fun onProviderEnabled(provider: String) {
-        Log.i("ee.felrax.android ", "Provider enabled: $provider")
+        Log.i("ee.felrax.android", "Provider enabled: $provider")
         if (provider == LocationManager.GPS_PROVIDER) {
             startGps()
         }
     }
 
     override fun onProviderDisabled(provider: String) {
-        Log.i("ee.felrax.android ", "Provider disabled: $provider")
+        Log.i("ee.felrax.android", "Provider disabled: $provider")
         if (provider == LocationManager.GPS_PROVIDER) {
             startNetwork()
         }

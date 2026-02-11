@@ -1,6 +1,10 @@
 use std::{path::PathBuf, sync::mpsc};
 
-use felrax_core::gps::{GpsLocation, GpsManager};
+use felrax_core::{
+    device,
+    gps::{GpsLocation, GpsManager},
+    plugin::{get_host_bus, init_host_bus, ipc::run_host_ipc},
+};
 use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
@@ -11,6 +15,12 @@ fn main() {
     let cache_path = PathBuf::from(".tile_cache");
     #[cfg(not(debug_assertions))]
     let cache_path = std::env::temp_dir().join("felrax_tile_cache");
+    let device_path = PathBuf::from("./");
+    let _ = felrax_core::text::init_text_service();
+    let device = device::Device::new(device_path);
+
+    let plugin_bus = init_host_bus(&device);
+
     let raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(cache_path.clone())
         .build()
@@ -35,18 +45,21 @@ fn main() {
         )
     };
 
-    let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
-    let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
+    let draw_handler = create_draw_handler(
+        draw_meta,
+        drawing_in_progress,
+        layer_manager.clone(),
+        Some(plugin_bus.clone()),
+        device.clone(),
+    );
+    let marker_handler = create_marker_handler(
+        marker_meta,
+        layer_manager.clone(),
+        Some(plugin_bus.clone()),
+        device.clone(),
+    );
     let feature_action_handler =
         create_selection_handler(menu_state.clone(), overlay_state.clone());
-
-    let gps_manager = GpsManager::new();
-    gps_manager.set_location_callback(move |location: GpsLocation| {
-        let _ = gps_tx.send(location);
-    });
-    gps_manager
-        .start_location_updates()
-        .expect("Failed to start GPS");
 
     let mut native_options = eframe::NativeOptions::default();
     // Prevent tiny window when app starts
@@ -59,7 +72,37 @@ fn main() {
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
             Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
+        .with_app_name("Felrax")
         .with_app_builder(move |map_state, cc| {
+            let repaint_ctx = cc.egui_ctx.clone();
+            let gps_manager = GpsManager::new();
+
+            gps_manager.set_location_callback({
+                let repaint_ctx = repaint_ctx.clone();
+                move |location: GpsLocation| {
+                    let _ = gps_tx.send(location);
+                    repaint_ctx.request_repaint();
+                }
+            });
+
+            gps_manager
+                .start_location_updates()
+                .expect("Failed to start GPS");
+
+            std::thread::spawn({
+                let bus = plugin_bus.clone();
+                move || {
+                    if let Err(e) = run_host_ipc(bus) {
+                        eprintln!("host ipc failed: {e}");
+                    }
+                }
+            });
+
+            plugin_bus.set_wake_hook({
+                let ctx = cc.egui_ctx.clone();
+                move || ctx.request_repaint()
+            });
+
             Box::new(FelraxUi::new(
                 map_state,
                 cc,
@@ -67,6 +110,8 @@ fn main() {
                 cache_path.clone(),
                 overlay_state.clone(),
                 menu_state.clone(),
+                device.clone(),
+                Some(plugin_bus.clone()),
             ))
         })
         .init()

@@ -6,13 +6,7 @@ use eframe::{
     emath::OrderedFloat,
 };
 
-use crate::components::UiStateHandle;
-
-enum IconType {
-    Marker,
-    Tiles,
-    Drawer,
-}
+use crate::components::{Panel, UiStateHandle};
 
 pub struct MenuIcons {
     ui_state: UiStateHandle,
@@ -36,18 +30,22 @@ impl MenuIcons {
     fn render_icons(&mut self, ui: &mut Ui) {
         let icon_size = vec2(48.0, 48.0);
 
-        let icons: &[(IconType, ImageSource<'static>)] = &[
-            (IconType::Marker, include_image!("../../assets/pointer.svg")),
-            (IconType::Drawer, include_image!("../../assets/pencil.svg")),
-            (IconType::Tiles, include_image!("../../assets/tiles.svg")),
+        let icons: &[(Panel, ImageSource<'static>)] = &[
+            (Panel::Marker, include_image!("../../assets/pointer.svg")),
+            (Panel::Drawer, include_image!("../../assets/pencil.svg")),
+            (Panel::Tiles, include_image!("../../assets/tiles.svg")),
+            (Panel::Plugins, include_image!("../../assets/plugins.svg")),
         ];
 
         for (label, image) in icons {
             if self.shadow_icon(ui, icon_size, image.clone()).clicked() {
+                let mut state = self.ui_state.write();
+
                 match label {
-                    IconType::Marker => self.ui_state.write().show_marker_selection = true,
-                    IconType::Tiles => self.ui_state.write().show_tiles_overlay = true,
-                    IconType::Drawer => self.ui_state.write().show_draw_selection = true,
+                    Panel::Marker => state.toggle_panel(Panel::Marker),
+                    Panel::Tiles => state.toggle_panel(Panel::Tiles),
+                    Panel::Drawer => state.toggle_panel(Panel::Drawer),
+                    Panel::Plugins => state.toggle_panel(Panel::Plugins),
                 }
             }
             ui.add_space(6.0);

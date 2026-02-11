@@ -1,5 +1,5 @@
 use eframe::egui::{Align2, Area, Color32, Frame, Id, RichText, Ui};
-use galileo::{Color, Map};
+use galileo::Map;
 
 pub struct ScaleBar;
 
@@ -44,7 +44,7 @@ impl ScaleBar {
         let text = format!("{:.2} km z{}", km, z);
 
         Area::new(Id::new("scale_bar_area"))
-            .anchor(Align2::LEFT_BOTTOM, [8.0, 8.0])
+            .anchor(Align2::LEFT_BOTTOM, [5.0, -64.00])
             .show(ui.ctx(), |ui| {
                 Frame::NONE
                     .fill(Color32::from_rgba_unmultiplied(0, 0, 0, 160))

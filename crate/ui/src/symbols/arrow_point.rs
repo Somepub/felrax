@@ -1,76 +1,53 @@
 use galileo::Color;
 use galileo::layer::feature_layer::symbol::Symbol;
-use galileo::render::point_paint::PointPaint;
 use galileo::render::render_bundle::RenderBundle;
 
-use galileo_types::MultiPoint as _;
-use galileo_types::cartesian::Point2 as P2f;
-use galileo_types::cartesian::Point3;
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2 as P2f};
+use galileo_types::cartesian::{Point3, Vector2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
-use log::info;
+use galileo_types::{ClosedContour as _, MultiPoint as _};
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 const STEPS: usize = 256;
 
-pub struct ArrowPointSymbol {
-    heading_idx: Arc<AtomicU16>,
-    outline_enabled: Arc<AtomicBool>,
+#[inline]
+fn rgba8(c: Color) -> [u8; 4] {
+    [c.r(), c.g(), c.b(), c.a()]
+}
 
-    // precomputed, owned paints (NO borrows)
-    halo_on: Arc<Vec<PointPaint<'static>>>,
-    main_on: Arc<Vec<PointPaint<'static>>>,
-    halo_off: Arc<Vec<PointPaint<'static>>>,
-    main_off: Arc<Vec<PointPaint<'static>>>,
+pub struct ArrowPointSymbol {
+    size_px: f32,
+    heading_idx: Arc<AtomicU16>,
+    shapes: Arc<Vec<&'static [(f32, f32)]>>,
 }
 
 impl ArrowPointSymbol {
-    pub fn new(
-        size_px: f32,
-        heading_idx: Arc<AtomicU16>,
-        outline_enabled: Arc<AtomicBool>,
-    ) -> Self {
+    pub fn new(size_px: f32, heading_idx: Arc<AtomicU16>) -> Self {
         let contours = precompute_contours(STEPS);
 
-        let mut halo_on = Vec::with_capacity(STEPS);
-        let mut main_on = Vec::with_capacity(STEPS);
-        let mut halo_off = Vec::with_capacity(STEPS);
-        let mut main_off = Vec::with_capacity(STEPS);
+        let mut shapes: Vec<&'static [(f32, f32)]> = Vec::with_capacity(STEPS);
 
         for contour in contours {
-            let contour = Box::leak(Box::new(contour));
+            let pts: &'static [(f32, f32)] = Box::leak(
+                contour
+                    .iter_points()
+                    .map(|p| (p.x(), p.y()))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            );
 
-            let halo = PointPaint::shape(Color::rgba(0, 0, 0, 0), contour, size_px)
-                .with_outline(Color::WHITE, (size_px * 0.5).clamp(0.6, 2.0));
-
-            let main = PointPaint::shape(Color::rgba(0, 170, 255, 235), contour, size_px)
-                .with_outline(Color::BLACK, 0.25);
-
-            let halo_plain = PointPaint::shape(Color::rgba(0, 0, 0, 0), contour, size_px);
-
-            let main_plain = PointPaint::shape(Color::rgba(0, 170, 255, 235), contour, size_px);
-
-            halo_on.push(halo);
-            main_on.push(main);
-            halo_off.push(halo_plain);
-            main_off.push(main_plain);
+            shapes.push(pts);
         }
 
         Self {
+            size_px,
             heading_idx,
-            outline_enabled,
-            halo_on: Arc::new(halo_on),
-            main_on: Arc::new(main_on),
-            halo_off: Arc::new(halo_off),
-            main_off: Arc::new(main_off),
+            shapes: Arc::new(shapes),
         }
     }
-
-    // When marker zoomed in it looks weird
-    // Quick hack fix is to disable outline when zoomed in but its still weird
-    // TODO:: Quick maths and fix it
 }
 
 impl<F> Symbol<F> for ArrowPointSymbol {
@@ -78,41 +55,64 @@ impl<F> Symbol<F> for ArrowPointSymbol {
         &self,
         _feature: &F,
         geometry: &Geom<Point3>,
-        min_resolution: f64,
+        _min_resolution: f64,
         bundle: &mut RenderBundle,
     ) {
-        info!(
-            "Rendering arrow point symbol is_outlined: {}",
-            self.outline_enabled.load(Ordering::Relaxed)
-        );
+        let idx = (self.heading_idx.load(Ordering::Relaxed) as usize) % self.shapes.len();
+        let shape = self.shapes[idx];
 
-        let idx = (self.heading_idx.load(Ordering::Relaxed) as usize) % self.main_on.len();
+        let halo_outline = Some(((self.size_px * 0.5).clamp(0.6, 2.0), rgba8(Color::WHITE)));
+        let main_outline = Some((0.25, rgba8(Color::BLACK)));
 
-        let outlined = self.outline_enabled.load(Ordering::Relaxed);
-
-        let (halo, main) = if outlined {
-            (&self.halo_on[idx], &self.main_on[idx])
-        } else {
-            (&self.halo_off[idx], &self.main_off[idx])
-        };
-
-        // let dot = PointPaint::circle(Color::BLACK, self.size_px * 0.12);
+        let fill = rgba8(Color::rgba(0, 170, 255, 235));
 
         match geometry {
             Geom::Point(p) => {
-                if outlined {
-                    bundle.add_point(p, halo, min_resolution);
+                if let Some((w, c)) = halo_outline {
+                    bundle.add_screen_shape(
+                        p,
+                        shape,
+                        self.size_px,
+                        rgba8(Color::rgba(0, 0, 0, 0)),
+                        Some((w, c)),
+                        Vector2::new(0.0, 0.0),
+                        false,
+                    );
                 }
-                bundle.add_point(p, main, min_resolution);
-                // bundle.add_point(p, &dot, min_resolution);
+
+                bundle.add_screen_shape(
+                    p,
+                    shape,
+                    self.size_px,
+                    fill,
+                    main_outline,
+                    Vector2::new(0.0, 0.0),
+                    false,
+                );
             }
             Geom::MultiPoint(points) => {
                 for p in points.iter_points() {
-                    if outlined {
-                        bundle.add_point(&p, halo, min_resolution);
+                    if let Some((w, c)) = halo_outline {
+                        bundle.add_screen_shape(
+                            &p,
+                            shape,
+                            self.size_px,
+                            rgba8(Color::rgba(0, 0, 0, 0)),
+                            Some((w, c)),
+                            Vector2::new(0.0, 0.0),
+                            false,
+                        );
                     }
-                    bundle.add_point(&p, main, min_resolution);
-                    // bundle.add_point(&p, &dot, min_resolution);
+
+                    bundle.add_screen_shape(
+                        &p,
+                        shape,
+                        self.size_px,
+                        fill,
+                        main_outline,
+                        Vector2::new(0.0, 0.0),
+                        false,
+                    );
                 }
             }
             _ => {}

@@ -1,6 +1,6 @@
 use crate::components::UiStateHandle;
 use crate::overlay::LayerType;
-use crate::overlay::OverlayState;
+use crate::overlay::OverlayHandle;
 use eframe::egui::ahash::{HashMap, HashMapExt as _};
 use galileo::Map;
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
@@ -13,7 +13,7 @@ pub type SelectionItemsHandle = Arc<RwLock<HashMap<FeatureId, LayerType>>>;
 
 pub fn create_selection_handler(
     menu_state: UiStateHandle,
-    overlay_state: OverlayState,
+    overlay_state: OverlayHandle,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
         let UserEvent::Click(_, event) = ev else {

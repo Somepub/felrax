@@ -2,30 +2,35 @@
 use android_activity::AndroidApp;
 
 use egui_wgpu::WgpuSetup;
-use felrax_core::gps::{GpsLocation, GpsManager};
+use felrax_core::{
+    device::Device,
+    gps::{GpsLocation, GpsManager},
+    plugin::{discover::android::init_discovery_from_app, init_host_bus},
+};
 use felrax_ui::{create_draw_handler, create_marker_handler, create_selection_handler, FelraxUi};
-use galileo::Map;
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
 };
 use galileo_egui::InitBuilder;
-use log::info;
 use log::LevelFilter;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use wgpu::Backends;
 
 #[no_mangle]
 pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
+    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Debug));
+
+    init_discovery_from_app(&app);
+    let data_dir = app.internal_data_path().unwrap();
+    let device = Device::new(&data_dir);
+    let plugin_bus = init_host_bus(&device);
 
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
-    let data_dir = app.internal_data_path().unwrap();
 
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
+
+    let _ = felrax_core::text::init_text_service();
 
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(&tile_cache_dir.clone())
@@ -52,8 +57,19 @@ pub fn android_main(app: AndroidApp) {
         )
     };
 
-    let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
-    let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
+    let draw_handler = create_draw_handler(
+        draw_meta,
+        drawing_in_progress,
+        layer_manager.clone(),
+        Some(plugin_bus.clone()),
+        device.clone(),
+    );
+    let marker_handler = create_marker_handler(
+        marker_meta,
+        layer_manager.clone(),
+        Some(plugin_bus.clone()),
+        device.clone(),
+    );
     let feature_action_handler =
         create_selection_handler(menu_state.clone(), overlay_state.clone());
 
@@ -71,14 +87,6 @@ pub fn android_main(app: AndroidApp) {
         WgpuSetup::Existing(_) => {}
     }
 
-    let gps_manager = GpsManager::new();
-    gps_manager.set_location_callback(move |location: GpsLocation| {
-        let _ = gps_tx.send(location);
-    });
-    gps_manager
-        .start_location_updates(&app)
-        .expect("Failed to start GPS");
-
     InitBuilder::new(map)
         .with_native_options(native_options)
         .with_logging(false)
@@ -87,7 +95,31 @@ pub fn android_main(app: AndroidApp) {
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
             Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
         ])
-        .with_app_builder(move |mut map_state, cc| {
+        .with_app_builder(move |map_state, cc| {
+            let repaint_ctx = cc.egui_ctx.clone();
+            let gps_manager = GpsManager::new();
+
+            gps_manager.set_location_callback({
+                let repaint_ctx = repaint_ctx.clone();
+                move |location: GpsLocation| {
+                    let _ = gps_tx.send(location);
+                    repaint_ctx.request_repaint();
+                }
+            });
+
+            gps_manager
+                .start_location_updates(&app)
+                .expect("Failed to start GPS");
+
+            plugin_bus.set_wake_hook({
+                let ctx = cc.egui_ctx.clone();
+                let waker = app.create_waker();
+                move || {
+                    ctx.request_repaint();
+                    waker.wake();
+                }
+            });
+
             Box::new(FelraxUi::new(
                 map_state,
                 cc,
@@ -95,8 +127,12 @@ pub fn android_main(app: AndroidApp) {
                 tile_cache_dir.clone(),
                 overlay_state.clone(),
                 menu_state.clone(),
+                device.clone(),
+                Some(plugin_bus.clone()),
             ))
         })
         .init()
         .expect("Couldn't create Android window");
+
+    std::process::exit(0);
 }

@@ -6,8 +6,17 @@ edition.workspace = true
 [dependencies]
 serde = { workspace = true }
 log = { workspace = true }
+prost = { workspace = true }
+prost-types = { workspace = true }
+thiserror = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+galileo = { workspace = true }
 lazy_static = "1.5.0"
 rand = "0.9.2"
+crossbeam-channel = "0.5.15"
+libloading = "0.9.0"
+interprocess = "2.3.1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"
@@ -18,7 +27,20 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 irox-winlocation-api = "0.5.3"
+named_pipe = "0.4.1"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpsd_proto = "1.0.0"
-serialport = "4.8.1"
+gpsd_client = "0.1.5"
+chrono = { version = "0.4.43", features = ["serde"] }
+is_executable = "1.0.5"
+
+[build-dependencies]
+prost-build = "0.14.3"

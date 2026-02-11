@@ -1,6 +1,7 @@
 pub mod drawing;
 pub mod layer;
 pub mod marker;
+pub mod pli;
 pub mod selection;
 pub mod self_marker;
 
@@ -12,7 +13,7 @@ use eframe::egui::{
 };
 use galileo::{
     Color, Map,
-    layer::feature_layer::Feature,
+    layer::{FeatureId, feature_layer::Feature},
     render::render_bundle::RenderBundle,
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
@@ -28,8 +29,8 @@ use crate::{
         drawing::{DrawMeta, DrawMetaHandle},
         layer::LayerManager,
         marker::{MarkerMeta, MarkerMetaHandle, MarkerMode},
+        pli::{Pli, PliHandle},
         selection::SelectionItemsHandle,
-        selection::create_selection_handler,
         self_marker::{SelfMarker, SelfMarkerRef},
     },
 };
@@ -40,7 +41,7 @@ pub enum LayerType {
     Marker,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum ShapeStyle {
     Point {
         color: Color,
@@ -51,9 +52,15 @@ pub enum ShapeStyle {
         outline: Color,
         stroke_width: f64,
     },
+    ScreenCircle {
+        fill_rgba: [u8; 4],
+        radius_px: f32,
+        outline: Option<(f32, [u8; 4])>,
+        hide_on_overlay: bool,
+    },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ShapeFeature {
     pub geom: Geom<Point2>,
     pub style: ShapeStyle,
@@ -92,12 +99,32 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                     .with_stroke_width(*stroke_width);
                 sym.render(feature, geometry, min_resolution, bundle);
             }
+            ShapeStyle::ScreenCircle {
+                fill_rgba,
+                radius_px,
+                outline,
+                hide_on_overlay,
+            } => {
+                let Geom::Point(p) = geometry else {
+                    return;
+                };
+
+                bundle.add_screen_circle(
+                    p,
+                    *radius_px,
+                    *fill_rgba,
+                    *outline,
+                    galileo_types::cartesian::Vector2::new(0.0, 0.0),
+                    *hide_on_overlay,
+                );
+            }
         }
     }
 }
 
 pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
     let dpi_scale = map.view().dpi_scale_factor();
+    #[allow(unused_mut)]
     let mut diameter = desired_px / dpi_scale;
 
     // Android devices typically have much higher density so shrink the symbol size
@@ -110,6 +137,12 @@ pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
     diameter
 }
 
+pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
+    let ppp = map.view().dpi_scale_factor();
+
+    desired_points * ppp
+}
+
 pub struct Overlay {
     pub draw_meta: DrawMetaHandle,
     pub marker_meta: MarkerMetaHandle,
@@ -117,9 +150,10 @@ pub struct Overlay {
     pub layer_manager: LayerManager,
     pub self_marker: SelfMarkerRef,
     pub selection_items: SelectionItemsHandle,
+    pub pli: PliHandle,
 }
 
-pub type OverlayState = Arc<RwLock<Overlay>>;
+pub type OverlayHandle = Arc<RwLock<Overlay>>;
 
 impl Overlay {
     pub fn new() -> Self {
@@ -148,6 +182,7 @@ impl Overlay {
         };
 
         let self_marker = Arc::new(RwLock::new(SelfMarker::new()));
+        let pli = Arc::new(RwLock::new(Pli::new()));
 
         Self {
             draw_meta: Arc::new(RwLock::new(draw_meta)),
@@ -156,6 +191,7 @@ impl Overlay {
             layer_manager,
             self_marker,
             selection_items: Arc::new(RwLock::new(HashMap::new())),
+            pli,
         }
     }
 
@@ -163,5 +199,45 @@ impl Overlay {
         self.self_marker
             .write()
             .init_layer(map, &self.layer_manager);
+    }
+
+    pub fn init_pli_layer(&mut self, map: &mut galileo::Map) {
+        self.pli.write().init_layer(map, &self.layer_manager);
+    }
+
+    pub fn add_shape(
+        layer_manager: &LayerManager,
+        map: &mut Map,
+        kind: LayerType,
+        feature: ShapeFeature,
+    ) -> FeatureId {
+        let layer = match kind {
+            LayerType::Marker => layer_manager.set_marker_layer(map),
+            LayerType::Draw => layer_manager.set_draw_layer(map),
+        };
+
+        let id = {
+            let mut l = layer.write();
+            l.features_mut().add(feature)
+        };
+
+        layer.read().update_feature(id);
+        id
+    }
+
+    pub fn remove_shape(
+        layer_manager: &LayerManager,
+        map: &mut Map,
+        kind: LayerType,
+        id: FeatureId,
+    ) {
+        let layer = match kind {
+            LayerType::Marker => layer_manager.set_marker_layer(map),
+            LayerType::Draw => layer_manager.set_draw_layer(map),
+        };
+
+        let mut l = layer.write();
+        l.features_mut().remove(id);
+        map.redraw();
     }
 }

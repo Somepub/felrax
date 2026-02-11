@@ -1,6 +1,5 @@
 use eframe::egui::{Align2, Button, Ui, Window};
 use galileo::layer::FeatureId;
-use log::debug;
 
 use crate::{
     components::UiStateHandle,
