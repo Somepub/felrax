@@ -55,10 +55,6 @@ pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
     let plugins_root = PathBuf::from("plugins");
 
     let Ok(dir_iter) = fs::read_dir(&plugins_root) else {
-        warn!(
-            "Failed to read plugins directory: {}",
-            plugins_root.display()
-        );
         return out;
     };
 

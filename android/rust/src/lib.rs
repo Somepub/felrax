@@ -2,9 +2,11 @@
 use android_activity::AndroidApp;
 
 use egui_wgpu::WgpuSetup;
-use felrax_core::device::Device;
-use felrax_core::gps::{GpsLocation, GpsManager};
-use felrax_core::plugin::discover::android::init_discovery_from_app;
+use felrax_core::{
+    device::Device,
+    gps::{GpsLocation, GpsManager},
+    plugin::{discover::android::init_discovery_from_app, init_host_bus},
+};
 use felrax_ui::{create_draw_handler, create_marker_handler, create_selection_handler, FelraxUi};
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
@@ -19,16 +21,15 @@ pub fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Debug));
 
     init_discovery_from_app(&app);
-    let plugin_bus = felrax_core::plugin::get_host_bus();
+    let data_dir = app.internal_data_path().unwrap();
+    let device = Device::new(&data_dir);
+    let plugin_bus = init_host_bus(&device);
 
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
-
-    let data_dir = app.internal_data_path().unwrap();
 
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
 
-    let device = Device::new(&data_dir);
     let _ = felrax_core::text::init_text_service();
 
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
