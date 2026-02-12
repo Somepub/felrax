@@ -5,6 +5,7 @@ use felrax_core::felrax_message::{
     Dot, Envelope, Event, Feature, FeatureAdded, MilSymbol as ProtoMilSymbol, Point as ProtoPoint,
     Rgba as ProtoRgba, Style, Version, envelope, event,
 };
+use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
 use felrax_core::plugin::bus::PluginBus;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::{CartesianPoint2d, Size, Vector2};
@@ -21,7 +22,6 @@ use galileo_types::geometry::Geom;
 use crate::components::sidc_builder::SidcBuilderState;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
-use crate::symbols::milsymbol::{MilSymbol, MilSymbolOptions};
 use crate::util::now_ts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -157,7 +157,6 @@ pub fn create_marker_handler(
             MarkerMode::MilSymbol => {
                 let sidc = meta.sidc.clone().unwrap();
                 let size_px = screen_points_to_symbol_diameter_px(map, meta.size);
-                //drop(meta);
 
                 let opts = MilSymbolOptions {
                     size: size_px as f64,

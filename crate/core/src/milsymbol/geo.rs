@@ -14,6 +14,7 @@ pub struct BaseGeom {
 pub fn base_geom(dim: Dimension, aff: Affiliation) -> BaseGeom {
     use Affiliation::*;
     use Dimension::*;
+
     match (dim, aff) {
         (Air, Hostile) => BaseGeom {
             shape: Shape::Path("M 45,150 L45,70 100,20 155,70 155,150"),
