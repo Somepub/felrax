@@ -1,3 +1,4 @@
+use crate::components::sidc_builder::SidcBuilder;
 use crate::overlay::marker::{MarkerMetaHandle, MarkerMode};
 use eframe::egui::{Align2, Area, Frame, Id, Slider, Ui};
 
@@ -21,7 +22,7 @@ impl MarkerIndicator {
         }
 
         Area::new(Id::new("marker_indicator"))
-            .anchor(Align2::CENTER_TOP, [0.0, super::get_top_margin()])
+            .anchor(Align2::CENTER_CENTER, [0.0, super::get_top_margin()])
             .show(ui.ctx(), |ui| {
                 Frame::popup(ui.style()).show(ui, |ui| {
                     #[cfg(target_os = "android")]
@@ -43,13 +44,13 @@ impl MarkerIndicator {
                 }
             });
 
-            ui.horizontal(|ui| {
+            if current_mode != MarkerMode::MilSymbol {
                 ui.label("Color:");
                 let mut color = self.marker_meta.read().color;
                 if ui.color_edit_button_srgba(&mut color).changed() {
                     self.marker_meta.write().color = color;
                 }
-            });
+            }
 
             ui.horizontal(|ui| {
                 ui.label("Size:");
@@ -61,6 +62,11 @@ impl MarkerIndicator {
                     self.marker_meta.write().size = size;
                 }
             });
+
+            if current_mode == MarkerMode::MilSymbol {
+                ui.add_space(4.0);
+                SidcBuilder::new(self.marker_meta.clone()).show(ui);
+            }
         });
     }
 
@@ -73,10 +79,12 @@ impl MarkerIndicator {
             }
             ui.separator();
 
-            ui.label("Color:");
-            let mut color = self.marker_meta.read().color;
-            if ui.color_edit_button_srgba(&mut color).changed() {
-                self.marker_meta.write().color = color;
+            if current_mode != MarkerMode::MilSymbol {
+                ui.label("Color:");
+                let mut color = self.marker_meta.read().color;
+                if ui.color_edit_button_srgba(&mut color).changed() {
+                    self.marker_meta.write().color = color;
+                }
             }
 
             ui.label("Size:");
@@ -86,6 +94,11 @@ impl MarkerIndicator {
                 .changed()
             {
                 self.marker_meta.write().size = size;
+            }
+
+            if current_mode == MarkerMode::MilSymbol {
+                ui.add_space(4.0);
+                SidcBuilder::new(self.marker_meta.clone()).show(ui);
             }
         });
     }

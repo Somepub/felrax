@@ -7,6 +7,7 @@ mod marker_selection_popup;
 mod menu_icons;
 mod plugins;
 mod scale_bar;
+pub mod sidc_builder;
 mod tile_switch;
 mod toast;
 

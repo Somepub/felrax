@@ -63,6 +63,12 @@ pub enum PluginError {
 
     #[error("Missing position in feature")]
     MissingPos,
+
+    #[error("Missing symbol in feature")]
+    MissingSymbol,
+
+    #[error("Invalid symbol in feature")]
+    InvalidSymbol,
 }
 
 pub fn init_host_bus(device: &Device) -> Arc<PluginBus> {
