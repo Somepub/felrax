@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use felrax_core::device::Device;
 use felrax_core::felrax_message::feature::Geom as GeomProto;
+use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
 use felrax_core::plugin::PluginError;
 use galileo::layer::FeatureId;
 use galileo::{Color, Map};
@@ -21,7 +22,6 @@ use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
     LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter,
 };
-use crate::symbols::milsymbol::{MilSymbol, MilSymbolOptions};
 use crate::util::now_ts;
 
 #[derive(Default)]

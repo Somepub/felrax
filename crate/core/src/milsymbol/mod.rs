@@ -17,7 +17,6 @@ pub use types::*;
 
 use std::fmt::Write as _;
 
-use bbox::*;
 use colors::*;
 use geo::*;
 use meta::*;

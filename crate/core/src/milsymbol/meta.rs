@@ -245,7 +245,7 @@ fn parse_number(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
     };
     let base_aff = aff;
 
-    let mut dim = match ss {
+    let dim = match ss {
         "01" | "02" | "05" | "06" | "50" | "51" => Dimension::Air,
         "10" | "11" | "12" | "20" | "40" | "60" => Dimension::Ground,
         "00" | "30" | "53" => Dimension::Sea,
