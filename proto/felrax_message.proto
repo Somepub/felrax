@@ -71,6 +71,7 @@ message Feature {
     Circle circle = 12;
     Text text = 13;
     Pli pli = 14;
+    MilSymbol milsymbol = 15;
   }
 }
 
@@ -112,6 +113,10 @@ message Text {
 message Pli {
   string uid = 1;
   string callsign = 2;
+}
+
+message MilSymbol {
+  string sidc = 1;
 }
 
 service FelraxBus {

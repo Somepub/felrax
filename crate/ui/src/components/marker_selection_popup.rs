@@ -43,6 +43,10 @@ impl MarkerSelectionPopup {
                         self.marker_meta.write().mode = MarkerMode::Text;
                         self.ui_state.write().show_marker_selection = false;
                     }
+                    if ui.button("MilSymbol").clicked() {
+                        self.marker_meta.write().mode = MarkerMode::MilSymbol;
+                        self.ui_state.write().show_marker_selection = false;
+                    }
                 });
             });
     }

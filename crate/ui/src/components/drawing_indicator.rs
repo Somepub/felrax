@@ -28,7 +28,7 @@ impl DrawingIndicator {
         }
 
         Area::new(Id::new("drawing_indicator"))
-            .anchor(Align2::CENTER_TOP, [0.0, super::get_top_margin()])
+            .anchor(Align2::CENTER_CENTER, [0.0, super::get_top_margin()])
             .show(ui.ctx(), |ui| {
                 Frame::popup(ui.style()).show(ui, |ui| {
                     #[cfg(target_os = "android")]
