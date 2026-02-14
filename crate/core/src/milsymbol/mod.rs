@@ -8,6 +8,7 @@ mod geo;
 mod meta;
 mod modifiers;
 mod render;
+mod text;
 mod types;
 
 pub use bbox::BBox;
@@ -23,6 +24,71 @@ use meta::*;
 use modifiers::*;
 use render::*;
 
+use crate::milsymbol::text::build_text_fields;
+
+#[derive(Debug, Clone)]
+pub struct TextFields {
+    pub quantity: Option<String>,
+    pub reinforced_reduced: Option<String>,
+    pub staff_comments: Option<String>,
+    pub additional_information: Option<String>,
+    pub evaluation_rating: Option<String>,
+    pub combat_effectiveness: Option<String>,
+    pub signature_equipment: Option<String>,
+    pub higher_formation: Option<String>,
+    pub hostile: Option<String>,
+    pub iff_sif: Option<String>,
+    pub sigint: Option<String>,
+    pub unique_designation: Option<String>,
+    pub type_: Option<String>,
+    pub dtg: Option<String>,
+    pub altitude_depth: Option<String>,
+    pub location: Option<String>,
+    pub speed: Option<String>,
+    pub special_headquarters: Option<String>,
+    pub platform_type: Option<String>,
+    pub equipment_teardown_time: Option<String>,
+    pub common_identifier: Option<String>,
+    pub auxiliary_equipment_indicator: Option<String>,
+    pub headquarters_element: Option<String>,
+    pub installation_composition: Option<String>,
+    pub guarded_unit: Option<String>,
+    pub special_designator: Option<String>,
+}
+
+impl Default for TextFields {
+    fn default() -> Self {
+        Self {
+            quantity: None,
+            reinforced_reduced: None,
+            staff_comments: None,
+            additional_information: None,
+            evaluation_rating: None,
+            combat_effectiveness: None,
+            signature_equipment: None,
+            higher_formation: None,
+            hostile: None,
+            iff_sif: None,
+            sigint: None,
+            unique_designation: None,
+            type_: None,
+            dtg: None,
+            altitude_depth: None,
+            location: None,
+            speed: None,
+            special_headquarters: None,
+            platform_type: None,
+            equipment_teardown_time: None,
+            common_identifier: None,
+            auxiliary_equipment_indicator: None,
+            headquarters_element: None,
+            installation_composition: None,
+            guarded_unit: None,
+            special_designator: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MilSymbolOptions {
     pub size: f64,
@@ -37,6 +103,7 @@ pub struct MilSymbolOptions {
     pub mono_color: bool,
     pub civilian_color: bool,
     pub hq_staff_length: f64,
+    pub text_fields: TextFields,
 }
 
 impl Default for MilSymbolOptions {
@@ -54,6 +121,7 @@ impl Default for MilSymbolOptions {
             mono_color: false,
             civilian_color: true,
             hq_staff_length: 100.0,
+            text_fields: TextFields::default(),
         }
     }
 }
@@ -229,6 +297,8 @@ impl MilSymbol {
                 self.metadata.mobility.is_some(),
             );
         }
+
+        build_text_fields(&self.options, &geom.bbox, frame_col, &mut elems, &mut bbox);
 
         let sw2 = self.options.stroke_width * 2.0;
         let ow2 = self.options.outline_width * 2.0;

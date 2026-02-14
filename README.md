@@ -64,18 +64,20 @@ If something missing - add it
 - Self GPS location
 - PLI
 - Callsign and info box, tiles zoom info
+- milsymbol
 
 # TODO
+- Feature send indicator - configure groups, broadcast, window that has send button (cancel, send where, broadcast)
+- Groups system (?)
 - Linux pipe for plugin, sdk
 - README for plugins, SDK
 - Features sizes differ from platform
 - Settings UI (change callsign, change GPS polling, etc)
-- milsymbol MIL-STD-2525 and STANAG APP-6(D)
 - Tactical symbols
 - Add more drawing features
 - Feature info (on click)
+- Better style (use material design?)
 - Better menu icons
-- Groups system (?)
 - Layer manager
 - Improve performance
 - Horizontal Android view
