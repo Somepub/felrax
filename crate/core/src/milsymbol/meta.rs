@@ -30,8 +30,9 @@ pub struct SymbolMetadata {
 }
 
 pub fn parse_sidc(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
-    let b = sidc.as_bytes();
-    let is_num = b.len() >= 2 && b[0].is_ascii_digit() && b[1].is_ascii_digit();
+    let sidc_bytes = sidc.as_bytes();
+    let is_num =
+        sidc_bytes.len() >= 2 && sidc_bytes[0].is_ascii_digit() && sidc_bytes[1].is_ascii_digit();
     if is_num {
         parse_number(sidc, opts)
     } else {
@@ -39,66 +40,70 @@ pub fn parse_sidc(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
     }
 }
 
-fn ch(s: &str, i: usize) -> char {
+fn char_at(s: &str, i: usize) -> char {
     s.as_bytes().get(i).map(|&b| b as char).unwrap_or('-')
 }
 
-fn sub(s: &str, start: usize, len: usize) -> &str {
+fn slice_or_empty(s: &str, start: usize, len: usize) -> &str {
     let end = (start + len).min(s.len());
     if start >= s.len() { "" } else { &s[start..end] }
 }
 
 fn parse_letter(raw: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
     let sidc: String = raw.to_ascii_uppercase();
-    let s = sidc.as_str();
+    let sidc_str = sidc.as_str();
 
-    let cs = ch(s, 0);
-    let af = ch(s, 1);
-    let bd = ch(s, 2);
-    let st = ch(s, 3);
-    let fid = if s.len() >= 10 { &s[4..10] } else { "------" };
-    let sm1 = ch(s, 10);
-    let sm2 = ch(s, 11);
+    let coding_scheme = char_at(sidc_str, 0);
+    let aff_char = char_at(sidc_str, 1);
+    let dimension_char = char_at(sidc_str, 2);
+    let status_char = char_at(sidc_str, 3);
+    let function_id_raw = if sidc_str.len() >= 10 {
+        &sidc_str[4..10]
+    } else {
+        "------"
+    };
+    let modifier1 = char_at(sidc_str, 10);
+    let modifier2 = char_at(sidc_str, 11);
 
-    let mut aff = match af {
+    let mut affiliation = match aff_char {
         'H' | 'S' | 'J' | 'K' => Affiliation::Hostile,
         'F' | 'A' | 'D' | 'M' => Affiliation::Friend,
         'N' | 'L' => Affiliation::Neutral,
         _ => Affiliation::Unknown,
     };
-    let base_aff = aff;
+    let base_aff = affiliation;
 
-    let mut dim = match bd {
+    let mut dimension = match dimension_char {
         'P' | 'A' => Dimension::Air,
         'G' | 'Z' | 'F' | 'X' => Dimension::Ground,
         'S' => Dimension::Sea,
         'U' => Dimension::Subsurface,
         _ => Dimension::Ground,
     };
-    let base_dim = dim;
+    let base_dim = dimension;
 
-    let ctx = if matches!(af, 'G' | 'W' | 'D' | 'L' | 'M' | 'J' | 'K') {
+    let ctx = if matches!(aff_char, 'G' | 'W' | 'D' | 'L' | 'M' | 'J' | 'K') {
         Context::Exercise
     } else {
         Context::Reality
     };
 
-    let space = bd == 'P' && cs != 'O';
-    let activity = cs == 'O' && matches!(bd, 'V' | 'O' | 'R');
-    let installation = sm1 == 'H';
-    let civilian = (bd == 'A' && fid.starts_with('C'))
-        || (bd == 'G' && fid.starts_with("EVC"))
-        || (bd == 'S' && fid.starts_with('X'));
+    let space = dimension_char == 'P' && coding_scheme != 'O';
+    let activity = coding_scheme == 'O' && matches!(dimension_char, 'V' | 'O' | 'R');
+    let installation = modifier1 == 'H';
+    let civilian = (dimension_char == 'A' && function_id_raw.starts_with('C'))
+        || (dimension_char == 'G' && function_id_raw.starts_with("EVC"))
+        || (dimension_char == 'S' && function_id_raw.starts_with('X'));
 
     let mut not_present: Option<&'static str> = None;
-    if opts.frame && st == 'A' {
+    if opts.frame && status_char == 'A' {
         not_present = Some("8,12");
     }
-    if opts.frame && matches!(af, 'P' | 'A' | 'S' | 'G' | 'M') {
+    if opts.frame && matches!(aff_char, 'P' | 'A' | 'S' | 'G' | 'M') {
         not_present = Some("4,4");
     }
 
-    let condition = match st {
+    let condition = match status_char {
         'C' => Some(Condition::FullyCapable),
         'D' => Some(Condition::Damaged),
         'X' => Some(Condition::Destroyed),
@@ -106,40 +111,43 @@ fn parse_letter(raw: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
         _ => None,
     };
 
-    let joker = af == 'J';
-    let faker = af == 'K';
+    let joker = aff_char == 'J';
+    let faker = aff_char == 'K';
     if joker || faker {
-        aff = Affiliation::Friend;
+        affiliation = Affiliation::Friend;
     }
 
-    if cs == 'O' || cs == 'E' {
-        dim = Dimension::Ground;
+    if coding_scheme == 'O' || coding_scheme == 'E' {
+        dimension = Dimension::Ground;
     }
-    if cs == 'S' && bd == 'G' && fid.starts_with('E') {
-        dim = Dimension::Sea;
+    if coding_scheme == 'S' && dimension_char == 'G' && function_id_raw.starts_with('E') {
+        dimension = Dimension::Sea;
     }
-    if cs == 'I' && bd == 'G' {
-        dim = Dimension::Sea;
+    if coding_scheme == 'I' && dimension_char == 'G' {
+        dimension = Dimension::Sea;
     }
 
     let mut dimension_unknown = false;
-    if bd == 'Z' || bd == 'X' {
-        if matches!(af, 'P' | 'U' | 'F' | 'N' | 'H' | 'A' | 'S' | 'G' | 'W') {
+    if dimension_char == 'Z' || dimension_char == 'X' {
+        if matches!(
+            aff_char,
+            'P' | 'U' | 'F' | 'N' | 'H' | 'A' | 'S' | 'G' | 'W'
+        ) {
             dimension_unknown = true;
         }
-        if matches!(af, 'F' | 'A') {
-            dim = Dimension::Sea;
+        if matches!(aff_char, 'F' | 'A') {
+            dimension = Dimension::Sea;
         }
     }
 
     let mut frame = opts.frame;
     let mut fill = opts.fill;
-    if cs == 'G' {
+    if coding_scheme == 'G' {
         frame = false;
     }
-    if bd == 'S'
+    if dimension_char == 'S'
         && matches!(
-            fid,
+            function_id_raw,
             "O-----" | "ED----" | "EP----" | "EV----" | "ZM----" | "ZN----" | "ZI----"
         )
     {
@@ -149,16 +157,17 @@ fn parse_letter(raw: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
         fill = false;
     }
 
-    let feint_dummy = matches!(sm1, 'F' | 'G' | 'C' | 'D') || (sm1 == 'H' && sm2 == 'B');
-    let mut headquarters = matches!(sm1, 'A' | 'B' | 'C' | 'D');
-    if bd == 'G' && fid == "UH----" {
+    let feint_dummy =
+        matches!(modifier1, 'F' | 'G' | 'C' | 'D') || (modifier1 == 'H' && modifier2 == 'B');
+    let mut headquarters = matches!(modifier1, 'A' | 'B' | 'C' | 'D');
+    if dimension_char == 'G' && function_id_raw == "UH----" {
         headquarters = true;
     }
-    let task_force = matches!(sm1, 'E' | 'B' | 'G' | 'D');
+    let task_force = matches!(modifier1, 'E' | 'B' | 'G' | 'D');
 
-    let echelon = match sm2 {
+    let echelon = match modifier2 {
         'A' => Some(Echelon::TeamCrew),
-        'B' if sm1 != 'H' => Some(Echelon::Squad),
+        'B' if modifier1 != 'H' => Some(Echelon::Squad),
         'C' => Some(Echelon::Section),
         'D' => Some(Echelon::PlatoonDetachment),
         'E' => Some(Echelon::CompanyBatteryTroop),
@@ -168,14 +177,14 @@ fn parse_letter(raw: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
         'I' => Some(Echelon::Division),
         'J' => Some(Echelon::CorpsMef),
         'K' => Some(Echelon::Army),
-        'L' if sm1 != 'N' => Some(Echelon::ArmyGroupFront),
+        'L' if modifier1 != 'N' => Some(Echelon::ArmyGroupFront),
         'M' => Some(Echelon::RegionTheater),
         'N' => Some(Echelon::Command),
         _ => None,
     };
 
-    let mobility = if sm1 == 'M' {
-        match sm2 {
+    let mobility = if modifier1 == 'M' {
+        match modifier2 {
             'O' => Some(Mobility::WheeledLimited),
             'P' => Some(Mobility::WheeledCrossCountry),
             'Q' => Some(Mobility::Tracked),
@@ -189,8 +198,8 @@ fn parse_letter(raw: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
             'Y' => Some(Mobility::Amphibious),
             _ => None,
         }
-    } else if sm1 == 'N' {
-        match sm2 {
+    } else if modifier1 == 'N' {
+        match modifier2 {
             'S' => Some(Mobility::ShortTowedArray),
             'L' => Some(Mobility::LongTowedArray),
             _ => None,
@@ -200,8 +209,8 @@ fn parse_letter(raw: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
     };
 
     SymbolMetadata {
-        affiliation: aff,
-        dimension: dim,
+        affiliation,
+        dimension,
         context: ctx,
         base_affiliation: base_aff,
         base_dimension: base_dim,
@@ -223,20 +232,20 @@ fn parse_letter(raw: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
         joker,
         faker,
         number_sidc: false,
-        function_id: fid.to_string(),
+        function_id: function_id_raw.to_string(),
     }
 }
 
 fn parse_number(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
-    let si1 = ch(sidc, 2);
-    let si2 = ch(sidc, 3);
-    let ss = sub(sidc, 4, 2);
-    let st = ch(sidc, 6);
-    let htd = ch(sidc, 7);
-    let em: u32 = sub(sidc, 8, 2).parse().unwrap_or(0);
-    let fid = sub(sidc, 10, 10).to_string();
+    let coding_scheme_char = char_at(sidc, 2);
+    let aff_char_num = char_at(sidc, 3);
+    let subsector = slice_or_empty(sidc, 4, 2);
+    let status_char = char_at(sidc, 6);
+    let htd_char = char_at(sidc, 7);
+    let em: u32 = slice_or_empty(sidc, 8, 2).parse().unwrap_or(0);
+    let function_id = slice_or_empty(sidc, 10, 10).to_string();
 
-    let mut aff = match si2 {
+    let mut aff = match aff_char_num {
         '0' | '1' => Affiliation::Unknown,
         '2' | '3' => Affiliation::Friend,
         '4' => Affiliation::Neutral,
@@ -245,7 +254,7 @@ fn parse_number(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
     };
     let base_aff = aff;
 
-    let dim = match ss {
+    let dimension = match subsector {
         "01" | "02" | "05" | "06" | "50" | "51" => Dimension::Air,
         "10" | "11" | "12" | "20" | "40" | "60" => Dimension::Ground,
         "00" | "30" | "53" => Dimension::Sea,
@@ -254,35 +263,35 @@ fn parse_number(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
         "27" => Dimension::LandDismountedIndividual,
         _ => Dimension::Ground,
     };
-    let base_dim = dim;
+    let base_dim = dimension;
 
-    let ctx = match si1 {
+    let ctx = match coding_scheme_char {
         '1' => Context::Exercise,
         '2' => Context::Simulation,
         _ => Context::Reality,
     };
-    let space = matches!(ss, "05" | "06" | "50");
-    let activity = ss == "40";
-    let installation = ss == "20";
-    let cyberspace = ss == "60";
+    let space = matches!(subsector, "05" | "06" | "50");
+    let activity = subsector == "40";
+    let installation = subsector == "20";
+    let cyberspace = subsector == "60";
 
-    let civilian = (ss == "01" && fid.starts_with("12"))
-        || (ss == "05" && fid.starts_with("12"))
-        || ss == "11"
-        || (ss == "12" && fid.starts_with("12"))
-        || (ss == "15" && fid.starts_with("16"))
-        || (ss == "30" && fid.starts_with("14"))
-        || (ss == "35" && fid.starts_with("12"));
+    let civilian = (subsector == "01" && function_id.starts_with("12"))
+        || (subsector == "05" && function_id.starts_with("12"))
+        || subsector == "11"
+        || (subsector == "12" && function_id.starts_with("12"))
+        || (subsector == "15" && function_id.starts_with("16"))
+        || (subsector == "30" && function_id.starts_with("14"))
+        || (subsector == "35" && function_id.starts_with("12"));
 
     let mut not_present: Option<&'static str> = None;
-    if st == '1' {
+    if status_char == '1' {
         not_present = Some("8,12");
     }
-    if matches!(si2, '0' | '2' | '5') {
+    if matches!(aff_char_num, '0' | '2' | '5') {
         not_present = Some("4,4");
     }
 
-    let condition = match st {
+    let condition = match status_char {
         '2' => Some(Condition::FullyCapable),
         '3' => Some(Condition::Damaged),
         '4' => Some(Condition::Destroyed),
@@ -290,28 +299,28 @@ fn parse_number(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
         _ => None,
     };
 
-    let joker = si2 == '5' && si1 == '1';
-    let faker = si2 == '6' && si1 == '1';
+    let joker = aff_char_num == '5' && coding_scheme_char == '1';
+    let faker = aff_char_num == '6' && coding_scheme_char == '1';
     if joker || faker {
         aff = Affiliation::Friend;
     }
 
-    let dimension_unknown = ss == "00";
+    let dimension_unknown = subsector == "00";
     let mut frame = opts.frame;
     let mut fill = opts.fill;
-    if ss == "36" {
+    if subsector == "36" {
         fill = false;
     }
-    if ss == "25" {
+    if subsector == "25" {
         frame = false;
     }
     if opts.mono_color {
         fill = false;
     }
 
-    let feint_dummy = matches!(htd, '1' | '3' | '5' | '7');
-    let headquarters = matches!(htd, '2' | '3' | '6' | '7');
-    let task_force = matches!(htd, '4' | '5' | '6' | '7');
+    let feint_dummy = matches!(htd_char, '1' | '3' | '5' | '7');
+    let headquarters = matches!(htd_char, '2' | '3' | '6' | '7');
+    let task_force = matches!(htd_char, '4' | '5' | '6' | '7');
 
     let echelon = match em {
         11 => Some(Echelon::TeamCrew),
@@ -349,7 +358,7 @@ fn parse_number(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
 
     SymbolMetadata {
         affiliation: aff,
-        dimension: dim,
+        dimension,
         context: ctx,
         base_affiliation: base_aff,
         base_dimension: base_dim,
@@ -371,6 +380,6 @@ fn parse_number(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
         joker,
         faker,
         number_sidc: true,
-        function_id: fid,
+        function_id,
     }
 }
