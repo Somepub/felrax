@@ -10,6 +10,14 @@ fn stroked_path(path_data: String, color: &str, stroke_width: f64) -> Elem {
     e
 }
 
+fn filled_path(path_data: String, color: &str, stroke_width: f64) -> Elem {
+    let mut e = Elem::path_dyn(path_data);
+    e.fill_dyn = Some(color.into());
+    e.stroke = Some(color.into());
+    e.stroke_width = Some(stroke_width);
+    e
+}
+
 fn stroked_circle(cx: f64, cy: f64, r: f64, color: &str, stroke_width: f64) -> Elem {
     let mut e = Elem::circle(cx, cy, r);
     e.fill = Some("");
@@ -20,14 +28,6 @@ fn stroked_circle(cx: f64, cy: f64, r: f64, color: &str, stroke_width: f64) -> E
 
 fn filled_circle(cx: f64, cy: f64, r: f64, color: &str, stroke_width: f64) -> Elem {
     let mut e = Elem::circle(cx, cy, r);
-    e.fill_dyn = Some(color.into());
-    e.stroke = Some(color.into());
-    e.stroke_width = Some(stroke_width);
-    e
-}
-
-fn filled_path(path_data: String, color: &str, stroke_width: f64) -> Elem {
-    let mut e = Elem::path_dyn(path_data);
     e.fill_dyn = Some(color.into());
     e.stroke = Some(color.into());
     e.stroke_width = Some(stroke_width);

@@ -52,6 +52,19 @@ fn is_plugin_binary(path: &Path) -> bool {
 // script languages as well like Python, Node.
 pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
     let mut out = Vec::new();
+    #[cfg(debug_assertions)]
+    let plugins_root: PathBuf = std::env::var_os("FELRAX_PLUGINS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            manifest_dir
+                .parent()
+                .and_then(|p| p.parent())
+                .expect("failed to locate workspace root from CARGO_MANIFEST_DIR")
+                .join("desktop")
+                .join("plugins")
+        });
+    #[cfg(not(debug_assertions))]
     let plugins_root = PathBuf::from("plugins");
 
     let Ok(dir_iter) = fs::read_dir(&plugins_root) else {

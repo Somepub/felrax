@@ -5,9 +5,9 @@ mod info;
 mod marker_indicator;
 mod marker_selection_popup;
 mod menu_icons;
+pub mod milsymbol_builder;
 mod plugins;
 mod scale_bar;
-pub mod sidc_builder;
 mod tile_switch;
 mod toast;
 

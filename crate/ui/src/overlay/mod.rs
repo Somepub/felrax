@@ -196,14 +196,12 @@ impl Overlay {
 
         let marker_mode: MarkerMode = Default::default();
         let marker_color: Color32 = Color32::WHITE;
-        let marker_size: f32 = 8.0;
 
         let marker_meta = MarkerMeta {
             mode: marker_mode,
             color: marker_color,
-            size: marker_size,
             sidc: Some(String::from("SFGP------*****")),
-            sidc_state: Some(Default::default()),
+            milsymbol_builder: Some(Default::default()),
         };
 
         let self_marker = Arc::new(RwLock::new(SelfMarker::new()));

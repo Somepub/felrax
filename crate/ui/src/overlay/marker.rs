@@ -5,11 +5,11 @@ use felrax_core::felrax_message::{
     Dot, Envelope, Event, Feature, FeatureAdded, MilSymbol as ProtoMilSymbol, Point as ProtoPoint,
     Rgba as ProtoRgba, Style, Version, envelope, event,
 };
-use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
+use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
 use felrax_core::plugin::bus::PluginBus;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::{CartesianPoint2d, Size, Vector2};
-use log::warn;
+use log::{debug, warn};
 use parking_lot::RwLock;
 use short_uuid::short;
 use std::fmt::Debug;
@@ -19,7 +19,7 @@ use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::{Color, Map};
 use galileo_types::geometry::Geom;
 
-use crate::components::sidc_builder::SidcBuilderState;
+use crate::components::milsymbol_builder::MilSymbolBuilderState;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
 use crate::util::now_ts;
@@ -47,15 +47,20 @@ impl MarkerMode {
 pub struct MarkerMeta {
     pub mode: MarkerMode,
     pub color: Color32,
-    pub size: f32,
     pub sidc: Option<String>,
-    pub sidc_state: Option<SidcBuilderState>,
+    pub milsymbol_builder: Option<MilSymbolBuilderState>,
 }
 
 pub type MarkerMetaHandle = Arc<RwLock<MarkerMeta>>;
 
 pub fn rasterize_svg(svg: &str, width: u32, height: u32) -> Option<Arc<DecodedImage>> {
-    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
+    let mut opt = resvg::usvg::Options::default();
+
+    let mut fontdb = resvg::usvg::fontdb::Database::new();
+    fontdb.load_system_fonts();
+    opt.fontdb = std::sync::Arc::new(fontdb);
+
+    let tree = resvg::usvg::Tree::from_str(svg, &opt).ok()?;
 
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
 
@@ -86,6 +91,45 @@ pub fn rasterize_svg(svg: &str, width: u32, height: u32) -> Option<Arc<DecodedIm
     Some(Arc::new(img))
 }
 
+fn opt(s: &str) -> Option<String> {
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
+}
+
+fn text_fields_from_builder(b: &MilSymbolBuilderState) -> TextFields {
+    TextFields {
+        quantity: opt(&b.text.quantity),
+        reinforced_reduced: opt(&b.text.reinforced_reduced),
+        staff_comments: opt(&b.text.staff_comments),
+        additional_information: opt(&b.text.additional_information),
+        evaluation_rating: opt(&b.text.evaluation_rating),
+        combat_effectiveness: opt(&b.text.combat_effectiveness),
+        signature_equipment: opt(&b.text.signature_equipment),
+        higher_formation: opt(&b.text.higher_formation),
+        hostile: opt(&b.text.hostile),
+        iff_sif: opt(&b.text.iff_sif),
+        sigint: opt(&b.text.sigint),
+        unique_designation: opt(&b.text.unique_designation),
+        type_: opt(&b.text.type_),
+        dtg: opt(&b.text.dtg),
+        altitude_depth: opt(&b.text.altitude_depth),
+        location: opt(&b.text.location),
+        speed: opt(&b.text.speed),
+        special_headquarters: opt(&b.text.special_headquarters),
+        platform_type: opt(&b.text.platform_type),
+        equipment_teardown_time: opt(&b.text.equipment_teardown_time),
+        common_identifier: opt(&b.text.common_identifier),
+        auxiliary_equipment_indicator: opt(&b.text.auxiliary_equipment_indicator),
+        headquarters_element: opt(&b.text.headquarters_element),
+        installation_composition: opt(&b.text.installation_composition),
+        guarded_unit: opt(&b.text.guarded_unit),
+        special_designator: opt(&b.text.special_designator),
+    }
+}
+
 pub fn create_marker_handler(
     marker_meta: Arc<RwLock<MarkerMeta>>,
     layer_manager: LayerManager,
@@ -111,8 +155,8 @@ pub fn create_marker_handler(
 
         match mode {
             MarkerMode::Dot => {
-                let diameter_px = screen_points_to_symbol_diameter_px(map, meta.size);
-                let radius_px = diameter_px * 0.5;
+                let size = screen_points_to_symbol_diameter_px(map, 10.0);
+                let radius_px = size * 0.5;
 
                 let outline = Color::rgba(
                     meta.color.r(),
@@ -143,7 +187,7 @@ pub fn create_marker_handler(
                         &dot_id.uuid_string(),
                         position.x(),
                         position.y(),
-                        meta.size,
+                        size,
                         meta.color,
                     );
                     bus.publish_event(env);
@@ -155,14 +199,23 @@ pub fn create_marker_handler(
             }
 
             MarkerMode::MilSymbol => {
-                let sidc = meta.sidc.clone().unwrap();
-                let size_px = screen_points_to_symbol_diameter_px(map, meta.size);
+                let Some(ref sidc) = meta.sidc else {
+                    return EventPropagation::Stop;
+                };
+
+                let size = screen_points_to_symbol_diameter_px(map, 19.0) as f64;
+                let text_fields = meta
+                    .milsymbol_builder
+                    .as_ref()
+                    .map(text_fields_from_builder)
+                    .unwrap_or_default();
 
                 let opts = MilSymbolOptions {
-                    size: size_px as f64,
+                    size,
+                    text_fields,
                     ..Default::default()
                 };
-                let sym = MilSymbol::with_options(&sidc, opts);
+                let sym = MilSymbol::with_options(sidc, opts);
 
                 let w = sym.width().ceil() as u32;
                 let h = sym.height().ceil() as u32;
@@ -198,8 +251,8 @@ pub fn create_marker_handler(
                         &marker_id.uuid_string(),
                         position.x(),
                         position.y(),
-                        meta.size,
-                        &sidc,
+                        size as f32,
+                        sidc,
                     );
                     bus.publish_event(env);
                 }
