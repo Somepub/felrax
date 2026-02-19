@@ -4,6 +4,7 @@ mod storage;
 mod symbols;
 mod util;
 
+use eframe::CreationContext;
 use egui_toast::Toasts;
 use felrax_core::device::Device;
 use felrax_core::plugin::discover::PluginDiscovery;
@@ -28,7 +29,7 @@ use eframe::egui::{Align2, CentralPanel, Context, Direction};
 use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::{
-    FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, Plugins, ScaleBar,
+    FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, Plugins, ScaleBar, SettingsPopup,
 };
 use crate::util::plugin::PluginFeatureIndex;
 use crate::util::polling;
@@ -117,7 +118,7 @@ impl FelraxUi {
 
     pub fn new(
         mut map_state: EguiMapState,
-        cc: &eframe::CreationContext<'_>,
+        cc: &CreationContext<'_>,
         gps_rx: Receiver<GpsLocation>,
         tile_cache_dir: std::path::PathBuf,
         overlay_state: OverlayHandle,
@@ -233,9 +234,9 @@ impl eframe::App for FelraxUi {
 
                 ScaleBar::show(ui, self.map_state.map());
 
-                if let Some(gps) = self.current_gps.as_ref() {
-                    Info::new(&gps.read(), self.device.clone()).show(ui);
-                }
+                Info::new(self.current_gps.as_ref(), self.device.clone()).show(ui);
+
+                SettingsPopup::new(self.menu_state.clone()).show(ui, &mut self.device);
 
                 toasts.show(ctx);
             });

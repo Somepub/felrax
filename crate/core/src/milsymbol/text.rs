@@ -19,6 +19,8 @@ fn push_text(
     font_size: f64,
     color: &str,
     text: &str,
+    outline_color: &str,
+    outline_width: f64,
 ) {
     if text.is_empty() || color.is_empty() {
         return;
@@ -28,6 +30,10 @@ fn push_text(
         *a = anchor;
     }
     e.fill_dyn = Some(color.into());
+    if outline_width > 0.0 && !outline_color.is_empty() {
+        e.stroke = Some(outline_color.into());
+        e.stroke_width = Some(outline_width);
+    }
     elems.push(e);
 
     let w = approx_text_width(text, font_size);
@@ -112,11 +118,18 @@ pub fn build_text_fields(
         return;
     }
 
+    #[cfg(target_os = "android")]
     let font_size = 28.0;
+    #[cfg(not(target_os = "android"))]
+    let font_size = 48.0;
     let gap = 20.0;
+    let oc = &opts.text_outline_color;
+    let ow = opts.text_outline_width;
 
     if let Some(ref s) = tf.special_headquarters {
-        push_text(elems, bbox, 100.0, 103.0, "middle", 45.0, frame_col, s);
+        push_text(
+            elems, bbox, 100.0, 103.0, "middle", 45.0, frame_col, s, oc, ow,
+        );
     }
 
     if let Some(ref s) = tf.quantity {
@@ -129,6 +142,8 @@ pub fn build_text_fields(
             font_size,
             frame_col,
             s,
+            oc,
+            ow,
         );
     }
 
@@ -142,6 +157,8 @@ pub fn build_text_fields(
             35.0,
             frame_col,
             s,
+            oc,
+            ow,
         );
     }
 
@@ -181,6 +198,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &l1,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -191,6 +210,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &l2,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -201,6 +222,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &l3,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -211,6 +234,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &l4,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -221,6 +246,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &l5,
+        oc,
+        ow,
     );
 
     push_text(
@@ -232,6 +259,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &r1,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -242,6 +271,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &r2,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -252,6 +283,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &r3,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -262,6 +295,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &r4,
+        oc,
+        ow,
     );
     push_text(
         elems,
@@ -272,6 +307,8 @@ pub fn build_text_fields(
         font_size,
         frame_col,
         &r5,
+        oc,
+        ow,
     );
 
     if let Some(ref s) = tf.auxiliary_equipment_indicator {
@@ -284,6 +321,8 @@ pub fn build_text_fields(
             font_size,
             frame_col,
             s,
+            oc,
+            ow,
         );
     }
     if let Some(ref s) = tf.guarded_unit {
@@ -296,6 +335,8 @@ pub fn build_text_fields(
             font_size,
             frame_col,
             s,
+            oc,
+            ow,
         );
     }
     if let Some(ref s) = tf.special_designator {
@@ -308,6 +349,8 @@ pub fn build_text_fields(
             font_size,
             frame_col,
             s,
+            oc,
+            ow,
         );
     }
 }
