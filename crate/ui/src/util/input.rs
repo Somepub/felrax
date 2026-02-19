@@ -1,0 +1,87 @@
+use eframe::egui::{Id, TextEdit, Ui};
+use log::debug;
+
+#[macro_export]
+macro_rules! label_input {
+    ($ui:ident, $key:literal, $label:literal, $field:expr) => {
+        $crate::util::input::labeled_input($ui, $key, $label, $field)
+    };
+}
+
+pub fn labeled_input(ui: &mut Ui, id_salt: &'static str, label: &str, value: &mut String) -> bool {
+    ui.vertical(|ui| {
+        ui.label(label);
+        let w = ui.available_width();
+        let edit_id = Id::new("milsymbol_builder_text").with(id_salt);
+
+        #[cfg(target_os = "android")]
+        {
+            if let Some(changed) = felrax_core::android_ime::with_ime(|ime| {
+                use eframe::egui::TextEdit;
+                use eframe::egui::text::{CCursor, CCursorRange};
+
+                let output = TextEdit::singleline(value)
+                    .id(edit_id)
+                    .desired_width(w)
+                    .show(ui);
+                let resp = &output.response;
+
+                if resp.gained_focus() {
+                    debug!("IME target requested for {:?} (key={})", edit_id, id_salt);
+                    let _ = ime.activate(id_salt);
+                    // Sync both text AND cursor. Resetting cursor to end ensures the
+                    // selection range is always in-bounds if the text changed externally.
+                    {
+                        let mut c = ime.get_or_create(id_salt).content_mut();
+                        c.text = value.clone();
+                        let end = c.text.len();
+                        c.selection = end..end;
+                        c.composition = None;
+                    }
+                }
+
+                if resp.lost_focus() {
+                    debug!("IME lost focus for {:?} (key={})", edit_id, id_salt);
+                    // egui fires gained_focus on the NEW field BEFORE lost_focus
+                    // on the OLD field. Without this check, deactivate() would kill the
+                    // newly-activated connection.
+                    if ime.active_key() == Some(id_salt) {
+                        let _ = ime.deactivate();
+                    }
+                }
+
+                if ime.active_key() == Some(id_salt) {
+                    let ime_text = ime.get_or_create(id_salt).content().text.clone();
+                    let text_changed = *value != ime_text;
+                    if text_changed {
+                        debug!(
+                            "IME value changed {:?} for {:?} (key={})",
+                            ime_text, edit_id, id_salt
+                        );
+                        *value = ime_text;
+                    }
+
+                    let ime_cursor_byte = ime.get_or_create(id_salt).content().selection.start;
+                    let cursor_char = value[..ime_cursor_byte.min(value.len())].chars().count();
+                    let mut state = output.state.clone();
+                    state
+                        .cursor
+                        .set_char_range(Some(CCursorRange::one(CCursor::new(cursor_char))));
+                    state.store(ui.ctx(), edit_id);
+
+                    if text_changed {
+                        return true;
+                    }
+                }
+
+                resp.changed()
+            }) {
+                return changed;
+            }
+        }
+
+        ui.add(TextEdit::singleline(value).id(edit_id).desired_width(w))
+            .changed()
+    })
+    .inner
+}

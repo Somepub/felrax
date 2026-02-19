@@ -104,6 +104,10 @@ pub struct MilSymbolOptions {
     pub civilian_color: bool,
     pub hq_staff_length: f64,
     pub text_fields: TextFields,
+    pub font_color: String,
+    pub text_font_size: f64,
+    pub text_outline_color: String,
+    pub text_outline_width: f64,
 }
 
 impl Default for MilSymbolOptions {
@@ -122,6 +126,10 @@ impl Default for MilSymbolOptions {
             civilian_color: true,
             hq_staff_length: 100.0,
             text_fields: TextFields::default(),
+            font_color: "black".to_string(),
+            text_font_size: 28.0,
+            text_outline_color: String::new(),
+            text_outline_width: 0.0,
         }
     }
 }

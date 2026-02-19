@@ -124,8 +124,8 @@ pub fn emit_elem(svg: &mut String, e: &Elem, default_sw: f64) {
             let _ = write!(
                 svg,
                 "<text x=\"{x}\" y=\"{y}\" text-anchor=\"{anchor}\" \
-                 font-size=\"{font_size}\" font-family=\"Arial\" \
-                 font-weight=\"{font_weight}\""
+                font-size=\"{font_size}\" font-family=\"Noto Sans\" \
+                font-weight=\"{font_weight}\" paint-order=\"stroke fill\""
             );
             emit_attrs(svg, e, default_sw);
             let _ = write!(svg, ">{}</text>", esc(body));

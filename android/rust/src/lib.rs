@@ -2,6 +2,7 @@
 use android_activity::AndroidApp;
 
 use egui_wgpu::WgpuSetup;
+use felrax_core::android_ime::{AndroidImeContext, AndroidImeEditableHandler};
 use felrax_core::{
     device::Device,
     gps::{GpsLocation, GpsManager},
@@ -12,9 +13,30 @@ use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
 };
 use galileo_egui::InitBuilder;
+use jni::objects::JObject;
+use jni::JavaVM;
 use log::LevelFilter;
 use std::sync::mpsc;
 use wgpu::Backends;
+
+#[cfg(target_os = "android")]
+pub struct EguiImeHandler {
+    egui_ctx: eframe::egui::Context,
+}
+
+#[cfg(target_os = "android")]
+impl EguiImeHandler {
+    pub fn new(egui_ctx: eframe::egui::Context) -> Self {
+        Self { egui_ctx }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl AndroidImeEditableHandler for EguiImeHandler {
+    fn text_updated(&self) {
+        self.egui_ctx.request_repaint();
+    }
+}
 
 #[no_mangle]
 pub fn android_main(app: AndroidApp) {
@@ -119,6 +141,23 @@ pub fn android_main(app: AndroidApp) {
                     waker.wake();
                 }
             });
+
+            let ime_context: Option<AndroidImeContext> = (|| {
+                let vm: JavaVM = unsafe {
+                    JavaVM::from_raw(app.vm_as_ptr() as *mut *const jni::sys::JNIInvokeInterface_)
+                        .ok()?
+                };
+                let mut env = vm.attach_current_thread().ok()?;
+                let activity_obj = unsafe { JObject::from_raw(app.activity_as_ptr() as *mut _) };
+                AndroidImeContext::new(&mut env, &activity_obj).ok()
+            })();
+
+            if let Some(ctx) = ime_context.clone() {
+                felrax_core::android_ime::init_global(
+                    ctx,
+                    EguiImeHandler::new(cc.egui_ctx.clone()),
+                );
+            }
 
             Box::new(FelraxUi::new(
                 map_state,

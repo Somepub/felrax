@@ -2,14 +2,15 @@ use eframe::egui::{
     Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Ui,
 };
 use felrax_core::{device::Device, gps::GpsLocation};
+use parking_lot::RwLock;
 
 pub struct Info<'a> {
-    gps: &'a GpsLocation,
+    gps: Option<&'a RwLock<GpsLocation>>,
     device: Device,
 }
 
 impl<'a> Info<'a> {
-    pub fn new(gps: &'a GpsLocation, device: Device) -> Self {
+    pub fn new(gps: Option<&'a RwLock<GpsLocation>>, device: Device) -> Self {
         Self { gps, device }
     }
 
@@ -28,26 +29,27 @@ impl<'a> Info<'a> {
                         // TODO:: Maybe no clone or clone with Arc?
                         self.row(ui, "CAL", self.device.callsign.clone());
 
-                        self.row(ui, "LAT", format!("{:.6}", self.gps.latitude));
-                        self.row(ui, "LON", format!("{:.6}", self.gps.longitude));
+                        let (lat_s, lon_s, spd_s, alt_s) = match self.gps.as_ref() {
+                            Some(gps_lock) => {
+                                let gps = gps_lock.read();
+                                (
+                                    format!("{:.6}", gps.latitude),
+                                    format!("{:.6}", gps.longitude),
+                                    gps.speed
+                                        .map(|v| format!("{:.1} km/h", v * 3.6))
+                                        .unwrap_or_else(|| "—".into()),
+                                    gps.altitude
+                                        .map(|v| format!("{:.0} m", v))
+                                        .unwrap_or_else(|| "—".into()),
+                                )
+                            }
+                            None => ("-".into(), "-".into(), "-".into(), "-".into()),
+                        };
 
-                        self.row(
-                            ui,
-                            "SPD",
-                            self.gps
-                                .speed
-                                .map(|v| format!("{:.1} km/h", v * 3.6))
-                                .unwrap_or_else(|| "—".into()),
-                        );
-
-                        self.row(
-                            ui,
-                            "ALT",
-                            self.gps
-                                .altitude
-                                .map(|v| format!("{:.0} m", v))
-                                .unwrap_or_else(|| "—".into()),
-                        );
+                        self.row(ui, "LAT", lat_s);
+                        self.row(ui, "LON", lon_s);
+                        self.row(ui, "SPD", spd_s);
+                        self.row(ui, "ALT", alt_s);
                     });
             });
     }

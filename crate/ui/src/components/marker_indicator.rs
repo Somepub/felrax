@@ -1,6 +1,6 @@
 use crate::components::milsymbol_builder::MilSymbolBuilder;
 use crate::overlay::marker::{MarkerMetaHandle, MarkerMode};
-use eframe::egui::{Frame, Slider, Ui, Window};
+use eframe::egui::{Frame, Ui, Window};
 
 pub struct MarkerIndicator {
     marker_meta: MarkerMetaHandle,

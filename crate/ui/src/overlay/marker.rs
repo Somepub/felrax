@@ -9,7 +9,7 @@ use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
 use felrax_core::plugin::bus::PluginBus;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::{CartesianPoint2d, Size, Vector2};
-use log::{debug, warn};
+use log::warn;
 use parking_lot::RwLock;
 use short_uuid::short;
 use std::fmt::Debug;
@@ -22,7 +22,8 @@ use galileo_types::geometry::Geom;
 use crate::components::milsymbol_builder::MilSymbolBuilderState;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
-use crate::util::now_ts;
+use crate::symbols::text;
+use crate::util::{now_ts, usvg_fontdb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MarkerMode {
@@ -55,10 +56,7 @@ pub type MarkerMetaHandle = Arc<RwLock<MarkerMeta>>;
 
 pub fn rasterize_svg(svg: &str, width: u32, height: u32) -> Option<Arc<DecodedImage>> {
     let mut opt = resvg::usvg::Options::default();
-
-    let mut fontdb = resvg::usvg::fontdb::Database::new();
-    fontdb.load_system_fonts();
-    opt.fontdb = std::sync::Arc::new(fontdb);
+    opt.fontdb = usvg_fontdb();
 
     let tree = resvg::usvg::Tree::from_str(svg, &opt).ok()?;
 
@@ -210,9 +208,15 @@ pub fn create_marker_handler(
                     .map(text_fields_from_builder)
                     .unwrap_or_default();
 
+                let (text_outline_color, text_outline_width) = ("white".to_string(), 14.0_f64);
+                #[cfg(target_os = "android")]
+                let (text_outline_color, text_outline_width) = ("white".to_string(), 6.0_f64);
+
                 let opts = MilSymbolOptions {
                     size,
                     text_fields,
+                    text_outline_color: text_outline_color,
+                    text_outline_width: text_outline_width,
                     ..Default::default()
                 };
                 let sym = MilSymbol::with_options(sidc, opts);

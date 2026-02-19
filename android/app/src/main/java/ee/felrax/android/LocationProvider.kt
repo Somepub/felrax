@@ -24,11 +24,48 @@ object LocationProvider : LocationListener {
     private var usingGps = false
     private var lastGpsFixTime = 0L
 
+    private var enabled = false
+    private var intervalMs = 1000L
+    private var mode = 0
+
     private const val GPS_TIMEOUT_MS = 15_000L
     private const val CHECK_INTERVAL_MS = 5_000L
     private const val PERMISSION_CHECK_INTERVAL_MS = 500L
 
-    // Todo:: polling settings in UI
+    @JvmStatic
+    fun setEnabled(value: Boolean) {
+        enabled = value
+        Log.i("ee.felrax.android", "setEnabled=$value")
+        if (!enabled) {
+            stop()
+        }
+    }
+
+    @JvmStatic
+    fun setIntervalMs(ms: Long) {
+        intervalMs = ms
+        Log.i("ee.felrax.android", "setIntervalMs=$ms")
+        if (locationManager != null && handlerThread != null) {
+            when {
+                mode == 1 -> startGps()
+                mode == 2 -> startNetwork()
+                else -> if (usingGps) startGps() else startNetwork()
+            }
+        }
+    }
+
+    @JvmStatic
+    fun setMode(m: Int) {
+        mode = m
+        Log.i("ee.felrax.android", "setMode=$m")
+        if (locationManager != null && handlerThread != null) {
+            when (mode) {
+                1 -> startGps()
+                2 -> startNetwork()
+            }
+        }
+    }
+
     @JvmStatic
     fun start(activity: Activity) {
         activity.runOnUiThread {
@@ -41,14 +78,24 @@ object LocationProvider : LocationListener {
                     arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION),
                     1001
                 )
-
                 Log.i("ee.felrax.android", "Requested location permission")
                 waitForPermission(activity)
                 return@runOnUiThread
             }
-
             startLocationInternal(activity)
         }
+    }
+
+    @JvmStatic
+    fun startFromContext(ctx: Context) {
+        if (
+            ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w("ee.felrax.android", "Fine location permission not granted; not starting")
+            return
+        }
+        startLocationInternal(ctx)
     }
 
     @JvmStatic
@@ -56,7 +103,6 @@ object LocationProvider : LocationListener {
         handler?.removeCallbacksAndMessages(null)
         locationManager?.removeUpdates(this)
         handlerThread?.quitSafely()
-
         handlerThread = null
         handler = null
         locationManager = null
@@ -77,47 +123,45 @@ object LocationProvider : LocationListener {
         }, PERMISSION_CHECK_INTERVAL_MS)
     }
 
-    private fun startLocationInternal(activity: Activity) {
-        Log.i("ee.felrax.android", "Start location interval")
-
-        locationManager =
-            activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-
+    private fun startLocationInternal(ctx: Context) {
+        Log.i("ee.felrax.android", "Start location internal")
+        locationManager = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         handlerThread = HandlerThread("LocationThread")
         handlerThread!!.start()
         handler = Handler(handlerThread!!.looper)
 
-        startNetwork()
-
-        if (locationManager!!.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            handler?.postDelayed({
-                startGps()
-            }, 2_000L)
+        when (mode) {
+            1 -> startGps()
+            2 -> startNetwork()
+            else -> {
+                startNetwork()
+                if (locationManager!!.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    handler?.postDelayed({ startGps() }, 2_000L)
+                }
+            }
         }
 
-        scheduleGpsTimeoutCheck()
+        if (mode == 0) {
+            scheduleGpsTimeoutCheck()
+        }
     }
 
     private fun startGps() {
         stopUpdates()
         usingGps = true
         lastGpsFixTime = 0L
-
         try {
             locationManager?.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                1000L,
+                intervalMs,
                 0f,
                 this,
                 handlerThread!!.looper
             )
             locationManager
                 ?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?.let { location ->
-                    Log.d("GPS", "Using last known GPS location")
-                    onLocationChanged(location)
-                }
-            Log.i("ee.felrax.android", "Using GPS provider")
+                ?.let { onLocationChanged(it) }
+            Log.i("ee.felrax.android", "Using GPS provider, interval=${intervalMs}ms")
         } catch (e: SecurityException) {
             Log.e("ee.felrax.android", "GPS permission missing", e)
             startNetwork()
@@ -127,26 +171,22 @@ object LocationProvider : LocationListener {
     private fun startNetwork() {
         stopUpdates()
         usingGps = false
-
         try {
             locationManager?.requestLocationUpdates(
                 LocationManager.NETWORK_PROVIDER,
-                2000L,
+                intervalMs,
                 0f,
                 this,
                 handlerThread!!.looper
             )
-            Log.i("ee.felrax.android", "Using NETWORK provider")
+            Log.i("ee.felrax.android", "Using NETWORK provider, interval=${intervalMs}ms")
         } catch (e: SecurityException) {
             Log.e("ee.felrax.android", "Network location permission missing", e)
         }
     }
 
     private fun stopUpdates() {
-        try {
-            locationManager?.removeUpdates(this)
-        } catch (_: SecurityException) {
-        }
+        try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
     }
 
     private fun scheduleGpsTimeoutCheck() {
@@ -171,16 +211,8 @@ object LocationProvider : LocationListener {
     override fun onLocationChanged(location: Location) {
         if (location.provider == LocationManager.GPS_PROVIDER) {
             lastGpsFixTime = System.currentTimeMillis()
-
-            if (!usingGps) {
-                startGps()
-            }
+            if (!usingGps && mode == 0) startGps()
         }
-
-        Log.i(
-            "ee.felrax.android",
-            "Location ${location.latitude}, ${location.longitude} acc=${location.accuracy}"
-        )
 
         nativeOnLocationChanged(
             location.latitude,
@@ -194,16 +226,12 @@ object LocationProvider : LocationListener {
 
     override fun onProviderEnabled(provider: String) {
         Log.i("ee.felrax.android", "Provider enabled: $provider")
-        if (provider == LocationManager.GPS_PROVIDER) {
-            startGps()
-        }
+        if (provider == LocationManager.GPS_PROVIDER && mode == 0) startGps()
     }
 
     override fun onProviderDisabled(provider: String) {
         Log.i("ee.felrax.android", "Provider disabled: $provider")
-        if (provider == LocationManager.GPS_PROVIDER) {
-            startNetwork()
-        }
+        if (provider == LocationManager.GPS_PROVIDER && mode == 0) startNetwork()
     }
 
     override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
