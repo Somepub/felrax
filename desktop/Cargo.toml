@@ -12,6 +12,7 @@ galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
 eframe = { workspace = true }
 
+image = "0.25.9"
 log = { workspace = true }
 env_logger = { workspace = true }
 parking_lot = { workspace = true }

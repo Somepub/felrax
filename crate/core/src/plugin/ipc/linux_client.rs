@@ -1,9 +1,8 @@
 use std::collections::VecDeque;
 use std::io;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{os::unix::net::UnixStream, thread};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -26,14 +25,7 @@ impl ClientImpl {
     pub fn connect(endpoint: Option<&str>) -> io::Result<Self> {
         let socket_path = endpoint.unwrap_or(DEFAULT_SOCKET_PATH);
 
-        if !Path::new(socket_path).exists() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("socket not found: {}", socket_path)
-            ));
-        }
-
-        let stream = UnixStream::connect(socket_path)?;
+        let stream = Self::connect_with_retry(socket_path, Duration::from_secs(5))?;
         let reader = SocketStream::new(stream.try_clone()?);
         let writer = SocketStream::new(stream);
 
@@ -62,6 +54,41 @@ impl ClientImpl {
             ack_rx,
             disconnected,
         })
+    }
+
+    fn connect_with_retry(socket_path: &str, timeout: Duration) -> io::Result<UnixStream> {
+        let start = Instant::now();
+        let mut last_error;
+
+        loop {
+            match UnixStream::connect(socket_path) {
+                Ok(stream) => {
+                    debug!("Connected to socket: {}", socket_path);
+                    return Ok(stream);
+                }
+                Err(e) => {
+                    last_error = e;
+                    if start.elapsed() >= timeout {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+
+        if last_error.kind() == io::ErrorKind::NotFound {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("socket not found: {} - is the host running?", socket_path)
+            ))
+        } else if last_error.kind() == io::ErrorKind::ConnectionRefused {
+            Err(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                format!("connection refused: {} - is the host running?", socket_path)
+            ))
+        } else {
+            Err(last_error)
+        }
     }
 
     pub fn send_command(&mut self, bytes: &[u8]) -> io::Result<()> {
