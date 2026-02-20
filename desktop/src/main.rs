@@ -1,5 +1,6 @@
 use std::{path::PathBuf, sync::mpsc};
 
+use eframe::egui::IconData;
 use felrax_core::{
     device,
     gps::{GpsLocation, GpsManager},
@@ -9,6 +10,19 @@ use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_sel
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
+
+fn load_icon() -> IconData {
+    let icon_bytes = include_bytes!("../assets/felrax_logo.png");
+    let image = image::load_from_memory(icon_bytes)
+        .expect("Failed to load icon")
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }
+}
 
 fn main() {
     #[cfg(debug_assertions)]
@@ -63,7 +77,10 @@ fn main() {
 
     let mut native_options = eframe::NativeOptions::default();
     // Prevent tiny window when app starts
-    native_options.viewport = native_options.viewport.with_inner_size([1200.0, 800.0]);
+    native_options.viewport = native_options
+        .viewport
+        .with_inner_size([1200.0, 800.0])
+        .with_icon(load_icon());
 
     galileo_egui::InitBuilder::new(map)
         .with_native_options(native_options)

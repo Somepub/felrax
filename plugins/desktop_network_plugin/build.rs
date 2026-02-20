@@ -4,10 +4,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
 
     let repo_root = manifest_dir.join("..").join("..").canonicalize()?;
-    let lib_dir = repo_root.join("target").join("release").canonicalize()?;
 
-    println!("cargo:rustc-link-search=native={}", lib_dir.display());
-    println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk.dll");
+    let lib_dir = repo_root.join("target").join("release");
+    if lib_dir.exists() {
+        println!("cargo:rustc-link-search=native={}", lib_dir.display());
+        println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
+    } else {
+        let debug_lib_dir = repo_root.join("target").join("debug");
+        if debug_lib_dir.exists() {
+            println!("cargo:rustc-link-search=native={}", debug_lib_dir.display());
+            println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
+        }
+    }
 
     tonic_prost_build::configure()
         .build_client(true)
