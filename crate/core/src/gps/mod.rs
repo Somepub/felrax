@@ -5,10 +5,9 @@ pub mod linux;
 #[cfg(target_os = "windows")]
 mod win;
 
-#[cfg(target_os = "android")]
-use android::AndroidGpsManager;
-
 use std::sync::{Arc, Mutex};
+
+use log::debug;
 
 #[derive(Debug, Clone)]
 pub struct GpsLocation {
@@ -22,6 +21,43 @@ pub struct GpsLocation {
 }
 
 pub type GpsCallback = Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>;
+
+pub struct GpsSettings {
+    pub enabled: bool,
+    pub interval_ms: u64,
+}
+
+impl Default for GpsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_ms: 1000,
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+lazy_static::lazy_static! {
+    static ref DESKTOP_GPS_SETTINGS: Arc<Mutex<GpsSettings>> =
+        Arc::new(Mutex::new(GpsSettings::default()));
+}
+
+pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) {
+    debug!(
+        "apply_settings: enabled={} interval_ms={} source={}",
+        enabled, interval_ms, source
+    );
+    #[cfg(target_os = "android")]
+    {
+        android::apply_settings(enabled, interval_ms, source);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut s = DESKTOP_GPS_SETTINGS.lock().unwrap();
+        s.enabled = enabled;
+        s.interval_ms = interval_ms.max(100) as u64;
+    }
+}
 
 #[cfg(not(target_os = "android"))]
 pub struct DesktopGpsManager {
@@ -43,12 +79,16 @@ impl DesktopGpsManager {
         *self.callback.lock().unwrap() = Some(Box::new(callback));
     }
 
+    pub fn apply_settings(&self, enabled: bool, interval_ms: i64, source: i32) {
+        apply_settings(enabled, interval_ms, source);
+    }
+
     pub fn start_location_updates(&self) -> Result<(), String> {
         #[cfg(target_os = "linux")]
-        return linux::start_gpsd(self.callback.clone());
+        return linux::start_gpsd(self.callback.clone(), DESKTOP_GPS_SETTINGS.clone());
 
         #[cfg(target_os = "windows")]
-        return win::start_windows_location(self.callback.clone());
+        return win::start_windows_location(self.callback.clone(), DESKTOP_GPS_SETTINGS.clone());
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         Err("GPS not supported on this platform".to_string())
@@ -56,7 +96,7 @@ impl DesktopGpsManager {
 }
 
 #[cfg(target_os = "android")]
-pub type GpsManager = AndroidGpsManager;
+pub type GpsManager = android::AndroidGpsManager;
 
 #[cfg(not(target_os = "android"))]
 pub type GpsManager = DesktopGpsManager;

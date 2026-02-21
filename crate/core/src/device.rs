@@ -61,13 +61,17 @@ fn default_manual_interval() -> u32 {
     30
 }
 
+fn default_location_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Device {
     pub uid: String,
     pub callsign: String,
     pub device_path: PathBuf,
 
-    #[serde(default)]
+    #[serde(default = "default_location_enabled")]
     pub location_enabled: bool,
     #[serde(default)]
     pub location_source: LocationSource,

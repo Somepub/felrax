@@ -2,8 +2,8 @@ use std::{path::PathBuf, sync::mpsc};
 
 use eframe::egui::IconData;
 use felrax_core::{
-    device,
-    gps::{GpsLocation, GpsManager},
+    device::{self, LocationSource},
+    gps::{GpsLocation, GpsManager, apply_settings},
     plugin::{init_host_bus, ipc::run_host_ipc},
 };
 use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
@@ -32,6 +32,19 @@ fn main() {
     let device_path = PathBuf::from("./");
     let _ = felrax_core::text::init_text_service();
     let device = device::Device::new(device_path);
+
+    {
+        let interval_ms = device
+            .reporting_rate
+            .interval_seconds(device.manual_interval_seconds) as i64
+            * 1000;
+        let source = match device.location_source {
+            LocationSource::Auto => 0,
+            LocationSource::GpsOnly => 1,
+            LocationSource::NetworkOnly => 2,
+        };
+        apply_settings(device.location_enabled, interval_ms, source);
+    }
 
     let plugin_bus = init_host_bus(&device);
 

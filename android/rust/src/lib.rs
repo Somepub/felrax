@@ -19,19 +19,16 @@ use log::LevelFilter;
 use std::sync::mpsc;
 use wgpu::Backends;
 
-#[cfg(target_os = "android")]
 pub struct EguiImeHandler {
     egui_ctx: eframe::egui::Context,
 }
 
-#[cfg(target_os = "android")]
 impl EguiImeHandler {
     pub fn new(egui_ctx: eframe::egui::Context) -> Self {
         Self { egui_ctx }
     }
 }
 
-#[cfg(target_os = "android")]
 impl AndroidImeEditableHandler for EguiImeHandler {
     fn text_updated(&self) {
         self.egui_ctx.request_repaint();
@@ -58,7 +55,6 @@ pub fn android_main(app: AndroidApp) {
         .with_file_cache_checked(&tile_cache_dir.clone())
         .build()
         .expect("failed to create layer");
-    // perf: prevent lag when panning
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
     let init_map = MapBuilder::default()
@@ -102,8 +98,6 @@ pub fn android_main(app: AndroidApp) {
     native_options.persistence_path = Some(persistence_file.into());
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
-            // Vulkan crashes - I have wasted many weeks and read countless tombstones - no fucking clue why it dosent work
-            // Make sure to force GL otherwise it will crash
             create_new.instance_descriptor.backends = Backends::GL;
         }
         WgpuSetup::Existing(_) => {}
@@ -128,6 +122,25 @@ pub fn android_main(app: AndroidApp) {
                     repaint_ctx.request_repaint();
                 }
             });
+
+            {
+                use felrax_core::device::LocationSource;
+                use felrax_core::gps::android::apply_settings;
+
+                let interval_ms = device
+                    .reporting_rate
+                    .interval_seconds(device.manual_interval_seconds)
+                    as i64
+                    * 1000;
+
+                let source = match device.location_source {
+                    LocationSource::Auto => 0,
+                    LocationSource::GpsOnly => 1,
+                    LocationSource::NetworkOnly => 2,
+                };
+
+                apply_settings(device.location_enabled, interval_ms, source);
+            }
 
             gps_manager
                 .start_location_updates(&app)
