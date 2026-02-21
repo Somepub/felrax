@@ -21,6 +21,8 @@ object LocationProvider : LocationListener {
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
 
+    private var appContext: Context? = null
+
     private var usingGps = false
     private var lastGpsFixTime = 0L
 
@@ -38,6 +40,8 @@ object LocationProvider : LocationListener {
         Log.i("ee.felrax.android", "setEnabled=$value")
         if (!enabled) {
             stop()
+        } else if (locationManager == null) {
+            appContext?.let { startLocationInternal(it) }
         }
     }
 
@@ -47,10 +51,12 @@ object LocationProvider : LocationListener {
         Log.i("ee.felrax.android", "setIntervalMs=$ms")
         if (locationManager != null && handlerThread != null) {
             when {
-                mode == 1 -> startGps()
+                mode == 1 -> startGps(fireLastKnown = false)
                 mode == 2 -> startNetwork()
-                else -> if (usingGps) startGps() else startNetwork()
+                else -> if (usingGps) startGps(fireLastKnown = false) else startNetwork()
             }
+        } else if (enabled && locationManager == null) {
+            appContext?.let { startLocationInternal(it) }
         }
     }
 
@@ -60,9 +66,11 @@ object LocationProvider : LocationListener {
         Log.i("ee.felrax.android", "setMode=$m")
         if (locationManager != null && handlerThread != null) {
             when (mode) {
-                1 -> startGps()
+                1 -> startGps(fireLastKnown = false)
                 2 -> startNetwork()
             }
+        } else if (enabled && locationManager == null) {
+            appContext?.let { startLocationInternal(it) }
         }
     }
 
@@ -124,6 +132,11 @@ object LocationProvider : LocationListener {
     }
 
     private fun startLocationInternal(ctx: Context) {
+        appContext = ctx.applicationContext
+        if (!enabled) {
+            Log.i("ee.felrax.android", "startLocationInternal skipped (disabled)")
+            return
+        }
         Log.i("ee.felrax.android", "Start location internal")
         locationManager = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         handlerThread = HandlerThread("LocationThread")
@@ -131,12 +144,12 @@ object LocationProvider : LocationListener {
         handler = Handler(handlerThread!!.looper)
 
         when (mode) {
-            1 -> startGps()
+            1 -> startGps(fireLastKnown = true)
             2 -> startNetwork()
             else -> {
                 startNetwork()
                 if (locationManager!!.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    handler?.postDelayed({ startGps() }, 2_000L)
+                    handler?.postDelayed({ startGps(fireLastKnown = true) }, 2_000L)
                 }
             }
         }
@@ -146,7 +159,7 @@ object LocationProvider : LocationListener {
         }
     }
 
-    private fun startGps() {
+    private fun startGps(fireLastKnown: Boolean = false) {
         stopUpdates()
         usingGps = true
         lastGpsFixTime = 0L
@@ -158,9 +171,11 @@ object LocationProvider : LocationListener {
                 this,
                 handlerThread!!.looper
             )
-            locationManager
-                ?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?.let { onLocationChanged(it) }
+            if (fireLastKnown) {
+                locationManager
+                    ?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?.let { onLocationChanged(it) }
+            }
             Log.i("ee.felrax.android", "Using GPS provider, interval=${intervalMs}ms")
         } catch (e: SecurityException) {
             Log.e("ee.felrax.android", "GPS permission missing", e)
@@ -199,7 +214,7 @@ object LocationProvider : LocationListener {
     }
 
     private fun checkGpsTimeout() {
-        if (usingGps && lastGpsFixTime > 0) {
+        if (usingGps && lastGpsFixTime > 0 && mode == 0) {
             val now = System.currentTimeMillis()
             if (now - lastGpsFixTime > GPS_TIMEOUT_MS) {
                 Log.i("ee.felrax.android", "GPS stale → switching to NETWORK")

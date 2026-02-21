@@ -1,7 +1,8 @@
 use eframe::egui::{Align2, Area, ComboBox, Frame, Id, Ui};
 use felrax_core::device::{Device, LocationSource, ReportingRate};
+use felrax_core::gps::apply_settings;
 
-use crate::{components::UiStateHandle, label_input};
+use crate::{components::UiStateHandle, label_input, label_number_input};
 
 pub struct SettingsPopup {
     menu_state: UiStateHandle,
@@ -32,9 +33,7 @@ impl SettingsPopup {
                     ui.separator();
                     ui.label("Device");
 
-                    let cs =
-                        label_input!(ui, "settings.callsign", "Callsign", &mut device.callsign);
-                    if cs {
+                    if label_input!(ui, "settings.callsign", "Callsign", &mut device.callsign) {
                         changed = true;
                     }
 
@@ -96,43 +95,35 @@ impl SettingsPopup {
                         });
 
                         if device.reporting_rate == ReportingRate::Manual {
-                            ui.horizontal(|ui| {
-                                ui.label("Interval (s):");
-                                if ui
-                                    .add(
-                                        eframe::egui::DragValue::new(
-                                            &mut device.manual_interval_seconds,
-                                        )
-                                        .range(5..=3600),
-                                    )
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            });
+                            if label_number_input!(
+                                ui,
+                                "settings.manual_interval",
+                                "Interval (s):",
+                                &mut device.manual_interval_seconds,
+                                5,
+                                3600
+                            ) {
+                                changed = true;
+                            }
                         }
                     });
 
                     if changed {
                         device.save();
-                        #[cfg(target_os = "android")]
-                        {
-                            use felrax_core::gps::android::apply_settings;
 
-                            let interval_ms = device
-                                .reporting_rate
-                                .interval_seconds(device.manual_interval_seconds)
-                                as i64
-                                * 1000;
+                        let interval_ms = device
+                            .reporting_rate
+                            .interval_seconds(device.manual_interval_seconds)
+                            as i64
+                            * 1000;
 
-                            let source = match device.location_source {
-                                LocationSource::Auto => 0,
-                                LocationSource::GpsOnly => 1,
-                                LocationSource::NetworkOnly => 2,
-                            };
+                        let source = match device.location_source {
+                            LocationSource::Auto => 0,
+                            LocationSource::GpsOnly => 1,
+                            LocationSource::NetworkOnly => 2,
+                        };
 
-                            apply_settings(device.location_enabled, interval_ms, source);
-                        }
+                        apply_settings(device.location_enabled, interval_ms, source);
                     }
                 });
             });

@@ -8,6 +8,13 @@ macro_rules! label_input {
     };
 }
 
+#[macro_export]
+macro_rules! label_number_input {
+    ($ui:ident, $key:literal, $label:literal, $field:expr, $min:expr, $max:expr) => {
+        $crate::util::input::labeled_number_input($ui, $key, $label, $field, $min, $max)
+    };
+}
+
 pub fn labeled_input(ui: &mut Ui, id_salt: &'static str, label: &str, value: &mut String) -> bool {
     ui.vertical(|ui| {
         ui.label(label);
@@ -29,8 +36,6 @@ pub fn labeled_input(ui: &mut Ui, id_salt: &'static str, label: &str, value: &mu
                 if resp.gained_focus() {
                     debug!("IME target requested for {:?} (key={})", edit_id, id_salt);
                     let _ = ime.activate(id_salt);
-                    // Sync both text AND cursor. Resetting cursor to end ensures the
-                    // selection range is always in-bounds if the text changed externally.
                     {
                         let mut c = ime.get_or_create(id_salt).content_mut();
                         c.text = value.clone();
@@ -42,9 +47,6 @@ pub fn labeled_input(ui: &mut Ui, id_salt: &'static str, label: &str, value: &mu
 
                 if resp.lost_focus() {
                     debug!("IME lost focus for {:?} (key={})", edit_id, id_salt);
-                    // egui fires gained_focus on the NEW field BEFORE lost_focus
-                    // on the OLD field. Without this check, deactivate() would kill the
-                    // newly-activated connection.
                     if ime.active_key() == Some(id_salt) {
                         let _ = ime.deactivate();
                     }
@@ -82,6 +84,104 @@ pub fn labeled_input(ui: &mut Ui, id_salt: &'static str, label: &str, value: &mu
 
         ui.add(TextEdit::singleline(value).id(edit_id).desired_width(w))
             .changed()
+    })
+    .inner
+}
+
+pub fn labeled_number_input(
+    ui: &mut Ui,
+    id_salt: &'static str,
+    label: &str,
+    value: &mut u32,
+    min: u32,
+    max: u32,
+) -> bool {
+    let edit_id = Id::new("number_input").with(id_salt);
+
+    ui.vertical(|ui| {
+        ui.label(label);
+        let w = ui.available_width();
+
+        let is_focused = ui.memory(|m| m.has_focus(edit_id));
+        if !is_focused {
+            ui.data_mut(|d| d.insert_temp(edit_id, value.to_string()));
+        }
+        let mut buf: String = ui
+            .data(|d| d.get_temp::<String>(edit_id))
+            .unwrap_or_else(|| value.to_string());
+
+        #[cfg(target_os = "android")]
+        {
+            if let Some(changed) = felrax_core::android_ime::with_ime(|ime| {
+                use eframe::egui::text::{CCursor, CCursorRange};
+
+                let output = TextEdit::singleline(&mut buf)
+                    .id(edit_id)
+                    .desired_width(w)
+                    .show(ui);
+                let resp = &output.response;
+
+                if resp.gained_focus() {
+                    let _ = ime.activate(id_salt);
+                    let mut c = ime.get_or_create(id_salt).content_mut();
+                    c.text = buf.clone();
+                    let end = c.text.len();
+                    c.selection = end..end;
+                    c.composition = None;
+                }
+
+                if resp.lost_focus() && ime.active_key() == Some(id_salt) {
+                    let _ = ime.deactivate();
+                }
+
+                let mut text_changed = false;
+                if ime.active_key() == Some(id_salt) {
+                    let ime_text = ime.get_or_create(id_salt).content().text.clone();
+                    text_changed = buf != ime_text;
+                    if text_changed {
+                        buf = ime_text;
+                    }
+                    let ime_cursor_byte = ime.get_or_create(id_salt).content().selection.start;
+                    let cursor_char = buf[..ime_cursor_byte.min(buf.len())].chars().count();
+                    let mut state = output.state.clone();
+                    state
+                        .cursor
+                        .set_char_range(Some(CCursorRange::one(CCursor::new(cursor_char))));
+                    state.store(ui.ctx(), edit_id);
+                }
+
+                ui.data_mut(|d| d.insert_temp(edit_id, buf.clone()));
+
+                if resp.lost_focus() || resp.changed() || text_changed {
+                    if let Ok(v) = buf.trim().parse::<u32>() {
+                        let clamped = v.clamp(min, max);
+                        if clamped != *value {
+                            *value = clamped;
+                            return true;
+                        }
+                    }
+                }
+
+                false
+            }) {
+                return changed;
+            }
+        }
+
+        let output = ui.add(TextEdit::singleline(&mut buf).id(edit_id).desired_width(w));
+        ui.data_mut(|d| d.insert_temp(edit_id, buf.clone()));
+
+        if output.changed() || output.lost_focus() {
+            if let Ok(v) = buf.trim().parse::<u32>() {
+                let clamped = v.clamp(min, max);
+                if clamped != *value {
+                    *value = clamped;
+                    return true;
+                }
+            }
+        }
+
+        false
     })
     .inner
 }
