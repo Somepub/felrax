@@ -1,5 +1,6 @@
+use crate::components::milsymbol_builder::MilSymbolBuilder;
 use crate::overlay::marker::{MarkerMetaHandle, MarkerMode};
-use eframe::egui::{Align2, Area, Frame, Id, Slider, Ui};
+use eframe::egui::{Frame, Ui, Window};
 
 pub struct MarkerIndicator {
     marker_meta: MarkerMetaHandle,
@@ -20,73 +21,33 @@ impl MarkerIndicator {
             return;
         }
 
-        Area::new(Id::new("marker_indicator"))
-            .anchor(Align2::CENTER_TOP, [0.0, super::get_top_margin()])
+        Window::new("Marker Indicator")
+            .movable(true)
+            .resizable(false)
             .show(ui.ctx(), |ui| {
                 Frame::popup(ui.style()).show(ui, |ui| {
-                    #[cfg(target_os = "android")]
-                    self.render_android(ui, current_mode);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Marker: {}", current_mode.as_str()));
+                            if ui.button("✕").clicked() {
+                                self.marker_meta.write().mode = MarkerMode::None;
+                            }
+                        });
 
-                    #[cfg(not(target_os = "android"))]
-                    self.render_desktop(ui, current_mode);
+                        if current_mode != MarkerMode::MilSymbol {
+                            ui.label("Color:");
+                            let mut color = self.marker_meta.read().color;
+                            if ui.color_edit_button_srgba(&mut color).changed() {
+                                self.marker_meta.write().color = color;
+                            }
+                        }
+
+                        if current_mode == MarkerMode::MilSymbol {
+                            ui.add_space(4.0);
+                            MilSymbolBuilder::new(self.marker_meta.clone()).show(ui);
+                        }
+                    });
                 });
             });
-    }
-
-    #[cfg(target_os = "android")]
-    fn render_android(&self, ui: &mut Ui, current_mode: MarkerMode) {
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(format!("Marker: {}", current_mode.as_str()));
-                if ui.button("✕").clicked() {
-                    self.marker_meta.write().mode = MarkerMode::None;
-                }
-            });
-
-            ui.horizontal(|ui| {
-                ui.label("Color:");
-                let mut color = self.marker_meta.read().color;
-                if ui.color_edit_button_srgba(&mut color).changed() {
-                    self.marker_meta.write().color = color;
-                }
-            });
-
-            ui.horizontal(|ui| {
-                ui.label("Size:");
-                let mut size = self.marker_meta.read().size;
-                if ui
-                    .add(Slider::new(&mut size, 2.0..=50.0).show_value(false))
-                    .changed()
-                {
-                    self.marker_meta.write().size = size;
-                }
-            });
-        });
-    }
-
-    #[cfg(not(target_os = "android"))]
-    fn render_desktop(&self, ui: &mut Ui, current_mode: MarkerMode) {
-        ui.horizontal(|ui| {
-            ui.label(format!("Marker: {}", current_mode.as_str()));
-            if ui.button("✕ Cancel").clicked() {
-                self.marker_meta.write().mode = MarkerMode::None;
-            }
-            ui.separator();
-
-            ui.label("Color:");
-            let mut color = self.marker_meta.read().color;
-            if ui.color_edit_button_srgba(&mut color).changed() {
-                self.marker_meta.write().color = color;
-            }
-
-            ui.label("Size:");
-            let mut size = self.marker_meta.read().size;
-            if ui
-                .add(Slider::new(&mut size, 2.0..=50.0).show_value(false))
-                .changed()
-            {
-                self.marker_meta.write().size = size;
-            }
-        });
     }
 }

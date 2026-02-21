@@ -1,14 +1,28 @@
 use std::{path::PathBuf, sync::mpsc};
 
+use eframe::egui::IconData;
 use felrax_core::{
-    device,
-    gps::{GpsLocation, GpsManager},
-    plugin::{get_host_bus, init_host_bus, ipc::run_host_ipc},
+    device::{self, LocationSource},
+    gps::{GpsLocation, GpsManager, apply_settings},
+    plugin::{init_host_bus, ipc::run_host_ipc},
 };
 use felrax_ui::{FelraxUi, create_draw_handler, create_marker_handler, create_selection_handler};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
+
+fn load_icon() -> IconData {
+    let icon_bytes = include_bytes!("../assets/felrax_logo.png");
+    let image = image::load_from_memory(icon_bytes)
+        .expect("Failed to load icon")
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }
+}
 
 fn main() {
     #[cfg(debug_assertions)]
@@ -18,6 +32,19 @@ fn main() {
     let device_path = PathBuf::from("./");
     let _ = felrax_core::text::init_text_service();
     let device = device::Device::new(device_path);
+
+    {
+        let interval_ms = device
+            .reporting_rate
+            .interval_seconds(device.manual_interval_seconds) as i64
+            * 1000;
+        let source = match device.location_source {
+            LocationSource::Auto => 0,
+            LocationSource::GpsOnly => 1,
+            LocationSource::NetworkOnly => 2,
+        };
+        apply_settings(device.location_enabled, interval_ms, source);
+    }
 
     let plugin_bus = init_host_bus(&device);
 
@@ -63,7 +90,10 @@ fn main() {
 
     let mut native_options = eframe::NativeOptions::default();
     // Prevent tiny window when app starts
-    native_options.viewport = native_options.viewport.with_inner_size([1200.0, 800.0]);
+    native_options.viewport = native_options
+        .viewport
+        .with_inner_size([1200.0, 800.0])
+        .with_icon(load_icon());
 
     galileo_egui::InitBuilder::new(map)
         .with_native_options(native_options)

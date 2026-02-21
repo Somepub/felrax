@@ -39,22 +39,25 @@ pub trait PollingAccess {
 pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
     let plugin_changed = ui.with_plugin_ctx(
         |plugin_bus, overlay_state, map_state, plugin_index, device| {
-            let changed = match plugin_bus {
+            let cmd_changed = match plugin_bus {
                 Some(bus) => poll_plugin_cmd(bus, overlay_state, map_state, plugin_index, device),
                 None => false,
             };
 
-            changed
+            let pli_changed = {
+                let pli = overlay_state.read().pli.clone();
+                pli.write().tick()
+            };
+
+            cmd_changed || pli_changed
         },
     );
 
     let gps_changed = ui.with_gps_ctx(|plugin_bus, device, overlay_state, gps_rx, current_gps| {
-        let gps_changed = poll_gps(plugin_bus, device, overlay_state, gps_rx, current_gps);
-        gps_changed
+        poll_gps(plugin_bus, device, overlay_state, gps_rx, current_gps)
     });
 
     let need_redraw = plugin_changed || gps_changed;
-    let need_repaint = need_redraw;
 
     if need_redraw {
         ui.with_plugin_ctx(|_, _, map_state, _, _| {
@@ -62,7 +65,7 @@ pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
         });
     }
 
-    if need_repaint {
+    if need_redraw {
         ctx.request_repaint();
     }
 }

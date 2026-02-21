@@ -2,7 +2,7 @@ use crate::{
     DrawingInProgressHandle,
     overlay::drawing::{DrawMetaHandle, DrawingMode},
 };
-use eframe::egui::{Align2, Area, Frame, Id, Ui};
+use eframe::egui::{Frame, Ui, Window};
 
 pub struct DrawingIndicator {
     drawing_meta: DrawMetaHandle,
@@ -27,8 +27,9 @@ impl DrawingIndicator {
             return;
         }
 
-        Area::new(Id::new("drawing_indicator"))
-            .anchor(Align2::CENTER_TOP, [0.0, super::get_top_margin()])
+        Window::new("Marker Indicator")
+            .movable(true)
+            .resizable(false)
             .show(ui.ctx(), |ui| {
                 Frame::popup(ui.style()).show(ui, |ui| {
                     #[cfg(target_os = "android")]

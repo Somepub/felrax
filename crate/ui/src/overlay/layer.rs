@@ -20,6 +20,7 @@ pub struct PliFeature {
     pub uid: String,
     pub callsign: String,
     pub geom: Geom<Point2>,
+    pub stale: bool,
 }
 
 impl Feature for PliFeature {

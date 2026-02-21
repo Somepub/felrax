@@ -27,3 +27,4 @@ dependencyResolutionManagement {
 rootProject.name = "Felrax"
 include(":app")
 include(":sdk")
+include(":ime-glue")

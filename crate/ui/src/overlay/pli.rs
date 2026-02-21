@@ -9,26 +9,39 @@ use galileo_types::geometry::Geom;
 use log::debug;
 use parking_lot::RwLock;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::overlay::layer::{LayerManager, PliFeature, PliLayer};
 use crate::overlay::screen_points_to_symbol_diameter_px;
 use crate::symbols::pli_point::PliArrowSymbol;
 use felrax_core::felrax_message::Pli as PliEntry;
 
+const STALE_SECS: u64 = 15 * 60;
+const REMOVE_SECS: u64 = 30 * 60;
+const TICK_INTERVAL_SECS: u64 = 10;
+
 pub struct Pli {
     layer: Option<PliLayer>,
     features: HashMap<String, FeatureId>,
     entries: HashMap<String, PliEntry>,
+    last_seen: HashMap<String, Instant>,
+    last_tick: Instant,
 }
 
 pub type PliHandle = Arc<RwLock<Pli>>;
 
 impl Pli {
     pub fn new() -> Self {
+        let past = Instant::now()
+            .checked_sub(Duration::from_secs(TICK_INTERVAL_SECS + 1))
+            .unwrap_or_else(Instant::now);
+
         Self {
             layer: None,
             features: HashMap::new(),
             entries: HashMap::new(),
+            last_seen: HashMap::new(),
+            last_tick: past,
         }
     }
 
@@ -56,6 +69,9 @@ impl Pli {
             .expect("projection failed");
 
         let geom = Geom::Point(Point2::new(projected.x(), projected.y()));
+
+        self.last_seen.insert(uid.clone(), Instant::now());
+
         let mut layer = layer.write();
 
         match self.features.get(&uid).copied() {
@@ -63,6 +79,7 @@ impl Pli {
                 if let Some(feature) = layer.features_mut().get_mut(id) {
                     feature.geom = geom;
                     feature.callsign = callsign;
+                    feature.stale = false;
                 }
                 layer.update_feature(id);
                 debug!("Updated PLI feature {:?}", id);
@@ -72,6 +89,7 @@ impl Pli {
                     uid: uid.clone(),
                     callsign,
                     geom,
+                    stale: false,
                 });
                 layer.update_feature(id);
                 self.features.insert(uid, id);
@@ -86,7 +104,9 @@ impl Pli {
             return;
         };
 
-        layer.write().features_mut().remove(id);
+        let mut layer = layer.write();
+        layer.features_mut().remove(id);
+        layer.update_feature(id);
     }
 
     pub fn update_from_proto(&mut self, uid: String, callsign: String, lat: f64, lon: f64) {
@@ -99,5 +119,59 @@ impl Pli {
         );
 
         self.update_pli(uid, callsign, lat, lon);
+    }
+
+    pub fn tick(&mut self) -> bool {
+        if self.last_tick.elapsed().as_secs() < TICK_INTERVAL_SECS {
+            return false;
+        }
+        self.last_tick = Instant::now();
+
+        let now = Instant::now();
+        let stale_threshold = Duration::from_secs(STALE_SECS);
+        let remove_threshold = Duration::from_secs(REMOVE_SECS);
+
+        let to_remove: Vec<String> = self
+            .last_seen
+            .iter()
+            .filter(|(_, t)| now.duration_since(**t) >= remove_threshold)
+            .map(|(uid, _)| uid.clone())
+            .collect();
+
+        let mut changed = !to_remove.is_empty();
+
+        for uid in &to_remove {
+            debug!("PLI {} expired (>30 min), removing from map", uid);
+            self.remove_pli(uid);
+            self.last_seen.remove(uid);
+            self.entries.remove(uid);
+        }
+
+        let Some(layer) = self.layer.clone() else {
+            return changed;
+        };
+        let mut layer_write = layer.write();
+
+        for (uid, last) in &self.last_seen {
+            let Some(&id) = self.features.get(uid) else {
+                continue;
+            };
+            if let Some(feature) = layer_write.features_mut().get_mut(id) {
+                let new_stale = now.duration_since(*last) >= stale_threshold;
+                if feature.stale != new_stale {
+                    debug!(
+                        "PLI {} stale={} (age={}s)",
+                        uid,
+                        new_stale,
+                        now.duration_since(*last).as_secs()
+                    );
+                    feature.stale = new_stale;
+                    changed = true;
+                }
+            }
+            layer_write.update_feature(id);
+        }
+
+        changed
     }
 }

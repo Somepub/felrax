@@ -17,6 +17,7 @@ where
     pub fn show(&mut self, ui: &Ui) {
         if self.menu_state.read().show_tiles_overlay {
             Window::new("Tiles")
+                .movable(true)
                 .title_bar(true)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])

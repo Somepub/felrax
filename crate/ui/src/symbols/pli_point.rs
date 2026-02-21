@@ -66,7 +66,11 @@ impl Symbol<PliFeature> for PliArrowSymbol {
         #[cfg(target_os = "android")]
         let outline_size = 5.0;
 
-        let fill = rgba8(Color::rgba(37, 204, 247, 255));
+        let fill = if feature.stale {
+            rgba8(Color::rgba(160, 160, 160, 200))
+        } else {
+            rgba8(Color::rgba(37, 204, 247, 255))
+        };
         let outline = Some((outline_size, rgba8(Color::WHITE)));
 
         #[cfg(not(target_os = "android"))]
