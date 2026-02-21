@@ -19,6 +19,7 @@ use thiserror::Error;
 // Not sure if "overlay" is best module to use here
 pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
+pub use overlay::milgraphic::create_graphic_handler;
 pub use overlay::selection::create_selection_handler;
 
 use felrax_core::gps::GpsLocation;
@@ -176,7 +177,14 @@ impl eframe::App for FelraxUi {
         //debug!("UI update tick");
         polling::poll_and_schedule(ctx, self);
 
-        let (draw_meta, drawing_in_progress, marker_meta, selection_items, layer_manager) = {
+        let (
+            draw_meta,
+            drawing_in_progress,
+            marker_meta,
+            selection_items,
+            layer_manager,
+            graphic_meta,
+        ) = {
             let overlay = self.overlay_state.read();
             (
                 overlay.draw_meta.clone(),
@@ -184,6 +192,7 @@ impl eframe::App for FelraxUi {
                 overlay.marker_meta.clone(),
                 overlay.selection_items.clone(),
                 overlay.layer_manager.clone(),
+                overlay.graphic_meta.clone(),
             )
         };
 
@@ -198,9 +207,19 @@ impl eframe::App for FelraxUi {
 
                 MenuIcons::new(self.menu_state.clone()).show(ui);
 
-                DrawingIndicator::new(draw_meta.clone(), drawing_in_progress.clone()).show(ui);
+                DrawingIndicator::new(
+                    draw_meta.clone(),
+                    drawing_in_progress.clone(),
+                    graphic_meta.clone(),
+                )
+                .show(ui);
 
-                FeatureSelectionPopup::new(self.menu_state.clone(), draw_meta.clone()).show(ui);
+                FeatureSelectionPopup::new(
+                    self.menu_state.clone(),
+                    draw_meta.clone(),
+                    graphic_meta.clone(),
+                )
+                .show(ui);
 
                 MarkerIndicator::new(marker_meta.clone()).show(ui);
 

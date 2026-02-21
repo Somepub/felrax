@@ -5,6 +5,7 @@ mod info;
 mod marker_indicator;
 mod marker_selection_popup;
 mod menu_icons;
+pub mod milgraphic_builder;
 pub mod milsymbol_builder;
 mod plugins;
 mod scale_bar;
