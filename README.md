@@ -72,7 +72,7 @@ If something missing - add it
 - Groups system (?)
 - README for plugins, SDK
 - Features sizes differ from platform
-- Tactical symbols
+- Tactical graphics
 - Add more drawing features
 - Feature info (on click)
 - Better style (use material design?)

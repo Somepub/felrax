@@ -1,6 +1,7 @@
 pub mod drawing;
 pub mod layer;
 pub mod marker;
+pub mod milgraphic;
 pub mod pli;
 pub mod selection;
 pub mod self_marker;
@@ -30,6 +31,7 @@ use crate::{
         drawing::{DrawMeta, DrawMetaHandle},
         layer::LayerManager,
         marker::{MarkerMeta, MarkerMetaHandle, MarkerMode},
+        milgraphic::{GraphicMeta, GraphicMetaHandle},
         pli::{Pli, PliHandle},
         selection::SelectionItemsHandle,
         self_marker::{SelfMarker, SelfMarkerRef},
@@ -169,6 +171,7 @@ pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f3
 pub struct Overlay {
     pub draw_meta: DrawMetaHandle,
     pub marker_meta: MarkerMetaHandle,
+    pub graphic_meta: GraphicMetaHandle,
     pub drawing_in_progress: DrawingInProgressHandle,
     pub layer_manager: LayerManager,
     pub self_marker: SelfMarkerRef,
@@ -204,12 +207,15 @@ impl Overlay {
             milsymbol_builder: Some(Default::default()),
         };
 
+        let graphic_meta = GraphicMeta::new();
+
         let self_marker = Arc::new(RwLock::new(SelfMarker::new()));
         let pli = Arc::new(RwLock::new(Pli::new()));
 
         Self {
             draw_meta: Arc::new(RwLock::new(draw_meta)),
             marker_meta: Arc::new(RwLock::new(marker_meta)),
+            graphic_meta: Arc::new(RwLock::new(graphic_meta)),
             drawing_in_progress,
             layer_manager,
             self_marker,
