@@ -57,7 +57,7 @@ If something missing - add it
 # Features
 - Tiles switch
 - SDK
-- Plugin system (network grpc plugin Android, Windows)
+- Plugin system (network grpc plugin Android, Windows, Linux)
 - Few Drawing features
 - Few Marker features
 - Basic icons
@@ -65,14 +65,13 @@ If something missing - add it
 - PLI
 - Callsign and info box, tiles zoom info
 - milsymbol
+- Settings UI (callsign, GPS polling)
 
 # TODO
 - Feature send indicator - configure groups, broadcast, window that has send button (cancel, send where, broadcast)
 - Groups system (?)
-- Linux pipe for plugin, sdk
 - README for plugins, SDK
 - Features sizes differ from platform
-- Settings UI (change callsign, change GPS polling, etc)
 - Tactical symbols
 - Add more drawing features
 - Feature info (on click)
