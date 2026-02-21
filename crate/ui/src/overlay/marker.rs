@@ -22,7 +22,6 @@ use galileo_types::geometry::Geom;
 use crate::components::milsymbol_builder::MilSymbolBuilderState;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
-use crate::symbols::text;
 use crate::util::{now_ts, usvg_fontdb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -208,7 +207,7 @@ pub fn create_marker_handler(
                     .map(text_fields_from_builder)
                     .unwrap_or_default();
 
-                let (text_outline_color, text_outline_width) = ("white".to_string(), 14.0_f64);
+                let (text_outline_color, text_outline_width) = ("white".to_string(), 12.0_f64);
                 #[cfg(target_os = "android")]
                 let (text_outline_color, text_outline_width) = ("white".to_string(), 6.0_f64);
 

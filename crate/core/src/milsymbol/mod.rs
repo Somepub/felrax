@@ -1,6 +1,4 @@
-// Ported from https://github.com/spatialillusions/milsymbol (JS → Rust) by Claude.
-// Take with a grain of salt - most of this is AI-generated
-// TODO:: Review code and make changes
+// Ported from https://github.com/spatialillusions/milsymbol (JS → Rust).
 
 mod bbox;
 mod colors;

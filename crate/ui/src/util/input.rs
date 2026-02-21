@@ -1,5 +1,4 @@
 use eframe::egui::{Id, TextEdit, Ui};
-use log::debug;
 
 #[macro_export]
 macro_rules! label_input {
@@ -26,6 +25,7 @@ pub fn labeled_input(ui: &mut Ui, id_salt: &'static str, label: &str, value: &mu
             if let Some(changed) = felrax_core::android_ime::with_ime(|ime| {
                 use eframe::egui::TextEdit;
                 use eframe::egui::text::{CCursor, CCursorRange};
+                use log::debug;
 
                 let output = TextEdit::singleline(value)
                     .id(edit_id)
