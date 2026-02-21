@@ -1,12 +1,8 @@
-// Platform IPC, selects Windows/Linux/Android implementations based on target_os.
-// Exposes run_host_ipc() for the host, and ClientInner for plugins.
-// ClientInner is a small wrapper that normalizes the per-OS ClientImpl API.
-
 #[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 
 #[cfg(not(target_os = "android"))]
-use crate::plugin::{bus::PluginBus, ipc::win_client::ClientImpl};
+use crate::plugin::bus::PluginBus;
 
 pub mod frame;
 
@@ -20,21 +16,27 @@ pub mod win_host;
 pub mod win_client;
 
 #[cfg(target_os = "linux")]
-pub mod linux;
+pub mod linux_socket;
+
+#[cfg(target_os = "linux")]
+pub mod linux_client;
+
+#[cfg(target_os = "linux")]
+pub mod linux_host;
 
 #[cfg(target_os = "android")]
 pub mod android;
 
 #[cfg(not(target_os = "android"))]
 pub fn run_host_ipc(bus: Arc<PluginBus>) -> std::io::Result<()> {
-    #[cfg(windows)]
+    #[cfg(target_os = "windows")]
     {
         return win_host::run_host_ipc(bus);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
-        return linux::run_host_ipc(bus);
+        return linux_host::run_host_ipc(bus);
     }
 
     #[allow(unreachable_code)]
@@ -43,22 +45,25 @@ pub fn run_host_ipc(bus: Arc<PluginBus>) -> std::io::Result<()> {
 
 #[cfg(not(target_os = "android"))]
 pub struct ClientInner {
-    imp: ClientImpl,
+    #[cfg(target_os = "windows")]
+    imp: win_client::ClientImpl,
+    #[cfg(target_os = "linux")]
+    imp: linux_client::ClientImpl,
 }
 
 #[cfg(not(target_os = "android"))]
 impl ClientInner {
     pub fn connect(endpoint: Option<&str>) -> std::io::Result<Self> {
-        #[cfg(windows)]
+        #[cfg(target_os = "windows")]
         {
             return Ok(Self {
                 imp: win_client::ClientImpl::connect(endpoint)?,
             });
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         {
             return Ok(Self {
-                imp: linux::ClientImpl::connect(endpoint)?,
+                imp: linux_client::ClientImpl::connect(endpoint)?,
             });
         }
         #[allow(unreachable_code)]

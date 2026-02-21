@@ -13,12 +13,13 @@ use eframe::egui::{
 };
 use galileo::{
     Color, Map,
+    decoded_image::DecodedImage,
     layer::{FeatureId, feature_layer::Feature},
-    render::render_bundle::RenderBundle,
+    render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
 use galileo_types::{
-    cartesian::{Point2, Point3},
+    cartesian::{Point2, Point3, Size, Vector2},
     geometry::Geom,
 };
 use parking_lot::RwLock;
@@ -57,6 +58,11 @@ pub enum ShapeStyle {
         radius_px: f32,
         outline: Option<(f32, [u8; 4])>,
         hide_on_overlay: bool,
+    },
+    ScreenImage {
+        image: Arc<DecodedImage>,
+        anchor: Vector2<f32>,
+        size: Size<u32>,
     },
 }
 
@@ -118,6 +124,23 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                     *hide_on_overlay,
                 );
             }
+            ShapeStyle::ScreenImage {
+                image,
+                anchor,
+                size,
+            } => {
+                let Geom::Point(p) = geometry else {
+                    return;
+                };
+                bundle.add_marker(
+                    p,
+                    &MarkerStyle::Image {
+                        image: image.clone(),
+                        anchor: *anchor,
+                        size: Some(*size),
+                    },
+                );
+            }
         }
     }
 }
@@ -173,12 +196,12 @@ impl Overlay {
 
         let marker_mode: MarkerMode = Default::default();
         let marker_color: Color32 = Color32::WHITE;
-        let marker_size: f32 = 8.0;
 
         let marker_meta = MarkerMeta {
             mode: marker_mode,
             color: marker_color,
-            size: marker_size,
+            sidc: Some(String::from("SFGP------*****")),
+            milsymbol_builder: Some(Default::default()),
         };
 
         let self_marker = Arc::new(RwLock::new(SelfMarker::new()));

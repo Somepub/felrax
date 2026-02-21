@@ -2,10 +2,11 @@ use std::collections::HashMap;
 
 use felrax_core::device::Device;
 use felrax_core::felrax_message::feature::Geom as GeomProto;
+use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
 use felrax_core::plugin::PluginError;
 use galileo::layer::FeatureId;
 use galileo::{Color, Map};
-use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Size, Vector2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
 
@@ -17,6 +18,7 @@ use log::debug;
 use short_uuid::short;
 
 use crate::overlay::layer::LayerManager;
+use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
     LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter,
 };
@@ -202,6 +204,42 @@ impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
                 })
             }
 
+            proto_feature::Geom::Milsymbol(ms) => {
+                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
+                let pos = Point2::new(env_pos.lat, env_pos.lon);
+
+                let size_px =
+                    crate::overlay::screen_points_to_symbol_diameter_px(map, style_msg.size);
+
+                let opts = MilSymbolOptions {
+                    size: size_px as f64,
+                    ..Default::default()
+                };
+                let sym = MilSymbol::with_options(&ms.sidc, opts);
+
+                let w = sym.width().ceil() as u32;
+                let h = sym.height().ceil() as u32;
+                if w == 0 || h == 0 {
+                    return Err(PluginError::MissingSymbol.into());
+                }
+
+                let image = rasterize_svg(sym.as_svg(), w, h)
+                    .ok_or_else(|| PluginError::InvalidSymbol.into())?;
+
+                let (ax, ay) = sym.anchor();
+                let anchor_x = ax as f32 / w as f32;
+                let anchor_y = ay as f32 / h as f32;
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(pos),
+                    style: ShapeStyle::ScreenImage {
+                        image,
+                        anchor: Vector2::new(anchor_x, anchor_y),
+                        size: Size::new(w, h),
+                    },
+                })
+            }
+
             proto_feature::Geom::Text(_t) => todo!("text geom not supported"),
             _ => todo!("unsupported geom type"),
         }
@@ -239,6 +277,7 @@ pub fn feature_added_pli(
 fn get_geo_kind(f: &felrax_core::felrax_message::Feature) -> Result<LayerType, PluginError> {
     match f.geom.as_ref() {
         Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
+        Some(proto_feature::Geom::Milsymbol(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),

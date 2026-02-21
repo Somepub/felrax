@@ -1,6 +1,6 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, Context};
 use crossbeam_channel::unbounded;
-use log::{debug, error, warn};
+use log::{error, info, warn};
 use prost::Message;
 use std::ptr;
 use std::thread;
@@ -17,21 +17,17 @@ pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
 }
 
+#[allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
 pub mod felrax_sdk {
     include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
 }
 
-#[allow(non_upper_case_globals)]
 use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
 };
 
 mod grpc;
 
-// It is possible to just use ClientInner in rust but sake of example it uses FFI.
-// Bridges a gRPC server and the host desktop app via named pipe.
-// owns the FFI handle, sends commands from gRPC to host, polls events back.
-// runs the gRPC bidirectional stream, forwards events/commands between gRPC and sdk.
 pub struct Sdk {
     handle: *mut std::ffi::c_void,
 }
@@ -55,7 +51,10 @@ impl Sdk {
 
         let connection = unsafe { felrax_sdk::felrax_client_connect(ep_ptr, ep_len) };
         if connection.is_null() {
-            return Err(anyhow!("connect failed"));
+            return Err(anyhow!(
+                "failed to connect to felrax host at {}",
+                endpoint.unwrap_or("default endpoint")
+            ));
         }
 
         Ok(Self { handle: connection })
@@ -63,7 +62,8 @@ impl Sdk {
 
     pub fn send(&mut self, env: &Envelope) -> Result<Envelope> {
         let mut buf = Vec::with_capacity(env.encoded_len());
-        env.encode(&mut buf)?;
+        env.encode(&mut buf)
+            .context("failed to encode envelope")?;
 
         let mut out_ptr: *mut u8 = ptr::null_mut();
         let mut out_len: usize = 0;
@@ -79,13 +79,13 @@ impl Sdk {
         };
 
         if send_res != FELRAX_OK {
-            return Err(anyhow!("send failed rc={}", send_res));
+            return Err(anyhow!("sdk send failed with code {}", send_res));
         }
 
         let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
         unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
 
-        Ok(Envelope::decode(bytes.as_slice())?)
+        Envelope::decode(bytes.as_slice()).context("failed to decode response envelope")
     }
 
     pub fn poll(&mut self) -> Result<Option<Envelope>> {
@@ -100,10 +100,13 @@ impl Sdk {
             FELRAX_OK => {
                 let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
                 unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
-                Ok(Some(Envelope::decode(bytes.as_slice())?))
+                Ok(Some(
+                    Envelope::decode(bytes.as_slice())
+                        .context("failed to decode event envelope")?,
+                ))
             }
             FELRAX_NO_MSG => Ok(None),
-            other => Err(anyhow!("poll failed rc={}", other)),
+            other => Err(anyhow!("sdk poll failed with code {}", other)),
         }
     }
 
@@ -159,11 +162,13 @@ fn start_sdk_thread(
     thread::Builder::new()
         .name("sdk-thread".into())
         .spawn(move || {
+            info!("sdk thread started");
             let mut sdk: Option<Sdk> = None;
             let mut pending: VecDeque<Envelope> = VecDeque::new();
 
             let mut backoff = Duration::from_millis(200);
-            let backoff_max = Duration::from_secs(2);
+            let backoff_max = Duration::from_secs(5);
+            let mut reconnect_attempts = 0u32;
 
             loop {
                 while let Ok(cmd) = cmd_rx.try_recv() {
@@ -173,10 +178,16 @@ fn start_sdk_thread(
                 if sdk.is_none() {
                     match Sdk::connect(endpoint.as_deref()) {
                         Ok(s) => {
+                            info!("sdk connected");
                             sdk = Some(s);
                             backoff = Duration::from_millis(200);
+                            reconnect_attempts = 0;
                         }
-                        Err(_) => {
+                        Err(e) => {
+                            reconnect_attempts += 1;
+                            if reconnect_attempts == 1 || reconnect_attempts % 10 == 0 {
+                                error!("sdk connection failed (attempt {}): {:#}", reconnect_attempts, e);
+                            }
                             thread::sleep(backoff);
                             backoff = (backoff * 2).min(backoff_max);
                             continue;
@@ -189,8 +200,11 @@ fn start_sdk_thread(
                 if let Some(s) = sdk.as_mut() {
                     while let Some(cmd) = pending.pop_front() {
                         match s.send(&cmd) {
-                            Ok(_) => did_work = true,
-                            Err(_) => {
+                            Ok(_) => {
+                                did_work = true;
+                            }
+                            Err(e) => {
+                                error!("sdk send failed: {:#}", e);
                                 pending.push_front(cmd);
                                 sdk = None;
                                 break;
@@ -202,11 +216,14 @@ fn start_sdk_thread(
                 if let Some(s) = sdk.as_mut() {
                     match s.poll() {
                         Ok(Some(evt)) => {
-                            let _ = to_grpc_tx.send(evt);
+                            if to_grpc_tx.send(evt).is_err() {
+                                error!("grpc receiver dropped");
+                            }
                             did_work = true;
                         }
                         Ok(None) => {}
-                        Err(_) => {
+                        Err(e) => {
+                            error!("sdk poll failed: {:#}", e);
                             sdk = None;
                         }
                     }
@@ -222,7 +239,9 @@ fn start_sdk_thread(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    env_logger::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    info!("desktop_network_plugin starting");
 
     let (to_sdk_tx, to_sdk_rx) = unbounded::<Envelope>();
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
@@ -233,19 +252,21 @@ async fn main() -> Result<()> {
         let to_sdk_tx = to_sdk_tx.clone();
         move |env| {
             if let Some(cmd) = Sdk::event_to_command(env) {
-                debug!("Sending command to gRPC -> SDK");
                 if to_sdk_tx.send(cmd).is_err() {
-                    warn!("to_sdk_tx disconnected");
+                    error!("sdk receiver dropped");
                 }
             }
         }
     })
-    .await?;
+    .await
+    .context("failed to start grpc client")?;
+
+    info!("plugin running");
 
     while let Some(evt) = from_sdk_rx.recv().await {
-        debug!("Received event from SDK -> gRPC");
         grpc.send(evt);
     }
 
+    warn!("sdk event channel closed");
     Ok(())
 }

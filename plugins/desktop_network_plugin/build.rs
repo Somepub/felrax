@@ -2,12 +2,18 @@ use std::{env, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
-
     let repo_root = manifest_dir.join("..").join("..").canonicalize()?;
-    let lib_dir = repo_root.join("target").join("release").canonicalize()?;
+    let profile = env::var("PROFILE").unwrap_or_else(|_| "debug".to_string());
 
+    let lib_dir = repo_root.join("target").join(&profile);
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
-    println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk.dll");
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "windows" {
+        println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk.dll");
+    } else {
+        println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
+    }
 
     tonic_prost_build::configure()
         .build_client(true)

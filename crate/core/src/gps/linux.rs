@@ -7,10 +7,11 @@ use std::{
     time::Duration,
 };
 
-use crate::gps::GpsLocation;
+use crate::gps::{GpsLocation, GpsSettings};
 
 pub fn start_gpsd(
     callback: Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>,
+    settings: Arc<Mutex<GpsSettings>>,
 ) -> Result<(), String> {
     thread::spawn(move || {
         let mut gps = match GPS::connect() {
@@ -25,6 +26,16 @@ pub fn start_gpsd(
         };
 
         loop {
+            let (enabled, interval_ms) = {
+                let s = settings.lock().unwrap();
+                (s.enabled, s.interval_ms)
+            };
+
+            if !enabled {
+                thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+
             let data: GPSData = match gps.current_data() {
                 Ok(d) => d,
                 Err(e) => {
@@ -33,9 +44,8 @@ pub fn start_gpsd(
                 }
             };
 
-            // gpsd_client always gives f64s, but may be 0.0 before fix
             if data.lat == 0.0 && data.lon == 0.0 {
-                thread::sleep(Duration::from_millis(1000));
+                thread::sleep(Duration::from_millis(interval_ms));
                 continue;
             }
 
@@ -44,7 +54,7 @@ pub fn start_gpsd(
                 longitude: data.lon,
                 altitude: Some(data.alt as f64),
                 speed: Some(data.speed as f64),
-                accuracy: 100.0, // TODO: Implement accuracy calculation
+                accuracy: 100.0,
                 timestamp: gps_time_to_epoch(&data.time).unwrap() as u64,
                 heading_deg: Some(data.track as f64),
             };
@@ -53,7 +63,7 @@ pub fn start_gpsd(
                 cb(location);
             }
 
-            thread::sleep(Duration::from_millis(1000));
+            thread::sleep(Duration::from_millis(interval_ms));
         }
 
         gps.close();

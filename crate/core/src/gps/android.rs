@@ -33,10 +33,16 @@ impl AndroidGpsManager {
     }
 }
 
+pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) {
+    if let Err(e) = android_gps::apply_settings(enabled, interval_ms, source) {
+        log::warn!("apply_settings failed: {e}");
+    }
+}
+
 mod android_gps {
     use super::*;
     use jni::JNIEnv;
-    use jni::objects::JClass;
+    use jni::objects::{JClass, JValue};
     use jni::sys::jdouble;
 
     lazy_static::lazy_static! {
@@ -48,20 +54,10 @@ mod android_gps {
         *GPS_CALLBACK.lock().unwrap() = Some(callback);
     }
 
-    pub fn start_location_updates() -> Result<(), String> {
-        let ctx = ndk_context::android_context();
-
-        let vm =
-            unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{:?}", e))?;
-
-        let mut env = vm.attach_current_thread().map_err(|e| format!("{:?}", e))?;
-
-        let activity =
-            unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
-        let activity = env
-            .new_global_ref(activity)
-            .map_err(|e| format!("{:?}", e))?;
-
+    fn load_location_provider_class<'a>(
+        env: &mut jni::JNIEnv<'a>,
+        activity: &jni::objects::GlobalRef,
+    ) -> Result<jni::objects::JObject<'a>, String> {
         let class_loader = env
             .call_method(
                 activity.as_obj(),
@@ -69,87 +65,76 @@ mod android_gps {
                 "()Ljava/lang/ClassLoader;",
                 &[],
             )
-            .map_err(|e| format!("{:?}", e))?
+            .map_err(|e| format!("{e:?}"))?
             .l()
-            .map_err(|e| format!("{:?}", e))?;
+            .map_err(|e| format!("{e:?}"))?;
 
         let name = env
             .new_string("ee.felrax.android.LocationProvider")
-            .map_err(|e| format!("{:?}", e))?;
-
+            .map_err(|e| format!("{e:?}"))?;
         let name_obj = jni::objects::JObject::from(name);
 
-        let location_provider_class = env
-            .call_method(
-                class_loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[jni::objects::JValue::Object(&name_obj)],
-            )
-            .map_err(|e| format!("{:?}", e))?
-            .l()
-            .map_err(|e| format!("{:?}", e))?;
+        env.call_method(
+            class_loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&name_obj)],
+        )
+        .map_err(|e| format!("{e:?}"))?
+        .l()
+        .map_err(|e| format!("{e:?}"))
+    }
 
+    pub fn start_location_updates() -> Result<(), String> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
+        let activity =
+            unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
+        let activity = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
+
+        let cls = load_location_provider_class(&mut env, &activity)?;
         env.call_static_method(
-            jni::objects::JClass::from(location_provider_class),
+            JClass::from(cls),
             "start",
             "(Landroid/app/Activity;)V",
-            &[jni::objects::JValue::Object(activity.as_obj())],
+            &[JValue::Object(activity.as_obj())],
         )
-        .map_err(|e| format!("{:?}", e))?;
-
+        .map_err(|e| format!("{e:?}"))?;
         Ok(())
     }
 
     pub fn stop_location_updates() -> Result<(), String> {
         let ctx = ndk_context::android_context();
-
-        let vm =
-            unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{:?}", e))?;
-
-        let mut env = vm.attach_current_thread().map_err(|e| format!("{:?}", e))?;
-
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
         let activity =
             unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
-        let activity = env
-            .new_global_ref(activity)
-            .map_err(|e| format!("{:?}", e))?;
+        let activity = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
 
-        let class_loader = env
-            .call_method(
-                activity.as_obj(),
-                "getClassLoader",
-                "()Ljava/lang/ClassLoader;",
-                &[],
-            )
-            .map_err(|e| format!("{:?}", e))?
-            .l()
-            .map_err(|e| format!("{:?}", e))?;
+        let cls = load_location_provider_class(&mut env, &activity)?;
+        env.call_static_method(JClass::from(cls), "stop", "()V", &[])
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    }
 
-        let name = env
-            .new_string("ee.felrax.android.LocationProvider")
-            .map_err(|e| format!("{:?}", e))?;
+    pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) -> Result<(), String> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
+        let activity =
+            unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
+        let activity = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
 
-        let name_obj = jni::objects::JObject::from(name);
+        let cls = load_location_provider_class(&mut env, &activity)?;
+        let cls = JClass::from(cls);
 
-        let location_provider_class = env
-            .call_method(
-                class_loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[jni::objects::JValue::Object(&name_obj)],
-            )
-            .map_err(|e| format!("{:?}", e))?
-            .l()
-            .map_err(|e| format!("{:?}", e))?;
-
-        env.call_static_method(
-            jni::objects::JClass::from(location_provider_class),
-            "stop",
-            "(Landroid/app/Activity;)V",
-            &[jni::objects::JValue::Object(activity.as_obj())],
-        )
-        .map_err(|e| format!("{:?}", e))?;
+        env.call_static_method(&cls, "setEnabled", "(Z)V", &[JValue::Bool(enabled as u8)])
+            .map_err(|e| format!("{e:?}"))?;
+        env.call_static_method(&cls, "setIntervalMs", "(J)V", &[JValue::Long(interval_ms)])
+            .map_err(|e| format!("{e:?}"))?;
+        env.call_static_method(&cls, "setMode", "(I)V", &[JValue::Int(source)])
+            .map_err(|e| format!("{e:?}"))?;
 
         Ok(())
     }
@@ -183,7 +168,6 @@ mod android_gps {
         };
 
         let cb_opt = { GPS_CALLBACK.lock().unwrap().clone() };
-
         if let Some(cb_arc) = cb_opt {
             if let Some(cb) = cb_arc.lock().unwrap().as_ref() {
                 cb(location);
