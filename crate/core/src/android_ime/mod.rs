@@ -1,5 +1,9 @@
-#![cfg(target_os = "android")]
-#![allow(non_snake_case)]
+// Android IME (soft keyboard) integration for the Rust UI layer.
+// What it does:
+// - Bridges Android's InputMethod/InputConnection callbacks (Java) into Rust via JNI.
+// - Maintains editable text state: text, selection, and composing region.
+// - Routes IME operations to the currently focused editable and notifies app code.
+// Most of the code from https://github.com/MatrixDev/android-ime-rs
 
 use jni::objects::*;
 use jni::signature::{Primitive, ReturnType};

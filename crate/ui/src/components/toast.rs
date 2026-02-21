@@ -3,6 +3,7 @@ use egui_toast::ToastKind;
 
 pub struct Toast {}
 
+#[allow(warnings)]
 impl Toast {
     pub fn error(e: &str) -> egui_toast::Toast {
         egui_toast::Toast {
