@@ -66,6 +66,11 @@ pub enum ShapeStyle {
         anchor: Vector2<f32>,
         size: Size<u32>,
     },
+    WorldImage {
+        image: Arc<DecodedImage>,
+        /// corners in map coordinates: top-left, top-right, bottom-left, bottom-right
+        corners: [Point2; 4],
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -142,6 +147,15 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                         size: Some(*size),
                     },
                 );
+            }
+            ShapeStyle::WorldImage { image, corners } => {
+                use galileo::render::ImagePaint;
+                log::info!("WorldImage render arm hit");
+                let Geom::Point(_) = geometry else {
+                    log::warn!("WorldImage geom is not Point, skipping");
+                    return;
+                };
+                bundle.add_image(image.clone(), *corners, ImagePaint { opacity: 255 });
             }
         }
     }
