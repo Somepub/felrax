@@ -57,9 +57,7 @@ pub fn create_graphic_handler(
     layer_manager: LayerManager,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
-        debug!("Graphic handler received event: {:?}", ev);
-        let UserEvent::Click(button, event) = ev else {
-            debug!("Non-click event received in graphic handler: {:?}", ev);
+        let UserEvent::Click(_, event) = ev else {
             return EventPropagation::Propagate;
         };
 
@@ -132,33 +130,35 @@ pub fn create_graphic_handler(
         meta.mode = GraphicMode::None;
         drop(meta);
 
-        // Convert clicked map points to screen coords for SVG layout
-        let mut pts_screen: Vec<Cp> = Vec::with_capacity(pts_map.len());
-        for &pm in &pts_map {
-            let Some(ps) = map.view().map_to_screen(pm) else {
-                map.redraw();
-                return EventPropagation::Stop;
-            };
-            pts_screen.push(Cp::new(ps.x(), ps.y()));
-        }
+        // Work entirely in map coordinates — no map_to_screen, no screen space.
+        // Same pattern as drawing.rs: only screen_to_map, then pure map coords.
+        let map_cps: Vec<Cp> = pts_map.iter().map(|p| Cp::new(p.x(), -p.y())).collect();
+
+        // Derive stroke width proportional to the distance between points.
+        // This makes the graphic look right regardless of zoom or DPI.
+        let span = if map_cps.len() >= 2 {
+            map_cps[0].dist(&map_cps[map_cps.len() - 1])
+        } else {
+            1000.0
+        };
+        let stroke_w = (span * 0.02).max(state.stroke_width as f64);
+        let font_sz = (span * 0.08).max(16.0);
 
         let opts = MilGraphicOptions {
             stroke: state.stroke.clone(),
             fill: state.fill.clone(),
             fill_opacity: 0.3,
-            stroke_width: state.stroke_width as f64,
+            stroke_width: stroke_w,
             dasharray: String::new(),
             label: if state.label.is_empty() {
                 None
             } else {
                 Some(state.label.clone())
             },
-            font_size: 16.0,
+            font_size: font_sz,
         };
 
-        // Build once at screen coords to get the bbox
-        let g_tmp =
-            MilGraphic::with_options(state.graphic.sidc(), pts_screen.clone(), opts.clone());
+        let g_tmp = MilGraphic::with_options(state.graphic.sidc(), map_cps.clone(), opts.clone());
         let bb = g_tmp.bbox();
 
         if !bb.x1.is_finite() || bb.width() <= 0.0 || bb.height() <= 0.0 {
@@ -167,16 +167,27 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         }
 
-        // Rebuild with points local to bbox origin
-        let local_pts: Vec<Cp> = pts_screen
+        // Rebuild with points local to bbox origin for SVG rendering
+        let local_pts: Vec<Cp> = map_cps
             .iter()
             .map(|p| Cp::new(p.x - bb.x1, p.y - bb.y1))
             .collect();
 
         let g = MilGraphic::with_options(state.graphic.sidc(), local_pts, opts);
-        let supersample = 8.0;
-        let px_w = (bb.width() * supersample).ceil() as u32;
-        let px_h = (bb.height() * supersample).ceil() as u32;
+
+        // Rasterize: convert map-metre bbox to pixels using current resolution
+        let resolution = map.view().resolution();
+        let dpi = map.view().dpi_scale_factor() as f64;
+        let supersample = 4.0;
+        let px_w = ((bb.width() / resolution) * dpi * supersample)
+            .ceil()
+            .max(1.0) as u32;
+        let px_h = ((bb.height() / resolution) * dpi * supersample)
+            .ceil()
+            .max(1.0) as u32;
+
+        let px_w = px_w.min(4096);
+        let px_h = px_h.min(4096);
 
         let Some(image) = rasterize_svg(g.as_svg(), px_w, px_h) else {
             warn!("Failed to rasterize graphic SVG");
@@ -184,32 +195,17 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         };
 
-        let resolution = map.view().resolution();
-        let width_m = bb.width() * resolution;
-        let height_m = bb.height() * resolution;
+        // Corners directly from the map-space bbox.
+        // SVG Y goes down, map Y goes up, so bb.y1 is map-bottom, bb.y2 is map-top.
+        // Wait — in map coords Y goes up, and our points are in map coords,
+        // so bb.y1 < bb.y2 means y1=south, y2=north. But SVG rendered top-down
+        // means the image top row = bb.y2 (north) and bottom row = bb.y1 (south).
+        // add_image vertex order: [bottom-left, top-left, top-right, bottom-right]
+        let map_bl = Point2::new(bb.x1, -bb.y2);
+        let map_tl = Point2::new(bb.x1, -bb.y1);
+        let map_tr = Point2::new(bb.x2, -bb.y1);
+        let map_br = Point2::new(bb.x2, -bb.y2);
 
-        // Where the first control point sits inside the bbox (as a fraction)
-        let first_screen = pts_screen[0];
-        let frac_x = (first_screen.x - bb.x1) / bb.width();
-        let frac_y = (first_screen.y - bb.y1) / bb.height();
-
-        // First map point is the anchor
-        let anchor = pts_map[0];
-        let ax = anchor.x();
-        let ay = anchor.y();
-
-        // Screen: x right, y DOWN.  Map (EPSG:3857): x right, y UP.
-        let left = ax - frac_x * width_m;
-        let right = ax + (1.0 - frac_x) * width_m;
-        let top = ay + frac_y * height_m;
-        let bottom = ay - (1.0 - frac_y) * height_m;
-
-        let map_bl = Point2::new(left, bottom);
-        let map_tl = Point2::new(left, top);
-        let map_tr = Point2::new(right, top);
-        let map_br = Point2::new(right, bottom);
-
-        // [bottom-left, top-left, top-right, bottom-right]
         let corners = [map_bl, map_tl, map_tr, map_br];
 
         Overlay::add_shape(
@@ -217,7 +213,7 @@ pub fn create_graphic_handler(
             map,
             LayerType::Draw,
             ShapeFeature {
-                geom: Geom::Point(anchor),
+                geom: Geom::Point(pts_map[0]),
                 style: ShapeStyle::WorldImage { image, corners },
             },
         );
