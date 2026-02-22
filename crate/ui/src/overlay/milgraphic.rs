@@ -6,7 +6,7 @@ use galileo::layer::FeatureId;
 use galileo::{Color, Map};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Size, Vector2};
 use galileo_types::geometry::Geom;
-use log::warn;
+use log::{debug, warn};
 use parking_lot::RwLock;
 
 use crate::components::milgraphic_builder::MilGraphicBuilderState;
@@ -57,12 +57,11 @@ pub fn create_graphic_handler(
     layer_manager: LayerManager,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
+        debug!("Graphic handler received event: {:?}", ev);
         let UserEvent::Click(button, event) = ev else {
+            debug!("Non-click event received in graphic handler: {:?}", ev);
             return EventPropagation::Propagate;
         };
-        if *button != MouseButton::Left {
-            return EventPropagation::Propagate;
-        }
 
         {
             let meta = graphic_meta.read();
@@ -71,12 +70,11 @@ pub fn create_graphic_handler(
             }
         }
 
-        // Convert to map coords like drawing.rs and marker.rs both do
         let Some(map_pos) = map.view().screen_to_map(event.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
 
-        // Preview dot on draw layer, same as drawing.rs
+        // Preview dot
         let draw_layer = layer_manager.set_draw_layer(map);
         let marker_diameter_px = screen_points_to_symbol_diameter_px(map, 7.0);
         let marker_radius_px = marker_diameter_px * 0.5;
@@ -117,7 +115,7 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         }
 
-        // Enough points: commit
+        // Enough points — commit
         let state = meta.state.clone();
         let pts_map = meta.pending.clone();
 
@@ -134,28 +132,15 @@ pub fn create_graphic_handler(
         meta.mode = GraphicMode::None;
         drop(meta);
 
-        // Build SVG using SCREEN coords of clicked map points at this zoom level.
-        // Exactly like marker.rs: one-shot rasterize, place at map point.
-        // This is stable because the map point (geom) is what Galileo reprojects,
-        // and the screen image size stays constant in pixels, same as MilSymbol markers.
+        // Convert clicked map points to screen coords for SVG layout
         let mut pts_screen: Vec<Cp> = Vec::with_capacity(pts_map.len());
         for &pm in &pts_map {
-            let Some(ps) = map.view().screen_to_map(pm).map(|_| pm).and_then(|_| {
-                // Use the inverse: we need screen coords of our map points.
-                // screen_to_map goes screen->map. We need map->screen.
-                // Since we stored map coords from the original click, we use
-                // the original screen position. But we only have map coords now.
-                // So we must call map_to_screen. Tell me the actual method name
-                // if this doesn't compile.
-                map.view().map_to_screen(pm)
-            }) else {
+            let Some(ps) = map.view().map_to_screen(pm) else {
                 map.redraw();
                 return EventPropagation::Stop;
             };
             pts_screen.push(Cp::new(ps.x(), ps.y()));
         }
-
-        let first_screen = pts_screen[0];
 
         let opts = MilGraphicOptions {
             stroke: state.stroke.clone(),
@@ -171,6 +156,7 @@ pub fn create_graphic_handler(
             font_size: 16.0,
         };
 
+        // Build once at screen coords to get the bbox
         let g_tmp =
             MilGraphic::with_options(state.graphic.sidc(), pts_screen.clone(), opts.clone());
         let bb = g_tmp.bbox();
@@ -181,14 +167,16 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         }
 
+        // Rebuild with points local to bbox origin
         let local_pts: Vec<Cp> = pts_screen
             .iter()
             .map(|p| Cp::new(p.x - bb.x1, p.y - bb.y1))
             .collect();
 
         let g = MilGraphic::with_options(state.graphic.sidc(), local_pts, opts);
-        let px_w = bb.width().ceil() as u32;
-        let px_h = bb.height().ceil() as u32;
+        let supersample = 8.0;
+        let px_w = (bb.width() * supersample).ceil() as u32;
+        let px_h = (bb.height() * supersample).ceil() as u32;
 
         let Some(image) = rasterize_svg(g.as_svg(), px_w, px_h) else {
             warn!("Failed to rasterize graphic SVG");
@@ -196,25 +184,41 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         };
 
-        // Anchor: fraction into image where first control point lands.
-        // Stable in local image space — does not depend on zoom.
-        let anchor_x = ((first_screen.x - bb.x1) / bb.width()) as f32;
-        let anchor_y = ((first_screen.y - bb.y1) / bb.height()) as f32;
+        let resolution = map.view().resolution();
+        let width_m = bb.width() * resolution;
+        let height_m = bb.height() * resolution;
 
-        // Place at first control point map position — same pattern as marker.rs
-        let first_map = pts_map[0];
+        // Where the first control point sits inside the bbox (as a fraction)
+        let first_screen = pts_screen[0];
+        let frac_x = (first_screen.x - bb.x1) / bb.width();
+        let frac_y = (first_screen.y - bb.y1) / bb.height();
+
+        // First map point is the anchor
+        let anchor = pts_map[0];
+        let ax = anchor.x();
+        let ay = anchor.y();
+
+        // Screen: x right, y DOWN.  Map (EPSG:3857): x right, y UP.
+        let left = ax - frac_x * width_m;
+        let right = ax + (1.0 - frac_x) * width_m;
+        let top = ay + frac_y * height_m;
+        let bottom = ay - (1.0 - frac_y) * height_m;
+
+        let map_bl = Point2::new(left, bottom);
+        let map_tl = Point2::new(left, top);
+        let map_tr = Point2::new(right, top);
+        let map_br = Point2::new(right, bottom);
+
+        // [bottom-left, top-left, top-right, bottom-right]
+        let corners = [map_bl, map_tl, map_tr, map_br];
 
         Overlay::add_shape(
             &layer_manager,
             map,
-            LayerType::Marker,
+            LayerType::Draw,
             ShapeFeature {
-                geom: Geom::Point(first_map),
-                style: ShapeStyle::ScreenImage {
-                    image,
-                    anchor: Vector2::new(anchor_x, anchor_y),
-                    size: Size::new(px_w, px_h),
-                },
+                geom: Geom::Point(anchor),
+                style: ShapeStyle::WorldImage { image, corners },
             },
         );
 
