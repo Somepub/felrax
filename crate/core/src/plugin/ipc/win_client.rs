@@ -7,6 +7,7 @@ use std::{io, thread};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use log::{debug, warn};
 
+use crate::plugin::ipc::PIPE_PATH;
 use crate::plugin::ipc::frame::{read_frame, write_frame};
 use crate::plugin::ipc::win_pipe;
 
@@ -22,8 +23,7 @@ pub struct ClientImpl {
 
 impl ClientImpl {
     pub fn connect(endpoint: Option<&str>) -> io::Result<Self> {
-        let name = endpoint.unwrap_or(r"\\.\pipe\felrax_bus");
-        let (reader, writer) = win_pipe::connect_client(name, Duration::from_secs(2))?;
+        let (reader, writer) = win_pipe::connect_client(PIPE_PATH, Duration::from_secs(2))?;
 
         let queued_events = Arc::new(Mutex::new(VecDeque::new()));
         let disconnected = Arc::new(AtomicBool::new(false));

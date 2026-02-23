@@ -25,11 +25,11 @@ impl Palette {
         }
     }
 
-    pub fn get_civilian(&self, a: Affiliation, is_civilian: bool) -> &'static str {
+    pub fn get_civilian(&self, aff: Affiliation, is_civilian: bool) -> &'static str {
         if is_civilian {
             self.civilian
         } else {
-            self.get(a)
+            self.get(aff)
         }
     }
 }

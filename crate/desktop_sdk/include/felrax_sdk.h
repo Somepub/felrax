@@ -14,7 +14,7 @@ typedef enum FelraxResult {
 
 void felrax_free(uint8_t* ptr, size_t len);
 
-void* felrax_client_connect(const uint8_t* endpoint, size_t endpoint_len);
+void* felrax_client_connect();
 
 int32_t felrax_client_send(
     void* client,

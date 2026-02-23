@@ -48,6 +48,27 @@ pub enum Echelon {
     Command,
 }
 
+impl Echelon {
+    pub fn sidc_letter_code(self) -> char {
+        match self {
+            Echelon::TeamCrew => 'A',
+            Echelon::Squad => 'B',
+            Echelon::Section => 'C',
+            Echelon::PlatoonDetachment => 'D',
+            Echelon::CompanyBatteryTroop => 'E',
+            Echelon::BattalionSquadron => 'F',
+            Echelon::RegimentGroup => 'G',
+            Echelon::Brigade => 'H',
+            Echelon::Division => 'I',
+            Echelon::CorpsMef => 'J',
+            Echelon::Army => 'K',
+            Echelon::ArmyGroupFront => 'L',
+            Echelon::RegionTheater => 'M',
+            Echelon::Command => 'N',
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mobility {
     WheeledLimited,

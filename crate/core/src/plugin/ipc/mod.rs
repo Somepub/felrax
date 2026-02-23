@@ -27,6 +27,13 @@ pub mod linux_host;
 #[cfg(target_os = "android")]
 pub mod android;
 
+// Add /run/socket for prod?
+#[cfg(target_os = "linux")]
+const SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
+
+#[cfg(target_os = "windows")]
+const PIPE_PATH: &str = r"\\.\pipe\felrax_bus";
+
 #[cfg(not(target_os = "android"))]
 pub fn run_host_ipc(bus: Arc<PluginBus>) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
@@ -53,19 +60,21 @@ pub struct ClientInner {
 
 #[cfg(not(target_os = "android"))]
 impl ClientInner {
-    pub fn connect(endpoint: Option<&str>) -> std::io::Result<Self> {
+    pub fn connect() -> std::io::Result<Self> {
         #[cfg(target_os = "windows")]
         {
             return Ok(Self {
-                imp: win_client::ClientImpl::connect(endpoint)?,
+                imp: win_client::ClientImpl::connect()?,
             });
         }
+
         #[cfg(target_os = "linux")]
         {
             return Ok(Self {
-                imp: linux_client::ClientImpl::connect(endpoint)?,
+                imp: linux_client::ClientImpl::connect()?,
             });
         }
+
         #[allow(unreachable_code)]
         Err(std::io::Error::new(
             std::io::ErrorKind::Other,

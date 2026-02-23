@@ -18,21 +18,10 @@ pub struct Client {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_client_connect(
-    endpoint: *const u8,
-    endpoint_len: usize,
-) -> *mut Client {
+pub unsafe extern "C" fn felrax_client_connect() -> *mut Client {
     init_logger();
-    let ep: Option<&str> = if endpoint.is_null() || endpoint_len == 0 {
-        None
-    } else {
-        unsafe {
-            let bytes = slice::from_raw_parts(endpoint, endpoint_len);
-            std::str::from_utf8(bytes).ok()
-        }
-    };
-    debug!("Connecting to endpoint: {:?}", ep);
-    match ClientInner::connect(ep) {
+    debug!("Connecting to endpoint");
+    match ClientInner::connect() {
         Ok(inner) => Box::into_raw(Box::new(Client { inner })),
         Err(e) => {
             error!("ClientInner::connect failed: {}", e);

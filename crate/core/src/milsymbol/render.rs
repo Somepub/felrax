@@ -1,10 +1,12 @@
 use std::fmt::Write as _;
 
+use crate::util::bbox::BBox;
+
 use super::MilSymbolOptions;
-use super::bbox::BBox;
 use super::geo::{BaseGeom, Shape};
 use super::meta::SymbolMetadata;
-use super::types::{Affiliation, Context, Dimension};
+use super::modifiers::ModifierCtx;
+use super::types::{Affiliation, Context, Dimension, Echelon};
 
 pub struct Elem {
     pub tag: Tag,
@@ -32,42 +34,40 @@ pub enum Tag {
 }
 
 impl Elem {
+    fn base() -> Self {
+        Self {
+            tag: Tag::Path(""),
+            fill: None,
+            fill_dyn: None,
+            fill_opacity: None,
+            stroke: None,
+            stroke_width: None,
+            dasharray: None,
+            linecap: None,
+        }
+    }
+
     pub fn path(d: &'static str) -> Self {
         Self {
             tag: Tag::Path(d),
-            fill: None,
-            fill_dyn: None,
-            fill_opacity: None,
-            stroke: None,
-            stroke_width: None,
-            dasharray: None,
-            linecap: None,
+            ..Self::base()
         }
     }
+
     pub fn path_dyn(d: String) -> Self {
         Self {
             tag: Tag::PathDyn(d),
-            fill: None,
-            fill_dyn: None,
-            fill_opacity: None,
-            stroke: None,
-            stroke_width: None,
-            dasharray: None,
-            linecap: None,
+            ..Self::base()
         }
     }
+
     pub fn circle(cx: f64, cy: f64, r: f64) -> Self {
         Self {
             tag: Tag::Circle(cx, cy, r),
-            fill: None,
-            fill_dyn: None,
-            fill_opacity: None,
-            stroke: None,
-            stroke_width: None,
-            dasharray: None,
-            linecap: None,
+            ..Self::base()
         }
     }
+
     pub fn text(x: f64, y: f64, body: &str, font_size: f64) -> Self {
         Self {
             tag: Tag::Text {
@@ -78,18 +78,48 @@ impl Elem {
                 font_weight: "bold",
                 anchor: "middle",
             },
-            fill: None,
-            fill_dyn: None,
-            fill_opacity: None,
-            stroke: None,
-            stroke_width: None,
-            dasharray: None,
-            linecap: None,
+            ..Self::base()
+        }
+    }
+
+    pub fn with_fill(mut self, fill: &'static str) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+
+    pub fn with_fill_dyn(mut self, fill: impl Into<String>) -> Self {
+        self.fill_dyn = Some(fill.into());
+        self
+    }
+
+    pub fn with_stroke(mut self, s: impl Into<String>) -> Self {
+        self.stroke = Some(s.into());
+        self
+    }
+
+    pub fn with_stroke_width(mut self, w: f64) -> Self {
+        self.stroke_width = Some(w);
+        self
+    }
+
+    pub fn with_dasharray(mut self, da: &'static str) -> Self {
+        self.dasharray = Some(da);
+        self
+    }
+
+    pub fn with_linecap(mut self, lc: &'static str) -> Self {
+        self.linecap = Some(lc);
+        self
+    }
+
+    pub fn set_anchor(&mut self, anchor: &'static str) {
+        if let Tag::Text { anchor: a, .. } = &mut self.tag {
+            *a = anchor;
         }
     }
 }
 
-pub fn shape_to_elem(s: &Shape) -> Elem {
+fn shape_to_elem(s: &Shape) -> Elem {
     match s {
         Shape::Path(d) => Elem::path(d),
         Shape::Circle(cx, cy, r) => Elem::circle(*cx, *cy, *r),
@@ -175,266 +205,302 @@ fn esc(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub fn build_outline(
-    opts: &MilSymbolOptions,
-    geom: &BaseGeom,
-    frame_col: &str,
-    sw: f64,
-    elems: &mut Vec<Elem>,
-) {
-    if opts.frame && opts.outline_width > 0.0 && !frame_col.is_empty() {
-        let mut ol = shape_to_elem(&geom.shape);
-        ol.fill = Some("");
-        ol.stroke = Some(opts.outline_color.into());
-        ol.stroke_width = Some(sw + 2.0 * opts.outline_width);
-        ol.linecap = Some("round");
-        elems.push(ol);
-    }
+pub struct SymbolBuilder<'a> {
+    meta: &'a SymbolMetadata,
+    opts: &'a MilSymbolOptions,
+    geom: &'a BaseGeom,
+    fill_col: &'a str,
+    frame_col: &'a str,
+    stroke_width: f64,
+    pub elems: Vec<Elem>,
+    pub bbox: BBox,
 }
 
-pub fn build_frame(
-    meta: &SymbolMetadata,
-    opts: &MilSymbolOptions,
-    geom: &BaseGeom,
-    fill_col: &str,
-    frame_col: &str,
-    sw: f64,
-    elems: &mut Vec<Elem>,
-) {
-    if !meta.frame && opts.icon {
-        return;
-    }
-    let mut fr = shape_to_elem(&geom.shape);
-    if !fill_col.is_empty() {
-        fr.fill_dyn = Some(fill_col.into());
-        fr.fill_opacity = Some(opts.fill_opacity);
-    } else {
-        fr.fill = Some("");
-    }
-    fr.stroke = Some(if frame_col.is_empty() {
-        "none".into()
-    } else {
-        frame_col.into()
-    });
-    fr.stroke_width = Some(sw);
-    if let Some(da) = meta.not_present {
-        if opts.mono_color || !opts.fill {
-            fr.dasharray = Some(da);
+impl<'a> SymbolBuilder<'a> {
+    pub fn new(
+        meta: &'a SymbolMetadata,
+        opts: &'a MilSymbolOptions,
+        geom: &'a BaseGeom,
+        fill_col: &'a str,
+        frame_col: &'a str,
+        sw: f64,
+    ) -> Self {
+        Self {
+            meta,
+            opts,
+            geom,
+            fill_col,
+            frame_col,
+            stroke_width: sw,
+            elems: Vec::with_capacity(16),
+            bbox: geom.bbox,
         }
     }
-    elems.push(fr);
-}
 
-pub fn build_not_present_overlay(
-    meta: &SymbolMetadata,
-    opts: &MilSymbolOptions,
-    geom: &BaseGeom,
-    elems: &mut Vec<Elem>,
-) {
-    if meta.fill && meta.frame {
-        if let Some(da) = meta.not_present {
-            let mut ov = shape_to_elem(&geom.shape);
-            ov.fill = Some("");
-            ov.stroke = Some("rgb(239,239,239)".into());
-            ov.stroke_width = Some(opts.stroke_width + 1.0);
-            ov.dasharray = Some(da);
-            elems.push(ov);
+    fn push(&mut self, e: Elem) {
+        self.elems.push(e);
+    }
+
+    pub fn outline(&mut self) -> &mut Self {
+        if self.opts.frame && self.opts.outline_width > 0.0 && !self.frame_col.is_empty() {
+            self.push(
+                shape_to_elem(&self.geom.shape)
+                    .with_fill("")
+                    .with_stroke(self.opts.outline_color)
+                    .with_stroke_width(self.stroke_width + 2.0 * self.opts.outline_width)
+                    .with_linecap("round"),
+            );
         }
+        self
     }
-}
 
-pub fn build_dimension_unknown(meta: &SymbolMetadata, frame_col: &str, elems: &mut Vec<Elem>) {
-    if meta.dimension_unknown && !frame_col.is_empty() {
-        let mut q = Elem::text(100.0, 127.0, "?", 80.0);
-        q.fill_dyn = Some(frame_col.into());
-        elems.push(q);
-    }
-}
-
-pub fn build_context_letter(
-    meta: &SymbolMetadata,
-    geom: &BaseGeom,
-    frame_col: &str,
-    elems: &mut Vec<Elem>,
-    bbox: &mut BBox,
-) {
-    if meta.context == Context::Reality || frame_col.is_empty() {
-        return;
-    }
-    let spacing: f64 = if meta.affiliation == Affiliation::Unknown
-        || (meta.affiliation == Affiliation::Hostile && meta.dimension != Dimension::Subsurface)
-    {
-        -10.0
-    } else {
-        10.0
-    };
-    let (letter, y) = match meta.context {
-        Context::Exercise if meta.joker => ("J", 40.0),
-        Context::Exercise if meta.faker => ("K", 40.0),
-        Context::Exercise => ("X", 50.0),
-        Context::Simulation => ("S", 40.0),
-        _ => unreachable!(),
-    };
-    let x = geom.bbox.x2 + spacing;
-    let mut t = Elem::text(x, y, letter, 35.0);
-    t.fill_dyn = Some(frame_col.into());
-    elems.push(t);
-    bbox.merge_opt(None, Some(y - 25.0), Some(x + 22.0), None);
-}
-
-pub fn build_dimension_decorators(meta: &SymbolMetadata, frame_col: &str, elems: &mut Vec<Elem>) {
-    if frame_col.is_empty() {
-        return;
-    }
-    if meta.space {
-        if let Some(d) = space_path(meta.affiliation) {
-            let mut e = Elem::path(d);
-            e.fill_dyn = Some(frame_col.into());
-            e.stroke = Some("none".into());
-            elems.push(e);
+    pub fn frame(&mut self) -> &mut Self {
+        if !self.meta.frame && self.opts.icon {
+            return self;
         }
-    }
-    if meta.activity {
-        if let Some(d) = activity_path(meta.affiliation) {
-            let mut e = Elem::path(d);
-            e.fill_dyn = Some(frame_col.into());
-            e.stroke = Some("none".into());
-            elems.push(e);
+        let mut fr = shape_to_elem(&self.geom.shape);
+        if !self.fill_col.is_empty() {
+            fr.fill_dyn = Some(self.fill_col.into());
+            fr.fill_opacity = Some(self.opts.fill_opacity);
+        } else {
+            fr.fill = Some("");
         }
-    }
-    if meta.cyberspace {
-        if let Some(d) = cyberspace_path(meta.affiliation) {
-            let mut e = Elem::path(d);
-            e.fill_dyn = Some(frame_col.into());
-            e.stroke = Some("none".into());
-            elems.push(e);
+        fr.stroke = Some(if self.frame_col.is_empty() {
+            "none".into()
+        } else {
+            self.frame_col.into()
+        });
+        fr.stroke_width = Some(self.stroke_width);
+        if let Some(da) = self.meta.not_present {
+            if self.opts.mono_color || !self.opts.fill {
+                fr.dasharray = Some(da);
+            }
         }
+        self.push(fr);
+        self
     }
-}
 
-pub fn build_hq_staff(
-    meta: &SymbolMetadata,
-    opts: &MilSymbolOptions,
-    geom: &BaseGeom,
-    frame_col: &str,
-    elems: &mut Vec<Elem>,
-    bbox: &mut BBox,
-) {
-    if !meta.headquarters || frame_col.is_empty() {
-        return;
+    pub fn dimension_decorators(&mut self) -> &mut Self {
+        if self.frame_col.is_empty() {
+            return self;
+        }
+        let fc = self.frame_col;
+        let mut decorator = |path: Option<&'static str>| {
+            if let Some(d) = path {
+                self.elems
+                    .push(Elem::path(d).with_fill_dyn(fc).with_stroke("none"));
+            }
+        };
+        if self.meta.space {
+            decorator(space_path(self.meta.affiliation));
+        }
+        if self.meta.activity {
+            decorator(activity_path(self.meta.affiliation));
+        }
+        if self.meta.cyberspace {
+            decorator(cyberspace_path(self.meta.affiliation));
+        }
+        self
     }
-    let y2 = geom.bbox.y2 + opts.hq_staff_length;
-    let mut e = Elem::path_dyn(format!(
-        "M{},{} L{},{}",
-        geom.bbox.x1, geom.bbox.y2, geom.bbox.x1, y2
-    ));
-    e.fill = Some("");
-    e.stroke = Some(frame_col.into());
-    e.stroke_width = Some(opts.stroke_width);
-    elems.push(e);
-    bbox.merge_opt(None, None, None, Some(y2));
-}
 
-pub fn build_task_force(
-    meta: &SymbolMetadata,
-    geom: &BaseGeom,
-    frame_col: &str,
-    opts: &MilSymbolOptions,
-    elems: &mut Vec<Elem>,
-    bbox: &mut BBox,
-) {
-    if !meta.task_force || frame_col.is_empty() {
-        return;
+    pub fn not_present_overlay(&mut self) -> &mut Self {
+        if self.meta.fill && self.meta.frame {
+            if let Some(da) = self.meta.not_present {
+                self.push(
+                    shape_to_elem(&self.geom.shape)
+                        .with_fill("")
+                        .with_stroke("rgb(239,239,239)")
+                        .with_stroke_width(self.opts.stroke_width + 1.0)
+                        .with_dasharray(da),
+                );
+            }
+        }
+        self
     }
-    let w = match meta.echelon {
-        Some(super::types::Echelon::CorpsMef) => 110.0,
-        Some(super::types::Echelon::Army) => 145.0,
-        Some(super::types::Echelon::ArmyGroupFront) => 180.0,
-        Some(super::types::Echelon::RegionTheater) => 215.0,
-        _ => 90.0,
-    };
-    let h = w / 2.0;
-    let mut e = Elem::path_dyn(format!(
-        "M{},{} L{},{} {},{} {},{}",
-        100.0 - h,
-        geom.bbox.y1,
-        100.0 - h,
-        geom.bbox.y1 - 40.0,
-        100.0 + h,
-        geom.bbox.y1 - 40.0,
-        100.0 + h,
-        geom.bbox.y1,
-    ));
-    e.fill = Some("");
-    e.stroke = Some(frame_col.into());
-    e.stroke_width = Some(opts.stroke_width);
-    elems.push(e);
-    bbox.merge_opt(
-        Some(100.0 - h),
-        Some(geom.bbox.y1 - 40.0),
-        Some(100.0 + h),
-        None,
-    );
-}
 
-pub fn build_installation(
-    meta: &SymbolMetadata,
-    opts: &MilSymbolOptions,
-    geom: &BaseGeom,
-    frame_col: &str,
-    aff: Affiliation,
-    elems: &mut Vec<Elem>,
-    bbox: &mut BBox,
-) {
-    if !meta.installation || frame_col.is_empty() {
-        return;
+    pub fn dimension_unknown(&mut self) -> &mut Self {
+        if self.meta.dimension_unknown && !self.frame_col.is_empty() {
+            self.push(Elem::text(100.0, 127.0, "?", 80.0).with_fill_dyn(self.frame_col));
+        }
+        self
     }
-    let gap = match (meta.dimension, aff) {
-        (Dimension::Air | Dimension::Sea, Affiliation::Hostile)
-        | (Dimension::Ground, Affiliation::Hostile) => 14.0,
-        (Dimension::Air | Dimension::Sea, Affiliation::Unknown | Affiliation::Friend) => 2.0,
-        (Dimension::Ground, Affiliation::Unknown) => 2.0,
-        _ => 0.0,
-    };
-    let by1 = geom.bbox.y1;
-    let sw2 = opts.stroke_width / 2.0;
-    let mut e = Elem::path_dyn(format!(
-        "M85,{} 85,{} 115,{} 115,{} 100,{} Z",
-        by1 + gap - sw2,
-        by1 - 10.0,
-        by1 - 10.0,
-        by1 + gap - sw2,
-        by1 - opts.stroke_width,
-    ));
-    e.fill_dyn = Some(frame_col.into());
-    e.stroke = Some(frame_col.into());
-    e.stroke_width = Some(opts.stroke_width);
-    elems.push(e);
-    bbox.merge_opt(None, Some(by1 - 10.0), None, None);
-}
 
-pub fn build_feint_dummy(
-    meta: &SymbolMetadata,
-    opts: &MilSymbolOptions,
-    geom: &BaseGeom,
-    frame_col: &str,
-    elems: &mut Vec<Elem>,
-    bbox: &mut BBox,
-) {
-    if !meta.feint_dummy || frame_col.is_empty() {
-        return;
+    pub fn context_letter(&mut self) -> &mut Self {
+        if self.meta.context == Context::Reality || self.frame_col.is_empty() {
+            return self;
+        }
+        let spacing: f64 = if self.meta.affiliation == Affiliation::Unknown
+            || (self.meta.affiliation == Affiliation::Hostile
+                && self.meta.dimension != Dimension::Subsurface)
+        {
+            -10.0
+        } else {
+            10.0
+        };
+        let (letter, y) = match self.meta.context {
+            Context::Exercise if self.meta.joker => ("J", 40.0),
+            Context::Exercise if self.meta.faker => ("K", 40.0),
+            Context::Exercise => ("X", 50.0),
+            Context::Simulation => ("S", 40.0),
+            _ => unreachable!(),
+        };
+        let x = self.geom.bbox.x2() + spacing;
+        self.push(Elem::text(x, y, letter, 35.0).with_fill_dyn(self.frame_col));
+        self.bbox.merge(None, Some(y - 25.0), Some(x + 22.0), None);
+        self
     }
-    let top = geom.bbox.y1 - geom.bbox.width() / 2.0;
-    let mut e = Elem::path_dyn(format!(
-        "M100,{} L{},{} M100,{} L{},{}",
-        top, geom.bbox.x1, geom.bbox.y1, top, geom.bbox.x2, geom.bbox.y1,
-    ));
-    e.fill = Some("");
-    e.stroke = Some(frame_col.into());
-    e.stroke_width = Some(opts.stroke_width);
-    e.dasharray = Some("8,8");
-    elems.push(e);
-    bbox.merge_opt(None, Some(top), None, None);
+
+    pub fn hq_staff(&mut self) -> &mut Self {
+        if !self.meta.headquarters || self.frame_col.is_empty() {
+            return self;
+        }
+        let y2 = self.geom.bbox.y2() + self.opts.hq_staff_length;
+        self.push(
+            Elem::path_dyn(format!(
+                "M{},{} L{},{}",
+                self.geom.bbox.x1(),
+                self.geom.bbox.y2(),
+                self.geom.bbox.x1(),
+                y2
+            ))
+            .with_fill("")
+            .with_stroke(self.frame_col)
+            .with_stroke_width(self.opts.stroke_width),
+        );
+        self.bbox.merge(None, None, None, Some(y2));
+        self
+    }
+
+    pub fn task_force(&mut self) -> &mut Self {
+        if !self.meta.task_force || self.frame_col.is_empty() {
+            return self;
+        }
+        let w = match self.meta.echelon {
+            Some(Echelon::CorpsMef) => 110.0,
+            Some(Echelon::Army) => 145.0,
+            Some(Echelon::ArmyGroupFront) => 180.0,
+            Some(Echelon::RegionTheater) => 215.0,
+            _ => 90.0,
+        };
+        let h = w / 2.0;
+        self.push(
+            Elem::path_dyn(format!(
+                "M{},{} L{},{} {},{} {},{}",
+                100.0 - h,
+                self.geom.bbox.y1(),
+                100.0 - h,
+                self.geom.bbox.y1() - 40.0,
+                100.0 + h,
+                self.geom.bbox.y1() - 40.0,
+                100.0 + h,
+                self.geom.bbox.y1(),
+            ))
+            .with_fill("")
+            .with_stroke(self.frame_col)
+            .with_stroke_width(self.opts.stroke_width),
+        );
+        self.bbox.merge(
+            Some(100.0 - h),
+            Some(self.geom.bbox.y1() - 40.0),
+            Some(100.0 + h),
+            None,
+        );
+        self
+    }
+
+    pub fn installation(&mut self) -> &mut Self {
+        if !self.meta.installation || self.frame_col.is_empty() {
+            return self;
+        }
+        let aff = self.meta.affiliation;
+        let gap = match (self.meta.dimension, aff) {
+            (Dimension::Air | Dimension::Sea, Affiliation::Hostile)
+            | (Dimension::Ground, Affiliation::Hostile) => 14.0,
+            (Dimension::Air | Dimension::Sea, Affiliation::Unknown | Affiliation::Friend) => 2.0,
+            (Dimension::Ground, Affiliation::Unknown) => 2.0,
+            _ => 0.0,
+        };
+        let by1 = self.geom.bbox.y1();
+        let sw2 = self.opts.stroke_width / 2.0;
+        self.push(
+            Elem::path_dyn(format!(
+                "M85,{} 85,{} 115,{} 115,{} 100,{} Z",
+                by1 + gap - sw2,
+                by1 - 10.0,
+                by1 - 10.0,
+                by1 + gap - sw2,
+                by1 - self.opts.stroke_width,
+            ))
+            .with_fill_dyn(self.frame_col)
+            .with_stroke(self.frame_col)
+            .with_stroke_width(self.opts.stroke_width),
+        );
+        self.bbox.merge(None, Some(by1 - 10.0), None, None);
+        self
+    }
+
+    pub fn feint_dummy(&mut self) -> &mut Self {
+        if !self.meta.feint_dummy || self.frame_col.is_empty() {
+            return self;
+        }
+        let top = self.geom.bbox.y1() - self.geom.bbox.width() / 2.0;
+        self.push(
+            Elem::path_dyn(format!(
+                "M100,{} L{},{} M100,{} L{},{}",
+                top,
+                self.geom.bbox.x1(),
+                self.geom.bbox.y1(),
+                top,
+                self.geom.bbox.x2(),
+                self.geom.bbox.y1(),
+            ))
+            .with_fill("")
+            .with_stroke(self.frame_col)
+            .with_stroke_width(self.opts.stroke_width)
+            .with_dasharray("8,8"),
+        );
+        self.bbox.merge(None, Some(top), None, None);
+        self
+    }
+
+    pub fn modifiers(&mut self) -> &mut Self {
+        let geom_bbox = self.geom.bbox;
+        let fc = self.frame_col.to_string();
+        let sw = self.stroke_width;
+        let meta_ech = self.meta.echelon;
+        let meta_mob = self.meta.mobility;
+        let meta_cond = self.meta.condition;
+        let meta_inst = self.meta.installation;
+        let meta_fill = self.meta.fill;
+        let mono = self.opts.mono_color;
+        let has_mob = meta_mob.is_some();
+
+        let mut ctx = ModifierCtx::new(&mut self.elems, &mut self.bbox, &fc, sw);
+
+        if let Some(ech) = meta_ech {
+            let ip = if meta_inst { 15.0 } else { 0.0 };
+            ctx.push_echelon(ech, &geom_bbox, ip);
+        }
+        if let Some(mob) = meta_mob {
+            ctx.push_mobility(mob, &geom_bbox);
+        }
+        if let Some(cond) = meta_cond {
+            ctx.push_condition(cond, &geom_bbox, meta_fill, !mono, has_mob);
+        }
+
+        self
+    }
+
+    pub fn text_fields(&mut self) -> &mut Self {
+        let geom_bbox = self.geom.bbox;
+        let fc = self.frame_col.to_string();
+        let sw = self.stroke_width;
+
+        let mut ctx = ModifierCtx::new(&mut self.elems, &mut self.bbox, &fc, sw);
+        ctx.build_text_fields(self.opts, &geom_bbox);
+
+        self
+    }
 }
 
 fn space_path(a: Affiliation) -> Option<&'static str> {
