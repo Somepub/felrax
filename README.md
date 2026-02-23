@@ -20,7 +20,8 @@ If you want it to work on Android emulator add ``` -t x86_64 ```
 After that you can run the application from the Android Studio.
 
 ## Windows
-gcc/gcc++ compiler
+gcc/gcc++ compiler (?)
+clang (?)
 protobuf-compiler
 
 ## Debian
@@ -33,6 +34,8 @@ sudo apt install \
   libsystemd-dev \
   protobuf-compiler \
   libprotobuf-dev \
+  clang \
+  libclang-dev \
   gpsd \
   gpsd-clients
 ```

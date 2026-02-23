@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow, Context};
+use anyhow::{Context, Result, anyhow};
 use crossbeam_channel::unbounded;
 use log::{error, info, warn};
 use prost::Message;
@@ -41,15 +41,8 @@ impl Drop for Sdk {
 }
 
 impl Sdk {
-    pub fn connect(endpoint: Option<&str>) -> Result<Self> {
-        let (ep_ptr, ep_len, _buf) = if let Some(ep) = endpoint {
-            let b = ep.as_bytes().to_vec();
-            (b.as_ptr(), b.len(), Some(b))
-        } else {
-            (ptr::null(), 0, None)
-        };
-
-        let connection = unsafe { felrax_sdk::felrax_client_connect(ep_ptr, ep_len) };
+    pub fn connect() -> Result<Self> {
+        let connection = unsafe { felrax_sdk::felrax_client_connect() };
         if connection.is_null() {
             return Err(anyhow!(
                 "failed to connect to felrax host at {}",
@@ -62,8 +55,7 @@ impl Sdk {
 
     pub fn send(&mut self, env: &Envelope) -> Result<Envelope> {
         let mut buf = Vec::with_capacity(env.encoded_len());
-        env.encode(&mut buf)
-            .context("failed to encode envelope")?;
+        env.encode(&mut buf).context("failed to encode envelope")?;
 
         let mut out_ptr: *mut u8 = ptr::null_mut();
         let mut out_len: usize = 0;
@@ -176,7 +168,7 @@ fn start_sdk_thread(
                 }
 
                 if sdk.is_none() {
-                    match Sdk::connect(endpoint.as_deref()) {
+                    match Sdk::connect() {
                         Ok(s) => {
                             info!("sdk connected");
                             sdk = Some(s);
@@ -186,7 +178,10 @@ fn start_sdk_thread(
                         Err(e) => {
                             reconnect_attempts += 1;
                             if reconnect_attempts == 1 || reconnect_attempts % 10 == 0 {
-                                error!("sdk connection failed (attempt {}): {:#}", reconnect_attempts, e);
+                                error!(
+                                    "sdk connection failed (attempt {}): {:#}",
+                                    reconnect_attempts, e
+                                );
                             }
                             thread::sleep(backoff);
                             backoff = (backoff * 2).min(backoff_max);

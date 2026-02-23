@@ -8,11 +8,10 @@ use std::{os::unix::net::UnixStream, thread};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use log::{debug, warn};
 
+use crate::plugin::ipc::SOCKET_PATH;
 use crate::plugin::ipc::linux_socket::SocketStream;
 
 use super::frame::{read_frame, write_frame};
-
-const DEFAULT_SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
 
 pub struct ClientImpl {
     write_tx: Sender<Vec<u8>>,
@@ -22,10 +21,8 @@ pub struct ClientImpl {
 }
 
 impl ClientImpl {
-    pub fn connect(endpoint: Option<&str>) -> io::Result<Self> {
-        let socket_path = endpoint.unwrap_or(DEFAULT_SOCKET_PATH);
-
-        let stream = Self::connect_with_retry(socket_path, Duration::from_secs(5))?;
+    pub fn connect() -> io::Result<Self> {
+        let stream = Self::connect_with_retry(SOCKET_PATH, Duration::from_secs(5))?;
         let reader = SocketStream::new(stream.try_clone()?);
         let writer = SocketStream::new(stream);
 
@@ -79,12 +76,12 @@ impl ClientImpl {
         if last_error.kind() == io::ErrorKind::NotFound {
             Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("socket not found: {} - is the host running?", socket_path)
+                format!("socket not found: {} - is the host running?", socket_path),
             ))
         } else if last_error.kind() == io::ErrorKind::ConnectionRefused {
             Err(io::Error::new(
                 io::ErrorKind::ConnectionRefused,
-                format!("connection refused: {} - is the host running?", socket_path)
+                format!("connection refused: {} - is the host running?", socket_path),
             ))
         } else {
             Err(last_error)

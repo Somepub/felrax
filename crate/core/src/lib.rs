@@ -11,3 +11,4 @@ pub mod milgraphics;
 pub mod milsymbol;
 pub mod plugin;
 pub mod text;
+pub mod util;

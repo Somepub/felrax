@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Threading::*;
 
 // Overlapped I/O wrapper for Win32 named pipes.
 // Gives us a PipeReader + PipeWriter pair that can be used on separate threads
-// to do concurrent read/write on the same pipe without deadlocking.
+// to do concurrent read/write on the same pipe.
 struct Handle(HANDLE);
 
 unsafe impl Send for Handle {}
