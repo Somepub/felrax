@@ -31,7 +31,6 @@ pub enum Tag {
         font_weight: &'static str,
         anchor: &'static str,
     },
-    /// Pre-built SVG inner content (e.g. icon paths from static data).
     RawSvg(String),
 }
 
@@ -508,11 +507,15 @@ impl<'a> SymbolBuilder<'a> {
             return self;
         }
         let code6 = &self.meta.function_id[0..6];
-        let Some(svg) = super::lookup_icon(self.meta.number_sidc, self.meta.standard, &self.meta.symbol_set, code6) else {
+        let Some(svg) = super::lookup_icon(
+            self.meta.number_sidc,
+            self.meta.standard,
+            &self.meta.symbol_set,
+            code6,
+        ) else {
             return self;
         };
-        // Replace the placeholder color with the actual frame color.
-        // The generated SVG uses stroke="black" / fill="black".
+
         let fc = self.frame_col;
         let colored = svg
             .replace("stroke=\"black\"", &format!("stroke=\"{fc}\""))

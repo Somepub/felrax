@@ -5,11 +5,6 @@
 //                --m2525d-dir ../../crate/core/src/milsymbol/data/2525-D \
 //                --out ../../crate/core/src/milsymbol/icon_data.rs
 //
-// SVG inner content uses stroke/fill="black" which is replaced with the
-// frame color at render time.
-//
-// Sorted by (standard_symbol_set_key, code6) for binary search.
-// standard_symbol_set_key = "A" + symbol_set for APP-6D,  "M" + symbol_set for 2525D.
 
 pub static ICON_DATA: &[(&str, &str, &str)] = &[
     ("A01", "110000", "<text x=\"100\" y=\"103\" text-anchor=\"middle\" font-size=\"39\" font-family=\"Arial\" font-weight=\"bold\" dominant-baseline=\"middle\" stroke-width=\"3\" stroke=\"none\" fill=\"black\" >MIL</text>"),
