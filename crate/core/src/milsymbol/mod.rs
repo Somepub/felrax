@@ -1,6 +1,7 @@
 // Ported from https://github.com/spatialillusions/milsymbol (JS → Rust).
 mod colors;
 mod geo;
+mod icon_data;
 mod meta;
 mod modifiers;
 mod render;
@@ -20,6 +21,32 @@ use std::fmt::Write as _;
 use colors::*;
 use geo::*;
 use meta::*;
+
+/// Look up the static icon SVG snippet for a given symbol.
+/// `number_sidc` selects the lookup key prefix: "A" for APP-6D, "M" for 2525D.
+/// Returns the SVG inner content with `stroke="black"` / `fill="black"` placeholders.
+pub(crate) fn lookup_icon(number_sidc: bool, standard: DStandard, symbol_set: &str, code6: &str) -> Option<&'static str> {
+    if !number_sidc || symbol_set.is_empty() || code6.len() < 6 {
+        return None;
+    }
+    let prefix = match standard {
+        DStandard::App6D => "A",
+        DStandard::MilStd2525D => "M",
+    };
+    // Build composite key: prefix + symbol_set  (e.g. "A10", "M15")
+    let mut key = [0u8; 4];
+    let pk = prefix.as_bytes();
+    let sk = symbol_set.as_bytes();
+    if pk.len() + sk.len() > 4 { return None; }
+    key[..pk.len()].copy_from_slice(pk);
+    key[pk.len()..pk.len() + sk.len()].copy_from_slice(sk);
+    let key_str = std::str::from_utf8(&key[..pk.len() + sk.len()]).ok()?;
+
+    icon_data::ICON_DATA
+        .binary_search_by(|&(ss, c6, _)| ss.cmp(key_str).then(c6.cmp(code6)))
+        .ok()
+        .map(|i| icon_data::ICON_DATA[i].2)
+}
 use render::*;
 
 #[derive(Debug, Clone)]
@@ -91,6 +118,7 @@ pub struct MilSymbolOptions {
     pub fill: bool,
     pub frame: bool,
     pub icon: bool,
+    pub standard: DStandard,
     pub color_mode: ColorMode,
     pub stroke_width: f64,
     pub outline_width: f64,
@@ -113,6 +141,7 @@ impl Default for MilSymbolOptions {
             fill: true,
             frame: true,
             icon: true,
+            standard: DStandard::App6D,
             color_mode: ColorMode::Light,
             stroke_width: 4.0,
             outline_width: 0.0,
@@ -238,6 +267,7 @@ impl MilSymbol {
         builder
             .outline()
             .frame()
+            .icon()
             .dimension_decorators()
             .not_present_overlay()
             .dimension_unknown()

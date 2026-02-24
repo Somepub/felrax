@@ -44,10 +44,7 @@ impl Sdk {
     pub fn connect() -> Result<Self> {
         let connection = unsafe { felrax_sdk::felrax_client_connect() };
         if connection.is_null() {
-            return Err(anyhow!(
-                "failed to connect to felrax host at {}",
-                endpoint.unwrap_or("default endpoint")
-            ));
+            return Err(anyhow!("failed to connect to felrax host at"));
         }
 
         Ok(Self { handle: connection })
