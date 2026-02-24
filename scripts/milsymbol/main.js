@@ -177,14 +177,6 @@ out +=
   "//                --m2525d-dir ../../crate/core/src/milsymbol/data/2525-D \\\n";
 out += "//                --out ../../crate/core/src/milsymbol/icon_data.rs\n";
 out += "//\n";
-out +=
-  '// SVG inner content uses stroke/fill="black" which is replaced with the\n';
-out += "// frame color at render time.\n";
-out += "//\n";
-out += "// Sorted by (standard_symbol_set_key, code6) for binary search.\n";
-out +=
-  '// standard_symbol_set_key = "A" + symbol_set for APP-6D,  "M" + symbol_set for 2525D.\n';
-out += "\n";
 out += "pub static ICON_DATA: &[(&str, &str, &str)] = &[\n";
 out += rustRows(app6dRows, "A");
 if (app6dRows.length > 0) out += "\n";

@@ -1,17 +1,104 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::label_input;
 use crate::{overlay::marker::MarkerMetaHandle, util::usvg_fontdb};
 use eframe::egui::{
-    CollapsingHeader, ColorImage, ComboBox, Image, ImageSource, ScrollArea, TextureHandle,
-    TextureOptions, Ui, Vec2, load,
+    CollapsingHeader, ColorImage, ComboBox, Id, Image, ImageSource, ScrollArea, Sense, Spinner,
+    TextureHandle, TextureOptions, Ui, Vec2, load,
 };
 
 use felrax_core::milsymbol::{
     CONTEXT_VALUES, DStandard, ECHELON_VALUES, HQ_TF_DUMMY_VALUES, LEADERSHIP_VALUES,
-    MOBILITY_VALUES, MilSymbol, MilSymbolOptions, SID_VALUES, STATUS_VALUES, TOWED_ARRAY_VALUES,
-    TextFields, ValueText, main_icons,
+    MOBILITY_VALUES, MainIconRow, MilSymbol, MilSymbolOptions, SID_VALUES, STATUS_VALUES,
+    TOWED_ARRAY_VALUES, TextFields, ValueText, main_icons,
 };
+use log::debug;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct MainIconThumbKey {
+    standard: DStandard,
+    symbol_set: [u8; 2],
+    em: [u8; 2],
+    code6: [u8; 6],
+    context: char,
+    sid: char,
+    status: char,
+    hq_tf_dummy: char,
+}
+
+impl MainIconThumbKey {
+    fn from_state_and_row(state: &MilSymbolBuilderState, code6: &str) -> Option<Self> {
+        let ss = normalize_digits(&state.symbol_set, 2);
+        let em = normalize_digits(&state.echelon_mobility, 2);
+        let c6s = normalize_digits(code6, 6);
+
+        let ssb = ss.as_bytes();
+        let emb = em.as_bytes();
+        let c6b = c6s.as_bytes();
+
+        if ssb.len() != 2 || emb.len() != 2 || c6b.len() != 6 {
+            return None;
+        }
+
+        Some(Self {
+            standard: state.standard,
+            symbol_set: [ssb[0], ssb[1]],
+            em: [emb[0], emb[1]],
+            code6: [c6b[0], c6b[1], c6b[2], c6b[3], c6b[4], c6b[5]],
+            context: state.context,
+            sid: state.sid,
+            status: state.status,
+            hq_tf_dummy: state.hq_tf_dummy,
+        })
+    }
+
+    fn texture_name(self) -> String {
+        format!(
+            "ms_icon:{:?}:{}{}:{}{}{}{}:{}{}:{}{}{}{}{}{}",
+            self.standard,
+            self.symbol_set[0] as char,
+            self.symbol_set[1] as char,
+            self.context,
+            self.sid,
+            self.status,
+            self.hq_tf_dummy,
+            self.em[0] as char,
+            self.em[1] as char,
+            self.code6[0] as char,
+            self.code6[1] as char,
+            self.code6[2] as char,
+            self.code6[3] as char,
+            self.code6[4] as char,
+            self.code6[5] as char,
+        )
+    }
+
+    fn sidc(self) -> String {
+        let mut s = String::with_capacity(20);
+        s.push_str("10");
+        s.push(self.context);
+        s.push(self.sid);
+        s.push(self.symbol_set[0] as char);
+        s.push(self.symbol_set[1] as char);
+        s.push(self.status);
+        s.push(self.hq_tf_dummy);
+        s.push(self.em[0] as char);
+        s.push(self.em[1] as char);
+        s.push(self.code6[0] as char);
+        s.push(self.code6[1] as char);
+        s.push(self.code6[2] as char);
+        s.push(self.code6[3] as char);
+        s.push(self.code6[4] as char);
+        s.push(self.code6[5] as char);
+        s.push_str("0000");
+        s
+    }
+}
+
+enum ThumbState {
+    Ready(TextureHandle),
+    Pending,
+}
 
 #[derive(Debug, Clone)]
 pub struct MilSymbolTextState {
@@ -120,16 +207,12 @@ impl From<&MilSymbolTextState> for TextFields {
 #[derive(Debug, Clone)]
 pub struct MilSymbolBuilderState {
     pub standard: DStandard,
-
-    // Numeric SIDC fields (D standard)
-    pub context: char,            // '0','1','2'
-    pub sid: char,                // '0'..'6'
-    pub symbol_set: String,       // "01","10","35","60",...
-    pub status: char,             // '0'..'5'
-    pub hq_tf_dummy: char,        // '0'..'7'
-    pub echelon_mobility: String, // "00","11","31",...
-
-    // TSV-derived entity selection (six-digit code)
+    pub context: char,
+    pub sid: char,
+    pub symbol_set: String,
+    pub status: char,
+    pub hq_tf_dummy: char,
+    pub echelon_mobility: String,
     pub main_icon_search: String,
     pub main_icon_code6: String,
 
@@ -167,8 +250,6 @@ impl MilSymbolBuilderState {
         // [7]      HQ/TF/Dummy      '0'..'7'
         // [8..10]  echelon/mobility "00","11","31", etc.
         // [10..20] function ID      (entity 6 digits + modifier1 2 digits + modifier2 2 digits)
-        //
-        // TSV gives 6-digit entity code; we pad to 10 digits with "0000".
         let version = "10";
 
         let symbol_set = normalize_digits(&self.symbol_set, 2);
@@ -199,7 +280,8 @@ fn normalize_digits(input: &str, width: usize) -> String {
 
 pub struct MilSymbolBuilder {
     marker_meta: MarkerMetaHandle,
-    main_icon_cache: HashMap<String, TextureHandle>,
+    main_icon_cache: HashMap<String, ThumbState>,
+    main_icon_queue: VecDeque<MainIconThumbKey>,
 }
 
 impl MilSymbolBuilder {
@@ -207,10 +289,97 @@ impl MilSymbolBuilder {
         Self {
             marker_meta,
             main_icon_cache: HashMap::new(),
+            main_icon_queue: VecDeque::new(),
+        }
+    }
+
+    fn enqueue_thumb(&mut self, key: MainIconThumbKey) {
+        let tk = key.texture_name();
+        if self.main_icon_cache.contains_key(&tk) {
+            return;
+        }
+        // mark pending by texture name and push full key to queue
+        self.main_icon_cache.insert(tk.clone(), ThumbState::Pending);
+        self.main_icon_queue.push_back(key);
+    }
+    fn pump_thumbnails(&mut self, ui: &Ui, budget: usize) {
+        for _ in 0..budget {
+            let Some(key) = self.main_icon_queue.pop_front() else {
+                break;
+            };
+
+            let tk = key.texture_name();
+            debug!("pump_thumbnails: popped key {}", tk);
+
+            // ensure it's still pending before we do expensive work
+            match self.main_icon_cache.get(&tk) {
+                Some(ThumbState::Pending) => {}
+                Some(ThumbState::Ready(_)) => {
+                    debug!("pump_thumbnails: key already ready {}", tk);
+                    continue;
+                }
+                None => {
+                    debug!("pump_thumbnails: unexpected missing cache entry for {}", tk);
+                    // re-insert as pending and continue
+                    self.main_icon_cache.insert(tk.clone(), ThumbState::Pending);
+                }
+            }
+
+            let sidc = key.sidc();
+            debug!("pump_thumbnails: generating symbol for SIDC {}", sidc);
+
+            let opts = MilSymbolOptions {
+                size: 32.0,
+                standard: key.standard,
+                text_fields: TextFields::default(),
+                ..Default::default()
+            };
+
+            let sym = MilSymbol::with_options(&sidc, opts);
+            let svg_markup = sym.as_svg();
+
+            let img_opt = rasterize_svg(svg_markup, 32, 32);
+            if img_opt.is_none() {
+                debug!("pump_thumbnails: rasterize_svg returned None for {}", tk);
+                let blank = ColorImage::from_rgba_unmultiplied([32, 32], &[0u8; 32 * 32 * 4]);
+                let tex = ui
+                    .ctx()
+                    .load_texture(tk.clone(), blank, TextureOptions::LINEAR);
+                self.main_icon_cache
+                    .insert(tk.clone(), ThumbState::Ready(tex));
+                debug!("pump_thumbnails: inserted blank Ready for {}", tk);
+                // force repaint so UI updates to the new Ready state
+                ui.ctx().request_repaint();
+                continue;
+            }
+            let img = img_opt.unwrap();
+
+            debug!("pump_thumbnails: uploading texture {}", tk);
+            let tex = ui
+                .ctx()
+                .load_texture(tk.clone(), img, TextureOptions::LINEAR);
+
+            self.main_icon_cache
+                .insert(tk.clone(), ThumbState::Ready(tex));
+            debug!("pump_thumbnails: inserted Ready for {}", tk);
+
+            // force a repaint so rows see the Ready texture immediately
+            ui.ctx().request_repaint();
+
+            let ready_count = self
+                .main_icon_cache
+                .iter()
+                .filter(|(_, v)| matches!(v, ThumbState::Ready(_)))
+                .count();
+            debug!("pump_thumbnails: ready_count={}", ready_count);
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(Id::new("ms_thumb_budget"), 0usize);
+        });
+
         let mut state = self
             .marker_meta
             .read()
@@ -272,37 +441,91 @@ impl MilSymbolBuilder {
     fn show_numeric_fields(&self, ui: &mut Ui, state: &mut MilSymbolBuilderState) -> bool {
         let mut changed = false;
 
-        changed |= value_combo_char(ui, "ms_ctx", "Context:", &mut state.context, CONTEXT_VALUES);
-        changed |= value_combo_char(
+        let sid = state.sid;
+        let ctx = state.context;
+        let ss = state.symbol_set.clone();
+        let status = state.status;
+        let hq = state.hq_tf_dummy;
+        let em = state.echelon_mobility.clone();
+        let std = state.standard;
+
+        changed |= value_combo_char_with_thumb(
+            ui,
+            "ms_ctx",
+            "Context:",
+            &mut state.context,
+            CONTEXT_VALUES,
+            std,
+            move |v| make_preview_sidc(v, sid, &ss, status, hq, &em),
+        );
+
+        let ctx = state.context;
+        let ss = state.symbol_set.clone();
+        let em = state.echelon_mobility.clone();
+        changed |= value_combo_char_with_thumb(
             ui,
             "ms_sid",
             "Standard identity:",
             &mut state.sid,
             SID_VALUES,
+            std,
+            move |v| make_preview_sidc(ctx, v, &ss, status, hq, &em),
         );
-        changed |= symbol_set_combo(ui, &mut state.symbol_set, state.standard);
-        changed |= value_combo_char(ui, "ms_status", "Status:", &mut state.status, STATUS_VALUES);
-        changed |= value_combo_char(
+
+        let ctx = state.context;
+        let sid = state.sid;
+        let em = state.echelon_mobility.clone();
+        changed |= symbol_set_combo_with_thumb(ui, &mut state.symbol_set, std, move |v| {
+            make_preview_sidc(ctx, sid, v, status, hq, &em)
+        });
+
+        let ctx = state.context;
+        let sid = state.sid;
+        let ss = state.symbol_set.clone();
+        let em = state.echelon_mobility.clone();
+        changed |= value_combo_char_with_thumb(
+            ui,
+            "ms_status",
+            "Status:",
+            &mut state.status,
+            STATUS_VALUES,
+            std,
+            move |v| make_preview_sidc(ctx, sid, &ss, v, hq, &em),
+        );
+
+        let ctx = state.context;
+        let sid = state.sid;
+        let ss = state.symbol_set.clone();
+        let em = state.echelon_mobility.clone();
+        changed |= value_combo_char_with_thumb(
             ui,
             "ms_hqtf",
             "HQ/TF/Dummy:",
             &mut state.hq_tf_dummy,
             HQ_TF_DUMMY_VALUES,
+            std,
+            move |v| make_preview_sidc(ctx, sid, &ss, status, v, &em),
         );
-        changed |= echelon_mobility_combo(ui, &mut state.echelon_mobility, &state.symbol_set);
+
+        let ctx = state.context;
+        let sid = state.sid;
+        let ss = state.symbol_set.clone();
+        let ss2 = state.symbol_set.clone();
+        let status = state.status;
+        let hq = state.hq_tf_dummy;
+        changed |= echelon_mobility_combo_with_thumb(
+            ui,
+            &mut state.echelon_mobility,
+            &ss,
+            std,
+            move |v| make_preview_sidc(ctx, sid, &ss2, status, hq, v),
+        );
 
         changed
     }
 
     fn show_main_icon_picker(&mut self, ui: &mut Ui, state: &mut MilSymbolBuilderState) -> bool {
         let mut changed = false;
-
-        ui.horizontal(|ui| {
-            ui.label("Search:");
-            changed |= ui
-                .text_edit_singleline(&mut state.main_icon_search)
-                .changed();
-        });
 
         let search = state.main_icon_search.to_ascii_lowercase();
         let selected_text = selected_main_icon_label(state);
@@ -311,12 +534,11 @@ impl MilSymbolBuilder {
             ui.label("Main icon:");
             ComboBox::from_id_salt("ms_main_icon")
                 .selected_text(selected_text)
-                .width(520.0)
+                .width(400.0)
                 .show_ui(ui, |ui| {
                     let mut shown = 0usize;
 
                     for row in main_icons(state.standard) {
-                        // current-set-only
                         if row.symbol_set != state.symbol_set {
                             continue;
                         }
@@ -329,7 +551,6 @@ impl MilSymbolBuilder {
                             break;
                         }
 
-                        // Thumbnail + text row
                         let clicked = self.main_icon_row_ui(ui, state, row);
 
                         if clicked {
@@ -346,6 +567,11 @@ impl MilSymbolBuilder {
                         ui.label("No matches");
                     }
                 });
+
+            ui.label("Search:");
+            changed |= ui
+                .text_edit_singleline(&mut state.main_icon_search)
+                .changed();
         });
 
         changed
@@ -355,59 +581,66 @@ impl MilSymbolBuilder {
         &mut self,
         ui: &mut Ui,
         state: &MilSymbolBuilderState,
-        row: &'static felrax_core::milsymbol::MainIconRow,
+        row: &'static MainIconRow,
     ) -> bool {
         let selected = state.main_icon_code6 == row.code6;
 
-        let preview_sidc = {
-            // Use current state, but with this row's code6
-            let mut tmp = state.clone();
-            tmp.main_icon_code6 = row.code6.to_string();
-            tmp.to_sidc()
-        };
+        let mut tex: Option<TextureHandle> = None;
 
-        // Cache key: standard + symbol set + entity code + essential styling
-        let cache_key = format!(
-            "ms_icon:{}:{}:{}:{}:{}:{}:{}",
-            match state.standard {
-                DStandard::App6D => "app6d",
-                DStandard::MilStd2525D => "2525d",
-            },
-            state.symbol_set,
-            row.code6,
-            state.context,
-            state.sid,
-            state.status,
-            state.hq_tf_dummy
-        );
+        if let Some(k) = MainIconThumbKey::from_state_and_row(state, row.code6) {
+            let tk = Id::new(k.texture_name());
 
-        let tex = self
-            .main_icon_cache
-            .entry(cache_key.clone())
-            .or_insert_with(|| {
-                let opts = MilSymbolOptions {
-                    size: 32.0,
-                    standard: state.standard,
-                    text_fields: TextFields::default(),
-                    ..Default::default()
-                };
-                let sym = MilSymbol::with_options(&preview_sidc, opts);
-                let svg_markup = sym.as_svg();
+            let cached: Option<TextureHandle> = ui.ctx().data(|d| d.get_temp(tk));
 
-                // Fallback fixed size for list thumbnails
-                let img = rasterize_svg(svg_markup, 32, 32).unwrap_or_else(|| {
-                    ColorImage::from_rgba_unmultiplied([32, 32], &[0u8; 32 * 32 * 4])
-                });
+            if let Some(t) = cached {
+                tex = Some(t);
+            } else {
+                let budget_key = Id::new("ms_thumb_budget");
+                let used: usize = ui.ctx().data(|d| d.get_temp(budget_key).unwrap_or(0usize));
 
-                ui.ctx()
-                    .load_texture(cache_key, img, TextureOptions::LINEAR)
-            });
+                if used < 4 {
+                    let sidc = k.sidc();
+                    let opts = MilSymbolOptions {
+                        size: 32.0,
+                        standard: k.standard,
+                        text_fields: TextFields::default(),
+                        ..Default::default()
+                    };
+                    let sym = MilSymbol::with_options(&sidc, opts);
+                    let img = rasterize_svg(sym.as_svg(), 32, 32).unwrap_or_else(|| {
+                        ColorImage::from_rgba_unmultiplied([32, 32], &[0u8; 32 * 32 * 4])
+                    });
+                    let t = ui
+                        .ctx()
+                        .load_texture(k.texture_name(), img, TextureOptions::LINEAR);
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(tk, t.clone());
+                        let u: usize = d.get_temp(budget_key).unwrap_or(0);
+                        d.insert_temp(budget_key, u + 1);
+                    });
+                    tex = Some(t);
+                    ui.ctx().request_repaint();
+                } else {
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
 
         let resp = ui.horizontal(|ui| {
-            ui.add(Image::new(ImageSource::Texture(load::SizedTexture::new(
-                tex.id(),
-                tex.size_vec2(),
-            ))));
+            let rect = ui
+                .allocate_exact_size(Vec2::new(32.0, 32.0), Sense::hover())
+                .0;
+            if let Some(t) = tex.as_ref() {
+                ui.put(
+                    rect,
+                    Image::new(ImageSource::Texture(load::SizedTexture::new(
+                        t.id(),
+                        Vec2::new(32.0, 32.0),
+                    ))),
+                );
+            } else {
+                ui.put(rect, Spinner::new());
+            }
             ui.selectable_label(selected, row.path)
         });
 
@@ -576,7 +809,13 @@ impl MilSymbolBuilder {
         changed
     }
 
-    fn show_preview(&self, ui: &mut Ui, sidc: &str, text_state: &MilSymbolTextState, standard: DStandard) {
+    fn show_preview(
+        &self,
+        ui: &mut Ui,
+        sidc: &str,
+        text_state: &MilSymbolTextState,
+        standard: DStandard,
+    ) {
         #[cfg(not(target_os = "android"))]
         let symbol_size = 64.0;
         #[cfg(target_os = "android")]
@@ -631,7 +870,6 @@ impl MilSymbolBuilder {
 }
 
 fn selected_main_icon_label(state: &MilSymbolBuilderState) -> String {
-    // Prefer a human label; fallback to code.
     for row in main_icons(state.standard) {
         if row.symbol_set == state.symbol_set && row.code6 == state.main_icon_code6 {
             return row.path.to_string();
@@ -677,7 +915,6 @@ fn value_combo_char(
 fn symbol_set_combo(ui: &mut Ui, symbol_set: &mut String, standard: DStandard) -> bool {
     let mut changed = false;
 
-    // Derived from the JS mapping in sidc-picker.
     let app6d: &[(&str, &str)] = &[
         ("01", "Air"),
         ("02", "Air missile"),
@@ -755,9 +992,6 @@ fn symbol_set_combo(ui: &mut Ui, symbol_set: &mut String, standard: DStandard) -
     changed
 }
 
-/// Echelon / Mobility / Towed-array / Leadership combo.
-/// Which value list is shown depends on the current symbol set,
-/// matching the logic in sidc-picker's SidcPicker.vue `emtValues`.
 fn echelon_mobility_combo(ui: &mut Ui, em: &mut String, symbol_set: &str) -> bool {
     let (label, variants): (&str, &[ValueText]) = match symbol_set {
         "10" | "11" => ("Echelon:", ECHELON_VALUES),
@@ -765,7 +999,6 @@ fn echelon_mobility_combo(ui: &mut Ui, em: &mut String, symbol_set: &str) -> boo
         "27" => ("Leadership:", LEADERSHIP_VALUES),
         "30" | "35" => ("Towed array:", TOWED_ARRAY_VALUES),
         _ => {
-            // No echelon/mobility options for this symbol set — force "00".
             if em != "00" {
                 *em = "00".to_string();
             }
@@ -834,4 +1067,271 @@ fn rasterize_svg(svg_markup: &str, pixel_width: u32, pixel_height: u32) -> Optio
         [pixel_width as usize, pixel_height as usize],
         &rgba_bytes,
     ))
+}
+
+fn make_preview_sidc(ctx: char, sid: char, ss: &str, status: char, hq: char, em: &str) -> String {
+    format!(
+        "10{}{}{}{}{}{}0000000000",
+        ctx,
+        sid,
+        normalize_digits(ss, 2),
+        status,
+        hq,
+        normalize_digits(em, 2),
+    )
+}
+
+fn thumb_for_sidc(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<TextureHandle> {
+    let cache_id = Id::new(sidc);
+    let budget_key = Id::new("ms_thumb_budget");
+
+    if let Some(t) = ui.ctx().data(|d| d.get_temp::<TextureHandle>(cache_id)) {
+        return Some(t);
+    }
+
+    let used: usize = ui.ctx().data(|d| d.get_temp(budget_key).unwrap_or(0usize));
+    if used >= 8 {
+        ui.ctx().request_repaint();
+        return None;
+    }
+
+    let opts = MilSymbolOptions {
+        size: 32.0,
+        standard,
+        text_fields: TextFields::default(),
+        ..Default::default()
+    };
+    let sym = MilSymbol::with_options(sidc, opts);
+    let img = rasterize_svg(sym.as_svg(), 32, 32)
+        .unwrap_or_else(|| ColorImage::from_rgba_unmultiplied([32, 32], &[0u8; 32 * 32 * 4]));
+    let t = ui
+        .ctx()
+        .load_texture(format!("ms_thumb:{}", sidc), img, TextureOptions::LINEAR);
+
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(cache_id, t.clone());
+        let u: usize = d.get_temp(budget_key).unwrap_or(0);
+        d.insert_temp(budget_key, u + 1);
+    });
+    ui.ctx().request_repaint();
+    Some(t)
+}
+
+fn value_combo_char_with_thumb(
+    ui: &mut Ui,
+    id_salt: &str,
+    label_text: &str,
+    current: &mut char,
+    variants: &[ValueText],
+    standard: DStandard,
+    sidc_for: impl Fn(char) -> String,
+) -> bool {
+    let mut changed = false;
+
+    let selected_text = variants
+        .iter()
+        .find(|v| v.value.chars().next() == Some(*current))
+        .map(|v| v.text)
+        .unwrap_or("Unknown");
+
+    ui.horizontal(|ui| {
+        ui.label(label_text);
+        ComboBox::from_id_salt(id_salt)
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                for v in variants {
+                    let Some(ch) = v.value.chars().next() else {
+                        continue;
+                    };
+                    let sidc = sidc_for(ch);
+                    let thumb = thumb_for_sidc(ui, &sidc, standard);
+                    let resp = ui.horizontal(|ui| {
+                        let rect = ui
+                            .allocate_exact_size(Vec2::new(32.0, 32.0), Sense::hover())
+                            .0;
+                        if let Some(t) = thumb.as_ref() {
+                            ui.put(
+                                rect,
+                                Image::new(ImageSource::Texture(load::SizedTexture::new(
+                                    t.id(),
+                                    Vec2::new(32.0, 32.0),
+                                ))),
+                            );
+                        } else {
+                            ui.put(rect, Spinner::new());
+                        }
+                        ui.selectable_label(*current == ch, v.text)
+                    });
+                    if resp.inner.clicked() {
+                        *current = ch;
+                        changed = true;
+                    }
+                }
+            });
+    });
+
+    changed
+}
+
+fn symbol_set_combo_with_thumb(
+    ui: &mut Ui,
+    symbol_set: &mut String,
+    standard: DStandard,
+    sidc_for: impl Fn(&str) -> String,
+) -> bool {
+    let mut changed = false;
+
+    let app6d: &[(&str, &str)] = &[
+        ("01", "Air"),
+        ("02", "Air missile"),
+        ("05", "Space"),
+        ("10", "Land unit"),
+        ("11", "Land civilian unit/Organization"),
+        ("15", "Land equipment"),
+        ("20", "Land installations"),
+        ("25", "Control measure"),
+        ("27", "Dismounted individual"),
+        ("30", "Sea surface"),
+        ("35", "Sea subsurface"),
+        ("36", "Mine warfare"),
+        ("40", "Activity/Event"),
+    ];
+
+    let m2525d: &[(&str, &str)] = &[
+        ("01", "Air"),
+        ("02", "Air missile"),
+        ("05", "Space"),
+        ("06", "Space missile"),
+        ("10", "Land unit"),
+        ("11", "Land civilian unit/Organization"),
+        ("15", "Land equipment"),
+        ("20", "Land installations"),
+        ("25", "Control measure"),
+        ("30", "Sea surface"),
+        ("35", "Sea subsurface"),
+        ("36", "Mine warfare"),
+        ("40", "Activity/Event"),
+        ("50", "Signals Intelligence – Space"),
+        ("51", "Signals Intelligence – Air"),
+        ("52", "Signals Intelligence – Land"),
+        ("53", "Signals Intelligence – Surface"),
+        ("54", "Signals Intelligence – Subsurface"),
+        ("60", "Cyberspace"),
+    ];
+
+    let all = match standard {
+        DStandard::App6D => app6d,
+        DStandard::MilStd2525D => m2525d,
+    };
+
+    let current = symbol_set.clone();
+    let selected_text = all
+        .iter()
+        .find(|(code, _)| *code == current.as_str())
+        .map(|(_, name)| *name)
+        .unwrap_or(current.as_str());
+
+    ui.horizontal(|ui| {
+        ui.label("Symbol set:");
+        ComboBox::from_id_salt("ms_symbolset")
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                let mut picked: Option<&str> = None;
+                for (code, name) in all {
+                    let sidc = sidc_for(code);
+                    let thumb = thumb_for_sidc(ui, &sidc, standard);
+                    let resp = ui.horizontal(|ui| {
+                        let rect = ui
+                            .allocate_exact_size(Vec2::new(32.0, 32.0), Sense::hover())
+                            .0;
+                        if let Some(t) = thumb.as_ref() {
+                            ui.put(
+                                rect,
+                                Image::new(ImageSource::Texture(load::SizedTexture::new(
+                                    t.id(),
+                                    Vec2::new(32.0, 32.0),
+                                ))),
+                            );
+                        } else {
+                            ui.put(rect, Spinner::new());
+                        }
+                        ui.selectable_label(current.as_str() == *code, *name)
+                    });
+                    if resp.inner.clicked() {
+                        picked = Some(code);
+                    }
+                }
+                if let Some(code) = picked {
+                    *symbol_set = code.to_string();
+                    changed = true;
+                    ui.close();
+                }
+            });
+    });
+
+    changed
+}
+
+fn echelon_mobility_combo_with_thumb(
+    ui: &mut Ui,
+    em: &mut String,
+    symbol_set: &str,
+    standard: DStandard,
+    sidc_for: impl Fn(&str) -> String,
+) -> bool {
+    let (label, variants): (&str, &[ValueText]) = match symbol_set {
+        "10" | "11" => ("Echelon:", ECHELON_VALUES),
+        "15" => ("Mobility:", MOBILITY_VALUES),
+        "27" => ("Leadership:", LEADERSHIP_VALUES),
+        "30" | "35" => ("Towed array:", TOWED_ARRAY_VALUES),
+        _ => {
+            if em != "00" {
+                *em = "00".to_string();
+            }
+            return false;
+        }
+    };
+
+    let mut changed = false;
+    let current = em.clone();
+    let selected_text = variants
+        .iter()
+        .find(|v| v.value == current.as_str())
+        .map(|v| v.text)
+        .unwrap_or("Unspecified");
+
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ComboBox::from_id_salt("ms_em")
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                for v in variants {
+                    let sidc = sidc_for(v.value);
+                    let thumb = thumb_for_sidc(ui, &sidc, standard);
+                    let resp = ui.horizontal(|ui| {
+                        let rect = ui
+                            .allocate_exact_size(Vec2::new(32.0, 32.0), Sense::hover())
+                            .0;
+                        if let Some(t) = thumb.as_ref() {
+                            ui.put(
+                                rect,
+                                Image::new(ImageSource::Texture(load::SizedTexture::new(
+                                    t.id(),
+                                    Vec2::new(32.0, 32.0),
+                                ))),
+                            );
+                        } else {
+                            ui.put(rect, Spinner::new());
+                        }
+                        ui.selectable_label(current.as_str() == v.value, v.text)
+                    });
+                    if resp.inner.clicked() {
+                        *em = v.value.to_string();
+                        changed = true;
+                    }
+                }
+            });
+    });
+
+    changed
 }
