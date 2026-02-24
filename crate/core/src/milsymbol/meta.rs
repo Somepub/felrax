@@ -1,4 +1,5 @@
 use super::MilSymbolOptions;
+use super::tables::DStandard;
 use super::types::*;
 
 #[derive(Debug, Clone)]
@@ -27,6 +28,8 @@ pub struct SymbolMetadata {
     pub faker: bool,
     pub number_sidc: bool,
     pub function_id: String,
+    pub symbol_set: String,
+    pub standard: DStandard,
 }
 
 pub fn parse_sidc(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
@@ -299,6 +302,8 @@ impl SidcParser for LetterSidc {
             faker,
             number_sidc: false,
             function_id: func_id.to_string(),
+            symbol_set: String::new(),
+            standard: self.opts.standard,
         }
     }
 }
@@ -496,6 +501,8 @@ impl SidcParser for NumberSidc {
             faker,
             number_sidc: true,
             function_id: self.func_id().to_string(),
+            symbol_set: self.subsector().to_string(),
+            standard: self.opts.standard,
         }
     }
 }

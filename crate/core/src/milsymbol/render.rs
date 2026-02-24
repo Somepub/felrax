@@ -31,6 +31,8 @@ pub enum Tag {
         font_weight: &'static str,
         anchor: &'static str,
     },
+    /// Pre-built SVG inner content (e.g. icon paths from static data).
+    RawSvg(String),
 }
 
 impl Elem {
@@ -78,6 +80,13 @@ impl Elem {
                 font_weight: "bold",
                 anchor: "middle",
             },
+            ..Self::base()
+        }
+    }
+
+    pub fn raw_svg(content: String) -> Self {
+        Self {
+            tag: Tag::RawSvg(content),
             ..Self::base()
         }
     }
@@ -159,6 +168,9 @@ pub fn emit_elem(svg: &mut String, e: &Elem, default_sw: f64) {
             );
             emit_attrs(svg, e, default_sw);
             let _ = write!(svg, ">{}</text>", esc(body));
+        }
+        Tag::RawSvg(content) => {
+            svg.push_str(content);
         }
     }
 }
@@ -488,6 +500,24 @@ impl<'a> SymbolBuilder<'a> {
             ctx.push_condition(cond, &geom_bbox, meta_fill, !mono, has_mob);
         }
 
+        self
+    }
+
+    pub fn icon(&mut self) -> &mut Self {
+        if !self.opts.icon || self.meta.function_id.len() < 6 {
+            return self;
+        }
+        let code6 = &self.meta.function_id[0..6];
+        let Some(svg) = super::lookup_icon(self.meta.number_sidc, self.meta.standard, &self.meta.symbol_set, code6) else {
+            return self;
+        };
+        // Replace the placeholder color with the actual frame color.
+        // The generated SVG uses stroke="black" / fill="black".
+        let fc = self.frame_col;
+        let colored = svg
+            .replace("stroke=\"black\"", &format!("stroke=\"{fc}\""))
+            .replace("fill=\"black\"", &format!("fill=\"{fc}\""));
+        self.push(Elem::raw_svg(colored));
         self
     }
 

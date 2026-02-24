@@ -22,7 +22,7 @@ pub struct ClientImpl {
 }
 
 impl ClientImpl {
-    pub fn connect(endpoint: Option<&str>) -> io::Result<Self> {
+    pub fn connect() -> io::Result<Self> {
         let (reader, writer) = win_pipe::connect_client(PIPE_PATH, Duration::from_secs(2))?;
 
         let queued_events = Arc::new(Mutex::new(VecDeque::new()));

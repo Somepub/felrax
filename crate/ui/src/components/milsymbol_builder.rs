@@ -245,7 +245,7 @@ impl MilSymbolBuilder {
             meta.sidc = Some(sidc.clone());
         }
 
-        self.show_preview(ui, &sidc, &state.text);
+        self.show_preview(ui, &sidc, &state.text, state.standard);
     }
 
     fn show_standard(&self, ui: &mut Ui, state: &mut MilSymbolBuilderState) -> bool {
@@ -387,6 +387,7 @@ impl MilSymbolBuilder {
             .or_insert_with(|| {
                 let opts = MilSymbolOptions {
                     size: 32.0,
+                    standard: state.standard,
                     text_fields: TextFields::default(),
                     ..Default::default()
                 };
@@ -575,7 +576,7 @@ impl MilSymbolBuilder {
         changed
     }
 
-    fn show_preview(&self, ui: &mut Ui, sidc: &str, text_state: &MilSymbolTextState) {
+    fn show_preview(&self, ui: &mut Ui, sidc: &str, text_state: &MilSymbolTextState, standard: DStandard) {
         #[cfg(not(target_os = "android"))]
         let symbol_size = 64.0;
         #[cfg(target_os = "android")]
@@ -583,6 +584,7 @@ impl MilSymbolBuilder {
 
         let opts = MilSymbolOptions {
             size: symbol_size,
+            standard,
             font_color: "white".to_string(),
             text_fields: TextFields::from(text_state),
             ..Default::default()
