@@ -53,17 +53,6 @@ pub fn emit_circle(out: &mut String, cx: f64, cy: f64, r: f64, opts: &MilGraphic
     );
 }
 
-pub fn emit_circle_filled(out: &mut String, cx: f64, cy: f64, r: f64, opts: &MilGraphicOptions) {
-    let _ = write!(
-        out,
-        "<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"{}\" \
-         stroke=\"{}\" stroke-width=\"{}\"/>",
-        esc(&opts.stroke),
-        esc(&opts.stroke),
-        opts.stroke_width
-    );
-}
-
 pub fn emit_label(out: &mut String, x: f64, y: f64, text: &str, opts: &MilGraphicOptions) {
     let _ = write!(
         out,
@@ -97,34 +86,6 @@ pub fn polygon_d(pts: &[Cp]) -> String {
     }
     let mut d = polyline_d(pts);
     d.push_str(" Z");
-    d
-}
-
-pub fn smooth_path_d(pts: &[Cp]) -> String {
-    if pts.len() < 3 {
-        return polyline_d(pts);
-    }
-    let mut d = String::new();
-    let _ = write!(d, "M {},{}", pts[0].x, pts[0].y);
-    for i in 0..pts.len() - 1 {
-        let p0 = if i == 0 { pts[0] } else { pts[i - 1] };
-        let p1 = pts[i];
-        let p2 = pts[i + 1];
-        let p3 = if i + 2 < pts.len() {
-            pts[i + 2]
-        } else {
-            pts[i + 1]
-        };
-        let cp1x = p1.x + (p2.x - p0.x) / 6.0;
-        let cp1y = p1.y + (p2.y - p0.y) / 6.0;
-        let cp2x = p2.x - (p3.x - p1.x) / 6.0;
-        let cp2y = p2.y - (p3.y - p1.y) / 6.0;
-        let _ = write!(
-            d,
-            " C {},{} {},{} {},{}",
-            cp1x, cp1y, cp2x, cp2y, p2.x, p2.y
-        );
-    }
     d
 }
 
@@ -209,17 +170,6 @@ pub fn arrow_line(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: 
     }
     emit_path_stroked(out, &polyline_d(pts), opts);
     let n = pts.len();
-    arrow_filled(out, pts[n - 2], pts[n - 1], opts);
-    bbox.expand_pts(pts);
-}
-
-pub fn double_arrow_line(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
-    if pts.len() < 2 {
-        return;
-    }
-    emit_path_stroked(out, &polyline_d(pts), opts);
-    let n = pts.len();
-    arrow_filled(out, pts[1], pts[0], opts);
     arrow_filled(out, pts[n - 2], pts[n - 1], opts);
     bbox.expand_pts(pts);
 }

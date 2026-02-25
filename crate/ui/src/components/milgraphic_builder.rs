@@ -1,5 +1,3 @@
-use felrax_core::milgraphics::Cp;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphicSidc {
     PhaseLine,
@@ -152,53 +150,5 @@ impl Default for MilGraphicBuilderState {
             fill: String::new(),
             stroke_width: 4.0,
         }
-    }
-}
-
-pub struct MilGraphicBuilder {
-    pub state: MilGraphicBuilderState,
-}
-
-impl MilGraphicBuilder {
-    pub fn new(state: MilGraphicBuilderState) -> Self {
-        Self { state }
-    }
-
-    pub fn show(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.heading("Tactical Graphic");
-
-        ui.label("Lines");
-        for &g in GraphicSidc::ALL_LINES {
-            ui.selectable_value(&mut self.state.graphic, g, g.label());
-        }
-
-        ui.separator();
-        ui.label("Areas");
-        for &g in GraphicSidc::ALL_AREAS {
-            ui.selectable_value(&mut self.state.graphic, g, g.label());
-        }
-
-        ui.separator();
-        ui.label("Points");
-        for &g in GraphicSidc::ALL_POINTS {
-            ui.selectable_value(&mut self.state.graphic, g, g.label());
-        }
-
-        ui.separator();
-        ui.label("Label");
-        ui.text_edit_singleline(&mut self.state.label);
-
-        ui.label("Stroke color");
-        ui.text_edit_singleline(&mut self.state.stroke);
-
-        if self.state.graphic.is_area() {
-            ui.label("Fill color");
-            ui.text_edit_singleline(&mut self.state.fill);
-        }
-
-        ui.label(format!(
-            "Click {} point(s) on map to place",
-            self.state.graphic.min_points()
-        ));
     }
 }

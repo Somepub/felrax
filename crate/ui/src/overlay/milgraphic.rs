@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use felrax_core::milgraphics::{Cp, MilGraphic, MilGraphicOptions};
-use galileo::control::{EventPropagation, MouseButton, UserEvent, UserEventHandler};
+use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::layer::FeatureId;
 use galileo::{Color, Map};
-use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Size, Vector2};
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geometry::Geom;
-use log::{debug, warn};
+use log::warn;
 use parking_lot::RwLock;
 
 use crate::components::milgraphic_builder::MilGraphicBuilderState;
@@ -72,7 +72,6 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         };
 
-        // Preview dot
         let draw_layer = layer_manager.set_draw_layer(map);
         let marker_diameter_px = screen_points_to_symbol_diameter_px(map, 7.0);
         let marker_radius_px = marker_diameter_px * 0.5;
@@ -113,11 +112,9 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         }
 
-        // Enough points — commit
         let state = meta.state.clone();
         let pts_map = meta.pending.clone();
 
-        // Remove preview dots
         {
             let mut l = draw_layer.write();
             for id in meta.temp_dot_ids.drain(..) {
@@ -128,14 +125,8 @@ pub fn create_graphic_handler(
 
         meta.reset();
         meta.mode = GraphicMode::None;
-        drop(meta);
 
-        // Work entirely in map coordinates — no map_to_screen, no screen space.
-        // Same pattern as drawing.rs: only screen_to_map, then pure map coords.
         let map_cps: Vec<Cp> = pts_map.iter().map(|p| Cp::new(p.x(), -p.y())).collect();
-
-        // Derive stroke width proportional to the distance between points.
-        // This makes the graphic look right regardless of zoom or DPI.
         let span = if map_cps.len() >= 2 {
             map_cps[0].dist(&map_cps[map_cps.len() - 1])
         } else {
@@ -167,7 +158,6 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         }
 
-        // Rebuild with points local to bbox origin for SVG rendering
         let local_pts: Vec<Cp> = map_cps
             .iter()
             .map(|p| Cp::new(p.x - bb.x1, p.y - bb.y1))
@@ -175,7 +165,6 @@ pub fn create_graphic_handler(
 
         let g = MilGraphic::with_options(state.graphic.sidc(), local_pts, opts);
 
-        // Rasterize: convert map-metre bbox to pixels using current resolution
         let resolution = map.view().resolution();
         let dpi = map.view().dpi_scale_factor() as f64;
         let supersample = 4.0;
@@ -195,12 +184,6 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         };
 
-        // Corners directly from the map-space bbox.
-        // SVG Y goes down, map Y goes up, so bb.y1 is map-bottom, bb.y2 is map-top.
-        // Wait — in map coords Y goes up, and our points are in map coords,
-        // so bb.y1 < bb.y2 means y1=south, y2=north. But SVG rendered top-down
-        // means the image top row = bb.y2 (north) and bottom row = bb.y1 (south).
-        // add_image vertex order: [bottom-left, top-left, top-right, bottom-right]
         let map_bl = Point2::new(bb.x1, -bb.y2);
         let map_tl = Point2::new(bb.x1, -bb.y1);
         let map_tr = Point2::new(bb.x2, -bb.y1);
