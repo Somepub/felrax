@@ -10,6 +10,7 @@ pub mod milsymbol_builder;
 mod plugins;
 mod scale_bar;
 mod settings_popup;
+pub mod smart_sidebar;
 mod tile_switch;
 mod toast;
 
@@ -27,6 +28,7 @@ pub use menu_icons::MenuIcons;
 pub use plugins::Plugins;
 pub use scale_bar::ScaleBar;
 pub use settings_popup::SettingsPopup;
+pub use smart_sidebar::SmartSidebar;
 pub use tile_switch::TileSwitch;
 pub use toast::Toast;
 

@@ -109,13 +109,6 @@ pub fn pickup_zone(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox:
     dashed_labeled_polygon(pts, opts.label.as_deref().unwrap_or("PZ"), opts, out, bbox);
 }
 
-pub fn generic_area(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
-    if pts.len() < 3 {
-        return;
-    }
-    labeled_polygon(pts, opts.label.as_deref().unwrap_or(""), opts, out, bbox);
-}
-
 pub fn obstacle_zone(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
     if pts.len() < 3 {
         return;
