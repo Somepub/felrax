@@ -1,6 +1,6 @@
 use eframe::egui::{
-    Align2, Area, Button, Color32, ColorImage, FontId, Frame, Id, Image, ImageSource, Order, Sense,
-    Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, vec2,
+    Align2, Area, Button, Color32, ColorImage, FontId, Frame, Id, Image, ImageSource, Order, Rect,
+    Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
 };
 use felrax_core::milsymbol::{DStandard, MilSymbol, MilSymbolOptions};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,8 @@ pub struct SmartSidebarSettings {
     pub gap: f32,
     pub handle_inset: f32,
     pub rail_inset: f32,
+    pub swipe_zone_width: f32,
+    pub swipe_threshold: f32,
 }
 
 impl Default for SmartSidebarSettings {
@@ -62,6 +64,8 @@ impl Default for SmartSidebarSettings {
             gap: 6.0,
             handle_inset: 10.0,
             rail_inset: 18.0,
+            swipe_zone_width: 24.0,
+            swipe_threshold: 40.0,
         }
     }
 }
@@ -116,11 +120,64 @@ impl SmartSidebar {
             item_added: false,
         };
 
+        let swipe_id = self.id.with("edge_swipe");
+        let screen = ui.ctx().screen_rect();
+        let zone_w = settings.swipe_zone_width;
+        let swipe_rect = match settings.edge {
+            SidebarEdge::Right => Rect::from_min_max(
+                pos2(screen.right() - zone_w, screen.top()),
+                pos2(screen.right(), screen.bottom()),
+            ),
+            SidebarEdge::Left => Rect::from_min_max(
+                pos2(screen.left(), screen.top()),
+                pos2(screen.left() + zone_w, screen.bottom()),
+            ),
+        };
+
+        let swipe_resp = ui.interact(swipe_rect, swipe_id, Sense::drag());
+        if swipe_resp.dragged() {
+            let delta_x = swipe_resp.drag_delta().x;
+            let acc_id = self.id.with("swipe_accum");
+            let mut acc: f32 = ui.ctx().data(|d| d.get_temp(acc_id).unwrap_or(0.0));
+            acc += delta_x;
+            ui.ctx().data_mut(|d| d.insert_temp(acc_id, acc));
+
+            let inward = match settings.edge {
+                SidebarEdge::Right => acc < -settings.swipe_threshold,
+                SidebarEdge::Left => acc > settings.swipe_threshold,
+            };
+            let outward = match settings.edge {
+                SidebarEdge::Right => acc > settings.swipe_threshold,
+                SidebarEdge::Left => acc < -settings.swipe_threshold,
+            };
+
+            if !open && inward {
+                open = true;
+                ui.ctx().data_mut(|d| d.insert_temp(open_id, true));
+                ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0_f32));
+                selection.clicked = true;
+                selection.open_changed = true;
+                ui.ctx().request_repaint();
+            } else if open && outward {
+                open = false;
+                ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
+                ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0_f32));
+                selection.clicked = true;
+                selection.open_changed = true;
+                ui.ctx().request_repaint();
+            }
+        }
+        if swipe_resp.drag_stopped() {
+            let acc_id = self.id.with("swipe_accum");
+            ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0_f32));
+        }
+
         Area::new(self.id.with("handle"))
             .order(Order::Foreground)
             .anchor(settings.edge.align2(), [0.0, 0.0])
             .show(ui.ctx(), |ui| {
-                let (rect, resp) = ui.allocate_exact_size(settings.handle_size, Sense::click());
+                let (rect, resp) =
+                    ui.allocate_exact_size(settings.handle_size, Sense::click_and_drag());
 
                 let fill = Color32::from_rgba_unmultiplied(80, 80, 80, settings.alpha);
                 let stroke = Stroke::new(1.0, Color32::from_white_alpha(80));
@@ -145,6 +202,43 @@ impl SmartSidebar {
                     selection.clicked = true;
                     selection.open_changed = true;
                     ui.ctx().request_repaint();
+                }
+
+                if resp.dragged() {
+                    let delta_x = resp.drag_delta().x;
+                    let acc_id = self.id.with("handle_swipe_accum");
+                    let mut acc: f32 = ui.ctx().data(|d| d.get_temp(acc_id).unwrap_or(0.0));
+                    acc += delta_x;
+                    ui.ctx().data_mut(|d| d.insert_temp(acc_id, acc));
+
+                    let inward = match settings.edge {
+                        SidebarEdge::Right => acc < -settings.swipe_threshold,
+                        SidebarEdge::Left => acc > settings.swipe_threshold,
+                    };
+                    let outward = match settings.edge {
+                        SidebarEdge::Right => acc > settings.swipe_threshold,
+                        SidebarEdge::Left => acc < -settings.swipe_threshold,
+                    };
+
+                    if !open && inward {
+                        open = true;
+                        ui.ctx().data_mut(|d| d.insert_temp(open_id, true));
+                        ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0_f32));
+                        selection.clicked = true;
+                        selection.open_changed = true;
+                        ui.ctx().request_repaint();
+                    } else if open && outward {
+                        open = false;
+                        ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
+                        ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0_f32));
+                        selection.clicked = true;
+                        selection.open_changed = true;
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if resp.drag_stopped() {
+                    let acc_id = self.id.with("handle_swipe_accum");
+                    ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0_f32));
                 }
             });
 
@@ -215,7 +309,6 @@ impl SmartSidebar {
                                         },
                                     );
 
-                                    // Accept drop on filled cell → replace item
                                     if let Some(dropped) =
                                         resp.response.dnd_release_payload::<MilSymbolDragPayload>()
                                     {
