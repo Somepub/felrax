@@ -10,7 +10,7 @@ use felrax_core::device::Device;
 use felrax_core::plugin::discover::PluginDiscovery;
 use galileo::Map;
 use galileo::error::GalileoError;
-use galileo_types::cartesian::CartesianPoint2d as _;
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use log::{debug, error};
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -205,6 +205,30 @@ impl eframe::App for FelraxUi {
             .frame(get_main_frame())
             .show(ctx, |ui| {
                 EguiMap::new(&mut self.map_state).show_ui(ui);
+
+                if ui.input(|i| i.pointer.any_click()) {
+                    if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                        let map_rect = ui.max_rect();
+
+                        let screen_pt = Point2::new(
+                            (pos.x - map_rect.left()) as f64,
+                            (pos.y - map_rect.top()) as f64,
+                        );
+
+                        let map = self.map_state.map_mut();
+
+                        let overlay = self.overlay_state.read();
+                        let clicked =
+                            overlay
+                                .pli
+                                .read()
+                                .handle_bubble_click(map, screen_pt, &overlay.chat);
+
+                        if clicked {
+                            map.redraw();
+                        }
+                    }
+                }
 
                 MenuIcons::new(self.menu_state.clone()).show(ui);
 

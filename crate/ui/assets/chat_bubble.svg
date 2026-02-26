@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+
+  <path
+        d="
+      M 64 64
+      H 448
+      A 32 32 0 0 1 480 96
+      V 288
+      A 32 32 0 0 1 448 320
+      H 250
+      C 235 320 220 335 210 360
+      C 200 385 180 420 155 455
+      C 170 410 175 370 170 340
+      C 165 320 150 320 130 320
+      H 64
+      A 32 32 0 0 1 32 288
+      V 96
+      A 32 32 0 0 1 64 64
+      Z
+    "
+        fill="white"
+        stroke="black"
+        stroke-width="32"
+        stroke-linejoin="round"
+    />
+
+  <circle cx="170" cy="190" r="32" fill="black" />
+  <circle cx="256" cy="190" r="32" fill="black" />
+  <circle cx="342" cy="190" r="32" fill="black" />
+
+</svg>
