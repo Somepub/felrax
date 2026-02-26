@@ -11,6 +11,7 @@ use parking_lot::RwLock;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::overlay::chat::ChatHandle;
 use crate::overlay::layer::{LayerManager, PliFeature, PliLayer};
 use crate::overlay::screen_points_to_symbol_diameter_px;
 use crate::symbols::pli_point::PliArrowSymbol;
@@ -21,8 +22,8 @@ const REMOVE_SECS: u64 = 30 * 60;
 const TICK_INTERVAL_SECS: u64 = 10;
 
 pub struct Pli {
-    layer: Option<PliLayer>,
-    features: HashMap<String, FeatureId>,
+    pub layer: Option<PliLayer>,
+    pub features: HashMap<String, FeatureId>,
     entries: HashMap<String, PliEntry>,
     last_seen: HashMap<String, Instant>,
     last_tick: Instant,
@@ -45,7 +46,7 @@ impl Pli {
         }
     }
 
-    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager) {
+    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager, chat: ChatHandle) {
         if self.layer.is_some() {
             return;
         }
@@ -54,7 +55,7 @@ impl Pli {
 
         let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
 
-        let symbol = PliArrowSymbol::new(size_px);
+        let symbol = PliArrowSymbol::new(size_px, chat);
         let layer = manager.set_pli_layer(map, symbol);
 
         self.layer = Some(layer);
@@ -173,5 +174,56 @@ impl Pli {
         }
 
         changed
+    }
+
+    pub fn handle_bubble_click(
+        &self,
+        map: &galileo::Map,
+        screen_pos: galileo_types::cartesian::Point2<f64>,
+        chat: &ChatHandle,
+    ) -> bool {
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+
+        let layer_read = layer.read();
+
+        for (uid, feature_id) in &self.features {
+            let Some(feature) = layer_read.features().get(*feature_id) else {
+                continue;
+            };
+
+            let galileo_types::geometry::Geom::Point(p) = feature.geom else {
+                continue;
+            };
+
+            let Some(screen_anchor) = map.view().map_to_screen(p) else {
+                continue;
+            };
+
+            let symbol_size = crate::overlay::screen_points_to_symbol_diameter_px(map, 7.0);
+
+            let bubble_size = symbol_size * 5.0;
+            let offset_y = symbol_size * 1.2;
+
+            let center_x = screen_anchor.x();
+            let center_y = screen_anchor.y() + offset_y as f64;
+
+            let half = bubble_size as f64 * 0.5;
+
+            if screen_pos.x() >= center_x - half
+                && screen_pos.x() <= center_x + half
+                && screen_pos.y() >= center_y - half
+                && screen_pos.y() <= center_y + half
+            {
+                let mut chat_write = chat.write();
+                chat_write.active_uid = Some(uid.clone());
+                chat_write.opened_at = Some(std::time::Instant::now());
+
+                return true;
+            }
+        }
+
+        false
     }
 }
