@@ -136,6 +136,15 @@ impl Sdk {
                     })),
                 })
             }
+            Some(crate::felrax_message::event::Ev::ChatMessage(msg)) => Some(Envelope {
+                version: env.version,
+                uid: env.uid,
+                ts: env.ts,
+                sender_uid: env.sender_uid,
+                body: Some(envelope::Body::Command(Command {
+                    cmd: Some(crate::felrax_message::command::Cmd::ChatMessage(msg)),
+                })),
+            }),
             _ => None,
         }
     }

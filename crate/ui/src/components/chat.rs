@@ -2,28 +2,36 @@ use eframe::egui::{
     self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, Window,
     pos2,
 };
-use eframe::wgpu::wgc::id::markers::Device;
+use felrax_core::device::Device;
+use felrax_core::plugin::bus::PluginBus;
 use galileo::Map;
 use galileo_types::{cartesian::CartesianPoint2d as _, geometry::Geom};
-use serde_json::de;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::overlay::OverlayHandle;
 use crate::overlay::chat::ChatMessage;
 use crate::util::input::chat_input;
+use crate::util::plugin::publish_chat_message;
 
 pub struct Chat {
     overlay_state: OverlayHandle,
     input_buffer: String,
     device: Device,
+    plugin_bus: Option<Arc<PluginBus>>,
 }
 
 impl Chat {
-    pub fn new(overlay_state: OverlayHandle, device: Device) -> Self {
+    pub fn new(
+        overlay_state: OverlayHandle,
+        device: Device,
+        plugin_bus: Option<Arc<PluginBus>>,
+    ) -> Self {
         Self {
             overlay_state,
             input_buffer: String::new(),
             device,
+            plugin_bus,
         }
     }
 
@@ -172,7 +180,7 @@ impl Chat {
                             );
 
                             if let Some(bus) = &self.plugin_bus {
-                                publish_chat_message(bus, &self.sender_uid, &uid, &text);
+                                publish_chat_message(bus, &self.device.uid, &uid, &text);
                             }
 
                             self.input_buffer.clear();

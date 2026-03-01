@@ -144,7 +144,7 @@ impl FelraxUi {
             }
         }
 
-        let chat = Chat::new(overlay_state.clone());
+        let chat = Chat::new(overlay_state.clone(), device.clone(), plugin_bus.clone());
 
         Self {
             map_state,

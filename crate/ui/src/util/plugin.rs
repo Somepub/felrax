@@ -23,7 +23,7 @@ use short_uuid::short;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
-    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter,
+    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, chat, screen_px_to_symbol_diameter,
 };
 
 #[derive(Default)]
@@ -79,6 +79,8 @@ pub fn apply_plugin_command(
                 }
             }
 
+            Some(command::Cmd::ChatMessage(_)) => {}
+
             None => return Err(PluginError::InvalidPluginCommand),
         },
 
@@ -90,7 +92,7 @@ pub fn apply_plugin_command(
 
                 overlay_state.read().chat.write().push_message(
                     env.sender_uid.clone(),
-                    crate::overlay::chat::ChatMessage {
+                    chat::ChatMessage {
                         text: msg.message,
                         timestamp: std::time::Instant::now(),
                         from_self: false,
