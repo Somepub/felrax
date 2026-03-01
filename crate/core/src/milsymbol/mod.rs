@@ -1,17 +1,19 @@
 // Ported from https://github.com/spatialillusions/milsymbol (JS → Rust).
-
-mod bbox;
 mod colors;
 mod geo;
+mod icon_data;
 mod meta;
 mod modifiers;
 mod render;
+mod sets;
+mod tables;
 mod text;
 mod types;
 
-pub use bbox::BBox;
 pub use colors::ColorMode;
 pub use meta::SymbolMetadata;
+pub use sets::*;
+pub use tables::*;
 pub use types::*;
 
 use std::fmt::Write as _;
@@ -19,10 +21,33 @@ use std::fmt::Write as _;
 use colors::*;
 use geo::*;
 use meta::*;
-use modifiers::*;
-use render::*;
 
-use crate::milsymbol::text::build_text_fields;
+/// Look up the static icon SVG snippet for a given symbol.
+/// `number_sidc` selects the lookup key prefix: "A" for APP-6D, "M" for 2525D.
+/// Returns the SVG inner content with `stroke="black"` / `fill="black"` placeholders.
+pub(crate) fn lookup_icon(number_sidc: bool, standard: DStandard, symbol_set: &str, code6: &str) -> Option<&'static str> {
+    if !number_sidc || symbol_set.is_empty() || code6.len() < 6 {
+        return None;
+    }
+    let prefix = match standard {
+        DStandard::App6D => "A",
+        DStandard::MilStd2525D => "M",
+    };
+    // Build composite key: prefix + symbol_set  (e.g. "A10", "M15")
+    let mut key = [0u8; 4];
+    let pk = prefix.as_bytes();
+    let sk = symbol_set.as_bytes();
+    if pk.len() + sk.len() > 4 { return None; }
+    key[..pk.len()].copy_from_slice(pk);
+    key[pk.len()..pk.len() + sk.len()].copy_from_slice(sk);
+    let key_str = std::str::from_utf8(&key[..pk.len() + sk.len()]).ok()?;
+
+    icon_data::ICON_DATA
+        .binary_search_by(|&(ss, c6, _)| ss.cmp(key_str).then(c6.cmp(code6)))
+        .ok()
+        .map(|i| icon_data::ICON_DATA[i].2)
+}
+use render::*;
 
 #[derive(Debug, Clone)]
 pub struct TextFields {
@@ -93,6 +118,7 @@ pub struct MilSymbolOptions {
     pub fill: bool,
     pub frame: bool,
     pub icon: bool,
+    pub standard: DStandard,
     pub color_mode: ColorMode,
     pub stroke_width: f64,
     pub outline_width: f64,
@@ -115,6 +141,7 @@ impl Default for MilSymbolOptions {
             fill: true,
             frame: true,
             icon: true,
+            standard: DStandard::App6D,
             color_mode: ColorMode::Light,
             stroke_width: 4.0,
             outline_width: 0.0,
@@ -150,9 +177,16 @@ impl MilSymbol {
     }
 
     pub fn with_options(sidc: &str, opts: MilSymbolOptions) -> Self {
-        let clean = sidc.replace('*', "-").replace(' ', "");
+        let mut clean = sidc.replace('*', "-").replace(' ', "");
+
+        let bytes = clean.as_bytes();
+        let is_num = bytes.len() >= 2 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit();
+        if is_num {
+            clean = clean.replace('-', "");
+        }
+
         let meta = parse_sidc(&clean, &opts);
-        let mut s = Self {
+        let mut output_sidc = Self {
             sidc: clean,
             options: opts,
             metadata: meta,
@@ -162,34 +196,28 @@ impl MilSymbol {
             anchor_x: 0.0,
             anchor_y: 0.0,
         };
-        s.build();
-        s
+        output_sidc.build();
+        output_sidc
     }
 
     pub fn sidc(&self) -> &str {
         &self.sidc
     }
-
     pub fn metadata(&self) -> &SymbolMetadata {
         &self.metadata
     }
-
     pub fn width(&self) -> f64 {
         self.width
     }
-
     pub fn height(&self) -> f64 {
         self.height
     }
-
     pub fn anchor(&self) -> (f64, f64) {
         (self.anchor_x, self.anchor_y)
     }
-
     pub fn as_svg(&self) -> &str {
         &self.svg
     }
-
     pub fn into_svg(self) -> String {
         self.svg
     }
@@ -210,7 +238,6 @@ impl MilSymbol {
         } else {
             ""
         };
-
         let frame_col: &str = if self.metadata.frame {
             if self.metadata.fill && !self.options.mono_color {
                 "black"
@@ -223,88 +250,37 @@ impl MilSymbol {
             ""
         };
 
-        let mut elems: Vec<Elem> = Vec::with_capacity(16);
-        let mut bbox = geom.bbox;
         let sw = if self.options.size >= 10.0 {
             self.options.stroke_width
         } else {
             10.0
         };
 
-        build_outline(&self.options, &geom, frame_col, sw, &mut elems);
-        build_frame(
+        let mut builder = SymbolBuilder::new(
             &self.metadata,
             &self.options,
             &geom,
             fill_col,
             frame_col,
             sw,
-            &mut elems,
         );
-        build_dimension_decorators(&self.metadata, frame_col, &mut elems);
-        build_not_present_overlay(&self.metadata, &self.options, &geom, &mut elems);
-        build_dimension_unknown(&self.metadata, frame_col, &mut elems);
-        build_context_letter(&self.metadata, &geom, frame_col, &mut elems, &mut bbox);
-        build_hq_staff(
-            &self.metadata,
-            &self.options,
-            &geom,
-            frame_col,
-            &mut elems,
-            &mut bbox,
-        );
-        build_task_force(
-            &self.metadata,
-            &geom,
-            frame_col,
-            &self.options,
-            &mut elems,
-            &mut bbox,
-        );
-        build_installation(
-            &self.metadata,
-            &self.options,
-            &geom,
-            frame_col,
-            aff,
-            &mut elems,
-            &mut bbox,
-        );
-        build_feint_dummy(
-            &self.metadata,
-            &self.options,
-            &geom,
-            frame_col,
-            &mut elems,
-            &mut bbox,
-        );
+        builder
+            .outline()
+            .frame()
+            .icon()
+            .dimension_decorators()
+            .not_present_overlay()
+            .dimension_unknown()
+            .context_letter()
+            .hq_staff()
+            .task_force()
+            .installation()
+            .feint_dummy()
+            .modifiers()
+            .text_fields();
 
-        if let Some(ech) = self.metadata.echelon {
-            let ip = if self.metadata.installation {
-                15.0
-            } else {
-                0.0
-            };
-            push_echelon(&mut elems, &mut bbox, ech, &geom.bbox, frame_col, sw, ip);
-        }
-        if let Some(mob) = self.metadata.mobility {
-            push_mobility(&mut elems, &mut bbox, mob, &geom.bbox, frame_col, sw);
-        }
-        if let Some(cond) = self.metadata.condition {
-            push_condition(
-                &mut elems,
-                &mut bbox,
-                cond,
-                &geom.bbox,
-                frame_col,
-                self.options.stroke_width,
-                self.metadata.fill,
-                !self.options.mono_color,
-                self.metadata.mobility.is_some(),
-            );
-        }
-
-        build_text_fields(&self.options, &geom.bbox, frame_col, &mut elems, &mut bbox);
+        let bbox = builder.bbox;
+        let elems = builder.elems;
 
         let sw2 = self.options.stroke_width * 2.0;
         let ow2 = self.options.outline_width * 2.0;
@@ -314,16 +290,19 @@ impl MilSymbol {
         self.height = base_h * self.options.size / 100.0;
 
         let anchor = if self.metadata.headquarters {
-            (geom.bbox.x1, geom.bbox.y2 + self.options.hq_staff_length)
+            (
+                geom.bbox.x1(),
+                geom.bbox.y2() + self.options.hq_staff_length,
+            )
         } else {
             (100.0, 100.0)
         };
         let margin = self.options.stroke_width + self.options.outline_width;
-        self.anchor_x = (anchor.0 - bbox.x1 + margin) * self.options.size / 100.0;
-        self.anchor_y = (anchor.1 - bbox.y1 + margin) * self.options.size / 100.0;
+        self.anchor_x = (anchor.0 - bbox.x1() + margin) * self.options.size / 100.0;
+        self.anchor_y = (anchor.1 - bbox.y1() + margin) * self.options.size / 100.0;
 
-        let vb_x = bbox.x1 - margin;
-        let vb_y = bbox.y1 - margin;
+        let vb_x = bbox.x1() - margin;
+        let vb_y = bbox.y1() - margin;
         let mut svg = String::with_capacity(2048);
         let _ = write!(
             svg,

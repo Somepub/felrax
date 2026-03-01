@@ -20,7 +20,8 @@ If you want it to work on Android emulator add ``` -t x86_64 ```
 After that you can run the application from the Android Studio.
 
 ## Windows
-gcc/gcc++ compiler
+gcc/gcc++ compiler (?)
+clang (?)
 protobuf-compiler
 
 ## Debian
@@ -33,6 +34,8 @@ sudo apt install \
   libsystemd-dev \
   protobuf-compiler \
   libprotobuf-dev \
+  clang \
+  libclang-dev \
   gpsd \
   gpsd-clients
 ```
@@ -72,7 +75,7 @@ If something missing - add it
 - Groups system (?)
 - README for plugins, SDK
 - Features sizes differ from platform
-- Tactical symbols
+- Tactical graphics
 - Add more drawing features
 - Feature info (on click)
 - Better style (use material design?)

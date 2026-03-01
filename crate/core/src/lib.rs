@@ -7,6 +7,8 @@ pub mod android_ime;
 
 pub mod device;
 pub mod gps;
+pub mod milgraphics;
 pub mod milsymbol;
 pub mod plugin;
 pub mod text;
+pub mod util;
