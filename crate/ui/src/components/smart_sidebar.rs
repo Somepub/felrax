@@ -121,7 +121,7 @@ impl SmartSidebar {
         };
 
         let swipe_id = self.id.with("edge_swipe");
-        let screen = ui.ctx().screen_rect();
+        let screen = ui.ctx().content_rect();
         let zone_w = settings.swipe_zone_width;
         let swipe_rect = match settings.edge {
             SidebarEdge::Right => Rect::from_min_max(
@@ -461,6 +461,117 @@ impl SmartSidebar {
             FontId::proportional(11.0),
             Color32::from_white_alpha(220),
         );
+    }
+}
+
+pub struct SmartSidebarWidget;
+
+impl SmartSidebarWidget {
+    pub fn show(
+        ui: &mut Ui,
+        marker_meta: &crate::overlay::marker::MarkerMetaHandle,
+        layer_manager: &crate::overlay::layer::LayerManager,
+        map: &mut galileo::Map,
+        plugin_bus: Option<&felrax_core::plugin::bus::PluginBus>,
+        device_uid: &str,
+    ) {
+        use galileo_types::cartesian::CartesianPoint2d as _;
+
+        let items_id = Id::new("smart_sidebar_items");
+        let settings_id = Id::new("smart_sidebar_settings");
+
+        let mut items: Vec<SmartSidebarItem> = ui
+            .ctx()
+            .data_mut(|d| d.get_persisted(items_id).unwrap_or_default());
+        let mut settings: SmartSidebarSettings = ui
+            .ctx()
+            .data_mut(|d| d.get_persisted(settings_id).unwrap_or_default());
+
+        let sel = SmartSidebar::new("smart_sidebar_main").show(ui, &mut settings, &mut items);
+
+        if let Some(ix) = sel.item_index {
+            if let Some(sidc) = items.get(ix).and_then(|it| it.sidc.clone()) {
+                let mut meta = marker_meta.write();
+                meta.mode = crate::overlay::marker::MarkerMode::MilSymbol;
+                meta.sidc = Some(sidc);
+            }
+        }
+
+        let map_rect = ui.max_rect();
+        let map_drop_resp = ui.interact(map_rect, Id::new("milsym_map_drop"), Sense::hover());
+        if let Some(payload) = map_drop_resp.dnd_release_payload::<MilSymbolDragPayload>() {
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                let screen_pt = galileo_types::cartesian::Point2::new(
+                    (pos.x - map_rect.left()) as f64,
+                    (pos.y - map_rect.top()) as f64,
+                );
+
+                if let Some(position) = map.view().screen_to_map(screen_pt) {
+                    use crate::overlay::{
+                        LayerType, Overlay, ShapeFeature, ShapeStyle,
+                        screen_points_to_symbol_diameter_px,
+                    };
+                    use galileo_types::cartesian::{Size, Vector2};
+                    use galileo_types::geometry::Geom;
+
+                    let size = screen_points_to_symbol_diameter_px(map, 19.0) as f64;
+
+                    let opts = felrax_core::milsymbol::MilSymbolOptions {
+                        size,
+                        text_outline_color: "white".to_string(),
+                        text_outline_width: 12.0,
+                        ..Default::default()
+                    };
+                    let sym = felrax_core::milsymbol::MilSymbol::with_options(&payload.sidc, opts);
+
+                    let w = sym.width().ceil() as u32;
+                    let h = sym.height().ceil() as u32;
+
+                    if w > 0 && h > 0 {
+                        if let Some(image) =
+                            crate::overlay::marker::rasterize_svg(sym.as_svg(), w, h)
+                        {
+                            let (ax, ay) = sym.anchor();
+                            let anchor_x = ax as f32 / w as f32;
+                            let anchor_y = ay as f32 / h as f32;
+
+                            let marker_id = Overlay::add_shape(
+                                layer_manager,
+                                map,
+                                LayerType::Marker,
+                                ShapeFeature {
+                                    geom: Geom::Point(position),
+                                    style: ShapeStyle::ScreenImage {
+                                        image,
+                                        anchor: Vector2::new(anchor_x, anchor_y),
+                                        size: Size::new(w, h),
+                                    },
+                                },
+                            );
+
+                            if let Some(bus) = plugin_bus {
+                                let env = crate::overlay::marker::feature_added_milsymbol(
+                                    device_uid,
+                                    &marker_id.uuid_string(),
+                                    position.x(),
+                                    position.y(),
+                                    size as f32,
+                                    &payload.sidc,
+                                );
+                                bus.publish_event(env);
+                            }
+
+                            map.redraw();
+                        }
+                    }
+                }
+            }
+        }
+
+        ui.ctx().data_mut(|d| {
+            d.insert_persisted(items_id, items);
+            d.insert_persisted(settings_id, settings);
+        });
     }
 }
 

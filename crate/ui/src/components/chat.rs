@@ -1,5 +1,6 @@
 use eframe::egui::{
-    self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, Vec2, Window, pos2,
+    self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, Window,
+    pos2,
 };
 use galileo::Map;
 use galileo_types::{cartesian::CartesianPoint2d as _, geometry::Geom};
@@ -74,7 +75,7 @@ impl Chat {
         #[cfg(target_os = "android")]
         let chat_window_h = 220.0;
 
-        let response = Window::new(RichText::new(header_text).size(14.0).strong())
+        Window::new(RichText::new(header_text).size(14.0).strong())
             .collapsible(false)
             .resizable(false)
             .fixed_pos(window_pos)
@@ -100,7 +101,7 @@ impl Chat {
                     rect.max,
                 );
 
-                ui.allocate_ui_at_rect(messages_rect, |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(messages_rect), |ui| {
                     ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
                         for msg in &messages {
                             let bubble_color = if msg.from_self {
@@ -134,7 +135,7 @@ impl Chat {
                     });
                 });
 
-                ui.allocate_ui_at_rect(input_rect, |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(input_rect), |ui| {
                     ui.horizontal(|ui| {
                         let input_width = ui.available_width() - 40.0;
 

@@ -12,6 +12,7 @@ thiserror = { workspace = true }
 parking_lot = { workspace = true }
 serde_json = { workspace = true }
 galileo = { workspace = true }
+uuid = { workspace = true }
 lazy_static = "1.5.0"
 rand = "0.9.2"
 crossbeam-channel = "0.5.15"

@@ -17,15 +17,11 @@ use galileo::{
     Color, Map,
     decoded_image::DecodedImage,
     layer::{FeatureId, feature_layer::Feature},
-    render::{
-        point_paint::MarkerStyle,
-        render_bundle::RenderBundle,
-        text::{FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment},
-    },
+    render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
 use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2, Point3, Size, Vector2},
+    cartesian::{Point2, Point3, Size, Vector2},
     geometry::Geom,
 };
 use parking_lot::RwLock;

@@ -1,4 +1,4 @@
-use std::{sync::mpsc::Receiver, time::Instant};
+use std::sync::mpsc::Receiver;
 
 use eframe::egui::Context;
 use felrax_core::{device::Device, gps::GpsLocation, plugin::bus::PluginBus};
@@ -9,7 +9,7 @@ use parking_lot::RwLock;
 use crate::{
     components::Toast,
     overlay::OverlayHandle,
-    util::plugin::{PluginFeatureIndex, apply_plugin_command, feature_added_pli},
+    util::plugin::{PluginFeatureIndex, apply_plugin_command},
 };
 
 pub trait PollingAccess {
@@ -26,13 +26,7 @@ pub trait PollingAccess {
 
     fn with_gps_ctx<R>(
         &mut self,
-        f: impl FnOnce(
-            Option<&PluginBus>,
-            &Device,
-            &OverlayHandle,
-            &Receiver<GpsLocation>,
-            &mut Option<RwLock<GpsLocation>>,
-        ) -> R,
+        f: impl FnOnce(&OverlayHandle, &Receiver<GpsLocation>, &mut Option<RwLock<GpsLocation>>) -> R,
     ) -> R;
 }
 
@@ -53,8 +47,8 @@ pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
         },
     );
 
-    let gps_changed = ui.with_gps_ctx(|plugin_bus, device, overlay_state, gps_rx, current_gps| {
-        poll_gps(plugin_bus, device, overlay_state, gps_rx, current_gps)
+    let gps_changed = ui.with_gps_ctx(|overlay_state, gps_rx, current_gps| {
+        poll_gps(overlay_state, gps_rx, current_gps)
     });
 
     let need_redraw = plugin_changed || gps_changed;
@@ -71,8 +65,6 @@ pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
 }
 
 pub fn poll_gps(
-    plugin_bus: Option<&PluginBus>,
-    device: &Device,
     overlay_state: &OverlayHandle,
     gps_rx: &Receiver<GpsLocation>,
     current_gps: &mut Option<RwLock<GpsLocation>>,
@@ -100,20 +92,6 @@ pub fn poll_gps(
         None => {
             *current_gps = Some(RwLock::new(loc.clone()));
         }
-    }
-
-    if let Some(bus) = plugin_bus {
-        let env = feature_added_pli(
-            &device.uid,
-            &device.uid,
-            loc.latitude,
-            loc.longitude,
-            device.callsign.clone(),
-            device.callsign.clone(),
-            Instant::now().elapsed().as_secs(),
-        );
-
-        bus.publish_event(env);
     }
 
     true
