@@ -1,4 +1,4 @@
-use std::sync::mpsc::Receiver;
+use std::{sync::mpsc::Receiver, time::Instant};
 
 use eframe::egui::Context;
 use felrax_core::{device::Device, gps::GpsLocation, plugin::bus::PluginBus};
@@ -110,6 +110,7 @@ pub fn poll_gps(
             loc.longitude,
             device.callsign.clone(),
             device.callsign.clone(),
+            Instant::now().elapsed().as_secs(),
         );
 
         bus.publish_event(env);

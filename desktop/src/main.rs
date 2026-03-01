@@ -7,8 +7,8 @@ use felrax_core::{
     plugin::{init_host_bus, ipc::run_host_ipc},
 };
 use felrax_ui::{
-    FelraxUi, create_draw_handler, create_graphic_handler, create_marker_handler,
-    create_selection_handler,
+    BubbleClickHandler, FelraxUi, create_draw_handler, create_graphic_handler,
+    create_marker_handler, create_selection_handler,
 };
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
@@ -107,6 +107,9 @@ fn main() {
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
             Box::new(graphic_handler) as Box<dyn UserEventHandler>,
             Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
+            Box::new(BubbleClickHandler {
+                overlay: overlay_state.clone(),
+            }),
         ])
         .with_app_name("Felrax")
         .with_app_builder(move |map_state, cc| {

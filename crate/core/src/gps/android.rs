@@ -40,6 +40,10 @@ pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) {
 }
 
 mod android_gps {
+    use crate::felrax_message::feature::Geom;
+    use crate::felrax_message::{Feature, Pli, Point};
+    use crate::plugin::get_host_bus;
+
     use super::*;
     use jni::JNIEnv;
     use jni::objects::{JClass, JValue};
@@ -172,6 +176,48 @@ mod android_gps {
             if let Some(cb) = cb_arc.lock().unwrap().as_ref() {
                 cb(location);
             }
+        }
+
+        let bus = get_host_bus();
+        let device = bus.device();
+
+        let feature = Feature {
+            uid: v4(),
+            style: None,
+            pos: Some(Point {
+                lat: location.latitude,
+                lon: location.longitude,
+            }),
+            geom: Some(Geom::Pli(Pli {
+                uid: device.uid.clone(),
+                callsign: device.callsign.clone(),
+                ts: location.timestamp,
+            })),
+        };
+
+        let env = Envelope {
+            version: Version::Version1 as i32,
+            uid: format!("env_{}", location.timestamp),
+            ts: Some(now_ts()),
+            sender_uid: device.uid.clone(),
+            body: Some(envelope::Body::Event(Event {
+                ev: Some(event::Ev::FeatureAdded(FeatureAdded {
+                    feature: Some(feature),
+                })),
+            })),
+        };
+
+        let _ = bus.publish_event(env);
+    }
+
+    fn now_ts() -> Timestamp {
+        let d = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+
+        Timestamp {
+            seconds: d.as_secs() as i64,
+            nanos: 0,
         }
     }
 }

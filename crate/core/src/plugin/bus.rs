@@ -21,8 +21,7 @@ struct Inner {
     tx_evt: Sender<Vec<u8>>,
     rx_evt: Receiver<Vec<u8>>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
-    // Maybe i do smth with it later
-    _device: Device,
+    device: Device,
 }
 
 impl PluginBus {
@@ -37,7 +36,7 @@ impl PluginBus {
                 tx_evt,
                 rx_evt,
                 on_wake: RwLock::new(None),
-                _device: device.clone(),
+                device: device.clone(),
             }),
         }
     }
@@ -116,6 +115,10 @@ impl PluginBus {
         let mut out = Vec::with_capacity(env.encoded_len());
         let _ = env.encode(&mut out);
         out
+    }
+
+    pub fn device(&self) -> Device {
+        self.inner.device.clone()
     }
 }
 

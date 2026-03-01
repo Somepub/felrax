@@ -21,6 +21,7 @@ use thiserror::Error;
 pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
 pub use overlay::milgraphic::create_graphic_handler;
+pub use overlay::pli::BubbleClickHandler;
 pub use overlay::selection::create_selection_handler;
 
 use felrax_core::gps::GpsLocation;
@@ -31,7 +32,8 @@ use eframe::egui::{Align2, CentralPanel, Context, Direction, Id, Sense};
 use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::{
-    FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, Plugins, ScaleBar, SettingsPopup,
+    Chat, FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, Plugins, ScaleBar,
+    SettingsPopup,
 };
 use crate::util::plugin::PluginFeatureIndex;
 use crate::util::polling;
@@ -66,6 +68,7 @@ pub struct FelraxUi {
     plugin_bus: Option<Arc<PluginBus>>,
     plugin_index: PluginFeatureIndex,
     device: Device,
+    chat: Chat,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
@@ -152,6 +155,8 @@ impl FelraxUi {
             }
         }
 
+        let chat = Chat::new(overlay_state.clone());
+
         Self {
             map_state,
             storage,
@@ -164,6 +169,7 @@ impl FelraxUi {
             base_tile,
             plugin_bus,
             plugin_index,
+            chat,
         }
     }
 }
@@ -207,25 +213,34 @@ impl eframe::App for FelraxUi {
                 EguiMap::new(&mut self.map_state).show_ui(ui);
 
                 if ui.input(|i| i.pointer.any_click()) {
-                    if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                        let map_rect = ui.max_rect();
+                    let pointer_over_ui = ui.ctx().is_pointer_over_area();
 
-                        let screen_pt = Point2::new(
-                            (pos.x - map_rect.left()) as f64,
-                            (pos.y - map_rect.top()) as f64,
-                        );
+                    if !pointer_over_ui {
+                        if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                            let map_rect = ui.max_rect();
 
-                        let map = self.map_state.map_mut();
+                            let screen_pt = Point2::new(
+                                (pos.x - map_rect.left()) as f64,
+                                (pos.y - map_rect.top()) as f64,
+                            );
 
-                        let overlay = self.overlay_state.read();
-                        let clicked =
-                            overlay
-                                .pli
-                                .read()
-                                .handle_bubble_click(map, screen_pt, &overlay.chat);
+                            let map = self.map_state.map_mut();
 
-                        if clicked {
-                            map.redraw();
+                            let overlay = self.overlay_state.read();
+
+                            let clicked_bubble = overlay.pli.read().handle_bubble_click(
+                                map,
+                                screen_pt,
+                                &overlay.chat,
+                            );
+
+                            if !clicked_bubble {
+                                overlay.chat.write().active_uid = None;
+                            }
+
+                            if clicked_bubble {
+                                map.redraw();
+                            }
                         }
                     }
                 }
@@ -281,6 +296,8 @@ impl eframe::App for FelraxUi {
                 Info::new(self.current_gps.as_ref(), self.device.clone()).show(ui);
 
                 SettingsPopup::new(self.menu_state.clone()).show(ui, &mut self.device);
+
+                self.chat.show(ui, self.map_state.map());
 
                 // TODO:: Refactor
                 let sidebar_items_id = Id::new("smart_sidebar_items");
