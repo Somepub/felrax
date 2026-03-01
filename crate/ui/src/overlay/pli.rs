@@ -1,5 +1,6 @@
 use eframe::egui::ahash::{HashMap, HashMapExt as _};
 use galileo::Map;
+use galileo::control::{EventPropagation, MouseButton, UserEvent, UserEventHandler};
 use galileo::layer::FeatureId;
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geo::impls::GeoPoint2d;
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::overlay::chat::ChatHandle;
 use crate::overlay::layer::{LayerManager, PliFeature, PliLayer};
-use crate::overlay::screen_points_to_symbol_diameter_px;
+use crate::overlay::{OverlayHandle, screen_points_to_symbol_diameter_px};
 use crate::symbols::pli_point::PliArrowSymbol;
 use felrax_core::felrax_message::Pli as PliEntry;
 
@@ -46,7 +47,7 @@ impl Pli {
         }
     }
 
-    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager, chat: ChatHandle) {
+    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager) {
         if self.layer.is_some() {
             return;
         }
@@ -55,13 +56,13 @@ impl Pli {
 
         let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
 
-        let symbol = PliArrowSymbol::new(size_px, chat);
+        let symbol = PliArrowSymbol::new(size_px);
         let layer = manager.set_pli_layer(map, symbol);
 
         self.layer = Some(layer);
     }
 
-    pub fn update_pli(&mut self, uid: String, callsign: String, lat: f64, lon: f64) {
+    pub fn update_pli(&mut self, uid: String, callsign: String, lat: f64, lon: f64, ts: u64) {
         let Some(layer) = &self.layer else { return };
 
         let projected = Crs::EPSG3857
@@ -91,6 +92,7 @@ impl Pli {
                     callsign,
                     geom,
                     stale: false,
+                    ts,
                 });
                 layer.update_feature(id);
                 self.features.insert(uid, id);
@@ -110,16 +112,24 @@ impl Pli {
         layer.update_feature(id);
     }
 
-    pub fn update_from_proto(&mut self, uid: String, callsign: String, lat: f64, lon: f64) {
+    pub fn update_from_proto(
+        &mut self,
+        uid: String,
+        callsign: String,
+        lat: f64,
+        lon: f64,
+        ts: u64,
+    ) {
         self.entries.insert(
             uid.clone(),
             PliEntry {
                 uid: uid.clone(),
                 callsign: callsign.clone(),
+                ts,
             },
         );
 
-        self.update_pli(uid, callsign, lat, lon);
+        self.update_pli(uid, callsign, lat, lon, ts);
     }
 
     pub fn tick(&mut self) -> bool {
@@ -178,8 +188,8 @@ impl Pli {
 
     pub fn handle_bubble_click(
         &self,
-        map: &galileo::Map,
-        screen_pos: galileo_types::cartesian::Point2<f64>,
+        map: &mut Map,
+        screen_pos: Point2<f64>,
         chat: &ChatHandle,
     ) -> bool {
         let Some(layer) = &self.layer else {
@@ -193,7 +203,7 @@ impl Pli {
                 continue;
             };
 
-            let galileo_types::geometry::Geom::Point(p) = feature.geom else {
+            let Geom::Point(p) = feature.geom else {
                 continue;
             };
 
@@ -201,14 +211,12 @@ impl Pli {
                 continue;
             };
 
-            let symbol_size = crate::overlay::screen_points_to_symbol_diameter_px(map, 7.0);
-
+            let symbol_size = screen_points_to_symbol_diameter_px(map, 7.0);
             let bubble_size = symbol_size * 5.0;
             let offset_y = symbol_size * 1.2;
 
             let center_x = screen_anchor.x();
             let center_y = screen_anchor.y() + offset_y as f64;
-
             let half = bubble_size as f64 * 0.5;
 
             if screen_pos.x() >= center_x - half
@@ -216,14 +224,62 @@ impl Pli {
                 && screen_pos.y() >= center_y - half
                 && screen_pos.y() <= center_y + half
             {
-                let mut chat_write = chat.write();
-                chat_write.active_uid = Some(uid.clone());
-                chat_write.opened_at = Some(std::time::Instant::now());
+                {
+                    let mut chat_write = chat.write();
+
+                    if chat_write.active_uid.as_ref() == Some(uid) {
+                        chat_write.active_uid = None;
+                    } else {
+                        chat_write.active_uid = Some(uid.clone());
+                        chat_write.opened_at = Some(Instant::now());
+                    }
+                }
+
+                drop(layer_read);
+
+                if let Some(layer) = &self.layer {
+                    let layer_read = layer.read();
+                    for (_, feature_id) in &self.features {
+                        layer_read.update_feature(*feature_id);
+                    }
+                }
+
+                map.redraw();
 
                 return true;
             }
         }
 
         false
+    }
+}
+
+pub struct BubbleClickHandler {
+    pub overlay: OverlayHandle,
+}
+
+impl UserEventHandler for BubbleClickHandler {
+    fn handle(&self, ev: &UserEvent, map: &mut Map) -> EventPropagation {
+        match ev {
+            UserEvent::ButtonReleased(MouseButton::Left, mouse_event) => {
+                let screen_pos = mouse_event.screen_pointer_position;
+
+                let overlay = self.overlay.read();
+
+                let clicked =
+                    overlay
+                        .pli
+                        .read()
+                        .handle_bubble_click(map, screen_pos, &overlay.chat);
+
+                if clicked {
+                    map.redraw();
+                    return EventPropagation::Stop;
+                }
+            }
+            _ => {}
+        }
+
+        EventPropagation::Propagate
     }
 }

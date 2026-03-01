@@ -113,6 +113,7 @@ message Text {
 message Pli {
   string uid = 1;
   string callsign = 2;
+  uint64 ts = 3;
 }
 
 message MilSymbol {

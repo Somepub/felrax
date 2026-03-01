@@ -60,6 +60,7 @@ pub fn apply_plugin_command(
                             pli.callsign.clone(),
                             pos.lat,
                             pos.lon,
+                            pli.ts,
                         );
                     }
                 }
@@ -253,12 +254,13 @@ pub fn feature_added_pli(
     lon: f64,
     uid: String,
     callsign: String,
+    ts: u64,
 ) -> Envelope {
     let feature = Feature {
         uid: feature_uid.to_string(),
         style: None,
         pos: Some(Point { lat, lon }),
-        geom: Some(GeomProto::Pli(Pli { uid, callsign })),
+        geom: Some(GeomProto::Pli(Pli { uid, callsign, ts })),
     };
 
     Envelope {
