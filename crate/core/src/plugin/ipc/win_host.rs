@@ -2,6 +2,7 @@
 
 use super::frame::{read_frame, write_frame};
 use crate::plugin::bus::PluginBus;
+use crate::plugin::ipc::PIPE_PATH;
 use crate::plugin::ipc::win_pipe;
 
 use crossbeam_channel::{Sender, unbounded};
@@ -51,7 +52,7 @@ pub fn run_host_ipc(bus: Arc<PluginBus>) -> io::Result<()> {
             .expect("failed to spawn ipc-host-broadcaster");
     }
 
-    let server = win_pipe::PipeServer::new(r"\\.\pipe\felrax_bus");
+    let server = win_pipe::PipeServer::new(PIPE_PATH);
     let mut next_id: ClientId = 1;
 
     loop {

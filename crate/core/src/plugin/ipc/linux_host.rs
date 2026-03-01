@@ -7,9 +7,10 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use log::{debug, warn};
 
-use crate::plugin::bus::PluginBus;
-use crate::plugin::ipc::linux_socket::SocketStream;
 use super::frame::{read_frame, write_frame};
+use crate::plugin::bus::PluginBus;
+use crate::plugin::ipc::SOCKET_PATH;
+use crate::plugin::ipc::linux_socket::SocketStream;
 
 type ClientId = u64;
 
@@ -19,18 +20,13 @@ struct ClientHandle {
     tx: Sender<Vec<u8>>,
 }
 
-const DEFAULT_SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
-
 pub fn run_host_ipc(bus: Arc<PluginBus>) -> io::Result<()> {
-    let socket_path = std::env::var("FELRAX_SOCKET")
-        .unwrap_or_else(|_| DEFAULT_SOCKET_PATH.to_string());
+    let _ = std::fs::remove_file(&SOCKET_PATH);
 
-    let _ = std::fs::remove_file(&socket_path);
-
-    let listener = UnixListener::bind(&socket_path)?;
+    let listener = UnixListener::bind(&SOCKET_PATH)?;
     let clients: Arc<Mutex<Vec<ClientHandle>>> = Arc::new(Mutex::new(Vec::new()));
 
-    debug!("IPC HOST starting on {}", socket_path);
+    debug!("IPC HOST starting on {}", SOCKET_PATH);
 
     {
         let bus = bus.clone();
@@ -143,11 +139,7 @@ fn host_read_loop(
     debug!("host read_loop {} exited", client_id);
 }
 
-fn host_write_loop(
-    client_id: ClientId,
-    mut writer: SocketStream,
-    rx: Receiver<Vec<u8>>,
-) {
+fn host_write_loop(client_id: ClientId, mut writer: SocketStream, rx: Receiver<Vec<u8>>) {
     debug!("host write_loop {} started", client_id);
     loop {
         match rx.recv() {

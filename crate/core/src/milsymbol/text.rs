@@ -1,4 +1,6 @@
-use super::bbox::BBox;
+use crate::util::bbox::BBox;
+
+use super::modifiers::ModifierCtx;
 use super::render::Elem;
 use super::{MilSymbolOptions, TextFields};
 
@@ -10,84 +12,126 @@ fn approx_text_width(text: &str, font_size: f64) -> f64 {
     }
 }
 
-fn push_text(
-    elems: &mut Vec<Elem>,
-    bbox: &mut BBox,
-    x: f64,
-    y: f64,
-    anchor: &'static str,
-    font_size: f64,
-    color: &str,
-    text: &str,
-    outline_color: &str,
-    outline_width: f64,
-) {
-    if text.is_empty() || color.is_empty() {
-        return;
-    }
-    let mut e = Elem::text(x, y, text, font_size);
-    if let super::render::Tag::Text { anchor: a, .. } = &mut e.tag {
-        *a = anchor;
-    }
-    e.fill_dyn = Some(color.into());
-    if outline_width > 0.0 && !outline_color.is_empty() {
-        e.stroke = Some(outline_color.into());
-        e.stroke_width = Some(outline_width);
-    }
-    elems.push(e);
+impl<'a> ModifierCtx<'a> {
+    fn push_text(
+        &mut self,
+        x: f64,
+        y: f64,
+        anchor: &'static str,
+        font_size: f64,
+        text: &str,
+        outline_color: &str,
+        outline_width: f64,
+    ) {
+        if text.is_empty() || self.color.is_empty() {
+            return;
+        }
+        let mut e = Elem::text(x, y, text, font_size).with_fill_dyn(self.color);
+        e.set_anchor(anchor);
+        if outline_width > 0.0 && !outline_color.is_empty() {
+            e.stroke = Some(outline_color.into());
+            e.stroke_width = Some(outline_width);
+        }
+        self.elems.push(e);
 
-    let w = approx_text_width(text, font_size);
-    let x1 = match anchor {
-        "start" => x,
-        "middle" => x - w / 2.0,
-        "end" => x - w,
-        _ => x,
-    };
-    let x2 = match anchor {
-        "start" => x + w,
-        "middle" => x + w / 2.0,
-        "end" => x,
-        _ => x + w,
-    };
-
-    bbox.merge_opt(Some(x1), Some(y - font_size), Some(x2), Some(y));
-}
-
-fn join2(a: &Option<String>, b: &Option<String>) -> String {
-    match (a, b) {
-        (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() => format!("{a}/{b}"),
-        (Some(a), _) => a.clone(),
-        (_, Some(b)) => b.clone(),
-        _ => String::new(),
+        let w = approx_text_width(text, font_size);
+        let (x1, x2) = match anchor {
+            "start" => (x, x + w),
+            "middle" => (x - w / 2.0, x + w / 2.0),
+            "end" => (x - w, x),
+            _ => (x, x + w),
+        };
+        self.bbox
+            .merge(Some(x1), Some(y - font_size), Some(x2), Some(y));
     }
-}
 
-fn join_many(parts: &[&Option<String>]) -> String {
-    let mut out = String::new();
-    for p in parts {
-        if let Some(s) = p.as_deref() {
-            if s.is_empty() {
+    fn push_text_column(
+        &mut self,
+        x: f64,
+        anchor: &'static str,
+        font_size: f64,
+        lines: &[&str],
+        oc: &str,
+        ow: f64,
+    ) {
+        for (i, line) in lines.iter().enumerate() {
+            if line.is_empty() {
                 continue;
             }
-            if !out.is_empty() {
-                out.push('/');
-            }
-            out.push_str(s);
+            let y = 100.0 + (i as f64 - 1.5) * font_size;
+            self.push_text(x, y, anchor, font_size, line, oc, ow);
         }
     }
-    out
+
+    pub fn build_text_fields(&mut self, opts: &MilSymbolOptions, geom_bbox: &BBox) {
+        let tf: &TextFields = &opts.text_fields;
+
+        if !has_any_text(tf) {
+            return;
+        }
+
+        #[cfg(target_os = "android")]
+        let font_size = 28.0;
+        #[cfg(not(target_os = "android"))]
+        let font_size = 48.0;
+        let gap = 20.0;
+        let oc = &opts.text_outline_color;
+        let ow = opts.text_outline_width;
+
+        if let Some(ref s) = tf.special_headquarters {
+            self.push_text(100.0, 103.0, "middle", 45.0, s, oc, ow);
+        }
+        if let Some(ref s) = tf.quantity {
+            self.push_text(100.0, geom_bbox.y1() - 10.0, "middle", font_size, s, oc, ow);
+        }
+        if let Some(ref s) = tf.headquarters_element {
+            self.push_text(100.0, geom_bbox.y2() + 35.0, "middle", 35.0, s, oc, ow);
+        }
+
+        let l1 = tf.dtg.as_deref().unwrap_or_default();
+        let l2 = join(&tf.altitude_depth, &tf.location);
+        let l3 = join_many(&[
+            &tf.type_,
+            &tf.platform_type,
+            &tf.equipment_teardown_time,
+            &tf.common_identifier,
+            &tf.installation_composition,
+        ]);
+        let l4 = tf.unique_designation.as_deref().unwrap_or_default();
+        let l5 = tf.speed.as_deref().unwrap_or_default();
+
+        let r1 = tf.reinforced_reduced.as_deref().unwrap_or_default();
+        let r2 = tf.staff_comments.as_deref().unwrap_or_default();
+        let r3 = join(&tf.additional_information, &tf.common_identifier);
+        let r4 = tf.higher_formation.as_deref().unwrap_or_default();
+        let r5 = join_many(&[
+            &tf.evaluation_rating,
+            &tf.combat_effectiveness,
+            &tf.signature_equipment,
+            &tf.hostile,
+            &tf.iff_sif,
+        ]);
+
+        let lx = geom_bbox.x1() - gap;
+        let rx = geom_bbox.x2() + gap;
+
+        self.push_text_column(lx, "end", font_size, &[l1, &l2, &l3, l4, l5], oc, ow);
+        self.push_text_column(rx, "start", font_size, &[r1, &r2, &r3, r4, &r5], oc, ow);
+
+        if let Some(ref s) = tf.auxiliary_equipment_indicator {
+            self.push_text(rx, geom_bbox.y1() - 10.0, "start", font_size, s, oc, ow);
+        }
+        if let Some(ref s) = tf.guarded_unit {
+            self.push_text(lx, geom_bbox.y1() - 10.0, "end", font_size, s, oc, ow);
+        }
+        if let Some(ref s) = tf.special_designator {
+            self.push_text(rx, geom_bbox.y2() + 20.0, "start", font_size, s, oc, ow);
+        }
+    }
 }
 
-pub fn build_text_fields(
-    opts: &MilSymbolOptions,
-    geom_bbox: &BBox,
-    frame_col: &str,
-    elems: &mut Vec<Elem>,
-    bbox: &mut BBox,
-) {
-    let tf: &TextFields = &opts.text_fields;
-
-    let has_any = tf.quantity.is_some()
+fn has_any_text(tf: &TextFields) -> bool {
+    tf.quantity.is_some()
         || tf.reinforced_reduced.is_some()
         || tf.staff_comments.is_some()
         || tf.additional_information.is_some()
@@ -112,245 +156,30 @@ pub fn build_text_fields(
         || tf.headquarters_element.is_some()
         || tf.installation_composition.is_some()
         || tf.guarded_unit.is_some()
-        || tf.special_designator.is_some();
+        || tf.special_designator.is_some()
+}
 
-    if !has_any {
-        return;
+fn join(a: &Option<String>, b: &Option<String>) -> String {
+    match (a, b) {
+        (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() => format!("{a}/{b}"),
+        (Some(a), _) => a.clone(),
+        (_, Some(b)) => b.clone(),
+        _ => String::new(),
     }
+}
 
-    #[cfg(target_os = "android")]
-    let font_size = 28.0;
-    #[cfg(not(target_os = "android"))]
-    let font_size = 48.0;
-    let gap = 20.0;
-    let oc = &opts.text_outline_color;
-    let ow = opts.text_outline_width;
-
-    if let Some(ref s) = tf.special_headquarters {
-        push_text(
-            elems, bbox, 100.0, 103.0, "middle", 45.0, frame_col, s, oc, ow,
-        );
+fn join_many(parts: &[&Option<String>]) -> String {
+    let mut out = String::new();
+    for p in parts {
+        if let Some(s) = p.as_deref() {
+            if s.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('/');
+            }
+            out.push_str(s);
+        }
     }
-
-    if let Some(ref s) = tf.quantity {
-        push_text(
-            elems,
-            bbox,
-            100.0,
-            geom_bbox.y1 - 10.0,
-            "middle",
-            font_size,
-            frame_col,
-            s,
-            oc,
-            ow,
-        );
-    }
-
-    if let Some(ref s) = tf.headquarters_element {
-        push_text(
-            elems,
-            bbox,
-            100.0,
-            geom_bbox.y2 + 35.0,
-            "middle",
-            35.0,
-            frame_col,
-            s,
-            oc,
-            ow,
-        );
-    }
-
-    let l1 = tf.dtg.clone().unwrap_or_default();
-    let l2 = join2(&tf.altitude_depth, &tf.location);
-    let l3 = join_many(&[
-        &tf.type_,
-        &tf.platform_type,
-        &tf.equipment_teardown_time,
-        &tf.common_identifier,
-        &tf.installation_composition,
-    ]);
-    let l4 = tf.unique_designation.clone().unwrap_or_default();
-    let l5 = tf.speed.clone().unwrap_or_default();
-
-    let r1 = tf.reinforced_reduced.clone().unwrap_or_default();
-    let r2 = tf.staff_comments.clone().unwrap_or_default();
-    let r3 = join2(&tf.additional_information, &tf.common_identifier);
-    let r4 = tf.higher_formation.clone().unwrap_or_default();
-    let r5 = join_many(&[
-        &tf.evaluation_rating,
-        &tf.combat_effectiveness,
-        &tf.signature_equipment,
-        &tf.hostile,
-        &tf.iff_sif,
-    ]);
-
-    let lx = geom_bbox.x1 - gap;
-    let rx = geom_bbox.x2 + gap;
-
-    push_text(
-        elems,
-        bbox,
-        lx,
-        100.0 - 1.5 * font_size,
-        "end",
-        font_size,
-        frame_col,
-        &l1,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        lx,
-        100.0 - 0.5 * font_size,
-        "end",
-        font_size,
-        frame_col,
-        &l2,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        lx,
-        100.0 + 0.5 * font_size,
-        "end",
-        font_size,
-        frame_col,
-        &l3,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        lx,
-        100.0 + 1.5 * font_size,
-        "end",
-        font_size,
-        frame_col,
-        &l4,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        lx,
-        100.0 + 2.5 * font_size,
-        "end",
-        font_size,
-        frame_col,
-        &l5,
-        oc,
-        ow,
-    );
-
-    push_text(
-        elems,
-        bbox,
-        rx,
-        100.0 - 1.5 * font_size,
-        "start",
-        font_size,
-        frame_col,
-        &r1,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        rx,
-        100.0 - 0.5 * font_size,
-        "start",
-        font_size,
-        frame_col,
-        &r2,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        rx,
-        100.0 + 0.5 * font_size,
-        "start",
-        font_size,
-        frame_col,
-        &r3,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        rx,
-        100.0 + 1.5 * font_size,
-        "start",
-        font_size,
-        frame_col,
-        &r4,
-        oc,
-        ow,
-    );
-    push_text(
-        elems,
-        bbox,
-        rx,
-        100.0 + 2.5 * font_size,
-        "start",
-        font_size,
-        frame_col,
-        &r5,
-        oc,
-        ow,
-    );
-
-    if let Some(ref s) = tf.auxiliary_equipment_indicator {
-        push_text(
-            elems,
-            bbox,
-            geom_bbox.x2 + gap,
-            geom_bbox.y1 - 10.0,
-            "start",
-            font_size,
-            frame_col,
-            s,
-            oc,
-            ow,
-        );
-    }
-    if let Some(ref s) = tf.guarded_unit {
-        push_text(
-            elems,
-            bbox,
-            geom_bbox.x1 - gap,
-            geom_bbox.y1 - 10.0,
-            "end",
-            font_size,
-            frame_col,
-            s,
-            oc,
-            ow,
-        );
-    }
-    if let Some(ref s) = tf.special_designator {
-        push_text(
-            elems,
-            bbox,
-            geom_bbox.x2 + gap,
-            geom_bbox.y2 + 20.0,
-            "start",
-            font_size,
-            frame_col,
-            s,
-            oc,
-            ow,
-        );
-    }
+    out
 }

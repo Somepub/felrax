@@ -1,4 +1,5 @@
-use super::bbox::BBox;
+use crate::util::bbox::BBox;
+
 use super::types::{Affiliation, Dimension};
 
 pub enum Shape {
