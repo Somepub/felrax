@@ -34,6 +34,7 @@ message Command {
   oneof cmd {
     AddFeature add_feature = 1;
     RemoveFeature remove_feature = 2;
+    ChatMessage chat_message = 3;
   }
 }
 

@@ -142,6 +142,20 @@ class NetworkPluginService : Service() {
                     .build()
             }
 
+            env.event.hasChatMessage() -> {
+                FelraxMessage.Envelope.newBuilder()
+                    .setVersion(env.version)
+                    .setUid(env.uid)
+                    .setSenderUid(env.senderUid)
+                    .setTs(env.ts)
+                    .setCommand(
+                        FelraxMessage.Command.newBuilder()
+                            .setChatMessage(env.event.chatMessage)
+                            .build()
+                    )
+                    .build()
+            }
+
             else -> null
         }
     }
