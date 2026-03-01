@@ -211,19 +211,12 @@ impl Pli {
                 continue;
             };
 
-            let symbol_size = screen_points_to_symbol_diameter_px(map, 7.0);
-            let bubble_size = symbol_size * 5.0;
-            let offset_y = symbol_size * 1.2;
+            let symbol_size = 7.0_f64;
+            let dx = screen_pos.x() - screen_anchor.x();
+            let dy = screen_pos.y() - screen_anchor.y();
+            let hit_symbol = (dx * dx + dy * dy).sqrt() <= symbol_size;
 
-            let center_x = screen_anchor.x();
-            let center_y = screen_anchor.y() + offset_y as f64;
-            let half = bubble_size as f64 * 0.5;
-
-            if screen_pos.x() >= center_x - half
-                && screen_pos.x() <= center_x + half
-                && screen_pos.y() >= center_y - half
-                && screen_pos.y() <= center_y + half
-            {
+            if hit_symbol {
                 {
                     let mut chat_write = chat.write();
 
@@ -251,6 +244,40 @@ impl Pli {
         }
 
         false
+    }
+}
+
+pub fn handle_map_click(ui: &eframe::egui::Ui, overlay: &OverlayHandle, map: &mut Map) {
+    if !ui.input(|i| i.pointer.any_click()) {
+        return;
+    }
+
+    if ui.ctx().is_pointer_over_area() {
+        return;
+    }
+
+    let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
+        return;
+    };
+
+    let map_rect = ui.max_rect();
+    let screen_pt = Point2::new(
+        (pos.x - map_rect.left()) as f64,
+        (pos.y - map_rect.top()) as f64,
+    );
+
+    let overlay = overlay.read();
+    let clicked = overlay
+        .pli
+        .read()
+        .handle_bubble_click(map, screen_pt, &overlay.chat);
+
+    if !clicked {
+        overlay.chat.write().active_uid = None;
+    }
+
+    if clicked {
+        map.redraw();
     }
 }
 

@@ -13,11 +13,11 @@ tokio = { version = "1.49.0", features = ["rt", "macros", "sync", "time", "signa
 tokio-stream = "0.1.18"
 tonic = { version = "0.14.3", features = ["transport"] }
 tonic-prost = "0.14.3"
-uuid = { version = "1.20.0", features = ["v4"] }
 anyhow = "1.0.66"
 futures = "0.3.31"
 async-stream = "0.3.6"
 crossbeam-channel = "0.5.15"
+uuid = { workspace = true }
 prost = { workspace = true }
 prost-types = { workspace = true }
 log = { workspace = true }

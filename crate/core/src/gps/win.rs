@@ -2,9 +2,98 @@ use irox_winlocation_api::WindowsLocationAPI;
 use log::{debug, error, info};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
+use crate::felrax_message::feature::Geom;
+use crate::felrax_message::{
+    Envelope, Event, Feature, FeatureAdded, Pli, Point, Version, envelope, event,
+};
 use crate::gps::{GpsLocation, GpsSettings};
+use crate::plugin::get_host_bus;
+use prost_types::Timestamp;
+
+fn now_ts() -> Timestamp {
+    let d = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    Timestamp {
+        seconds: d.as_secs() as i64,
+        nanos: 0,
+    }
+}
+
+fn windows_coord_to_location(
+    windows_coord: &irox_winlocation_api::WindowsCoordinate,
+) -> Option<GpsLocation> {
+    let coord = windows_coord.coordinate()?;
+
+    let altitude = coord.get_altitude().map(|a| a.value().value());
+    let speed = windows_coord.speed().map(|s| s.value());
+    let heading_deg = windows_coord.heading().map(|h| h.angle().value());
+    let timestamp = windows_coord
+        .timestamp()
+        .map(|ts| ts.get_time().get_seconds() as u64)
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+        });
+
+    Some(GpsLocation {
+        latitude: coord.get_latitude().value(),
+        longitude: coord.get_longitude().value(),
+        accuracy: 999.0,
+        altitude,
+        speed,
+        heading_deg,
+        timestamp,
+    })
+}
+
+fn publish_pli_for_location(location: &GpsLocation) {
+    let bus = get_host_bus();
+    let device = bus.device();
+
+    let feature = Feature {
+        uid: device.uid.clone(),
+        style: None,
+        pos: Some(Point {
+            lat: location.latitude,
+            lon: location.longitude,
+        }),
+        geom: Some(Geom::Pli(Pli {
+            uid: device.uid.clone(),
+            callsign: device.callsign.clone(),
+            ts: location.timestamp,
+        })),
+    };
+
+    let env = Envelope {
+        version: Version::Version1 as i32,
+        uid: Uuid::new_v4().to_string(),
+        ts: Some(now_ts()),
+        sender_uid: device.uid.clone(),
+        body: Some(envelope::Body::Event(Event {
+            ev: Some(event::Ev::FeatureAdded(FeatureAdded {
+                feature: Some(feature),
+            })),
+        })),
+    };
+
+    let _ = bus.publish_event(env);
+}
+
+fn handle_location(
+    location: GpsLocation,
+    callback: &Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>,
+) {
+    if let Some(ref cb) = *callback.lock().unwrap() {
+        cb(location.clone());
+    }
+    publish_pli_for_location(&location);
+}
 
 pub fn start_windows_location(
     callback: Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>,
@@ -40,44 +129,9 @@ pub fn start_windows_location(
                     return;
                 }
 
-                if let Some(coord) = windows_coord.coordinate() {
-                    debug!("Got Windows location: {:?}", coord);
-                    let altitude = match coord.get_altitude() {
-                        Some(alt) => Some(alt.value().value()),
-                        None => None,
-                    };
-
-                    let speed = match windows_coord.speed() {
-                        Some(s) => Some(s.value()),
-                        None => None,
-                    };
-
-                    let heading_deg = match windows_coord.heading() {
-                        Some(h) => Some(h.angle().value()),
-                        None => None,
-                    };
-
-                    let timestamp = match windows_coord.timestamp() {
-                        Some(ts) => ts.get_time().get_seconds() as u64,
-                        None => std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs(),
-                    };
-
-                    let location = GpsLocation {
-                        latitude: coord.get_latitude().value(),
-                        longitude: coord.get_longitude().value(),
-                        accuracy: 999.0,
-                        altitude,
-                        speed,
-                        heading_deg,
-                        timestamp,
-                    };
-
-                    if let Some(ref cb) = *cb.lock().unwrap() {
-                        cb(location);
-                    }
+                if let Some(location) = windows_coord_to_location(&windows_coord) {
+                    debug!("Got Windows location: {:?}", location);
+                    handle_location(location, &cb);
                     *last_sent_cb.lock().unwrap() = Instant::now();
                 }
             });
@@ -85,44 +139,9 @@ pub fn start_windows_location(
             if settings.lock().unwrap().enabled {
                 match api.get_location() {
                     Ok(windows_coord) => {
-                        if let Some(coord) = windows_coord.coordinate() {
-                            debug!("Got Windows location: {:?}", coord);
-                            let altitude = match coord.get_altitude() {
-                                Some(alt) => Some(alt.value().value()),
-                                None => None,
-                            };
-
-                            let speed = match windows_coord.speed() {
-                                Some(s) => Some(s.value()),
-                                None => None,
-                            };
-
-                            let heading_deg = match windows_coord.heading() {
-                                Some(h) => Some(h.angle().value()),
-                                None => None,
-                            };
-
-                            let timestamp = match windows_coord.timestamp() {
-                                Some(ts) => ts.get_time().get_seconds() as u64,
-                                None => std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap_or_default()
-                                    .as_secs(),
-                            };
-
-                            let location = GpsLocation {
-                                latitude: coord.get_latitude().value(),
-                                longitude: coord.get_longitude().value(),
-                                accuracy: 999.0,
-                                altitude,
-                                speed,
-                                heading_deg,
-                                timestamp,
-                            };
-
-                            if let Some(ref cb) = *callback.lock().unwrap() {
-                                cb(location);
-                            }
+                        if let Some(location) = windows_coord_to_location(&windows_coord) {
+                            debug!("Got Windows location: {:?}", location);
+                            handle_location(location, &callback);
                         }
                     }
                     Err(e) => {
@@ -132,7 +151,7 @@ pub fn start_windows_location(
             }
 
             loop {
-                thread::sleep(std::time::Duration::from_secs(1));
+                thread::sleep(Duration::from_secs(1));
             }
         }
         Err(e) => {

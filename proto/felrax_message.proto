@@ -41,6 +41,7 @@ message Event {
   oneof ev {
     FeatureAdded feature_added = 1;
     FeatureRemoved feature_removed = 2;
+    ChatMessage chat_message = 3;
   }
 }
 
@@ -118,6 +119,13 @@ message Pli {
 
 message MilSymbol {
   string sidc = 1;
+}
+
+message ChatMessage {
+  string uid = 1;
+  string recipient_uid = 2;
+  string message = 3;
+  google.protobuf.Timestamp ts = 4;
 }
 
 service FelraxBus {

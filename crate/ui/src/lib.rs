@@ -10,7 +10,6 @@ use felrax_core::device::Device;
 use felrax_core::plugin::discover::PluginDiscovery;
 use galileo::Map;
 use galileo::error::GalileoError;
-use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use log::{debug, error};
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -27,14 +26,16 @@ pub use overlay::selection::create_selection_handler;
 use felrax_core::gps::GpsLocation;
 use felrax_core::plugin::bus::PluginBus;
 
-use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons, SmartSidebar, Toast};
-use eframe::egui::{Align2, CentralPanel, Context, Direction, Id, Sense};
+use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons, Toast};
+use eframe::egui::{Align2, CentralPanel, Context, Direction};
 use galileo_egui::{EguiMap, EguiMapState};
 
+use crate::components::smart_sidebar::SmartSidebarWidget;
 use crate::components::{
     Chat, FeatureActionPopup, MarkerIndicator, MarkerSelectionPopup, Plugins, ScaleBar,
     SettingsPopup,
 };
+use crate::overlay::pli::handle_map_click;
 use crate::util::plugin::PluginFeatureIndex;
 use crate::util::polling;
 use crate::{
@@ -95,21 +96,9 @@ impl polling::PollingAccess for FelraxUi {
 
     fn with_gps_ctx<R>(
         &mut self,
-        f: impl FnOnce(
-            Option<&PluginBus>,
-            &Device,
-            &OverlayHandle,
-            &Receiver<GpsLocation>,
-            &mut Option<RwLock<GpsLocation>>,
-        ) -> R,
+        f: impl FnOnce(&OverlayHandle, &Receiver<GpsLocation>, &mut Option<RwLock<GpsLocation>>) -> R,
     ) -> R {
-        f(
-            self.plugin_bus.as_deref(),
-            &self.device,
-            &self.overlay_state,
-            &self.gps_rx,
-            &mut self.current_gps,
-        )
+        f(&self.overlay_state, &self.gps_rx, &mut self.current_gps)
     }
 }
 
@@ -212,38 +201,7 @@ impl eframe::App for FelraxUi {
             .show(ctx, |ui| {
                 EguiMap::new(&mut self.map_state).show_ui(ui);
 
-                if ui.input(|i| i.pointer.any_click()) {
-                    let pointer_over_ui = ui.ctx().is_pointer_over_area();
-
-                    if !pointer_over_ui {
-                        if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                            let map_rect = ui.max_rect();
-
-                            let screen_pt = Point2::new(
-                                (pos.x - map_rect.left()) as f64,
-                                (pos.y - map_rect.top()) as f64,
-                            );
-
-                            let map = self.map_state.map_mut();
-
-                            let overlay = self.overlay_state.read();
-
-                            let clicked_bubble = overlay.pli.read().handle_bubble_click(
-                                map,
-                                screen_pt,
-                                &overlay.chat,
-                            );
-
-                            if !clicked_bubble {
-                                overlay.chat.write().active_uid = None;
-                            }
-
-                            if clicked_bubble {
-                                map.redraw();
-                            }
-                        }
-                    }
-                }
+                handle_map_click(ui, &self.overlay_state, self.map_state.map_mut());
 
                 MenuIcons::new(self.menu_state.clone()).show(ui);
 
@@ -299,113 +257,14 @@ impl eframe::App for FelraxUi {
 
                 self.chat.show(ui, self.map_state.map());
 
-                // TODO:: Refactor
-                let sidebar_items_id = Id::new("smart_sidebar_items");
-                let sidebar_settings_id = Id::new("smart_sidebar_settings");
-
-                let mut sidebar_items: Vec<crate::components::smart_sidebar::SmartSidebarItem> = ui
-                    .ctx()
-                    .data_mut(|d| d.get_persisted(sidebar_items_id).unwrap_or_default());
-                let mut sidebar_settings: crate::components::smart_sidebar::SmartSidebarSettings =
-                    ui.ctx()
-                        .data_mut(|d| d.get_persisted(sidebar_settings_id).unwrap_or_default());
-
-                let sel = SmartSidebar::new("smart_sidebar_main").show(
+                SmartSidebarWidget::show(
                     ui,
-                    &mut sidebar_settings,
-                    &mut sidebar_items,
+                    &marker_meta,
+                    &layer_manager,
+                    self.map_state.map_mut(),
+                    self.plugin_bus.as_deref(),
+                    &self.device.uid,
                 );
-
-                if let Some(ix) = sel.item_index {
-                    if let Some(sidc) = sidebar_items.get(ix).and_then(|it| it.sidc.clone()) {
-                        let mut meta = marker_meta.write();
-                        meta.mode = crate::overlay::marker::MarkerMode::MilSymbol;
-                        meta.sidc = Some(sidc);
-                    }
-                }
-
-                let map_rect = ui.max_rect();
-                let map_drop_resp =
-                    ui.interact(map_rect, Id::new("milsym_map_drop"), Sense::hover());
-                if let Some(payload) = map_drop_resp
-                    .dnd_release_payload::<crate::components::smart_sidebar::MilSymbolDragPayload>(
-                ) {
-                    if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                        let map_x = (pos.x - map_rect.left()) as f64;
-                        let map_y = (pos.y - map_rect.top()) as f64;
-                        let screen_pt = galileo_types::cartesian::Point2::new(map_x, map_y);
-
-                        let map = self.map_state.map_mut();
-
-                        if let Some(position) = map.view().screen_to_map(screen_pt) {
-                            use crate::overlay::{
-                                LayerType, Overlay, ShapeFeature, ShapeStyle,
-                                screen_points_to_symbol_diameter_px,
-                            };
-                            use galileo_types::cartesian::{Size, Vector2};
-                            use galileo_types::geometry::Geom;
-
-                            let size = screen_points_to_symbol_diameter_px(map, 19.0) as f64;
-
-                            let opts = felrax_core::milsymbol::MilSymbolOptions {
-                                size,
-                                text_outline_color: "white".to_string(),
-                                text_outline_width: 12.0,
-                                ..Default::default()
-                            };
-                            let sym = felrax_core::milsymbol::MilSymbol::with_options(
-                                &payload.sidc,
-                                opts,
-                            );
-
-                            let w = sym.width().ceil() as u32;
-                            let h = sym.height().ceil() as u32;
-
-                            if w > 0 && h > 0 {
-                                if let Some(image) =
-                                    crate::overlay::marker::rasterize_svg(sym.as_svg(), w, h)
-                                {
-                                    let (ax, ay) = sym.anchor();
-                                    let anchor_x = ax as f32 / w as f32;
-                                    let anchor_y = ay as f32 / h as f32;
-
-                                    let marker_id = Overlay::add_shape(
-                                        &layer_manager,
-                                        map,
-                                        LayerType::Marker,
-                                        ShapeFeature {
-                                            geom: Geom::Point(position),
-                                            style: ShapeStyle::ScreenImage {
-                                                image,
-                                                anchor: Vector2::new(anchor_x, anchor_y),
-                                                size: Size::new(w, h),
-                                            },
-                                        },
-                                    );
-
-                                    if let Some(ref bus) = self.plugin_bus {
-                                        let env = crate::overlay::marker::feature_added_milsymbol(
-                                            &self.device.uid,
-                                            &marker_id.uuid_string(),
-                                            position.x(),
-                                            position.y(),
-                                            size as f32,
-                                            &payload.sidc,
-                                        );
-                                        bus.publish_event(env);
-                                    }
-
-                                    map.redraw();
-                                }
-                            }
-                        }
-                    }
-                }
-
-                ui.ctx().data_mut(|d| {
-                    d.insert_persisted(sidebar_items_id, sidebar_items);
-                    d.insert_persisted(sidebar_settings_id, sidebar_settings);
-                });
 
                 toasts.show(ctx);
             });

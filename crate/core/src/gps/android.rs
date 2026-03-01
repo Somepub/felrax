@@ -40,14 +40,20 @@ pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) {
 }
 
 mod android_gps {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use crate::felrax_message::feature::Geom;
-    use crate::felrax_message::{Feature, Pli, Point};
+    use crate::felrax_message::{
+        Envelope, Event, Feature, FeatureAdded, Pli, Point, Version, envelope, event,
+    };
     use crate::plugin::get_host_bus;
 
     use super::*;
     use jni::JNIEnv;
     use jni::objects::{JClass, JValue};
     use jni::sys::jdouble;
+    use prost_types::Timestamp;
+    use uuid::Uuid;
 
     lazy_static::lazy_static! {
         static ref GPS_CALLBACK: Arc<Mutex<Option<GpsCallback>>> =
@@ -174,7 +180,7 @@ mod android_gps {
         let cb_opt = { GPS_CALLBACK.lock().unwrap().clone() };
         if let Some(cb_arc) = cb_opt {
             if let Some(cb) = cb_arc.lock().unwrap().as_ref() {
-                cb(location);
+                cb(location.clone());
             }
         }
 
@@ -182,7 +188,7 @@ mod android_gps {
         let device = bus.device();
 
         let feature = Feature {
-            uid: v4(),
+            uid: device.uid.clone(),
             style: None,
             pos: Some(Point {
                 lat: location.latitude,
@@ -197,7 +203,7 @@ mod android_gps {
 
         let env = Envelope {
             version: Version::Version1 as i32,
-            uid: format!("env_{}", location.timestamp),
+            uid: Uuid::new_v4().to_string(),
             ts: Some(now_ts()),
             sender_uid: device.uid.clone(),
             body: Some(envelope::Body::Event(Event {

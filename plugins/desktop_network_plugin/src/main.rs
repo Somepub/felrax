@@ -142,7 +142,6 @@ impl Sdk {
 }
 
 fn start_sdk_thread(
-    endpoint: Option<String>,
     cmd_rx: crossbeam_channel::Receiver<Envelope>,
     to_grpc_tx: mpsc::UnboundedSender<Envelope>,
 ) {
@@ -238,7 +237,7 @@ async fn main() -> Result<()> {
     let (to_sdk_tx, to_sdk_rx) = unbounded::<Envelope>();
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
 
-    start_sdk_thread(None, to_sdk_rx, from_sdk_tx);
+    start_sdk_thread(to_sdk_rx, from_sdk_tx);
 
     let grpc = grpc::GrpcClient::start("127.0.0.1:50051", {
         let to_sdk_tx = to_sdk_tx.clone();
