@@ -2,8 +2,10 @@ use eframe::egui::{
     self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, Window,
     pos2,
 };
+use eframe::wgpu::wgc::id::markers::Device;
 use galileo::Map;
 use galileo_types::{cartesian::CartesianPoint2d as _, geometry::Geom};
+use serde_json::de;
 use std::time::Instant;
 
 use crate::overlay::OverlayHandle;
@@ -13,13 +15,15 @@ use crate::util::input::chat_input;
 pub struct Chat {
     overlay_state: OverlayHandle,
     input_buffer: String,
+    device: Device,
 }
 
 impl Chat {
-    pub fn new(overlay_state: OverlayHandle) -> Self {
+    pub fn new(overlay_state: OverlayHandle, device: Device) -> Self {
         Self {
             overlay_state,
             input_buffer: String::new(),
+            device,
         }
     }
 
@@ -154,17 +158,22 @@ impl Chat {
                         let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
 
                         if (send_clicked || enter_pressed) && !self.input_buffer.trim().is_empty() {
+                            let text = self.input_buffer.trim().to_string();
                             let overlay_read = self.overlay_state.read();
                             let mut chat_write = overlay_read.chat.write();
 
                             chat_write.push_message(
                                 uid.clone(),
                                 ChatMessage {
-                                    text: self.input_buffer.trim().to_string(),
+                                    text: text.clone(),
                                     timestamp: Instant::now(),
                                     from_self: true,
                                 },
                             );
+
+                            if let Some(bus) = &self.plugin_bus {
+                                publish_chat_message(bus, &self.sender_uid, &uid, &text);
+                            }
 
                             self.input_buffer.clear();
                         }
