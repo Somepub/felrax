@@ -6,8 +6,9 @@ use felrax_core::device::Device;
 use felrax_core::plugin::bus::PluginBus;
 use galileo::Map;
 use galileo_types::{cartesian::CartesianPoint2d as _, geometry::Geom};
+use short_uuid::short;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::overlay::OverlayHandle;
 use crate::overlay::chat::ChatMessage;
@@ -126,70 +127,72 @@ impl Chat {
                     rect.max,
                 );
 
-                if is_unread {
-                    self.overlay_state.read().chat.write().mark_read(&uid);
-                    self.overlay_state
-                        .read()
-                        .pli
-                        .write()
-                        .set_unread(&uid, false);
-                }
-
                 ui.scope_builder(UiBuilder::new().max_rect(messages_rect), |ui| {
-                    ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-                        for msg in &messages {
-                            let bubble_color = if msg.from_self {
-                                Color32::from_rgb(37, 99, 235)
-                            } else {
-                                Color32::from_rgb(55, 65, 81)
-                            };
+                    ScrollArea::vertical()
+                        .stick_to_bottom(true)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                            for msg in &messages {
+                                let bubble_color = if msg.from_self {
+                                    Color32::from_rgb(37, 99, 235)
+                                } else {
+                                    Color32::from_rgb(55, 65, 81)
+                                };
 
-                            let time_str = format_msg_time(msg.timestamp);
+                                let time_str = format_msg_time(msg.ts);
 
-                            if msg.from_self {
-                                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                                    ui.label(
-                                        RichText::new(&time_str)
-                                            .color(Color32::from_gray(160))
-                                            .size(10.0),
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                                    Frame::NONE
-                                        .fill(bubble_color)
-                                        .corner_radius(6.0)
-                                        .inner_margin(Margin::symmetric(8, 6))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new(&msg.text)
-                                                    .color(Color32::WHITE)
-                                                    .size(14.0),
-                                            );
-                                        });
-                                });
-                            } else {
-                                ui.label(
-                                    RichText::new(&time_str)
-                                        .color(Color32::from_gray(160))
-                                        .size(10.0),
-                                );
-                                Frame::NONE
-                                    .fill(bubble_color)
-                                    .corner_radius(6.0)
-                                    .inner_margin(Margin::symmetric(8, 6))
-                                    .show(ui, |ui| {
+                                if msg.from_self {
+                                    // timestamp right-aligned
+                                    ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                                         ui.label(
-                                            RichText::new(&msg.text)
-                                                .color(Color32::WHITE)
-                                                .size(14.0),
+                                            RichText::new(&time_str)
+                                                .color(Color32::from_gray(160))
+                                                .size(10.0),
                                         );
                                     });
-                            }
+                                    // bubble right-aligned, sized to content
+                                    ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        Frame::NONE
+                                            .fill(bubble_color)
+                                            .corner_radius(6.0)
+                                            .inner_margin(Margin::symmetric(8, 6))
+                                            .show(ui, |ui| {
+                                                ui.set_max_width(ui.available_width() * 0.75);
+                                                ui.label(
+                                                    RichText::new(&msg.text)
+                                                        .color(Color32::WHITE)
+                                                        .size(14.0),
+                                                );
+                                            });
+                                    });
+                                } else {
+                                    ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
+                                        ui.label(
+                                            RichText::new(&time_str)
+                                                .color(Color32::from_gray(160))
+                                                .size(10.0),
+                                        );
+                                    });
+                                    ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
+                                        Frame::NONE
+                                            .fill(bubble_color)
+                                            .corner_radius(6.0)
+                                            .inner_margin(Margin::symmetric(8, 6))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new(&msg.text)
+                                                        .color(Color32::WHITE)
+                                                        .size(14.0),
+                                                );
+                                            });
+                                    });
+                                }
 
-                            ui.add_space(6.0);
-                        }
-                    });
+                                ui.add_space(6.0);
+                            }
+                        });
                 });
 
                 ui.scope_builder(UiBuilder::new().max_rect(input_rect), |ui| {
@@ -218,8 +221,12 @@ impl Chat {
                             chat_write.push_message(
                                 uid.clone(),
                                 ChatMessage {
+                                    uid: short!().to_string(),
                                     text: text.clone(),
-                                    timestamp: Instant::now(),
+                                    ts: SystemTime::now()
+                                        .duration_since(UNIX_EPOCH)
+                                        .unwrap_or_default()
+                                        .as_secs(),
                                     from_self: true,
                                 },
                             );

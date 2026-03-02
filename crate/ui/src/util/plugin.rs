@@ -85,20 +85,34 @@ pub fn apply_plugin_command(
                     return Ok(());
                 }
 
-                overlay_state.read().chat.write().push_message(
+                let ts = msg
+                    .ts
+                    .as_ref()
+                    .map(|t| t.seconds as u64)
+                    .unwrap_or_else(|| {
+                        SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs()
+                    });
+
+                let pushed = overlay_state.read().chat.write().push_message(
                     env.sender_uid.clone(),
                     chat::ChatMessage {
+                        uid: msg.uid.clone(),
                         text: msg.message,
-                        timestamp: std::time::Instant::now(),
+                        ts,
                         from_self: false,
                     },
                 );
 
-                overlay_state
-                    .read()
-                    .pli
-                    .write()
-                    .set_unread(&env.sender_uid, true);
+                if pushed {
+                    overlay_state
+                        .read()
+                        .pli
+                        .write()
+                        .set_unread(&env.sender_uid, true);
+                }
             }
 
             None => return Err(PluginError::InvalidPluginCommand),

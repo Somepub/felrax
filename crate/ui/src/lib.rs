@@ -129,6 +129,7 @@ impl FelraxUi {
         let mut overlay = overlay_state.write();
         overlay.init_self_marker_layer(map_state.map_mut());
         overlay.init_pli_layer(map_state.map_mut());
+        drop(overlay);
 
         let mut storage: AppStorage = cc
             .storage
@@ -142,6 +143,13 @@ impl FelraxUi {
             if storage.is_plugin_enabled(&p.id) {
                 PluginDiscovery::start_plugin(p);
             }
+        }
+
+        {
+            let overlay = overlay_state.read();
+            let mut chat_state = overlay.chat.write();
+            chat_state.chats = storage.chat_history.clone();
+            chat_state.seen_uids = storage.chat_seen_uids.clone();
         }
 
         let chat = Chat::new(overlay_state.clone(), device.clone(), plugin_bus.clone());
@@ -166,6 +174,9 @@ impl FelraxUi {
 impl eframe::App for FelraxUi {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         // Todo:: Implement saving functionality for resolution, etc
+        let chat = self.overlay_state.read().chat.read().clone();
+        self.storage.chat_history = chat.chats.clone();
+        self.storage.chat_seen_uids = chat.seen_uids.clone();
         eframe::set_value(storage, STORAGE_KEY, &self.storage);
     }
 
