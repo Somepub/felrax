@@ -13,4 +13,4 @@ EXPOSE 50051
 
 ENV NODE_ENV=production
 
-CMD ["node", "server.js"]
+CMD ["node", "server/server.js"]
