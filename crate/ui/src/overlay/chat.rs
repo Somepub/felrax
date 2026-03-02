@@ -12,6 +12,7 @@ pub struct ChatMessage {
 #[derive(Clone, Default)]
 pub struct ChatState {
     pub chats: AHashMap<String, Vec<ChatMessage>>,
+    pub unread: AHashMap<String, usize>,
     pub active_uid: Option<String>,
     pub opened_at: Option<Instant>,
     pub opened_frame: Option<u64>,
@@ -24,7 +25,19 @@ impl ChatState {
     }
 
     pub fn push_message(&mut self, uid: impl Into<String>, msg: ChatMessage) {
-        self.chats.entry(uid.into()).or_default().push(msg);
+        let uid = uid.into();
+        if !msg.from_self {
+            *self.unread.entry(uid.clone()).or_insert(0) += 1;
+        }
+        self.chats.entry(uid).or_default().push(msg);
+    }
+
+    pub fn mark_read(&mut self, uid: &str) {
+        self.unread.remove(uid);
+    }
+
+    pub fn is_unread(&self, uid: &str) -> bool {
+        self.unread.get(uid).copied().unwrap_or(0) > 0
     }
 
     pub fn has_messages(&self, uid: &str) -> bool {

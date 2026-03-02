@@ -31,15 +31,10 @@ fn windows_coord_to_location(
     let altitude = coord.get_altitude().map(|a| a.value().value());
     let speed = windows_coord.speed().map(|s| s.value());
     let heading_deg = windows_coord.heading().map(|h| h.angle().value());
-    let timestamp = windows_coord
-        .timestamp()
-        .map(|ts| ts.get_time().get_seconds() as u64)
-        .unwrap_or_else(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs()
-        });
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
 
     Some(GpsLocation {
         latitude: coord.get_latitude().value(),

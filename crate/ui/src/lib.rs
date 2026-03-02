@@ -255,7 +255,7 @@ impl eframe::App for FelraxUi {
 
                 SettingsPopup::new(self.menu_state.clone()).show(ui, &mut self.device);
 
-                self.chat.show(ui, self.map_state.map());
+                self.chat.show(ui, self.map_state.map_mut());
 
                 SmartSidebarWidget::show(
                     ui,

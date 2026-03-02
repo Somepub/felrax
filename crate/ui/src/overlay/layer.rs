@@ -22,6 +22,7 @@ pub struct PliFeature {
     pub geom: Geom<Point2>,
     pub stale: bool,
     pub ts: u64,
+    pub has_unread: bool,
 }
 
 impl Feature for PliFeature {

@@ -82,6 +82,7 @@ impl Pli {
                     feature.geom = geom;
                     feature.callsign = callsign;
                     feature.stale = false;
+                    feature.ts = ts;
                 }
                 layer.update_feature(id);
                 debug!("Updated PLI feature {:?}", id);
@@ -93,6 +94,7 @@ impl Pli {
                     geom,
                     stale: false,
                     ts,
+                    has_unread: false,
                 });
                 layer.update_feature(id);
                 self.features.insert(uid, id);
@@ -243,6 +245,24 @@ impl Pli {
             }
         }
 
+        false
+    }
+
+    pub fn set_unread(&mut self, uid: &str, unread: bool) -> bool {
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(&id) = self.features.get(uid) else {
+            return false;
+        };
+        let mut layer = layer.write();
+        if let Some(feature) = layer.features_mut().get_mut(id) {
+            if feature.has_unread != unread {
+                feature.has_unread = unread;
+                layer.update_feature(id);
+                return true;
+            }
+        }
         false
     }
 }

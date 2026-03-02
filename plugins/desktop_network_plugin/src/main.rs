@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use crossbeam_channel::unbounded;
+use log::debug;
 use log::{error, info, warn};
 use prost::Message;
 use std::ptr;
@@ -136,15 +137,18 @@ impl Sdk {
                     })),
                 })
             }
-            Some(crate::felrax_message::event::Ev::ChatMessage(msg)) => Some(Envelope {
-                version: env.version,
-                uid: env.uid,
-                ts: env.ts,
-                sender_uid: env.sender_uid,
-                body: Some(envelope::Body::Command(Command {
-                    cmd: Some(crate::felrax_message::command::Cmd::ChatMessage(msg)),
-                })),
-            }),
+            Some(crate::felrax_message::event::Ev::ChatMessage(msg)) => {
+                debug!("Received chat message: {:?}", msg);
+                return Some(Envelope {
+                    version: env.version,
+                    uid: env.uid,
+                    ts: env.ts,
+                    sender_uid: env.sender_uid,
+                    body: Some(envelope::Body::Command(Command {
+                        cmd: Some(crate::felrax_message::command::Cmd::ChatMessage(msg)),
+                    })),
+                });
+            }
             _ => None,
         }
     }
@@ -264,6 +268,7 @@ async fn main() -> Result<()> {
     info!("plugin running");
 
     while let Some(evt) = from_sdk_rx.recv().await {
+        debug!("Received sdk event: {:?}", evt);
         grpc.send(evt);
     }
 

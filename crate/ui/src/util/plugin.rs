@@ -79,13 +79,8 @@ pub fn apply_plugin_command(
                 }
             }
 
-            Some(command::Cmd::ChatMessage(_)) => {}
-
-            None => return Err(PluginError::InvalidPluginCommand),
-        },
-
-        Some(Body::Event(evt_body)) => match evt_body.ev {
-            Some(event::Ev::ChatMessage(msg)) => {
+            Some(command::Cmd::ChatMessage(msg)) => {
+                debug!("Received chat message: {:?}", msg);
                 if msg.recipient_uid != device.uid {
                     return Ok(());
                 }
@@ -98,8 +93,15 @@ pub fn apply_plugin_command(
                         from_self: false,
                     },
                 );
+
+                overlay_state
+                    .read()
+                    .pli
+                    .write()
+                    .set_unread(&env.sender_uid, true);
             }
-            _ => {}
+
+            None => return Err(PluginError::InvalidPluginCommand),
         },
 
         _ => return Err(PluginError::InvalidPluginBody),
