@@ -138,17 +138,19 @@ impl Symbol<PliFeature> for PliArrowSymbol {
             None,
         );
 
-        let bubble_size = self.symbol_size_px * 5.0;
-        let offset_y = self.symbol_size_px * 1.2;
+        if feature.has_unread {
+            let bubble_size = self.symbol_size_px * 5.0;
+            let offset_y = self.symbol_size_px * 1.2;
 
-        bundle.add_marker(
-            &Point3::new(p.x(), p.y() + offset_y as f64, p.z()),
-            &MarkerStyle::Image {
-                image: self.bubble_image.clone(),
-                anchor: Vector2::new(0.0, 1.5),
-                size: Some(Size::new(bubble_size as u32, bubble_size as u32)),
-            },
-        );
+            bundle.add_marker(
+                &Point3::new(p.x(), p.y() + offset_y as f64, p.z()),
+                &MarkerStyle::Image {
+                    image: self.bubble_image.clone(),
+                    anchor: Vector2::new(0.0, 1.5),
+                    size: Some(Size::new(bubble_size as u32, bubble_size as u32)),
+                },
+            );
+        }
     }
 }
 

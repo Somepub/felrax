@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, Window,
-    pos2,
+    self, Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Stroke, Ui, UiBuilder,
+    Vec2, Window, pos2,
 };
 use felrax_core::device::Device;
 use felrax_core::plugin::bus::PluginBus;
@@ -13,6 +13,7 @@ use crate::overlay::OverlayHandle;
 use crate::overlay::chat::ChatMessage;
 use crate::util::input::chat_input;
 use crate::util::plugin::publish_chat_message;
+use crate::util::time::{format_device_last_report, format_msg_time};
 
 pub struct Chat {
     overlay_state: OverlayHandle,
@@ -35,8 +36,8 @@ impl Chat {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, map: &Map) {
-        let (uid, window_pos, header_text, messages) = {
+    pub fn show(&mut self, ui: &mut Ui, map: &mut Map) {
+        let (uid, window_pos, header_text, messages, is_unread) = {
             let overlay_read = self.overlay_state.read();
             let chat_read = overlay_read.chat.read();
 
@@ -70,11 +71,14 @@ impl Chat {
 
             let window_pos = pos2(screen_pos.x() as f32 + 30.0, screen_pos.y() as f32 - 120.0);
 
-            let header_text = format!("{}: Last report {}", feature.callsign, feature.ts);
+            let (age_str, repaint_after) = format_device_last_report(feature.ts);
+            let header_text = format!("{}: Last report {}", feature.callsign, age_str);
+            ui.ctx().request_repaint_after(repaint_after);
 
             let messages: Vec<ChatMessage> = chat_read.messages(&uid).unwrap_or(&[]).to_vec();
+            let is_unread = chat_read.is_unread(&uid);
 
-            (uid, window_pos, header_text, messages)
+            (uid, window_pos, header_text, messages, is_unread)
         };
 
         #[cfg(not(target_os = "android"))]
@@ -87,14 +91,23 @@ impl Chat {
         #[cfg(target_os = "android")]
         let chat_window_h = 220.0;
 
-        Window::new(RichText::new(header_text).size(14.0).strong())
-            .collapsible(false)
-            .resizable(false)
-            .fixed_pos(window_pos)
-            .fixed_size(Vec2::new(chat_window_w, chat_window_h))
+        let border_color = if is_unread {
+            Color32::from_rgb(239, 68, 68)
+        } else {
+            Color32::TRANSPARENT
+        };
+
+        let response = Window::new(RichText::new(header_text).size(14.0).strong())
+            .id(Id::new(&uid))
+            .collapsible(true)
+            .resizable(true)
+            .default_pos(window_pos)
+            .default_size(Vec2::new(chat_window_w, chat_window_h))
+            .min_size(Vec2::new(200.0, 150.0))
             .frame(
                 Frame::NONE
                     .fill(Color32::from_rgb(20, 20, 20))
+                    .stroke(Stroke::new(2.0, border_color))
                     .inner_margin(Margin::same(10)),
             )
             .show(ui.ctx(), |ui| {
@@ -113,8 +126,18 @@ impl Chat {
                     rect.max,
                 );
 
+                if is_unread {
+                    self.overlay_state.read().chat.write().mark_read(&uid);
+                    self.overlay_state
+                        .read()
+                        .pli
+                        .write()
+                        .set_unread(&uid, false);
+                }
+
                 ui.scope_builder(UiBuilder::new().max_rect(messages_rect), |ui| {
                     ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
                         for msg in &messages {
                             let bubble_color = if msg.from_self {
                                 Color32::from_rgb(37, 99, 235)
@@ -122,13 +145,35 @@ impl Chat {
                                 Color32::from_rgb(55, 65, 81)
                             };
 
-                            let layout = if msg.from_self {
-                                Layout::right_to_left(Align::TOP)
-                            } else {
-                                Layout::left_to_right(Align::TOP)
-                            };
+                            let time_str = format_msg_time(msg.timestamp);
 
-                            ui.with_layout(layout, |ui| {
+                            if msg.from_self {
+                                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                                    ui.label(
+                                        RichText::new(&time_str)
+                                            .color(Color32::from_gray(160))
+                                            .size(10.0),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                                    Frame::NONE
+                                        .fill(bubble_color)
+                                        .corner_radius(6.0)
+                                        .inner_margin(Margin::symmetric(8, 6))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(&msg.text)
+                                                    .color(Color32::WHITE)
+                                                    .size(14.0),
+                                            );
+                                        });
+                                });
+                            } else {
+                                ui.label(
+                                    RichText::new(&time_str)
+                                        .color(Color32::from_gray(160))
+                                        .size(10.0),
+                                );
                                 Frame::NONE
                                     .fill(bubble_color)
                                     .corner_radius(6.0)
@@ -140,7 +185,7 @@ impl Chat {
                                                 .size(14.0),
                                         );
                                     });
-                            });
+                            }
 
                             ui.add_space(6.0);
                         }
@@ -188,5 +233,20 @@ impl Chat {
                     });
                 });
             });
+
+        let is_expanded = response.map(|r| r.inner.is_some()).unwrap_or(false);
+        if is_expanded && is_unread {
+            self.overlay_state.read().chat.write().mark_read(&uid);
+            let changed = self
+                .overlay_state
+                .read()
+                .pli
+                .write()
+                .set_unread(&uid, false);
+            if changed {
+                map.redraw();
+                ui.ctx().request_repaint();
+            }
+        }
     }
 }
