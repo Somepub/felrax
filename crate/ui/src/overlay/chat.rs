@@ -1,11 +1,12 @@
-use eframe::egui::ahash::HashMap as AHashMap;
+use eframe::egui::ahash::{AHashMap, HashSet};
 use parking_lot::RwLock;
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
+    pub uid: String,
     pub text: String,
-    pub timestamp: Instant,
+    pub ts: u64,
     pub from_self: bool,
 }
 
@@ -13,9 +14,9 @@ pub struct ChatMessage {
 pub struct ChatState {
     pub chats: AHashMap<String, Vec<ChatMessage>>,
     pub unread: AHashMap<String, usize>,
+    pub seen_uids: HashSet<String>,
     pub active_uid: Option<String>,
-    pub opened_at: Option<Instant>,
-    pub opened_frame: Option<u64>,
+    pub opened_at: Option<u64>,
 }
 pub type ChatHandle = Arc<RwLock<ChatState>>;
 
@@ -24,12 +25,16 @@ impl ChatState {
         self.chats.get(uid).map(|v| v.as_slice())
     }
 
-    pub fn push_message(&mut self, uid: impl Into<String>, msg: ChatMessage) {
+    pub fn push_message(&mut self, uid: impl Into<String>, msg: ChatMessage) -> bool {
+        if !self.seen_uids.insert(msg.uid.clone()) {
+            return false;
+        }
         let uid = uid.into();
         if !msg.from_self {
             *self.unread.entry(uid.clone()).or_insert(0) += 1;
         }
         self.chats.entry(uid).or_default().push(msg);
+        true
     }
 
     pub fn mark_read(&mut self, uid: &str) {

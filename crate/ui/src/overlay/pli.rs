@@ -10,7 +10,7 @@ use galileo_types::geometry::Geom;
 use log::debug;
 use parking_lot::RwLock;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::overlay::chat::ChatHandle;
 use crate::overlay::layer::{LayerManager, PliFeature, PliLayer};
@@ -226,7 +226,12 @@ impl Pli {
                         chat_write.active_uid = None;
                     } else {
                         chat_write.active_uid = Some(uid.clone());
-                        chat_write.opened_at = Some(Instant::now());
+                        chat_write.opened_at = Some(
+                            SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs(),
+                        );
                     }
                 }
 

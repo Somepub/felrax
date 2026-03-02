@@ -18,15 +18,9 @@ pub fn format_device_last_report(unix_secs: u64) -> (String, Duration) {
     }
 }
 
-pub fn format_msg_time(ts: Instant) -> String {
-    let elapsed = ts.elapsed().as_secs();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let msg_secs = now.saturating_sub(elapsed);
-    let h = (msg_secs % 86400) / 3600;
-    let m = (msg_secs % 3600) / 60;
+pub fn format_msg_time(ts: u64) -> String {
+    let h = (ts % 86400) / 3600;
+    let m = (ts % 3600) / 60;
     format!("{:02}:{:02}", h, m)
 }
 

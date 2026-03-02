@@ -1,10 +1,16 @@
-use eframe::egui::ahash::{HashSet, HashSetExt as _};
+use eframe::egui::ahash::{AHashMap, HashSet, HashSetExt as _};
 use felrax_core::device::Device;
+
+use crate::overlay::chat::ChatMessage;
 
 #[derive(serde::Deserialize, serde::Serialize, Clone)]
 pub struct AppStorage {
     device: Option<Device>,
     enabled_plugins: HashSet<String>,
+    #[serde(default)]
+    pub chat_history: AHashMap<String, Vec<ChatMessage>>,
+    #[serde(default)]
+    pub chat_seen_uids: HashSet<String>,
 }
 
 impl Default for AppStorage {
@@ -12,6 +18,8 @@ impl Default for AppStorage {
         Self {
             device: None,
             enabled_plugins: HashSet::new(),
+            chat_history: AHashMap::new(),
+            chat_seen_uids: HashSet::new(),
         }
     }
 }
