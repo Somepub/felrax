@@ -2,7 +2,7 @@ const path = require("path");
 const grpc = require("@grpc/grpc-js");
 const protoLoader = require("@grpc/proto-loader");
 
-const PROTO_PATH = path.join(__dirname, "proto", "felrax_message.proto");
+const PROTO_PATH = path.join(__dirname, "..", "proto", "felrax_message.proto");
 const PORT = process.env.PORT || 50051;
 
 const packageDefinition = protoLoader.loadSync(PROTO_PATH, {
