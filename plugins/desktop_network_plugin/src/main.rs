@@ -252,7 +252,7 @@ async fn main() -> Result<()> {
 
     start_sdk_thread(to_sdk_rx, from_sdk_tx);
 
-    let grpc = grpc::GrpcClient::start("127.0.0.1:50051", {
+    let grpc = grpc::GrpcClient::start("212.227.39.208:50051", {
         let to_sdk_tx = to_sdk_tx.clone();
         move |env| {
             if let Some(cmd) = Sdk::event_to_command(env) {
