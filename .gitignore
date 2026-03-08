@@ -1,6 +1,5 @@
 target
 .tile_cache
-.zed
 .idea
 .kotlin
 .gradle

@@ -145,6 +145,12 @@ public class ImeView extends View {
         });
     }
 
+    public void hideKeyboard() {
+        activity.runOnUiThread(() -> {
+            imm.hideSoftInputFromWindow(getWindowToken(), 0);
+        });
+    }
+
     public void deactivate(long id) {
         activity.runOnUiThread(() -> {
             // Guard against null (connection may have already been cleared)

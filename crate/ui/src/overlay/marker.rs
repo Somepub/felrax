@@ -22,7 +22,7 @@ use galileo_types::geometry::Geom;
 use crate::components::milsymbol_builder::MilSymbolBuilderState;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
-use crate::util::{now_ts, usvg_fontdb};
+use crate::util::{time::now_ts, usvg_fontdb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MarkerMode {

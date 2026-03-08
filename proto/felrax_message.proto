@@ -34,6 +34,7 @@ message Command {
   oneof cmd {
     AddFeature add_feature = 1;
     RemoveFeature remove_feature = 2;
+    ChatMessage chat_message = 3;
   }
 }
 
@@ -41,6 +42,7 @@ message Event {
   oneof ev {
     FeatureAdded feature_added = 1;
     FeatureRemoved feature_removed = 2;
+    ChatMessage chat_message = 3;
   }
 }
 
@@ -113,10 +115,18 @@ message Text {
 message Pli {
   string uid = 1;
   string callsign = 2;
+  uint64 ts = 3;
 }
 
 message MilSymbol {
   string sidc = 1;
+}
+
+message ChatMessage {
+  string uid = 1;
+  string recipient_uid = 2;
+  string message = 3;
+  google.protobuf.Timestamp ts = 4;
 }
 
 service FelraxBus {

@@ -1,3 +1,4 @@
+pub mod chat;
 pub mod drawing;
 pub mod layer;
 pub mod marker;
@@ -28,6 +29,7 @@ use parking_lot::RwLock;
 use crate::{
     DrawingInProgressHandle, DrawingMode,
     overlay::{
+        chat::{ChatHandle, ChatState},
         drawing::{DrawMeta, DrawMetaHandle},
         layer::LayerManager,
         marker::{MarkerMeta, MarkerMetaHandle, MarkerMode},
@@ -191,6 +193,7 @@ pub struct Overlay {
     pub self_marker: SelfMarkerRef,
     pub selection_items: SelectionItemsHandle,
     pub pli: PliHandle,
+    pub chat: ChatHandle,
 }
 
 pub type OverlayHandle = Arc<RwLock<Overlay>>;
@@ -226,6 +229,8 @@ impl Overlay {
         let self_marker = Arc::new(RwLock::new(SelfMarker::new()));
         let pli = Arc::new(RwLock::new(Pli::new()));
 
+        let chat = Arc::new(RwLock::new(ChatState::default()));
+
         Self {
             draw_meta: Arc::new(RwLock::new(draw_meta)),
             marker_meta: Arc::new(RwLock::new(marker_meta)),
@@ -235,6 +240,7 @@ impl Overlay {
             self_marker,
             selection_items: Arc::new(RwLock::new(HashMap::new())),
             pli,
+            chat,
         }
     }
 

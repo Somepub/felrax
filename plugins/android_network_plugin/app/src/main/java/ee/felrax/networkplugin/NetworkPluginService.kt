@@ -25,7 +25,7 @@ class NetworkPluginService : Service() {
     override fun onCreate() {
         super.onCreate()
 
-        client = GrpcClient("192.168.1.42", 50051) { envelope ->
+        client = GrpcClient("212.227.39.208", 50051) { envelope ->
             Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
 
             val cmdEnv = eventToCommand(envelope)
@@ -137,6 +137,20 @@ class NetworkPluginService : Service() {
                                     .setUid(uidToRemove)
                                     .build()
                             )
+                            .build()
+                    )
+                    .build()
+            }
+
+            env.event.hasChatMessage() -> {
+                FelraxMessage.Envelope.newBuilder()
+                    .setVersion(env.version)
+                    .setUid(env.uid)
+                    .setSenderUid(env.senderUid)
+                    .setTs(env.ts)
+                    .setCommand(
+                        FelraxMessage.Command.newBuilder()
+                            .setChatMessage(env.event.chatMessage)
                             .build()
                     )
                     .build()

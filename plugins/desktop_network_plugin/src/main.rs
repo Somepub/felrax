@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use crossbeam_channel::unbounded;
+use log::debug;
 use log::{error, info, warn};
 use prost::Message;
 use std::ptr;
@@ -136,13 +137,24 @@ impl Sdk {
                     })),
                 })
             }
+            Some(crate::felrax_message::event::Ev::ChatMessage(msg)) => {
+                debug!("Received chat message: {:?}", msg);
+                return Some(Envelope {
+                    version: env.version,
+                    uid: env.uid,
+                    ts: env.ts,
+                    sender_uid: env.sender_uid,
+                    body: Some(envelope::Body::Command(Command {
+                        cmd: Some(crate::felrax_message::command::Cmd::ChatMessage(msg)),
+                    })),
+                });
+            }
             _ => None,
         }
     }
 }
 
 fn start_sdk_thread(
-    endpoint: Option<String>,
     cmd_rx: crossbeam_channel::Receiver<Envelope>,
     to_grpc_tx: mpsc::UnboundedSender<Envelope>,
 ) {
@@ -238,9 +250,9 @@ async fn main() -> Result<()> {
     let (to_sdk_tx, to_sdk_rx) = unbounded::<Envelope>();
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
 
-    start_sdk_thread(None, to_sdk_rx, from_sdk_tx);
+    start_sdk_thread(to_sdk_rx, from_sdk_tx);
 
-    let grpc = grpc::GrpcClient::start("127.0.0.1:50051", {
+    let grpc = grpc::GrpcClient::start("212.227.39.208:50051", {
         let to_sdk_tx = to_sdk_tx.clone();
         move |env| {
             if let Some(cmd) = Sdk::event_to_command(env) {
@@ -256,6 +268,7 @@ async fn main() -> Result<()> {
     info!("plugin running");
 
     while let Some(evt) = from_sdk_rx.recv().await {
+        debug!("Received sdk event: {:?}", evt);
         grpc.send(evt);
     }
 

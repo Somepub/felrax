@@ -1,3 +1,4 @@
+mod chat;
 mod draw_selection_popup;
 mod drawing_indicator;
 mod feature_action_popup;
@@ -18,6 +19,7 @@ use eframe::egui::Frame;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
+pub use chat::Chat;
 pub use draw_selection_popup::FeatureSelectionPopup;
 pub use drawing_indicator::DrawingIndicator;
 pub use feature_action_popup::FeatureActionPopup;
@@ -28,7 +30,6 @@ pub use menu_icons::MenuIcons;
 pub use plugins::Plugins;
 pub use scale_bar::ScaleBar;
 pub use settings_popup::SettingsPopup;
-pub use smart_sidebar::SmartSidebar;
 pub use tile_switch::TileSwitch;
 pub use toast::Toast;
 

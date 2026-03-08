@@ -1,20 +1,31 @@
+use std::sync::Arc;
+
 use galileo::Color;
+use galileo::decoded_image::DecodedImage;
 use galileo::layer::feature_layer::symbol::Symbol;
+use galileo::render::point_paint::MarkerStyle;
 use galileo::render::render_bundle::RenderBundle;
 use galileo::render::text::{
     FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment,
 };
-use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Point3, Vector2};
+use galileo_types::cartesian::{
+    CartesianPoint2d as _, CartesianPoint3d as _, Point2, Point3, Size, Vector2,
+};
 use galileo_types::contour::Contour as _;
 use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
+use resvg::usvg::Tree;
+use resvg::{render, usvg};
+use tiny_skia::{Pixmap, Transform};
 
 use crate::overlay::layer::PliFeature;
+use crate::util::usvg_fontdb;
 
 pub struct PliArrowSymbol {
     shape_pts: &'static [(f32, f32)],
     symbol_size_px: f32,
     label_style: TextStyle,
+    bubble_image: Arc<DecodedImage>,
 }
 
 impl PliArrowSymbol {
@@ -30,9 +41,6 @@ impl PliArrowSymbol {
                 .into_boxed_slice(),
         );
 
-        // Didn't find a good way to do this without using cfg
-        // Otherwise font on desktop is blended and hard to see
-        // TODO:: Find a way to make font smaller and look better on Desktop since its not perfect
         #[cfg(not(target_os = "android"))]
         let multipler = 2.4;
         #[cfg(target_os = "android")]
@@ -41,10 +49,39 @@ impl PliArrowSymbol {
         let label_size_px = (symbol_size_px * multipler).clamp(10.0, 26.0);
         let label_style = pli_label_style(label_size_px);
 
+        let svg_data = include_bytes!("../../assets/chat_bubble.svg");
+
+        let mut opt = usvg::Options::default();
+        opt.fontdb = usvg_fontdb();
+
+        let tree = Tree::from_data(svg_data, &opt).expect("Invalid SVG");
+
+        let bubble_render_px = 256.0;
+
+        let mut pixmap = Pixmap::new(bubble_render_px as u32, bubble_render_px as u32)
+            .expect("Pixmap creation failed");
+
+        let svg_size = tree.size();
+        let scale_x = bubble_render_px / svg_size.width();
+        let scale_y = bubble_render_px / svg_size.height();
+
+        let transform = Transform::from_scale(scale_x, scale_y);
+
+        render(&tree, transform, &mut pixmap.as_mut());
+
+        let decoded = DecodedImage::from_raw(
+            pixmap.data().to_vec(),
+            Size::new(pixmap.width(), pixmap.height()),
+        )
+        .expect("Invalid RGBA buffer size");
+
+        let bubble_image = Arc::new(decoded);
+
         Self {
             shape_pts,
             symbol_size_px,
             label_style,
+            bubble_image,
         }
     }
 }
@@ -100,6 +137,20 @@ impl Symbol<PliFeature> for PliArrowSymbol {
             false,
             None,
         );
+
+        if feature.has_unread {
+            let bubble_size = self.symbol_size_px * 5.0;
+            let offset_y = self.symbol_size_px * 1.2;
+
+            bundle.add_marker(
+                &Point3::new(p.x(), p.y() + offset_y as f64, p.z()),
+                &MarkerStyle::Image {
+                    image: self.bubble_image.clone(),
+                    anchor: Vector2::new(0.0, 1.5),
+                    size: Some(Size::new(bubble_size as u32, bubble_size as u32)),
+                },
+            );
+        }
     }
 }
 
