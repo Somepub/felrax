@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use felrax_core::device::Device;
-use felrax_core::felrax_message::feature::Geom as GeomProto;
+use felrax_core::felrax_message::envelope::Body;
 use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
 use felrax_core::plugin::PluginError;
+use felrax_core::plugin::bus::PluginBus;
 use galileo::layer::FeatureId;
 use galileo::{Color, Map};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Size, Vector2};
@@ -11,18 +13,18 @@ use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
 
 use felrax_core::felrax_message::{
-    Envelope, Event, Feature, FeatureAdded, Pli, Point, Version, command, envelope, event,
+    ChatMessage, Envelope, Event, Feature, Version, command, envelope, event,
     feature as proto_feature,
 };
 use log::debug;
+use prost_types::Timestamp;
 use short_uuid::short;
 
 use crate::overlay::layer::LayerManager;
 use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
-    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, screen_px_to_symbol_diameter,
+    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, chat, screen_px_to_symbol_diameter,
 };
-use crate::util::now_ts;
 
 #[derive(Default)]
 pub struct PluginFeatureIndex {
@@ -37,60 +39,95 @@ pub fn apply_plugin_command(
     env: Envelope,
     device: &Device,
 ) -> Result<(), PluginError> {
-    let Some(envelope::Body::Command(cmd_body)) = env.body else {
-        return Err(PluginError::InvalidPluginBody);
-    };
+    match env.body {
+        Some(Body::Command(cmd_body)) => match cmd_body.cmd {
+            Some(command::Cmd::AddFeature(add)) => {
+                let feature_msg = add.feature.ok_or(PluginError::MissingFeature)?;
 
-    match cmd_body.cmd {
-        Some(command::Cmd::AddFeature(add)) => {
-            let feature_msg = add.feature.ok_or(PluginError::MissingFeature)?;
+                debug!(
+                    "Adding feature: {} {:?}",
+                    feature_msg.uid,
+                    feature_msg.geom.as_ref()
+                );
 
-            debug!(
-                "Adding feature: {} {:?}",
-                feature_msg.uid,
-                feature_msg.geom.as_ref()
-            );
+                match feature_msg.geom.clone().ok_or(PluginError::MissingGeom)? {
+                    proto_feature::Geom::Pli(pli) => {
+                        let pos = feature_msg.pos.ok_or(PluginError::MissingPos)?;
+                        if device.uid != env.sender_uid {
+                            overlay_state.write().pli.write().update_from_proto(
+                                feature_msg.uid.clone(),
+                                pli.callsign.clone(),
+                                pos.lat,
+                                pos.lon,
+                                pli.ts,
+                            );
+                        }
+                    }
 
-            match feature_msg.geom.clone().ok_or(PluginError::MissingGeom)? {
-                proto_feature::Geom::Pli(pli) => {
-                    let pos = feature_msg.pos.ok_or(PluginError::MissingPos)?;
-                    if device.uid != env.sender_uid {
-                        overlay_state.write().pli.write().update_from_proto(
-                            feature_msg.uid.clone(),
-                            pli.callsign.clone(),
-                            pos.lat,
-                            pos.lon,
-                        );
+                    _ => {
+                        let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
+                        let kind = get_geo_kind(&feature_msg)?;
+                        let id = Overlay::add_shape(layer_manager, map, kind, shape);
+                        index.by_uid.insert(feature_msg.uid.clone(), (kind, id));
                     }
                 }
+            }
 
-                _ => {
-                    let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
-                    let kind = get_geo_kind(&feature_msg)?;
-                    let id = Overlay::add_shape(layer_manager, map, kind, shape);
-                    index.by_uid.insert(feature_msg.uid.clone(), (kind, id));
+            Some(command::Cmd::RemoveFeature(rem)) => {
+                if let Some((kind, id)) = index.by_uid.remove(&rem.uid) {
+                    Overlay::remove_shape(layer_manager, map, kind, id);
                 }
             }
-        }
 
-        Some(command::Cmd::RemoveFeature(rem)) => {
-            if let Some((kind, id)) = index.by_uid.remove(&rem.uid) {
-                Overlay::remove_shape(layer_manager, map, kind, id);
+            Some(command::Cmd::ChatMessage(msg)) => {
+                debug!("Received chat message: {:?}", msg);
+                if msg.recipient_uid != device.uid {
+                    return Ok(());
+                }
+
+                let ts = msg
+                    .ts
+                    .as_ref()
+                    .map(|t| t.seconds as u64)
+                    .unwrap_or_else(|| {
+                        SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs()
+                    });
+
+                let pushed = overlay_state.read().chat.write().push_message(
+                    env.sender_uid.clone(),
+                    chat::ChatMessage {
+                        uid: msg.uid.clone(),
+                        text: msg.message,
+                        ts,
+                        from_self: false,
+                    },
+                );
+
+                if pushed {
+                    overlay_state
+                        .read()
+                        .pli
+                        .write()
+                        .set_unread(&env.sender_uid, true);
+                }
             }
-        }
 
-        None => return Err(PluginError::InvalidPluginCommand),
-    };
+            None => return Err(PluginError::InvalidPluginCommand),
+        },
+
+        _ => return Err(PluginError::InvalidPluginBody),
+    }
 
     Ok(())
 }
 
-impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
+impl TryFrom<(Feature, &Map)> for ShapeFeature {
     type Error = PluginError;
 
-    fn try_from(
-        (f, map): (felrax_core::felrax_message::Feature, &Map),
-    ) -> Result<Self, PluginError> {
+    fn try_from((f, map): (Feature, &Map)) -> Result<Self, PluginError> {
         let style_msg = f.style.unwrap_or_default();
         let rgba_msg = style_msg.rgba.unwrap_or_default();
 
@@ -246,32 +283,33 @@ impl TryFrom<(felrax_core::felrax_message::Feature, &Map)> for ShapeFeature {
     }
 }
 
-pub fn feature_added_pli(
-    sender_uid: &str,
-    feature_uid: &str,
-    lat: f64,
-    lon: f64,
-    uid: String,
-    callsign: String,
-) -> Envelope {
-    let feature = Feature {
-        uid: feature_uid.to_string(),
-        style: None,
-        pos: Some(Point { lat, lon }),
-        geom: Some(GeomProto::Pli(Pli { uid, callsign })),
-    };
+pub fn publish_chat_message(bus: &PluginBus, sender_uid: &str, recipient_uid: &str, text: &str) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
 
-    Envelope {
+    let env = Envelope {
         version: Version::Version1 as i32,
         uid: short!().to_string(),
-        ts: Some(now_ts()),
+        ts: Some(Timestamp {
+            seconds: now.as_secs() as i64,
+            nanos: 0,
+        }),
         sender_uid: sender_uid.to_string(),
         body: Some(envelope::Body::Event(Event {
-            ev: Some(event::Ev::FeatureAdded(FeatureAdded {
-                feature: Some(feature),
+            ev: Some(event::Ev::ChatMessage(ChatMessage {
+                uid: short!().to_string(),
+                recipient_uid: recipient_uid.to_string(),
+                message: text.to_string(),
+                ts: Some(Timestamp {
+                    seconds: now.as_secs() as i64,
+                    nanos: 0,
+                }),
             })),
         })),
-    }
+    };
+
+    bus.publish_event(env);
 }
 
 fn get_geo_kind(f: &felrax_core::felrax_message::Feature) -> Result<LayerType, PluginError> {

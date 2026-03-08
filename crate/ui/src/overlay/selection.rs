@@ -23,6 +23,16 @@ pub fn create_selection_handler(
         let Some(position) = map.view().screen_to_map(event.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
+
+        let overlay = overlay_state.read();
+        if overlay
+            .pli
+            .read()
+            .handle_bubble_click(map, event.screen_pointer_position, &overlay.chat)
+        {
+            return EventPropagation::Stop;
+        }
+
         debug!("Clicked at position: {:?}", position);
 
         let (layer_manager, selection_items_handle) = {

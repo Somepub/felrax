@@ -3,8 +3,6 @@
 git submodule update --init
 
 ## Android
-NB! Use Linux or WSL to build this; It is possible on Windows but need correct OpenSSL installation and configuration.
-
 ``` cargo install cargo-ndk ```
 
 ``` rustup target add aarch64-linux-android ```
@@ -69,6 +67,7 @@ If something missing - add it
 - Callsign and info box, tiles zoom info
 - milsymbol
 - Settings UI (callsign, GPS polling)
+- Individual chat
 
 # TODO
 - Feature send indicator - configure groups, broadcast, window that has send button (cancel, send where, broadcast)
