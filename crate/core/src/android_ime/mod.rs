@@ -96,6 +96,11 @@ impl ImeManager {
     pub fn active_key(&self) -> Option<&'static str> {
         self.active
     }
+
+    pub fn hide_keyboard(&mut self, _key: &'static str) {
+        let _ = self.ctx.view.hide_keyboard();
+        self.active = None;
+    }
 }
 
 pub struct AndroidImeEditable {
@@ -470,6 +475,19 @@ impl JImeView {
 
         Ok(())
     }
+
+    pub fn hide_keyboard(&self) -> anyhow::Result<()> {
+        let mut env = self.jni.java_vm.attach_current_thread()?;
+        unsafe {
+            env.call_method_unchecked(
+                &self.object,
+                self.jni.m_hide_keyboard,
+                ReturnType::Primitive(Primitive::Void),
+                &[],
+            )?;
+        }
+        Ok(())
+    }
 }
 
 struct JImeViewJni {
@@ -479,6 +497,7 @@ struct JImeViewJni {
     m_activate: JMethodID,
     m_deactivate: JMethodID,
     m_update_selection: JMethodID,
+    m_hide_keyboard: JMethodID,
 }
 
 impl JImeViewJni {
@@ -514,6 +533,7 @@ impl JImeViewJni {
         let m_activate = env.get_method_id(&c_ImeView, "activate", "(J)V")?;
         let m_deactivate = env.get_method_id(&c_ImeView, "deactivate", "(J)V")?;
         let m_update_selection = env.get_method_id(&c_ImeView, "updateSelection", "(JIIII)V")?;
+        let m_hide_keyboard = env.get_method_id(&c_ImeView, "hideKeyboard", "()V")?;
 
         let this = Self {
             java_vm: env.get_java_vm()?,
@@ -522,6 +542,7 @@ impl JImeViewJni {
             m_activate,
             m_deactivate,
             m_update_selection,
+            m_hide_keyboard,
         };
 
         Ok(lock.insert(Arc::new(this)).clone())
