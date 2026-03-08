@@ -213,10 +213,14 @@ impl Pli {
                 continue;
             };
 
-            let symbol_size = 7.0_f64;
+            #[cfg(target_os = "android")]
+            let hit_radius = 24.0_f64;
+            #[cfg(not(target_os = "android"))]
+            let hit_radius = 10.0_f64;
+
             let dx = screen_pos.x() - screen_anchor.x();
             let dy = screen_pos.y() - screen_anchor.y();
-            let hit_symbol = (dx * dx + dy * dy).sqrt() <= symbol_size;
+            let hit_symbol = (dx * dx + dy * dy).sqrt() <= hit_radius;
 
             if hit_symbol {
                 {

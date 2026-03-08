@@ -214,6 +214,10 @@ impl Chat {
                         let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
 
                         if (send_clicked || enter_pressed) && !self.input_buffer.trim().is_empty() {
+                            #[cfg(target_os = "android")]
+                            felrax_core::android_ime::with_ime(|ime| {
+                                ime.hide_keyboard("chat_box");
+                            });
                             let text = self.input_buffer.trim().to_string();
                             let overlay_read = self.overlay_state.read();
                             let mut chat_write = overlay_read.chat.write();
