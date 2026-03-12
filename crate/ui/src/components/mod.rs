@@ -2,6 +2,7 @@ mod chat;
 mod draw_selection_popup;
 mod drawing_indicator;
 mod feature_action_popup;
+mod group_panel;
 mod info;
 mod marker_indicator;
 mod marker_selection_popup;
@@ -23,6 +24,7 @@ pub use chat::Chat;
 pub use draw_selection_popup::FeatureSelectionPopup;
 pub use drawing_indicator::DrawingIndicator;
 pub use feature_action_popup::FeatureActionPopup;
+pub use group_panel::{GroupDragPayload, GroupsPanel};
 pub use info::Info;
 pub use marker_indicator::MarkerIndicator;
 pub use marker_selection_popup::MarkerSelectionPopup;
@@ -75,6 +77,7 @@ pub struct UiState {
     pub show_feature_action: bool,
     pub show_plugins_selection: bool,
     pub show_settings: bool,
+    pub show_groups: bool,
 }
 
 pub enum Panel {
@@ -83,6 +86,7 @@ pub enum Panel {
     Drawer,
     Plugins,
     Settings,
+    Groups,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -96,6 +100,7 @@ impl UiState {
             show_feature_action: false,
             show_plugins_selection: false,
             show_settings: false,
+            show_groups: false,
         }
     }
 
@@ -106,6 +111,7 @@ impl UiState {
             Panel::Drawer => self.show_draw_selection,
             Panel::Plugins => self.show_plugins_selection,
             Panel::Settings => self.show_settings,
+            Panel::Groups => self.show_groups,
         };
 
         self.show_marker_selection = false;
@@ -113,6 +119,7 @@ impl UiState {
         self.show_draw_selection = false;
         self.show_plugins_selection = false;
         self.show_settings = false;
+        self.show_groups = false;
 
         if !was_open {
             match panel {
@@ -121,6 +128,7 @@ impl UiState {
                 Panel::Drawer => self.show_draw_selection = true,
                 Panel::Plugins => self.show_plugins_selection = true,
                 Panel::Settings => self.show_settings = true,
+                Panel::Groups => self.show_groups = true,
             }
         }
     }

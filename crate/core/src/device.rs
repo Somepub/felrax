@@ -1,7 +1,11 @@
+use log::debug;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::group::{self, Group, GroupId, PUBLIC_NAME};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum LocationSource {
@@ -80,6 +84,14 @@ pub struct Device {
     pub reporting_rate: ReportingRate,
     #[serde(default = "default_manual_interval")]
     pub manual_interval_seconds: u32,
+    #[serde(default = "default_groups")]
+    pub groups: HashMap<String, Group>,
+}
+
+fn default_groups() -> HashMap<String, Group> {
+    let mut map = HashMap::new();
+    map.insert(PUBLIC_NAME.to_string(), Group::public());
+    map
 }
 
 impl Device {
@@ -96,6 +108,7 @@ impl Device {
         let device = Self::generate(path.clone());
         let _ = fs::create_dir_all(dir);
         let _ = fs::write(&path, serde_json::to_string_pretty(&device).unwrap());
+
         device
     }
 
@@ -122,7 +135,27 @@ impl Device {
             location_source: LocationSource::Auto,
             reporting_rate: ReportingRate::Default,
             manual_interval_seconds: 30,
+            groups: Default::default(),
         }
+    }
+
+    pub fn is_in_group(&self, group_id: GroupId) -> bool {
+        self.groups.values().any(|group| group.id == group_id)
+    }
+
+    pub fn add_group(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        let group = Group::new(&name);
+        self.groups.entry(name).or_insert(group);
+        self.save();
+    }
+
+    pub fn remove_group(&mut self, name: &str) {
+        if name.eq_ignore_ascii_case(PUBLIC_NAME) {
+            return;
+        }
+        self.groups.remove(name);
+        self.save();
     }
 }
 
