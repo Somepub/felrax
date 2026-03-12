@@ -36,6 +36,7 @@ impl MenuIcons {
             (Panel::Tiles, include_image!("../../assets/tiles.svg")),
             (Panel::Plugins, include_image!("../../assets/plugins.svg")),
             (Panel::Settings, include_image!("../../assets/settings.svg")),
+            (Panel::Groups, include_image!("../../assets/groups.svg")),
         ];
 
         for (label, image) in icons {
@@ -48,6 +49,7 @@ impl MenuIcons {
                     Panel::Drawer => state.toggle_panel(Panel::Drawer),
                     Panel::Plugins => state.toggle_panel(Panel::Plugins),
                     Panel::Settings => state.toggle_panel(Panel::Settings),
+                    Panel::Groups => state.toggle_panel(Panel::Groups),
                 }
             }
             ui.add_space(6.0);
