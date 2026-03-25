@@ -32,8 +32,8 @@ use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::smart_sidebar::SmartSidebarWidget;
 use crate::components::{
-    Chat, FeatureActionPopup, GroupsPanel, MarkerIndicator, MarkerSelectionPopup, Plugins,
-    ScaleBar, SettingsPopup,
+    Chat, FeatureActionPopup, GroupsPanel, GroupsSidebar, MarkerIndicator, MarkerSelectionPopup,
+    Plugins, ScaleBar, SettingsPopup,
 };
 use crate::overlay::pli::handle_map_click;
 use crate::util::plugin::PluginFeatureIndex;
@@ -278,6 +278,8 @@ impl eframe::App for FelraxUi {
                     self.plugin_bus.as_deref(),
                     &self.device.uid,
                 );
+
+                GroupsSidebar::show(ui, &mut self.device);
 
                 toasts.show(ctx);
             });

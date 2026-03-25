@@ -28,7 +28,10 @@ impl MenuIcons {
     }
 
     fn render_icons(&mut self, ui: &mut Ui) {
+        #[cfg(not(target_os = "android"))]
         let icon_size = vec2(48.0, 48.0);
+        #[cfg(target_os = "android")]
+        let icon_size = vec2(32.0, 32.0);
 
         let icons: &[(Panel, ImageSource<'static>)] = &[
             (Panel::Marker, include_image!("../../assets/pointer.svg")),
