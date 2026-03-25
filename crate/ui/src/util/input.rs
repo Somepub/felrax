@@ -244,3 +244,64 @@ pub fn chat_input(ui: &mut Ui, id_salt: &'static str, value: &mut String) -> boo
     ui.add(TextEdit::singleline(value).id(edit_id).desired_width(w))
         .changed()
 }
+
+pub fn group_name_input(ui: &mut Ui, value: &mut String, width: f32) -> bool {
+    let w = width;
+    let edit_id = Id::new("group_name_input");
+
+    #[cfg(target_os = "android")]
+    {
+        if let Some(changed) = felrax_core::android_ime::with_ime(|ime| {
+            use eframe::egui::TextEdit;
+            use eframe::egui::text::{CCursor, CCursorRange};
+
+            let output = TextEdit::singleline(value)
+                .id(edit_id)
+                .desired_width(w)
+                .hint_text("New group name…")
+                .show(ui);
+            let resp = &output.response;
+
+            if resp.gained_focus() {
+                let _ = ime.activate("group_name");
+                let mut c = ime.get_or_create("group_name").content_mut();
+                c.text = value.clone();
+                let end = c.text.len();
+                c.selection = end..end;
+                c.composition = None;
+            }
+
+            if resp.lost_focus() && ime.active_key() == Some("group_name") {
+                let _ = ime.deactivate();
+            }
+
+            let mut text_changed = false;
+            if ime.active_key() == Some("group_name") {
+                let ime_text = ime.get_or_create("group_name").content().text.clone();
+                text_changed = *value != ime_text;
+                if text_changed {
+                    *value = ime_text;
+                }
+                let ime_cursor_byte = ime.get_or_create("group_name").content().selection.start;
+                let cursor_char = value[..ime_cursor_byte.min(value.len())].chars().count();
+                let mut state = output.state.clone();
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(cursor_char))));
+                state.store(ui.ctx(), edit_id);
+            }
+
+            resp.changed() || text_changed
+        }) {
+            return changed;
+        }
+    }
+
+    ui.add(
+        TextEdit::singleline(value)
+            .id(edit_id)
+            .desired_width(w)
+            .hint_text("New group name…"),
+    )
+    .changed()
+}
