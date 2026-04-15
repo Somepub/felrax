@@ -51,33 +51,41 @@ fn publish_pli_for_location(location: &GpsLocation) {
     let bus = get_host_bus();
     let device = bus.device();
 
-    let feature = Feature {
-        uid: device.uid.clone(),
-        style: None,
-        pos: Some(Point {
-            lat: location.latitude,
-            lon: location.longitude,
-        }),
-        geom: Some(Geom::Pli(Pli {
+    let groups = device.active_send_groups();
+    if groups.is_empty() {
+        return;
+    }
+
+    for group_id in groups {
+        let feature = Feature {
             uid: device.uid.clone(),
-            callsign: device.callsign.clone(),
-            ts: location.timestamp,
-        })),
-    };
-
-    let env = Envelope {
-        version: Version::Version1 as i32,
-        uid: Uuid::new_v4().to_string(),
-        ts: Some(now_ts()),
-        sender_uid: device.uid.clone(),
-        body: Some(envelope::Body::Event(Event {
-            ev: Some(event::Ev::FeatureAdded(FeatureAdded {
-                feature: Some(feature),
+            style: None,
+            pos: Some(Point {
+                lat: location.latitude,
+                lon: location.longitude,
+            }),
+            geom: Some(Geom::Pli(Pli {
+                uid: device.uid.clone(),
+                callsign: device.callsign.clone(),
+                ts: location.timestamp,
             })),
-        })),
-    };
+        };
 
-    let _ = bus.publish_event(env);
+        let env = Envelope {
+            version: Version::Version1 as i32,
+            uid: Uuid::new_v4().to_string(),
+            ts: Some(now_ts()),
+            sender_uid: device.uid.clone(),
+            group: group_id,
+            body: Some(envelope::Body::Event(Event {
+                ev: Some(event::Ev::FeatureAdded(FeatureAdded {
+                    feature: Some(feature),
+                })),
+            })),
+        };
+
+        let _ = bus.publish_event(env);
+    }
 }
 
 fn handle_location(

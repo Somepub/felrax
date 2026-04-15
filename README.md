@@ -68,10 +68,10 @@ If something missing - add it
 - milsymbol
 - Settings UI (callsign, GPS polling)
 - Individual chat
+- Groups system
+- Horizontal Android view
 
 # TODO
-- Feature send indicator - configure groups, broadcast, window that has send button (cancel, send where, broadcast)
-- Groups system (?)
 - README for plugins, SDK
 - Features sizes differ from platform
 - Tactical graphics
@@ -81,7 +81,6 @@ If something missing - add it
 - Better menu icons
 - Layer manager
 - Improve performance
-- Horizontal Android view
 - Fedora build, Arch build, etc - Figure out why it crashes
 - Android 16kb alignment
 - Add map controls (zoom, pan, center, etc.)

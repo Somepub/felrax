@@ -1,11 +1,28 @@
-use log::debug;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::group::{self, Group, GroupId, PUBLIC_NAME};
+use crate::group::{Group, GroupId, PUBLIC_NAME};
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum ScreenOrientation {
+    #[default]
+    Auto,
+    Landscape,
+    Portrait,
+}
+
+impl ScreenOrientation {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Landscape => "Landscape",
+            Self::Portrait => "Portrait",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum LocationSource {
@@ -86,6 +103,9 @@ pub struct Device {
     pub manual_interval_seconds: u32,
     #[serde(default = "default_groups")]
     pub groups: HashMap<String, Group>,
+    #[cfg(target_os = "android")]
+    #[serde(default)]
+    pub screen_orientation: ScreenOrientation,
 }
 
 fn default_groups() -> HashMap<String, Group> {
@@ -136,6 +156,8 @@ impl Device {
             reporting_rate: ReportingRate::Default,
             manual_interval_seconds: 30,
             groups: Default::default(),
+            #[cfg(target_os = "android")]
+            screen_orientation: ScreenOrientation::default(),
         }
     }
 
@@ -156,6 +178,14 @@ impl Device {
         }
         self.groups.remove(name);
         self.save();
+    }
+
+    pub fn active_send_groups(&self) -> Vec<u32> {
+        self.groups
+            .values()
+            .filter(|g| g.enabled && g.send)
+            .map(|g| g.id)
+            .collect()
     }
 }
 

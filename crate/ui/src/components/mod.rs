@@ -25,7 +25,7 @@ pub use chat::Chat;
 pub use draw_selection_popup::FeatureSelectionPopup;
 pub use drawing_indicator::DrawingIndicator;
 pub use feature_action_popup::FeatureActionPopup;
-pub use group_panel::{GroupDragPayload, GroupsPanel};
+pub use group_panel::GroupsPanel;
 pub use groups_sidebar::GroupsSidebar;
 pub use info::Info;
 pub use marker_indicator::MarkerIndicator;
@@ -41,17 +41,23 @@ pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]
     {
         use eframe::egui::Margin;
+        use felrax_core::util::orientation::is_landscape;
 
-        // TODO:: This should come from android;
-        const FRAME_INNER_MARGIN: Margin = Margin {
-            top: 32,
-            bottom: 48,
-            left: 0,
-            right: 0,
-        };
-
-        // Avoid edge-to-edge in Android
-        Frame::NONE.inner_margin(FRAME_INNER_MARGIN)
+        Frame::NONE.inner_margin(if is_landscape() {
+            Margin {
+                top: 32,
+                bottom: 0,
+                left: 0,
+                right: 48,
+            }
+        } else {
+            Margin {
+                top: 32,
+                bottom: 58,
+                left: 0,
+                right: 0,
+            }
+        })
     }
 
     #[cfg(not(target_os = "android"))]
@@ -68,6 +74,22 @@ pub fn get_top_margin() -> f32 {
     #[cfg(not(target_os = "android"))]
     {
         16.0
+    }
+}
+
+pub fn safe_insets() -> (f32, f32, f32, f32) {
+    #[cfg(target_os = "android")]
+    {
+        use felrax_core::util::orientation::is_landscape;
+        if is_landscape() {
+            (32.0, 0.0, 0.0, 48.0)
+        } else {
+            (32.0, 58.0, 0.0, 0.0)
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        (0.0, 0.0, 0.0, 0.0)
     }
 }
 

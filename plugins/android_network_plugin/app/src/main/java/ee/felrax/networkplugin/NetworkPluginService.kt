@@ -110,6 +110,7 @@ class NetworkPluginService : Service() {
                     .setUid(uid)
                     .setSenderUid(env.senderUid)
                     .setTs(env.ts)
+                    .setGroup(env.group)
                     .setCommand(
                         FelraxMessage.Command.newBuilder()
                             .setAddFeature(
@@ -130,6 +131,7 @@ class NetworkPluginService : Service() {
                     .setUid(uid)
                     .setSenderUid(env.senderUid)
                     .setTs(env.ts)
+                    .setGroup(env.group)
                     .setCommand(
                         FelraxMessage.Command.newBuilder()
                             .setRemoveFeature(
@@ -148,6 +150,7 @@ class NetworkPluginService : Service() {
                     .setUid(env.uid)
                     .setSenderUid(env.senderUid)
                     .setTs(env.ts)
+                    .setGroup(env.group)
                     .setCommand(
                         FelraxMessage.Command.newBuilder()
                             .setChatMessage(env.event.chatMessage)

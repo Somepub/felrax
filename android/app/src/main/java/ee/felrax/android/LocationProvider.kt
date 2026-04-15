@@ -134,9 +134,15 @@ object LocationProvider : LocationListener {
     private fun startLocationInternal(ctx: Context) {
         appContext = ctx.applicationContext
         if (!enabled) {
-            Log.i("ee.felrax.android", "startLocationInternal skipped (disabled)")
+            Log.w("ee.felrax.android", "startLocationInternal skipped (disabled)")
             return
         }
+
+        if (locationManager != null && handlerThread != null) {
+            Log.w("ee.felrax.android", "startLocationInternal skipped (already running)")
+            return
+        }
+
         Log.i("ee.felrax.android", "Start location internal")
         locationManager = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         handlerThread = HandlerThread("LocationThread")
