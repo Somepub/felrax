@@ -5,6 +5,7 @@ use felrax_core::felrax_message::{
     Dot, Envelope, Event, Feature, FeatureAdded, MilSymbol as ProtoMilSymbol, Point as ProtoPoint,
     Rgba as ProtoRgba, Style, Version, envelope, event,
 };
+use felrax_core::group;
 use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
 use felrax_core::plugin::bus::PluginBus;
 use galileo::decoded_image::DecodedImage;
@@ -179,15 +180,25 @@ pub fn create_marker_handler(
                 layer.read().update_feature(dot_id);
 
                 if let Some(ref bus) = plugin_bus {
-                    let env = feature_added_point(
-                        &device.uid,
-                        &dot_id.uuid_string(),
-                        position.x(),
-                        position.y(),
-                        size,
-                        meta.color,
-                    );
-                    bus.publish_event(env);
+                    let device = bus.device();
+
+                    let groups = device.active_send_groups();
+                    if groups.is_empty() {
+                        return EventPropagation::Stop;
+                    }
+
+                    for group_id in groups {
+                        let env = feature_added_point(
+                            &device.uid,
+                            &dot_id.uuid_string(),
+                            position.x(),
+                            position.y(),
+                            size,
+                            meta.color,
+                            group_id,
+                        );
+                        bus.publish_event(env);
+                    }
                 }
 
                 map.redraw();
@@ -249,15 +260,25 @@ pub fn create_marker_handler(
                 };
 
                 if let Some(ref bus) = plugin_bus {
-                    let env = feature_added_milsymbol(
-                        &device.uid,
-                        &marker_id.uuid_string(),
-                        position.x(),
-                        position.y(),
-                        size as f32,
-                        sidc,
-                    );
-                    bus.publish_event(env);
+                    let device = bus.device();
+
+                    let groups = device.active_send_groups();
+                    if groups.is_empty() {
+                        return EventPropagation::Stop;
+                    }
+
+                    for group_id in groups {
+                        let env = feature_added_milsymbol(
+                            &device.uid,
+                            &marker_id.uuid_string(),
+                            position.x(),
+                            position.y(),
+                            size as f32,
+                            sidc,
+                            group_id,
+                        );
+                        bus.publish_event(env);
+                    }
                 }
 
                 layer.read().update_feature(marker_id);
@@ -279,6 +300,7 @@ pub fn feature_added_point(
     lon: f64,
     size: f32,
     rgba: Color32,
+    group_uid: u32,
 ) -> Envelope {
     let feature = Feature {
         uid: feature_uid.to_string(),
@@ -303,6 +325,7 @@ pub fn feature_added_point(
         uid: short!().to_string(),
         ts: Some(now_ts()),
         sender_uid: sender_uid.to_string(),
+        group: group_uid,
         body: Some(envelope::Body::Event(Event {
             ev: Some(event::Ev::FeatureAdded(FeatureAdded {
                 feature: Some(feature),
@@ -318,6 +341,7 @@ pub fn feature_added_milsymbol(
     lon: f64,
     size: f32,
     sidc: &str,
+    group_uid: u32,
 ) -> Envelope {
     let feature = Feature {
         uid: feature_uid.to_string(),
@@ -339,6 +363,7 @@ pub fn feature_added_milsymbol(
         uid: short!().to_string(),
         ts: Some(now_ts()),
         sender_uid: sender_uid.to_string(),
+        group: group_uid,
         body: Some(envelope::Body::Event(Event {
             ev: Some(event::Ev::FeatureAdded(FeatureAdded {
                 feature: Some(feature),
