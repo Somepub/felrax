@@ -104,6 +104,8 @@ impl SmartSidebar {
         settings: &mut SmartSidebarSettings,
         items: &mut Vec<SmartSidebarItem>,
     ) -> SmartSidebarSelection {
+        let (_, _, left_inset, right_inset) = super::safe_insets();
+
         ui.ctx().data_mut(|d| {
             d.insert_temp(Id::new("ms_sidebar_thumb_budget"), 0usize);
         });
@@ -172,9 +174,17 @@ impl SmartSidebar {
             ui.ctx().data_mut(|d| d.insert_temp(acc_id, 0.0_f32));
         }
 
+        let edge_inset = match settings.edge {
+            SidebarEdge::Right => right_inset,
+            SidebarEdge::Left => left_inset,
+        };
+
         Area::new(self.id.with("handle"))
             .order(Order::Foreground)
-            .anchor(settings.edge.align2(), [0.0, 0.0])
+            .anchor(
+                settings.edge.align2(),
+                [settings.edge.x_dir() * edge_inset, 0.0],
+            )
             .show(ui.ctx(), |ui| {
                 let (rect, resp) =
                     ui.allocate_exact_size(settings.handle_size, Sense::click_and_drag());
@@ -250,7 +260,10 @@ impl SmartSidebar {
             .order(Order::Foreground)
             .anchor(
                 settings.edge.align2(),
-                [settings.edge.x_dir() * settings.rail_inset, 0.0],
+                [
+                    settings.edge.x_dir() * (settings.rail_inset + edge_inset),
+                    0.0,
+                ],
             )
             .show(ui.ctx(), |ui| {
                 let bg = Color32::from_rgba_unmultiplied(25, 25, 28, settings.alpha);
@@ -550,15 +563,25 @@ impl SmartSidebarWidget {
                             );
 
                             if let Some(bus) = plugin_bus {
-                                let env = crate::overlay::marker::feature_added_milsymbol(
-                                    device_uid,
-                                    &marker_id.uuid_string(),
-                                    position.x(),
-                                    position.y(),
-                                    size as f32,
-                                    &payload.sidc,
-                                );
-                                bus.publish_event(env);
+                                let device = bus.device();
+
+                                let groups = device.active_send_groups();
+                                if groups.is_empty() {
+                                    return;
+                                }
+
+                                for group_id in groups {
+                                    let env = crate::overlay::marker::feature_added_milsymbol(
+                                        device_uid,
+                                        &marker_id.uuid_string(),
+                                        position.x(),
+                                        position.y(),
+                                        size as f32,
+                                        &payload.sidc,
+                                        group_id,
+                                    );
+                                    bus.publish_event(env);
+                                }
                             }
 
                             map.redraw();

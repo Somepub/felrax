@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use felrax_core::device::Device;
 use felrax_core::felrax_message::envelope::Body;
+use felrax_core::group;
 use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
 use felrax_core::plugin::PluginError;
 use felrax_core::plugin::bus::PluginBus;
@@ -39,6 +40,16 @@ pub fn apply_plugin_command(
     env: Envelope,
     device: &Device,
 ) -> Result<(), PluginError> {
+    if env.group != group::UNSET {
+        let receives = device
+            .groups
+            .values()
+            .any(|g| g.enabled && g.receive && g.id == env.group);
+        if !receives {
+            return Ok(());
+        }
+    }
+
     match env.body {
         Some(Body::Command(cmd_body)) => match cmd_body.cmd {
             Some(command::Cmd::AddFeature(add)) => {
@@ -245,8 +256,7 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
                 let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
                 let pos = Point2::new(env_pos.lat, env_pos.lon);
 
-                let size_px =
-                    crate::overlay::screen_points_to_symbol_diameter_px(map, style_msg.size);
+                let size_px = style_msg.size as f64;
 
                 let opts = MilSymbolOptions {
                     size: size_px as f64,
@@ -283,7 +293,13 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
     }
 }
 
-pub fn publish_chat_message(bus: &PluginBus, sender_uid: &str, recipient_uid: &str, text: &str) {
+pub fn publish_chat_message(
+    bus: &PluginBus,
+    sender_uid: &str,
+    recipient_uid: &str,
+    text: &str,
+    group_id: u32,
+) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -296,6 +312,7 @@ pub fn publish_chat_message(bus: &PluginBus, sender_uid: &str, recipient_uid: &s
             nanos: 0,
         }),
         sender_uid: sender_uid.to_string(),
+        group: group_id,
         body: Some(envelope::Body::Event(Event {
             ev: Some(event::Ev::ChatMessage(ChatMessage {
                 uid: short!().to_string(),

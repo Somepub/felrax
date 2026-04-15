@@ -17,6 +17,7 @@ message Envelope {
   string uid = 2;
   google.protobuf.Timestamp ts = 3;
   string sender_uid = 4;
+  uint32 group = 5;
 
   oneof body {
     Command command = 10;

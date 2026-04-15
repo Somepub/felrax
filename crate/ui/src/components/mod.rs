@@ -2,6 +2,8 @@ mod chat;
 mod draw_selection_popup;
 mod drawing_indicator;
 mod feature_action_popup;
+mod group_panel;
+mod groups_sidebar;
 mod info;
 mod marker_indicator;
 mod marker_selection_popup;
@@ -23,6 +25,8 @@ pub use chat::Chat;
 pub use draw_selection_popup::FeatureSelectionPopup;
 pub use drawing_indicator::DrawingIndicator;
 pub use feature_action_popup::FeatureActionPopup;
+pub use group_panel::GroupsPanel;
+pub use groups_sidebar::GroupsSidebar;
 pub use info::Info;
 pub use marker_indicator::MarkerIndicator;
 pub use marker_selection_popup::MarkerSelectionPopup;
@@ -37,17 +41,23 @@ pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]
     {
         use eframe::egui::Margin;
+        use felrax_core::util::orientation::is_landscape;
 
-        // TODO:: This should come from android;
-        const FRAME_INNER_MARGIN: Margin = Margin {
-            top: 32,
-            bottom: 48,
-            left: 0,
-            right: 0,
-        };
-
-        // Avoid edge-to-edge in Android
-        Frame::NONE.inner_margin(FRAME_INNER_MARGIN)
+        Frame::NONE.inner_margin(if is_landscape() {
+            Margin {
+                top: 32,
+                bottom: 0,
+                left: 0,
+                right: 48,
+            }
+        } else {
+            Margin {
+                top: 32,
+                bottom: 58,
+                left: 0,
+                right: 0,
+            }
+        })
     }
 
     #[cfg(not(target_os = "android"))]
@@ -67,6 +77,22 @@ pub fn get_top_margin() -> f32 {
     }
 }
 
+pub fn safe_insets() -> (f32, f32, f32, f32) {
+    #[cfg(target_os = "android")]
+    {
+        use felrax_core::util::orientation::is_landscape;
+        if is_landscape() {
+            (32.0, 0.0, 0.0, 48.0)
+        } else {
+            (32.0, 58.0, 0.0, 0.0)
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        (0.0, 0.0, 0.0, 0.0)
+    }
+}
+
 #[derive(Clone)]
 pub struct UiState {
     pub show_tiles_overlay: bool,
@@ -75,6 +101,7 @@ pub struct UiState {
     pub show_feature_action: bool,
     pub show_plugins_selection: bool,
     pub show_settings: bool,
+    pub show_groups: bool,
 }
 
 pub enum Panel {
@@ -83,6 +110,7 @@ pub enum Panel {
     Drawer,
     Plugins,
     Settings,
+    Groups,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -96,6 +124,7 @@ impl UiState {
             show_feature_action: false,
             show_plugins_selection: false,
             show_settings: false,
+            show_groups: false,
         }
     }
 
@@ -106,6 +135,7 @@ impl UiState {
             Panel::Drawer => self.show_draw_selection,
             Panel::Plugins => self.show_plugins_selection,
             Panel::Settings => self.show_settings,
+            Panel::Groups => self.show_groups,
         };
 
         self.show_marker_selection = false;
@@ -113,6 +143,7 @@ impl UiState {
         self.show_draw_selection = false;
         self.show_plugins_selection = false;
         self.show_settings = false;
+        self.show_groups = false;
 
         if !was_open {
             match panel {
@@ -121,6 +152,7 @@ impl UiState {
                 Panel::Drawer => self.show_draw_selection = true,
                 Panel::Plugins => self.show_plugins_selection = true,
                 Panel::Settings => self.show_settings = true,
+                Panel::Groups => self.show_groups = true,
             }
         }
     }

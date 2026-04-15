@@ -28,7 +28,10 @@ impl MenuIcons {
     }
 
     fn render_icons(&mut self, ui: &mut Ui) {
+        #[cfg(not(target_os = "android"))]
         let icon_size = vec2(48.0, 48.0);
+        #[cfg(target_os = "android")]
+        let icon_size = vec2(32.0, 32.0);
 
         let icons: &[(Panel, ImageSource<'static>)] = &[
             (Panel::Marker, include_image!("../../assets/pointer.svg")),
@@ -36,6 +39,7 @@ impl MenuIcons {
             (Panel::Tiles, include_image!("../../assets/tiles.svg")),
             (Panel::Plugins, include_image!("../../assets/plugins.svg")),
             (Panel::Settings, include_image!("../../assets/settings.svg")),
+            (Panel::Groups, include_image!("../../assets/groups.svg")),
         ];
 
         for (label, image) in icons {
@@ -48,6 +52,7 @@ impl MenuIcons {
                     Panel::Drawer => state.toggle_panel(Panel::Drawer),
                     Panel::Plugins => state.toggle_panel(Panel::Plugins),
                     Panel::Settings => state.toggle_panel(Panel::Settings),
+                    Panel::Groups => state.toggle_panel(Panel::Groups),
                 }
             }
             ui.add_space(6.0);

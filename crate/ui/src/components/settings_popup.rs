@@ -108,6 +108,44 @@ impl SettingsPopup {
                         }
                     });
 
+                    #[cfg(target_os = "android")]
+                    {
+                        use felrax_core::device::ScreenOrientation;
+                        use felrax_core::util::orientation::set_orientation;
+
+                        ui.separator();
+                        ui.label("Display");
+
+                        let before = device.screen_orientation;
+                        ui.horizontal(|ui| {
+                            ui.label("Orientation:");
+                            ComboBox::from_id_salt("settings.orientation")
+                                .selected_text(device.screen_orientation.label())
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut device.screen_orientation,
+                                        ScreenOrientation::Auto,
+                                        ScreenOrientation::Auto.label(),
+                                    );
+                                    ui.selectable_value(
+                                        &mut device.screen_orientation,
+                                        ScreenOrientation::Landscape,
+                                        ScreenOrientation::Landscape.label(),
+                                    );
+                                    ui.selectable_value(
+                                        &mut device.screen_orientation,
+                                        ScreenOrientation::Portrait,
+                                        ScreenOrientation::Portrait.label(),
+                                    );
+                                });
+                        });
+
+                        if device.screen_orientation != before {
+                            changed = true;
+                            set_orientation(device.screen_orientation);
+                        }
+                    }
+
                     if changed {
                         device.save();
 
