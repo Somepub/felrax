@@ -3,6 +3,7 @@ use eframe::egui::{
     Vec2, Window, pos2,
 };
 use felrax_core::device::Device;
+use felrax_core::group::PUBLIC_ID;
 use felrax_core::plugin::bus::PluginBus;
 use galileo::Map;
 use galileo_types::{cartesian::CartesianPoint2d as _, geometry::Geom};
@@ -236,7 +237,7 @@ impl Chat {
                             );
 
                             if let Some(bus) = &self.plugin_bus {
-                                publish_chat_message(bus, &self.device.uid, &uid, &text);
+                                publish_chat_message(bus, &self.device.uid, &uid, &text, PUBLIC_ID);
                             }
 
                             self.input_buffer.clear();

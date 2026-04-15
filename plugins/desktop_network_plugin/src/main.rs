@@ -115,6 +115,7 @@ impl Sdk {
                     uid,
                     ts: env.ts,
                     sender_uid: env.sender_uid,
+                    group: env.group,
                     body: Some(envelope::Body::Command(Command {
                         cmd: Some(crate::felrax_message::command::Cmd::AddFeature(
                             AddFeature {
@@ -130,6 +131,7 @@ impl Sdk {
                     uid: uid.clone(),
                     ts: env.ts,
                     sender_uid: env.sender_uid,
+                    group: env.group,
                     body: Some(envelope::Body::Command(Command {
                         cmd: Some(crate::felrax_message::command::Cmd::RemoveFeature(
                             RemoveFeature { uid },
@@ -144,6 +146,7 @@ impl Sdk {
                     uid: env.uid,
                     ts: env.ts,
                     sender_uid: env.sender_uid,
+                    group: env.group,
                     body: Some(envelope::Body::Command(Command {
                         cmd: Some(crate::felrax_message::command::Cmd::ChatMessage(msg)),
                     })),

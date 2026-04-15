@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::device::Device;
 use crate::felrax_message::{Ack, Envelope, Version, envelope};
+use crate::group::UNSET;
 
 // In-process message bus between host and plugins: commands in and events out.
 #[derive(Clone)]
@@ -21,7 +22,7 @@ struct Inner {
     tx_evt: Sender<Vec<u8>>,
     rx_evt: Receiver<Vec<u8>>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
-    device: Device,
+    device: RwLock<Device>,
 }
 
 impl PluginBus {
@@ -36,9 +37,13 @@ impl PluginBus {
                 tx_evt,
                 rx_evt,
                 on_wake: RwLock::new(None),
-                device: device.clone(),
+                device: RwLock::new(device.clone()),
             }),
         }
+    }
+
+    pub fn update_device(&self, device: &Device) {
+        *self.inner.device.write() = device.clone();
     }
 
     pub fn set_wake_hook(&self, f: impl Fn() + Send + Sync + 'static) {
@@ -67,6 +72,21 @@ impl PluginBus {
             _ => {
                 error!("Invalid envelope body");
                 return self.encode_ack_envelope(&env.uid, false);
+            }
+        }
+
+        if env.group != UNSET {
+            let device = self.inner.device.read();
+            let receives = device
+                .groups
+                .values()
+                .any(|g| g.enabled && g.receive && g.id == env.group);
+            if !receives {
+                debug!(
+                    "Dropping envelope {} — group {} not in receive list",
+                    env.uid, env.group
+                );
+                return self.encode_ack_envelope(&env.uid, true);
             }
         }
 
@@ -106,6 +126,7 @@ impl PluginBus {
             uid: uid.to_string(),
             ts: Some(now_ts()),
             sender_uid: "host".to_string(),
+            group: UNSET,
             body: Some(envelope::Body::Ack(Ack {
                 uid: uid.to_string(),
                 ok,
@@ -118,7 +139,7 @@ impl PluginBus {
     }
 
     pub fn device(&self) -> Device {
-        self.inner.device.clone()
+        self.inner.device.read().clone()
     }
 }
 

@@ -15,8 +15,10 @@ impl<'a> Info<'a> {
     }
 
     pub fn show(self, ui: &mut Ui) {
+        let (_, bottom, _, right) = super::safe_insets();
+
         Area::new(Id::new("info_panel"))
-            .anchor(Align2::RIGHT_BOTTOM, [-5.5, -64.00])
+            .anchor(Align2::RIGHT_BOTTOM, [-(5.5 + right), -(64.0 + bottom)])
             .interactable(false)
             .show(ui.ctx(), |ui| {
                 Frame::NONE

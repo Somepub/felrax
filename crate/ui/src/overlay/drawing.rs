@@ -173,19 +173,29 @@ pub fn create_draw_handler(
                     let center_x = (min_x + max_x) * 0.5;
                     let center_y = (min_y + max_y) * 0.5;
 
-                    let env = feature_added_rectangle(
-                        &device.uid,
-                        &rectangle_uid.uuid_string(),
-                        center_x,
-                        center_y,
-                        width_m,
-                        height_m,
-                        outline,
-                        2.0,
-                        fill_enabled,
-                        fill,
-                    );
-                    bus.publish_event(env);
+                    let device = bus.device();
+
+                    let groups = device.active_send_groups();
+                    if groups.is_empty() {
+                        return EventPropagation::Stop;
+                    }
+
+                    for group_id in groups {
+                        let env = feature_added_rectangle(
+                            &device.uid,
+                            &rectangle_uid.uuid_string(),
+                            center_x,
+                            center_y,
+                            width_m,
+                            height_m,
+                            outline,
+                            2.0,
+                            fill_enabled,
+                            fill,
+                            group_id,
+                        );
+                        bus.publish_event(env);
+                    }
                 }
 
                 map.redraw();
@@ -270,18 +280,29 @@ pub fn create_draw_handler(
                 layer.read().update_feature(circle_id);
 
                 if let Some(ref bus) = plugin_bus {
-                    let env = feature_added_circle(
-                        &device.uid,
-                        &circle_id.uuid_string(),
-                        center.x(),
-                        center.y(),
-                        radius,
-                        outline,
-                        2.0,
-                        fill_enabled,
-                        fill,
-                    );
-                    bus.publish_event(env);
+                    let device = bus.device();
+
+                    let groups = device.active_send_groups();
+                    if groups.is_empty() {
+                        return EventPropagation::Stop;
+                    }
+
+                    for group_id in groups {
+                        let env = feature_added_circle(
+                            &device.uid,
+                            &circle_id.uuid_string(),
+                            center.x(),
+                            center.y(),
+                            radius,
+                            outline,
+                            2.0,
+                            fill_enabled,
+                            fill,
+                            group_id,
+                        );
+
+                        bus.publish_event(env);
+                    }
                 }
 
                 map.redraw();
@@ -315,6 +336,7 @@ pub fn feature_added_rectangle(
     stroke: f32,
     fill: bool,
     fill_color: Color,
+    group_uid: u32,
 ) -> Envelope {
     let feature = Feature {
         uid: feature_uid.to_string(),
@@ -344,6 +366,7 @@ pub fn feature_added_rectangle(
         uid: short!().to_string(),
         ts: Some(now_ts()),
         sender_uid: sender_uid.to_string(),
+        group: group_uid,
         body: Some(envelope::Body::Event(Event {
             ev: Some(event::Ev::FeatureAdded(FeatureAdded {
                 feature: Some(feature),
@@ -362,6 +385,7 @@ pub fn feature_added_circle(
     stroke: f32,
     fill: bool,
     fill_color: Color,
+    group_uid: u32,
 ) -> Envelope {
     let feature = Feature {
         uid: feature_uid.to_string(),
@@ -391,6 +415,7 @@ pub fn feature_added_circle(
         uid: short!().to_string(),
         ts: Some(now_ts()),
         sender_uid: sender_uid.to_string(),
+        group: group_uid,
         body: Some(envelope::Body::Event(Event {
             ev: Some(event::Ev::FeatureAdded(FeatureAdded {
                 feature: Some(feature),
