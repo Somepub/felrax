@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use eframe::egui::ahash::HashSet;
 use felrax_core::device::Device;
 use felrax_core::felrax_message::envelope::Body;
 use felrax_core::group;
@@ -24,12 +25,39 @@ use short_uuid::short;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
-    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, chat, screen_px_to_symbol_diameter,
+    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, chat,
+    screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
 };
 
 #[derive(Default)]
 pub struct PluginFeatureIndex {
     by_uid: HashMap<String, (LayerType, FeatureId)>,
+    by_feature_id: HashMap<FeatureId, String>,
+}
+
+impl PluginFeatureIndex {
+    pub fn insert(&mut self, uid: String, kind: LayerType, id: FeatureId) {
+        self.by_uid.insert(uid.clone(), (kind, id));
+        self.by_feature_id.insert(id, uid);
+    }
+
+    pub fn remove_by_uid(&mut self, uid: &str) -> Option<(LayerType, FeatureId)> {
+        if let Some((kind, id)) = self.by_uid.remove(uid) {
+            self.by_feature_id.remove(&id);
+            Some((kind, id))
+        } else {
+            None
+        }
+    }
+
+    pub fn remove_by_feature_id(&mut self, fid: FeatureId) -> Option<String> {
+        if let Some(uid) = self.by_feature_id.remove(&fid) {
+            self.by_uid.remove(&uid);
+            Some(uid)
+        } else {
+            None
+        }
+    }
 }
 
 pub fn apply_plugin_command(
@@ -39,6 +67,7 @@ pub fn apply_plugin_command(
     overlay_state: &OverlayHandle,
     env: Envelope,
     device: &Device,
+    deleted_uids: &HashSet<String>,
 ) -> Result<(), PluginError> {
     if env.group != group::UNSET {
         let receives = device
@@ -76,16 +105,19 @@ pub fn apply_plugin_command(
                     }
 
                     _ => {
+                        if deleted_uids.contains(&feature_msg.uid) {
+                            return Ok(());
+                        }
                         let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
                         let kind = get_geo_kind(&feature_msg)?;
                         let id = Overlay::add_shape(layer_manager, map, kind, shape);
-                        index.by_uid.insert(feature_msg.uid.clone(), (kind, id));
+                        index.insert(feature_msg.uid.clone(), kind, id);
                     }
                 }
             }
 
             Some(command::Cmd::RemoveFeature(rem)) => {
-                if let Some((kind, id)) = index.by_uid.remove(&rem.uid) {
+                if let Some((kind, id)) = index.remove_by_uid(&rem.uid) {
                     Overlay::remove_shape(layer_manager, map, kind, id);
                 }
             }
@@ -256,7 +288,8 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
                 let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
                 let pos = Point2::new(env_pos.lat, env_pos.lon);
 
-                let size_px = style_msg.size as f64;
+                let size_px =
+                    screen_points_to_symbol_diameter_px(map, style_msg.size.max(1.0)) as f64;
 
                 let opts = MilSymbolOptions {
                     size: size_px as f64,

@@ -25,14 +25,25 @@ class NetworkPluginService : Service() {
     override fun onCreate() {
         super.onCreate()
 
-        client = GrpcClient("212.227.39.208", 50051) { envelope ->
+                client = GrpcClient("212.227.39.208", 50051) { envelope ->
             Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
 
             val cmdEnv = eventToCommand(envelope)
             if (cmdEnv != null) {
                 Log.i(TAG, "Forwarding COMMAND uid=${cmdEnv.uid}")
-                if (busClient != null) {
-                    busClient?.send(cmdEnv)
+                val bc = busClient
+                if (bc != null) {
+                    try {
+                        bc.send(cmdEnv)
+                    } catch (t: android.os.DeadObjectException) {
+                        // Binder died between the null-check and the send — requeue
+                        Log.w(TAG, "Dead binder on send, requeueing uid=${cmdEnv.uid}")
+                        busClient = null
+                        pendingCommands.addLast(cmdEnv)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Send failed, requeueing uid=${cmdEnv.uid}", t)
+                        pendingCommands.addLast(cmdEnv)
+                    }
                 } else {
                     Log.w(TAG, "Bus not connected, queueing uid=${cmdEnv.uid}")
                     pendingCommands.addLast(cmdEnv)
@@ -59,6 +70,7 @@ class NetworkPluginService : Service() {
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to send queued env", t)
                         pendingCommands.addFirst(env)
+                        busClient = null   // ← NEW: dead on arrival, let retry handle it
                         break
                     }
                 }
@@ -67,6 +79,10 @@ class NetworkPluginService : Service() {
                     Log.d(TAG, "Sending bus env to grpc: ${envelope.uid}")
                     client.sendEnvelope(envelope)
                 }
+            },
+            onDisconnected = {              // ← NEW
+                Log.w(TAG, "Bus disconnected, nulling client")
+                busClient = null
             },
             onError = { t ->
                 Log.e(TAG, "connect error", t)

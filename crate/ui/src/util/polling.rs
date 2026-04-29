@@ -1,6 +1,6 @@
 use std::sync::mpsc::Receiver;
 
-use eframe::egui::Context;
+use eframe::egui::{Context, ahash::HashSet};
 use felrax_core::{device::Device, gps::GpsLocation, plugin::bus::PluginBus};
 use galileo_egui::EguiMapState;
 use log::{debug, error};
@@ -21,6 +21,7 @@ pub trait PollingAccess {
             &mut EguiMapState,
             &mut PluginFeatureIndex,
             &Device,
+            &mut HashSet<String>,
         ) -> R,
     ) -> R;
 
@@ -32,9 +33,16 @@ pub trait PollingAccess {
 
 pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
     let plugin_changed = ui.with_plugin_ctx(
-        |plugin_bus, overlay_state, map_state, plugin_index, device| {
+        |plugin_bus, overlay_state, map_state, plugin_index, device, deleted_uids| {
             let cmd_changed = match plugin_bus {
-                Some(bus) => poll_plugin_cmd(bus, overlay_state, map_state, plugin_index, device),
+                Some(bus) => poll_plugin_cmd(
+                    bus,
+                    overlay_state,
+                    map_state,
+                    plugin_index,
+                    device,
+                    deleted_uids,
+                ),
                 None => false,
             };
 
@@ -54,7 +62,7 @@ pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
     let need_redraw = plugin_changed || gps_changed;
 
     if need_redraw {
-        ui.with_plugin_ctx(|_, _, map_state, _, _| {
+        ui.with_plugin_ctx(|_, _, map_state, _, _, _| {
             map_state.request_redraw();
         });
     }
@@ -103,6 +111,7 @@ pub fn poll_plugin_cmd(
     map_state: &mut EguiMapState,
     plugin_index: &mut PluginFeatureIndex,
     device: &Device,
+    deleted_uids: &mut HashSet<String>,
 ) -> bool {
     let layer_manager = {
         let overlay = overlay_state.read();
@@ -120,6 +129,7 @@ pub fn poll_plugin_cmd(
             overlay_state,
             env,
             device,
+            deleted_uids,
         ) {
             Ok(_) => changed = true,
             Err(e) => {

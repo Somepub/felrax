@@ -16,9 +16,9 @@ parking_lot = { workspace = true }
 web-time = { workspace = true }
 prost-types = { workspace = true }
 thiserror = { workspace = true }
-egui_extras = { version = "0.33.3", features = ["svg"] }
+egui_extras = { version = "0.34", features = ["svg"] }
 short-uuid = "0.2.1"
-egui-toast = "0.19.1"
+egui-toast = "0.20.0"
 resvg = "0.47.0"
 tiny-skia = "0.12.0"
 
