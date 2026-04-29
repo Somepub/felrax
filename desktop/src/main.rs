@@ -81,14 +81,9 @@ fn main() {
         drawing_in_progress,
         layer_manager.clone(),
         Some(plugin_bus.clone()),
-        device.clone(),
     );
-    let marker_handler = create_marker_handler(
-        marker_meta,
-        layer_manager.clone(),
-        Some(plugin_bus.clone()),
-        device.clone(),
-    );
+    let marker_handler =
+        create_marker_handler(marker_meta, layer_manager.clone(), Some(plugin_bus.clone()));
     let graphic_handler = create_graphic_handler(graphic_meta, layer_manager.clone());
     let feature_action_handler =
         create_selection_handler(menu_state.clone(), overlay_state.clone());

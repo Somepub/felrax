@@ -16,3 +16,6 @@ image = "0.25.9"
 log = { workspace = true }
 env_logger = { workspace = true }
 parking_lot = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = { version = "0.62", features = ["std"] }

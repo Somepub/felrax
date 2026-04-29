@@ -106,8 +106,8 @@ mod android_gps {
         let cls = load_location_provider_class(&mut env, &activity)?;
         env.call_static_method(
             JClass::from(cls),
-            "start",
-            "(Landroid/app/Activity;)V",
+            "startFromContext",
+            "(Landroid/content/Context;)V",
             &[JValue::Object(activity.as_obj())],
         )
         .map_err(|e| format!("{e:?}"))?;

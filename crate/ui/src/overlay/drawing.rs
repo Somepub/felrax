@@ -59,7 +59,6 @@ pub fn create_draw_handler(
     drawing_progress: DrawingInProgressHandle,
     layer_manager: LayerManager,
     plugin_bus: Option<Arc<PluginBus>>,
-    device: Device,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
         let UserEvent::Click(_, event) = ev else {

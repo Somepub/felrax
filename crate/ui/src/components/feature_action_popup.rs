@@ -1,9 +1,10 @@
-use eframe::egui::{Align2, Button, Ui, Window};
-use galileo::layer::FeatureId;
+use eframe::egui::{Align2, Button, Ui, Window, ahash::HashSet};
+use galileo::{Map, layer::FeatureId};
 
 use crate::{
     components::UiStateHandle,
     overlay::{LayerType, layer::LayerManager, selection::SelectionItemsHandle},
+    util::plugin::PluginFeatureIndex,
 };
 
 pub struct FeatureActionPopup {
@@ -25,7 +26,13 @@ impl FeatureActionPopup {
         }
     }
 
-    pub fn show(self, ui: &mut Ui) {
+    pub fn show(
+        self,
+        ui: &mut Ui,
+        map: &mut Map,
+        plugin_index: &mut PluginFeatureIndex,
+        deleted_uids: &mut HashSet<String>,
+    ) {
         if !self.menu_state.read().show_feature_action
             || self.menu_state.read().show_draw_selection
             || self.menu_state.read().show_marker_selection
@@ -60,6 +67,10 @@ impl FeatureActionPopup {
                             ui.label(format!("{:?}", fid));
                             ui.separator();
                             if ui.add(Button::new("Delete")).clicked() {
+                                if let Some(uid) = plugin_index.remove_by_feature_id(fid) {
+                                    deleted_uids.insert(uid);
+                                }
+
                                 match layer_type {
                                     LayerType::Draw => {
                                         if let Some(draw_layer) =
@@ -81,6 +92,7 @@ impl FeatureActionPopup {
                                     }
                                 }
                                 self.selection_items.write().remove(&fid);
+                                map.redraw();
                             }
                         });
                     }

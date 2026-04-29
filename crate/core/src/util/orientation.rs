@@ -1,7 +1,7 @@
 use crate::device::ScreenOrientation;
 
 use super::jni::with_activity;
-use jni::objects::JValue;
+use jni::objects::{JObject, JValue};
 
 pub fn set_orientation(orientation: ScreenOrientation) {
     // -1 = UNSPECIFIED (follows system)
@@ -25,17 +25,21 @@ pub fn set_orientation(orientation: ScreenOrientation) {
 }
 
 pub fn is_landscape() -> bool {
-    with_activity(|env, activity| {
+    with_activity(|env, context| {
+        let wm_str = env
+            .new_string("window")
+            .map_err(|e| format!("new_string: {e:?}"))?;
+
         let window_manager = env
             .call_method(
-                &activity,
-                "getWindowManager",
-                "()Landroid/view/WindowManager;",
-                &[],
+                &context,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[jni::objects::JValue::Object(&JObject::from(wm_str))],
             )
-            .map_err(|e| format!("getWindowManager: {e:?}"))?
+            .map_err(|e| format!("getSystemService: {e:?}"))?
             .l()
-            .map_err(|e| format!("getWindowManager l: {e:?}"))?;
+            .map_err(|e| format!("getSystemService l: {e:?}"))?;
 
         let display = env
             .call_method(

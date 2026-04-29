@@ -5,6 +5,7 @@ mod symbols;
 mod util;
 
 use eframe::CreationContext;
+use eframe::egui::ahash::HashSet;
 use egui_toast::Toasts;
 use felrax_core::device::Device;
 use felrax_core::plugin::discover::PluginDiscovery;
@@ -27,7 +28,7 @@ use felrax_core::gps::GpsLocation;
 use felrax_core::plugin::bus::PluginBus;
 
 use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons, Toast};
-use eframe::egui::{Align2, CentralPanel, Context, Direction};
+use eframe::egui::{Align2, CentralPanel, Direction, Ui};
 use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::smart_sidebar::SmartSidebarWidget;
@@ -83,6 +84,7 @@ impl polling::PollingAccess for FelraxUi {
             &mut EguiMapState,
             &mut PluginFeatureIndex,
             &Device,
+            &mut HashSet<String>,
         ) -> R,
     ) -> R {
         f(
@@ -91,6 +93,7 @@ impl polling::PollingAccess for FelraxUi {
             &mut self.map_state,
             &mut self.plugin_index,
             &self.device,
+            &mut self.storage.deleted_feature_uids,
         )
     }
 
@@ -180,9 +183,10 @@ impl eframe::App for FelraxUi {
         eframe::set_value(storage, STORAGE_KEY, &self.storage);
     }
 
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         //debug!("UI update tick");
-        polling::poll_and_schedule(ctx, self);
+        let ctx = ui.ctx().clone();
+        polling::poll_and_schedule(&ctx, self);
 
         let (
             draw_meta,
@@ -209,7 +213,7 @@ impl eframe::App for FelraxUi {
 
         CentralPanel::default()
             .frame(get_main_frame())
-            .show(ctx, |ui| {
+            .show_inside(ui, |ui| {
                 EguiMap::new(&mut self.map_state).show_ui(ui);
 
                 handle_map_click(ui, &self.overlay_state, self.map_state.map_mut());
@@ -258,7 +262,12 @@ impl eframe::App for FelraxUi {
                     selection_items.clone(),
                     layer_manager.clone(),
                 )
-                .show(ui);
+                .show(
+                    ui,
+                    self.map_state.map_mut(),
+                    &mut self.plugin_index,
+                    &mut self.storage.deleted_feature_uids,
+                );
 
                 ScaleBar::show(ui, self.map_state.map());
 
@@ -281,7 +290,7 @@ impl eframe::App for FelraxUi {
 
                 GroupsSidebar::show(ui, &mut self.device);
 
-                toasts.show(ctx);
+                toasts.show(ui);
             });
     }
 }

@@ -132,7 +132,6 @@ pub fn create_marker_handler(
     marker_meta: Arc<RwLock<MarkerMeta>>,
     layer_manager: LayerManager,
     plugin_bus: Option<Arc<PluginBus>>,
-    device: Device,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
         let UserEvent::Click(_, event) = ev else {
@@ -273,7 +272,7 @@ pub fn create_marker_handler(
                             &marker_id.uuid_string(),
                             position.x(),
                             position.y(),
-                            size as f32,
+                            19.0f32,
                             sidc,
                             group_id,
                         );

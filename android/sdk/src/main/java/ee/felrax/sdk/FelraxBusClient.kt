@@ -52,6 +52,7 @@ class FelraxBusClient private constructor(
             hostPackage: String,
             busHandle: Long,
             onConnected: (FelraxBusClient) -> Unit,
+            onDisconnected: (() -> Unit)? = null,
             onError: (Throwable) -> Unit
         ): ServiceConnection {
 
@@ -85,6 +86,7 @@ class FelraxBusClient private constructor(
 
                 override fun onServiceDisconnected(name: ComponentName) {
                     Log.w("felrax-sdk", "Bus disconnected, retrying")
+                    onDisconnected?.invoke()
                     handler.postDelayed({ bind() }, 1000)
                 }
             }

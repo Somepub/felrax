@@ -576,7 +576,7 @@ impl SmartSidebarWidget {
                                         &marker_id.uuid_string(),
                                         position.x(),
                                         position.y(),
-                                        size as f32,
+                                        19.0f32,
                                         &payload.sidc,
                                         group_id,
                                     );
