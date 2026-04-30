@@ -299,12 +299,27 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
 
                 let w = sym.width().ceil() as u32;
                 let h = sym.height().ceil() as u32;
+                log::debug!("milsym recv: w={} h={}", w, h);
+
                 if w == 0 || h == 0 {
                     return Err(PluginError::MissingSymbol.into());
                 }
 
-                let image = rasterize_svg(sym.as_svg(), w, h)
-                    .ok_or_else(|| PluginError::InvalidSymbol.into())?;
+                let image = rasterize_svg(sym.as_svg(), w, h).ok_or_else(|| {
+                    log::error!(
+                        "milsym recv: rasterize_svg FAILED for sidc={} w={} h={}",
+                        ms.sidc,
+                        w,
+                        h
+                    );
+                    PluginError::InvalidSymbol.into()
+                })?;
+
+                log::debug!(
+                    "milsym recv: rasterize OK, anchor=({},{})",
+                    sym.anchor().0,
+                    sym.anchor().1
+                );
 
                 let (ax, ay) = sym.anchor();
                 let anchor_x = ax as f32 / w as f32;
