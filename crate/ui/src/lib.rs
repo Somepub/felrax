@@ -18,6 +18,7 @@ use std::sync::mpsc::Receiver;
 use thiserror::Error;
 
 // Not sure if "overlay" is best module to use here
+pub use overlay::SelfPlacedHandle;
 pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
 pub use overlay::marker::create_marker_handler;
 pub use overlay::milgraphic::create_graphic_handler;
@@ -69,6 +70,7 @@ pub struct FelraxUi {
     base_tile: BaseTile,
     plugin_bus: Option<Arc<PluginBus>>,
     plugin_index: PluginFeatureIndex,
+    self_placed_index: crate::overlay::SelfPlacedHandle,
     device: Device,
     chat: Chat,
 }
@@ -122,6 +124,7 @@ impl FelraxUi {
         menu_state: UiStateHandle,
         device: Device,
         plugin_bus: Option<Arc<PluginBus>>,
+        self_placed_index: crate::overlay::SelfPlacedHandle,
     ) -> Self {
         let plugin_index = PluginFeatureIndex::default();
 
@@ -169,6 +172,7 @@ impl FelraxUi {
             base_tile,
             plugin_bus,
             plugin_index,
+            self_placed_index,
             chat,
         }
     }
@@ -267,6 +271,9 @@ impl eframe::App for FelraxUi {
                     self.map_state.map_mut(),
                     &mut self.plugin_index,
                     &mut self.storage.deleted_feature_uids,
+                    &self.self_placed_index,
+                    self.plugin_bus.as_ref(),
+                    &self.device.uid,
                 );
 
                 ScaleBar::show(ui, self.map_state.map());
@@ -286,6 +293,7 @@ impl eframe::App for FelraxUi {
                     self.map_state.map_mut(),
                     self.plugin_bus.as_deref(),
                     &self.device.uid,
+                    Some(&self.self_placed_index),
                 );
 
                 GroupsSidebar::show(ui, &mut self.device);

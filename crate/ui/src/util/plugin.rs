@@ -22,6 +22,8 @@ use log::debug;
 use prost_types::Timestamp;
 use short_uuid::short;
 
+use crate::util::time::now_ts;
+
 use crate::overlay::layer::LayerManager;
 use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
@@ -33,26 +35,42 @@ use crate::overlay::{
 pub struct PluginFeatureIndex {
     by_uid: HashMap<String, (LayerType, FeatureId)>,
     by_feature_id: HashMap<FeatureId, String>,
+    self_placed: std::collections::HashSet<String>,
 }
 
 impl PluginFeatureIndex {
+    /// Register a feature received from the network.
     pub fn insert(&mut self, uid: String, kind: LayerType, id: FeatureId) {
         self.by_uid.insert(uid.clone(), (kind, id));
         self.by_feature_id.insert(id, uid);
     }
 
+    /// Register a feature placed by THIS device.
+    pub fn insert_self(&mut self, uid: String, kind: LayerType, id: FeatureId) {
+        self.self_placed.insert(uid.clone());
+        self.insert(uid, kind, id);
+    }
+
+    pub fn is_self_placed(&self, uid: &str) -> bool {
+        self.self_placed.contains(uid)
+    }
+
     pub fn remove_by_uid(&mut self, uid: &str) -> Option<(LayerType, FeatureId)> {
         if let Some((kind, id)) = self.by_uid.remove(uid) {
             self.by_feature_id.remove(&id);
+            self.self_placed.remove(uid);
             Some((kind, id))
         } else {
             None
         }
     }
 
+    /// Remove by local FeatureId (e.g. when the user deletes via the UI).
+    /// Returns the network UID so the caller can persist the tombstone.
     pub fn remove_by_feature_id(&mut self, fid: FeatureId) -> Option<String> {
         if let Some(uid) = self.by_feature_id.remove(&fid) {
             self.by_uid.remove(&uid);
+            self.self_placed.remove(&uid);
             Some(uid)
         } else {
             None
@@ -105,9 +123,17 @@ pub fn apply_plugin_command(
                     }
 
                     _ => {
-                        if deleted_uids.contains(&feature_msg.uid) {
+                        // Skip echo of features this device placed itself.
+                        if index.by_uid.contains_key(&feature_msg.uid) {
+                            log::debug!("skip echo: uid={}", feature_msg.uid);
                             return Ok(());
                         }
+                        // Skip features the user has locally deleted.
+                        /*if deleted_uids.contains(&feature_msg.uid) {
+                            log::debug!("skip deleted: uid={}", feature_msg.uid);
+                            return Ok(());
+                        }*/
+                        log::debug!("add feature: uid={}", feature_msg.uid);
                         let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
                         let kind = get_geo_kind(&feature_msg)?;
                         let id = Overlay::add_shape(layer_manager, map, kind, shape);
@@ -285,6 +311,7 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
             }
 
             proto_feature::Geom::Milsymbol(ms) => {
+                log::debug!("milsym recv1: sidc={}", ms.sidc);
                 let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
                 let pos = Point2::new(env_pos.lat, env_pos.lon);
 
@@ -299,7 +326,7 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
 
                 let w = sym.width().ceil() as u32;
                 let h = sym.height().ceil() as u32;
-                log::debug!("milsym recv: w={} h={}", w, h);
+                log::debug!("milsym recv2: w={} h={}", w, h);
 
                 if w == 0 || h == 0 {
                     return Err(PluginError::MissingSymbol.into());
@@ -386,5 +413,22 @@ fn get_geo_kind(f: &felrax_core::felrax_message::Feature) -> Result<LayerType, P
         Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
         None => Err(PluginError::MissingGeom),
         Some(_) => todo!("unsupported geom type"),
+    }
+}
+
+pub fn feature_removed_envelope(sender_uid: &str, feature_uid: &str, group_uid: u32) -> Envelope {
+    use felrax_core::felrax_message::FeatureRemoved;
+
+    Envelope {
+        version: Version::Version1 as i32,
+        uid: short!().to_string(),
+        ts: Some(now_ts()),
+        sender_uid: sender_uid.to_string(),
+        group: group_uid,
+        body: Some(envelope::Body::Event(Event {
+            ev: Some(event::Ev::FeatureRemoved(FeatureRemoved {
+                uid: feature_uid.to_string(),
+            })),
+        })),
     }
 }

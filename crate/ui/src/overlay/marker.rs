@@ -132,6 +132,7 @@ pub fn create_marker_handler(
     marker_meta: Arc<RwLock<MarkerMeta>>,
     layer_manager: LayerManager,
     plugin_bus: Option<Arc<PluginBus>>,
+    self_placed: Option<crate::overlay::SelfPlacedHandle>,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
         let UserEvent::Click(_, event) = ev else {
@@ -182,21 +183,23 @@ pub fn create_marker_handler(
                     let device = bus.device();
 
                     let groups = device.active_send_groups();
-                    if groups.is_empty() {
-                        return EventPropagation::Stop;
-                    }
-
-                    for group_id in groups {
-                        let env = feature_added_point(
-                            &device.uid,
-                            &dot_id.uuid_string(),
-                            position.x(),
-                            position.y(),
-                            size,
-                            meta.color,
-                            group_id,
-                        );
-                        bus.publish_event(env);
+                    if !groups.is_empty() {
+                        let uid = dot_id.uuid_string();
+                        if let Some(ref sp) = self_placed {
+                            sp.write().insert(dot_id, uid.clone());
+                        }
+                        for group_id in groups {
+                            let env = feature_added_point(
+                                &device.uid,
+                                &uid,
+                                position.x(),
+                                position.y(),
+                                size,
+                                meta.color,
+                                group_id,
+                            );
+                            bus.publish_event(env);
+                        }
                     }
                 }
 
@@ -262,21 +265,23 @@ pub fn create_marker_handler(
                     let device = bus.device();
 
                     let groups = device.active_send_groups();
-                    if groups.is_empty() {
-                        return EventPropagation::Stop;
-                    }
-
-                    for group_id in groups {
-                        let env = feature_added_milsymbol(
-                            &device.uid,
-                            &marker_id.uuid_string(),
-                            position.x(),
-                            position.y(),
-                            19.0f32,
-                            sidc,
-                            group_id,
-                        );
-                        bus.publish_event(env);
+                    if !groups.is_empty() {
+                        let uid = marker_id.uuid_string();
+                        if let Some(ref sp) = self_placed {
+                            sp.write().insert(marker_id, uid.clone());
+                        }
+                        for group_id in groups {
+                            let env = feature_added_milsymbol(
+                                &device.uid,
+                                &uid,
+                                position.x(),
+                                position.y(),
+                                19.0f32,
+                                sidc,
+                                group_id,
+                            );
+                            bus.publish_event(env);
+                        }
                     }
                 }
 
