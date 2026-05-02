@@ -184,6 +184,18 @@ pub fn apply_plugin_command(
                 }
             }
 
+            Some(command::Cmd::VideoFrame(_vf)) => {
+                // VideoFrame over gRPC is no longer used — video goes via MediaMTX.
+                // Silently drop.
+            }
+
+            Some(command::Cmd::StreamAnnounce(sa)) => {
+                overlay_state
+                    .write()
+                    .active_streams
+                    .insert(sa.stream_uid.clone(), (sa.stream_url.clone(), sa.active));
+            }
+
             None => return Err(PluginError::InvalidPluginCommand),
         },
 

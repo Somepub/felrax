@@ -34,6 +34,7 @@ impl MenuIcons {
         let icon_size = vec2(32.0, 32.0);
 
         let icons: &[(Panel, ImageSource<'static>)] = &[
+            (Panel::Camera, include_image!("../../assets/camera.svg")),
             (Panel::Marker, include_image!("../../assets/pointer.svg")),
             (Panel::Drawer, include_image!("../../assets/pencil.svg")),
             (Panel::Tiles, include_image!("../../assets/tiles.svg")),
@@ -47,6 +48,7 @@ impl MenuIcons {
                 let mut state = self.ui_state.write();
 
                 match label {
+                    Panel::Camera => state.toggle_panel(Panel::Camera),
                     Panel::Marker => state.toggle_panel(Panel::Marker),
                     Panel::Tiles => state.toggle_panel(Panel::Tiles),
                     Panel::Drawer => state.toggle_panel(Panel::Drawer),

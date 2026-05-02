@@ -11,7 +11,8 @@ use uuid::Uuid;
 use tokio::sync::mpsc;
 
 use crate::felrax_message::{
-    AddFeature, Command, Envelope, FeatureAdded, FeatureRemoved, RemoveFeature, envelope,
+    AddFeature, Command, Envelope, FeatureAdded, FeatureRemoved, RemoveFeature, StreamAnnounce,
+    VideoFrame, envelope,
 };
 
 pub mod felrax_message {
@@ -152,6 +153,26 @@ impl Sdk {
                     })),
                 });
             }
+            Some(crate::felrax_message::event::Ev::VideoFrame(vf)) => Some(Envelope {
+                version: env.version,
+                uid: Uuid::new_v4().to_string(),
+                ts: env.ts,
+                sender_uid: env.sender_uid,
+                group: env.group,
+                body: Some(envelope::Body::Command(Command {
+                    cmd: Some(crate::felrax_message::command::Cmd::VideoFrame(vf)),
+                })),
+            }),
+            Some(crate::felrax_message::event::Ev::StreamAnnounce(sa)) => Some(Envelope {
+                version: env.version,
+                uid: Uuid::new_v4().to_string(),
+                ts: env.ts,
+                sender_uid: env.sender_uid,
+                group: env.group,
+                body: Some(envelope::Body::Command(Command {
+                    cmd: Some(crate::felrax_message::command::Cmd::StreamAnnounce(sa)),
+                })),
+            }),
             _ => None,
         }
     }
