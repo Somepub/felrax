@@ -1,10 +1,15 @@
-use eframe::egui::{Align2, Button, Ui, Window, ahash::HashSet};
-use galileo::{Map, layer::FeatureId};
+use eframe::egui::ahash::HashSet;
+use std::sync::Arc;
+
+use eframe::egui::{Align2, Button, Ui, Window};
+use felrax_core::plugin::bus::PluginBus;
+use galileo::Map;
+use galileo::layer::FeatureId;
 
 use crate::{
     components::UiStateHandle,
-    overlay::{LayerType, layer::LayerManager, selection::SelectionItemsHandle},
-    util::plugin::PluginFeatureIndex,
+    overlay::{LayerType, SelfPlacedHandle, layer::LayerManager, selection::SelectionItemsHandle},
+    util::plugin::{PluginFeatureIndex, feature_removed_envelope},
 };
 
 pub struct FeatureActionPopup {
@@ -32,6 +37,9 @@ impl FeatureActionPopup {
         map: &mut Map,
         plugin_index: &mut PluginFeatureIndex,
         deleted_uids: &mut HashSet<String>,
+        self_placed: &SelfPlacedHandle,
+        plugin_bus: Option<&Arc<PluginBus>>,
+        device_uid: &str,
     ) {
         if !self.menu_state.read().show_feature_action
             || self.menu_state.read().show_draw_selection
@@ -67,7 +75,22 @@ impl FeatureActionPopup {
                             ui.label(format!("{:?}", fid));
                             ui.separator();
                             if ui.add(Button::new("Delete")).clicked() {
-                                if let Some(uid) = plugin_index.remove_by_feature_id(fid) {
+                                // Check if self-placed (FeatureId → uid map)
+                                let self_uid = self_placed.write().remove(&fid);
+
+                                if let Some(ref uid) = self_uid {
+                                    // Self-placed: broadcast removal to all peers
+                                    if let Some(bus) = plugin_bus {
+                                        for group_id in bus.device().active_send_groups() {
+                                            bus.publish_event(feature_removed_envelope(
+                                                device_uid, uid, group_id,
+                                            ));
+                                        }
+                                    }
+                                    // Also add to deleted_uids as guard against replay
+                                    deleted_uids.insert(uid.clone());
+                                } else if let Some(uid) = plugin_index.remove_by_feature_id(fid) {
+                                    // Network-received feature: only delete locally
                                     deleted_uids.insert(uid);
                                 }
 

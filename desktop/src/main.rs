@@ -76,14 +76,21 @@ fn main() {
         )
     };
 
+    let self_placed: felrax_ui::SelfPlacedHandle =
+        std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
+
     let draw_handler = create_draw_handler(
         draw_meta,
         drawing_in_progress,
         layer_manager.clone(),
         Some(plugin_bus.clone()),
     );
-    let marker_handler =
-        create_marker_handler(marker_meta, layer_manager.clone(), Some(plugin_bus.clone()));
+    let marker_handler = create_marker_handler(
+        marker_meta,
+        layer_manager.clone(),
+        Some(plugin_bus.clone()),
+        Some(self_placed.clone()),
+    );
     let graphic_handler = create_graphic_handler(graphic_meta, layer_manager.clone());
     let feature_action_handler =
         create_selection_handler(menu_state.clone(), overlay_state.clone());
@@ -146,6 +153,7 @@ fn main() {
                 menu_state.clone(),
                 device.clone(),
                 Some(plugin_bus.clone()),
+                self_placed.clone(),
             ))
         })
         .init()
