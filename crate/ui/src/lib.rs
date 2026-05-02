@@ -34,8 +34,8 @@ use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::smart_sidebar::SmartSidebarWidget;
 use crate::components::{
-    Chat, FeatureActionPopup, GroupsPanel, GroupsSidebar, MarkerIndicator, MarkerSelectionPopup,
-    Plugins, ScaleBar, SettingsPopup,
+    CameraFeedPanel, Chat, FeatureActionPopup, GroupsPanel, GroupsSidebar, MarkerIndicator,
+    MarkerSelectionPopup, Plugins, ScaleBar, SettingsPopup,
 };
 use crate::overlay::pli::handle_map_click;
 use crate::util::plugin::PluginFeatureIndex;
@@ -73,6 +73,7 @@ pub struct FelraxUi {
     self_placed_index: crate::overlay::SelfPlacedHandle,
     device: Device,
     chat: Chat,
+    camera_feed: CameraFeedPanel,
 }
 
 const STORAGE_KEY: &str = "FELRAX";
@@ -174,6 +175,7 @@ impl FelraxUi {
             plugin_index,
             self_placed_index,
             chat,
+            camera_feed: CameraFeedPanel::new(),
         }
     }
 }
@@ -191,6 +193,19 @@ impl eframe::App for FelraxUi {
         //debug!("UI update tick");
         let ctx = ui.ctx().clone();
         polling::poll_and_schedule(&ctx, self);
+
+        // Drain incoming stream announcements into the camera feed panel
+        let stream_updates: Vec<(String, String, bool)> = {
+            let overlay = self.overlay_state.read();
+            overlay
+                .active_streams
+                .iter()
+                .map(|(uid, (url, active))| (uid.clone(), url.clone(), *active))
+                .collect()
+        };
+        for (uid, url, active) in stream_updates {
+            self.camera_feed.upsert_stream(uid, url, active);
+        }
 
         let (
             draw_meta,
@@ -285,6 +300,21 @@ impl eframe::App for FelraxUi {
                 GroupsPanel::new(self.menu_state.clone()).show(ui, &mut self.device);
 
                 self.chat.show(ui, self.map_state.map_mut());
+
+                {
+                    let show = self.menu_state.read().show_camera_feed;
+                    let mut sending = self.menu_state.read().camera_sending;
+                    self.camera_feed.show(
+                        ui,
+                        show,
+                        &mut sending,
+                        &self.device.uid.clone(),
+                        self.plugin_bus.as_deref(),
+                    );
+                    if sending != self.menu_state.read().camera_sending {
+                        self.menu_state.write().camera_sending = sending;
+                    }
+                }
 
                 SmartSidebarWidget::show(
                     ui,

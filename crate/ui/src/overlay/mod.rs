@@ -200,6 +200,7 @@ pub struct Overlay {
     pub selection_items: SelectionItemsHandle,
     pub pli: PliHandle,
     pub chat: ChatHandle,
+    pub active_streams: std::collections::HashMap<String, (String, bool)>, // uid → (url, active)
 }
 
 pub type OverlayHandle = Arc<RwLock<Overlay>>;
@@ -247,6 +248,7 @@ impl Overlay {
             selection_items: Arc::new(RwLock::new(HashMap::new())),
             pli,
             chat,
+            active_streams: std::collections::HashMap::new(),
         }
     }
 

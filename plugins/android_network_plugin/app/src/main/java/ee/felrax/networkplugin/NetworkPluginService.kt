@@ -175,6 +175,36 @@ class NetworkPluginService : Service() {
                     .build()
             }
 
+            env.event.hasVideoFrame() -> {
+                FelraxMessage.Envelope.newBuilder()
+                    .setVersion(env.version)
+                    .setUid(UUID.randomUUID().toString())
+                    .setSenderUid(env.senderUid)
+                    .setTs(env.ts)
+                    .setGroup(env.group)
+                    .setCommand(
+                        FelraxMessage.Command.newBuilder()
+                            .setVideoFrame(env.event.videoFrame)
+                            .build()
+                    )
+                    .build()
+            }
+
+            env.event.hasStreamAnnounce() -> {
+                FelraxMessage.Envelope.newBuilder()
+                    .setVersion(env.version)
+                    .setUid(UUID.randomUUID().toString())
+                    .setSenderUid(env.senderUid)
+                    .setTs(env.ts)
+                    .setGroup(env.group)
+                    .setCommand(
+                        FelraxMessage.Command.newBuilder()
+                            .setStreamAnnounce(env.event.streamAnnounce)
+                            .build()
+                    )
+                    .build()
+            }
+
             else -> null
         }
     }

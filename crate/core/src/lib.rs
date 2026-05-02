@@ -1,3 +1,4 @@
+pub mod camera;
 pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
 }

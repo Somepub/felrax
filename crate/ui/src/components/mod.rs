@@ -1,3 +1,4 @@
+mod camera_feed;
 mod chat;
 mod draw_selection_popup;
 mod drawing_indicator;
@@ -21,6 +22,7 @@ use eframe::egui::Frame;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
+pub use camera_feed::CameraFeedPanel;
 pub use chat::Chat;
 pub use draw_selection_popup::FeatureSelectionPopup;
 pub use drawing_indicator::DrawingIndicator;
@@ -95,6 +97,8 @@ pub fn safe_insets() -> (f32, f32, f32, f32) {
 
 #[derive(Clone)]
 pub struct UiState {
+    pub show_camera_feed: bool,
+    pub camera_sending: bool,
     pub show_tiles_overlay: bool,
     pub show_draw_selection: bool,
     pub show_marker_selection: bool,
@@ -105,6 +109,7 @@ pub struct UiState {
 }
 
 pub enum Panel {
+    Camera,
     Marker,
     Tiles,
     Drawer,
@@ -118,6 +123,8 @@ pub type UiStateHandle = Arc<RwLock<UiState>>;
 impl UiState {
     pub fn new() -> Self {
         Self {
+            show_camera_feed: false,
+            camera_sending: false,
             show_tiles_overlay: false,
             show_draw_selection: false,
             show_marker_selection: false,
@@ -130,6 +137,7 @@ impl UiState {
 
     pub fn toggle_panel(&mut self, panel: Panel) {
         let was_open = match panel {
+            Panel::Camera => self.show_camera_feed,
             Panel::Marker => self.show_marker_selection,
             Panel::Tiles => self.show_tiles_overlay,
             Panel::Drawer => self.show_draw_selection,
@@ -138,6 +146,7 @@ impl UiState {
             Panel::Groups => self.show_groups,
         };
 
+        self.show_camera_feed = false;
         self.show_marker_selection = false;
         self.show_tiles_overlay = false;
         self.show_draw_selection = false;
@@ -147,6 +156,7 @@ impl UiState {
 
         if !was_open {
             match panel {
+                Panel::Camera => self.show_camera_feed = true,
                 Panel::Marker => self.show_marker_selection = true,
                 Panel::Tiles => self.show_tiles_overlay = true,
                 Panel::Drawer => self.show_draw_selection = true,

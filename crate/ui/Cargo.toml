@@ -17,6 +17,8 @@ web-time = { workspace = true }
 prost-types = { workspace = true }
 thiserror = { workspace = true }
 egui_extras = { version = "0.34", features = ["svg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+crossbeam-channel = "0.5"
 short-uuid = "0.2.1"
 egui-toast = "0.20.0"
 resvg = "0.47.0"
