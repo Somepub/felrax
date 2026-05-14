@@ -200,7 +200,10 @@ pub struct Overlay {
     pub selection_items: SelectionItemsHandle,
     pub pli: PliHandle,
     pub chat: ChatHandle,
-    pub active_streams: std::collections::HashMap<String, (String, bool)>, // uid → (url, active)
+    pub active_streams:
+        std::collections::HashMap<String, felrax_core::felrax_message::StreamAnnounce>,
+    /// Incoming WebRTC signals queued for the UI to consume (desktop viewer / Android receiver).
+    pub pending_webrtc_signals: Vec<felrax_core::felrax_message::WebRtcSignal>,
 }
 
 pub type OverlayHandle = Arc<RwLock<Overlay>>;
@@ -249,6 +252,7 @@ impl Overlay {
             pli,
             chat,
             active_streams: std::collections::HashMap::new(),
+            pending_webrtc_signals: Vec::new(),
         }
     }
 

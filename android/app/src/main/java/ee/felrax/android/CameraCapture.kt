@@ -1,41 +1,74 @@
 package ee.felrax.android
 
-import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.util.Log
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
-/**
- * Entry point for starting/stopping camera streaming.
- * Camera2 capture and encoding is now handled entirely by CameraWebRtcSender
- * (WebRTC SDK with hardware H.264 encoder) which streams directly to MediaMTX.
- */
 object CameraCapture {
     private const val TAG = "felrax-camera"
 
+    /**
+     * Publish a WebRtcSignal via the Rust HOST_BUS → gRPC → all connected peers.
+     * signal_type: 0=OFFER  1=ANSWER  2=ICE_CANDIDATE  3=LEAVE
+     * JNI: Java_ee_felrax_android_CameraCapture_sendWebRtcSignal in android.rs
+     */
     @JvmStatic
-    fun start(context: Context, host: String, port: Int, uid: String) {
+    external fun sendWebRtcSignal(
+        signalType: Int,
+        fromUid: String,
+        toUid: String,
+        payload: String,
+    )
+
+    /** mode: "RTP_UDP" or "WEBRTC" */
+    @JvmStatic
+    fun start(context: Context, mode: String, host: String, port: Int, uid: String) {
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            Log.w(TAG, "CAMERA permission not yet granted, requesting via helper…")
-            val intent = Intent(context, CameraPermissionActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            Log.w(TAG, "Camera permission not granted, requesting…")
+            context.startActivity(
+                Intent(context, CameraPermissionActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
             return
         }
 
-        Log.i(TAG, "Starting WebRTC stream → $host:$port/$uid")
-        CameraWebRtcSender.start(context, host, port, uid)
+        when (mode) {
+            "RTP_UDP" -> {
+                CameraWebRtcReceiver.init(context)
+                Log.i(TAG, "Starting RTP/UDP stream (multicast)")
+                CameraRtpSender.start(context)
+            }
+            "WEBRTC" -> {
+                Log.i(TAG, "Starting WebRTC stream → $host:$port/$uid")
+                CameraWebRtcSender.start(context, host, port, uid)
+            }
+            else -> Log.e(TAG, "Unknown mode: $mode")
+        }
     }
 
     @JvmStatic
-    fun stop() {
-        CameraWebRtcSender.stop()
-        Log.i(TAG, "Camera stopped")
+    fun stop(mode: String) {
+        when (mode) {
+            "RTP_UDP" -> CameraRtpSender.stop()
+            "WEBRTC"  -> CameraWebRtcSender.stop()
+        }
+    }
+
+    /** Open the in-app RTP video viewer Activity. */
+    @JvmStatic
+    fun openViewer(context: Context,
+                   multicastGroup: String = CameraRtpSender.MULTICAST_GROUP,
+                   rtpPort: Int = CameraRtpSender.RTP_PORT) {
+        VideoViewActivity.startRtp(context, multicastGroup, rtpPort)
+    }
+
+    /** Open a WebRTC stream in the device browser. */
+    @JvmStatic
+    fun openWebRtcBrowser(context: Context, url: String) {
+        VideoViewActivity.startWebRtcBrowser(context, url)
     }
 }

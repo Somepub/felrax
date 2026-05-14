@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 
 use crate::felrax_message::{
     AddFeature, Command, Envelope, FeatureAdded, FeatureRemoved, RemoveFeature, StreamAnnounce,
-    VideoFrame, envelope,
+    VideoFrame, WebRtcSignal, envelope,
 };
 
 pub mod felrax_message {
@@ -173,6 +173,16 @@ impl Sdk {
                     cmd: Some(crate::felrax_message::command::Cmd::StreamAnnounce(sa)),
                 })),
             }),
+            Some(crate::felrax_message::event::Ev::WebrtcSignal(sig)) => Some(Envelope {
+                version: env.version,
+                uid: Uuid::new_v4().to_string(),
+                ts: env.ts,
+                sender_uid: env.sender_uid,
+                group: env.group,
+                body: Some(envelope::Body::Command(Command {
+                    cmd: Some(crate::felrax_message::command::Cmd::WebrtcSignal(sig)),
+                })),
+            }),
             _ => None,
         }
     }
@@ -279,9 +289,20 @@ async fn main() -> Result<()> {
     let grpc = grpc::GrpcClient::start("212.227.39.208:50051", {
         let to_sdk_tx = to_sdk_tx.clone();
         move |env| {
-            if let Some(cmd) = Sdk::event_to_command(env) {
-                if to_sdk_tx.send(cmd).is_err() {
-                    error!("sdk receiver dropped");
+            // Forward Commands directly (WebRtcSignal, StreamAnnounce, etc.)
+            // and also convert Events → Commands for the SDK.
+            match env.body {
+                Some(envelope::Body::Command(_)) => {
+                    if to_sdk_tx.send(env).is_err() {
+                        error!("sdk receiver dropped");
+                    }
+                }
+                _ => {
+                    if let Some(cmd) = Sdk::event_to_command(env) {
+                        if to_sdk_tx.send(cmd).is_err() {
+                            error!("sdk receiver dropped");
+                        }
+                    }
                 }
             }
         }

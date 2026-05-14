@@ -1,9 +1,11 @@
 mod components;
 mod overlay;
+mod rtp_receiver;
 mod storage;
 mod symbols;
 mod util;
-
+#[cfg(not(target_os = "android"))]
+mod webrtc_viewer;
 use eframe::CreationContext;
 use eframe::egui::ahash::HashSet;
 use egui_toast::Toasts;
@@ -195,16 +197,44 @@ impl eframe::App for FelraxUi {
         polling::poll_and_schedule(&ctx, self);
 
         // Drain incoming stream announcements into the camera feed panel
-        let stream_updates: Vec<(String, String, bool)> = {
-            let overlay = self.overlay_state.read();
-            overlay
+        let announces: Vec<felrax_core::felrax_message::StreamAnnounce> = {
+            self.overlay_state
+                .read()
                 .active_streams
-                .iter()
-                .map(|(uid, (url, active))| (uid.clone(), url.clone(), *active))
+                .values()
+                .cloned()
                 .collect()
         };
-        for (uid, url, active) in stream_updates {
-            self.camera_feed.upsert_stream(uid, url, active);
+        for sa in &announces {
+            self.camera_feed.upsert_stream(sa);
+        }
+
+        // Drain incoming WebRTC signals and route to camera feed (offer → start viewer)
+        let signals: Vec<felrax_core::felrax_message::WebRtcSignal> = {
+            let mut overlay = self.overlay_state.write();
+            std::mem::take(&mut overlay.pending_webrtc_signals)
+        };
+        for sig in signals {
+            use felrax_core::felrax_message::WebRtcSignalType;
+            let t = sig.r#type;
+            if t == WebRtcSignalType::Offer as i32 {
+                log::info!(
+                    "WebRTC offer received from {} — starting viewer",
+                    sig.from_uid
+                );
+                self.camera_feed
+                    .on_webrtc_offer(sig, self.plugin_bus.as_deref());
+            } else if t == WebRtcSignalType::Answer as i32 {
+                log::info!("WebRTC answer received from {}", sig.from_uid);
+                self.camera_feed.on_webrtc_answer(sig);
+            } else if t == WebRtcSignalType::IceCandidate as i32 {
+                self.camera_feed.on_webrtc_ice(sig);
+            }
+        }
+
+        // Drain decoded H.264 frames into textures and keep repainting while streams are active
+        if self.camera_feed.poll_frames(ui.ctx()) || !self.camera_feed.streams_empty() {
+            ui.ctx().request_repaint();
         }
 
         let (
@@ -237,7 +267,7 @@ impl eframe::App for FelraxUi {
 
                 handle_map_click(ui, &self.overlay_state, self.map_state.map_mut());
 
-                MenuIcons::new(self.menu_state.clone()).show(ui);
+                MenuIcons::new(self.menu_state.clone(), self.camera_feed.streams.len()).show(ui);
 
                 DrawingIndicator::new(
                     draw_meta.clone(),
@@ -304,16 +334,18 @@ impl eframe::App for FelraxUi {
                 {
                     let show = self.menu_state.read().show_camera_feed;
                     let mut sending = self.menu_state.read().camera_sending;
+                    let mut rtp_mode = self.menu_state.read().rtp_udp_mode;
                     self.camera_feed.show(
                         ui,
                         show,
                         &mut sending,
+                        &mut rtp_mode,
                         &self.device.uid.clone(),
                         self.plugin_bus.as_deref(),
                     );
-                    if sending != self.menu_state.read().camera_sending {
-                        self.menu_state.write().camera_sending = sending;
-                    }
+                    let mut state = self.menu_state.write();
+                    state.camera_sending = sending;
+                    state.rtp_udp_mode = rtp_mode;
                 }
 
                 SmartSidebarWidget::show(

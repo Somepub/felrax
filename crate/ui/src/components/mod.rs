@@ -99,6 +99,7 @@ pub fn safe_insets() -> (f32, f32, f32, f32) {
 pub struct UiState {
     pub show_camera_feed: bool,
     pub camera_sending: bool,
+    pub rtp_udp_mode: bool, // false = WebRTC, true = RTP/UDP
     pub show_tiles_overlay: bool,
     pub show_draw_selection: bool,
     pub show_marker_selection: bool,
@@ -108,6 +109,7 @@ pub struct UiState {
     pub show_groups: bool,
 }
 
+#[derive(PartialEq)]
 pub enum Panel {
     Camera,
     Marker,
@@ -125,6 +127,7 @@ impl UiState {
         Self {
             show_camera_feed: false,
             camera_sending: false,
+            rtp_udp_mode: false,
             show_tiles_overlay: false,
             show_draw_selection: false,
             show_marker_selection: false,

@@ -34,9 +34,10 @@ pub fn announce_stream(
     sender_uid: &str,
     mediamtx_host: &str,
     mediamtx_port: i32,
+    transport: crate::felrax_message::StreamTransport,
     active: bool,
 ) {
-    use crate::felrax_message::{Envelope, Event, StreamAnnounce, Version, envelope, event};
+    use crate::felrax_message::{Command, Envelope, StreamAnnounce, Version, command, envelope};
     use prost_types::Timestamp;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -44,11 +45,7 @@ pub fn announce_stream(
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
 
-    let stream_url = if active {
-        format!("http://{}:{}/{}", mediamtx_host, mediamtx_port, sender_uid)
-    } else {
-        String::new()
-    };
+    let is_rtp = transport == crate::felrax_message::StreamTransport::RtpUdp;
 
     let env = Envelope {
         version: Version::Version1 as i32,
@@ -59,11 +56,23 @@ pub fn announce_stream(
         }),
         sender_uid: sender_uid.to_string(),
         group: 0,
-        body: Some(envelope::Body::Event(Event {
-            ev: Some(event::Ev::StreamAnnounce(StreamAnnounce {
+        body: Some(envelope::Body::Command(Command {
+            cmd: Some(command::Cmd::StreamAnnounce(StreamAnnounce {
                 stream_uid: sender_uid.to_string(),
-                stream_url,
                 active,
+                transport: transport as i32,
+                stream_url: if !is_rtp && active {
+                    format!("http://{}:{}/{}", mediamtx_host, mediamtx_port, sender_uid)
+                } else {
+                    String::new()
+                },
+                multicast_group: if is_rtp {
+                    "239.1.1.100".to_string()
+                } else {
+                    String::new()
+                },
+                rtp_port: if is_rtp { 5004 } else { 0 },
+                sender_ip: String::new(),
             })),
         })),
     };
