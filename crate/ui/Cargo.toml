@@ -19,9 +19,19 @@ thiserror = { workspace = true }
 egui_extras = { version = "0.34", features = ["svg"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 crossbeam-channel = "0.5"
+openh264 = "0.6"
+socket2 = "0.5"
+felrax_core = { workspace = true }
 short-uuid = "0.2.1"
 egui-toast = "0.20.0"
 resvg = "0.47.0"
 tiny-skia = "0.12.0"
+tokio = "1"
+async-trait = "0.1.89"
+uuid.workspace = true
+webrtc = "0.20.0-alpha.1"
+rtc = "0.20.0-alpha.1"
+anyhow = "1.0.102"
 
-felrax_core = { workspace = true }
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }

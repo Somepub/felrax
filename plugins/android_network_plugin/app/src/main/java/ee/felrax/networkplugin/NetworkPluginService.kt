@@ -113,6 +113,10 @@ class NetworkPluginService : Service() {
     }
 
     private fun eventToCommand(env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
+        if (env.hasCommand()) {
+            return env
+        }
+
         if (!env.hasEvent()) return null
 
         val uid = UUID.randomUUID().toString()
@@ -200,6 +204,21 @@ class NetworkPluginService : Service() {
                     .setCommand(
                         FelraxMessage.Command.newBuilder()
                             .setStreamAnnounce(env.event.streamAnnounce)
+                            .build()
+                    )
+                    .build()
+            }
+
+            env.event.hasWebrtcSignal() -> {
+                FelraxMessage.Envelope.newBuilder()
+                    .setVersion(env.version)
+                    .setUid(UUID.randomUUID().toString())
+                    .setSenderUid(env.senderUid)
+                    .setTs(env.ts)
+                    .setGroup(env.group)
+                    .setCommand(
+                        FelraxMessage.Command.newBuilder()
+                            .setWebrtcSignal(env.event.webrtcSignal)
                             .build()
                     )
                     .build()

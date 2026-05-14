@@ -193,7 +193,40 @@ pub fn apply_plugin_command(
                 overlay_state
                     .write()
                     .active_streams
-                    .insert(sa.stream_uid.clone(), (sa.stream_url.clone(), sa.active));
+                    .insert(sa.stream_uid.clone(), sa);
+            }
+
+            Some(command::Cmd::WebrtcSignal(sig)) => {
+                use felrax_core::felrax_message::WebRtcSignalType;
+
+                // Skip signals not addressed to us (to_uid non-empty and not ours)
+                if !sig.to_uid.is_empty() && sig.to_uid != device.uid {
+                    return Ok(());
+                }
+                // Don't echo back our own signals
+                if sig.from_uid == device.uid {
+                    return Ok(());
+                }
+
+                let sig_type = sig.r#type;
+                let from_uid = sig.from_uid.clone();
+                let payload = sig.payload.clone();
+
+                // On Android: deliver ANSWER / ICE / LEAVE to CameraWebRtcSender via JNI
+                #[cfg(target_os = "android")]
+                {
+                    let answer_type = WebRtcSignalType::Answer as i32;
+                    let ice_type = WebRtcSignalType::IceCandidate as i32;
+                    let leave_type = WebRtcSignalType::Leave as i32;
+                    if sig_type == answer_type || sig_type == ice_type || sig_type == leave_type {
+                        felrax_core::plugin::ipc::android::deliver_webrtc_signal_to_kotlin(
+                            sig_type, &from_uid, &payload,
+                        );
+                    }
+                }
+
+                // On desktop: queue signal so the WebRTC viewer can consume it
+                overlay_state.write().pending_webrtc_signals.push(sig);
             }
 
             None => return Err(PluginError::InvalidPluginCommand),

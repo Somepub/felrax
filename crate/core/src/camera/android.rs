@@ -1,63 +1,87 @@
 use jni::{
     JNIEnv,
-    objects::{GlobalRef, JClass, JObject, JString, JValue},
-    sys::{jbyteArray, jint},
+    objects::{GlobalRef, JClass, JObject, JValue},
+    sys::jint,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{CameraFrame, push_frame};
 
-// Must match the address used by the network plugin.
 pub const GRPC_HOST: &str = "212.227.39.208";
 pub const GRPC_PORT: i32 = 50051;
 
-static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// JNI entry point — Kotlin calls this with each JPEG frame.
-/// Matches `ee.felrax.android.CameraJni.onCameraFrame`.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraJni_onCameraFrame(
-    mut env: JNIEnv,
-    _class: JClass,
-    stream_uid_jstr: JString,
-    jpeg_bytes: jbyteArray,
-    width: jint,
-    height: jint,
-) {
-    let stream_uid: String = match env.get_string(&stream_uid_jstr) {
-        Ok(s) => s.into(),
-        Err(_) => return,
-    };
-    let jpeg_data =
-        match env.convert_byte_array(unsafe { jni::objects::JByteArray::from_raw(jpeg_bytes) }) {
-            Ok(v) => v,
-            Err(_) => return,
-        };
-    let frame_seq = FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
-    push_frame(CameraFrame {
-        stream_uid,
-        jpeg_data,
-        width: width as u32,
-        height: height as u32,
-        frame_seq,
-    });
-}
-
-/// Called from Rust UI when the user taps "Start broadcasting".
-pub fn start_capture(stream_uid: &str) {
-    if let Err(e) = call_capture("start", Some(stream_uid)) {
+/// Start camera streaming.
+/// `mode`: "RTP_UDP" or "WEBRTC"
+pub fn start_capture(stream_uid: &str, mode: &str) {
+    if let Err(e) = call_capture("start", Some((stream_uid, mode))) {
         log::error!("camera start_capture: {e}");
     }
 }
 
-/// Called from Rust UI when the user taps "Stop broadcasting".
-pub fn stop_capture() {
-    if let Err(e) = call_capture("stop", None) {
+pub fn stop_capture(mode: &str) {
+    if let Err(e) = call_capture("stop", Some((mode, ""))) {
         log::error!("camera stop_capture: {e}");
     }
 }
 
-fn call_capture(method: &str, stream_uid: Option<&str>) -> Result<(), String> {
+/// Open the native RTP viewer Activity.
+pub fn open_video_view(multicast_group: &str, rtp_port: i32) {
+    let result = (|| -> Result<(), String> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
+        let activity = unsafe { JObject::from_raw(ctx.context() as jni::sys::jobject) };
+        let activity = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
+
+        let cls = load_class(&mut env, &activity, "ee.felrax.android.CameraCapture")?;
+        let group_jstr = env
+            .new_string(multicast_group)
+            .map_err(|e| format!("{e:?}"))?;
+
+        env.call_static_method(
+            JClass::from(cls),
+            "openViewer",
+            "(Landroid/content/Context;Ljava/lang/String;I)V",
+            &[
+                JValue::Object(activity.as_obj()),
+                JValue::Object(&group_jstr),
+                JValue::Int(rtp_port),
+            ],
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        log::error!("open_video_view: {e}");
+    }
+}
+
+/// Open a WebRTC stream URL in the device browser.
+pub fn open_webrtc_browser(url: &str) {
+    let result = (|| -> Result<(), String> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
+        let activity = unsafe { JObject::from_raw(ctx.context() as jni::sys::jobject) };
+        let activity = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
+
+        let cls = load_class(&mut env, &activity, "ee.felrax.android.CameraCapture")?;
+        let url_jstr = env.new_string(url).map_err(|e| format!("{e:?}"))?;
+
+        env.call_static_method(
+            JClass::from(cls),
+            "openWebRtcBrowser",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[JValue::Object(activity.as_obj()), JValue::Object(&url_jstr)],
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        log::error!("open_webrtc_browser: {e}");
+    }
+}
+
+fn call_capture(method: &str, args: Option<(&str, &str)>) -> Result<(), String> {
     let ctx = ndk_context::android_context();
     let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
     let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
@@ -66,20 +90,34 @@ fn call_capture(method: &str, stream_uid: Option<&str>) -> Result<(), String> {
 
     let cls = load_class(&mut env, &activity, "ee.felrax.android.CameraCapture")?;
 
-    match stream_uid {
-        Some(uid) => {
-            let uid_jstr = env.new_string(uid).map_err(|e| format!("{e:?}"))?;
+    match args {
+        Some((uid_or_mode, mode)) if method == "start" => {
+            // start(context, mode, host, port, uid)
+            let mode_jstr = env.new_string(mode).map_err(|e| format!("{e:?}"))?;
             let host_jstr = env.new_string(GRPC_HOST).map_err(|e| format!("{e:?}"))?;
+            let uid_jstr = env.new_string(uid_or_mode).map_err(|e| format!("{e:?}"))?;
             env.call_static_method(
                 JClass::from(cls),
-                method,
-                "(Landroid/content/Context;Ljava/lang/String;ILjava/lang/String;)V",
+                "start",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V",
                 &[
                     JValue::Object(activity.as_obj()),
+                    JValue::Object(&mode_jstr),
                     JValue::Object(&host_jstr),
                     JValue::Int(GRPC_PORT),
                     JValue::Object(&uid_jstr),
                 ],
+            ).map_err(|e| format!("{e:?}"))?;
+        }
+        Some((mode, _)) => {
+            // stop(context, mode) — wait, stop takes mode as String in Kotlin
+            // Actually Kotlin stop(mode: String) doesn't take context
+            let mode_jstr = env.new_string(mode).map_err(|e| format!("{e:?}"))?;
+            env.call_static_method(
+                JClass::from(cls),
+                "stop",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&mode_jstr)],
             )
             .map_err(|e| format!("{e:?}"))?;
         }

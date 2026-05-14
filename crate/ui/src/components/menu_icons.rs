@@ -10,11 +10,15 @@ use crate::components::{Panel, UiStateHandle};
 
 pub struct MenuIcons {
     ui_state: UiStateHandle,
+    active_streams: usize,
 }
 
 impl MenuIcons {
-    pub fn new(ui_state: UiStateHandle) -> Self {
-        Self { ui_state }
+    pub fn new(ui_state: UiStateHandle, active_streams: usize) -> Self {
+        Self {
+            ui_state,
+            active_streams,
+        }
     }
 
     pub fn show(mut self, ui: &mut Ui) {
@@ -44,17 +48,39 @@ impl MenuIcons {
         ];
 
         for (label, image) in icons {
-            if self.shadow_icon(ui, icon_size, image.clone()).clicked() {
-                let mut state = self.ui_state.write();
-
-                match label {
-                    Panel::Camera => state.toggle_panel(Panel::Camera),
-                    Panel::Marker => state.toggle_panel(Panel::Marker),
-                    Panel::Tiles => state.toggle_panel(Panel::Tiles),
-                    Panel::Drawer => state.toggle_panel(Panel::Drawer),
-                    Panel::Plugins => state.toggle_panel(Panel::Plugins),
-                    Panel::Settings => state.toggle_panel(Panel::Settings),
-                    Panel::Groups => state.toggle_panel(Panel::Groups),
+            // Wrap camera icon in a relative-layout container so we can
+            // paint a badge dot over it when streams are active.
+            if *label == Panel::Camera && self.active_streams > 0 {
+                let (outer_rect, outer_resp) =
+                    ui.allocate_exact_size(icon_size + vec2(0.0, 0.0), Sense::hover());
+                // Draw the icon normally inside that rect.
+                let mut icon_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(outer_rect));
+                let resp = self.shadow_icon(&mut icon_ui, icon_size, image.clone());
+                // Red badge in the top-right corner.
+                let badge_center = outer_rect.right_top() + vec2(-4.0, 4.0);
+                ui.painter()
+                    .circle_filled(badge_center, 5.0, Color32::from_rgb(220, 50, 50));
+                ui.painter().circle_stroke(
+                    badge_center,
+                    5.0,
+                    eframe::egui::Stroke::new(1.5, Color32::WHITE),
+                );
+                if resp.clicked() || outer_resp.clicked() {
+                    let mut state = self.ui_state.write();
+                    state.toggle_panel(Panel::Camera);
+                }
+            } else {
+                if self.shadow_icon(ui, icon_size, image.clone()).clicked() {
+                    let mut state = self.ui_state.write();
+                    match label {
+                        Panel::Camera => state.toggle_panel(Panel::Camera),
+                        Panel::Marker => state.toggle_panel(Panel::Marker),
+                        Panel::Tiles => state.toggle_panel(Panel::Tiles),
+                        Panel::Drawer => state.toggle_panel(Panel::Drawer),
+                        Panel::Plugins => state.toggle_panel(Panel::Plugins),
+                        Panel::Settings => state.toggle_panel(Panel::Settings),
+                        Panel::Groups => state.toggle_panel(Panel::Groups),
+                    }
                 }
             }
             ui.add_space(6.0);
