@@ -1,5 +1,5 @@
 use std::sync::{
-    Arc, Mutex, OnceLock,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -12,10 +12,11 @@ use jni::{
     sys::jbyteArray,
 };
 
-static IROH_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+static IROH_RT: std::sync::LazyLock<tokio::runtime::Runtime> =
+    std::sync::LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
 
 #[cfg(target_os = "android")]
-static IROH: OnceLock<Mutex<IrohState>> = OnceLock::new();
+static IROH: Mutex<Option<IrohState>> = Mutex::new(None);
 
 #[cfg(target_os = "android")]
 struct IrohState {
@@ -33,7 +34,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
     _class: JClass,
 ) -> jbyteArray {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let rt = IROH_RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        let rt = &*IROH_RT;
         let addr_json = rt.block_on(async {
             let ep = iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::Minimal)
                 .alpns(vec![b"felrax-video".to_vec()])
@@ -55,7 +56,6 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
                         );
                         return a;
                     }
-                    // Wait for next address change (relay connects, IPs change, etc.)
                     match watcher.updated().await {
                         Ok(_addr) => {}
                         Err(_disconnected) => return a,
@@ -69,26 +69,23 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
             });
             let addr_json = serde_json::to_vec(&addr).map_err(|e| format!("json: {e}"))?;
 
-            // MUST init IrohState BEFORE spawning the accept task — the task
-            // runs on worker threads and needs IROH.get() to return Some.
-            match IROH.set(Mutex::new(IrohState {
-                send: None,
-                conn: None,
-                running: Arc::new(AtomicBool::new(true)),
-                buffer: Vec::new(),
-                sent_count: 0,
-            })) {
-                Ok(()) => {}
-                Err(_already_set) => {
-                    // Reuse existing state but reset it for the new session
-                    if let Some(lock) = IROH.get() {
-                        if let Ok(mut state) = lock.lock() {
-                            state.send = None;
-                            state.conn = None;
-                            state.buffer.clear();
-                            state.sent_count = 0;
-                        }
-                    }
+            // Init / reset IrohState BEFORE spawning the accept task so it
+            // can always find it.
+            {
+                let mut guard = IROH.lock().unwrap();
+                if let Some(s) = guard.as_mut() {
+                    s.send = None;
+                    s.conn = None;
+                    s.buffer.clear();
+                    s.sent_count = 0;
+                } else {
+                    *guard = Some(IrohState {
+                        send: None,
+                        conn: None,
+                        running: Arc::new(AtomicBool::new(true)),
+                        buffer: Vec::new(),
+                        sent_count: 0,
+                    });
                 }
             }
 
@@ -103,11 +100,14 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
                             Ok(conn) => {
                                 match conn.accept_bi().await {
                                     Ok((mut send, _recv)) => {
-                                        // Take buffered NALs while locked, then drop the
-                                        // lock before doing async I/O (MutexGuard is !Send).
-                                        let buf = if let Some(lock) = IROH.get() {
-                                            let mut state = lock.lock().unwrap();
-                                            std::mem::take(&mut state.buffer)
+                                        // Take buffered NALs while locked, then drop
+                                        // the lock before doing async I/O.
+                                        let buf = if let Ok(mut guard) = IROH.lock() {
+                                            if let Some(ref mut s) = *guard {
+                                                std::mem::take(&mut s.buffer)
+                                            } else {
+                                                Vec::new()
+                                            }
                                         } else {
                                             Vec::new()
                                         };
@@ -121,10 +121,11 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
                                         // Store the send stream + connection so
                                         // sendNalNative can use them and the QUIC
                                         // session stays alive.
-                                        if let Some(lock) = IROH.get() {
-                                            let mut state = lock.lock().unwrap();
-                                            state.send = Some(send);
-                                            state.conn = Some(conn);
+                                        if let Ok(mut guard) = IROH.lock() {
+                                            if let Some(ref mut s) = *guard {
+                                                s.send = Some(send);
+                                                s.conn = Some(conn);
+                                            }
                                         }
                                         log::info!("iroh sender: connected");
                                         // Do NOT break — conn is kept alive in
@@ -167,12 +168,12 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_stopNode(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    if let Some(lock) = IROH.get() {
-        if let Ok(mut state) = lock.lock() {
-            state.running.store(false, Ordering::Relaxed);
-            state.send = None;
-            state.conn = None;
-            state.sent_count = 0;
+    if let Ok(mut guard) = IROH.lock() {
+        if let Some(ref mut s) = *guard {
+            s.running.store(false, Ordering::Relaxed);
+            s.send = None;
+            s.conn = None;
+            s.sent_count = 0;
         }
     }
 }
@@ -188,11 +189,11 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_sendNalNative(
         Ok(v) => v,
         Err(_) => return,
     };
-    if let Some(lock) = IROH.get() {
-        if let Ok(mut state) = lock.lock() {
+    if let Ok(mut guard) = IROH.lock() {
+        if let Some(ref mut s) = *guard {
             // Read counter before borrowing send (avoids double-borrow)
-            let count = state.sent_count;
-            if let Some(ref mut send) = state.send {
+            let count = s.sent_count;
+            if let Some(ref mut send) = s.send {
                 // First-NAL and periodic log so we can see the encoder is running
                 if count == 0 || count % 100 == 0 {
                     log::info!("iroh sender: write NAL #{count} ({} bytes)", nal.len());
@@ -201,19 +202,19 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_sendNalNative(
                 let mut pkt = Vec::with_capacity(4 + nal.len());
                 pkt.extend_from_slice(&len);
                 pkt.extend_from_slice(&nal);
-                let rt = IROH_RT.get().expect("iroh runtime not init");
+                let rt = &*IROH_RT;
                 if let Err(e) = rt.block_on(async { send.write_all(&pkt).await }) {
                     log::error!("iroh sender: write_all failed: {e:#}");
                 }
-                state.sent_count = count + 1;
+                s.sent_count = count + 1;
             } else {
-                let buf_count = state.buffer.len();
+                let buf_count = s.buffer.len();
                 if buf_count == 0 || buf_count % 50 == 0 {
                     log::warn!(
                         "iroh sender: buffering NAL (send not ready), buffer_len={buf_count}"
                     );
                 }
-                state.buffer.push(nal);
+                s.buffer.push(nal);
             }
         }
     }
