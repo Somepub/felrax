@@ -43,8 +43,12 @@ object CameraCapture {
                 CameraRtpSender.start(context)
             }
             "WEBRTC" -> {
-                Log.i(TAG, "Starting WebRTC stream → $host:$port/$uid")
+                Log.i(TAG, "Starting WebRTC stream")
                 CameraWebRtcSender.start(context, host, port, uid)
+            }
+            "IROH" -> {
+                Log.i(TAG, "Starting IROH/QUIC stream")
+                CameraIrohSender.start(context, uid)
             }
             else -> Log.e(TAG, "Unknown mode: $mode")
         }
@@ -55,6 +59,7 @@ object CameraCapture {
         when (mode) {
             "RTP_UDP" -> CameraRtpSender.stop()
             "WEBRTC"  -> CameraWebRtcSender.stop()
+            "IROH"    -> CameraIrohSender.stop()
         }
     }
 

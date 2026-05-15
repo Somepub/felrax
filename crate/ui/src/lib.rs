@@ -1,11 +1,11 @@
 mod components;
+#[cfg(not(target_os = "android"))]
+mod iroh_stream;
 mod overlay;
 mod rtp_receiver;
 mod storage;
 mod symbols;
 mod util;
-#[cfg(not(target_os = "android"))]
-mod webrtc_viewer;
 use eframe::CreationContext;
 use eframe::egui::ahash::HashSet;
 use egui_toast::Toasts;
@@ -214,22 +214,24 @@ impl eframe::App for FelraxUi {
             let mut overlay = self.overlay_state.write();
             std::mem::take(&mut overlay.pending_webrtc_signals)
         };
+        // Only keep the latest OFFER per sender (deduplicate)
+        let mut offers: std::collections::HashMap<
+            String,
+            felrax_core::felrax_message::WebRtcSignal,
+        > = std::collections::HashMap::new();
         for sig in signals {
             use felrax_core::felrax_message::WebRtcSignalType;
             let t = sig.r#type;
             if t == WebRtcSignalType::Offer as i32 {
-                log::info!(
-                    "WebRTC offer received from {} — starting viewer",
-                    sig.from_uid
-                );
-                self.camera_feed
-                    .on_webrtc_offer(sig, self.plugin_bus.as_deref());
-            } else if t == WebRtcSignalType::Answer as i32 {
-                log::info!("WebRTC answer received from {}", sig.from_uid);
-                self.camera_feed.on_webrtc_answer(sig);
+                offers.insert(sig.from_uid.clone(), sig);
             } else if t == WebRtcSignalType::IceCandidate as i32 {
                 self.camera_feed.on_webrtc_ice(sig);
             }
+        }
+        for (_, sig) in offers {
+            log::info!("WebRTC offer from {} — starting viewer", sig.from_uid);
+            self.camera_feed
+                .on_webrtc_offer(sig, self.plugin_bus.as_deref());
         }
 
         // Drain decoded H.264 frames into textures and keep repainting while streams are active
@@ -334,18 +336,18 @@ impl eframe::App for FelraxUi {
                 {
                     let show = self.menu_state.read().show_camera_feed;
                     let mut sending = self.menu_state.read().camera_sending;
-                    let mut rtp_mode = self.menu_state.read().rtp_udp_mode;
+                    let mut mode = self.menu_state.read().stream_mode;
                     self.camera_feed.show(
                         ui,
                         show,
                         &mut sending,
-                        &mut rtp_mode,
+                        &mut mode,
                         &self.device.uid.clone(),
                         self.plugin_bus.as_deref(),
                     );
                     let mut state = self.menu_state.write();
                     state.camera_sending = sending;
-                    state.rtp_udp_mode = rtp_mode;
+                    state.stream_mode = mode;
                 }
 
                 SmartSidebarWidget::show(
