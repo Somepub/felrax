@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 
 #[cfg(target_os = "android")]
 pub mod android;
+#[cfg(target_os = "android")]
+pub mod iroh_android;
 
 pub struct CameraFrame {
     pub stream_uid: String,

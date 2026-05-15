@@ -138,7 +138,7 @@ impl CameraFeedPanel {
     pub fn on_webrtc_offer(
         &mut self,
         sig: felrax_core::felrax_message::WebRtcSignal,
-        plugin_bus: Option<&felrax_core::plugin::bus::PluginBus>,
+        _plugin_bus: Option<&felrax_core::plugin::bus::PluginBus>,
     ) {
         #[cfg(not(target_os = "android"))]
         {
@@ -146,33 +146,30 @@ impl CameraFeedPanel {
             if let Some(old) = self.webrtc.remove(&sig.from_uid) {
                 old.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            let stop = Arc::new(AtomicBool::new(false));
-            let stop2 = stop.clone();
             let (ft, fr) = crossbeam_channel::bounded(4);
-            let (it, ir) = crossbeam_channel::bounded(32);
-            let (_, _ar) = crossbeam_channel::bounded(1);
-            let stop_signal = stop.clone();
+            let stop = Arc::new(AtomicBool::new(false));
             let uid = sig.from_uid.clone();
-            let sdp = sig.payload.clone();
-            let bus = plugin_bus.map(|b| std::sync::Arc::new(b.clone()));
-            std::thread::spawn(move || {
-                crate::webrtc_viewer::run_viewer(uid, sdp, bus, ft, ir, _ar, stop_signal)
-            });
-            let it_clone = it.clone();
+            // Decode base64-encoded JSON iroh EndpointAddr
+            let ticket_bytes = match base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                sig.payload.as_bytes(),
+            ) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("iroh base64: {e}");
+                    return;
+                }
+            };
+            std::thread::spawn(move || crate::iroh_stream::run_receiver(uid, ticket_bytes, ft));
             self.webrtc.insert(
                 sig.from_uid.clone(),
                 WebRtcStream {
                     frames: fr,
-                    ice_tx: it,
+                    ice_tx: crossbeam_channel::bounded(1).0,
                     texture: None,
-                    stop: stop2,
+                    stop: stop,
                 },
             );
-            if let Some(pending) = self.pending_ice.remove(&sig.from_uid) {
-                for p in pending {
-                    let _ = it_clone.try_send(p);
-                }
-            }
         }
     }
     pub fn on_webrtc_answer(&mut self, _: felrax_core::felrax_message::WebRtcSignal) {}
@@ -192,7 +189,7 @@ impl CameraFeedPanel {
         ui: &mut egui::Ui,
         show: bool,
         cs: &mut bool,
-        rm: &mut bool,
+        rm: &mut u8,
         duid: &str,
         pb: Option<&felrax_core::plugin::bus::PluginBus>,
     ) {
@@ -207,8 +204,9 @@ impl CameraFeedPanel {
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Mode:");
-                    ui.selectable_value(rm, false, "WebRTC");
-                    ui.selectable_value(rm, true, "RTP/UDP");
+                    ui.selectable_value(rm, 0, "WebRTC");
+                    ui.selectable_value(rm, 1, "RTP/UDP");
+                    ui.selectable_value(rm, 2, "IROH/QUIC");
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -228,7 +226,11 @@ impl CameraFeedPanel {
                         #[cfg(target_os = "android")]
                         {
                             use felrax_core::camera::android::{GRPC_HOST, GRPC_PORT};
-                            let m = if *rm { "RTP_UDP" } else { "WEBRTC" };
+                            let m = match *rm {
+                                1 => "RTP_UDP",
+                                2 => "IROH",
+                                _ => "WEBRTC",
+                            };
                             if *cs {
                                 felrax_core::camera::android::start_capture(duid, m);
                                 if let Some(b) = pb {
@@ -237,7 +239,7 @@ impl CameraFeedPanel {
                                         duid,
                                         GRPC_HOST,
                                         GRPC_PORT,
-                                        if *rm {
+                                        if *rm == 1 {
                                             felrax_core::felrax_message::StreamTransport::RtpUdp
                                         } else {
                                             felrax_core::felrax_message::StreamTransport::Webrtc
@@ -253,7 +255,7 @@ impl CameraFeedPanel {
                                         duid,
                                         GRPC_HOST,
                                         GRPC_PORT,
-                                        if *rm {
+                                        if *rm == 1 {
                                             felrax_core::felrax_message::StreamTransport::RtpUdp
                                         } else {
                                             felrax_core::felrax_message::StreamTransport::Webrtc
@@ -372,14 +374,12 @@ impl CameraFeedPanel {
                                     );
                                 }
                             } else {
+                                // No WebRTC session yet — just show waiting
                                 ui.label(
-                                    egui::RichText::new(&s.stream_url)
+                                    egui::RichText::new("Connecting via iroh/QUIC...")
                                         .small()
                                         .color(egui::Color32::GRAY),
                                 );
-                                if ui.button("Open in browser").clicked() {
-                                    ui.ctx().open_url(egui::OpenUrl::new_tab(&s.stream_url));
-                                }
                             }
                         }
                     });
