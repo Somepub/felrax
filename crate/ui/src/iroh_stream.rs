@@ -58,12 +58,14 @@ async fn receive(
         .context("connect")?;
     log::info!("iroh [{sender_uid}] connected");
 
-    // Open a bidirectional stream with a 10-second timeout.
-    let (_send, mut recv) = tokio::time::timeout(Duration::from_secs(10), conn.open_bi())
+    // Wait for Android to open a bidirectional stream (they call open_bi,
+    // we call accept_bi — this direction actually works).
+    let (send, mut recv) = tokio::time::timeout(Duration::from_secs(15), conn.accept_bi())
         .await
-        .context("open_bi timed out after 10s")?
-        .context("open_bi")?;
-    log::info!("iroh [{sender_uid}] open_bi complete, waiting for frames");
+        .context("accept_bi timed out after 15s")?
+        .context("accept_bi")?;
+    log::info!("iroh [{sender_uid}] stream accepted, waiting for frames");
+    let _ = &send; // keep send half alive
 
     let mut decoder = openh264::decoder::Decoder::new().context("openh264")?;
     // Incoming buffer — QUIC streams don't preserve write boundaries, so a
