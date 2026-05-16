@@ -11,13 +11,7 @@ import android.util.Log
 
 object CameraIrohSender {
     private const val TAG = "felrax-iroh"
-
-    // Configurable settings (set before start())
-    @Volatile var targetFps = 15
-    @Volatile var targetBitrate = 1_200_000
-    @Volatile var targetWidth = 640
-    @Volatile var targetHeight = 480
-    @Volatile var cameraFacing = CameraCharacteristics.LENS_FACING_BACK
+    // Settings are stored in Rust via configure_iroh() and read via JNI below
 
     private var cameraThread: HandlerThread? = null
     private var cameraDevice: CameraDevice? = null
@@ -34,10 +28,23 @@ object CameraIrohSender {
     @JvmStatic external fun startNode(): ByteArray?
     @JvmStatic external fun stopNode()
     @JvmStatic external fun sendNalNative(nal: ByteArray)
+    @JvmStatic external fun getTargetFps(): Int
+    @JvmStatic external fun getTargetBitrate(): Int
+    @JvmStatic external fun getTargetWidth(): Int
+    @JvmStatic external fun getTargetHeight(): Int
+    @JvmStatic external fun isFrontCamera(): Boolean
 
     fun start(context: Context, uid: String) {
         if (running) return
         running = true
+
+        // Read settings configured from Rust UI
+        val targetFps = getTargetFps()
+        val targetBitrate = getTargetBitrate()
+        val targetWidth = getTargetWidth()
+        val targetHeight = getTargetHeight()
+        val cameraFacing = if (isFrontCamera()) CameraCharacteristics.LENS_FACING_FRONT
+                          else CameraCharacteristics.LENS_FACING_BACK
 
         val addrBytes = startNode()
         if (addrBytes == null) { Log.e(TAG, "node start failed"); running = false; return }
