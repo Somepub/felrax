@@ -11,10 +11,13 @@ import android.util.Log
 
 object CameraIrohSender {
     private const val TAG = "felrax-iroh"
-    private const val FPS = 15
-    private const val BITRATE = 1_200_000
-    private const val WIDTH = 640
-    private const val HEIGHT = 480
+
+    // Configurable settings (set before start())
+    @Volatile var targetFps = 15
+    @Volatile var targetBitrate = 1_200_000
+    @Volatile var targetWidth = 640
+    @Volatile var targetHeight = 480
+    @Volatile var cameraFacing = CameraCharacteristics.LENS_FACING_BACK
 
     private var cameraThread: HandlerThread? = null
     private var cameraDevice: CameraDevice? = null
@@ -49,10 +52,10 @@ object CameraIrohSender {
         cameraThread = thread
         val handler = Handler(thread.looper)
 
-        val format = MediaFormat.createVideoFormat("video/avc", WIDTH, HEIGHT).apply {
+        val format = MediaFormat.createVideoFormat("video/avc", targetWidth, targetHeight).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
         val c = MediaCodec.createEncoderByType("video/avc")
@@ -66,7 +69,7 @@ object CameraIrohSender {
         val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val cameraId = mgr.cameraIdList.firstOrNull { id ->
             mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-            CameraCharacteristics.LENS_FACING_BACK
+            cameraFacing
         } ?: mgr.cameraIdList.first()
 
         mgr.openCamera(cameraId, object : CameraDevice.StateCallback() {
@@ -78,7 +81,7 @@ object CameraIrohSender {
                             captureSession = s
                             val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                                 addTarget(surface)
-                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(FPS, FPS))
+                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(targetFps, targetFps))
                             }.build()
                             s.setRepeatingRequest(req, null, handler)
                         }

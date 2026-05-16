@@ -16,15 +16,32 @@ static IROH_RT: std::sync::LazyLock<tokio::runtime::Runtime> =
     std::sync::LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
 
 #[cfg(target_os = "android")]
-static IROH: Mutex<Option<IrohState>> = Mutex::new(None);
+pub struct IrohSettings {
+    pub fps: i32,
+    pub bitrate: i32,
+    pub width: i32,
+    pub height: i32,
+    pub front_camera: bool,
+}
 
 #[cfg(target_os = "android")]
-struct IrohState {
-    send: Option<iroh::endpoint::SendStream>,
-    conn: Option<iroh::endpoint::Connection>,
-    running: Arc<AtomicBool>,
+static SETTINGS: Mutex<IrohSettings> = Mutex::new(IrohSettings {
+    fps: 15,
+    bitrate: 1_200_000,
+    width: 640,
+    height: 480,
+    front_camera: false,
+});
+
+#[cfg(target_os = "android")]
+static STATE: Mutex<Option<SenderState>> = Mutex::new(None);
+
+#[cfg(target_os = "android")]
+struct SenderState {
+    nal_tx: crossbeam_channel::Sender<Vec<u8>>,
     buffer: Vec<Vec<u8>>,
     sent_count: u64,
+    shutdown: Arc<AtomicBool>,
 }
 
 #[cfg(target_os = "android")]
@@ -36,15 +53,12 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let rt = &*IROH_RT;
         let addr_json = rt.block_on(async {
-            let ep = iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            let ep = iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::N0)
                 .alpns(vec![b"felrax-video".to_vec()])
-                .relay_mode(iroh::RelayMode::Default)
                 .bind()
                 .await
                 .map_err(|e| format!("bind: {e}"))?;
 
-            // Wait up to 8 seconds for a relay connection so the EndpointAddr
-            // includes a relay URL, giving the receiver a reliable relay path.
             let addr = tokio::time::timeout(std::time::Duration::from_secs(8), async {
                 let mut watcher = ep.watch_addr();
                 loop {
@@ -57,91 +71,106 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
                         return a;
                     }
                     match watcher.updated().await {
-                        Ok(_addr) => {}
-                        Err(_disconnected) => return a,
+                        Ok(_) => {}
+                        Err(_) => return a,
                     }
                 }
             })
             .await
             .unwrap_or_else(|_| {
-                log::warn!("iroh sender: timeout waiting for relay, using current addr");
+                log::warn!("iroh sender: timeout waiting for relay");
                 ep.addr()
             });
             let addr_json = serde_json::to_vec(&addr).map_err(|e| format!("json: {e}"))?;
 
-            // Init / reset IrohState BEFORE spawning the accept task so it
-            // can always find it.
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let (nal_tx, nal_rx) = crossbeam_channel::bounded::<Vec<u8>>(64);
             {
-                let mut guard = IROH.lock().unwrap();
-                if let Some(s) = guard.as_mut() {
-                    s.send = None;
-                    s.conn = None;
-                    s.buffer.clear();
-                    s.sent_count = 0;
-                } else {
-                    *guard = Some(IrohState {
-                        send: None,
-                        conn: None,
-                        running: Arc::new(AtomicBool::new(true)),
-                        buffer: Vec::new(),
-                        sent_count: 0,
-                    });
-                }
+                let mut guard = STATE.lock().unwrap();
+                *guard = Some(SenderState {
+                    nal_tx,
+                    buffer: Vec::new(),
+                    sent_count: 0,
+                    shutdown: shutdown.clone(),
+                });
             }
 
-            let running = Arc::new(AtomicBool::new(true));
-            let r = running.clone();
-            // Spawn accept loop — keeps running to accept the viewer's connection
-            // and holds the Connection alive so the SendStream doesn't get torn down.
+            // Accept loop — only need to accept ONE connection
+            let shut = shutdown.clone();
             tokio::spawn(async move {
-                while r.load(Ordering::Relaxed) {
+                log::info!("iroh sender: accept loop started");
+                // Wait for first (and only) incoming connection
+                let conn = loop {
+                    if shut.load(Ordering::Relaxed) {
+                        return;
+                    }
                     match ep.accept().await {
-                        Some(incoming) => match incoming.await {
-                            Ok(conn) => {
-                                match conn.accept_bi().await {
-                                    Ok((mut send, _recv)) => {
-                                        // Take buffered NALs while locked, then drop
-                                        // the lock before doing async I/O.
-                                        let buf = if let Ok(mut guard) = IROH.lock() {
-                                            if let Some(ref mut s) = *guard {
-                                                std::mem::take(&mut s.buffer)
-                                            } else {
-                                                Vec::new()
-                                            }
-                                        } else {
-                                            Vec::new()
-                                        };
-                                        for nal in &buf {
-                                            let len = (nal.len() as u32).to_be_bytes();
-                                            let mut pkt = Vec::with_capacity(4 + nal.len());
-                                            pkt.extend_from_slice(&len);
-                                            pkt.extend_from_slice(&nal);
-                                            let _ = send.write_all(&pkt).await;
+                        Some(incoming) => {
+                            log::info!("iroh sender: got incoming");
+                            match incoming.await {
+                                Ok(conn) => break conn,
+                                Err(e) => log::warn!("iroh sender: incoming failed: {e}"),
+                            }
+                        }
+                        None => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+                    }
+                };
+                log::info!(
+                    "iroh sender: connected, remote={}",
+                    conn.remote_id().fmt_short()
+                );
+                match conn.open_bi().await {
+                    Ok((mut send, _recv)) => {
+                        log::info!("iroh sender: stream opened");
+                        // Drain buffered NALs (take buffer, drop lock, then send)
+                        let buf = if let Ok(mut guard) = STATE.lock() {
+                            if let Some(ref mut s) = *guard {
+                                std::mem::take(&mut s.buffer)
+                            } else {
+                                Vec::new()
+                            }
+                        } else {
+                            Vec::new()
+                        };
+                        for nal in &buf {
+                            let len = (nal.len() as u32).to_be_bytes();
+                            let mut p = Vec::with_capacity(4 + nal.len());
+                            p.extend_from_slice(&len);
+                            p.extend_from_slice(&nal);
+                            let _ = send.write_all(&p).await;
+                        }
+                        // Flush task: reads channel, writes to stream
+                        let s = shut.clone();
+                        tokio::spawn(async move {
+                            loop {
+                                if s.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                match nal_rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                                    Ok(nal) => {
+                                        let len = (nal.len() as u32).to_be_bytes();
+                                        let mut p = Vec::with_capacity(4 + nal.len());
+                                        p.extend_from_slice(&len);
+                                        p.extend_from_slice(&nal);
+                                        if send.write_all(&p).await.is_err() {
+                                            break;
                                         }
-                                        // Store the send stream + connection so
-                                        // sendNalNative can use them and the QUIC
-                                        // session stays alive.
-                                        if let Ok(mut guard) = IROH.lock() {
-                                            if let Some(ref mut s) = *guard {
-                                                s.send = Some(send);
-                                                s.conn = Some(conn);
-                                            }
-                                        }
-                                        log::info!("iroh sender: connected");
-                                        // Do NOT break — conn is kept alive in
-                                        // IrohState so the QUIC session survives.
                                     }
-                                    Err(e) => log::warn!("iroh accept_bi: {e}"),
+                                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                                 }
                             }
-                            Err(e) => log::warn!("iroh incoming: {e}"),
-                        },
-                        None => {
-                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                        });
+                        log::info!("iroh sender: ready");
+                        while !shut.load(Ordering::Relaxed) {
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                         }
                     }
+                    Err(e) => log::warn!("iroh sender: open_bi failed: {e}"),
                 }
+                log::info!("iroh sender: accept loop ended");
             });
+
             Ok::<_, String>(addr_json)
         })?;
         let jbytes = env
@@ -168,13 +197,20 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_stopNode(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    if let Ok(mut guard) = IROH.lock() {
-        if let Some(ref mut s) = *guard {
-            s.running.store(false, Ordering::Relaxed);
-            s.send = None;
-            s.conn = None;
-            s.sent_count = 0;
+    if let Ok(guard) = STATE.lock() {
+        if let Some(ref s) = *guard {
+            s.shutdown.store(true, Ordering::Relaxed);
         }
+    }
+    // Replace state with fresh one (drops old SenderState, disconnecting the channel)
+    let (tx, _rx) = crossbeam_channel::bounded::<Vec<u8>>(1);
+    if let Ok(mut guard) = STATE.lock() {
+        *guard = Some(SenderState {
+            nal_tx: tx,
+            buffer: Vec::new(),
+            sent_count: 0,
+            shutdown: Arc::new(AtomicBool::new(true)),
+        });
     }
 }
 
@@ -189,33 +225,17 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_sendNalNative(
         Ok(v) => v,
         Err(_) => return,
     };
-    if let Ok(mut guard) = IROH.lock() {
+    if let Ok(mut guard) = STATE.lock() {
         if let Some(ref mut s) = *guard {
-            // Read counter before borrowing send (avoids double-borrow)
             let count = s.sent_count;
-            if let Some(ref mut send) = s.send {
-                // First-NAL and periodic log so we can see the encoder is running
-                if count == 0 || count % 100 == 0 {
-                    log::info!("iroh sender: write NAL #{count} ({} bytes)", nal.len());
-                }
-                let len = (nal.len() as u32).to_be_bytes();
-                let mut pkt = Vec::with_capacity(4 + nal.len());
-                pkt.extend_from_slice(&len);
-                pkt.extend_from_slice(&nal);
-                let rt = &*IROH_RT;
-                if let Err(e) = rt.block_on(async { send.write_all(&pkt).await }) {
-                    log::error!("iroh sender: write_all failed: {e:#}");
-                }
-                s.sent_count = count + 1;
-            } else {
-                let buf_count = s.buffer.len();
-                if buf_count == 0 || buf_count % 50 == 0 {
-                    log::warn!(
-                        "iroh sender: buffering NAL (send not ready), buffer_len={buf_count}"
-                    );
-                }
-                s.buffer.push(nal);
+            if count == 0 || count % 100 == 0 {
+                log::info!("iroh sender: queue NAL #{count} ({} bytes)", nal.len());
             }
+            // Non-blocking: push to channel, flush task does the actual write.
+            // If the channel is full, just drop the NAL — real-time video
+            // tolerates frame loss better than unbounded buffering/lag.
+            let _ = s.nal_tx.try_send(nal);
+            s.sent_count = count + 1;
         }
     }
 }

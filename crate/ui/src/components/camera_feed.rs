@@ -368,7 +368,7 @@ impl CameraFeedPanel {
                                     });
                                 } else {
                                     ui.label(
-                                        egui::RichText::new("WebRTC connecting...")
+                                        egui::RichText::new("IROH/QUIC connecting...")
                                             .small()
                                             .color(egui::Color32::GRAY),
                                     );
