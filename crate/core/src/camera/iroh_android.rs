@@ -26,8 +26,8 @@ pub struct IrohSettings {
 
 #[cfg(target_os = "android")]
 static SETTINGS: Mutex<IrohSettings> = Mutex::new(IrohSettings {
-    fps: 15,
-    bitrate: 1_200_000,
+    fps: 30,
+    bitrate: 4_000_000,
     width: 640,
     height: 480,
     front_camera: false,
@@ -139,25 +139,43 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
                             p.extend_from_slice(&nal);
                             let _ = send.write_all(&p).await;
                         }
-                        // Flush task: reads channel, writes to stream
+                        // Flush task: reads channel, writes to stream.
+                        // Batches all available NALs into one large write to
+                        // minimize per-NAL QUIC overhead.
                         let s = shut.clone();
                         tokio::spawn(async move {
+                            let mut batch: Vec<u8> = Vec::with_capacity(65536);
                             loop {
                                 if s.load(Ordering::Relaxed) {
                                     break;
                                 }
-                                match nal_rx.recv_timeout(std::time::Duration::from_millis(50)) {
-                                    Ok(nal) => {
-                                        let len = (nal.len() as u32).to_be_bytes();
-                                        let mut p = Vec::with_capacity(4 + nal.len());
-                                        p.extend_from_slice(&len);
-                                        p.extend_from_slice(&nal);
-                                        if send.write_all(&p).await.is_err() {
-                                            break;
+                                // Drain all available NALs
+                                batch.clear();
+                                let mut count = 0;
+                                loop {
+                                    match nal_rx.try_recv() {
+                                        Ok(nal) => {
+                                            let len = (nal.len() as u32).to_be_bytes();
+                                            batch.extend_from_slice(&len);
+                                            batch.extend_from_slice(&nal);
+                                            count += 1;
+                                            if count >= 32 {
+                                                break;
+                                            }
+                                        }
+                                        Err(crossbeam_channel::TryRecvError::Empty) => break,
+                                        Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                                            return;
                                         }
                                     }
-                                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-                                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                                }
+                                if batch.is_empty() {
+                                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                                    continue;
+                                }
+                                // Single write for all batched NALs
+                                if send.write_all(&batch).await.is_err() {
+                                    return;
                                 }
                             }
                         });
@@ -238,4 +256,62 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_sendNalNative(
             s.sent_count = count + 1;
         }
     }
+}
+
+// ── Settings JNI getters (called by Kotlin before starting camera) ────────
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_getTargetFps(
+    _env: JNIEnv,
+    _class: JClass,
+) -> i32 {
+    SETTINGS.lock().unwrap().fps
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_getTargetBitrate(
+    _env: JNIEnv,
+    _class: JClass,
+) -> i32 {
+    SETTINGS.lock().unwrap().bitrate
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_getTargetWidth(
+    _env: JNIEnv,
+    _class: JClass,
+) -> i32 {
+    SETTINGS.lock().unwrap().width
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_getTargetHeight(
+    _env: JNIEnv,
+    _class: JClass,
+) -> i32 {
+    SETTINGS.lock().unwrap().height
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_isFrontCamera(
+    _env: JNIEnv,
+    _class: JClass,
+) -> bool {
+    SETTINGS.lock().unwrap().front_camera
+}
+
+/// Called from the Rust UI to update IROH camera settings.
+#[cfg(target_os = "android")]
+pub fn configure_iroh(fps: i32, bitrate: i32, width: i32, height: i32, front: bool) {
+    let mut s = SETTINGS.lock().unwrap();
+    s.fps = fps;
+    s.bitrate = bitrate;
+    s.width = width;
+    s.height = height;
+    s.front_camera = front;
 }

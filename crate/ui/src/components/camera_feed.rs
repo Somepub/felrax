@@ -34,6 +34,12 @@ pub struct CameraFeedPanel {
     webrtc: HashMap<String, WebRtcStream>,
     #[cfg(not(target_os = "android"))]
     pending_ice: HashMap<String, Vec<String>>,
+    // IROH settings (persisted across frames)
+    iroh_fps: i32,
+    iroh_bitrate: i32,
+    iroh_width: i32,
+    iroh_height: i32,
+    iroh_front: bool,
 }
 
 impl CameraFeedPanel {
@@ -47,6 +53,11 @@ impl CameraFeedPanel {
             webrtc: HashMap::new(),
             #[cfg(not(target_os = "android"))]
             pending_ice: HashMap::new(),
+            iroh_fps: 30,
+            iroh_bitrate: 4_000_000,
+            iroh_width: 640,
+            iroh_height: 480,
+            iroh_front: false,
         }
     }
 
@@ -267,6 +278,50 @@ impl CameraFeedPanel {
                         }
                     }
                 });
+                ui.separator();
+                // IROH/QUIC camera settings
+                if *rm == 2 {
+                    ui.label(egui::RichText::new("IROH Camera Settings").strong());
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.label("FPS:");
+                        ui.add(egui::Slider::new(&mut self.iroh_fps, 5..=60).step_by(5.0));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Res:");
+                        ui.add(
+                            egui::Slider::new(&mut self.iroh_width, 320..=1920)
+                                .step_by(160.0)
+                                .text("W"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut self.iroh_height, 240..=1080)
+                                .step_by(120.0)
+                                .text("H"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Bitrate:");
+                        ui.add(
+                            egui::Slider::new(&mut self.iroh_bitrate, 500_000..=8_000_000)
+                                .step_by(100_000.0)
+                                .text("bps"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Camera:");
+                        ui.selectable_value(&mut self.iroh_front, false, "Back");
+                        ui.selectable_value(&mut self.iroh_front, true, "Front");
+                    });
+                    #[cfg(target_os = "android")]
+                    felrax_core::camera::iroh_android::configure_iroh(
+                        self.iroh_fps,
+                        self.iroh_bitrate,
+                        self.iroh_width,
+                        self.iroh_height,
+                        self.iroh_front,
+                    );
+                }
                 ui.separator();
                 if self.streams.is_empty() {
                     ui.label("No active streams.");
