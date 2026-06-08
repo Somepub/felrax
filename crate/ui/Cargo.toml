@@ -19,7 +19,8 @@ thiserror = { workspace = true }
 egui_extras = { version = "0.34", features = ["svg"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 crossbeam-channel = "0.5"
-openh264 = "0.6"
+openh264 = { version = "0.9", features = ["source"] }
+rust_h264 = "0.4"
 iroh = "1.0.0-rc.0"
 socket2 = "0.5"
 felrax_core = { workspace = true }

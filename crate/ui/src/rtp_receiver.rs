@@ -6,7 +6,6 @@
 ///   3. Decodes H.264 via openh264
 ///   4. Pushes RGBA frames to a crossbeam channel for the UI to consume
 use crossbeam_channel::{Receiver, Sender, bounded};
-use openh264::formats::YUVSource;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
@@ -111,15 +110,13 @@ fn recv_loop(
     running: Arc<AtomicBool>,
     stats: Arc<RecvStats>,
 ) {
+    use rust_h264::decoder::Decoder;
+    use rust_h264::nal::{NalUnit, NalUnitType};
+    use std::borrow::Cow;
+
     let group = group.to_string();
     let group = group.as_str();
-    let mut decoder = match openh264::decoder::Decoder::new() {
-        Ok(d) => d,
-        Err(e) => {
-            log::error!("openh264 Decoder::new failed: {e}");
-            return;
-        }
-    };
+    let mut decoder = Decoder::new();
 
     let mut buf = vec![0u8; 65536];
     let mut fu_buf: Vec<u8> = Vec::new();
@@ -164,7 +161,6 @@ fn recv_loop(
 
         stats.udp_packets.fetch_add(1, Ordering::Relaxed);
 
-        // Minimum RTP header is 12 bytes; we need at least one NAL byte after it.
         if len < 13 {
             continue;
         }
@@ -175,10 +171,8 @@ fn recv_loop(
         match nal_type {
             1..=23 => {
                 stats.rtp_nalus.fetch_add(1, Ordering::Relaxed);
-                let mut nal = Vec::with_capacity(4 + len - 12);
-                nal.extend_from_slice(&[0, 0, 0, 1]);
-                nal.extend_from_slice(&buf[12..len]);
-                decode_and_send(&mut decoder, &nal, &tx, &stats);
+                let nal = &buf[12..len];
+                rtp_decode_nal(&mut decoder, nal, &tx, &stats);
             }
             24 => {
                 let mut off = 13usize;
@@ -189,10 +183,8 @@ fn recv_loop(
                         break;
                     }
                     stats.rtp_nalus.fetch_add(1, Ordering::Relaxed);
-                    let mut nal = Vec::with_capacity(4 + nalu_len);
-                    nal.extend_from_slice(&[0, 0, 0, 1]);
-                    nal.extend_from_slice(&buf[off..off + nalu_len]);
-                    decode_and_send(&mut decoder, &nal, &tx, &stats);
+                    let nal = &buf[off..off + nalu_len];
+                    rtp_decode_nal(&mut decoder, nal, &tx, &stats);
                     off += nalu_len;
                 }
             }
@@ -207,7 +199,6 @@ fn recv_loop(
 
                 if start {
                     fu_buf.clear();
-                    fu_buf.extend_from_slice(&[0, 0, 0, 1]);
                     fu_buf.push((nal_byte & 0xE0) | ftype);
                     fu_active = true;
                 }
@@ -215,7 +206,8 @@ fn recv_loop(
                     fu_buf.extend_from_slice(&buf[14..len]);
                     if end {
                         stats.rtp_nalus.fetch_add(1, Ordering::Relaxed);
-                        decode_and_send(&mut decoder, &fu_buf, &tx, &stats);
+                        let nal = fu_buf.as_slice();
+                        rtp_decode_nal(&mut decoder, nal, &tx, &stats);
                         fu_active = false;
                     }
                 }
@@ -224,7 +216,6 @@ fn recv_loop(
             _ => {}
         }
 
-        // Periodic FPS log every 2 seconds.
         let now = std::time::Instant::now();
         let elapsed = now.duration_since(last_fps_log).as_secs_f64();
         if elapsed >= 2.0 {
@@ -255,18 +246,33 @@ fn recv_loop(
     );
 }
 
-fn decode_and_send(
-    decoder: &mut openh264::decoder::Decoder,
+fn rtp_decode_nal(
+    decoder: &mut rust_h264::decoder::Decoder,
     nal: &[u8],
     tx: &Sender<RgbaFrame>,
     stats: &RecvStats,
 ) {
-    match decoder.decode(nal) {
-        Ok(Some(yuv)) => {
+    use rust_h264::nal::{NalUnit, NalUnitType};
+    use std::borrow::Cow;
+    if nal.is_empty() {
+        return;
+    }
+    let header = nal[0];
+    let nal_ref_idc = (header >> 5) & 0x3;
+    let nal_unit_type = NalUnitType::from(header & 0x1F);
+    let payload = &nal[1..];
+    let rbsp = remove_epb(payload);
+    let unit = NalUnit {
+        nal_ref_idc,
+        nal_unit_type,
+        rbsp: Cow::Owned(rbsp),
+    };
+    match decoder.decode_nal(&unit) {
+        Ok(Some(frame)) => {
             stats.decoded_frames.fetch_add(1, Ordering::Relaxed);
-            let (w, h) = yuv.dimensions();
-            let mut rgba = vec![0u8; w * h * 4];
-            yuv.write_rgba8(&mut rgba);
+            let w = frame.width as usize;
+            let h = frame.height as usize;
+            let rgba = yuv_to_rgba(&frame.y, &frame.u, &frame.v, w, h);
             let _ = tx.try_send(RgbaFrame {
                 width: w,
                 height: h,
@@ -276,8 +282,45 @@ fn decode_and_send(
         Ok(None) => {
             stats.decode_buffered.fetch_add(1, Ordering::Relaxed);
         }
-        Err(e) => {
+        Err(_e) => {
             stats.decode_errors.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+fn remove_epb(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        if i + 2 < data.len() && data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 3 {
+            out.push(0);
+            out.push(0);
+            i += 3;
+        } else {
+            out.push(data[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn yuv_to_rgba(y: &[u8], u: &[u8], v: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut rgba = vec![0u8; width * height * 4];
+    let cw = width / 2;
+    for row in 0..height {
+        for col in 0..width {
+            let y_val = y[row * width + col] as i32;
+            let u_val = u[(row / 2) * cw + col / 2] as i32 - 128;
+            let v_val = v[(row / 2) * cw + col / 2] as i32 - 128;
+            let r = (y_val + ((409 * v_val + 128) >> 8)).clamp(0, 255) as u8;
+            let g = (y_val - ((100 * u_val + 208 * v_val + 128) >> 8)).clamp(0, 255) as u8;
+            let b = (y_val + ((516 * u_val + 128) >> 8)).clamp(0, 255) as u8;
+            let idx = (row * width + col) * 4;
+            rgba[idx] = r;
+            rgba[idx + 1] = g;
+            rgba[idx + 2] = b;
+            rgba[idx + 3] = 255;
+        }
+    }
+    rgba
 }

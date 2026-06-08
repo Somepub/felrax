@@ -22,6 +22,7 @@ pub struct IrohSettings {
     pub width: i32,
     pub height: i32,
     pub front_camera: bool,
+    pub iframe_interval: i32, // seconds between IDR keyframes
 }
 
 #[cfg(target_os = "android")]
@@ -31,6 +32,7 @@ static SETTINGS: Mutex<IrohSettings> = Mutex::new(IrohSettings {
     width: 640,
     height: 480,
     front_camera: false,
+    iframe_interval: 2,
 });
 
 #[cfg(target_os = "android")]
@@ -289,13 +291,23 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_isFrontCamera(
     SETTINGS.lock().unwrap().front_camera
 }
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_getIFrameInterval(
+    _env: JNIEnv,
+    _class: JClass,
+) -> i32 {
+    SETTINGS.lock().unwrap().iframe_interval
+}
+
 /// Called from the Rust UI to update camera settings (shared by RTP and IROH).
 #[cfg(target_os = "android")]
-pub fn configure_camera(fps: i32, bitrate: i32, width: i32, height: i32, front: bool) {
+pub fn configure_camera(fps: i32, bitrate: i32, width: i32, height: i32, front: bool, iframe: i32) {
     let mut s = SETTINGS.lock().unwrap();
     s.fps = fps;
     s.bitrate = bitrate;
     s.width = width;
     s.height = height;
     s.front_camera = front;
+    s.iframe_interval = iframe;
 }

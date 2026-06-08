@@ -41,6 +41,7 @@ pub struct CameraFeedPanel {
     camera_width: i32,
     camera_height: i32,
     camera_front: bool,
+    camera_iframe: i32,
     settings_open: bool,
 }
 
@@ -58,6 +59,7 @@ impl CameraFeedPanel {
             camera_width: 640,
             camera_height: 480,
             camera_front: false,
+            camera_iframe: 2,
             settings_open: false,
         }
     }
@@ -166,15 +168,12 @@ impl CameraFeedPanel {
     }
 
     pub fn on_iroh_offer(&mut self, sig: felrax_core::felrax_message::WebRtcSignal) {
-        log::info!(
-            "IROH offer from={} payload_len={}",
-            sig.from_uid,
-            sig.payload.len()
-        );
+        log::info!("IROH offer from={}", sig.from_uid);
         #[cfg(not(target_os = "android"))]
         {
             if let Some(old) = self.iroh.remove(&sig.from_uid) {
-                old.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                old.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                log::info!("IROH stopping old stream from {}", sig.from_uid);
             }
             let (ft, fr) = crossbeam_channel::bounded(120);
             let stop = Arc::new(AtomicBool::new(false));
@@ -189,7 +188,8 @@ impl CameraFeedPanel {
                     return;
                 }
             };
-            std::thread::spawn(move || crate::iroh_stream::run_receiver(uid, ticket_bytes, ft));
+            let st = stop.clone();
+            std::thread::spawn(move || crate::iroh_stream::run_receiver(uid, ticket_bytes, ft, st));
             self.iroh.insert(
                 sig.from_uid.clone(),
                 IrohStream {
@@ -213,6 +213,7 @@ impl CameraFeedPanel {
             self.camera_width,
             self.camera_height,
             self.camera_front,
+            self.camera_iframe,
         );
         let _ = self;
     }
@@ -260,6 +261,10 @@ impl CameraFeedPanel {
             ui.add(
                 egui::Slider::new(&mut self.camera_bitrate, 500_000..=8_000_000).step_by(100_000.0),
             );
+        });
+        ui.horizontal(|ui| {
+            ui.label("I-Frame:");
+            ui.add(egui::Slider::new(&mut self.camera_iframe, 1..=10).text("s"));
         });
         ui.horizontal(|ui| {
             ui.label("Camera:");
