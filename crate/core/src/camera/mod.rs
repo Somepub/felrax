@@ -1,36 +1,9 @@
-use crossbeam_channel::{Receiver, bounded};
-use std::sync::OnceLock;
-
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(target_os = "android")]
 pub mod iroh_android;
 
-pub struct CameraFrame {
-    pub stream_uid: String,
-    pub jpeg_data: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
-    pub frame_seq: u64,
-}
-
-// Kept for potential future use (desktop JPEG streaming, etc.)
-static CAMERA_TX: OnceLock<crossbeam_channel::Sender<CameraFrame>> = OnceLock::new();
-
-pub fn init_camera_channel() -> Receiver<CameraFrame> {
-    let (tx, rx) = bounded(4);
-    let _ = CAMERA_TX.set(tx);
-    rx
-}
-
-pub fn push_frame(frame: CameraFrame) {
-    if let Some(tx) = CAMERA_TX.get() {
-        let _ = tx.try_send(frame);
-    }
-}
-
-/// Broadcast to all connected devices that this device started streaming.
-/// Stream URL points at MediaMTX's WebRTC player for the device's uid.
+/// Broadcast to all connected devices that this device started or stopped streaming.
 pub fn announce_stream(
     bus: &crate::plugin::bus::PluginBus,
     sender_uid: &str,

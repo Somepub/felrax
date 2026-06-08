@@ -1,16 +1,13 @@
 use jni::{
     JNIEnv,
     objects::{GlobalRef, JClass, JObject, JValue},
-    sys::jint,
 };
-
-use super::{CameraFrame, push_frame};
 
 pub const GRPC_HOST: &str = "212.227.39.208";
 pub const GRPC_PORT: i32 = 50051;
 
 /// Start camera streaming.
-/// `mode`: "RTP_UDP" or "WEBRTC"
+/// `mode`: "RTP_UDP" or "IROH"
 pub fn start_capture(stream_uid: &str, mode: &str) {
     if let Err(e) = call_capture("start", Some((stream_uid, mode))) {
         log::error!("camera start_capture: {e}");
@@ -52,32 +49,6 @@ pub fn open_video_view(multicast_group: &str, rtp_port: i32) {
     })();
     if let Err(e) = result {
         log::error!("open_video_view: {e}");
-    }
-}
-
-/// Open a WebRTC stream URL in the device browser.
-pub fn open_webrtc_browser(url: &str) {
-    let result = (|| -> Result<(), String> {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
-        let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
-        let activity = unsafe { JObject::from_raw(ctx.context() as jni::sys::jobject) };
-        let activity = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
-
-        let cls = load_class(&mut env, &activity, "ee.felrax.android.CameraCapture")?;
-        let url_jstr = env.new_string(url).map_err(|e| format!("{e:?}"))?;
-
-        env.call_static_method(
-            JClass::from(cls),
-            "openWebRtcBrowser",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
-            &[JValue::Object(activity.as_obj()), JValue::Object(&url_jstr)],
-        )
-        .map_err(|e| format!("{e:?}"))?;
-        Ok(())
-    })();
-    if let Err(e) = result {
-        log::error!("open_webrtc_browser: {e}");
     }
 }
 

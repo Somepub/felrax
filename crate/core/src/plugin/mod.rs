@@ -69,9 +69,6 @@ pub enum PluginError {
 
     #[error("Invalid symbol in feature")]
     InvalidSymbol,
-
-    #[error("Video frame error: {0}")]
-    VideoFrame(String),
 }
 
 pub fn init_host_bus(device: &Device) -> Arc<PluginBus> {

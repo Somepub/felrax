@@ -84,7 +84,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
             let addr_json = serde_json::to_vec(&addr).map_err(|e| format!("json: {e}"))?;
 
             let shutdown = Arc::new(AtomicBool::new(false));
-            let (nal_tx, nal_rx) = crossbeam_channel::bounded::<Vec<u8>>(64);
+            let (nal_tx, nal_rx) = crossbeam_channel::bounded::<Vec<u8>>(256);
             {
                 let mut guard = STATE.lock().unwrap();
                 *guard = Some(SenderState {
@@ -139,43 +139,28 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
                             p.extend_from_slice(&nal);
                             let _ = send.write_all(&p).await;
                         }
-                        // Flush task: reads channel, writes to stream.
-                        // Batches all available NALs into one large write to
-                        // minimize per-NAL QUIC overhead.
+                        // Flush task: writes each NAL immediately.
                         let s = shut.clone();
                         tokio::spawn(async move {
-                            let mut batch: Vec<u8> = Vec::with_capacity(65536);
                             loop {
                                 if s.load(Ordering::Relaxed) {
                                     break;
                                 }
-                                // Drain all available NALs
-                                batch.clear();
-                                let mut count = 0;
-                                loop {
-                                    match nal_rx.try_recv() {
-                                        Ok(nal) => {
-                                            let len = (nal.len() as u32).to_be_bytes();
-                                            batch.extend_from_slice(&len);
-                                            batch.extend_from_slice(&nal);
-                                            count += 1;
-                                            if count >= 32 {
-                                                break;
-                                            }
-                                        }
-                                        Err(crossbeam_channel::TryRecvError::Empty) => break,
-                                        Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                                match nal_rx.try_recv() {
+                                    Ok(nal) => {
+                                        let len = (nal.len() as u32).to_be_bytes();
+                                        let mut p = Vec::with_capacity(4 + nal.len());
+                                        p.extend_from_slice(&len);
+                                        p.extend_from_slice(&nal);
+                                        if send.write_all(&p).await.is_err() {
                                             return;
                                         }
                                     }
-                                }
-                                if batch.is_empty() {
-                                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-                                    continue;
-                                }
-                                // Single write for all batched NALs
-                                if send.write_all(&batch).await.is_err() {
-                                    return;
+                                    Err(crossbeam_channel::TryRecvError::Empty) => {
+                                        tokio::time::sleep(std::time::Duration::from_millis(1))
+                                            .await;
+                                    }
+                                    Err(crossbeam_channel::TryRecvError::Disconnected) => return,
                                 }
                             }
                         });
@@ -249,10 +234,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_sendNalNative(
             if count == 0 || count % 100 == 0 {
                 log::info!("iroh sender: queue NAL #{count} ({} bytes)", nal.len());
             }
-            // Non-blocking: push to channel, flush task does the actual write.
-            // If the channel is full, just drop the NAL — real-time video
-            // tolerates frame loss better than unbounded buffering/lag.
-            let _ = s.nal_tx.try_send(nal);
+            // Push to channel. With 256 capacity this should never block;
+            // if it does, blocking is better than dropping keyframe data.
+            let _ = s.nal_tx.send(nal);
             s.sent_count = count + 1;
         }
     }
@@ -305,9 +289,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_isFrontCamera(
     SETTINGS.lock().unwrap().front_camera
 }
 
-/// Called from the Rust UI to update IROH camera settings.
+/// Called from the Rust UI to update camera settings (shared by RTP and IROH).
 #[cfg(target_os = "android")]
-pub fn configure_iroh(fps: i32, bitrate: i32, width: i32, height: i32, front: bool) {
+pub fn configure_camera(fps: i32, bitrate: i32, width: i32, height: i32, front: bool) {
     let mut s = SETTINGS.lock().unwrap();
     s.fps = fps;
     s.bitrate = bitrate;

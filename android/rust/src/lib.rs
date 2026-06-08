@@ -48,7 +48,6 @@ pub fn android_main(app: AndroidApp) {
     let data_dir = app.internal_data_path().unwrap();
     let device = Device::new(&data_dir);
     let plugin_bus = init_host_bus(&device);
-    let camera_rx = felrax_core::camera::init_camera_channel();
 
     let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
 
