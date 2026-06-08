@@ -76,7 +76,7 @@ impl RtpReceiver {
             .join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)
             .map_err(|e| format!("join_multicast_v4: {e}"))?;
 
-        let (tx, rx) = bounded::<RgbaFrame>(4);
+        let (tx, rx) = bounded::<RgbaFrame>(120);
         let running = Arc::new(AtomicBool::new(true));
         let stats = RecvStats::new();
         let running2 = running.clone();
@@ -124,10 +124,11 @@ fn recv_loop(
     let mut buf = vec![0u8; 65536];
     let mut fu_buf: Vec<u8> = Vec::new();
     let mut fu_active = false;
-
-    // Diagnostic: log a summary every N packets so we can see what's happening
-    // without drowning the log.
     let mut log_countdown = 0u64;
+
+    let start = std::time::Instant::now();
+    let mut last_fps_log = start;
+    let mut last_fps_count: u64 = 0;
 
     log::info!("RTP recv_loop running on {group}:{port}");
 
@@ -138,8 +139,6 @@ fn recv_loop(
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
-                // Every ~5 s log a debug heartbeat; after ~30 s of silence
-                // escalate to WARN with actionable firewall/network hints.
                 log_countdown += 1;
                 if log_countdown % 25 == 0 {
                     let udp = stats.udp_packets.load(Ordering::Relaxed);
@@ -163,23 +162,10 @@ fn recv_loop(
             }
         };
 
-        let total = stats.udp_packets.fetch_add(1, Ordering::Relaxed) + 1;
-
-        // Periodic summary log (every 100 UDP packets).
-        if total % 100 == 1 {
-            log::info!(
-                "RTP stats [{group}:{port}] udp={} nalus={} decoded={} buffered={} errors={}",
-                total,
-                stats.rtp_nalus.load(Ordering::Relaxed),
-                stats.decoded_frames.load(Ordering::Relaxed),
-                stats.decode_buffered.load(Ordering::Relaxed),
-                stats.decode_errors.load(Ordering::Relaxed),
-            );
-        }
+        stats.udp_packets.fetch_add(1, Ordering::Relaxed);
 
         // Minimum RTP header is 12 bytes; we need at least one NAL byte after it.
         if len < 13 {
-            log::debug!("RTP: short packet ({len} bytes), skipping");
             continue;
         }
 
@@ -188,7 +174,6 @@ fn recv_loop(
 
         match nal_type {
             1..=23 => {
-                // Single NAL unit packet.
                 stats.rtp_nalus.fetch_add(1, Ordering::Relaxed);
                 let mut nal = Vec::with_capacity(4 + len - 12);
                 nal.extend_from_slice(&[0, 0, 0, 1]);
@@ -196,13 +181,11 @@ fn recv_loop(
                 decode_and_send(&mut decoder, &nal, &tx, &stats);
             }
             24 => {
-                // STAP-A: several NAL units concatenated with 2-byte length prefixes.
                 let mut off = 13usize;
                 while off + 2 <= len {
                     let nalu_len = ((buf[off] as usize) << 8) | (buf[off + 1] as usize);
                     off += 2;
                     if off + nalu_len > len {
-                        log::debug!("STAP-A: nalu_len {nalu_len} overruns packet, stopping");
                         break;
                     }
                     stats.rtp_nalus.fetch_add(1, Ordering::Relaxed);
@@ -214,7 +197,6 @@ fn recv_loop(
                 }
             }
             28 => {
-                // FU-A fragmentation unit.
                 if len < 14 {
                     continue;
                 }
@@ -226,7 +208,6 @@ fn recv_loop(
                 if start {
                     fu_buf.clear();
                     fu_buf.extend_from_slice(&[0, 0, 0, 1]);
-                    // Reconstruct the original NAL header byte.
                     fu_buf.push((nal_byte & 0xE0) | ftype);
                     fu_active = true;
                 }
@@ -239,10 +220,24 @@ fn recv_loop(
                     }
                 }
             }
-            0 | 25..=27 | 29..=31 => {
-                log::debug!("RTP: unhandled NAL type {nal_type}, ignoring");
-            }
+            0 | 25..=27 | 29..=31 => {}
             _ => {}
+        }
+
+        // Periodic FPS log every 2 seconds.
+        let now = std::time::Instant::now();
+        let elapsed = now.duration_since(last_fps_log).as_secs_f64();
+        if elapsed >= 2.0 {
+            let frames = stats.decoded_frames.load(Ordering::Relaxed);
+            let fps = (frames - last_fps_count) as f64 / elapsed;
+            log::info!(
+                "RTP [{group}:{port}] frames={frames} fps={fps:.1} udp={} nalus={} errs={}",
+                stats.udp_packets.load(Ordering::Relaxed),
+                stats.rtp_nalus.load(Ordering::Relaxed),
+                stats.decode_errors.load(Ordering::Relaxed),
+            );
+            last_fps_log = now;
+            last_fps_count = frames;
         }
     }
 
@@ -272,7 +267,6 @@ fn decode_and_send(
             let (w, h) = yuv.dimensions();
             let mut rgba = vec![0u8; w * h * 4];
             yuv.write_rgba8(&mut rgba);
-            // If the channel is full just drop the frame — the UI is too slow.
             let _ = tx.try_send(RgbaFrame {
                 width: w,
                 height: h,
@@ -280,12 +274,10 @@ fn decode_and_send(
             });
         }
         Ok(None) => {
-            // Decoder is buffering (SPS/PPS/non-IDR) — not an error.
             stats.decode_buffered.fetch_add(1, Ordering::Relaxed);
         }
         Err(e) => {
             stats.decode_errors.fetch_add(1, Ordering::Relaxed);
-            log::warn!("openh264 decode error: {e}");
         }
     }
 }

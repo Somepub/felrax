@@ -202,8 +202,8 @@ pub struct Overlay {
     pub chat: ChatHandle,
     pub active_streams:
         std::collections::HashMap<String, felrax_core::felrax_message::StreamAnnounce>,
-    /// Incoming WebRTC signals queued for the UI to consume (desktop viewer / Android receiver).
-    pub pending_webrtc_signals: Vec<felrax_core::felrax_message::WebRtcSignal>,
+    /// Incoming IROH connection offers queued for the UI to consume.
+    pub pending_iroh_signals: Vec<felrax_core::felrax_message::WebRtcSignal>,
 }
 
 pub type OverlayHandle = Arc<RwLock<Overlay>>;
@@ -252,7 +252,7 @@ impl Overlay {
             pli,
             chat,
             active_streams: std::collections::HashMap::new(),
-            pending_webrtc_signals: Vec::new(),
+            pending_iroh_signals: Vec::new(),
         }
     }
 

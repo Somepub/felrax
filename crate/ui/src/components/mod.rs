@@ -99,7 +99,7 @@ pub fn safe_insets() -> (f32, f32, f32, f32) {
 pub struct UiState {
     pub show_camera_feed: bool,
     pub camera_sending: bool,
-    pub stream_mode: u8, // 0=WebRTC, 1=RTP/UDP, 2=IROH/QUIC
+    pub stream_mode: u8, // 0=RTP/UDP, 1=IROH/QUIC
     pub show_tiles_overlay: bool,
     pub show_draw_selection: bool,
     pub show_marker_selection: bool,
@@ -127,7 +127,7 @@ impl UiState {
         Self {
             show_camera_feed: false,
             camera_sending: false,
-            stream_mode: 0,
+            stream_mode: 1,
             show_tiles_overlay: false,
             show_draw_selection: false,
             show_marker_selection: false,

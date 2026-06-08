@@ -7,91 +7,6 @@ use jni::{
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-/// Deliver an incoming WebRtcSignal (ANSWER / ICE / LEAVE) to the Kotlin
-/// CameraWebRtcSender via JNI so it can set the remote description / add
-/// ICE candidates.  Called from apply_plugin_command on Android.
-pub fn deliver_webrtc_signal_to_kotlin(signal_type: i32, from_uid: &str, payload: &str) {
-    let result = (|| -> Result<(), String> {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
-        let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
-
-        let activity =
-            unsafe { jni::objects::JObject::from_raw(ctx.context() as jni::sys::jobject) };
-        let activity_ref = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
-
-        // Load CameraWebRtcSender via the app's class loader
-        let class_loader = env
-            .call_method(
-                activity_ref.as_obj(),
-                "getClassLoader",
-                "()Ljava/lang/ClassLoader;",
-                &[],
-            )
-            .map_err(|e| format!("{e:?}"))?
-            .l()
-            .map_err(|e| format!("{e:?}"))?;
-        let class_name = env
-            .new_string("ee.felrax.android.CameraWebRtcSender")
-            .map_err(|e| format!("{e:?}"))?;
-        let cls = env
-            .call_method(
-                &class_loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[JValue::Object(&class_name)],
-            )
-            .map_err(|e| format!("{e:?}"))?
-            .l()
-            .map_err(|e| format!("{e:?}"))?;
-
-        let from_jstr = env.new_string(from_uid).map_err(|e| format!("{e:?}"))?;
-        let payload_jstr = env.new_string(payload).map_err(|e| format!("{e:?}"))?;
-
-        env.call_static_method(
-            jni::objects::JClass::from(cls),
-            "deliverSignal",
-            "(ILjava/lang/String;Ljava/lang/String;)V",
-            &[
-                JValue::Int(signal_type),
-                JValue::Object(&from_jstr),
-                JValue::Object(&payload_jstr),
-            ],
-        )
-        .map_err(|e| format!("{e:?}"))?;
-
-        // Also deliver to CameraWebRtcReceiver so it can answer offers
-        let recv_name = env
-            .new_string("ee.felrax.android.CameraWebRtcReceiver")
-            .map_err(|e| format!("{e:?}"))?;
-        let recv_cls = env
-            .call_method(
-                &class_loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[JValue::Object(&recv_name)],
-            )
-            .map_err(|e| format!("{e:?}"))?
-            .l()
-            .map_err(|e| format!("{e:?}"))?;
-        let _ = env.call_static_method(
-            jni::objects::JClass::from(recv_cls),
-            "deliverSignal",
-            "(ILjava/lang/String;Ljava/lang/String;)V",
-            &[
-                JValue::Int(signal_type),
-                JValue::Object(&from_jstr),
-                JValue::Object(&payload_jstr),
-            ],
-        );
-
-        Ok(())
-    })();
-    if let Err(e) = result {
-        log::warn!("deliver_webrtc_signal_to_kotlin: {e}");
-    }
-}
-
 // Android JNI bridge for plugins - Java calls into Rust to submit commands and poll events.
 // Routes requests to the global host PluginBus and returns byte arrays.
 #[unsafe(no_mangle)]
@@ -121,8 +36,8 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
     }
 }
 
-/// Called from Kotlin (CameraWebRtcSender / receiver) to broadcast a WebRtcSignal
-/// through the host PluginBus without needing a bus handle.
+/// Called from Kotlin (CameraIrohSender) to broadcast an IROH connection ticket
+/// through the host PluginBus.
 /// signal_type: 0=OFFER  1=ANSWER  2=ICE_CANDIDATE  3=LEAVE
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(

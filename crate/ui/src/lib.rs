@@ -209,29 +209,25 @@ impl eframe::App for FelraxUi {
             self.camera_feed.upsert_stream(sa);
         }
 
-        // Drain incoming WebRTC signals and route to camera feed (offer → start viewer)
+        // Drain incoming IROH connection offers (signalled via WebRtcSignal OFFER).
         let signals: Vec<felrax_core::felrax_message::WebRtcSignal> = {
             let mut overlay = self.overlay_state.write();
-            std::mem::take(&mut overlay.pending_webrtc_signals)
+            std::mem::take(&mut overlay.pending_iroh_signals)
         };
-        // Only keep the latest OFFER per sender (deduplicate)
+        // Only keep the latest OFFER per sender (deduplicate).
         let mut offers: std::collections::HashMap<
             String,
             felrax_core::felrax_message::WebRtcSignal,
         > = std::collections::HashMap::new();
         for sig in signals {
             use felrax_core::felrax_message::WebRtcSignalType;
-            let t = sig.r#type;
-            if t == WebRtcSignalType::Offer as i32 {
+            if sig.r#type == WebRtcSignalType::Offer as i32 {
                 offers.insert(sig.from_uid.clone(), sig);
-            } else if t == WebRtcSignalType::IceCandidate as i32 {
-                self.camera_feed.on_webrtc_ice(sig);
             }
         }
         for (_, sig) in offers {
-            log::info!("WebRTC offer from {} — starting viewer", sig.from_uid);
-            self.camera_feed
-                .on_webrtc_offer(sig, self.plugin_bus.as_deref());
+            log::info!("IROH offer from {} — starting viewer", sig.from_uid);
+            self.camera_feed.on_iroh_offer(sig);
         }
 
         // Drain decoded H.264 frames into textures and keep repainting while streams are active

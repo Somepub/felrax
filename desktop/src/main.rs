@@ -28,6 +28,14 @@ fn load_icon() -> IconData {
 }
 
 fn main() {
+    env_logger::builder()
+        .filter_module("iroh", log::LevelFilter::Warn)
+        .filter_module("iroh_router", log::LevelFilter::Warn)
+        .filter_module("tracing", log::LevelFilter::Error)
+        .filter_module("noq_udp", log::LevelFilter::Error)
+        .filter_level(log::LevelFilter::Info)
+        .init();
+
     #[cfg(debug_assertions)]
     let cache_path = PathBuf::from(".tile_cache");
     #[cfg(not(debug_assertions))]
@@ -104,6 +112,7 @@ fn main() {
 
     galileo_egui::InitBuilder::new(map)
         .with_native_options(native_options)
+        .with_logging(false)
         .with_handlers([
             Box::new(draw_handler) as Box<dyn UserEventHandler>,
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
