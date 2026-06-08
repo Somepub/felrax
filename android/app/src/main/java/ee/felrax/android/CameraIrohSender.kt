@@ -32,6 +32,7 @@ object CameraIrohSender {
     @JvmStatic external fun getTargetBitrate(): Int
     @JvmStatic external fun getTargetWidth(): Int
     @JvmStatic external fun getTargetHeight(): Int
+    @JvmStatic external fun getIFrameInterval(): Int
     @JvmStatic external fun isFrontCamera(): Boolean
 
     fun start(context: Context, uid: String) {
@@ -45,6 +46,7 @@ object CameraIrohSender {
         val targetHeight = getTargetHeight()
         val cameraFacing = if (isFrontCamera()) CameraCharacteristics.LENS_FACING_FRONT
                           else CameraCharacteristics.LENS_FACING_BACK
+        val iframeInterval = getIFrameInterval()
 
         val addrBytes = startNode()
         if (addrBytes == null) { Log.e(TAG, "node start failed"); running = false; return }
@@ -63,7 +65,7 @@ object CameraIrohSender {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iframeInterval)
         }
         val c = MediaCodec.createEncoderByType("video/avc")
         c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
