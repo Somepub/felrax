@@ -3,6 +3,15 @@ pub mod android;
 #[cfg(target_os = "android")]
 pub mod iroh_android;
 
+/// Returns the device's maximum supported camera FPS.
+/// On Android, reported by the camera hardware. Defaults to 30 until set.
+pub fn get_max_fps() -> i32 {
+    #[cfg(target_os = "android")]
+    { iroh_android::get_max_fps() }
+    #[cfg(not(target_os = "android"))]
+    { 60 }
+}
+
 /// Broadcast to all connected devices that this device started or stopped streaming.
 pub fn announce_stream(
     bus: &crate::plugin::bus::PluginBus,

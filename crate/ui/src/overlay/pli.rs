@@ -25,7 +25,7 @@ const TICK_INTERVAL_SECS: u64 = 10;
 pub struct Pli {
     pub layer: Option<PliLayer>,
     pub features: HashMap<String, FeatureId>,
-    entries: HashMap<String, PliEntry>,
+    pub entries: HashMap<String, PliEntry>,
     last_seen: HashMap<String, Instant>,
     last_tick: Instant,
 }

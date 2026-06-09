@@ -1,6 +1,5 @@
 mod components;
-#[cfg(not(target_os = "android"))]
-mod iroh_stream;
+mod decode;
 mod overlay;
 mod rtp_receiver;
 mod storage;
@@ -206,6 +205,16 @@ impl eframe::App for FelraxUi {
                 .collect()
         };
         for sa in &announces {
+            // Look up callsign from PLI entries for a friendly display name
+            let callsign = {
+                let overlay = self.overlay_state.read();
+                let pli = overlay.pli.read();
+                pli.entries
+                    .get(&sa.stream_uid)
+                    .map(|e| e.callsign.clone())
+                    .unwrap_or_else(|| sa.stream_uid.clone())
+            };
+            self.camera_feed.set_callsign(&sa.stream_uid, &callsign);
             self.camera_feed.upsert_stream(sa);
         }
 
@@ -234,6 +243,7 @@ impl eframe::App for FelraxUi {
         if self.camera_feed.poll_frames(ui.ctx()) || !self.camera_feed.streams_empty() {
             ui.ctx().request_repaint();
         }
+        self.camera_feed.tick_removals();
 
         let (
             draw_meta,
