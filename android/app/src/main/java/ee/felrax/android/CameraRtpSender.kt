@@ -3,6 +3,7 @@ package ee.felrax.android
 import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.camera2.*
+import android.hardware.camera2.CameraCharacteristics
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -29,10 +30,6 @@ object CameraRtpSender {
     private const val TAG = "felrax-rtp"
     const val MULTICAST_GROUP = "239.1.1.100"
     const val RTP_PORT = 5004
-    private const val FPS = 15
-    private const val BITRATE = 1_200_000
-    private const val WIDTH = 640
-    private const val HEIGHT = 480
     private const val MAX_PAYLOAD = 1200
 
     private var cameraThread: HandlerThread? = null
@@ -44,6 +41,7 @@ object CameraRtpSender {
     private var multicastLock: WifiManager.MulticastLock? = null
 
     @Volatile var running = false
+    private var fps = 15
 
     private var seqNum = 0
     private var rtpTs = 0L
@@ -57,6 +55,17 @@ object CameraRtpSender {
         if (running) return
         running = true
 
+        // Read settings from Rust UI
+        fps = CameraIrohSender.getTargetFps()
+        val bitrate = CameraIrohSender.getTargetBitrate()
+        val width = CameraIrohSender.getTargetWidth()
+        val height = CameraIrohSender.getTargetHeight()
+        val iframe = CameraIrohSender.getIFrameInterval()
+        val cameraFacing = if (CameraIrohSender.isFrontCamera())
+            CameraCharacteristics.LENS_FACING_FRONT
+        else CameraCharacteristics.LENS_FACING_BACK
+        Log.i(TAG, "RTP settings: ${width}x${height} @${fps}fps ${bitrate/1000}kbps")
+
         val wm = context.applicationContext
             .getSystemService(Context.WIFI_SERVICE) as WifiManager
         multicastLock = wm.createMulticastLock("felrax-rtp-send").also {
@@ -68,11 +77,11 @@ object CameraRtpSender {
         cameraThread = thread
         val handler = Handler(thread.looper)
 
-        val format = createVideoFormat("video/avc", WIDTH, HEIGHT).apply {
+        val format = createVideoFormat("video/avc", width, height).apply {
             setInteger(KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(KEY_BIT_RATE, BITRATE)
-            setInteger(KEY_FRAME_RATE, FPS)
-            setInteger(KEY_I_FRAME_INTERVAL, 2)
+            setInteger(KEY_BIT_RATE, bitrate)
+            setInteger(KEY_FRAME_RATE, fps)
+            setInteger(KEY_I_FRAME_INTERVAL, iframe)
         }
         val c = MediaCodec.createEncoderByType("video/avc")
         c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -80,15 +89,29 @@ object CameraRtpSender {
         c.start()
         codec = c
 
-        socket = MulticastSocket().also { it.timeToLive = 4 }
+        socket = MulticastSocket().also {
+            it.timeToLive = 4
+            // Enable loopback so receiver on same device sees multicast
+            it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
+        }
 
         encodeThread = Thread(::encodeLoop).also { it.name = "rtp-encode"; it.start() }
 
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val cameraId = manager.cameraIdList.firstOrNull { id ->
             manager.getCameraCharacteristics(id)
-                .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                .get(CameraCharacteristics.LENS_FACING) == cameraFacing
         } ?: manager.cameraIdList.first()
+
+        // Query supported FPS ranges and pick the best one (same as IROH sender)
+        val chars = manager.getCameraCharacteristics(cameraId)
+        val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        val bestRange = fpsRanges
+            ?.filter { it.upper <= fps && it.lower <= fps }
+            ?.maxWith(compareBy({ it.upper }, { it.lower }))
+            ?: fpsRanges?.minByOrNull { kotlin.math.abs(it.upper - fps) }
+            ?: android.util.Range(30, 30)
+        Log.i(TAG, "Camera $cameraId FPS range: $bestRange")
 
         manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
@@ -101,8 +124,7 @@ object CameraRtpSender {
                                 .createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
                                 .apply {
                                     addTarget(encoderSurface)
-                                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                                        android.util.Range(FPS, FPS))
+                                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
                                 }.build()
                             session.setRepeatingRequest(req, null, handler)
                             Log.i(TAG, "RTP multicast: $MULTICAST_GROUP:$RTP_PORT")
@@ -119,6 +141,8 @@ object CameraRtpSender {
 
     private fun encodeLoop() {
         val info = MediaCodec.BufferInfo()
+        var frameCount = 0
+        var lastLog = System.currentTimeMillis()
         while (running) {
             val idx = codec!!.dequeueOutputBuffer(info, 10_000L)
             if (idx < 0) continue
@@ -130,13 +154,19 @@ object CameraRtpSender {
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                 extractSpsAndPps(data); continue
             }
+            frameCount++
+            val now = System.currentTimeMillis()
+            if (now - lastLog > 5000) {
+                Log.i(TAG, "RTP encodeLoop: $frameCount frames, fps=$fps")
+                lastLog = now
+            }
             val keyFrame = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
             if (keyFrame) {
                 spsNal?.let { sendNalUnit(it, false) }
                 ppsNal?.let { sendNalUnit(it, false) }
             }
             for (nal in splitAnnexB(data)) sendNalUnit(nal, keyFrame)
-            rtpTs += 90_000L / FPS
+            rtpTs += 90_000L / fps
         }
     }
 

@@ -11,6 +11,7 @@ pub struct StreamInfo {
     pub is_rtp: bool,
     pub multicast_group: String,
     pub rtp_port: i32,
+    pub callsign: String,
 }
 
 struct RtpStream {
@@ -20,7 +21,6 @@ struct RtpStream {
     start: Instant,
 }
 
-#[cfg(not(target_os = "android"))]
 struct IrohStream {
     frames: crossbeam_channel::Receiver<crate::rtp_receiver::RgbaFrame>,
     stop: Arc<AtomicBool>,
@@ -34,7 +34,6 @@ pub struct CameraFeedPanel {
     rtp: HashMap<String, RtpStream>,
     start_attempted: std::collections::HashSet<String>,
     start_failed: std::collections::HashMap<String, String>,
-    #[cfg(not(target_os = "android"))]
     iroh: HashMap<String, IrohStream>,
     camera_fps: i32,
     camera_bitrate: i32,
@@ -43,6 +42,11 @@ pub struct CameraFeedPanel {
     camera_front: bool,
     camera_iframe: i32,
     settings_open: bool,
+    camera_max_fps: i32,
+    mode: u8, // 0 = Stream, 1 = Watch
+    callsigns: HashMap<String, String>,
+    pending_removal: HashMap<String, Instant>, // streams pending removal after deactivation
+    last_announce: Option<Instant>,
 }
 
 impl CameraFeedPanel {
@@ -52,7 +56,6 @@ impl CameraFeedPanel {
             rtp: HashMap::new(),
             start_attempted: std::collections::HashSet::new(),
             start_failed: std::collections::HashMap::new(),
-            #[cfg(not(target_os = "android"))]
             iroh: HashMap::new(),
             camera_fps: 30,
             camera_bitrate: 4_000_000,
@@ -61,6 +64,20 @@ impl CameraFeedPanel {
             camera_front: false,
             camera_iframe: 2,
             settings_open: false,
+            camera_max_fps: felrax_core::camera::get_max_fps(),
+            mode: 0,
+            callsigns: HashMap::new(),
+            pending_removal: HashMap::new(),
+            last_announce: None,
+        }
+    }
+
+    /// Set a callsign to show friendly names in the watch list.
+    pub fn set_callsign(&mut self, uid: &str, callsign: &str) {
+        self.callsigns.insert(uid.to_string(), callsign.to_string());
+        // Update existing stream entry if present
+        if let Some(s) = self.streams.get_mut(uid) {
+            s.callsign = callsign.to_string();
         }
     }
 
@@ -68,13 +85,23 @@ impl CameraFeedPanel {
     /// Only keeps the last frame per stream — intermediate frames are skipped.
     pub fn poll_frames(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
-        #[cfg(not(target_os = "android"))]
+        let mut dead_iroh: Vec<String> = Vec::new();
         for (uid, s) in &mut self.iroh {
             let mut last: Option<crate::rtp_receiver::RgbaFrame> = None;
             let mut drained: u64 = 0;
-            while let Ok(f) = s.frames.try_recv() {
-                last = Some(f);
-                drained += 1;
+            loop {
+                match s.frames.try_recv() {
+                    Ok(f) => {
+                        last = Some(f);
+                        drained += 1;
+                    }
+                    Err(crossbeam_channel::TryRecvError::Empty) => break,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        // Sender stopped — mark for cleanup
+                        dead_iroh.push(uid.clone());
+                        break;
+                    }
+                }
             }
             if let Some(f) = last {
                 s.frame_count += drained;
@@ -85,6 +112,13 @@ impl CameraFeedPanel {
                 ));
                 changed = true;
             }
+        }
+        // Clean up dead IROH streams (sender stopped streaming)
+        for uid in &dead_iroh {
+            self.iroh.remove(uid);
+            self.streams.remove(uid);
+            log::info!("IROH stream {} closed — cleaned up", uid);
+            changed = true;
         }
         for (uid, s) in &mut self.rtp {
             let mut last: Option<crate::rtp_receiver::RgbaFrame> = None;
@@ -112,6 +146,9 @@ impl CameraFeedPanel {
 
     pub fn upsert_stream(&mut self, sa: &felrax_core::felrax_message::StreamAnnounce) {
         if sa.active {
+            // Cancel pending removal if the stream is active again
+            self.pending_removal.remove(&sa.stream_uid);
+
             use felrax_core::felrax_message::StreamTransport;
             let is_rtp = sa.transport == StreamTransport::RtpUdp as i32;
             let g = if sa.multicast_group.is_empty() {
@@ -120,6 +157,11 @@ impl CameraFeedPanel {
                 sa.multicast_group.clone()
             };
             let p = if sa.rtp_port == 0 { 5004 } else { sa.rtp_port };
+            let cs = self
+                .callsigns
+                .get(&sa.stream_uid)
+                .cloned()
+                .unwrap_or_else(|| sa.stream_uid.clone());
             self.streams.insert(
                 sa.stream_uid.clone(),
                 StreamInfo {
@@ -128,6 +170,7 @@ impl CameraFeedPanel {
                     is_rtp,
                     multicast_group: g.clone(),
                     rtp_port: p,
+                    callsign: cs,
                 },
             );
             if is_rtp
@@ -137,13 +180,32 @@ impl CameraFeedPanel {
                 self.start_rtp(&sa.stream_uid, &g, p as u16);
             }
         } else {
-            self.streams.remove(&sa.stream_uid);
-            self.rtp.remove(&sa.stream_uid);
-            self.start_attempted.remove(&sa.stream_uid);
-            self.start_failed.remove(&sa.stream_uid);
-            #[cfg(not(target_os = "android"))]
-            self.iroh.remove(&sa.stream_uid);
+            // Don't remove immediately — wait 1s for a reconnect to arrive.
+            self.pending_removal
+                .insert(sa.stream_uid.clone(), Instant::now());
         }
+    }
+
+    /// Tick grace periods — remove streams whose deactivation timed out.
+    pub fn tick_removals(&mut self) {
+        let now = Instant::now();
+        self.pending_removal.retain(|uid, since| {
+            // Wait 1 second for reconnect, then remove
+            if now.duration_since(*since).as_secs() >= 1 {
+                // Stop the RTP receiver if active
+                if let Some(rtp) = self.rtp.get_mut(uid) {
+                    rtp.receiver.stop();
+                }
+                self.streams.remove(uid);
+                self.rtp.remove(uid);
+                self.start_attempted.remove(uid);
+                self.start_failed.remove(uid);
+                log::info!("Stream {} deactivated — removed", uid);
+                false
+            } else {
+                true
+            }
+        });
     }
 
     fn start_rtp(&mut self, uid: &str, group: &str, port: u16) {
@@ -169,38 +231,35 @@ impl CameraFeedPanel {
 
     pub fn on_iroh_offer(&mut self, sig: felrax_core::felrax_message::WebRtcSignal) {
         log::info!("IROH offer from={}", sig.from_uid);
-        #[cfg(not(target_os = "android"))]
-        {
-            if let Some(old) = self.iroh.remove(&sig.from_uid) {
-                old.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-                log::info!("IROH stopping old stream from {}", sig.from_uid);
-            }
-            let (ft, fr) = crossbeam_channel::bounded(120);
-            let stop = Arc::new(AtomicBool::new(false));
-            let uid = sig.from_uid.clone();
-            let ticket_bytes = match base64::Engine::decode(
-                &base64::engine::general_purpose::STANDARD,
-                sig.payload.as_bytes(),
-            ) {
-                Ok(b) => b,
-                Err(e) => {
-                    log::error!("IROH base64 decode failed from {}: {e}", uid);
-                    return;
-                }
-            };
-            let st = stop.clone();
-            std::thread::spawn(move || crate::iroh_stream::run_receiver(uid, ticket_bytes, ft, st));
-            self.iroh.insert(
-                sig.from_uid.clone(),
-                IrohStream {
-                    frames: fr,
-                    stop,
-                    texture: None,
-                    frame_count: 0,
-                    start: Instant::now(),
-                },
-            );
+        if let Some(old) = self.iroh.remove(&sig.from_uid) {
+            old.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            log::info!("IROH stopping old stream from {}", sig.from_uid);
         }
+        let (ft, fr) = crossbeam_channel::bounded(240);
+        let stop = Arc::new(AtomicBool::new(false));
+        let uid = sig.from_uid.clone();
+        let ticket_bytes = match base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            sig.payload.as_bytes(),
+        ) {
+            Ok(b) => b,
+            Err(e) => {
+                log::error!("IROH base64 decode failed from {}: {e}", uid);
+                return;
+            }
+        };
+        let st = stop.clone();
+        std::thread::spawn(move || crate::decode::run_receiver(uid, ticket_bytes, ft, st));
+        self.iroh.insert(
+            sig.from_uid.clone(),
+            IrohStream {
+                frames: fr,
+                stop,
+                texture: None,
+                frame_count: 0,
+                start: Instant::now(),
+            },
+        );
     }
 
     /// Push current camera settings to the Android Kotlin layer via JNI.
@@ -218,56 +277,77 @@ impl CameraFeedPanel {
         let _ = self;
     }
 
-    fn show_camera_settings(&mut self, ui: &mut Ui) {
-        if ui
-            .selectable_label(self.settings_open, "Settings")
-            .clicked()
-        {
-            self.settings_open = !self.settings_open;
+    fn show_stream_settings(&mut self, ui: &mut Ui) {
+        let screen = ui.ctx().screen_rect();
+        let narrow = cfg!(target_os = "android") && screen.height() > screen.width();
+        self.camera_max_fps = felrax_core::camera::get_max_fps();
+        if self.camera_fps > self.camera_max_fps {
+            self.camera_fps = self.camera_max_fps;
         }
-        if !self.settings_open {
-            return;
+
+        fn row(ui: &mut Ui, narrow: bool, label: &str, f: impl FnOnce(&mut Ui)) {
+            if narrow {
+                ui.label(label);
+                f(ui);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    f(ui);
+                });
+            }
         }
-        ui.add_space(2.0);
-        let narrow = ui.available_width() < 260.0;
-        ui.horizontal(|ui| {
-            ui.label("FPS:");
-            ui.add(egui::Slider::new(&mut self.camera_fps, 5..=60).step_by(5.0));
+
+        row(ui, narrow, "FPS:", |ui| {
+            ui.add(egui::Slider::new(&mut self.camera_fps, 5..=self.camera_max_fps).step_by(5.0));
         });
-        if narrow {
-            ui.horizontal(|ui| {
-                ui.label("W:");
-                ui.add(egui::Slider::new(&mut self.camera_width, 320..=1920).step_by(160.0));
-                ui.label("H:");
-                ui.add(egui::Slider::new(&mut self.camera_height, 240..=1080).step_by(120.0));
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.label("Res:");
-                ui.add(
-                    egui::Slider::new(&mut self.camera_width, 320..=1920)
-                        .step_by(160.0)
-                        .text("W"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut self.camera_height, 240..=1080)
-                        .step_by(120.0)
-                        .text("H"),
-                );
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.label("Bitrate:");
+        row(ui, narrow, "Res:", |ui| {
             ui.add(
-                egui::Slider::new(&mut self.camera_bitrate, 500_000..=8_000_000).step_by(100_000.0),
+                egui::Slider::new(&mut self.camera_width, 320..=1920)
+                    .step_by(160.0)
+                    .text("W"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.camera_height, 240..=1080)
+                    .step_by(120.0)
+                    .text("H"),
             );
         });
-        ui.horizontal(|ui| {
-            ui.label("I-Frame:");
-            ui.add(egui::Slider::new(&mut self.camera_iframe, 1..=10).text("s"));
+        row(ui, narrow, "Bitrate:", |ui| {
+            let opts: &[(i32, &str)] = &[
+                (1_000_000, "Low"),
+                (2_500_000, "Medium"),
+                (4_000_000, "High"),
+                (8_000_000, "Ultra"),
+            ];
+            let label = opts
+                .iter()
+                .find(|(v, _)| *v == self.camera_bitrate)
+                .map(|(_, l)| *l)
+                .unwrap_or("High");
+            egui::ComboBox::from_id_salt("bitrate")
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for &(val, lbl) in opts {
+                        ui.selectable_value(&mut self.camera_bitrate, val, lbl);
+                    }
+                });
         });
-        ui.horizontal(|ui| {
-            ui.label("Camera:");
+        row(ui, narrow, "Quality:", |ui| {
+            let opts = [(1, "Speed"), (2, "Balanced"), (5, "Smaller")];
+            let label = opts
+                .iter()
+                .find(|(v, _)| *v == self.camera_iframe)
+                .map(|(_, l)| *l)
+                .unwrap_or("Balanced");
+            egui::ComboBox::from_id_salt("iframe_quality")
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for &(val, lbl) in &opts {
+                        ui.selectable_value(&mut self.camera_iframe, val, lbl);
+                    }
+                });
+        });
+        row(ui, narrow, "Camera:", |ui| {
             ui.selectable_value(&mut self.camera_front, false, "Back");
             ui.selectable_value(&mut self.camera_front, true, "Front");
         });
@@ -289,30 +369,45 @@ impl CameraFeedPanel {
         self.push_camera_settings();
 
         let is_mobile = cfg!(target_os = "android");
-        let w = if is_mobile { 260.0 } else { 400.0 };
 
-        egui::Window::new("Camera Feed")
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        let mut window = egui::Window::new("Camera Feed")
+            .id(egui::Id::new("camera_feed_v2"))
+            .default_pos([100.0, 100.0])
+            .movable(true)
             .resizable(true)
-            .collapsible(false)
-            .default_width(w)
-            .default_height(if is_mobile { 380.0 } else { 480.0 })
-            .show(ui.ctx(), |ui| {
-                ScrollArea::vertical()
-                    .max_height(ui.available_height().max(100.0))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+            .collapsible(false);
 
-                        // ── Stream (sending) ──────────────────────
+        if !is_mobile {
+            window = window.default_width(350.0);
+        }
+
+        window.show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.mode, 0, "Stream");
+                        ui.selectable_value(&mut self.mode, 1, "Watch");
+                    });
+                    ui.separator();
+
+                    if self.mode == 0 {
+                        // ═══════════ STREAM MODE ═══════════════
                         ui.label(RichText::new("Stream").strong());
                         ui.add_space(2.0);
 
-                        ui.horizontal(|ui| {
+                        let narrow = cfg!(target_os = "android")
+                            && ui.ctx().screen_rect().height() > ui.ctx().screen_rect().width();
+                        if narrow {
                             ui.label("Protocol:");
-                            ui.selectable_value(rm, 1, "IROH/QUIC");
-                            ui.selectable_value(rm, 0, "RTP/UDP");
+                        }
+                        ui.horizontal(|ui| {
+                            if !narrow {
+                                ui.label("Protocol:");
+                            }
+                            ui.selectable_value(rm, 1, "IROH");
+                            ui.selectable_value(rm, 0, "RTP");
                         });
-                        self.show_camera_settings(ui);
+                        self.show_stream_settings(ui);
                         ui.add_space(4.0);
 
                         let btn_h = if is_mobile { 34.0 } else { 22.0 };
@@ -322,11 +417,14 @@ impl CameraFeedPanel {
                             ("Start Streaming", Color32::from_rgb(60, 160, 60))
                         };
                         if ui
-                            .add(
-                                egui::Button::new(RichText::new(txt).color(Color32::WHITE))
-                                    .fill(clr)
-                                    .min_size(Vec2::new(ui.available_width(), btn_h)),
-                            )
+                            .with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                                ui.add(
+                                    egui::Button::new(RichText::new(txt).color(Color32::WHITE))
+                                        .fill(clr)
+                                        .min_size(Vec2::new(200.0, btn_h)),
+                                )
+                            })
+                            .inner
                             .clicked()
                         {
                             *cs = !*cs;
@@ -356,30 +454,57 @@ impl CameraFeedPanel {
                                 }
                             }
                         }
-
-                        ui.separator();
-
-                        // ── Watching ─────────────────────────────
+                        // Re-announce every 10s so late-joining clients see the stream
+                        if *cs && pb.is_some() {
+                            let now = Instant::now();
+                            let reannounce = match self.last_announce {
+                                Some(t) => now.duration_since(t).as_secs() > 10,
+                                None => true,
+                            };
+                            if reannounce {
+                                self.last_announce = Some(now);
+                                #[cfg(target_os = "android")]
+                                {
+                                    use felrax_core::camera::android::{GRPC_HOST, GRPC_PORT};
+                                    let transport = if *rm == 0 {
+                                        felrax_core::felrax_message::StreamTransport::RtpUdp
+                                    } else {
+                                        felrax_core::felrax_message::StreamTransport::Webrtc
+                                    };
+                                    if let Some(b) = pb {
+                                        felrax_core::camera::announce_stream(
+                                            b, duid, GRPC_HOST, GRPC_PORT, transport, true,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // ═══════════ WATCH MODE ════════════════
                         if self.streams.is_empty() {
                             ui.label(
-                                RichText::new("No streams to watch.")
+                                RichText::new("No streams available.")
                                     .small()
                                     .color(Color32::GRAY),
                             );
                             return;
                         }
-                        ui.label(RichText::new("Watching").strong());
-                        ui.add_space(4.0);
 
                         for s in self.streams.values().cloned().collect::<Vec<_>>().iter() {
+                            // Skip our own stream — IROH can't connect to itself
+                            if s.stream_uid == duid {
+                                continue;
+                            }
+                            let display_name = if s.callsign != s.stream_uid {
+                                format!("{} Stream", s.callsign)
+                            } else {
+                                format!("{} Stream", &s.stream_uid[..s.stream_uid.len().min(8)])
+                            };
+
                             ui.group(|ui| {
                                 ui.set_min_width(ui.available_width() - 16.0);
                                 ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(&s.stream_uid)
-                                            .size(11.0)
-                                            .color(Color32::LIGHT_GRAY),
-                                    );
+                                    ui.label(RichText::new(&display_name).strong());
                                     ui.with_layout(
                                         Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -457,7 +582,6 @@ impl CameraFeedPanel {
                                         );
                                     }
                                 } else {
-                                    #[cfg(not(target_os = "android"))]
                                     if let Some(si) = self.iroh.get(&s.stream_uid) {
                                         if let Some(tx) = &si.texture {
                                             let sz = tx.size_vec2();
@@ -489,7 +613,6 @@ impl CameraFeedPanel {
                                             );
                                         }
                                     }
-                                    #[cfg(not(target_os = "android"))]
                                     if self.iroh.get(&s.stream_uid).is_none() {
                                         ui.label(
                                             RichText::new("Waiting for connection...")
@@ -497,19 +620,13 @@ impl CameraFeedPanel {
                                                 .color(Color32::GRAY),
                                         );
                                     }
-                                    #[cfg(target_os = "android")]
-                                    {
-                                        ui.label(
-                                            RichText::new("Sending...")
-                                                .size(10.0)
-                                                .color(Color32::from_rgb(100, 200, 255)),
-                                        );
-                                    }
                                 }
                             });
                             ui.add_space(2.0);
                         }
-                    });
+                    }
+                });
             });
+        });
     }
 }

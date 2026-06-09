@@ -185,6 +185,21 @@ pub fn apply_plugin_command(
             }
 
             Some(command::Cmd::StreamAnnounce(sa)) => {
+                // Ignore stale announcements (replayed from bus history)
+                if let Some(ts) = &env.ts {
+                    let age = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64
+                        - ts.seconds;
+                    if age > 120 {
+                        log::debug!(
+                            "Ignoring stale StreamAnnounce from {} (age={age}s)",
+                            env.sender_uid
+                        );
+                        return Ok(());
+                    }
+                }
                 overlay_state
                     .write()
                     .active_streams
@@ -198,6 +213,19 @@ pub fn apply_plugin_command(
                 }
                 // Don't echo back our own signals
                 if sig.from_uid == device.uid {
+                    return Ok(());
+                }
+                // Ignore stale signals older than 60 seconds
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                if sig.ts_ms > 0 && now_ms - sig.ts_ms > 60_000 {
+                    log::debug!(
+                        "Ignoring stale WebRtcSignal from {} (age={}ms)",
+                        sig.from_uid,
+                        now_ms - sig.ts_ms
+                    );
                     return Ok(());
                 }
 

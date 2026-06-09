@@ -15,6 +15,12 @@ class FelraxApp : Application() {
             System.loadLibrary("felrax_android")
         } catch (t: Throwable) {}
 
+        // Pre-load HardwareDecoder class (called from Rust/JNI, needs to be in DEX)
+        try {
+            Class.forName("ee.felrax.android.HardwareDecoder")
+            CameraIrohSender.storeDecoderClass(ee.felrax.android.HardwareDecoder::class.java)
+        } catch (_: Exception) {}
+
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, b: Bundle?) {
                 if (activity is android.app.NativeActivity) {

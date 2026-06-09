@@ -7,6 +7,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.util.Log
 
 object CameraIrohSender {
@@ -21,6 +22,7 @@ object CameraIrohSender {
 
     @Volatile var running = false
     @Volatile var nodeStarted = false
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private var spsNal: ByteArray? = null
     private var ppsNal: ByteArray? = null
@@ -34,6 +36,8 @@ object CameraIrohSender {
     @JvmStatic external fun getTargetHeight(): Int
     @JvmStatic external fun getIFrameInterval(): Int
     @JvmStatic external fun isFrontCamera(): Boolean
+    @JvmStatic external fun setMaxFps(maxFps: Int)
+    @JvmStatic external fun storeDecoderClass(cls: Class<*>)
 
     fun start(context: Context, uid: String) {
         if (running) return
@@ -81,6 +85,20 @@ object CameraIrohSender {
             cameraFacing
         } ?: mgr.cameraIdList.first()
 
+        // Query supported FPS ranges and pick the best one
+        val chars = mgr.getCameraCharacteristics(cameraId)
+        val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        Log.i(TAG, "Camera $cameraId supported FPS ranges: ${fpsRanges?.joinToString()}")
+
+        // Find the best matching FPS range (prefer highest lower bound that matches target)
+        val bestRange = fpsRanges
+            ?.filter { it.upper <= targetFps && it.lower <= targetFps }
+            ?.maxWith(compareBy({ it.upper }, { it.lower }))
+            ?: fpsRanges?.minByOrNull { kotlin.math.abs(it.upper - targetFps) }
+            ?: android.util.Range(30, 30)
+        Log.i(TAG, "Requested FPS: $targetFps, using range: $bestRange")
+        setMaxFps(bestRange.upper)
+
         mgr.openCamera(cameraId, object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
                 cameraDevice = camera
@@ -90,7 +108,7 @@ object CameraIrohSender {
                             captureSession = s
                             val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                                 addTarget(surface)
-                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(targetFps, targetFps))
+                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
                             }.build()
                             s.setRepeatingRequest(req, null, handler)
                         }
@@ -102,17 +120,40 @@ object CameraIrohSender {
             override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
             override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
         }, handler)
+
+        // Keep CPU awake while streaming (prevents camera from stopping with screen off)
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "felrax:camera")
+        wakeLock?.acquire()
     }
 
     private fun encodeLoop() {
         val info = MediaCodec.BufferInfo()
+        var stallCount = 0
+        var frameCount = 0
+        var lastLog = System.currentTimeMillis()
         while (running) {
-            val idx = codec!!.dequeueOutputBuffer(info, 10_000L)
-            if (idx < 0) continue
-            val buf = codec!!.getOutputBuffer(idx)!!
+            val cdc = codec ?: break
+            val idx = cdc.dequeueOutputBuffer(info, 10_000L)
+            if (idx < 0) {
+                stallCount++
+                if (stallCount > 300) {
+                    Log.w(TAG, "encodeLoop stalled: ${stallCount} attempts, ${frameCount} frames")
+                    stallCount = 0
+                }
+                continue
+            }
+            stallCount = 0
+            frameCount++
+            val now = System.currentTimeMillis()
+            if (now - lastLog > 5000) {
+                Log.i(TAG, "encodeLoop: ${frameCount} frames")
+                lastLog = now
+            }
             val data = ByteArray(info.size)
+            val buf = cdc.getOutputBuffer(idx)!!
             buf.get(data)
-            codec!!.releaseOutputBuffer(idx, false)
+            cdc.releaseOutputBuffer(idx, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                 extractSpsAndPps(data); continue
             }
@@ -150,13 +191,30 @@ object CameraIrohSender {
     }
 
     fun stop() {
-        running = false; spsNal = null; ppsNal = null
-        try { captureSession?.stopRepeating() } catch (_: Exception) {}
-        try { captureSession?.close() } catch (_: Exception) {}
-        try { cameraDevice?.close() } catch (_: Exception) {}
-        try { codec?.stop(); codec?.release() } catch (_: Exception) {}
-        if (nodeStarted) { stopNode(); nodeStarted = false }
-        cameraThread?.quitSafely(); cameraThread = null
-        Log.i(TAG, "iroh sender stopped")
+        running = false
+        spsNal = null
+        ppsNal = null
+        try { wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
+        // Capture references for background cleanup to avoid ANR
+        val session = captureSession
+        val camera = cameraDevice
+        val cdc = codec
+        val nodeStartedLocal = nodeStarted
+        val thread = cameraThread
+        captureSession = null
+        cameraDevice = null
+        codec = null
+        nodeStarted = false
+        cameraThread = null
+        Thread {
+            try { session?.stopRepeating() } catch (_: Exception) {}
+            try { session?.close() } catch (_: Exception) {}
+            try { camera?.close() } catch (_: Exception) {}
+            try { cdc?.stop(); cdc?.release() } catch (_: Exception) {}
+            if (nodeStartedLocal) { stopNode() }
+            thread?.quitSafely()
+            Log.i(TAG, "iroh sender stopped")
+        }.start()
     }
 }

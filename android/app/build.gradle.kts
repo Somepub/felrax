@@ -135,6 +135,7 @@ tasks.named("preBuild") {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.10.1")
+    implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
 
     // Direct gRPC for camera streaming — bypasses Binder IPC entirely
@@ -147,6 +148,9 @@ dependencies {
     // io.github.webrtc-sdk uses the same org.webrtc.* package namespace as the
     // old google-webrtc artifact but is actively maintained and on Maven Central.
     implementation("io.getstream:stream-webrtc-android:1.3.8")
+
+    // FFmpeg for hardware-accelerated video stream decoding (LGPL, commercial-safe)
+    // Downloaded automatically by the downloadFfmpeg task — see below
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
