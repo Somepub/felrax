@@ -216,6 +216,13 @@ impl eframe::App for FelraxUi {
             };
             self.camera_feed.set_callsign(&sa.stream_uid, &callsign);
             self.camera_feed.upsert_stream(sa);
+            // Remove inactive entries so they don't reset the removal timer every frame
+            if !sa.active {
+                self.overlay_state
+                    .write()
+                    .active_streams
+                    .remove(&sa.stream_uid);
+            }
         }
 
         // Drain incoming IROH connection offers (signalled via WebRtcSignal OFFER).

@@ -47,6 +47,11 @@ pub struct CameraFeedPanel {
     callsigns: HashMap<String, String>,
     pending_removal: HashMap<String, Instant>, // streams pending removal after deactivation
     last_announce: Option<Instant>,
+    fullscreen_uid: Option<String>, // uid of stream to show fullscreen
+    preview_open: bool,             // collapsible self-preview in stream mode
+    preview_frames: Option<crossbeam_channel::Receiver<crate::rtp_receiver::RgbaFrame>>,
+    preview_stop: Option<Arc<AtomicBool>>,
+    preview_texture: Option<egui::TextureHandle>,
 }
 
 impl CameraFeedPanel {
@@ -62,13 +67,18 @@ impl CameraFeedPanel {
             camera_width: 640,
             camera_height: 480,
             camera_front: false,
-            camera_iframe: 2,
+            camera_iframe: 1,
             settings_open: false,
             camera_max_fps: felrax_core::camera::get_max_fps(),
             mode: 0,
             callsigns: HashMap::new(),
             pending_removal: HashMap::new(),
             last_announce: None,
+            fullscreen_uid: None,
+            preview_open: true,
+            preview_frames: None,
+            preview_stop: None,
+            preview_texture: None,
         }
     }
 
@@ -137,6 +147,21 @@ impl CameraFeedPanel {
                 changed = true;
             }
         }
+        // Drain local preview frames (self-preview on sender)
+        if let Some(ref fr) = self.preview_frames {
+            let mut last: Option<crate::rtp_receiver::RgbaFrame> = None;
+            while let Ok(f) = fr.try_recv() {
+                last = Some(f);
+            }
+            if let Some(f) = last {
+                self.preview_texture = Some(ctx.load_texture(
+                    "preview_stream",
+                    egui::ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba),
+                    egui::TextureOptions::LINEAR,
+                ));
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -181,8 +206,10 @@ impl CameraFeedPanel {
             }
         } else {
             // Don't remove immediately — wait 1s for a reconnect to arrive.
+            // Use or_insert to avoid resetting the timer on re-announcements.
             self.pending_removal
-                .insert(sa.stream_uid.clone(), Instant::now());
+                .entry(sa.stream_uid.clone())
+                .or_insert_with(Instant::now);
         }
     }
 
@@ -206,6 +233,37 @@ impl CameraFeedPanel {
                 true
             }
         });
+    }
+
+    /// Start the local camera preview decoder.
+    /// NAL units arrive via JNI → push_preview_nal → global channel → software decode.
+    fn start_preview_decoder(&mut self, duid: &str) {
+        // Stop any existing preview first
+        if let Some(ref stop) = self.preview_stop {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let nal_rx = felrax_core::camera::start_preview();
+        let (frame_tx, frame_rx) = crossbeam_channel::bounded::<crate::rtp_receiver::RgbaFrame>(60);
+        let stop = Arc::new(AtomicBool::new(false));
+        let uid = format!("preview-{duid}");
+        let st = stop.clone();
+        // Use software decode directly — simpler and avoids Android HW decoder lifecycle issues
+        std::thread::spawn(move || {
+            crate::decode::decode_loop_software(nal_rx, frame_tx, &uid, st);
+        });
+        self.preview_frames = Some(frame_rx);
+        self.preview_stop = Some(stop);
+    }
+
+    /// Stop the local camera preview decoder.
+    fn stop_preview_decoder(&mut self) {
+        if let Some(ref stop) = self.preview_stop {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.preview_frames = None;
+        self.preview_stop = None;
+        self.preview_texture = None;
+        felrax_core::camera::stop_preview();
     }
 
     fn start_rtp(&mut self, uid: &str, group: &str, port: u16) {
@@ -362,6 +420,86 @@ impl CameraFeedPanel {
         duid: &str,
         pb: Option<&felrax_core::plugin::bus::PluginBus>,
     ) {
+        // ═══════════ FULLSCREEN OVERLAY ════════════════
+        if let Some(ref uid) = self.fullscreen_uid.clone() {
+            let mut screen = ui.ctx().screen_rect();
+            if cfg!(target_os = "android") {
+                screen.min.y += 32.0; // below status bar
+            }
+            egui::Area::new("fullscreen_stream".into())
+                .fixed_pos(screen.min)
+                .order(egui::Order::Foreground)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::dark_canvas(ui.style()).show(ui, |ui| {
+                        ui.set_min_size(screen.size());
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .button(
+                                        RichText::new("✕ Close")
+                                            .size(if cfg!(target_os = "android") {
+                                                20.0
+                                            } else {
+                                                16.0
+                                            })
+                                            .color(Color32::WHITE),
+                                    )
+                                    .clicked()
+                                {
+                                    self.fullscreen_uid = None;
+                                }
+                            });
+                        });
+                        if let Some(si) = self.rtp.get(uid) {
+                            if let Some(tx) = &si.texture {
+                                let sz = tx.size_vec2();
+                                let available = ui.available_size();
+                                let a = if sz.y > 0.0 { sz.x / sz.y } else { 1.6 };
+                                let max_h = (available.y - 4.0).max(1.0);
+                                let w = max_h * a;
+                                if w > available.x {
+                                    let h2 = (available.x / a).max(1.0);
+                                    ui.image(egui::load::SizedTexture {
+                                        id: tx.id(),
+                                        size: egui::vec2(available.x, h2),
+                                    });
+                                } else {
+                                    let pad = ((available.x - w) / 2.0).max(0.0);
+                                    ui.add_space(pad);
+                                    ui.image(egui::load::SizedTexture {
+                                        id: tx.id(),
+                                        size: egui::vec2(w, max_h),
+                                    });
+                                }
+                            }
+                        } else if let Some(si) = self.iroh.get(uid) {
+                            if let Some(tx) = &si.texture {
+                                let sz = tx.size_vec2();
+                                let available = ui.available_size();
+                                let a = if sz.y > 0.0 { sz.x / sz.y } else { 1.6 };
+                                let max_h = (available.y - 4.0).max(1.0);
+                                let w = max_h * a;
+                                if w > available.x {
+                                    let h2 = (available.x / a).max(1.0);
+                                    ui.image(egui::load::SizedTexture {
+                                        id: tx.id(),
+                                        size: egui::vec2(available.x, h2),
+                                    });
+                                } else {
+                                    let pad = ((available.x - w) / 2.0).max(0.0);
+                                    ui.add_space(pad);
+                                    ui.image(egui::load::SizedTexture {
+                                        id: tx.id(),
+                                        size: egui::vec2(w, max_h),
+                                    });
+                                }
+                            }
+                        }
+                    });
+                });
+            return;
+        }
+
         if !show {
             return;
         }
@@ -428,6 +566,12 @@ impl CameraFeedPanel {
                             .clicked()
                         {
                             *cs = !*cs;
+                            // Start/stop local preview immediately (fast — just channels)
+                            if *cs {
+                                self.start_preview_decoder(duid);
+                            } else {
+                                self.stop_preview_decoder();
+                            }
                             #[cfg(target_os = "android")]
                             {
                                 use felrax_core::camera::android::{GRPC_HOST, GRPC_PORT};
@@ -437,21 +581,29 @@ impl CameraFeedPanel {
                                 } else {
                                     felrax_core::felrax_message::StreamTransport::Webrtc
                                 };
-                                if *cs {
-                                    felrax_core::camera::android::start_capture(duid, mode_str);
-                                    if let Some(b) = pb {
-                                        felrax_core::camera::announce_stream(
-                                            b, duid, GRPC_HOST, GRPC_PORT, transport, true,
+                                let starting = *cs;
+                                let duid = duid.to_string();
+                                let pb = pb.cloned();
+                                // Run camera start/stop on background thread to avoid ANR
+                                std::thread::spawn(move || {
+                                    if starting {
+                                        felrax_core::camera::android::start_capture(
+                                            &duid, mode_str,
                                         );
+                                        if let Some(ref b) = pb {
+                                            felrax_core::camera::announce_stream(
+                                                b, &duid, GRPC_HOST, GRPC_PORT, transport, true,
+                                            );
+                                        }
+                                    } else {
+                                        felrax_core::camera::android::stop_capture(mode_str);
+                                        if let Some(ref b) = pb {
+                                            felrax_core::camera::announce_stream(
+                                                b, &duid, GRPC_HOST, GRPC_PORT, transport, false,
+                                            );
+                                        }
                                     }
-                                } else {
-                                    felrax_core::camera::android::stop_capture(mode_str);
-                                    if let Some(b) = pb {
-                                        felrax_core::camera::announce_stream(
-                                            b, duid, GRPC_HOST, GRPC_PORT, transport, false,
-                                        );
-                                    }
-                                }
+                                });
                             }
                         }
                         // Re-announce every 10s so late-joining clients see the stream
@@ -476,6 +628,46 @@ impl CameraFeedPanel {
                                             b, duid, GRPC_HOST, GRPC_PORT, transport, true,
                                         );
                                     }
+                                }
+                            }
+                        }
+
+                        // ═══════════ SELF-PREVIEW ═══════════════
+                        if *cs {
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                let arrow = if self.preview_open { "▼" } else { "▶" };
+                                if ui
+                                    .selectable_label(self.preview_open, format!("{arrow} Preview"))
+                                    .clicked()
+                                {
+                                    self.preview_open = !self.preview_open;
+                                }
+                            });
+                            if self.preview_open {
+                                if let Some(ref tx) = self.preview_texture {
+                                    let sz = tx.size_vec2();
+                                    let a = if sz.y > 0.0 { sz.x / sz.y } else { 1.6 };
+                                    let avail_w = ui.available_width();
+                                    ui.image(egui::load::SizedTexture {
+                                        id: tx.id(),
+                                        size: egui::vec2(avail_w, avail_w / a),
+                                    });
+                                    ui.ctx().request_repaint();
+                                } else if self.preview_frames.is_some() {
+                                    ui.label(
+                                        RichText::new("Waiting for frames...")
+                                            .size(10.0)
+                                            .color(Color32::GRAY),
+                                    );
+                                    ui.ctx().request_repaint();
+                                } else {
+                                    ui.label(
+                                        RichText::new("Preview not started")
+                                            .size(10.0)
+                                            .color(Color32::GRAY),
+                                    );
                                 }
                             }
                         }
@@ -508,6 +700,14 @@ impl CameraFeedPanel {
                                     ui.with_layout(
                                         Layout::right_to_left(egui::Align::Center),
                                         |ui| {
+                                            // Fullscreen button
+                                            if ui
+                                                .small_button("⛶")
+                                                .on_hover_text("Fullscreen")
+                                                .clicked()
+                                            {
+                                                self.fullscreen_uid = Some(s.stream_uid.clone());
+                                            }
                                             let (lbl, col) = if s.is_rtp {
                                                 ("RTP", Color32::from_rgb(100, 200, 100))
                                             } else {
