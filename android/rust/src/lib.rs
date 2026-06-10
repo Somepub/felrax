@@ -41,7 +41,7 @@ impl AndroidImeEditableHandler for EguiImeHandler {
 
 #[no_mangle]
 pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Debug));
+    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
 
     init_discovery_from_app(&app);
     init_activity_jni(&app);

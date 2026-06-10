@@ -183,6 +183,11 @@ fn decode_loop_ffmpeg(
                             nal.len()
                         );
                     }
+                    if nal_count % 100 == 0 {
+                        log::debug!(
+                            "[{uid_clone}] FFmpeg feeder: {nal_count} NALs, {total_written} bytes"
+                        );
+                    }
                     let nal_data = &nal[4..]; // skip length prefix
                     // Write Annex B start code + NAL
                     if stdin.write_all(&[0, 0, 0, 1]).is_err() {
@@ -223,15 +228,13 @@ fn decode_loop_ffmpeg(
                 ..
             }) => {
                 last_res = (width, height);
-                if !frame_tx.is_full() {
-                    // Convert RGB24 to RGBA (ffmpeg rawvideo outputs rgb24)
-                    let rgba = rgb24_to_rgba(&data);
-                    let _ = frame_tx.try_send(crate::rtp_receiver::RgbaFrame {
-                        width: width as usize,
-                        height: height as usize,
-                        rgba,
-                    });
-                }
+                // Convert RGB24 to RGBA (ffmpeg rawvideo outputs rgb24)
+                let rgba = rgb24_to_rgba(&data);
+                let _ = frame_tx.try_send(crate::rtp_receiver::RgbaFrame {
+                    width: width as usize,
+                    height: height as usize,
+                    rgba,
+                });
                 frame_count += 1;
 
                 let now = Instant::now();
@@ -248,9 +251,7 @@ fn decode_loop_ffmpeg(
                 }
             }
             FfmpegEvent::Log(_level, msg) => {
-                if msg.contains("error") || msg.contains("Error") {
-                    log::warn!("[{uid}] FFmpeg: {msg}");
-                }
+                log::debug!("[{uid}] FFmpeg: {msg}");
             }
             FfmpegEvent::Error(e) => {
                 log::warn!("[{uid}] FFmpeg error: {e}");
@@ -271,7 +272,7 @@ fn decode_loop_ffmpeg(
 }
 
 /// Software decode fallback using rust_h264.
-fn decode_loop_software(
+pub fn decode_loop_software(
     nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
     frame_tx: Sender<crate::rtp_receiver::RgbaFrame>,
     sender_uid: &str,

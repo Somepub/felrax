@@ -162,10 +162,15 @@ object CameraRtpSender {
             }
             val keyFrame = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
             if (keyFrame) {
-                spsNal?.let { sendNalUnit(it, false) }
-                ppsNal?.let { sendNalUnit(it, false) }
+                spsNal?.let { CameraIrohSender.pushPreviewNal(it); sendNalUnit(it, false) }
+                ppsNal?.let { CameraIrohSender.pushPreviewNal(it); sendNalUnit(it, false) }
             }
-            for (nal in splitAnnexB(data)) sendNalUnit(nal, keyFrame)
+            val dataNals = splitAnnexB(data)
+            for ((i, nal) in dataNals.withIndex()) {
+                val isLastNal = i == dataNals.size - 1
+                CameraIrohSender.pushPreviewNal(nal)
+                sendNalUnit(nal, isLastNal)
+            }
             rtpTs += 90_000L / fps
         }
     }
@@ -186,7 +191,7 @@ object CameraRtpSender {
             while (offset < nal.size) {
                 val chunk = minOf(MAX_PAYLOAD - 2, nal.size - offset)
                 val last = offset + chunk >= nal.size
-                val fuHdr = ((if (first) 0x80 else 0) or (if (last && marker) 0x40 else 0) or nalType).toByte()
+                val fuHdr = ((if (first) 0x80 else 0) or (if (last) 0x40 else 0) or nalType).toByte()
                 val pkt = ByteArray(12 + 2 + chunk)
                 writeRtpHdr(pkt, last && marker)
                 pkt[12] = fuInd; pkt[13] = fuHdr

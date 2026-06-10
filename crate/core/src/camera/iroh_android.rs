@@ -356,6 +356,22 @@ pub fn get_max_fps() -> i32 {
     }
 }
 
+/// JNI: push an encoded NAL unit for local camera preview.
+/// Called from Kotlin encode loop (both RTP and IROH).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_pushPreviewNal(
+    env: JNIEnv,
+    _class: JClass,
+    nal: jni::objects::JByteArray,
+) {
+    let bytes = match env.convert_byte_array(&nal) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    crate::camera::push_preview_nal(bytes);
+}
+
 // ── Hardware Decoder JNI bridge (MediaCodec) ─────────────────────────────
 
 #[cfg(target_os = "android")]

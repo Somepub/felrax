@@ -37,6 +37,7 @@ object CameraIrohSender {
     @JvmStatic external fun getIFrameInterval(): Int
     @JvmStatic external fun isFrontCamera(): Boolean
     @JvmStatic external fun setMaxFps(maxFps: Int)
+    @JvmStatic external fun pushPreviewNal(nal: ByteArray)
     @JvmStatic external fun storeDecoderClass(cls: Class<*>)
 
     fun start(context: Context, uid: String) {
@@ -158,8 +159,11 @@ object CameraIrohSender {
                 extractSpsAndPps(data); continue
             }
             val keyFrame = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-            if (keyFrame) { spsNal?.let { sendNal(it) }; ppsNal?.let { sendNal(it) } }
-            for (nal in splitAnnexB(data)) sendNal(nal)
+            if (keyFrame) { spsNal?.let { pushPreviewNal(it); sendNal(it) }; ppsNal?.let { pushPreviewNal(it); sendNal(it) } }
+            for (nal in splitAnnexB(data)) {
+                pushPreviewNal(nal)
+                sendNal(nal)
+            }
         }
     }
 

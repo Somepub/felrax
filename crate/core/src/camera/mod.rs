@@ -7,9 +7,44 @@ pub mod iroh_android;
 /// On Android, reported by the camera hardware. Defaults to 30 until set.
 pub fn get_max_fps() -> i32 {
     #[cfg(target_os = "android")]
-    { iroh_android::get_max_fps() }
+    {
+        iroh_android::get_max_fps()
+    }
     #[cfg(not(target_os = "android"))]
-    { 60 }
+    {
+        60
+    }
+}
+
+// ── Local camera preview plumbing ──────────────────────────────────
+
+use std::sync::Mutex;
+
+static PREVIEW_NAL_TX: Mutex<Option<crossbeam_channel::Sender<Vec<u8>>>> = Mutex::new(None);
+
+/// Start local preview — returns a receiver for encoded NAL units from the camera.
+/// The caller should feed these to a decoder and display the result.
+pub fn start_preview() -> crossbeam_channel::Receiver<Vec<u8>> {
+    let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(120);
+    *PREVIEW_NAL_TX.lock().unwrap() = Some(tx);
+    rx
+}
+
+/// Stop local preview — the NAL sender will silently drop data.
+pub fn stop_preview() {
+    *PREVIEW_NAL_TX.lock().unwrap() = None;
+}
+
+/// Push an encoded NAL unit (without start-code prefix) for local preview.
+/// Called from Kotlin via JNI — safe to call from any thread.
+pub fn push_preview_nal(nal: Vec<u8>) {
+    if let Some(ref tx) = *PREVIEW_NAL_TX.lock().unwrap() {
+        // The decode feeder expects a 4-byte length prefix before the NAL data
+        let mut pkt = Vec::with_capacity(4 + nal.len());
+        pkt.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+        pkt.extend_from_slice(&nal);
+        let _ = tx.try_send(pkt);
+    }
 }
 
 /// Broadcast to all connected devices that this device started or stopped streaming.
