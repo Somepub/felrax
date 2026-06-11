@@ -145,7 +145,7 @@ fn decode_loop_ffmpeg(
     cmd.hwaccel(hwaccel)
         .format("h264")
         .input("pipe:0") // stdin
-        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+        .args(["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
 
     let mut ffmpeg: FfmpegChild = match cmd.spawn() {
         Ok(c) => c,
@@ -228,12 +228,10 @@ fn decode_loop_ffmpeg(
                 ..
             }) => {
                 last_res = (width, height);
-                // Convert RGB24 to RGBA (ffmpeg rawvideo outputs rgb24)
-                let rgba = rgb24_to_rgba(&data);
                 let _ = frame_tx.try_send(crate::rtp_receiver::RgbaFrame {
                     width: width as usize,
                     height: height as usize,
-                    rgba,
+                    rgba: data,
                 });
                 frame_count += 1;
 
@@ -537,20 +535,6 @@ fn yuv_to_rgba(y: &[u8], u: &[u8], v: &[u8], width: usize, height: usize) -> Vec
             rgba[idx + 2] = b;
             rgba[idx + 3] = 255;
         }
-    }
-    rgba
-}
-
-/// Convert RGB24 to RGBA (add alpha=255 to each pixel).
-#[inline]
-fn rgb24_to_rgba(rgb: &[u8]) -> Vec<u8> {
-    let pixel_count = rgb.len() / 3;
-    let mut rgba = Vec::with_capacity(pixel_count * 4);
-    for chunk in rgb.chunks_exact(3) {
-        rgba.push(chunk[0]); // R
-        rgba.push(chunk[1]); // G
-        rgba.push(chunk[2]); // B
-        rgba.push(255); // A
     }
     rgba
 }
