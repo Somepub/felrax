@@ -3,7 +3,6 @@ package ee.felrax.android
 import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.camera2.*
-import android.hardware.camera2.CameraCharacteristics
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -17,13 +16,6 @@ import java.net.InetAddress
 import java.net.MulticastSocket
 import java.util.Random
 
-/**
- * Streams H.264 over RTP/UDP multicast.
- * Group: 239.1.1.100  Port: 5004  (RFC 6184)
- *
- * Requires CHANGE_WIFI_MULTICAST_STATE permission + a MulticastLock so
- * Android's WiFi driver doesn't filter multicast packets.
- */
 @SuppressLint("MissingPermission")
 object CameraRtpSender {
 
@@ -55,7 +47,6 @@ object CameraRtpSender {
         if (running) return
         running = true
 
-        // Read settings from Rust UI
         fps = CameraIrohSender.getTargetFps()
         val bitrate = CameraIrohSender.getTargetBitrate()
         val width = CameraIrohSender.getTargetWidth()
@@ -68,9 +59,15 @@ object CameraRtpSender {
 
         val wm = context.applicationContext
             .getSystemService(Context.WIFI_SERVICE) as WifiManager
-        multicastLock = wm.createMulticastLock("felrax-rtp-send").also {
-            it.setReferenceCounted(false)
-            it.acquire()
+        try {
+            multicastLock = wm.createMulticastLock("felrax-rtp-send").also {
+                it.setReferenceCounted(false)
+                it.acquire()
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Multicast lock permission denied – add CHANGE_WIFI_MULTICAST_STATE", e)
+            running = false
+            return
         }
 
         val thread = HandlerThread("rtp-cam").also { it.start() }
@@ -89,10 +86,16 @@ object CameraRtpSender {
         c.start()
         codec = c
 
-        socket = MulticastSocket().also {
-            it.timeToLive = 4
-            // Enable loopback so receiver on same device sees multicast
-            it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
+        try {
+            socket = MulticastSocket().also {
+                it.timeToLive = 4
+                // Enable loopback so receiver on same device sees multicast
+                it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Multicast socket permission denied", e)
+            running = false
+            return
         }
 
         encodeThread = Thread(::encodeLoop).also { it.name = "rtp-encode"; it.start() }
@@ -103,7 +106,6 @@ object CameraRtpSender {
                 .get(CameraCharacteristics.LENS_FACING) == cameraFacing
         } ?: manager.cameraIdList.first()
 
-        // Query supported FPS ranges and pick the best one (same as IROH sender)
         val chars = manager.getCameraCharacteristics(cameraId)
         val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         val bestRange = fpsRanges
@@ -113,30 +115,36 @@ object CameraRtpSender {
             ?: android.util.Range(30, 30)
         Log.i(TAG, "Camera $cameraId FPS range: $bestRange")
 
-        manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
-            override fun onOpened(camera: CameraDevice) {
-                cameraDevice = camera
-                camera.createCaptureSession(listOf(encoderSurface),
-                    object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(session: CameraCaptureSession) {
-                            captureSession = session
-                            val req = camera
-                                .createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                                .apply {
-                                    addTarget(encoderSurface)
-                                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
-                                }.build()
-                            session.setRepeatingRequest(req, null, handler)
-                            Log.i(TAG, "RTP multicast: $MULTICAST_GROUP:$RTP_PORT")
-                        }
-                        override fun onConfigureFailed(s: CameraCaptureSession) {
-                            Log.e(TAG, "configure failed"); running = false
-                        }
-                    }, handler)
-            }
-            override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
-            override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
-        }, handler)
+        try {
+            manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    cameraDevice = camera
+                    camera.createCaptureSession(listOf(encoderSurface),
+                        object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(session: CameraCaptureSession) {
+                                captureSession = session
+                                val req = camera
+                                    .createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                                    .apply {
+                                        addTarget(encoderSurface)
+                                        set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
+                                    }.build()
+                                session.setRepeatingRequest(req, null, handler)
+                                Log.i(TAG, "RTP multicast: $MULTICAST_GROUP:$RTP_PORT")
+                            }
+                            override fun onConfigureFailed(s: CameraCaptureSession) {
+                                Log.e(TAG, "configure failed"); running = false
+                            }
+                        }, handler)
+                }
+                override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
+                override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
+            }, handler)
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Camera permission denied", e)
+            running = false
+            return
+        }
     }
 
     private fun encodeLoop() {

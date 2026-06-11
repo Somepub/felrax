@@ -144,11 +144,6 @@ dependencies {
     implementation("io.grpc:grpc-stub:1.78.0")
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
 
-    // WebRTC for H.264 camera streaming to MediaMTX via WHIP
-    // io.github.webrtc-sdk uses the same org.webrtc.* package namespace as the
-    // old google-webrtc artifact but is actively maintained and on Maven Central.
-    implementation("io.getstream:stream-webrtc-android:1.3.8")
-
     // FFmpeg for hardware-accelerated video stream decoding (LGPL, commercial-safe)
     // Downloaded automatically by the downloadFfmpeg task — see below
 

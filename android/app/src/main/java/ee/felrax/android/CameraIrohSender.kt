@@ -12,7 +12,6 @@ import android.util.Log
 
 object CameraIrohSender {
     private const val TAG = "felrax-iroh"
-    // Settings are stored in Rust via configure_iroh() and read via JNI below
 
     private var cameraThread: HandlerThread? = null
     private var cameraDevice: CameraDevice? = null
@@ -44,7 +43,6 @@ object CameraIrohSender {
         if (running) return
         running = true
 
-        // Read settings configured from Rust UI
         val targetFps = getTargetFps()
         val targetBitrate = getTargetBitrate()
         val targetWidth = getTargetWidth()
@@ -58,7 +56,6 @@ object CameraIrohSender {
         nodeStarted = true
         Log.i(TAG, "iroh node started, addr=" + addrBytes.size + " bytes")
 
-        // Send endpoint address to desktop via gRPC (base64-encoded)
         val encoded = android.util.Base64.encodeToString(addrBytes, android.util.Base64.NO_WRAP)
         CameraCapture.sendWebRtcSignal(0, uid, "", encoded)
 
@@ -86,12 +83,10 @@ object CameraIrohSender {
             cameraFacing
         } ?: mgr.cameraIdList.first()
 
-        // Query supported FPS ranges and pick the best one
         val chars = mgr.getCameraCharacteristics(cameraId)
         val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         Log.i(TAG, "Camera $cameraId supported FPS ranges: ${fpsRanges?.joinToString()}")
 
-        // Find the best matching FPS range (prefer highest lower bound that matches target)
         val bestRange = fpsRanges
             ?.filter { it.upper <= targetFps && it.lower <= targetFps }
             ?.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
@@ -100,27 +95,33 @@ object CameraIrohSender {
         Log.i(TAG, "Requested FPS: $targetFps, using range: $bestRange")
         setMaxFps(bestRange.upper)
 
-        mgr.openCamera(cameraId, object : CameraDevice.StateCallback() {
-            override fun onOpened(camera: CameraDevice) {
-                cameraDevice = camera
-                camera.createCaptureSession(listOf(surface),
-                    object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(s: CameraCaptureSession) {
-                            captureSession = s
-                            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                                addTarget(surface)
-                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
-                            }.build()
-                            s.setRepeatingRequest(req, null, handler)
-                        }
-                        override fun onConfigureFailed(s: CameraCaptureSession) {
-                            Log.e(TAG, "configure failed"); running = false
-                        }
-                    }, handler)
-            }
-            override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
-            override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
-        }, handler)
+        try {
+            mgr.openCamera(cameraId, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    cameraDevice = camera
+                    camera.createCaptureSession(listOf(surface),
+                        object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(s: CameraCaptureSession) {
+                                captureSession = s
+                                val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                                    addTarget(surface)
+                                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
+                                }.build()
+                                s.setRepeatingRequest(req, null, handler)
+                            }
+                            override fun onConfigureFailed(s: CameraCaptureSession) {
+                                Log.e(TAG, "configure failed"); running = false
+                            }
+                        }, handler)
+                }
+                override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
+                override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
+            }, handler)
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Camera permission denied", e)
+            running = false
+            return
+        }
 
         // Keep CPU awake while streaming (prevents camera from stopping with screen off)
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
