@@ -422,10 +422,7 @@ impl CameraFeedPanel {
     ) {
         // ═══════════ FULLSCREEN OVERLAY ════════════════
         if let Some(ref uid) = self.fullscreen_uid.clone() {
-            let mut screen = ui.ctx().screen_rect();
-            if cfg!(target_os = "android") {
-                screen.min.y += 32.0; // below status bar
-            }
+            let screen = ui.ctx().screen_rect();
             egui::Area::new("fullscreen_stream".into())
                 .fixed_pos(screen.min)
                 .order(egui::Order::Foreground)
@@ -435,15 +432,7 @@ impl CameraFeedPanel {
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
-                                    .button(
-                                        RichText::new("✕ Close")
-                                            .size(if cfg!(target_os = "android") {
-                                                20.0
-                                            } else {
-                                                16.0
-                                            })
-                                            .color(Color32::WHITE),
-                                    )
+                                    .button(RichText::new("✕ Close").color(Color32::WHITE))
                                     .clicked()
                                 {
                                     self.fullscreen_uid = None;
@@ -566,7 +555,7 @@ impl CameraFeedPanel {
                             .clicked()
                         {
                             *cs = !*cs;
-                            // Start/stop local preview immediately (fast — just channels)
+                            // Start/stop preview decoder (fast, just channels)
                             if *cs {
                                 self.start_preview_decoder(duid);
                             } else {
@@ -581,29 +570,21 @@ impl CameraFeedPanel {
                                 } else {
                                     felrax_core::felrax_message::StreamTransport::Webrtc
                                 };
-                                let starting = *cs;
-                                let duid = duid.to_string();
-                                let pb = pb.cloned();
-                                // Run camera start/stop on background thread to avoid ANR
-                                std::thread::spawn(move || {
-                                    if starting {
-                                        felrax_core::camera::android::start_capture(
-                                            &duid, mode_str,
+                                if *cs {
+                                    felrax_core::camera::android::start_capture(duid, mode_str);
+                                    if let Some(b) = pb {
+                                        felrax_core::camera::announce_stream(
+                                            b, duid, GRPC_HOST, GRPC_PORT, transport, true,
                                         );
-                                        if let Some(ref b) = pb {
-                                            felrax_core::camera::announce_stream(
-                                                b, &duid, GRPC_HOST, GRPC_PORT, transport, true,
-                                            );
-                                        }
-                                    } else {
-                                        felrax_core::camera::android::stop_capture(mode_str);
-                                        if let Some(ref b) = pb {
-                                            felrax_core::camera::announce_stream(
-                                                b, &duid, GRPC_HOST, GRPC_PORT, transport, false,
-                                            );
-                                        }
                                     }
-                                });
+                                } else {
+                                    felrax_core::camera::android::stop_capture(mode_str);
+                                    if let Some(b) = pb {
+                                        felrax_core::camera::announce_stream(
+                                            b, duid, GRPC_HOST, GRPC_PORT, transport, false,
+                                        );
+                                    }
+                                }
                             }
                         }
                         // Re-announce every 10s so late-joining clients see the stream
