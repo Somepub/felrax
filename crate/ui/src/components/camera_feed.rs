@@ -451,6 +451,9 @@ impl CameraFeedPanel {
                 .show(ui.ctx(), |ui| {
                     Frame::dark_canvas(ui.style()).show(ui, |ui| {
                         ui.set_min_size(screen.size());
+                        if cfg!(target_os = "android") {
+                            ui.add_space(32.0); // clear status bar
+                        }
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
