@@ -1,4 +1,8 @@
-use eframe::egui::{self, Align2, Color32, Layout, RichText, ScrollArea, Ui, Vec2};
+use eframe::egui::load::SizedTexture;
+use eframe::egui::{
+    Align, Area, Button, Color32, ColorImage, ComboBox, Context, Frame, Id, Layout, Order,
+    RichText, Slider, TextureHandle, TextureOptions, Ui, Vec2, Window, vec2,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -16,17 +20,23 @@ pub struct StreamInfo {
 
 struct RtpStream {
     receiver: crate::rtp_receiver::RtpReceiver,
-    texture: Option<egui::TextureHandle>,
+    texture: Option<TextureHandle>,
     frame_count: u64,
     start: Instant,
+    last_fps_time: Instant,
+    last_fps_count: u64,
+    display_fps: f64,
 }
 
 struct IrohStream {
     frames: crossbeam_channel::Receiver<crate::rtp_receiver::RgbaFrame>,
     stop: Arc<AtomicBool>,
-    texture: Option<egui::TextureHandle>,
+    texture: Option<TextureHandle>,
     frame_count: u64,
     start: Instant,
+    last_fps_time: Instant,
+    last_fps_count: u64,
+    display_fps: f64,
 }
 
 pub struct CameraFeedPanel {
@@ -45,13 +55,13 @@ pub struct CameraFeedPanel {
     camera_max_fps: i32,
     mode: u8, // 0 = Stream, 1 = Watch
     callsigns: HashMap<String, String>,
-    pending_removal: HashMap<String, Instant>, // streams pending removal after deactivation
+    pending_removal: HashMap<String, Instant>,
     last_announce: Option<Instant>,
-    fullscreen_uid: Option<String>, // uid of stream to show fullscreen
-    preview_open: bool,             // collapsible self-preview in stream mode
+    fullscreen_uid: Option<String>,
+    preview_open: bool,
     preview_frames: Option<crossbeam_channel::Receiver<crate::rtp_receiver::RgbaFrame>>,
     preview_stop: Option<Arc<AtomicBool>>,
-    preview_texture: Option<egui::TextureHandle>,
+    preview_texture: Option<TextureHandle>,
 }
 
 impl CameraFeedPanel {
@@ -85,7 +95,6 @@ impl CameraFeedPanel {
     /// Set a callsign to show friendly names in the watch list.
     pub fn set_callsign(&mut self, uid: &str, callsign: &str) {
         self.callsigns.insert(uid.to_string(), callsign.to_string());
-        // Update existing stream entry if present
         if let Some(s) = self.streams.get_mut(uid) {
             s.callsign = callsign.to_string();
         }
@@ -93,9 +102,10 @@ impl CameraFeedPanel {
 
     /// Upload the latest frame from each receiver as a texture.
     /// Only keeps the last frame per stream — intermediate frames are skipped.
-    pub fn poll_frames(&mut self, ctx: &egui::Context) -> bool {
+    pub fn poll_frames(&mut self, ctx: &Context) -> bool {
         let mut changed = false;
         let mut dead_iroh: Vec<String> = Vec::new();
+        // PERF: frame draining + ctx.load_texture (expensive GPU upload per stream)
         for (uid, s) in &mut self.iroh {
             let mut last: Option<crate::rtp_receiver::RgbaFrame> = None;
             let mut drained: u64 = 0;
@@ -107,7 +117,6 @@ impl CameraFeedPanel {
                     }
                     Err(crossbeam_channel::TryRecvError::Empty) => break,
                     Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                        // Sender stopped — mark for cleanup
                         dead_iroh.push(uid.clone());
                         break;
                     }
@@ -115,15 +124,20 @@ impl CameraFeedPanel {
             }
             if let Some(f) = last {
                 s.frame_count += drained;
+                let elapsed = s.last_fps_time.elapsed().as_secs_f64();
+                if elapsed >= 2.0 && s.frame_count > s.last_fps_count {
+                    s.display_fps = (s.frame_count - s.last_fps_count) as f64 / elapsed;
+                    s.last_fps_time = Instant::now();
+                    s.last_fps_count = s.frame_count;
+                }
                 s.texture = Some(ctx.load_texture(
                     format!("iroh_{uid}"),
-                    egui::ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba),
-                    egui::TextureOptions::LINEAR,
+                    ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba),
+                    TextureOptions::LINEAR,
                 ));
                 changed = true;
             }
         }
-        // Clean up dead IROH streams (sender stopped streaming)
         for uid in &dead_iroh {
             self.iroh.remove(uid);
             self.streams.remove(uid);
@@ -139,15 +153,21 @@ impl CameraFeedPanel {
             }
             if let Some(f) = last {
                 s.frame_count += drained;
+                let elapsed = s.last_fps_time.elapsed().as_secs_f64();
+                if elapsed >= 2.0 && s.frame_count > s.last_fps_count {
+                    s.display_fps = (s.frame_count - s.last_fps_count) as f64 / elapsed;
+                    s.last_fps_time = Instant::now();
+                    s.last_fps_count = s.frame_count;
+                }
                 s.texture = Some(ctx.load_texture(
                     format!("rtp_{uid}"),
-                    egui::ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba),
-                    egui::TextureOptions::LINEAR,
+                    ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba),
+                    TextureOptions::LINEAR,
                 ));
                 changed = true;
             }
         }
-        // Drain local preview frames (self-preview on sender)
+        // Drain local preview frames
         if let Some(ref fr) = self.preview_frames {
             let mut last: Option<crate::rtp_receiver::RgbaFrame> = None;
             while let Ok(f) = fr.try_recv() {
@@ -156,8 +176,8 @@ impl CameraFeedPanel {
             if let Some(f) = last {
                 self.preview_texture = Some(ctx.load_texture(
                     "preview_stream",
-                    egui::ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba),
-                    egui::TextureOptions::LINEAR,
+                    ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba),
+                    TextureOptions::LINEAR,
                 ));
                 changed = true;
             }
@@ -219,7 +239,6 @@ impl CameraFeedPanel {
         self.pending_removal.retain(|uid, since| {
             // Wait 1 second for reconnect, then remove
             if now.duration_since(*since).as_secs() >= 1 {
-                // Stop the RTP receiver if active
                 if let Some(rtp) = self.rtp.get_mut(uid) {
                     rtp.receiver.stop();
                 }
@@ -238,7 +257,6 @@ impl CameraFeedPanel {
     /// Start the local camera preview decoder.
     /// NAL units arrive via JNI → push_preview_nal → global channel → software decode.
     fn start_preview_decoder(&mut self, duid: &str) {
-        // Stop any existing preview first
         if let Some(ref stop) = self.preview_stop {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
         }
@@ -247,7 +265,7 @@ impl CameraFeedPanel {
         let stop = Arc::new(AtomicBool::new(false));
         let uid = format!("preview-{duid}");
         let st = stop.clone();
-        // Use software decode directly — simpler and avoids Android HW decoder lifecycle issues
+        // PERF: software decode thread — simpler and avoids Android HW decoder lifecycle issues
         std::thread::spawn(move || {
             crate::decode::decode_loop_software(nal_rx, frame_tx, &uid, st);
         });
@@ -255,7 +273,6 @@ impl CameraFeedPanel {
         self.preview_stop = Some(stop);
     }
 
-    /// Stop the local camera preview decoder.
     fn stop_preview_decoder(&mut self) {
         if let Some(ref stop) = self.preview_stop {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -278,6 +295,9 @@ impl CameraFeedPanel {
                         texture: None,
                         frame_count: 0,
                         start: Instant::now(),
+                        last_fps_time: Instant::now(),
+                        last_fps_count: 0,
+                        display_fps: 0.0,
                     },
                 );
             }
@@ -316,6 +336,9 @@ impl CameraFeedPanel {
                 texture: None,
                 frame_count: 0,
                 start: Instant::now(),
+                last_fps_time: Instant::now(),
+                last_fps_count: 0,
+                display_fps: 0.0,
             },
         );
     }
@@ -356,16 +379,16 @@ impl CameraFeedPanel {
         }
 
         row(ui, narrow, "FPS:", |ui| {
-            ui.add(egui::Slider::new(&mut self.camera_fps, 5..=self.camera_max_fps).step_by(5.0));
+            ui.add(Slider::new(&mut self.camera_fps, 5..=self.camera_max_fps).step_by(5.0));
         });
         row(ui, narrow, "Res:", |ui| {
             ui.add(
-                egui::Slider::new(&mut self.camera_width, 320..=1920)
+                Slider::new(&mut self.camera_width, 320..=1920)
                     .step_by(160.0)
                     .text("W"),
             );
             ui.add(
-                egui::Slider::new(&mut self.camera_height, 240..=1080)
+                Slider::new(&mut self.camera_height, 240..=1080)
                     .step_by(120.0)
                     .text("H"),
             );
@@ -382,7 +405,7 @@ impl CameraFeedPanel {
                 .find(|(v, _)| *v == self.camera_bitrate)
                 .map(|(_, l)| *l)
                 .unwrap_or("High");
-            egui::ComboBox::from_id_salt("bitrate")
+            ComboBox::from_id_salt("bitrate")
                 .selected_text(label)
                 .show_ui(ui, |ui| {
                     for &(val, lbl) in opts {
@@ -397,7 +420,7 @@ impl CameraFeedPanel {
                 .find(|(v, _)| *v == self.camera_iframe)
                 .map(|(_, l)| *l)
                 .unwrap_or("Balanced");
-            egui::ComboBox::from_id_salt("iframe_quality")
+            ComboBox::from_id_salt("iframe_quality")
                 .selected_text(label)
                 .show_ui(ui, |ui| {
                     for &(val, lbl) in &opts {
@@ -420,17 +443,16 @@ impl CameraFeedPanel {
         duid: &str,
         pb: Option<&felrax_core::plugin::bus::PluginBus>,
     ) {
-        // ═══════════ FULLSCREEN OVERLAY ════════════════
         if let Some(ref uid) = self.fullscreen_uid.clone() {
             let screen = ui.ctx().screen_rect();
-            egui::Area::new("fullscreen_stream".into())
+            Area::new("fullscreen_stream".into())
                 .fixed_pos(screen.min)
-                .order(egui::Order::Foreground)
+                .order(Order::Foreground)
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::dark_canvas(ui.style()).show(ui, |ui| {
+                    Frame::dark_canvas(ui.style()).show(ui, |ui| {
                         ui.set_min_size(screen.size());
                         ui.horizontal(|ui| {
-                            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
                                     .button(RichText::new("✕ Close").color(Color32::WHITE))
                                     .clicked()
@@ -448,16 +470,16 @@ impl CameraFeedPanel {
                                 let w = max_h * a;
                                 if w > available.x {
                                     let h2 = (available.x / a).max(1.0);
-                                    ui.image(egui::load::SizedTexture {
+                                    ui.image(SizedTexture {
                                         id: tx.id(),
-                                        size: egui::vec2(available.x, h2),
+                                        size: vec2(available.x, h2),
                                     });
                                 } else {
                                     let pad = ((available.x - w) / 2.0).max(0.0);
                                     ui.add_space(pad);
-                                    ui.image(egui::load::SizedTexture {
+                                    ui.image(SizedTexture {
                                         id: tx.id(),
-                                        size: egui::vec2(w, max_h),
+                                        size: vec2(w, max_h),
                                     });
                                 }
                             }
@@ -470,16 +492,16 @@ impl CameraFeedPanel {
                                 let w = max_h * a;
                                 if w > available.x {
                                     let h2 = (available.x / a).max(1.0);
-                                    ui.image(egui::load::SizedTexture {
+                                    ui.image(SizedTexture {
                                         id: tx.id(),
-                                        size: egui::vec2(available.x, h2),
+                                        size: vec2(available.x, h2),
                                     });
                                 } else {
                                     let pad = ((available.x - w) / 2.0).max(0.0);
                                     ui.add_space(pad);
-                                    ui.image(egui::load::SizedTexture {
+                                    ui.image(SizedTexture {
                                         id: tx.id(),
-                                        size: egui::vec2(w, max_h),
+                                        size: vec2(w, max_h),
                                     });
                                 }
                             }
@@ -497,8 +519,8 @@ impl CameraFeedPanel {
 
         let is_mobile = cfg!(target_os = "android");
 
-        let mut window = egui::Window::new("Camera Feed")
-            .id(egui::Id::new("camera_feed_v2"))
+        let mut window = Window::new("Camera Feed")
+            .id(Id::new("camera_feed_v2"))
             .default_pos([100.0, 100.0])
             .movable(true)
             .resizable(true)
@@ -509,7 +531,7 @@ impl CameraFeedPanel {
         }
 
         window.show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            Frame::popup(ui.style()).show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut self.mode, 0, "Stream");
@@ -518,7 +540,6 @@ impl CameraFeedPanel {
                     ui.separator();
 
                     if self.mode == 0 {
-                        // ═══════════ STREAM MODE ═══════════════
                         ui.label(RichText::new("Stream").strong());
                         ui.add_space(2.0);
 
@@ -544,9 +565,9 @@ impl CameraFeedPanel {
                             ("Start Streaming", Color32::from_rgb(60, 160, 60))
                         };
                         if ui
-                            .with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                            .with_layout(Layout::top_down(Align::Center), |ui| {
                                 ui.add(
-                                    egui::Button::new(RichText::new(txt).color(Color32::WHITE))
+                                    Button::new(RichText::new(txt).color(Color32::WHITE))
                                         .fill(clr)
                                         .min_size(Vec2::new(200.0, btn_h)),
                                 )
@@ -555,7 +576,6 @@ impl CameraFeedPanel {
                             .clicked()
                         {
                             *cs = !*cs;
-                            // Start/stop preview decoder (fast, just channels)
                             if *cs {
                                 self.start_preview_decoder(duid);
                             } else {
@@ -613,7 +633,6 @@ impl CameraFeedPanel {
                             }
                         }
 
-                        // ═══════════ SELF-PREVIEW ═══════════════
                         if *cs {
                             ui.add_space(6.0);
                             ui.separator();
@@ -627,13 +646,14 @@ impl CameraFeedPanel {
                                 }
                             });
                             if self.preview_open {
+                                // PERF: request_repaint loop keeps preview live at display refresh rate
                                 if let Some(ref tx) = self.preview_texture {
                                     let sz = tx.size_vec2();
                                     let a = if sz.y > 0.0 { sz.x / sz.y } else { 1.6 };
                                     let avail_w = ui.available_width();
-                                    ui.image(egui::load::SizedTexture {
+                                    ui.image(SizedTexture {
                                         id: tx.id(),
-                                        size: egui::vec2(avail_w, avail_w / a),
+                                        size: vec2(avail_w, avail_w / a),
                                     });
                                     ui.ctx().request_repaint();
                                 } else if self.preview_frames.is_some() {
@@ -653,7 +673,6 @@ impl CameraFeedPanel {
                             }
                         }
                     } else {
-                        // ═══════════ WATCH MODE ════════════════
                         if self.streams.is_empty() {
                             ui.label(
                                 RichText::new("No streams available.")
@@ -678,25 +697,21 @@ impl CameraFeedPanel {
                                 ui.set_min_width(ui.available_width() - 16.0);
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(&display_name).strong());
-                                    ui.with_layout(
-                                        Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            // Fullscreen button
-                                            if ui
-                                                .small_button("⛶")
-                                                .on_hover_text("Fullscreen")
-                                                .clicked()
-                                            {
-                                                self.fullscreen_uid = Some(s.stream_uid.clone());
-                                            }
-                                            let (lbl, col) = if s.is_rtp {
-                                                ("RTP", Color32::from_rgb(100, 200, 100))
-                                            } else {
-                                                ("IROH", Color32::from_rgb(100, 150, 255))
-                                            };
-                                            ui.label(RichText::new(lbl).size(10.0).color(col));
-                                        },
-                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .small_button("⛶")
+                                            .on_hover_text("Fullscreen")
+                                            .clicked()
+                                        {
+                                            self.fullscreen_uid = Some(s.stream_uid.clone());
+                                        }
+                                        let (lbl, col) = if s.is_rtp {
+                                            ("RTP", Color32::from_rgb(100, 200, 100))
+                                        } else {
+                                            ("IROH", Color32::from_rgb(100, 150, 255))
+                                        };
+                                        ui.label(RichText::new(lbl).size(10.0).color(col));
+                                    });
                                 });
 
                                 if s.is_rtp {
@@ -705,20 +720,14 @@ impl CameraFeedPanel {
                                             let sz = tx.size_vec2();
                                             let a = if sz.y > 0.0 { sz.x / sz.y } else { 1.6 };
                                             let w = ui.available_width();
-                                            ui.image(egui::load::SizedTexture {
+                                            ui.image(SizedTexture {
                                                 id: tx.id(),
-                                                size: egui::vec2(w, w / a),
+                                                size: vec2(w, w / a),
                                             });
                                             ui.label({
-                                                let fps = if st.frame_count > 0 {
-                                                    st.frame_count as f64
-                                                        / st.start.elapsed().as_secs_f64().max(0.5)
-                                                } else {
-                                                    0.0
-                                                };
                                                 RichText::new(format!(
                                                     "{} fr ({:.0} fps)",
-                                                    st.frame_count, fps
+                                                    st.frame_count, st.display_fps
                                                 ))
                                                 .size(10.0)
                                                 .color(Color32::GRAY)
@@ -749,7 +758,7 @@ impl CameraFeedPanel {
                                         }
                                     } else if ui
                                         .add(
-                                            egui::Button::new(
+                                            Button::new(
                                                 RichText::new("Watch").color(Color32::WHITE),
                                             )
                                             .fill(Color32::from_rgb(40, 120, 200)),
@@ -768,20 +777,14 @@ impl CameraFeedPanel {
                                             let sz = tx.size_vec2();
                                             let a = if sz.y > 0.0 { sz.x / sz.y } else { 1.6 };
                                             let w = ui.available_width();
-                                            ui.image(egui::load::SizedTexture {
+                                            ui.image(SizedTexture {
                                                 id: tx.id(),
-                                                size: egui::vec2(w, w / a),
+                                                size: vec2(w, w / a),
                                             });
                                             ui.label({
-                                                let fps = if si.frame_count > 0 {
-                                                    si.frame_count as f64
-                                                        / si.start.elapsed().as_secs_f64().max(0.5)
-                                                } else {
-                                                    0.0
-                                                };
                                                 RichText::new(format!(
                                                     "{} fr ({:.0} fps)",
-                                                    si.frame_count, fps
+                                                    si.frame_count, si.display_fps
                                                 ))
                                                 .size(10.0)
                                                 .color(Color32::GRAY)
