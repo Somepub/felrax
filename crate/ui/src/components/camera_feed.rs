@@ -53,6 +53,10 @@ pub struct CameraFeedPanel {
     camera_iframe: i32,
     settings_open: bool,
     camera_max_fps: i32,
+    #[cfg(not(target_os = "android"))]
+    camera_device: usize,
+    #[cfg(not(target_os = "android"))]
+    camera_device_list: Vec<String>,
     mode: u8, // 0 = Stream, 1 = Watch
     callsigns: HashMap<String, String>,
     pending_removal: HashMap<String, Instant>,
@@ -80,6 +84,10 @@ impl CameraFeedPanel {
             camera_iframe: 1,
             settings_open: false,
             camera_max_fps: felrax_core::camera::get_max_fps(),
+            #[cfg(not(target_os = "android"))]
+            camera_device: 0,
+            #[cfg(not(target_os = "android"))]
+            camera_device_list: Vec::new(),
             mode: 0,
             callsigns: HashMap::new(),
             pending_removal: HashMap::new(),
@@ -429,8 +437,33 @@ impl CameraFeedPanel {
                 });
         });
         row(ui, narrow, "Camera:", |ui| {
-            ui.selectable_value(&mut self.camera_front, false, "Back");
-            ui.selectable_value(&mut self.camera_front, true, "Front");
+            #[cfg(target_os = "android")]
+            {
+                ui.selectable_value(&mut self.camera_front, false, "Back");
+                ui.selectable_value(&mut self.camera_front, true, "Front");
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                if self.camera_device_list.is_empty() {
+                    self.camera_device_list = crate::camera::list_cameras();
+                }
+                if self.camera_device_list.is_empty() {
+                    ui.label("No webcam found");
+                } else {
+                    ComboBox::from_id_salt("camera_device")
+                        .selected_text(
+                            self.camera_device_list
+                                .get(self.camera_device)
+                                .cloned()
+                                .unwrap_or_else(|| "Select camera".into()),
+                        )
+                        .show_ui(ui, |ui| {
+                            for (i, name) in self.camera_device_list.iter().enumerate() {
+                                ui.selectable_value(&mut self.camera_device, i, name);
+                            }
+                        });
+                }
+            }
         });
     }
 
@@ -607,6 +640,29 @@ impl CameraFeedPanel {
                                             b, duid, GRPC_HOST, GRPC_PORT, transport, false,
                                         );
                                     }
+                                }
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            {
+                                if *cs {
+                                    crate::camera::start_capture(
+                                        self.camera_device,
+                                        self.camera_width as u32,
+                                        self.camera_height as u32,
+                                        self.camera_fps as u32,
+                                    );
+                                } else {
+                                    crate::camera::stop_capture();
+                                }
+                                let transport = if *rm == 0 {
+                                    felrax_core::felrax_message::StreamTransport::RtpUdp
+                                } else {
+                                    felrax_core::felrax_message::StreamTransport::Webrtc
+                                };
+                                if let Some(b) = pb {
+                                    felrax_core::camera::announce_stream(
+                                        b, duid, "", 0, transport, *cs,
+                                    );
                                 }
                             }
                         }

@@ -1,3 +1,5 @@
+#[cfg(not(target_os = "android"))]
+mod camera;
 mod components;
 mod decode;
 mod overlay;
