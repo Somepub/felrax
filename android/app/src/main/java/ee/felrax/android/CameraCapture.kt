@@ -9,11 +9,7 @@ import androidx.core.content.ContextCompat
 object CameraCapture {
     private const val TAG = "felrax-camera"
 
-    /**
-     * Publish a WebRtcSignal via the Rust HOST_BUS → gRPC → all connected peers.
-     * signal_type: 0=OFFER  1=ANSWER  2=ICE_CANDIDATE  3=LEAVE
-     * JNI: Java_ee_felrax_android_CameraCapture_sendWebRtcSignal in android.rs
-     */
+    // JNI: Java_ee_felrax_android_CameraCapture_sendWebRtcSignal in android.rs
     @JvmStatic
     external fun sendWebRtcSignal(
         signalType: Int,
@@ -22,7 +18,6 @@ object CameraCapture {
         payload: String,
     )
 
-    /** mode: "RTP_UDP" or "WEBRTC" */
     @JvmStatic
     fun start(context: Context, mode: String, host: String, port: Int, uid: String) {
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
@@ -38,13 +33,8 @@ object CameraCapture {
 
         when (mode) {
             "RTP_UDP" -> {
-                CameraWebRtcReceiver.init(context)
                 Log.i(TAG, "Starting RTP/UDP stream (multicast)")
                 CameraRtpSender.start(context)
-            }
-            "WEBRTC" -> {
-                Log.i(TAG, "Starting WebRTC stream")
-                CameraWebRtcSender.start(context, host, port, uid)
             }
             "IROH" -> {
                 Log.i(TAG, "Starting IROH/QUIC stream")
@@ -58,12 +48,10 @@ object CameraCapture {
     fun stop(mode: String) {
         when (mode) {
             "RTP_UDP" -> CameraRtpSender.stop()
-            "WEBRTC"  -> CameraWebRtcSender.stop()
             "IROH"    -> CameraIrohSender.stop()
         }
     }
 
-    /** Open the in-app RTP video viewer Activity. */
     @JvmStatic
     fun openViewer(context: Context,
                    multicastGroup: String = CameraRtpSender.MULTICAST_GROUP,
@@ -71,7 +59,6 @@ object CameraCapture {
         VideoViewActivity.startRtp(context, multicastGroup, rtpPort)
     }
 
-    /** Open a WebRTC stream in the device browser. */
     @JvmStatic
     fun openWebRtcBrowser(context: Context, url: String) {
         VideoViewActivity.startWebRtcBrowser(context, url)
