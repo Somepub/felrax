@@ -108,7 +108,7 @@ object CameraRtpSender {
         val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         val bestRange = fpsRanges
             ?.filter { it.upper <= fps && it.lower <= fps }
-            ?.maxWith(compareBy({ it.upper }, { it.lower }))
+            ?.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
             ?: fpsRanges?.minByOrNull { kotlin.math.abs(it.upper - fps) }
             ?: android.util.Range(30, 30)
         Log.i(TAG, "Camera $cameraId FPS range: $bestRange")

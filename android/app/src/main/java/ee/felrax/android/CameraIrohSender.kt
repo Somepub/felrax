@@ -94,7 +94,7 @@ object CameraIrohSender {
         // Find the best matching FPS range (prefer highest lower bound that matches target)
         val bestRange = fpsRanges
             ?.filter { it.upper <= targetFps && it.lower <= targetFps }
-            ?.maxWith(compareBy({ it.upper }, { it.lower }))
+            ?.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
             ?: fpsRanges?.minByOrNull { kotlin.math.abs(it.upper - targetFps) }
             ?: android.util.Range(30, 30)
         Log.i(TAG, "Requested FPS: $targetFps, using range: $bestRange")

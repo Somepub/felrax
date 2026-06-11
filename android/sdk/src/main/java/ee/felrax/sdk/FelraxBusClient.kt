@@ -36,12 +36,13 @@ class FelraxBusClient private constructor(
         listeners.add(fn)
     }
 
-    fun send(_env: FelraxMessage.Envelope): FelraxMessage.Envelope {
-        Log.i(TAG, "Got new Envelope: {${_env.event}}")
+    fun send(_env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
         val out = bus.sendMessage(busHandle, _env.toByteArray())
-        val env = FelraxMessage.Envelope.parseFrom(out)
-        Log.i(TAG, "Got new Envelope: {${env.event}}")
-        return env
+        if (out == null) {
+            Log.w(TAG, "sendMessage returned null; binder may be disconnected")
+            throw android.os.DeadObjectException("sendMessage returned null")
+        }
+        return FelraxMessage.Envelope.parseFrom(out)
     }
 
     companion object {
