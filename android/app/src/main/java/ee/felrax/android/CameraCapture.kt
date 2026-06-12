@@ -9,7 +9,6 @@ import androidx.core.content.ContextCompat
 object CameraCapture {
     private const val TAG = "felrax-camera"
 
-    // JNI: Java_ee_felrax_android_CameraCapture_sendWebRtcSignal in android.rs
     @JvmStatic
     external fun sendWebRtcSignal(
         signalType: Int,
@@ -20,6 +19,15 @@ object CameraCapture {
 
     @JvmStatic
     fun start(context: Context, mode: String, host: String, port: Int, uid: String) {
+        val streamMode = when (mode) {
+            "RTP_UDP" -> StreamMode.RTP_UDP
+            "IROH" -> StreamMode.IROH
+            else -> { Log.e(TAG, "Unknown mode: $mode"); return }
+        }
+        start(context, streamMode, uid)
+    }
+
+    fun start(context: Context, mode: StreamMode, uid: String) {
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED
         ) {
@@ -31,7 +39,6 @@ object CameraCapture {
             return
         }
 
-        // Ensure battery optimization exemption for long streaming
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
@@ -45,15 +52,14 @@ object CameraCapture {
         } catch (_: Exception) {}
 
         when (mode) {
-            "RTP_UDP" -> {
+            StreamMode.RTP_UDP -> {
                 Log.i(TAG, "Starting RTP/UDP stream (multicast)")
                 CameraRtpSender.start(context)
             }
-            "IROH" -> {
+            StreamMode.IROH -> {
                 Log.i(TAG, "Starting IROH/QUIC stream")
                 CameraIrohSender.start(context, uid)
             }
-            else -> Log.e(TAG, "Unknown mode: $mode")
         }
     }
 

@@ -81,7 +81,6 @@ object HardwareDecoder {
     fun create(width: Int, height: Int): Long {
         ensureGL()
 
-        // Create our own GL texture (not auto-generated, so we know the name)
         val texNames = IntArray(1)
         GLES20.glGenTextures(1, texNames, 0)
         val texName = texNames[0]
@@ -174,15 +173,14 @@ object HardwareDecoder {
         Log.i(TAG, "GPU decoder released id=$id")
     }
 
-    // ── GL rendering ────────────────────────────────────────────────
-
     private fun renderFrame(egl: EglCtx, width: Int, height: Int): ByteArray? {
         if (shaderProgram == 0) {
             shaderProgram = buildShader()
             quadVbo = createQuad()
         }
 
-        // Render at half resolution for faster glReadPixels
+        // rendering with half the rw and rh
+        // TODO:: change this
         val rw = (width + 1) / 2
         val rh = (height + 1) / 2
         GLES20.glViewport(0, 0, rw, rh)
@@ -208,7 +206,6 @@ object HardwareDecoder {
         GLES20.glDisableVertexAttribArray(aPos)
         GLES20.glDisableVertexAttribArray(aTex)
 
-        // Read pixels at half resolution (4x fewer bytes)
         val buf = ByteBuffer.allocateDirect(rw * rh * 4).order(ByteOrder.nativeOrder())
         GLES20.glReadPixels(0, 0, rw, rh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         val rgba = ByteArray(buf.remaining())
@@ -217,8 +214,7 @@ object HardwareDecoder {
         return rgba
     }
 
-    // ── Shaders ──────────────────────────────────────────────────────
-
+    // not 100% sure if I need shaders but at least it works
     private fun buildShader(): Int {
         val vert = """
             attribute vec4 aPos; attribute vec2 aTex;
@@ -264,7 +260,6 @@ object HardwareDecoder {
     }
 
     private fun createQuad(): Int {
-        // Fullscreen quad: pos.xy + tex.uv interleaved
         val verts = floatArrayOf(
             -1f,  1f, 0f, 0f,
             -1f, -1f, 0f, 1f,

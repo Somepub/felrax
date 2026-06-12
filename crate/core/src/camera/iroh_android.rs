@@ -123,7 +123,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraIrohSender_startNode(
                         break;
                     }
                     let incoming = match ep.accept().await {
-                        Some(inc) => inc,
+                        Some(inc) => {
+                            log::info!("iroh sender: got incoming");
+                            inc
+                        }
                         None => {
                             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                             continue;
