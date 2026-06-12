@@ -18,13 +18,11 @@ class FelraxApp : Application() {
             System.loadLibrary("felrax_android")
         } catch (t: Throwable) {}
 
-        // Pre-load HardwareDecoder class (called from Rust/JNI, needs to be in DEX)
         try {
             Class.forName("ee.felrax.android.HardwareDecoder")
-            CameraIrohSender.storeDecoderClass(ee.felrax.android.HardwareDecoder::class.java)
+            CameraIrohSender.storeDecoderClass(HardwareDecoder::class.java)
         } catch (_: Exception) {}
 
-        // Request battery optimization exemption — critical for long streaming sessions
         requestBatteryExemption()
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -41,7 +39,6 @@ class FelraxApp : Application() {
             }
             override fun onActivityPreDestroyed(activity: Activity) {
                 if (activity is android.app.NativeActivity) {
-                    // Kill before onDestroy — android_activity crate deadlocks there
                     Process.killProcess(Process.myPid())
                 }
             }

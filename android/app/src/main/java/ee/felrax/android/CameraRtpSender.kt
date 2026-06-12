@@ -6,7 +6,6 @@ import android.hardware.camera2.*
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import android.media.MediaFormat.*
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
@@ -24,17 +23,21 @@ object CameraRtpSender {
     const val MULTICAST_GROUP = "239.1.1.100"
     const val RTP_PORT = 5004
     private const val MAX_PAYLOAD = 1200
+    private const val RTP_CLOCK = 90_000L
+    private const val ENCODE_TIMEOUT_US = 10_000L
+    private const val LOG_INTERVAL_MS = 5_000L
+    private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60 * 1000L
 
-    private var cameraThread: HandlerThread? = null
-    private var cameraDevice: CameraDevice? = null
-    private var captureSession: CameraCaptureSession? = null
-    private var codec: MediaCodec? = null
+    private var thread: HandlerThread? = null
+    private var session: StreamingSession? = null
     private var socket: MulticastSocket? = null
     private var encodeThread: Thread? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var codec: MediaCodec? = null
+    private var inputSurface: android.view.Surface? = null
 
     @Volatile var running = false
-    private var fps = 15
+    private var cfg: CameraConfig? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var seqNum = 0
@@ -42,100 +45,104 @@ object CameraRtpSender {
     private val ssrc = Random().nextInt()
     private var spsNal: ByteArray? = null
     private var ppsNal: ByteArray? = null
-
     private val inetGroup: InetAddress = InetAddress.getByName(MULTICAST_GROUP)
 
     fun start(context: Context) {
         if (running) return
         running = true
+        cfg = CameraConfig.load()
+        val c = cfg!!
+        Log.i(TAG, "RTP settings: ${c.width}x${c.height} @${c.fps}fps ${c.bitrate/1000}kbps")
+        setupMulticast(context)
+        acquireWakeLock(context)
+        setupEncoder(c)
+        setupCamera(context, c)
+    }
 
-        fps = CameraIrohSender.getTargetFps()
-        val bitrate = CameraIrohSender.getTargetBitrate()
-        val width = CameraIrohSender.getTargetWidth()
-        val height = CameraIrohSender.getTargetHeight()
-        val iframe = CameraIrohSender.getIFrameInterval()
-        val cameraFacing = if (CameraIrohSender.isFrontCamera())
-            CameraCharacteristics.LENS_FACING_FRONT
-        else CameraCharacteristics.LENS_FACING_BACK
-        Log.i(TAG, "RTP settings: ${width}x${height} @${fps}fps ${bitrate/1000}kbps")
+    fun stop() {
+        running = false
+        spsNal = null; ppsNal = null
+        val s = session; val t = thread
+        session = null; thread = null
+        safely { s?.captureSession?.stopRepeating() }
+        safely { s?.captureSession?.close() }
+        safely { s?.camera?.close() }
+        safely { s?.codec?.stop(); s?.codec?.release() }
+        safely { socket?.close() }
+        multicastLock?.release(); multicastLock = null
+        safely { wakeLock?.release() }; wakeLock = null
+        t?.quitSafely()
+        Log.i(TAG, "RTP sender stopped")
+    }
 
-        val wm = context.applicationContext
-            .getSystemService(Context.WIFI_SERVICE) as WifiManager
-        try {
+    private fun setupMulticast(context: Context) {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        safely {
             multicastLock = wm.createMulticastLock("felrax-rtp-send").also {
                 it.setReferenceCounted(false)
                 it.acquire()
             }
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Multicast lock permission denied – add CHANGE_WIFI_MULTICAST_STATE", e)
-            running = false
-            return
         }
+        safely { socket = MulticastSocket().also {
+            it.timeToLive = 4
+            it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
+        } }
+    }
 
+    private fun acquireWakeLock(context: Context) {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "felrax:rtp-camera")
-        wakeLock?.acquire()
+        wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS)
+    }
 
-        val thread = HandlerThread("rtp-cam").also { it.start() }
-        cameraThread = thread
-        val handler = Handler(thread.looper)
-
-        val format = createVideoFormat("video/avc", width, height).apply {
-            setInteger(KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(KEY_BIT_RATE, bitrate)
-            setInteger(KEY_FRAME_RATE, fps)
-            setInteger(KEY_I_FRAME_INTERVAL, iframe)
+    private fun setupEncoder(cfg: CameraConfig) {
+        val fmt = MediaFormat.createVideoFormat("video/avc", cfg.width, cfg.height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, cfg.bitrate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, cfg.fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, cfg.iFrameInterval)
         }
         val c = MediaCodec.createEncoderByType("video/avc")
-        c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val encoderSurface = c.createInputSurface()
+        c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        inputSurface = c.createInputSurface()
         c.start()
-        codec = c
-
-        try {
-            socket = MulticastSocket().also {
-                it.timeToLive = 4
-                // Enable loopback so receiver on same device sees multicast
-                it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
-            }
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Multicast socket permission denied", e)
-            running = false
-            return
-        }
-
         encodeThread = Thread(::encodeLoop).also { it.name = "rtp-encode"; it.start() }
+        codec = c
+    }
 
-        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val cameraId = manager.cameraIdList.firstOrNull { id ->
-            manager.getCameraCharacteristics(id)
-                .get(CameraCharacteristics.LENS_FACING) == cameraFacing
-        } ?: manager.cameraIdList.first()
+    private fun setupCamera(context: Context, cfg: CameraConfig) {
+        val t = HandlerThread("rtp-cam").also { it.start() }
+        thread = t; val handler = Handler(t.looper)
+        val surface = inputSurface!!
+        val cdc = codec!!
+        val facing = if (cfg.frontCamera) CameraCharacteristics.LENS_FACING_FRONT
+                     else CameraCharacteristics.LENS_FACING_BACK
+        val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val camId = mgr.cameraIdList.firstOrNull { id ->
+            mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == facing
+        } ?: mgr.cameraIdList.first()
 
-        val chars = manager.getCameraCharacteristics(cameraId)
+        val chars = mgr.getCameraCharacteristics(camId)
         val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         val bestRange = fpsRanges
-            ?.filter { it.upper <= fps && it.lower <= fps }
+            ?.filter { it.upper <= cfg.fps && it.lower <= cfg.fps }
             ?.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
-            ?: fpsRanges?.minByOrNull { kotlin.math.abs(it.upper - fps) }
+            ?: fpsRanges?.minByOrNull { kotlin.math.abs(it.upper - cfg.fps) }
             ?: android.util.Range(30, 30)
-        Log.i(TAG, "Camera $cameraId FPS range: $bestRange")
+        Log.i(TAG, "Camera $camId FPS range: $bestRange")
 
-        try {
-            manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+        safely {
+            mgr.openCamera(camId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
-                    cameraDevice = camera
-                    camera.createCaptureSession(listOf(encoderSurface),
+                    camera.createCaptureSession(listOf(surface),
                         object : CameraCaptureSession.StateCallback() {
-                            override fun onConfigured(session: CameraCaptureSession) {
-                                captureSession = session
-                                val req = camera
-                                    .createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
-                                    .apply {
-                                        addTarget(encoderSurface)
-                                        set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
-                                    }.build()
-                                session.setRepeatingRequest(req, null, handler)
+                            override fun onConfigured(s: CameraCaptureSession) {
+                                session = StreamingSession(camera, s, cdc)
+                                val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                                    addTarget(surface)
+                                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
+                                }.build()
+                                s.setRepeatingRequest(req, null, handler)
                                 Log.i(TAG, "RTP multicast: $MULTICAST_GROUP:$RTP_PORT")
                             }
                             override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -146,10 +153,6 @@ object CameraRtpSender {
                 override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
                 override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
             }, handler)
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Camera permission denied", e)
-            running = false
-            return
         }
     }
 
@@ -157,20 +160,22 @@ object CameraRtpSender {
         val info = MediaCodec.BufferInfo()
         var frameCount = 0
         var lastLog = System.currentTimeMillis()
+        val fps = cfg?.fps ?: 15
         while (running) {
-            val idx = codec!!.dequeueOutputBuffer(info, 10_000L)
+            val cdc = codec ?: break
+            val idx = cdc.dequeueOutputBuffer(info, ENCODE_TIMEOUT_US)
             if (idx < 0) continue
-            val buf = codec!!.getOutputBuffer(idx)!!
             val data = ByteArray(info.size)
-            buf.get(data)
-            codec!!.releaseOutputBuffer(idx, false)
+            cdc.getOutputBuffer(idx)!!.get(data)
+            cdc.releaseOutputBuffer(idx, false)
 
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                extractSpsAndPps(data); continue
+                H264Utils.extractSpsPps(data, onSps = { spsNal = it }, onPps = { ppsNal = it })
+                continue
             }
             frameCount++
             val now = System.currentTimeMillis()
-            if (now - lastLog > 5000) {
+            if (now - lastLog > LOG_INTERVAL_MS) {
                 Log.i(TAG, "RTP encodeLoop: $frameCount frames, fps=$fps")
                 lastLog = now
             }
@@ -179,13 +184,12 @@ object CameraRtpSender {
                 spsNal?.let { CameraIrohSender.pushPreviewNal(it); sendNalUnit(it, false) }
                 ppsNal?.let { CameraIrohSender.pushPreviewNal(it); sendNalUnit(it, false) }
             }
-            val dataNals = splitAnnexB(data)
-            for ((i, nal) in dataNals.withIndex()) {
-                val isLastNal = i == dataNals.size - 1
+            val nals = H264Utils.splitAnnexB(data)
+            for ((i, nal) in nals.withIndex()) {
                 CameraIrohSender.pushPreviewNal(nal)
-                sendNalUnit(nal, isLastNal)
+                sendNalUnit(nal, i == nals.size - 1)
             }
-            rtpTs += 90_000L / fps
+            rtpTs += RTP_CLOCK / fps
         }
     }
 
@@ -224,41 +228,5 @@ object CameraRtpSender {
         pkt[6] = (rtpTs shr 8).toByte();  pkt[7] = rtpTs.toByte()
         pkt[8] = (ssrc shr 24).toByte();  pkt[9] = (ssrc shr 16).toByte()
         pkt[10] = (ssrc shr 8).toByte();  pkt[11] = ssrc.toByte()
-    }
-
-    private fun extractSpsAndPps(data: ByteArray) {
-        for (nal in splitAnnexB(data)) when (nal[0].toInt() and 0x1F) {
-            7 -> spsNal = nal; 8 -> ppsNal = nal
-        }
-    }
-
-    private fun splitAnnexB(data: ByteArray): List<ByteArray> {
-        val out = mutableListOf<ByteArray>()
-        var start = -1; var i = 0
-        while (i <= data.size - 3) {
-            val sc3 = data[i] == 0.toByte() && data[i+1] == 0.toByte() && data[i+2] == 1.toByte()
-            val sc4 = i+3 < data.size && sc3.not() && data[i] == 0.toByte() && data[i+1] == 0.toByte() && data[i+2] == 0.toByte() && data[i+3] == 1.toByte()
-            if (sc3 || sc4) {
-                if (start >= 0) out.add(data.sliceArray(start until i))
-                start = if (sc4) i+4 else i+3; i = start
-            } else i++
-        }
-        if (start >= 0 && start < data.size) out.add(data.sliceArray(start until data.size))
-        return out.filter { it.isNotEmpty() }
-    }
-
-    fun stop() {
-        running = false
-        spsNal = null; ppsNal = null
-        try { captureSession?.stopRepeating() } catch (_: Exception) {}
-        try { captureSession?.close()         } catch (_: Exception) {}
-        try { cameraDevice?.close()           } catch (_: Exception) {}
-        try { codec?.stop(); codec?.release() } catch (_: Exception) {}
-        try { socket?.close()                 } catch (_: Exception) {}
-        multicastLock?.release(); multicastLock = null
-        try { wakeLock?.release() } catch (_: Exception) {}
-        wakeLock = null
-        cameraThread?.quitSafely(); cameraThread = null
-        Log.i(TAG, "RTP sender stopped")
     }
 }

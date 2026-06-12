@@ -31,6 +31,7 @@ struct RtpStream {
 struct IrohStream {
     frames: crossbeam_channel::Receiver<crate::rtp_receiver::RgbaFrame>,
     stop: Arc<AtomicBool>,
+    ticket: Vec<u8>,
     texture: Option<TextureHandle>,
     frame_count: u64,
     start: Instant,
@@ -317,23 +318,33 @@ impl CameraFeedPanel {
 
     pub fn on_iroh_offer(&mut self, sig: felrax_core::felrax_message::WebRtcSignal) {
         log::info!("IROH offer from={}", sig.from_uid);
-        if let Some(old) = self.iroh.remove(&sig.from_uid) {
-            old.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-            log::info!("IROH stopping old stream from {}", sig.from_uid);
-        }
-        let (ft, fr) = crossbeam_channel::bounded(240);
-        let stop = Arc::new(AtomicBool::new(false));
-        let uid = sig.from_uid.clone();
         let ticket_bytes = match base64::Engine::decode(
             &base64::engine::general_purpose::STANDARD,
             sig.payload.as_bytes(),
         ) {
             Ok(b) => b,
             Err(e) => {
-                log::error!("IROH base64 decode failed from {}: {e}", uid);
+                log::error!("IROH base64 decode failed from {}: {e}", sig.from_uid);
                 return;
             }
         };
+        if let Some(existing) = self.iroh.get(&sig.from_uid) {
+            if existing.ticket == ticket_bytes {
+                log::debug!("IROH duplicate offer from {} skipped", sig.from_uid);
+                return;
+            }
+            existing
+                .stop
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            log::info!(
+                "IROH restarting stream from {} (ticket changed)",
+                sig.from_uid
+            );
+        }
+        let (ft, fr) = crossbeam_channel::bounded(240);
+        let stop = Arc::new(AtomicBool::new(false));
+        let uid = sig.from_uid.clone();
+        let ticket = ticket_bytes.clone();
         let st = stop.clone();
         std::thread::spawn(move || crate::decode::run_receiver(uid, ticket_bytes, ft, st));
         self.iroh.insert(
@@ -341,6 +352,7 @@ impl CameraFeedPanel {
             IrohStream {
                 frames: fr,
                 stop,
+                ticket,
                 texture: None,
                 frame_count: 0,
                 start: Instant::now(),

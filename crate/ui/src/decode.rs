@@ -581,11 +581,21 @@ async fn receive(
         .context("connect")?;
     log::info!("[{sender_uid}] connected");
 
-    let (send, mut recv) = tokio::time::timeout(Duration::from_secs(15), conn.accept_bi())
-        .await
-        .context("accept_bi timed out after 15s")?
-        .context("accept_bi")?;
-    log::info!("[{sender_uid}] stream accepted");
+    let (send, mut recv) = loop {
+        match tokio::time::timeout(Duration::from_secs(10), conn.accept_bi()).await {
+            Ok(Ok(streams)) => {
+                log::info!("[{sender_uid}] stream accepted");
+                break streams;
+            }
+            Ok(Err(e)) => {
+                log::warn!("[{sender_uid}] accept_bi error: {e}, retrying...");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            Err(_) => {
+                log::warn!("[{sender_uid}] accept_bi timed out, retrying...");
+            }
+        }
+    };
     let _ = &send;
 
     let (nal_tx, nal_rx) = crossbeam_channel::bounded::<Vec<u8>>(256);
