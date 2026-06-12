@@ -10,6 +10,7 @@ import android.media.MediaFormat.*
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.util.Log
 import java.net.DatagramPacket
 import java.net.InetAddress
@@ -34,6 +35,7 @@ object CameraRtpSender {
 
     @Volatile var running = false
     private var fps = 15
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private var seqNum = 0
     private var rtpTs = 0L
@@ -69,6 +71,10 @@ object CameraRtpSender {
             running = false
             return
         }
+
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "felrax:rtp-camera")
+        wakeLock?.acquire()
 
         val thread = HandlerThread("rtp-cam").also { it.start() }
         cameraThread = thread
@@ -250,6 +256,8 @@ object CameraRtpSender {
         try { codec?.stop(); codec?.release() } catch (_: Exception) {}
         try { socket?.close()                 } catch (_: Exception) {}
         multicastLock?.release(); multicastLock = null
+        try { wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
         cameraThread?.quitSafely(); cameraThread = null
         Log.i(TAG, "RTP sender stopped")
     }

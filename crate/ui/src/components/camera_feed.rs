@@ -612,7 +612,8 @@ impl CameraFeedPanel {
                             .clicked()
                         {
                             *cs = !*cs;
-                            if *cs {
+                            // Preview decoder: only start if panel will be open
+                            if *cs && self.preview_open {
                                 self.start_preview_decoder(duid);
                             } else {
                                 self.stop_preview_decoder();
@@ -666,28 +667,31 @@ impl CameraFeedPanel {
                                 }
                             }
                         }
-                        // Re-announce every 10s so late-joining clients see the stream
+                        // Re-announce every 5s for late-joining viewers
                         if *cs && pb.is_some() {
                             let now = Instant::now();
                             let reannounce = match self.last_announce {
-                                Some(t) => now.duration_since(t).as_secs() > 10,
+                                Some(t) => now.duration_since(t).as_secs() >= 5,
                                 None => true,
                             };
                             if reannounce {
                                 self.last_announce = Some(now);
-                                #[cfg(target_os = "android")]
-                                {
-                                    use felrax_core::camera::android::{GRPC_HOST, GRPC_PORT};
-                                    let transport = if *rm == 0 {
-                                        felrax_core::felrax_message::StreamTransport::RtpUdp
-                                    } else {
-                                        felrax_core::felrax_message::StreamTransport::Webrtc
-                                    };
-                                    if let Some(b) = pb {
-                                        felrax_core::camera::announce_stream(
-                                            b, duid, GRPC_HOST, GRPC_PORT, transport, true,
-                                        );
-                                    }
+                                let transport = if *rm == 0 {
+                                    felrax_core::felrax_message::StreamTransport::RtpUdp
+                                } else {
+                                    felrax_core::felrax_message::StreamTransport::Webrtc
+                                };
+                                if let Some(b) = pb {
+                                    #[cfg(target_os = "android")]
+                                    let (host, port) = (
+                                        felrax_core::camera::android::GRPC_HOST,
+                                        felrax_core::camera::android::GRPC_PORT,
+                                    );
+                                    #[cfg(not(target_os = "android"))]
+                                    let (host, port) = ("", 0);
+                                    felrax_core::camera::announce_stream(
+                                        b, duid, host, port, transport, true,
+                                    );
                                 }
                             }
                         }
@@ -702,6 +706,11 @@ impl CameraFeedPanel {
                                     .clicked()
                                 {
                                     self.preview_open = !self.preview_open;
+                                    if self.preview_open {
+                                        self.start_preview_decoder(duid);
+                                    } else {
+                                        self.stop_preview_decoder();
+                                    }
                                 }
                             });
                             if self.preview_open {

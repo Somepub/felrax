@@ -31,6 +31,19 @@ object CameraCapture {
             return
         }
 
+        // Ensure battery optimization exemption for long streaming
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = android.net.Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                Log.i(TAG, "Requesting battery exemption before streaming")
+            }
+        } catch (_: Exception) {}
+
         when (mode) {
             "RTP_UDP" -> {
                 Log.i(TAG, "Starting RTP/UDP stream (multicast)")
