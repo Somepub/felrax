@@ -89,7 +89,6 @@
             android:name=".FelraxLocationService"
             android:enabled="true"
             android:exported="false"
-            android:process=":location"
             android:foregroundServiceType="location"
         />
     </application>
