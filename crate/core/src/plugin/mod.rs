@@ -42,7 +42,7 @@ use std::sync::{Arc, OnceLock};
 use crate::{device::Device, plugin::bus::PluginBus};
 
 // Global HOST_BUS used by IPC/JNI entrypoints to reach the host bus.
-static HOST_BUS: OnceLock<Arc<PluginBus>> = OnceLock::new();
+pub(crate) static HOST_BUS: OnceLock<Arc<PluginBus>> = OnceLock::new();
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {

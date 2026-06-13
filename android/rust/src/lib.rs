@@ -3,6 +3,7 @@ use android_activity::AndroidApp;
 
 use egui_wgpu::WgpuSetup;
 use felrax_core::android_ime::{AndroidImeContext, AndroidImeEditableHandler};
+use felrax_core::util::jni::init_activity_jni;
 use felrax_core::{
     device::Device,
     gps::{GpsLocation, GpsManager},
@@ -40,9 +41,10 @@ impl AndroidImeEditableHandler for EguiImeHandler {
 
 #[no_mangle]
 pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Debug));
+    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
 
     init_discovery_from_app(&app);
+    init_activity_jni(&app);
     let data_dir = app.internal_data_path().unwrap();
     let device = Device::new(&data_dir);
     let plugin_bus = init_host_bus(&device);
@@ -78,18 +80,20 @@ pub fn android_main(app: AndroidApp) {
         )
     };
 
+    let self_placed: felrax_ui::SelfPlacedHandle =
+        std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
+
     let draw_handler = create_draw_handler(
         draw_meta,
         drawing_in_progress,
         layer_manager.clone(),
         Some(plugin_bus.clone()),
-        device.clone(),
     );
     let marker_handler = create_marker_handler(
         marker_meta,
         layer_manager.clone(),
         Some(plugin_bus.clone()),
-        device.clone(),
+        Some(self_placed.clone()),
     );
     let graphic_handler = create_graphic_handler(graphic_meta, layer_manager.clone());
     let feature_action_handler =
@@ -189,6 +193,7 @@ pub fn android_main(app: AndroidApp) {
                 menu_state.clone(),
                 device.clone(),
                 Some(plugin_bus.clone()),
+                self_placed.clone(),
             ))
         })
         .init()

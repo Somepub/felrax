@@ -163,6 +163,12 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
     }
 }
 
+/// Maps local FeatureId → network UID, for features placed by this device.
+/// Shared between the marker handler (writes) and FeatureActionPopup (reads).
+pub type SelfPlacedHandle = std::sync::Arc<
+    parking_lot::RwLock<std::collections::HashMap<galileo::layer::FeatureId, String>>,
+>;
+
 pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
     let dpi_scale = map.view().dpi_scale_factor();
     #[allow(unused_mut)]
@@ -194,6 +200,10 @@ pub struct Overlay {
     pub selection_items: SelectionItemsHandle,
     pub pli: PliHandle,
     pub chat: ChatHandle,
+    pub active_streams:
+        std::collections::HashMap<String, felrax_core::felrax_message::StreamAnnounce>,
+    /// Incoming IROH connection offers queued for the UI to consume.
+    pub pending_iroh_signals: Vec<felrax_core::felrax_message::WebRtcSignal>,
 }
 
 pub type OverlayHandle = Arc<RwLock<Overlay>>;
@@ -241,6 +251,8 @@ impl Overlay {
             selection_items: Arc::new(RwLock::new(HashMap::new())),
             pli,
             chat,
+            active_streams: std::collections::HashMap::new(),
+            pending_iroh_signals: Vec::new(),
         }
     }
 

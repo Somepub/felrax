@@ -36,6 +36,9 @@ message Command {
     AddFeature add_feature = 1;
     RemoveFeature remove_feature = 2;
     ChatMessage chat_message = 3;
+    VideoFrame video_frame = 4;
+    StreamAnnounce stream_announce = 5;
+    WebRtcSignal webrtc_signal = 6;
   }
 }
 
@@ -44,6 +47,9 @@ message Event {
     FeatureAdded feature_added = 1;
     FeatureRemoved feature_removed = 2;
     ChatMessage chat_message = 3;
+    VideoFrame video_frame = 4;
+    StreamAnnounce stream_announce = 5;
+    WebRtcSignal webrtc_signal = 6;
   }
 }
 
@@ -128,6 +134,47 @@ message ChatMessage {
   string recipient_uid = 2;
   string message = 3;
   google.protobuf.Timestamp ts = 4;
+}
+
+enum StreamTransport {
+  WEBRTC = 0;
+  RTP_UDP = 1;
+}
+
+message StreamAnnounce {
+  string stream_uid = 1;
+  bool active = 2;
+  StreamTransport transport = 3;
+  // WebRTC: stream_url points at the WHIP/player endpoint
+  string stream_url = 4;
+  // RTP/UDP: multicast group + port
+  string multicast_group = 5;
+  int32 rtp_port = 6;
+  // Sender LAN IP for unicast H.264 (viewers connect directly).
+  string sender_ip = 7;
+}
+
+message WebRtcSignal {
+  string from_uid = 1;
+  string to_uid = 2; // empty = broadcast
+  WebRtcSignalType type = 3;
+  string payload = 4;
+  int64 ts_ms = 5; // unix millis — receivers ignore signals older than 60s
+}
+
+enum WebRtcSignalType {
+  OFFER = 0;
+  ANSWER = 1;
+  ICE_CANDIDATE = 2;
+  LEAVE = 3;
+}
+
+message VideoFrame {
+  string stream_uid = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  bytes jpeg_data = 4;
+  uint64 frame_seq = 5;
 }
 
 service FelraxBus {
