@@ -1,4 +1,5 @@
 use crate::felrax_message::Envelope;
+use crate::felrax_message::FetchRequest;
 use crate::felrax_message::felrax_bus_client::FelraxBusClient;
 
 use anyhow::{Context, Result};
@@ -9,6 +10,35 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 use tonic::transport::Channel;
+
+pub async fn fetch_messages(
+    addr: &str,
+    types: Vec<String>,
+    since_unix_ms: u64,
+    limit: u32,
+) -> Result<Vec<Envelope>> {
+    let url = format!("http://{}", addr);
+    let channel = Channel::from_shared(url)
+        .context("invalid grpc url")?
+        .connect()
+        .await
+        .context("failed to connect for fetch")?;
+    let mut client = FelraxBusClient::new(channel);
+
+    let req = tonic::Request::new(FetchRequest {
+        message_types: types,
+        since_unix_ms,
+        limit,
+    });
+
+    let mut stream = client.fetch(req).await?.into_inner();
+    let mut results = Vec::new();
+    while let Some(env) = stream.message().await? {
+        results.push(env);
+    }
+    info!("fetched {} historical messages", results.len());
+    Ok(results)
+}
 
 pub struct GrpcClient {
     tx: mpsc::UnboundedSender<Envelope>,

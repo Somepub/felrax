@@ -70,10 +70,30 @@ class NetworkPluginService : Service() {
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to send queued env", t)
                         pendingCommands.addFirst(env)
-                        busClient = null   // ← NEW: dead on arrival, let retry handle it
+                        busClient = null
                         break
                     }
                 }
+
+                val tenMinAgo = System.currentTimeMillis() - 10 * 60 * 1000
+                client.fetch(
+                    types = listOf("pli", "chat_message", "stream_announce"),
+                    sinceUnixMs = tenMinAgo,
+                    limit = 0,
+                    onEnvelope = { env ->
+                        val cmdEnv = eventToCommand(env)
+                        if (cmdEnv != null) {
+                            try {
+                                _client.send(cmdEnv)
+                            } catch (t: Throwable) {
+                                Log.e(TAG, "Failed to send fetched env", t)
+                            }
+                        }
+                    },
+                    onError = { t ->
+                        Log.e(TAG, "Fetch failed, continuing with live stream", t)
+                    }
+                )
 
                 _client.addEventListener { envelope ->
                     Log.d(TAG, "Sending bus env to grpc: ${envelope.uid}")

@@ -2018,6 +2018,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "felrax-bus-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "env_logger",
+ "futures",
+ "log",
+ "prost 0.14.3",
+ "prost-types 0.14.3",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "uuid",
+]
+
+[[package]]
 name = "felrax-desktop"
 version = "0.1.0"
 dependencies = [
