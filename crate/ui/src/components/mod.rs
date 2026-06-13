@@ -99,7 +99,7 @@ pub fn safe_insets() -> (f32, f32, f32, f32) {
 pub struct UiState {
     pub show_camera_feed: bool,
     pub camera_sending: bool,
-    pub stream_mode: u8, // 0=RTP/UDP, 1=IROH/QUIC
+    pub stream_mode: u8, // 0=Local (RTP/UDP), 1=Public (IROH/QUIC)
     pub show_tiles_overlay: bool,
     pub show_draw_selection: bool,
     pub show_marker_selection: bool,

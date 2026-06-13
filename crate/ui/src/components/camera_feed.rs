@@ -628,14 +628,14 @@ impl CameraFeedPanel {
                         let narrow = cfg!(target_os = "android")
                             && ui.ctx().screen_rect().height() > ui.ctx().screen_rect().width();
                         if narrow {
-                            ui.label("Protocol:");
+                            ui.label("Mode:");
                         }
                         ui.horizontal(|ui| {
                             if !narrow {
-                                ui.label("Protocol:");
+                                ui.label("Mode:");
                             }
-                            ui.selectable_value(rm, 1, "IROH");
-                            ui.selectable_value(rm, 0, "RTP");
+                            ui.selectable_value(rm, 1, "Public");
+                            ui.selectable_value(rm, 0, "Local");
                         });
                         self.show_stream_settings(ui);
                         ui.add_space(4.0);
@@ -820,9 +820,9 @@ impl CameraFeedPanel {
                                             self.fullscreen_uid = Some(s.stream_uid.clone());
                                         }
                                         let (lbl, col) = if s.is_rtp {
-                                            ("RTP", Color32::from_rgb(100, 200, 100))
+                                            ("Local", Color32::from_rgb(100, 200, 100))
                                         } else {
-                                            ("IROH", Color32::from_rgb(100, 150, 255))
+                                            ("Public", Color32::from_rgb(100, 150, 255))
                                         };
                                         ui.label(RichText::new(lbl).size(10.0).color(col));
                                     });
