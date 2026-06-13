@@ -487,6 +487,7 @@ impl SmartSidebarWidget {
         map: &mut galileo::Map,
         plugin_bus: Option<&felrax_core::plugin::bus::PluginBus>,
         device_uid: &str,
+        self_placed: Option<&crate::overlay::SelfPlacedHandle>,
     ) {
         use galileo_types::cartesian::CartesianPoint2d as _;
 
@@ -570,13 +571,17 @@ impl SmartSidebarWidget {
                                     return;
                                 }
 
+                                let uid = marker_id.uuid_string();
+                                if let Some(sp) = self_placed {
+                                    sp.write().insert(marker_id, uid.clone());
+                                }
                                 for group_id in groups {
                                     let env = crate::overlay::marker::feature_added_milsymbol(
                                         device_uid,
-                                        &marker_id.uuid_string(),
+                                        &uid,
                                         position.x(),
                                         position.y(),
-                                        size as f32,
+                                        19.0f32,
                                         &payload.sidc,
                                         group_id,
                                     );

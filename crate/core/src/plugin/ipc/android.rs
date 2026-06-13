@@ -1,7 +1,7 @@
-use crate::plugin::get_host_bus;
+use crate::plugin::HOST_BUS;
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JClass},
+    objects::{JByteArray, JClass, JString, JValue},
     sys::jbyteArray,
 };
 use std::panic::AssertUnwindSafe;
@@ -21,11 +21,92 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let out = get_host_bus().submit_message(&in_bytes);
+    // HOST_BUS may be None if the network plugin reconnects via Binder before
+    // android_main has had a chance to call init_host_bus (e.g. after a crash
+    // restart).  Return null rather than panicking — the plugin will retry.
+    let Some(bus) = HOST_BUS.get() else {
+        return std::ptr::null_mut();
+    };
+
+    let out = bus.submit_message(&in_bytes);
 
     match env.byte_array_from_slice(&out) {
         Ok(arr) => arr.into_raw(),
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Called from Kotlin (CameraIrohSender) to broadcast an IROH connection ticket
+/// through the host PluginBus.
+/// signal_type: 0=OFFER  1=ANSWER  2=ICE_CANDIDATE  3=LEAVE
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
+    mut env: JNIEnv,
+    _class: JClass,
+    signal_type: i32,
+    from_uid: JString,
+    to_uid: JString,
+    payload: JString,
+) {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Some(bus) = HOST_BUS.get() else {
+            return;
+        };
+
+        let from: String = env
+            .get_string(&from_uid)
+            .map(|s| s.into())
+            .unwrap_or_default();
+        let to: String = env
+            .get_string(&to_uid)
+            .map(|s| s.into())
+            .unwrap_or_default();
+        let pay: String = env
+            .get_string(&payload)
+            .map(|s| s.into())
+            .unwrap_or_default();
+
+        use crate::felrax_message::{
+            Command, Envelope, Version, WebRtcSignal, WebRtcSignalType, command, envelope,
+        };
+        use prost::Message;
+        use prost_types::Timestamp;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let d = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let sig_type = match signal_type {
+            0 => WebRtcSignalType::Offer,
+            1 => WebRtcSignalType::Answer,
+            2 => WebRtcSignalType::IceCandidate,
+            _ => WebRtcSignalType::Leave,
+        };
+
+        let env_msg = Envelope {
+            version: Version::Version1 as i32,
+            uid: uuid::Uuid::new_v4().to_string(),
+            ts: Some(Timestamp {
+                seconds: d.as_secs() as i64,
+                nanos: 0,
+            }),
+            sender_uid: from.clone(),
+            group: 0,
+            body: Some(envelope::Body::Command(Command {
+                cmd: Some(command::Cmd::WebrtcSignal(WebRtcSignal {
+                    from_uid: from,
+                    to_uid: to,
+                    r#type: sig_type as i32,
+                    payload: pay,
+                    ts_ms: d.as_millis() as i64,
+                })),
+            })),
+        };
+
+        bus.publish_event(env_msg);
+    }));
+    if result.is_err() {
+        log::error!("sendWebRtcSignal panic");
     }
 }
 
@@ -36,7 +117,10 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pollEvent(
     _bus_handle: i64,
 ) -> jbyteArray {
     let res = catch_unwind(AssertUnwindSafe(|| {
-        let Some(out) = get_host_bus().try_poll_event_bytes() else {
+        let Some(bus) = HOST_BUS.get() else {
+            return std::ptr::null_mut();
+        };
+        let Some(out) = bus.try_poll_event_bytes() else {
             return std::ptr::null_mut();
         };
         match env.byte_array_from_slice(&out) {

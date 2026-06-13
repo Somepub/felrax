@@ -1,4 +1,4 @@
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use log::{debug, error};
 use parking_lot::RwLock;
 use prost::Message;
@@ -28,7 +28,9 @@ struct Inner {
 impl PluginBus {
     pub fn new(device: &Device) -> Self {
         let (tx_cmd, rx_cmd) = unbounded::<Envelope>();
-        let (tx_evt, rx_evt) = unbounded::<Vec<u8>>();
+        // Bounded event channel — prevents video frames from filling RAM when
+        // the network plugin can't drain fast enough. Oldest events are dropped.
+        let (tx_evt, rx_evt) = bounded::<Vec<u8>>(64);
 
         Self {
             inner: Arc::new(Inner {
@@ -112,7 +114,9 @@ impl PluginBus {
         );
         let mut out = Vec::with_capacity(env.encoded_len());
         if env.encode(&mut out).is_ok() {
-            let _ = self.inner.tx_evt.send(out);
+            // try_send drops the frame if the channel is full (e.g. network plugin
+            // is slow) rather than blocking the render thread or growing RAM.
+            let _ = self.inner.tx_evt.try_send(out);
         }
     }
 

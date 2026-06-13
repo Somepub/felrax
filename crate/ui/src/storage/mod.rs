@@ -11,6 +11,8 @@ pub struct AppStorage {
     pub chat_history: AHashMap<String, Vec<ChatMessage>>,
     #[serde(default)]
     pub chat_seen_uids: HashSet<String>,
+    #[serde(default)]
+    pub deleted_feature_uids: HashSet<String>,
 }
 
 impl Default for AppStorage {
@@ -20,6 +22,7 @@ impl Default for AppStorage {
             enabled_plugins: HashSet::new(),
             chat_history: AHashMap::new(),
             chat_seen_uids: HashSet::new(),
+            deleted_feature_uids: HashSet::new(),
         }
     }
 }

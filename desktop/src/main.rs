@@ -28,6 +28,14 @@ fn load_icon() -> IconData {
 }
 
 fn main() {
+    env_logger::builder()
+        .filter_module("iroh", log::LevelFilter::Warn)
+        .filter_module("iroh_router", log::LevelFilter::Warn)
+        .filter_module("tracing", log::LevelFilter::Error)
+        .filter_module("noq_udp", log::LevelFilter::Error)
+        .filter_level(log::LevelFilter::Info)
+        .init();
+
     #[cfg(debug_assertions)]
     let cache_path = PathBuf::from(".tile_cache");
     #[cfg(not(debug_assertions))]
@@ -76,18 +84,20 @@ fn main() {
         )
     };
 
+    let self_placed: felrax_ui::SelfPlacedHandle =
+        std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
+
     let draw_handler = create_draw_handler(
         draw_meta,
         drawing_in_progress,
         layer_manager.clone(),
         Some(plugin_bus.clone()),
-        device.clone(),
     );
     let marker_handler = create_marker_handler(
         marker_meta,
         layer_manager.clone(),
         Some(plugin_bus.clone()),
-        device.clone(),
+        Some(self_placed.clone()),
     );
     let graphic_handler = create_graphic_handler(graphic_meta, layer_manager.clone());
     let feature_action_handler =
@@ -102,6 +112,7 @@ fn main() {
 
     galileo_egui::InitBuilder::new(map)
         .with_native_options(native_options)
+        .with_logging(false)
         .with_handlers([
             Box::new(draw_handler) as Box<dyn UserEventHandler>,
             Box::new(marker_handler) as Box<dyn UserEventHandler>,
@@ -151,6 +162,7 @@ fn main() {
                 menu_state.clone(),
                 device.clone(),
                 Some(plugin_bus.clone()),
+                self_placed.clone(),
             ))
         })
         .init()

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use eframe::egui::ahash::HashSet;
 use felrax_core::device::Device;
 use felrax_core::felrax_message::envelope::Body;
 use felrax_core::group;
@@ -21,15 +22,60 @@ use log::debug;
 use prost_types::Timestamp;
 use short_uuid::short;
 
+use crate::util::time::now_ts;
+
 use crate::overlay::layer::LayerManager;
 use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
-    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, chat, screen_px_to_symbol_diameter,
+    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, chat,
+    screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
 };
 
 #[derive(Default)]
 pub struct PluginFeatureIndex {
     by_uid: HashMap<String, (LayerType, FeatureId)>,
+    by_feature_id: HashMap<FeatureId, String>,
+    self_placed: std::collections::HashSet<String>,
+}
+
+impl PluginFeatureIndex {
+    /// Register a feature received from the network.
+    pub fn insert(&mut self, uid: String, kind: LayerType, id: FeatureId) {
+        self.by_uid.insert(uid.clone(), (kind, id));
+        self.by_feature_id.insert(id, uid);
+    }
+
+    /// Register a feature placed by THIS device.
+    pub fn insert_self(&mut self, uid: String, kind: LayerType, id: FeatureId) {
+        self.self_placed.insert(uid.clone());
+        self.insert(uid, kind, id);
+    }
+
+    pub fn is_self_placed(&self, uid: &str) -> bool {
+        self.self_placed.contains(uid)
+    }
+
+    pub fn remove_by_uid(&mut self, uid: &str) -> Option<(LayerType, FeatureId)> {
+        if let Some((kind, id)) = self.by_uid.remove(uid) {
+            self.by_feature_id.remove(&id);
+            self.self_placed.remove(uid);
+            Some((kind, id))
+        } else {
+            None
+        }
+    }
+
+    /// Remove by local FeatureId (e.g. when the user deletes via the UI).
+    /// Returns the network UID so the caller can persist the tombstone.
+    pub fn remove_by_feature_id(&mut self, fid: FeatureId) -> Option<String> {
+        if let Some(uid) = self.by_feature_id.remove(&fid) {
+            self.by_uid.remove(&uid);
+            self.self_placed.remove(&uid);
+            Some(uid)
+        } else {
+            None
+        }
+    }
 }
 
 pub fn apply_plugin_command(
@@ -39,6 +85,7 @@ pub fn apply_plugin_command(
     overlay_state: &OverlayHandle,
     env: Envelope,
     device: &Device,
+    deleted_uids: &HashSet<String>,
 ) -> Result<(), PluginError> {
     if env.group != group::UNSET {
         let receives = device
@@ -76,16 +123,27 @@ pub fn apply_plugin_command(
                     }
 
                     _ => {
+                        // Skip echo of features this device placed itself.
+                        if index.by_uid.contains_key(&feature_msg.uid) {
+                            log::debug!("skip echo: uid={}", feature_msg.uid);
+                            return Ok(());
+                        }
+                        // Skip features the user has locally deleted.
+                        /*if deleted_uids.contains(&feature_msg.uid) {
+                            log::debug!("skip deleted: uid={}", feature_msg.uid);
+                            return Ok(());
+                        }*/
+                        log::debug!("add feature: uid={}", feature_msg.uid);
                         let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
                         let kind = get_geo_kind(&feature_msg)?;
                         let id = Overlay::add_shape(layer_manager, map, kind, shape);
-                        index.by_uid.insert(feature_msg.uid.clone(), (kind, id));
+                        index.insert(feature_msg.uid.clone(), kind, id);
                     }
                 }
             }
 
             Some(command::Cmd::RemoveFeature(rem)) => {
-                if let Some((kind, id)) = index.by_uid.remove(&rem.uid) {
+                if let Some((kind, id)) = index.remove_by_uid(&rem.uid) {
                     Overlay::remove_shape(layer_manager, map, kind, id);
                 }
             }
@@ -126,7 +184,57 @@ pub fn apply_plugin_command(
                 }
             }
 
-            None => return Err(PluginError::InvalidPluginCommand),
+            Some(command::Cmd::StreamAnnounce(sa)) => {
+                // Ignore stale announcements (replayed from bus history)
+                if let Some(ts) = &env.ts {
+                    let age = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64
+                        - ts.seconds;
+                    if age > 120 {
+                        log::debug!(
+                            "Ignoring stale StreamAnnounce from {} (age={age}s)",
+                            env.sender_uid
+                        );
+                        return Ok(());
+                    }
+                }
+                overlay_state
+                    .write()
+                    .active_streams
+                    .insert(sa.stream_uid.clone(), sa);
+            }
+
+            Some(command::Cmd::WebrtcSignal(sig)) => {
+                // Skip signals not addressed to us (to_uid non-empty and not ours)
+                if !sig.to_uid.is_empty() && sig.to_uid != device.uid {
+                    return Ok(());
+                }
+                // Don't echo back our own signals
+                if sig.from_uid == device.uid {
+                    return Ok(());
+                }
+                // Ignore stale signals older than 60 seconds
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                if sig.ts_ms > 0 && now_ms - sig.ts_ms > 60_000 {
+                    log::debug!(
+                        "Ignoring stale WebRtcSignal from {} (age={}ms)",
+                        sig.from_uid,
+                        now_ms - sig.ts_ms
+                    );
+                    return Ok(());
+                }
+
+                // Queue IROH connection offer for the UI to consume.
+                overlay_state.write().pending_iroh_signals.push(sig);
+            }
+
+            // VideoFrame is no longer used — silently drop.
+            _ => {}
         },
 
         _ => return Err(PluginError::InvalidPluginBody),
@@ -253,10 +361,12 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
             }
 
             proto_feature::Geom::Milsymbol(ms) => {
+                log::debug!("milsym recv1: sidc={}", ms.sidc);
                 let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
                 let pos = Point2::new(env_pos.lat, env_pos.lon);
 
-                let size_px = style_msg.size as f64;
+                let size_px =
+                    screen_points_to_symbol_diameter_px(map, style_msg.size.max(1.0)) as f64;
 
                 let opts = MilSymbolOptions {
                     size: size_px as f64,
@@ -266,12 +376,27 @@ impl TryFrom<(Feature, &Map)> for ShapeFeature {
 
                 let w = sym.width().ceil() as u32;
                 let h = sym.height().ceil() as u32;
+                log::debug!("milsym recv2: w={} h={}", w, h);
+
                 if w == 0 || h == 0 {
                     return Err(PluginError::MissingSymbol.into());
                 }
 
-                let image = rasterize_svg(sym.as_svg(), w, h)
-                    .ok_or_else(|| PluginError::InvalidSymbol.into())?;
+                let image = rasterize_svg(sym.as_svg(), w, h).ok_or_else(|| {
+                    log::error!(
+                        "milsym recv: rasterize_svg FAILED for sidc={} w={} h={}",
+                        ms.sidc,
+                        w,
+                        h
+                    );
+                    PluginError::InvalidSymbol.into()
+                })?;
+
+                log::debug!(
+                    "milsym recv: rasterize OK, anchor=({},{})",
+                    sym.anchor().0,
+                    sym.anchor().1
+                );
 
                 let (ax, ay) = sym.anchor();
                 let anchor_x = ax as f32 / w as f32;
@@ -338,5 +463,22 @@ fn get_geo_kind(f: &felrax_core::felrax_message::Feature) -> Result<LayerType, P
         Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
         None => Err(PluginError::MissingGeom),
         Some(_) => todo!("unsupported geom type"),
+    }
+}
+
+pub fn feature_removed_envelope(sender_uid: &str, feature_uid: &str, group_uid: u32) -> Envelope {
+    use felrax_core::felrax_message::FeatureRemoved;
+
+    Envelope {
+        version: Version::Version1 as i32,
+        uid: short!().to_string(),
+        ts: Some(now_ts()),
+        sender_uid: sender_uid.to_string(),
+        group: group_uid,
+        body: Some(envelope::Body::Event(Event {
+            ev: Some(event::Ev::FeatureRemoved(FeatureRemoved {
+                uid: feature_uid.to_string(),
+            })),
+        })),
     }
 }
