@@ -6,6 +6,7 @@ use prost::Message;
 use std::ptr;
 use std::thread;
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use tokio::sync::mpsc;
@@ -28,6 +29,23 @@ use felrax_sdk::{
 };
 
 mod grpc;
+
+fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
+    match env.body {
+        Some(envelope::Body::Command(_)) => {
+            if to_sdk.send(env).is_err() {
+                error!("sdk receiver dropped");
+            }
+        }
+        _ => {
+            if let Some(cmd) = Sdk::event_to_command(env) {
+                if to_sdk.send(cmd).is_err() {
+                    error!("sdk receiver dropped");
+                }
+            }
+        }
+    }
+}
 
 pub struct Sdk {
     handle: *mut std::ffi::c_void,
@@ -275,26 +293,37 @@ async fn main() -> Result<()> {
 
     start_sdk_thread(to_sdk_rx, from_sdk_tx);
 
-    let grpc = grpc::GrpcClient::start("212.227.39.208:50051", {
-        let to_sdk_tx = to_sdk_tx.clone();
-        move |env| {
-            // Forward Commands directly (WebRtcSignal, StreamAnnounce, etc.)
-            // and also convert Events → Commands for the SDK.
-            match env.body {
-                Some(envelope::Body::Command(_)) => {
-                    if to_sdk_tx.send(env).is_err() {
-                        error!("sdk receiver dropped");
-                    }
-                }
-                _ => {
-                    if let Some(cmd) = Sdk::event_to_command(env) {
-                        if to_sdk_tx.send(cmd).is_err() {
-                            error!("sdk receiver dropped");
-                        }
-                    }
-                }
+    let server_addr = "212.227.39.208:50051";
+
+    let ten_min_ago = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+        - 10 * 60 * 1000;
+
+    match grpc::fetch_messages(
+        server_addr,
+        vec![
+            "pli".to_string(),
+            "chat_message".to_string(),
+            "stream_announce".to_string(),
+        ],
+        ten_min_ago,
+        0,
+    )
+    .await
+    {
+        Ok(msgs) => {
+            for env in msgs {
+                process_envelope(env, &to_sdk_tx);
             }
         }
+        Err(e) => error!("fetch failed: {:#}", e),
+    }
+
+    let grpc = grpc::GrpcClient::start(server_addr, {
+        let to_sdk_tx = to_sdk_tx.clone();
+        move |env| process_envelope(env, &to_sdk_tx)
     })
     .await
     .context("failed to start grpc client")?;

@@ -12,6 +12,12 @@ enum Version {
   VERSION_1 = 1;
 }
 
+message FetchRequest {
+  repeated string message_types = 1;
+  uint64 since_unix_ms = 2;
+  uint32 limit = 3;
+}
+
 message Envelope {
   Version version = 1;
   string uid = 2;
@@ -180,4 +186,5 @@ message VideoFrame {
 service FelraxBus {
   rpc Stream(stream Envelope) returns (stream Envelope);
   rpc Send(Envelope) returns (Ack);
+  rpc Fetch(FetchRequest) returns (stream Envelope);
 }
