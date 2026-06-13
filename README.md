@@ -70,6 +70,7 @@ If something missing - add it
 - Individual chat
 - Groups system
 - Horizontal Android view
+- Video streams
 
 # TODO
 - README for plugins, SDK
