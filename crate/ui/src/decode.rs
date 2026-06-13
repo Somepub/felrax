@@ -575,13 +575,33 @@ async fn receive(
     );
 
     log::info!("[{sender_uid}] connecting to sender (timeout 60s)");
-    let conn = tokio::time::timeout(Duration::from_secs(60), endpoint.connect(addr, ALPN))
-        .await
-        .context("connect timed out after 60s")?
-        .context("connect")?;
+    let conn = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(60), endpoint.connect(addr, ALPN)) => {
+            result
+                .context("connect timed out after 60s")?
+                .context("connect")?
+        }
+        _ = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+        } => {
+            anyhow::bail!("stopped during connect");
+        }
+    };
     log::info!("[{sender_uid}] connected");
 
+    let accept_start = Instant::now();
     let (send, mut recv) = loop {
+        if stop.load(Ordering::Relaxed) {
+            anyhow::bail!("stopped during accept_bi");
+        }
+        if accept_start.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("accept_bi overall timeout (30s)");
+        }
         match tokio::time::timeout(Duration::from_secs(10), conn.accept_bi()).await {
             Ok(Ok(streams)) => {
                 log::info!("[{sender_uid}] stream accepted");
@@ -606,21 +626,15 @@ async fn receive(
 
     let mut buf: Vec<u8> = Vec::with_capacity(65536);
     let mut read_buf = vec![0u8; 65536];
-    let mut total_bytes: u64 = 0;
     let mut recv_bytes: u64 = 0;
     let mut last_recv_log = std::time::Instant::now();
     loop {
-        let read_res = if total_bytes == 0 {
-            tokio::time::timeout(Duration::from_secs(15), recv.read(&mut read_buf))
-                .await
-                .context("timed out waiting for first frame from sender")?
-        } else {
-            recv.read(&mut read_buf).await
-        };
+        let read_res = tokio::time::timeout(Duration::from_secs(15), recv.read(&mut read_buf))
+            .await
+            .context("timed out waiting for data from sender (15s)")?;
         match read_res.context("read")? {
             Some(0) => continue,
             Some(n) => {
-                total_bytes += n as u64;
                 recv_bytes += n as u64;
                 buf.extend_from_slice(&read_buf[..n]);
             }
