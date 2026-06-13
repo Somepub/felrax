@@ -23,6 +23,7 @@ struct RtpStream {
     texture: Option<TextureHandle>,
     frame_count: u64,
     start: Instant,
+    last_frame_time: Instant,
     last_fps_time: Instant,
     last_fps_count: u64,
     display_fps: f64,
@@ -35,9 +36,23 @@ struct IrohStream {
     texture: Option<TextureHandle>,
     frame_count: u64,
     start: Instant,
+    last_frame_time: Instant,
     last_fps_time: Instant,
     last_fps_count: u64,
     display_fps: f64,
+}
+
+fn format_duration(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h}h{m:02}m{s:02}s")
+    } else if m > 0 {
+        format!("{m}m{s:02}s")
+    } else {
+        format!("{s}s")
+    }
 }
 
 pub struct CameraFeedPanel {
@@ -133,6 +148,7 @@ impl CameraFeedPanel {
             }
             if let Some(f) = last {
                 s.frame_count += drained;
+                s.last_frame_time = Instant::now();
                 let elapsed = s.last_fps_time.elapsed().as_secs_f64();
                 if elapsed >= 2.0 && s.frame_count > s.last_fps_count {
                     s.display_fps = (s.frame_count - s.last_fps_count) as f64 / elapsed;
@@ -150,6 +166,8 @@ impl CameraFeedPanel {
         for uid in &dead_iroh {
             self.iroh.remove(uid);
             self.streams.remove(uid);
+            self.start_attempted.remove(uid);
+            self.start_failed.remove(uid);
             log::info!("IROH stream {} closed — cleaned up", uid);
             changed = true;
         }
@@ -162,6 +180,7 @@ impl CameraFeedPanel {
             }
             if let Some(f) = last {
                 s.frame_count += drained;
+                s.last_frame_time = Instant::now();
                 let elapsed = s.last_fps_time.elapsed().as_secs_f64();
                 if elapsed >= 2.0 && s.frame_count > s.last_fps_count {
                     s.display_fps = (s.frame_count - s.last_fps_count) as f64 / elapsed;
@@ -227,11 +246,27 @@ impl CameraFeedPanel {
                     callsign: cs,
                 },
             );
-            if is_rtp
-                && !self.rtp.contains_key(&sa.stream_uid)
-                && !self.start_attempted.contains(&sa.stream_uid)
-            {
-                self.start_rtp(&sa.stream_uid, &g, p as u16);
+            if is_rtp {
+                // Detect dead RTP receivers so reconnection can proceed
+                let receiver_dead = matches!(
+                    self.rtp
+                        .get(&sa.stream_uid)
+                        .map(|r| r.receiver.frames.try_recv()),
+                    Some(Err(crossbeam_channel::TryRecvError::Disconnected))
+                );
+                if receiver_dead {
+                    log::info!(
+                        "RTP receiver for {} is dead, cleaning up for restart",
+                        sa.stream_uid
+                    );
+                    self.rtp.remove(&sa.stream_uid);
+                    self.start_attempted.remove(&sa.stream_uid);
+                }
+                if !self.rtp.contains_key(&sa.stream_uid)
+                    && !self.start_attempted.contains(&sa.stream_uid)
+                {
+                    self.start_rtp(&sa.stream_uid, &g, p as u16);
+                }
             }
         } else {
             // Don't remove immediately — wait 1s for a reconnect to arrive.
@@ -251,8 +286,12 @@ impl CameraFeedPanel {
                 if let Some(rtp) = self.rtp.get_mut(uid) {
                     rtp.receiver.stop();
                 }
+                if let Some(iroh) = self.iroh.get(uid) {
+                    iroh.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 self.streams.remove(uid);
                 self.rtp.remove(uid);
+                self.iroh.remove(uid);
                 self.start_attempted.remove(uid);
                 self.start_failed.remove(uid);
                 log::info!("Stream {} deactivated — removed", uid);
@@ -304,6 +343,7 @@ impl CameraFeedPanel {
                         texture: None,
                         frame_count: 0,
                         start: Instant::now(),
+                        last_frame_time: Instant::now(),
                         last_fps_time: Instant::now(),
                         last_fps_count: 0,
                         display_fps: 0.0,
@@ -328,18 +368,11 @@ impl CameraFeedPanel {
                 return;
             }
         };
-        if let Some(existing) = self.iroh.get(&sig.from_uid) {
-            if existing.ticket == ticket_bytes {
-                log::debug!("IROH duplicate offer from {} skipped", sig.from_uid);
-                return;
-            }
+        if let Some(existing) = self.iroh.remove(&sig.from_uid) {
             existing
                 .stop
                 .store(true, std::sync::atomic::Ordering::SeqCst);
-            log::info!(
-                "IROH restarting stream from {} (ticket changed)",
-                sig.from_uid
-            );
+            log::info!("IROH stopping old stream from {}", sig.from_uid);
         }
         let (ft, fr) = crossbeam_channel::bounded(240);
         let stop = Arc::new(AtomicBool::new(false));
@@ -356,6 +389,7 @@ impl CameraFeedPanel {
                 texture: None,
                 frame_count: 0,
                 start: Instant::now(),
+                last_frame_time: Instant::now(),
                 last_fps_time: Instant::now(),
                 last_fps_count: 0,
                 display_fps: 0.0,
@@ -804,14 +838,32 @@ impl CameraFeedPanel {
                                                 id: tx.id(),
                                                 size: vec2(w, w / a),
                                             });
-                                            ui.label({
-                                                RichText::new(format!(
-                                                    "{} fr ({:.0} fps)",
-                                                    st.frame_count, st.display_fps
-                                                ))
-                                                .size(10.0)
-                                                .color(Color32::GRAY)
-                                            });
+                                            let dur = st.start.elapsed();
+                                            let freezed =
+                                                st.last_frame_time.elapsed().as_secs() > 5;
+                                            if freezed {
+                                                ui.label({
+                                                    RichText::new(format!(
+                                                        "{} fr ({:.0} fps) — FREEZED @ {}",
+                                                        st.frame_count,
+                                                        st.display_fps,
+                                                        format_duration(dur.as_secs()),
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(Color32::from_rgb(220, 80, 80))
+                                                });
+                                            } else {
+                                                ui.label({
+                                                    RichText::new(format!(
+                                                        "{} fr ({:.0} fps) — active {}",
+                                                        st.frame_count,
+                                                        st.display_fps,
+                                                        format_duration(dur.as_secs()),
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(Color32::GRAY)
+                                                });
+                                            }
                                         } else {
                                             ui.label(
                                                 RichText::new("Waiting...")
@@ -853,6 +905,8 @@ impl CameraFeedPanel {
                                     }
                                 } else {
                                     if let Some(si) = self.iroh.get(&s.stream_uid) {
+                                        let dur = si.start.elapsed();
+                                        let freezed = si.last_frame_time.elapsed().as_secs() > 5;
                                         if let Some(tx) = &si.texture {
                                             let sz = tx.size_vec2();
                                             let a = if sz.y > 0.0 { sz.x / sz.y } else { 1.6 };
@@ -861,14 +915,29 @@ impl CameraFeedPanel {
                                                 id: tx.id(),
                                                 size: vec2(w, w / a),
                                             });
-                                            ui.label({
-                                                RichText::new(format!(
-                                                    "{} fr ({:.0} fps)",
-                                                    si.frame_count, si.display_fps
-                                                ))
-                                                .size(10.0)
-                                                .color(Color32::GRAY)
-                                            });
+                                            if freezed {
+                                                ui.label({
+                                                    RichText::new(format!(
+                                                        "{} fr ({:.0} fps) — FREEZED @ {}",
+                                                        si.frame_count,
+                                                        si.display_fps,
+                                                        format_duration(dur.as_secs()),
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(Color32::from_rgb(220, 80, 80))
+                                                });
+                                            } else {
+                                                ui.label({
+                                                    RichText::new(format!(
+                                                        "{} fr ({:.0} fps) — active {}",
+                                                        si.frame_count,
+                                                        si.display_fps,
+                                                        format_duration(dur.as_secs()),
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(Color32::GRAY)
+                                                });
+                                            }
                                         } else {
                                             ui.label(
                                                 RichText::new("Connecting...")

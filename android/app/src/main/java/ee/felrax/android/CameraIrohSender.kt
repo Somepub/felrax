@@ -14,7 +14,6 @@ object CameraIrohSender {
     private const val TAG = "felrax-iroh"
     private const val ENCODE_TIMEOUT_US = 10_000L
     private const val LOG_INTERVAL_MS = 5_000L
-    private const val REBROADCAST_MS = 30_000L
 
     private var thread: HandlerThread? = null
     private var session: StreamingSession? = null
@@ -25,9 +24,7 @@ object CameraIrohSender {
     @Volatile var running = false
     @Volatile var nodeStarted = false
     private var wakeLock: PowerManager.WakeLock? = null
-    private var lastOfferTime = 0L
-    private var streamUid: String = ""
-    private var lastEncodedOffer: String = ""
+
     private var spsNal: ByteArray? = null
     private var ppsNal: ByteArray? = null
 
@@ -79,8 +76,6 @@ object CameraIrohSender {
         Log.i(TAG, "iroh node started, addr=${addrBytes.size} bytes")
         val encoded = android.util.Base64.encodeToString(addrBytes, android.util.Base64.NO_WRAP)
         CameraCapture.sendWebRtcSignal(0, uid, "", encoded)
-        streamUid = uid; lastEncodedOffer = encoded
-        lastOfferTime = System.currentTimeMillis()
     }
 
     private fun setupEncoder(cfg: CameraConfig) {
@@ -170,11 +165,6 @@ object CameraIrohSender {
             if (now - lastLog > LOG_INTERVAL_MS) {
                 Log.i(TAG, "encodeLoop: ${frameCount} frames")
                 lastLog = now
-                if (streamUid.isNotEmpty() && now - lastOfferTime > REBROADCAST_MS) {
-                    lastOfferTime = now
-                    CameraCapture.sendWebRtcSignal(0, streamUid, "", lastEncodedOffer)
-                    Log.i(TAG, "re-broadcast IROH offer")
-                }
             }
             val data = ByteArray(info.size)
             cdc.getOutputBuffer(idx)!!.get(data)
