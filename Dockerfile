@@ -1,14 +1,14 @@
-FROM node:20-alpine
-
+FROM rust:1.85-alpine AS builder
+RUN apk add --no-cache protoc protobuf-dev musl-dev
 WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY proto ./proto
+COPY server ./server
+RUN cargo build -p felrax-bus-server --release
 
-COPY server/package.json server/yarn.lock ./
-
-RUN corepack enable
-RUN yarn install --production --frozen-lockfile
-
-COPY . .
-
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates
+WORKDIR /app
+COPY --from=builder /app/target/release/felrax_bus_server .
 EXPOSE 50051
-
-CMD ["node", "server/server.js"]
+CMD ["./felrax_bus_server"]
