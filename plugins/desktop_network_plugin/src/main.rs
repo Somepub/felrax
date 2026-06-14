@@ -318,7 +318,7 @@ async fn main() -> Result<()> {
                 process_envelope(env, &to_sdk_tx);
             }
         }
-        Err(e) => error!("fetch failed: {:#}", e),
+        Err(e) => warn!("fetch not available (old server?): {:#}", e),
     }
 
     let grpc = grpc::GrpcClient::start(server_addr, {
