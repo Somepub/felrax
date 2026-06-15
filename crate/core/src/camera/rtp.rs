@@ -95,6 +95,9 @@ impl StreamReceiver for RtpStream {
                         let mut pkt = Vec::with_capacity(4 + nal.len());
                         pkt.extend_from_slice(&(nal.len() as u32).to_be_bytes());
                         pkt.extend_from_slice(nal);
+                        if !keep_running.load(Ordering::Relaxed) {
+                            break;
+                        }
                         let _ = nal_tx.send(pkt);
                         nal_sent += 1;
                     }
@@ -110,6 +113,9 @@ impl StreamReceiver for RtpStream {
                             let mut pkt = Vec::with_capacity(4 + nal.len());
                             pkt.extend_from_slice(&(nal.len() as u32).to_be_bytes());
                             pkt.extend_from_slice(nal);
+                            if !keep_running.load(Ordering::Relaxed) {
+                                break;
+                            }
                             let _ = nal_tx.send(pkt);
                             nal_sent += 1;
                             off += nalu_len;
@@ -138,6 +144,9 @@ impl StreamReceiver for RtpStream {
                                 let mut pkt = Vec::with_capacity(4 + fu_buf.len());
                                 pkt.extend_from_slice(&(fu_buf.len() as u32).to_be_bytes());
                                 pkt.extend_from_slice(&fu_buf);
+                                if !keep_running.load(Ordering::Relaxed) {
+                                    break;
+                                }
                                 let _ = nal_tx.send(pkt);
                                 nal_sent += 1;
                                 fu_active = false;
