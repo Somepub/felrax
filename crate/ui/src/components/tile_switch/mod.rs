@@ -40,7 +40,7 @@ where
     }
 
     fn tiles_content(&mut self, ui: &mut Ui) {
-        if ui.button("✕ Cancel").clicked() {
+        if ui.button("aoe* Cancel").clicked() {
             self.menu_state.write().show_tiles_overlay = false;
         }
 

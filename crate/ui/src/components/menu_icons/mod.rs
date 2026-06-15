@@ -1,9 +1,7 @@
-use eframe::{
-    egui::{
-        Align, Align2, Area, Color32, Id, ImageSource, Layout, Rect, Response, Sense, SizeHint,
-        TextureOptions, Ui, Vec2, include_image, load::TexturePoll, pos2, vec2,
-    },
-    emath::OrderedFloat,
+use eframe::egui::emath::OrderedFloat;
+use eframe::egui::{
+    Align, Align2, Area, Color32, Id, ImageSource, Layout, Rect, Response, Sense, SizeHint,
+    TextureOptions, Ui, Vec2, include_image, load::TexturePoll, pos2, vec2,
 };
 
 use crate::components::{Panel, UiStateHandle};
@@ -38,13 +36,19 @@ impl MenuIcons {
         let icon_size = vec2(32.0, 32.0);
 
         let icons: &[(Panel, ImageSource<'static>)] = &[
-            (Panel::Camera, include_image!("../../assets/camera.svg")),
-            (Panel::Marker, include_image!("../../assets/pointer.svg")),
-            (Panel::Drawer, include_image!("../../assets/pencil.svg")),
-            (Panel::Tiles, include_image!("../../assets/tiles.svg")),
-            (Panel::Plugins, include_image!("../../assets/plugins.svg")),
-            (Panel::Settings, include_image!("../../assets/settings.svg")),
-            (Panel::Groups, include_image!("../../assets/groups.svg")),
+            (Panel::Camera, include_image!("../../../assets/camera.svg")),
+            (Panel::Marker, include_image!("../../../assets/pointer.svg")),
+            (Panel::Drawer, include_image!("../../../assets/pencil.svg")),
+            (Panel::Tiles, include_image!("../../../assets/tiles.svg")),
+            (
+                Panel::Plugins,
+                include_image!("../../../assets/plugins.svg"),
+            ),
+            (
+                Panel::Settings,
+                include_image!("../../../assets/settings.svg"),
+            ),
+            (Panel::Groups, include_image!("../../../assets/groups.svg")),
         ];
 
         for (label, image) in icons {
@@ -88,7 +92,6 @@ impl MenuIcons {
     }
 
     fn shadow_icon(&mut self, ui: &mut Ui, size: Vec2, image: ImageSource<'static>) -> Response {
-        // AI code - I couldn't figure out myself, the AI code is shit and doesn't work like I want it XD
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         let child = ui.child_ui(rect, Layout::top_down(Align::Min), None);
 

@@ -1,48 +1,41 @@
-mod camera_feed;
-mod chat;
-mod draw_selection_popup;
-mod drawing_indicator;
-mod feature_action_popup;
-mod group_panel;
-mod groups_sidebar;
-mod info;
-mod marker_indicator;
-mod marker_selection_popup;
-mod menu_icons;
-pub mod milgraphic_builder;
-pub mod milsymbol_builder;
-mod plugins;
-mod scale_bar;
-mod settings_popup;
+﻿pub mod camera;
+pub mod chat;
+pub mod feature_action_popup;
+pub mod groups;
+pub mod info;
+pub mod map;
+pub mod menu_icons;
+pub mod milsymbol;
+pub mod plugins;
+pub mod scale_bar;
+pub mod settings_popup;
 pub mod smart_sidebar;
-mod tile_switch;
-mod toast;
+pub mod tile_switch;
+pub mod toast;
 
-use eframe::egui::Frame;
+use eframe::egui::{Frame, Margin};
 use parking_lot::RwLock;
 use std::sync::Arc;
 
-pub use camera_feed::CameraFeedPanel;
+pub use camera::CameraFeedPanel;
+pub use camera::StreamPanel;
+pub use camera::receive::{RgbaFrame, decode, decode_loop_software, iroh, rtp, viewer};
 pub use chat::Chat;
-pub use draw_selection_popup::FeatureSelectionPopup;
-pub use drawing_indicator::DrawingIndicator;
 pub use feature_action_popup::FeatureActionPopup;
-pub use group_panel::GroupsPanel;
-pub use groups_sidebar::GroupsSidebar;
+pub use groups::{GroupsPanel, GroupsSidebar};
 pub use info::Info;
-pub use marker_indicator::MarkerIndicator;
-pub use marker_selection_popup::MarkerSelectionPopup;
+pub use map::{DrawingIndicator, FeatureSelectionPopup, MarkerIndicator, MarkerSelectionPopup};
 pub use menu_icons::MenuIcons;
 pub use plugins::Plugins;
 pub use scale_bar::ScaleBar;
 pub use settings_popup::SettingsPopup;
+
 pub use tile_switch::TileSwitch;
 pub use toast::Toast;
 
 pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]
     {
-        use eframe::egui::Margin;
         use felrax_core::util::orientation::is_landscape;
 
         Frame::NONE.inner_margin(if is_landscape() {

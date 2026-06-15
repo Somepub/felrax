@@ -453,7 +453,7 @@ impl MilSymbolBuilder {
                         }
 
                         if shown > 300 {
-                            ui.label("…too many results (refine search)");
+                            ui.label("aEUR|too many results (refine search)");
                             break;
                         }
 
@@ -773,7 +773,7 @@ impl MilSymbolBuilder {
                 texture_handle.id(),
                 display_size,
             ))));
-            ui.small("⊞ Drag to sidebar");
+            ui.small("aSz Drag to sidebar");
         });
     }
 }
@@ -968,11 +968,11 @@ fn symbol_set_combo_with_thumb(
         ("35", "Sea subsurface"),
         ("36", "Mine warfare"),
         ("40", "Activity/Event"),
-        ("50", "Signals Intelligence – Space"),
-        ("51", "Signals Intelligence – Air"),
-        ("52", "Signals Intelligence – Land"),
-        ("53", "Signals Intelligence – Surface"),
-        ("54", "Signals Intelligence – Subsurface"),
+        ("50", "Signals Intelligence Space"),
+        ("51", "Signals Intelligence Air"),
+        ("52", "Signals Intelligence Land"),
+        ("53", "Signals Intelligence Surface"),
+        ("54", "Signals Intelligence Subsurface"),
         ("60", "Cyberspace"),
     ];
 

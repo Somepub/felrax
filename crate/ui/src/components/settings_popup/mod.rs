@@ -26,7 +26,7 @@ impl SettingsPopup {
                 Frame::popup(ui.style()).show(ui, |ui| {
                     let mut changed = false;
 
-                    if ui.button("✕ Close").clicked() {
+                    if ui.button("aoe* Close").clicked() {
                         self.menu_state.write().show_settings = false;
                     }
 

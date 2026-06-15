@@ -1,4 +1,4 @@
-use eframe::egui::WidgetText;
+﻿use eframe::egui::WidgetText;
 use egui_toast::ToastKind;
 
 pub struct Toast {}

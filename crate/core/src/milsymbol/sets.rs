@@ -419,7 +419,7 @@ pub const AMPLIFIERS: &[Amplifier] = &[
     Amplifier {
         amplifier_id: "location",
         label: "Location",
-        description: "A text amplifier for units, equipment and installations that displays a symbol’s location in degrees, minutes and seconds (or in UTM or other applicable display format)",
+        description: "A text amplifier for units, equipment and installations that displays a symbol's location in degrees, minutes and seconds (or in UTM or other applicable display format)",
         field: "Y",
         max_length: None,
     },
@@ -440,7 +440,7 @@ pub const AMPLIFIERS: &[Amplifier] = &[
     Amplifier {
         amplifier_id: "reinforcedReduced",
         label: "Reinforced or Reduced",
-        description: "A text amplifier in a unit symbol that displays (+) for reinforced, (-) for reduced, (±) reinforced and reduced.",
+        description: "A text amplifier in a unit symbol that displays (+) for reinforced, (-) for reduced, (+) reinforced and reduced.",
         field: "F",
         max_length: None,
     },

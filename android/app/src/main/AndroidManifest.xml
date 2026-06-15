@@ -53,12 +53,6 @@
         />
 
         <activity
-            android:name=".VideoViewActivity"
-            android:exported="false"
-            android:screenOrientation="landscape"
-        />
-
-        <activity
             android:name="android.app.NativeActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
