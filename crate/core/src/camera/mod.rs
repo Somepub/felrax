@@ -1,14 +1,32 @@
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(target_os = "android")]
-pub mod iroh_android;
+#[cfg(not(target_os = "android"))]
+pub mod desktop;
 
-/// Returns the device's maximum supported camera FPS.
-/// On Android, reported by the camera hardware. Defaults to 30 until set.
+pub mod decode;
+pub mod iroh;
+pub mod rtp;
+pub mod transport;
+pub mod viewer;
+
+#[cfg(not(target_os = "android"))]
+pub use desktop::{DesktopCamera, grab_frame, list_cameras, start_capture, stop_capture};
+
+pub use decode::{FfmpegInfo, check_ffmpeg_hw, decode_loop, decode_loop_software};
+pub use iroh::IrohStream;
+pub use rtp::RtpStream;
+pub use viewer::StreamViewer;
+
+pub struct RgbaFrame {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
 pub fn get_max_fps() -> i32 {
     #[cfg(target_os = "android")]
     {
-        iroh_android::get_max_fps()
+        android::get_max_fps()
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -20,7 +38,6 @@ use std::sync::Mutex;
 
 static PREVIEW_NAL_TX: Mutex<Option<crossbeam_channel::Sender<Vec<u8>>>> = Mutex::new(None);
 
-/// Returns a receiver for encoded NALs from the camera. Caller feeds to a decoder.
 pub fn start_preview() -> crossbeam_channel::Receiver<Vec<u8>> {
     let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(120);
     *PREVIEW_NAL_TX.lock().unwrap() = Some(tx);
@@ -31,7 +48,6 @@ pub fn stop_preview() {
     *PREVIEW_NAL_TX.lock().unwrap() = None;
 }
 
-/// NAL data from Kotlin encoder. Prepends 4-byte length prefix for the decode feeder.
 pub fn push_preview_nal(nal: Vec<u8>) {
     if let Some(ref tx) = *PREVIEW_NAL_TX.lock().unwrap() {
         let mut pkt = Vec::with_capacity(4 + nal.len());
@@ -41,7 +57,6 @@ pub fn push_preview_nal(nal: Vec<u8>) {
     }
 }
 
-/// Broadcast to all connected devices that this device started or stopped streaming.
 pub fn announce_stream(
     bus: &crate::plugin::bus::PluginBus,
     sender_uid: &str,

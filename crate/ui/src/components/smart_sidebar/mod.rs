@@ -1,4 +1,4 @@
-use eframe::egui::{
+﻿use eframe::egui::{
     Align2, Area, Button, Color32, ColorImage, FontId, Frame, Id, Image, ImageSource, Order, Rect,
     Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
 };
@@ -626,7 +626,7 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     let sym = MilSymbol::with_options(sidc, opts);
     let svg = sym.as_svg();
 
-    let img = crate::components::milsymbol_builder::rasterize_svg(&svg, render_size, render_size)
+    let img = crate::components::milsymbol::milsymbol_builder::rasterize_svg(&svg, render_size, render_size)
         .unwrap_or_else(|| {
             ColorImage::from_rgba_unmultiplied(
                 [render_size as usize, render_size as usize],

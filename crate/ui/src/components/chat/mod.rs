@@ -118,13 +118,13 @@ impl Chat {
                 let input_height = 40.0;
                 let spacing = 8.0;
 
-                let messages_rect = egui::Rect::from_min_max(
+                let messages_rect = eframe::egui::Rect::from_min_max(
                     rect.min,
-                    egui::pos2(rect.max.x, rect.max.y - input_height - spacing),
+                    eframe::egui::pos2(rect.max.x, rect.max.y - input_height - spacing),
                 );
 
-                let input_rect = egui::Rect::from_min_max(
-                    egui::pos2(rect.min.x, rect.max.y - input_height),
+                let input_rect = eframe::egui::Rect::from_min_max(
+                    eframe::egui::pos2(rect.min.x, rect.max.y - input_height),
                     rect.max,
                 );
 
@@ -209,10 +209,10 @@ impl Chat {
                         );
 
                         let send_clicked = ui
-                            .add_sized(Vec2::new(30.0, 30.0), egui::Button::new("➤"))
+                            .add_sized(Vec2::new(30.0, 30.0), eframe::egui::Button::new("az$"))
                             .clicked();
 
-                        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let enter_pressed = ui.input(|i| i.key_pressed(eframe::egui::Key::Enter));
 
                         if (send_clicked || enter_pressed) && !self.input_buffer.trim().is_empty() {
                             #[cfg(target_os = "android")]

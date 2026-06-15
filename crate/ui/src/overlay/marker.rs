@@ -1,4 +1,4 @@
-use eframe::egui::Color32;
+﻿use eframe::egui::Color32;
 use felrax_core::device::Device;
 use felrax_core::felrax_message::feature::Geom as ProtoGeom;
 use felrax_core::felrax_message::{
@@ -20,7 +20,7 @@ use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::{Color, Map};
 use galileo_types::geometry::Geom;
 
-use crate::components::milsymbol_builder::MilSymbolBuilderState;
+use crate::components::milsymbol::milsymbol_builder::MilSymbolBuilderState;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
 use crate::util::{time::now_ts, usvg_fontdb};

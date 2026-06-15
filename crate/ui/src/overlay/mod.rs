@@ -163,7 +163,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
     }
 }
 
-/// Maps local FeatureId → network UID, for features placed by this device.
+/// Maps local FeatureId a+' network UID, for features placed by this device.
 /// Shared between the marker handler (writes) and FeatureActionPopup (reads).
 pub type SelfPlacedHandle = std::sync::Arc<
     parking_lot::RwLock<std::collections::HashMap<galileo::layer::FeatureId, String>>,

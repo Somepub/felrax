@@ -1,6 +1,7 @@
 use std::sync::mpsc::Receiver;
 
 use eframe::egui::{Context, ahash::HashSet};
+use felrax_core::felrax_message::WebRtcSignalType;
 use felrax_core::{device::Device, gps::GpsLocation, plugin::bus::PluginBus};
 use galileo_egui::EguiMapState;
 use log::{debug, error};
@@ -8,67 +9,126 @@ use parking_lot::RwLock;
 
 use crate::{
     components::Toast,
+    components::camera::CameraFeedPanel,
     overlay::OverlayHandle,
     util::plugin::{PluginFeatureIndex, apply_plugin_command},
 };
 
-pub trait PollingAccess {
-    fn with_plugin_ctx<R>(
-        &mut self,
-        f: impl FnOnce(
-            Option<&PluginBus>,
-            &OverlayHandle,
-            &mut EguiMapState,
-            &mut PluginFeatureIndex,
-            &Device,
-            &mut HashSet<String>,
-        ) -> R,
-    ) -> R;
-
-    fn with_gps_ctx<R>(
-        &mut self,
-        f: impl FnOnce(&OverlayHandle, &Receiver<GpsLocation>, &mut Option<RwLock<GpsLocation>>) -> R,
-    ) -> R;
-}
-
-pub fn poll_and_schedule<A: PollingAccess>(ctx: &Context, ui: &mut A) {
-    let plugin_changed = ui.with_plugin_ctx(
-        |plugin_bus, overlay_state, map_state, plugin_index, device, deleted_uids| {
-            let cmd_changed = match plugin_bus {
-                Some(bus) => poll_plugin_cmd(
-                    bus,
-                    overlay_state,
-                    map_state,
-                    plugin_index,
-                    device,
-                    deleted_uids,
-                ),
-                None => false,
-            };
-
-            let pli_changed = {
-                let pli = overlay_state.read().pli.clone();
-                pli.write().tick()
-            };
-
-            cmd_changed || pli_changed
-        },
+pub fn poll_and_schedule(
+    ctx: &Context,
+    overlay_state: &OverlayHandle,
+    plugin_bus: Option<&PluginBus>,
+    map_state: &mut EguiMapState,
+    plugin_index: &mut PluginFeatureIndex,
+    device: &Device,
+    deleted_uids: &mut HashSet<String>,
+    gps_rx: &Receiver<GpsLocation>,
+    current_gps: &mut Option<RwLock<GpsLocation>>,
+    camera_feed: &mut CameraFeedPanel,
+) {
+    let plugin_changed = poll_plugin_cmd_if_available(
+        plugin_bus,
+        overlay_state,
+        map_state,
+        plugin_index,
+        device,
+        deleted_uids,
     );
 
-    let gps_changed = ui.with_gps_ctx(|overlay_state, gps_rx, current_gps| {
-        poll_gps(overlay_state, gps_rx, current_gps)
-    });
+    let pli_changed = {
+        let pli = overlay_state.read().pli.clone();
+        pli.write().tick()
+    };
+    let plugin_changed = plugin_changed || pli_changed;
 
-    let need_redraw = plugin_changed || gps_changed;
+    let gps_changed = poll_gps(overlay_state, gps_rx, current_gps);
+    let camera_changed = poll_camera(ctx, overlay_state, camera_feed);
+
+    let need_redraw = plugin_changed || gps_changed || camera_changed;
 
     if need_redraw {
-        ui.with_plugin_ctx(|_, _, map_state, _, _, _| {
-            map_state.request_redraw();
-        });
+        map_state.request_redraw();
     }
 
     if need_redraw {
         ctx.request_repaint();
+    }
+}
+
+pub fn poll_camera(
+    ctx: &Context,
+    overlay_state: &OverlayHandle,
+    camera_feed: &mut CameraFeedPanel,
+) -> bool {
+    let announces: Vec<_> = overlay_state
+        .read()
+        .active_streams
+        .values()
+        .cloned()
+        .collect();
+    for sa in &announces {
+        let callsign = overlay_state
+            .read()
+            .pli
+            .read()
+            .entries
+            .get(&sa.stream_uid)
+            .map(|e| e.callsign.clone())
+            .unwrap_or_else(|| sa.stream_uid.clone());
+        camera_feed.receive.set_callsign(&sa.stream_uid, &callsign);
+        camera_feed.receive.upsert_stream(sa);
+        if !sa.active {
+            overlay_state.write().active_streams.remove(&sa.stream_uid);
+        }
+    }
+
+    let signals = std::mem::take(&mut overlay_state.write().pending_iroh_signals);
+    for sig in signals {
+        if sig.r#type != WebRtcSignalType::Offer as i32 {
+            continue;
+        }
+        let ticket_bytes = match base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            sig.payload.as_bytes(),
+        ) {
+            Ok(b) => b,
+            Err(e) => {
+                log::error!("IROH decode failed: {e}");
+                continue;
+            }
+        };
+        camera_feed
+            .receive
+            .on_iroh_offer(ticket_bytes, &sig.from_uid, &sig.from_uid);
+    }
+
+    let preview_active = camera_feed.poll_preview(ctx);
+    let stream_active = camera_feed.receive.poll_frames(ctx)
+        || preview_active
+        || !camera_feed.receive.streams_empty();
+    camera_feed.receive.tick_removals();
+
+    stream_active
+}
+
+fn poll_plugin_cmd_if_available(
+    plugin_bus: Option<&PluginBus>,
+    overlay_state: &OverlayHandle,
+    map_state: &mut EguiMapState,
+    plugin_index: &mut PluginFeatureIndex,
+    device: &Device,
+    deleted_uids: &mut HashSet<String>,
+) -> bool {
+    match plugin_bus {
+        Some(bus) => poll_plugin_cmd(
+            bus,
+            overlay_state,
+            map_state,
+            plugin_index,
+            device,
+            deleted_uids,
+        ),
+        None => false,
     }
 }
 

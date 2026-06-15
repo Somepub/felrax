@@ -28,7 +28,7 @@ struct Inner {
 impl PluginBus {
     pub fn new(device: &Device) -> Self {
         let (tx_cmd, rx_cmd) = unbounded::<Envelope>();
-        // Bounded event channel — prevents video frames from filling RAM when
+        // Bounded event channel aEUR" prevents video frames from filling RAM when
         // the network plugin can't drain fast enough. Oldest events are dropped.
         let (tx_evt, rx_evt) = bounded::<Vec<u8>>(64);
 

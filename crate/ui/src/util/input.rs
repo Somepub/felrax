@@ -258,7 +258,7 @@ pub fn group_name_input(ui: &mut Ui, value: &mut String, width: f32) -> bool {
             let output = TextEdit::singleline(value)
                 .id(edit_id)
                 .desired_width(w)
-                .hint_text("New group name…")
+                .hint_text("New group name...")
                 .show(ui);
             let resp = &output.response;
 
@@ -301,7 +301,7 @@ pub fn group_name_input(ui: &mut Ui, value: &mut String, width: f32) -> bool {
         TextEdit::singleline(value)
             .id(edit_id)
             .desired_width(w)
-            .hint_text("New group name…"),
+            .hint_text("New group name..."),
     )
     .changed()
 }

@@ -1,4 +1,4 @@
-use eframe::egui::{Align2, Area, Color32, Frame, Id, RichText, Ui};
+﻿use eframe::egui::{Align2, Area, Color32, Frame, Id, RichText, Ui};
 use galileo::Map;
 
 pub struct ScaleBar;

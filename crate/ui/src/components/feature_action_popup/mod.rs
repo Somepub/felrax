@@ -75,7 +75,7 @@ impl FeatureActionPopup {
                             ui.label(format!("{:?}", fid));
                             ui.separator();
                             if ui.add(Button::new("Delete")).clicked() {
-                                // Check if self-placed (FeatureId → uid map)
+                                // Check if self-placed (FeatureId a+' uid map)
                                 let self_uid = self_placed.write().remove(&fid);
 
                                 if let Some(ref uid) = self_uid {
