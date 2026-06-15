@@ -4,7 +4,7 @@ use prost::Message;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, mpsc};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -80,20 +80,6 @@ impl MessageStore {
 
         results.reverse();
         results
-    }
-
-    fn evict(&mut self, older_than_unix_ms: u64) {
-        let before = self.messages.len();
-        self.messages.retain(|m| m.ts_unix_ms >= older_than_unix_ms);
-        if self.messages.len() < before {
-            self.by_type.clear();
-            for (i, msg) in self.messages.iter().enumerate() {
-                self.by_type
-                    .entry(msg.msg_type.clone())
-                    .or_default()
-                    .push(i);
-            }
-        }
     }
 }
 
@@ -273,21 +259,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = std::env::var("PORT").unwrap_or_else(|_| "50051".to_string());
     let addr: std::net::SocketAddr = format!("0.0.0.0:{}", port).parse()?;
     let state = AppState::new();
-
-    let evict_state = state.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(60));
-        loop {
-            interval.tick().await;
-            let cutoff = (SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64)
-                .saturating_sub(30 * 60 * 1000);
-            let mut store = evict_state.store.lock().await;
-            store.evict(cutoff);
-        }
-    });
 
     info!("Felrax bus server starting on {}", addr);
 
