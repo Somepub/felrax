@@ -80,11 +80,11 @@ impl CameraFeedPanel {
 
     fn start_preview_decoder(&mut self, duid: &str) {
         if let Some(ref stop) = self.preview_stop {
-            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            stop.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         let nal_rx = felrax_core::camera::start_preview();
         let (frame_tx, frame_rx) = crossbeam_channel::bounded::<RgbaFrame>(60);
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(true));
         let uid = format!("preview-{duid}");
         let st = stop.clone();
         std::thread::spawn(move || {
@@ -96,7 +96,7 @@ impl CameraFeedPanel {
 
     fn stop_preview_decoder(&mut self) {
         if let Some(ref stop) = self.preview_stop {
-            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            stop.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         self.preview_frames = None;
         self.preview_stop = None;
@@ -276,24 +276,16 @@ impl CameraFeedPanel {
 
                         let btn_h = if is_mobile { 34.0 } else { 22.0 };
                         let (txt, clr) = if *cs {
-                            (
-                                "Stop Streaming",
-                                Color32::from_rgb(200, 60, 60),
-                            )
+                            ("Stop Streaming", Color32::from_rgb(200, 60, 60))
                         } else {
-                            (
-                                "Start Streaming",
-                                Color32::from_rgb(60, 160, 60),
-                            )
+                            ("Start Streaming", Color32::from_rgb(60, 160, 60))
                         };
                         if ui
                             .with_layout(Layout::top_down(Align::Center), |ui| {
                                 ui.add(
-                                    Button::new(
-                                        RichText::new(txt).color(Color32::WHITE),
-                                    )
-                                    .fill(clr)
-                                    .min_size(Vec2::new(200.0, btn_h)),
+                                    Button::new(RichText::new(txt).color(Color32::WHITE))
+                                        .fill(clr)
+                                        .min_size(Vec2::new(200.0, btn_h)),
                                 )
                             })
                             .inner
@@ -386,11 +378,7 @@ impl CameraFeedPanel {
                             ui.add_space(6.0);
                             ui.separator();
                             ui.horizontal(|ui| {
-                                let arrow = if self.preview_open {
-                                    "a-1/4"
-                                } else {
-                                    "a-P"
-                                };
+                                let arrow = if self.preview_open { "a-1/4" } else { "a-P" };
                                 if ui
                                     .selectable_label(self.preview_open, format!("{arrow} Preview"))
                                     .clicked()

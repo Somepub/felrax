@@ -142,6 +142,8 @@ async fn receive(
     let _ = &send;
 
     let mut buf: Vec<u8> = Vec::with_capacity(65536);
+    let mut read_buf = vec![0u8; 65536];
+    let mut total_bytes: u64 = 0;
     let mut recv_bytes: u64 = 0;
     let mut last_recv_log = std::time::Instant::now();
     loop {
@@ -150,24 +152,28 @@ async fn receive(
             break;
         }
 
-        let mut read_buf = vec![0u8; 65536];
-        let n = match tokio::time::timeout(Duration::from_secs(15), recv.read(&mut read_buf)).await
-        {
+        let read_res = if total_bytes == 0 {
+            tokio::time::timeout(Duration::from_secs(15), recv.read(&mut read_buf)).await
+        } else {
+            Ok(recv.read(&mut read_buf).await)
+        };
+        let n = match read_res {
             Ok(Ok(Some(0))) => continue,
             Ok(Ok(Some(n))) => n,
             Ok(Ok(None)) => {
-                log::info!("[{sender_uid}] stream closed by remote");
-                break;
+                log::info!("[{sender_uid}] stream closed by remote, will reconnect");
+                anyhow::bail!("stream closed by remote");
             }
             Ok(Err(e)) => {
                 log::warn!("[{sender_uid}] read error: {e}");
                 anyhow::bail!("read error: {e}");
             }
             Err(_) => {
-                log::debug!("[{sender_uid}] read timed out (15s) — resuming wait");
-                continue;
+                log::info!("[{sender_uid}] timed out waiting for first frame");
+                anyhow::bail!("timed out waiting for first frame from sender");
             }
         };
+        total_bytes += n as u64;
         recv_bytes += n as u64;
         buf.extend_from_slice(&read_buf[..n]);
 
@@ -177,6 +183,9 @@ async fn receive(
                 break;
             }
             let nal = buf.drain(..4 + len).collect::<Vec<_>>();
+            if !keep_running.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
             let _ = nal_tx.send(nal);
         }
         let elapsed = last_recv_log.elapsed().as_secs_f64();

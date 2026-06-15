@@ -329,7 +329,11 @@ impl StreamPanel {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&display_name).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("â›¶").on_hover_text("Fullscreen").clicked() {
+                        if ui
+                            .small_button("Fullscreen")
+                            .on_hover_text("Fullscreen")
+                            .clicked()
+                        {
                             self.fullscreen_uid = Some(s.stream_uid.clone());
                         }
                         let (lbl, col) = if s.is_rtp {
@@ -356,7 +360,7 @@ impl StreamPanel {
                             if freezed {
                                 ui.label({
                                     RichText::new(format!(
-                                        "{} fr ({:.0} fps) â€” FREEZED @ {}",
+                                        "{} fr ({:.0} fps) FREEZED @ {}",
                                         tile.frame_count,
                                         tile.display_fps,
                                         format_duration(dur.as_secs()),
@@ -367,7 +371,7 @@ impl StreamPanel {
                             } else {
                                 ui.label({
                                     RichText::new(format!(
-                                        "{} fr ({:.0} fps) â€” active {}",
+                                        "{} fr ({:.0} fps) active {}",
                                         tile.frame_count,
                                         tile.display_fps,
                                         format_duration(dur.as_secs()),
@@ -425,7 +429,7 @@ impl StreamPanel {
                             if freezed {
                                 ui.label({
                                     RichText::new(format!(
-                                        "{} fr ({:.0} fps) â€” FREEZED @ {}",
+                                        "{} fr ({:.0} fps) FREEZED @ {}",
                                         tile.frame_count,
                                         tile.display_fps,
                                         format_duration(dur.as_secs()),
@@ -436,7 +440,7 @@ impl StreamPanel {
                             } else {
                                 ui.label({
                                     RichText::new(format!(
-                                        "{} fr ({:.0} fps) â€” active {}",
+                                        "{} fr ({:.0} fps) active {}",
                                         tile.frame_count,
                                         tile.display_fps,
                                         format_duration(dur.as_secs()),
