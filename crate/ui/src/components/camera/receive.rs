@@ -360,7 +360,7 @@ impl StreamPanel {
                             if freezed {
                                 ui.label({
                                     RichText::new(format!(
-                                        "{} fr ({:.0} fps) FREEZED @ {}",
+                                        "{} fr ({:.0} fps) FREEZED {}",
                                         tile.frame_count,
                                         tile.display_fps,
                                         format_duration(dur.as_secs()),
