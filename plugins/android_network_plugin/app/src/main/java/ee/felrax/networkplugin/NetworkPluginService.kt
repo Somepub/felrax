@@ -21,11 +21,13 @@ class NetworkPluginService : Service() {
     private var busClient: FelraxBusClient? = null
     private var busConn: ServiceConnection? = null
     private val pendingCommands = ArrayDeque<FelraxMessage.Envelope>()
+    private val serverAddr = "192.168.3.3"
+    //private val serverAddr = "212.227.39.208"
 
     override fun onCreate() {
         super.onCreate()
 
-                client = GrpcClient("212.227.39.208", 50051) { envelope ->
+        client = GrpcClient(serverAddr, 50051) { envelope ->
             Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
 
             val cmdEnv = eventToCommand(envelope)

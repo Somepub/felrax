@@ -293,7 +293,8 @@ async fn main() -> Result<()> {
 
     start_sdk_thread(to_sdk_rx, from_sdk_tx);
 
-    let server_addr = "212.227.39.208:50051";
+    let server_addr = "192.168.3.3:50051";
+    //let server_addr = "212.227.39.208:50051";
 
     let ten_min_ago = SystemTime::now()
         .duration_since(UNIX_EPOCH)
