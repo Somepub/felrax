@@ -1,8 +1,8 @@
 import init, {
   WasmGps,
   WasmDevice,
+  WasmBus,
   start_map,
-  update_self_position,
 } from "./felrax_core.js";
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +13,7 @@ console.log("wasm init done");
 
 const gps = new WasmGps();
 const device = new WasmDevice();
+const bus = new WasmBus();
 
 window._felrax = {
   pushLocation: (...a) => gps.push_location(...a),
@@ -23,7 +24,7 @@ gps.on_location((loc) => {
   $("lat").textContent = loc.latitude.toFixed(6);
   $("lon").textContent = loc.longitude.toFixed(6);
   $("acc").textContent = loc.accuracy.toFixed(1);
-  update_self_position(loc.latitude, loc.longitude, loc.heading ?? 0);
+  bus.update_gps(loc.latitude, loc.longitude, loc.heading ?? 0);
 });
 
 gps.start();

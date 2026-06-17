@@ -13,11 +13,18 @@ use crate::map::feature_index::PluginFeatureIndex;
 use crate::map::pli::PliHandle;
 use crate::map::self_marker::SelfMarkerRef;
 
+use std::cell::RefCell;
+thread_local! {
+    static MARKER: RefCell<Option<SelfMarkerRef>> = const { RefCell::new(None) };
+}
+pub(crate) fn set_marker(m: SelfMarkerRef) {
+    MARKER.with(|r| *r.borrow_mut() = Some(m));
+}
+
 #[wasm_bindgen]
 pub struct WasmBus {
     device: Arc<RwLock<Device>>,
-    self_marker: SelfMarkerRef,
-    pli: PliHandle,
+    pli: Arc<RwLock<Option<PliHandle>>>,
     chat: ChatHandle,
     feature_index: Arc<RwLock<PluginFeatureIndex>>,
     deleted_uids: Arc<RwLock<HashSet<String>>>,
@@ -31,10 +38,10 @@ pub struct WasmBus {
 impl WasmBus {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
+        console_error_panic_hook::set_once();
         Self {
             device: Arc::new(RwLock::new(Device::generate_default())),
-            self_marker: Arc::new(RwLock::new(crate::map::self_marker::SelfMarker::new())),
-            pli: Arc::new(RwLock::new(crate::map::pli::Pli::new())),
+            pli: Arc::new(RwLock::new(None)),
             chat: Arc::new(RwLock::new(crate::map::chat::ChatState::default())),
             feature_index: Arc::new(RwLock::new(PluginFeatureIndex::default())),
             deleted_uids: Arc::new(RwLock::new(HashSet::new())),
@@ -55,49 +62,43 @@ impl WasmBus {
     pub fn get_device_json(&self) -> String {
         serde_json::to_string(&*self.device.read()).unwrap_or_default()
     }
-
     pub fn on_outgoing(&self, cb: js_sys::Function) {
         *self.outgoing.write() = Some(cb);
     }
-
     pub fn on_redraw(&self, cb: js_sys::Function) {
         *self.redraw.write() = Some(cb);
     }
-
     pub fn push_envelope(&self, bytes: Vec<u8>) {
         self.process_envelope(bytes);
     }
 
     pub fn poll(&self) {
-        let mut changed = false;
-
-        if self.pli.write().tick() {
-            changed = true;
-        }
-
-        if changed {
-            self.request_redraw();
+        if let Some(ref pli) = *self.pli.read() {
+            if pli.write().tick() {
+                self.request_redraw();
+            }
         }
     }
 
     pub fn update_gps(&self, lat: f64, lon: f64, heading: f64) {
-        self.self_marker
-            .write()
-            .update_my_position(lat, lon, heading);
-        let mut gps = self.device.write();
-        gps.location_enabled = true;
-        self.request_redraw();
+        MARKER.with(|r| {
+            if let Some(ref m) = *r.borrow() {
+                m.write().update_my_position(lat, lon, heading);
+            }
+        });
+    }
+
+    fn with_pli<F: FnOnce(&PliHandle)>(&self, f: F) {
+        if let Some(ref pli) = *self.pli.read() {
+            f(pli);
+        }
     }
 
     fn process_envelope(&self, bytes: Vec<u8>) {
         let env = match crate::felrax_message::Envelope::decode(bytes.as_slice()) {
             Ok(v) => v,
-            Err(e) => {
-                log::error!("Failed to decode envelope: {}", e);
-                return;
-            }
+            Err(_) => return,
         };
-
         let device = self.device.read();
         if env.group != group::UNSET
             && !device
@@ -109,51 +110,46 @@ impl WasmBus {
         }
         drop(device);
 
+        use crate::felrax_message::command;
         use crate::felrax_message::envelope::Body;
-        use crate::felrax_message::{command, feature as proto_feature};
+        use crate::felrax_message::feature as pf;
 
         match env.body {
             Some(Body::Command(cmd)) => match cmd.cmd {
                 Some(command::Cmd::AddFeature(add)) => {
                     if let Some(feature) = add.feature {
-                        if let Some(geom) = feature.geom {
-                            match geom {
-                                proto_feature::Geom::Pli(pli) => {
-                                    if let Some(pos) = feature.pos {
-                                        let dev = self.device.read();
-                                        if dev.uid != env.sender_uid {
-                                            self.pli.write().update_pli(
-                                                feature.uid,
-                                                pli.callsign,
-                                                pos.lat,
-                                                pos.lon,
-                                                pli.ts,
-                                            );
-                                            self.request_redraw();
-                                        }
-                                    }
+                        if let Some(pf::Geom::Pli(pli)) = feature.geom {
+                            if let Some(pos) = feature.pos {
+                                let dev = self.device.read();
+                                if dev.uid != env.sender_uid {
+                                    self.with_pli(|p| {
+                                        p.write().update_pli(
+                                            feature.uid,
+                                            pli.callsign,
+                                            pos.lat,
+                                            pos.lon,
+                                            pli.ts,
+                                        );
+                                    });
+                                    self.request_redraw();
                                 }
-                                _ => {}
                             }
                         }
                     }
                 }
-
                 Some(command::Cmd::RemoveFeature(rem)) => {
-                    let uid = rem.uid;
-                    self.pli.write().remove_pli(&uid);
-                    self.feature_index.write().remove_by_uid(&uid);
-                    self.deleted_uids.write().insert(uid);
+                    self.with_pli(|p| {
+                        p.write().remove_pli(&rem.uid);
+                    });
+                    self.feature_index.write().remove_by_uid(&rem.uid);
                     self.request_redraw();
                 }
-
                 Some(command::Cmd::ChatMessage(msg)) => {
                     let dev = self.device.read();
                     if msg.recipient_uid != dev.uid {
                         return;
                     }
                     drop(dev);
-
                     let ts = msg
                         .ts
                         .as_ref()
@@ -164,8 +160,7 @@ impl WasmBus {
                                 .unwrap_or_default()
                                 .as_secs()
                         });
-
-                    let pushed = self.chat.write().push_message(
+                    if self.chat.write().push_message(
                         env.sender_uid.clone(),
                         ChatMessage {
                             uid: msg.uid,
@@ -173,30 +168,29 @@ impl WasmBus {
                             ts,
                             from_self: false,
                         },
-                    );
-
-                    if pushed {
-                        self.pli.write().set_unread(&env.sender_uid, true);
+                    ) {
+                        self.with_pli(|p| {
+                            p.write().set_unread(&env.sender_uid, true);
+                        });
                         self.request_redraw();
                     }
                 }
-
                 Some(command::Cmd::StreamAnnounce(sa)) => {
                     if let Some(ts) = &env.ts {
-                        let age = SystemTime::now()
+                        if SystemTime::now()
                             .duration_since(UNIX_EPOCH)
                             .unwrap()
                             .as_secs() as i64
-                            - ts.seconds;
-                        if age > 120 {
+                            - ts.seconds
+                            > 120
+                        {
                             return;
                         }
                     }
                     self.active_streams
                         .write()
-                        .insert(sa.stream_uid.clone(), JsValue::NULL);
+                        .insert(sa.stream_uid, JsValue::NULL);
                 }
-
                 Some(command::Cmd::WebrtcSignal(sig)) => {
                     if !sig.to_uid.is_empty() && sig.to_uid != self.device.read().uid {
                         return;
@@ -204,16 +198,15 @@ impl WasmBus {
                     if sig.from_uid == self.device.read().uid {
                         return;
                     }
-                    let now_ms = SystemTime::now()
+                    let now = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .map(|d| d.as_millis() as i64)
                         .unwrap_or(0);
-                    if sig.ts_ms > 0 && now_ms - sig.ts_ms > 60_000 {
+                    if sig.ts_ms > 0 && now - sig.ts_ms > 60_000 {
                         return;
                     }
                     self.pending_signals.write().push(JsValue::NULL);
                 }
-
                 _ => {}
             },
             _ => {}
@@ -222,9 +215,9 @@ impl WasmBus {
 
     pub fn send_command(&self, bytes: Vec<u8>) {
         if let Some(ref cb) = *self.outgoing.read() {
-            let array = js_sys::Uint8Array::new_with_length(bytes.len() as u32);
-            array.copy_from(&bytes);
-            let _ = cb.call1(&JsValue::NULL, &array);
+            let arr = js_sys::Uint8Array::new_with_length(bytes.len() as u32);
+            arr.copy_from(&bytes);
+            let _ = cb.call1(&JsValue::NULL, &arr);
         }
     }
 
