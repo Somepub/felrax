@@ -70,7 +70,7 @@ def main():
         "new URL('felrax_core_bg.wasm', import.meta.url)",
         f"Uint8Array.from(atob('{b64}'),c=>c.charCodeAt(0)).buffer",
     )
-    (src / "felrax_core.js").write_text(content, "utf-8")
+    (src / "felrax_core.js").write_text(content, encoding="utf-8")
     shutil.rmtree(tmp)
 
     print("\nhttp://localhost:5173")

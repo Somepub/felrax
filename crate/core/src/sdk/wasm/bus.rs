@@ -10,20 +10,15 @@ use crate::device::Device;
 use crate::group;
 use crate::map::chat::{ChatHandle, ChatMessage};
 use crate::map::feature_index::PluginFeatureIndex;
+use crate::map::layer::LayerManager;
 use crate::map::pli::PliHandle;
-use crate::map::self_marker::SelfMarkerRef;
-
-use std::cell::RefCell;
-thread_local! {
-    static MARKER: RefCell<Option<SelfMarkerRef>> = const { RefCell::new(None) };
-}
-pub(crate) fn set_marker(m: SelfMarkerRef) {
-    MARKER.with(|r| *r.borrow_mut() = Some(m));
-}
+use crate::map::pli_symbol::SimplePliSymbol;
+use crate::map::self_marker::{SelfMarker, SelfMarkerRef};
 
 #[wasm_bindgen]
 pub struct WasmBus {
     device: Arc<RwLock<Device>>,
+    marker: Arc<RwLock<Option<SelfMarkerRef>>>,
     pli: Arc<RwLock<Option<PliHandle>>>,
     chat: ChatHandle,
     feature_index: Arc<RwLock<PluginFeatureIndex>>,
@@ -41,6 +36,9 @@ impl WasmBus {
         console_error_panic_hook::set_once();
         Self {
             device: Arc::new(RwLock::new(Device::generate_default())),
+            marker: Arc::new(RwLock::new(Some(SelfMarkerRef::new(
+                parking_lot::RwLock::new(SelfMarker::new()),
+            )))),
             pli: Arc::new(RwLock::new(None)),
             chat: Arc::new(RwLock::new(crate::map::chat::ChatState::default())),
             feature_index: Arc::new(RwLock::new(PluginFeatureIndex::default())),
@@ -81,16 +79,22 @@ impl WasmBus {
     }
 
     pub fn update_gps(&self, lat: f64, lon: f64, heading: f64) {
-        MARKER.with(|r| {
-            if let Some(ref m) = *r.borrow() {
-                m.write().update_my_position(lat, lon, heading);
-            }
-        });
+        web_sys::console::log_1(&format!("update_gps: {lat},{lon},{heading}").into());
+        if let Some(ref m) = *self.marker.read() {
+            let mut marker = m.write();
+            marker.update_my_position(lat, lon, heading);
+            marker.invalidate();
+        }
     }
 
-    fn with_pli<F: FnOnce(&PliHandle)>(&self, f: F) {
-        if let Some(ref pli) = *self.pli.read() {
-            f(pli);
+    pub(crate) fn attach_to_map(
+        &self,
+        map: &mut galileo::Map,
+        manager: &LayerManager<SimplePliSymbol>,
+    ) {
+        let ppp = map.view().dpi_scale_factor();
+        if let Some(ref m) = *self.marker.read() {
+            m.write().init_layer(map, manager, 9.0 * ppp);
         }
     }
 
@@ -122,25 +126,25 @@ impl WasmBus {
                             if let Some(pos) = feature.pos {
                                 let dev = self.device.read();
                                 if dev.uid != env.sender_uid {
-                                    self.with_pli(|p| {
-                                        p.write().update_pli(
+                                    if let Some(ref pli_h) = *self.pli.read() {
+                                        pli_h.write().update_pli(
                                             feature.uid,
                                             pli.callsign,
                                             pos.lat,
                                             pos.lon,
                                             pli.ts,
                                         );
-                                    });
-                                    self.request_redraw();
+                                        self.request_redraw();
+                                    }
                                 }
                             }
                         }
                     }
                 }
                 Some(command::Cmd::RemoveFeature(rem)) => {
-                    self.with_pli(|p| {
-                        p.write().remove_pli(&rem.uid);
-                    });
+                    if let Some(ref pli_h) = *self.pli.read() {
+                        pli_h.write().remove_pli(&rem.uid);
+                    }
                     self.feature_index.write().remove_by_uid(&rem.uid);
                     self.request_redraw();
                 }
@@ -169,9 +173,9 @@ impl WasmBus {
                             from_self: false,
                         },
                     ) {
-                        self.with_pli(|p| {
-                            p.write().set_unread(&env.sender_uid, true);
-                        });
+                        if let Some(ref pli_h) = *self.pli.read() {
+                            pli_h.write().set_unread(&env.sender_uid, true);
+                        }
                         self.request_redraw();
                     }
                 }
