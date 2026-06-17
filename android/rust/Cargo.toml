@@ -26,5 +26,6 @@ felrax_core = { workspace = true }
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15.1"
+env_filter = "0.1.3"
 winit = { workspace = true, features = ["android-native-activity"] }
 jni = "0.21.1"

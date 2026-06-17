@@ -1,4 +1,4 @@
-package ee.felrax.android
+﻿package ee.felrax.android
 
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraCaptureSession
@@ -18,12 +18,12 @@ data class CameraConfig(
 ) {
     companion object {
         fun load(): CameraConfig = CameraConfig(
-            fps = CameraIrohSender.getTargetFps(),
-            bitrate = CameraIrohSender.getTargetBitrate(),
-            width = CameraIrohSender.getTargetWidth(),
-            height = CameraIrohSender.getTargetHeight(),
-            iFrameInterval = CameraIrohSender.getIFrameInterval(),
-            frontCamera = CameraIrohSender.isFrontCamera(),
+            fps = CameraSender.getTargetFps(),
+            bitrate = CameraSender.getTargetBitrate(),
+            width = CameraSender.getTargetWidth(),
+            height = CameraSender.getTargetHeight(),
+            iFrameInterval = CameraSender.getIFrameInterval(),
+            frontCamera = CameraSender.isFrontCamera(),
         )
     }
 }

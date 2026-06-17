@@ -21,11 +21,13 @@ class NetworkPluginService : Service() {
     private var busClient: FelraxBusClient? = null
     private var busConn: ServiceConnection? = null
     private val pendingCommands = ArrayDeque<FelraxMessage.Envelope>()
+    private val serverAddr = "192.168.3.3"
+    //private val serverAddr = "212.227.39.208"
 
     override fun onCreate() {
         super.onCreate()
 
-                client = GrpcClient("212.227.39.208", 50051) { envelope ->
+        client = GrpcClient(serverAddr, 50051) { envelope ->
             Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
 
             val cmdEnv = eventToCommand(envelope)
@@ -70,10 +72,30 @@ class NetworkPluginService : Service() {
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to send queued env", t)
                         pendingCommands.addFirst(env)
-                        busClient = null   // ← NEW: dead on arrival, let retry handle it
+                        busClient = null
                         break
                     }
                 }
+
+                val tenMinAgo = System.currentTimeMillis() - 10 * 60 * 1000
+                client.fetch(
+                    types = listOf("pli", "chat_message", "stream_announce"),
+                    sinceUnixMs = tenMinAgo,
+                    limit = 0,
+                    onEnvelope = { env ->
+                        val cmdEnv = eventToCommand(env)
+                        if (cmdEnv != null) {
+                            try {
+                                _client.send(cmdEnv)
+                            } catch (t: Throwable) {
+                                Log.e(TAG, "Failed to send fetched env", t)
+                            }
+                        }
+                    },
+                    onError = { t ->
+                        Log.e(TAG, "Fetch failed, continuing with live stream", t)
+                    }
+                )
 
                 _client.addEventListener { envelope ->
                     Log.d(TAG, "Sending bus env to grpc: ${envelope.uid}")

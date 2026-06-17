@@ -41,7 +41,15 @@ impl AndroidImeEditableHandler for EguiImeHandler {
 
 #[no_mangle]
 pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(LevelFilter::Debug)
+            .with_filter(
+                android_logger::FilterBuilder::new()
+                    .parse("off,felrax_core=debug,felrax_ui=debug,felrax_android=debug")
+                    .build(),
+            ),
+    );
 
     init_discovery_from_app(&app);
     init_activity_jni(&app);

@@ -1,10 +1,12 @@
 package ee.felrax.android
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 
 object CameraCapture {
     private const val TAG = "felrax-camera"
@@ -27,6 +29,7 @@ object CameraCapture {
         start(context, streamMode, uid)
     }
 
+    @SuppressLint("BatteryLife")
     fun start(context: Context, mode: StreamMode, uid: String) {
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED
@@ -42,8 +45,8 @@ object CameraCapture {
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = android.net.Uri.parse("package:${context.packageName}")
+                val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = "package:${context.packageName}".toUri()
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
@@ -54,32 +57,17 @@ object CameraCapture {
         when (mode) {
             StreamMode.RTP_UDP -> {
                 Log.i(TAG, "Starting RTP/UDP stream (multicast)")
-                CameraRtpSender.start(context)
+                CameraSender.start(context, CameraSender.Mode.RTP_UDP, uid)
             }
             StreamMode.IROH -> {
                 Log.i(TAG, "Starting IROH/QUIC stream")
-                CameraIrohSender.start(context, uid)
+                CameraSender.start(context, CameraSender.Mode.IROH, uid)
             }
         }
     }
 
     @JvmStatic
-    fun stop(mode: String) {
-        when (mode) {
-            "RTP_UDP" -> CameraRtpSender.stop()
-            "IROH"    -> CameraIrohSender.stop()
-        }
-    }
-
-    @JvmStatic
-    fun openViewer(context: Context,
-                   multicastGroup: String = CameraRtpSender.MULTICAST_GROUP,
-                   rtpPort: Int = CameraRtpSender.RTP_PORT) {
-        VideoViewActivity.startRtp(context, multicastGroup, rtpPort)
-    }
-
-    @JvmStatic
-    fun openWebRtcBrowser(context: Context, url: String) {
-        VideoViewActivity.startWebRtcBrowser(context, url)
+    fun stop() {
+        if (CameraSender.running) CameraSender.stop()
     }
 }

@@ -2018,6 +2018,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "felrax-bus-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "env_logger",
+ "futures",
+ "log",
+ "prost 0.14.3",
+ "prost-types 0.14.3",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "uuid",
+]
+
+[[package]]
 name = "felrax-desktop"
 version = "0.1.0"
 dependencies = [
@@ -2064,6 +2083,7 @@ dependencies = [
  "android_logger",
  "eframe",
  "egui-wgpu",
+ "env_filter 0.1.4",
  "felrax_core",
  "felrax_ui",
  "galileo",
@@ -2087,6 +2107,7 @@ dependencies = [
  "crc32fast",
  "crossbeam-channel",
  "euclid",
+ "ffmpeg-sidecar",
  "galileo",
  "gpsd_client",
  "interprocess",
@@ -2101,13 +2122,16 @@ dependencies = [
  "ndk",
  "ndk-context",
  "ndk-sys",
+ "nokhwa",
  "parking_lot 0.12.5",
  "prost 0.14.3",
  "prost-build 0.14.3",
  "prost-types 0.14.3",
  "rand 0.9.4",
+ "rust_h264",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "thiserror 2.0.18",
  "tokio",
  "uuid",

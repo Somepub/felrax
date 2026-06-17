@@ -233,7 +233,7 @@ pub fn apply_plugin_command(
                 overlay_state.write().pending_iroh_signals.push(sig);
             }
 
-            // VideoFrame is no longer used — silently drop.
+            // VideoFrame is no longer used aEUR" silently drop.
             _ => {}
         },
 

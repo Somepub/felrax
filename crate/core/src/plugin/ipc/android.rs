@@ -21,9 +21,6 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    // HOST_BUS may be None if the network plugin reconnects via Binder before
-    // android_main has had a chance to call init_host_bus (e.g. after a crash
-    // restart).  Return null rather than panicking — the plugin will retry.
     let Some(bus) = HOST_BUS.get() else {
         return std::ptr::null_mut();
     };
@@ -36,9 +33,6 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
     }
 }
 
-/// Called from Kotlin (CameraIrohSender) to broadcast an IROH connection ticket
-/// through the host PluginBus.
-/// signal_type: 0=OFFER  1=ANSWER  2=ICE_CANDIDATE  3=LEAVE
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
     mut env: JNIEnv,
