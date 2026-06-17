@@ -31,7 +31,7 @@ async function main() {
   $("uid").textContent = device.uid;
   $("st").textContent = "Ready";
 
-  start_map();
+  start_map(bus);
 }
 
 main().catch((e) => {
