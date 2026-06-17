@@ -1,4 +1,4 @@
-use crate::util::bbox::BBox;
+use crate::bbox::BBox;
 
 use super::types::{Affiliation, Dimension};
 

@@ -103,7 +103,7 @@ pub struct Device {
     pub manual_interval_seconds: u32,
     #[serde(default = "default_groups")]
     pub groups: HashMap<String, Group>,
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", feature = "wasm"))]
     #[serde(default)]
     pub screen_orientation: ScreenOrientation,
 }
@@ -145,18 +145,24 @@ impl Device {
     }
 
     fn generate(device_path: PathBuf) -> Self {
+        let mut device = Self::generate_default();
+        device.device_path = device_path;
+        device
+    }
+
+    pub fn generate_default() -> Self {
         let uid = generate_device_uid();
         let callsign = generate_callsign_from_uid(&uid);
         Self {
             uid,
             callsign,
-            device_path,
+            device_path: PathBuf::new(),
             location_enabled: true,
             location_source: LocationSource::Auto,
             reporting_rate: ReportingRate::Default,
             manual_interval_seconds: 30,
             groups: Default::default(),
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", feature = "wasm"))]
             screen_orientation: ScreenOrientation::default(),
         }
     }

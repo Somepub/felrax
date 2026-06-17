@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+/>
+<title>Felrax</title>
+<style>
+    body {
+        margin: 0;
+        background: #1a1a2e;
+        overflow: hidden;
+    }
+    #p {
+        position: fixed;
+        top: 8px;
+        left: 8px;
+        right: 8px;
+        z-index: 10;
+        background: rgba(0, 0, 0, 0.7);
+        border-radius: 8px;
+        padding: 10px;
+        font-size: 12px;
+        color: #e0e0e0;
+        font-family: system-ui;
+    }
+    .r {
+        display: flex;
+        justify-content: space-between;
+        margin: 3px 0;
+    }
+</style>
+<canvas
+    id="the_canvas_id"
+    style="position: absolute; inset: 0; width: 100%; height: 100%"
+></canvas>
+<div id="p">
+    <div class="r"><span id="st">Loading...</span></div>
+    <div class="r">
+        <span>Lat:</span><span id="lat">--</span><span>Lon:</span
+        ><span id="lon">--</span><span>Acc:</span><span id="acc">--</span>
+    </div>
+    <div class="r">
+        <span>Callsign:</span><span id="cs">--</span><span>UID:</span
+        ><span id="uid">--</span>
+    </div>
+</div>
+<script type="module" src="./src/main.js"></script>
