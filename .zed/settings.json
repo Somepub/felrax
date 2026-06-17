@@ -2,7 +2,7 @@
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
-        "check": {
+        /*"check": {
           "overrideCommand": [
             "cargo",
             "check",
@@ -14,7 +14,7 @@
             "--manifest-path",
             "crate/core/Cargo.toml",
           ],
-        },
+        },*/
         "cargo": {
           // "target": "x86_64-unknown-linux-gnu"
           "target": "x86_64-pc-windows-msvc",
