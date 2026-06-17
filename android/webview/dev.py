@@ -35,7 +35,6 @@ def main():
         sys.exit("npm not found")
 
     run([npm, "install"], cwd=REACT)
-    shutil.copy(ASSETS / "index.html", REACT / "index.html")
 
     print("Building...")
     run(

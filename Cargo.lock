@@ -2117,6 +2117,8 @@ dependencies = [
  "console_log",
  "crc32fast",
  "crossbeam-channel",
+ "eframe",
+ "egui",
  "euclid",
  "ffmpeg-sidecar",
  "galileo",

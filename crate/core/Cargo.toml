@@ -29,8 +29,10 @@ galileo = { workspace = true }
 galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
 wgpu = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
 
-wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen = { version = "0.2.114", optional = true }
 web-sys = { version = "0.3", optional = true, features = [
     "Window", "Navigator", "Geolocation", "PositionOptions",
     "Position", "Coordinates", "PositionError",
