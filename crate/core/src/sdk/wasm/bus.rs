@@ -27,6 +27,8 @@ pub struct WasmBus {
     pending_signals: Arc<RwLock<Vec<JsValue>>>,
     outgoing: Arc<RwLock<Option<js_sys::Function>>>,
     redraw: Arc<RwLock<Option<js_sys::Function>>>,
+    egui_ctx: Arc<RwLock<Option<egui::Context>>>,
+    map_requires_redraw: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[wasm_bindgen]
@@ -47,6 +49,8 @@ impl WasmBus {
             pending_signals: Arc::new(RwLock::new(Vec::new())),
             outgoing: Arc::new(RwLock::new(None)),
             redraw: Arc::new(RwLock::new(None)),
+            egui_ctx: Arc::new(RwLock::new(None)),
+            map_requires_redraw: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -85,6 +89,7 @@ impl WasmBus {
             marker.update_my_position(lat, lon, heading);
             marker.invalidate();
         }
+        self.request_redraw();
     }
 
     pub(crate) fn attach_to_map(
@@ -229,5 +234,24 @@ impl WasmBus {
         if let Some(ref cb) = *self.redraw.read() {
             let _ = cb.call0(&JsValue::NULL);
         }
+        self.map_requires_redraw
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(ref ctx) = *self.egui_ctx.read() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl WasmBus {
+    pub fn set_egui_context(&self, ctx: egui::Context) {
+        *self.egui_ctx.write() = Some(ctx);
+    }
+
+    pub fn egui_ctx_arc(&self) -> Arc<RwLock<Option<egui::Context>>> {
+        self.egui_ctx.clone()
+    }
+
+    pub fn map_requires_redraw(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.map_requires_redraw.clone()
     }
 }
