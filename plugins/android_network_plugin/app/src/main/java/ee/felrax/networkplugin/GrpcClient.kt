@@ -74,6 +74,49 @@ class GrpcClient(
         }
     }
 
+    fun fetch(
+        types: List<String>,
+        sinceUnixMs: Long,
+        limit: Int,
+        onEnvelope: (FelraxMessage.Envelope) -> Unit,
+        onError: (Throwable) -> Unit
+    ) {
+        ensureExecutor()
+        executor.execute {
+            try {
+                val stub = asyncStub ?: run {
+                    onError(RuntimeException("gRPC not started"))
+                    return@execute
+                }
+                val request = FelraxMessage.FetchRequest.newBuilder()
+                    .addAllMessageTypes(types)
+                    .setSinceUnixMs(sinceUnixMs)
+                    .setLimit(limit)
+                    .build()
+
+                stub.fetch(request, object : StreamObserver<FelraxMessage.Envelope> {
+                    override fun onNext(value: FelraxMessage.Envelope) {
+                        try {
+                            onEnvelope(value)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "fetch onEnvelope threw", t)
+                        }
+                    }
+                    override fun onError(t: Throwable) {
+                        Log.e(TAG, "fetch onError", t)
+                        onError(t)
+                    }
+                    override fun onCompleted() {
+                        Log.i(TAG, "fetch completed")
+                    }
+                })
+            } catch (t: Throwable) {
+                Log.e(TAG, "fetch failed", t)
+                onError(t)
+            }
+        }
+    }
+
     fun sendEnvelope(env: FelraxMessage.Envelope) {
         if (stopped) return
         ensureExecutor()

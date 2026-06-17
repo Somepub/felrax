@@ -106,8 +106,11 @@ pub fn start_windows_location(
         Ok(api) => {
             info!("Connected to Windows Location API");
 
-            let last_sent: Arc<Mutex<Instant>> =
-                Arc::new(Mutex::new(Instant::now() - Duration::from_secs(3600)));
+            let last_sent: Arc<Mutex<Instant>> = Arc::new(Mutex::new(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(3600))
+                    .unwrap_or(Instant::now()),
+            ));
 
             let cb = callback.clone();
             let settings_cb = settings.clone();

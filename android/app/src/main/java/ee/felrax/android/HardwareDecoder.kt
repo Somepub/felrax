@@ -17,7 +17,6 @@ import android.view.Surface
 import androidx.annotation.Keep
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.FloatBuffer
 
 @Keep
 object HardwareDecoder {
@@ -110,13 +109,13 @@ object HardwareDecoder {
 
     @JvmStatic
     fun pushNal(id: Long, nal: ByteArray): Boolean {
-        val s = sessions[id] ?: return false
+        val session = sessions[id] ?: return false
         try {
-            val idx = s.codec.dequeueInputBuffer(50_000)
+            val idx = session.codec.dequeueInputBuffer(50_000)
             if (idx < 0) return false
-            val b = s.codec.getInputBuffer(idx) ?: return false
+            val b = session.codec.getInputBuffer(idx) ?: return false
             b.clear(); b.put(nal)
-            s.codec.queueInputBuffer(idx, 0, nal.size, 0, 0)
+            session.codec.queueInputBuffer(idx, 0, nal.size, 0, 0)
             return true
         } catch (e: Exception) {
             Log.w(TAG, "pushNal: ${e.message}")

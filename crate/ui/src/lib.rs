@@ -1,17 +1,13 @@
-#[cfg(not(target_os = "android"))]
-mod camera;
-mod components;
-mod decode;
+﻿mod components;
 mod overlay;
-mod rtp_receiver;
 mod storage;
 mod symbols;
 mod util;
+
+// External
 use eframe::CreationContext;
-use eframe::egui::ahash::HashSet;
+
 use egui_toast::Toasts;
-use felrax_core::device::Device;
-use felrax_core::plugin::discover::PluginDiscovery;
 use galileo::Map;
 use galileo::error::GalileoError;
 use log::{debug, error};
@@ -20,34 +16,34 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use thiserror::Error;
 
-// Not sure if "overlay" is best module to use here
-pub use overlay::SelfPlacedHandle;
-pub use overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
-pub use overlay::marker::create_marker_handler;
-pub use overlay::milgraphic::create_graphic_handler;
-pub use overlay::pli::BubbleClickHandler;
-pub use overlay::selection::create_selection_handler;
-
+// Internal
+use felrax_core::device::Device;
 use felrax_core::gps::GpsLocation;
 use felrax_core::plugin::bus::PluginBus;
+use felrax_core::plugin::discover::PluginDiscovery;
 
-use components::{DrawingIndicator, FeatureSelectionPopup, Info, MenuIcons, Toast};
 use eframe::egui::{Align2, CentralPanel, Direction, Ui};
 use galileo_egui::{EguiMap, EguiMapState};
 
 use crate::components::smart_sidebar::SmartSidebarWidget;
 use crate::components::{
-    CameraFeedPanel, Chat, FeatureActionPopup, GroupsPanel, GroupsSidebar, MarkerIndicator,
-    MarkerSelectionPopup, Plugins, ScaleBar, SettingsPopup,
+    CameraFeedPanel, Chat, DrawingIndicator, FeatureActionPopup, FeatureSelectionPopup,
+    GroupsPanel, GroupsSidebar, Info, MarkerIndicator, MarkerSelectionPopup, MenuIcons, Plugins,
+    ScaleBar, SettingsPopup, TileSwitch, Toast, UiState, UiStateHandle, get_main_frame,
 };
-use crate::overlay::pli::handle_map_click;
-use crate::util::plugin::PluginFeatureIndex;
-use crate::util::polling;
-use crate::{
-    components::{TileSwitch, UiState, UiStateHandle, get_main_frame},
-    overlay::{Overlay, OverlayHandle},
-    storage::AppStorage,
-    util::tile_layer::{BaseTile, switch_base_layer},
+pub use crate::overlay::SelfPlacedHandle;
+pub use crate::overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
+pub use crate::overlay::marker::create_marker_handler;
+pub use crate::overlay::milgraphic::create_graphic_handler;
+pub use crate::overlay::pli::BubbleClickHandler;
+pub use crate::overlay::selection::create_selection_handler;
+
+use crate::overlay::{Overlay, OverlayHandle, pli::handle_map_click};
+use crate::storage::AppStorage;
+use crate::util::{
+    plugin::PluginFeatureIndex,
+    polling,
+    tile_layer::{BaseTile, switch_base_layer},
 };
 
 #[derive(Debug, Error)]
@@ -80,36 +76,6 @@ pub struct FelraxUi {
 }
 
 const STORAGE_KEY: &str = "FELRAX";
-
-impl polling::PollingAccess for FelraxUi {
-    fn with_plugin_ctx<R>(
-        &mut self,
-        f: impl FnOnce(
-            Option<&PluginBus>,
-            &OverlayHandle,
-            &mut EguiMapState,
-            &mut PluginFeatureIndex,
-            &Device,
-            &mut HashSet<String>,
-        ) -> R,
-    ) -> R {
-        f(
-            self.plugin_bus.as_deref(),
-            &self.overlay_state,
-            &mut self.map_state,
-            &mut self.plugin_index,
-            &self.device,
-            &mut self.storage.deleted_feature_uids,
-        )
-    }
-
-    fn with_gps_ctx<R>(
-        &mut self,
-        f: impl FnOnce(&OverlayHandle, &Receiver<GpsLocation>, &mut Option<RwLock<GpsLocation>>) -> R,
-    ) -> R {
-        f(&self.overlay_state, &self.gps_rx, &mut self.current_gps)
-    }
-}
 
 impl FelraxUi {
     pub fn create_initial_map_with_layers(map: Map) -> (Map, OverlayHandle, UiStateHandle) {
@@ -185,7 +151,6 @@ impl FelraxUi {
 
 impl eframe::App for FelraxUi {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        // Todo:: Implement saving functionality for resolution, etc
         let chat = self.overlay_state.read().chat.read().clone();
         self.storage.chat_history = chat.chats.clone();
         self.storage.chat_seen_uids = chat.seen_uids.clone();
@@ -193,66 +158,28 @@ impl eframe::App for FelraxUi {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        //debug!("UI update tick");
         let ctx = ui.ctx().clone();
-        polling::poll_and_schedule(&ctx, self);
 
-        // Drain incoming stream announcements into the camera feed panel
-        let announces: Vec<felrax_core::felrax_message::StreamAnnounce> = {
-            self.overlay_state
-                .read()
-                .active_streams
-                .values()
-                .cloned()
-                .collect()
-        };
-        for sa in &announces {
-            // Look up callsign from PLI entries for a friendly display name
-            let callsign = {
-                let overlay = self.overlay_state.read();
-                let pli = overlay.pli.read();
-                pli.entries
-                    .get(&sa.stream_uid)
-                    .map(|e| e.callsign.clone())
-                    .unwrap_or_else(|| sa.stream_uid.clone())
-            };
-            self.camera_feed.set_callsign(&sa.stream_uid, &callsign);
-            self.camera_feed.upsert_stream(sa);
-            // Remove inactive entries so they don't reset the removal timer every frame
-            if !sa.active {
-                self.overlay_state
-                    .write()
-                    .active_streams
-                    .remove(&sa.stream_uid);
-            }
-        }
-
-        // Drain incoming IROH connection offers (signalled via WebRtcSignal OFFER).
-        let signals: Vec<felrax_core::felrax_message::WebRtcSignal> = {
-            let mut overlay = self.overlay_state.write();
-            std::mem::take(&mut overlay.pending_iroh_signals)
-        };
-        // Only keep the latest OFFER per sender (deduplicate).
-        let mut offers: std::collections::HashMap<
-            String,
-            felrax_core::felrax_message::WebRtcSignal,
-        > = std::collections::HashMap::new();
-        for sig in signals {
-            use felrax_core::felrax_message::WebRtcSignalType;
-            if sig.r#type == WebRtcSignalType::Offer as i32 {
-                offers.insert(sig.from_uid.clone(), sig);
-            }
-        }
-        for (_, sig) in offers {
-            log::info!("IROH offer from {} — starting viewer", sig.from_uid);
-            self.camera_feed.on_iroh_offer(sig);
-        }
-
-        // Drain decoded H.264 frames into textures and keep repainting while streams are active
-        if self.camera_feed.poll_frames(ui.ctx()) || !self.camera_feed.streams_empty() {
-            ui.ctx().request_repaint();
-        }
-        self.camera_feed.tick_removals();
+        let overlay_state = &self.overlay_state;
+        let plugin_bus = &self.plugin_bus;
+        let map_state = &mut self.map_state;
+        let plugin_index = &mut self.plugin_index;
+        let device = &self.device;
+        let storage = &mut self.storage;
+        let gps_rx = &self.gps_rx;
+        let current_gps = &mut self.current_gps;
+        polling::poll_and_schedule(
+            &ctx,
+            overlay_state,
+            plugin_bus.as_deref(),
+            map_state,
+            plugin_index,
+            device,
+            &mut storage.deleted_feature_uids,
+            gps_rx,
+            current_gps,
+            &mut self.camera_feed,
+        );
 
         let (
             draw_meta,
@@ -284,7 +211,11 @@ impl eframe::App for FelraxUi {
 
                 handle_map_click(ui, &self.overlay_state, self.map_state.map_mut());
 
-                MenuIcons::new(self.menu_state.clone(), self.camera_feed.streams.len()).show(ui);
+                MenuIcons::new(
+                    self.menu_state.clone(),
+                    self.camera_feed.receive.streams.len(),
+                )
+                .show(ui);
 
                 DrawingIndicator::new(
                     draw_meta.clone(),
@@ -360,6 +291,7 @@ impl eframe::App for FelraxUi {
                         &self.device.uid.clone(),
                         self.plugin_bus.as_deref(),
                     );
+                    self.camera_feed.receive.tick_removals();
                     let mut state = self.menu_state.write();
                     state.camera_sending = sending;
                     state.stream_mode = mode;

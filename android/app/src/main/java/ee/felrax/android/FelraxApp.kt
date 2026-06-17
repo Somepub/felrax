@@ -1,4 +1,4 @@
-package ee.felrax.android
+﻿package ee.felrax.android
 
 import android.app.Activity
 import android.app.Application
@@ -20,7 +20,7 @@ class FelraxApp : Application() {
 
         try {
             Class.forName("ee.felrax.android.HardwareDecoder")
-            CameraIrohSender.storeDecoderClass(HardwareDecoder::class.java)
+            CameraSender.storeDecoderClass(HardwareDecoder::class.java)
         } catch (_: Exception) {}
 
         requestBatteryExemption()

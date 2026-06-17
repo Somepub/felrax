@@ -1,4 +1,4 @@
-// Ported from https://github.com/spatialillusions/milsymbol (JS → Rust).
+// Ported from https://github.com/spatialillusions/milsymbol (JS a+' Rust).
 mod colors;
 mod geo;
 mod icon_data;

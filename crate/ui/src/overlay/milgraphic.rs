@@ -1,4 +1,4 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 
 use felrax_core::milgraphics::{Cp, MilGraphic, MilGraphicOptions};
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
@@ -9,7 +9,7 @@ use galileo_types::geometry::Geom;
 use log::warn;
 use parking_lot::RwLock;
 
-use crate::components::milgraphic_builder::MilGraphicBuilderState;
+use crate::components::milsymbol::milgraphic_builder::MilGraphicBuilderState;
 use crate::overlay::layer::LayerManager;
 use crate::overlay::marker::rasterize_svg;
 use crate::overlay::{
