@@ -22,6 +22,7 @@ pub struct GpsLocation {
 
 pub type GpsCallback = Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>;
 
+#[derive(Debug, Clone)]
 pub struct GpsSettings {
     pub enabled: bool,
     pub interval_ms: u64,
@@ -36,7 +37,7 @@ impl Default for GpsSettings {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), feature = "native"))]
 lazy_static::lazy_static! {
     static ref DESKTOP_GPS_SETTINGS: Arc<Mutex<GpsSettings>> =
         Arc::new(Mutex::new(GpsSettings::default()));
@@ -51,7 +52,7 @@ pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) {
     {
         android::apply_settings(enabled, interval_ms, source);
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), feature = "native"))]
     {
         let mut s = DESKTOP_GPS_SETTINGS.lock().unwrap();
         s.enabled = enabled;
@@ -59,12 +60,12 @@ pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), feature = "native"))]
 pub struct DesktopGpsManager {
     callback: GpsCallback,
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), feature = "native"))]
 impl DesktopGpsManager {
     pub fn new() -> Self {
         Self {
@@ -98,5 +99,5 @@ impl DesktopGpsManager {
 #[cfg(target_os = "android")]
 pub type GpsManager = android::AndroidGpsManager;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), feature = "native"))]
 pub type GpsManager = DesktopGpsManager;

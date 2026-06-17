@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use crate::util::bbox::BBox;
+use crate::bbox::BBox;
 
 use super::MilSymbolOptions;
 use super::geo::{BaseGeom, Shape};
