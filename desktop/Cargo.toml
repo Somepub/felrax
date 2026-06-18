@@ -16,6 +16,7 @@ image = "0.25.9"
 log = { workspace = true }
 env_logger = { workspace = true }
 parking_lot = { workspace = true }
+web-time = { workspace = true }
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
 
 [target.'cfg(windows)'.dependencies]

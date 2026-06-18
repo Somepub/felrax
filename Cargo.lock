@@ -2121,6 +2121,7 @@ dependencies = [
  "image 0.25.10",
  "log",
  "parking_lot 0.12.5",
+ "web-time",
  "windows-core 0.62.2",
  "windows-sys 0.61.2",
 ]
