@@ -31,7 +31,7 @@ impl Plugins {
                     self.plugins = PluginDiscovery::discover_plugins();
                 }
 
-                if ui.button("aoe* Cancel").clicked() {
+                if ui.button("Cancel").clicked() {
                     self.menu_state.write().show_plugins_selection = false;
                 }
 

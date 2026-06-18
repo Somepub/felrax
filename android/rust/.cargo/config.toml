@@ -1,0 +1,3 @@
+[target.aarch64-linux-android]
+linker = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android24-clang"
+ar = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar"

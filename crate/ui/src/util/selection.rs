@@ -1,4 +1,5 @@
 use eframe::egui::ahash::{HashMap, HashMapExt as _};
+use felrax_core::map::{LayerType, OverlayHandle};
 use galileo::Map;
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::layer::FeatureId;
@@ -6,9 +7,7 @@ use log::debug;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
-use crate::map::{LayerType, OverlayHandle};
-
-pub type SelectionItemsHandle = Arc<RwLock<HashMap<FeatureId, LayerType>>>;
+use crate::components::UiStateHandle;
 
 pub fn create_selection_handler(
     menu_state: UiStateHandle,

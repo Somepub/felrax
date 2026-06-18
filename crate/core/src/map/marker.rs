@@ -1,17 +1,4 @@
-﻿use eframe::egui::Color32;
-use galileo::decoded_image::DecodedImage;
-use galileo_types::cartesian::{CartesianPoint2d, Size, Vector2};
-use log::warn;
-use parking_lot::RwLock;
-use short_uuid::short;
-use std::fmt::Debug;
-use std::sync::Arc;
-
-use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
-use galileo::{Color, Map};
-use galileo_types::geometry::Geom;
-
-use crate::felrax_message::{
+﻿use crate::felrax_message::{
     Dot, Envelope, Event, Feature, FeatureAdded, MilSymbol as ProtoMilSymbol, Point as ProtoPoint,
     Rgba as ProtoRgba, Style, Version, envelope, event, feature::Geom as ProtoGeom,
 };
@@ -22,6 +9,17 @@ use crate::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
 use crate::plugin::bus::PluginBus;
 use crate::util::time::now_ts;
 use crate::util::usvg_fontdb;
+use eframe::egui::Color32;
+use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
+use galileo::decoded_image::DecodedImage;
+use galileo::{Color, Map};
+use galileo_types::cartesian::{CartesianPoint2d, Size, Vector2};
+use galileo_types::geometry::Geom;
+use log::warn;
+use parking_lot::RwLock;
+use short_uuid::short;
+use std::fmt::Debug;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MarkerMode {

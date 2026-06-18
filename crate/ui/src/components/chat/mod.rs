@@ -1,21 +1,21 @@
 use eframe::egui::{
-    self, Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Stroke, Ui, UiBuilder,
-    Vec2, Window, pos2,
+    Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Stroke, Ui, UiBuilder, Vec2,
+    Window, pos2,
 };
 use felrax_core::device::Device;
 use felrax_core::group::PUBLIC_ID;
+use felrax_core::map::OverlayHandle;
+use felrax_core::map::chat::ChatMessage;
 use felrax_core::plugin::bus::PluginBus;
+use felrax_core::util::time::{format_device_last_report, format_msg_time};
 use galileo::Map;
 use galileo_types::{cartesian::CartesianPoint2d as _, geometry::Geom};
 use short_uuid::short;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::overlay::OverlayHandle;
-use crate::overlay::chat::ChatMessage;
 use crate::util::input::chat_input;
 use crate::util::plugin::publish_chat_message;
-use crate::util::time::{format_device_last_report, format_msg_time};
 
 pub struct Chat {
     overlay_state: OverlayHandle,

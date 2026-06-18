@@ -14,21 +14,15 @@ use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
 use felrax_core::plugin::PluginError;
 use felrax_core::plugin::bus::PluginBus;
 use felrax_core::util::time::now_ts;
+use galileo::Map as GalileoMap;
 use galileo::layer::FeatureId;
-use galileo::{Color, Map as GalileoMap};
-use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Size, Vector2};
-use galileo_types::geometry::Geom;
-use galileo_types::impls::{ClosedContour, Polygon};
 
 use felrax_core::felrax_message::{
-    ChatMessage, Envelope, Event, Feature, Version, command, envelope, event,
-    feature as proto_feature,
+    ChatMessage, Envelope, Event, Version, command, envelope, event, feature as proto_feature,
 };
 use log::debug;
 use prost_types::Timestamp;
 use short_uuid::short;
-
-use crate::components::milsymbol::milsymbol_builder::rasterize_svg;
 
 #[derive(Default)]
 pub struct PluginFeatureIndex {
@@ -38,13 +32,11 @@ pub struct PluginFeatureIndex {
 }
 
 impl PluginFeatureIndex {
-    /// Register a feature received from the network.
     pub fn insert(&mut self, uid: String, kind: LayerType, id: FeatureId) {
         self.by_uid.insert(uid.clone(), (kind, id));
         self.by_feature_id.insert(id, uid);
     }
 
-    /// Register a feature placed by THIS device.
     pub fn insert_self(&mut self, uid: String, kind: LayerType, id: FeatureId) {
         self.self_placed.insert(uid.clone());
         self.insert(uid, kind, id);
@@ -64,8 +56,6 @@ impl PluginFeatureIndex {
         }
     }
 
-    /// Remove by local FeatureId (e.g. when the user deletes via the UI).
-    /// Returns the network UID so the caller can persist the tombstone.
     pub fn remove_by_feature_id(&mut self, fid: FeatureId) -> Option<String> {
         if let Some(uid) = self.by_feature_id.remove(&fid) {
             self.by_uid.remove(&uid);
@@ -122,7 +112,6 @@ pub fn apply_plugin_command(
                     }
 
                     _ => {
-                        // Skip echo of features this device placed itself.
                         if index.by_uid.contains_key(&feature_msg.uid) {
                             log::debug!("skip echo: uid={}", feature_msg.uid);
                             return Ok(());
@@ -184,7 +173,6 @@ pub fn apply_plugin_command(
             }
 
             Some(command::Cmd::StreamAnnounce(sa)) => {
-                // Ignore stale announcements (replayed from bus history)
                 if let Some(ts) = &env.ts {
                     let age = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -206,15 +194,13 @@ pub fn apply_plugin_command(
             }
 
             Some(command::Cmd::WebrtcSignal(sig)) => {
-                // Skip signals not addressed to us (to_uid non-empty and not ours)
                 if !sig.to_uid.is_empty() && sig.to_uid != device.uid {
                     return Ok(());
                 }
-                // Don't echo back our own signals
+
                 if sig.from_uid == device.uid {
                     return Ok(());
                 }
-                // Ignore stale signals older than 60 seconds
                 let now_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as i64)
@@ -228,11 +214,9 @@ pub fn apply_plugin_command(
                     return Ok(());
                 }
 
-                // Queue IROH connection offer for the UI to consume.
                 overlay_state.write().pending_iroh_signals.push(sig);
             }
 
-            // VideoFrame is no longer used aEUR" silently drop.
             _ => {}
         },
 

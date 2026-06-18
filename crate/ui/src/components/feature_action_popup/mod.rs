@@ -2,13 +2,15 @@ use eframe::egui::ahash::HashSet;
 use std::sync::Arc;
 
 use eframe::egui::{Align2, Button, Ui, Window};
-use felrax_core::plugin::bus::PluginBus;
+use felrax_core::{
+    map::{LayerType, SelectionItemsHandle, SelfPlacedHandle, layer::LayerManager},
+    plugin::bus::PluginBus,
+};
 use galileo::Map;
 use galileo::layer::FeatureId;
 
 use crate::{
     components::UiStateHandle,
-    overlay::{LayerType, SelfPlacedHandle, layer::LayerManager, selection::SelectionItemsHandle},
     util::plugin::{PluginFeatureIndex, feature_removed_envelope},
 };
 

@@ -10,6 +10,7 @@ pub mod self_marker;
 use std::sync::Arc;
 
 use eframe::egui::Color32;
+use egui::ahash::{HashMap, HashMapExt as _};
 use galileo::{
     Color, Map as GalileoMap,
     decoded_image::DecodedImage,
@@ -73,6 +74,8 @@ pub enum ShapeStyle {
         corners: [Point2; 4],
     },
 }
+
+pub type SelectionItemsHandle = Arc<RwLock<HashMap<FeatureId, LayerType>>>;
 
 #[derive(Clone, Debug)]
 pub struct ShapeFeature {
@@ -369,10 +372,10 @@ pub struct Map {
     pub drawing_in_progress: DrawingInProgressHandle,
     pub layer_manager: LayerManager,
     pub self_marker: SelfMarkerRef,
-    //    pub selection_items: SelectionItemsHandle,
+    pub selection_items: SelectionItemsHandle,
     pub pli: PliHandle,
     pub chat: ChatHandle,
-    pub active_streams: std::collections::HashMap<String, StreamAnnounce>,
+    pub active_streams: HashMap<String, StreamAnnounce>,
     pub pending_iroh_signals: Vec<WebRtcSignal>,
 }
 
@@ -418,10 +421,10 @@ impl Map {
             drawing_in_progress,
             layer_manager,
             self_marker,
-            //selection_items: Arc::new(RwLock::new(HashMap::new())),
+            selection_items: Arc::new(RwLock::new(HashMap::new())),
             pli,
             chat,
-            active_streams: std::collections::HashMap::new(),
+            active_streams: HashMap::new(),
             pending_iroh_signals: Vec::new(),
         }
     }

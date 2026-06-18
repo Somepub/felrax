@@ -1,10 +1,7 @@
-use crate::{
-    map::marker::MarkerMetaHandle,
-    milsymbol::{DStandard, TextFields},
-};
+use crate::milsymbol::{DStandard, TextFields};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct MainIconThumbKey {
+pub struct MainIconThumbKey {
     standard: DStandard,
     symbol_set: [u8; 2],
     em: [u8; 2],
@@ -16,7 +13,7 @@ struct MainIconThumbKey {
 }
 
 impl MainIconThumbKey {
-    fn from_state_and_row(state: &MilSymbolBuilderState, code6: &str) -> Option<Self> {
+    pub fn from_state_and_row(state: &MilSymbolBuilderState, code6: &str) -> Option<Self> {
         let ss = normalize_digits(&state.symbol_set, 2);
         let em = normalize_digits(&state.echelon_mobility, 2);
         let c6s = normalize_digits(code6, 6);
@@ -41,7 +38,7 @@ impl MainIconThumbKey {
         })
     }
 
-    fn texture_name(self) -> String {
+    pub fn texture_name(self) -> String {
         format!(
             "ms_icon:{:?}:{}{}:{}{}{}{}:{}{}:{}{}{}{}{}{}",
             self.standard,
@@ -62,7 +59,7 @@ impl MainIconThumbKey {
         )
     }
 
-    fn sidc(self) -> String {
+    pub fn sidc(self) -> String {
         let mut s = String::with_capacity(20);
         s.push_str("10");
         s.push(self.context);
@@ -81,6 +78,10 @@ impl MainIconThumbKey {
         s.push(self.code6[5] as char);
         s.push_str("0000");
         s
+    }
+
+    pub fn getStandard(self) -> DStandard {
+        self.standard
     }
 }
 
@@ -253,15 +254,11 @@ impl MilSymbolBuilderState {
     }
 }
 
-fn normalize_digits(input: &str, width: usize) -> String {
+pub fn normalize_digits(input: &str, width: usize) -> String {
     let mut s: String = input.chars().filter(|c| c.is_ascii_digit()).collect();
     while s.len() < width {
         s.push('0');
     }
     s.truncate(width);
     s
-}
-
-pub struct MilSymbolBuilder {
-    marker_meta: MarkerMetaHandle,
 }

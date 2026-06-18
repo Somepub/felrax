@@ -7,12 +7,13 @@ use felrax_core::util::jni::init_activity_jni;
 use felrax_core::{
     device::Device,
     gps::{GpsLocation, GpsManager},
+    map::{
+        drawing::create_draw_handler, marker::create_marker_handler,
+        milgraphic::create_graphic_handler, pli::BubbleClickHandler, SelfPlacedHandle,
+    },
     plugin::{discover::android::init_discovery_from_app, init_host_bus},
 };
-use felrax_egui::{
-    create_draw_handler, create_graphic_handler, create_marker_handler, create_selection_handler,
-    BubbleClickHandler, FelraxUi,
-};
+use felrax_egui::{util::selection::create_selection_handler, FelraxUi};
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
 };
@@ -88,7 +89,7 @@ pub fn android_main(app: AndroidApp) {
         )
     };
 
-    let self_placed: felrax_egui::SelfPlacedHandle =
+    let self_placed: SelfPlacedHandle =
         std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
 
     let draw_handler = create_draw_handler(

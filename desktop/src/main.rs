@@ -4,12 +4,14 @@ use eframe::egui::IconData;
 use felrax_core::{
     device::{self, LocationSource},
     gps::{GpsLocation, GpsManager, apply_settings},
+    map::{
+        SelfPlacedHandle, drawing::create_draw_handler, marker::create_marker_handler,
+        milgraphic::create_graphic_handler, pli::BubbleClickHandler,
+    },
     plugin::{init_host_bus, ipc::run_host_ipc},
+    text::init_text_service,
 };
-use felrax_egui::{
-    BubbleClickHandler, FelraxUi, create_draw_handler, create_graphic_handler,
-    create_marker_handler, create_selection_handler,
-};
+use felrax_egui::{FelraxUi, util::selection::create_selection_handler};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
@@ -41,7 +43,7 @@ fn main() {
     #[cfg(not(debug_assertions))]
     let cache_path = std::env::temp_dir().join("felrax_tile_cache");
     let device_path = PathBuf::from("./");
-    let _ = felrax_core::text::init_text_service();
+    let _ = init_text_service();
     let device = device::Device::new(device_path);
 
     {
@@ -84,7 +86,7 @@ fn main() {
         )
     };
 
-    let self_placed: felrax_egui::SelfPlacedHandle =
+    let self_placed: SelfPlacedHandle =
         std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
 
     let draw_handler = create_draw_handler(
