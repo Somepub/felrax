@@ -1,14 +1,11 @@
 use eframe::egui::{Align2, Area, Frame, Id, Ui, Window};
-
-use crate::{
-    DrawingInProgressHandle,
-    components::UiStateHandle,
-    components::milsymbol::milgraphic_builder::GraphicSidc,
-    components::milsymbol::milsymbol_builder::MilSymbolBuilder,
-    overlay::drawing::{DrawMetaHandle, DrawingMode},
-    overlay::marker::{MarkerMetaHandle, MarkerMode},
-    overlay::milgraphic::{GraphicMetaHandle, GraphicMode},
+use felrax_core::map::{
+    drawing::{DrawMetaHandle, DrawingInProgressHandle, DrawingMode},
+    marker::{MarkerMetaHandle, MarkerMode},
+    milgraphic::{GraphicMetaHandle, GraphicMode, GraphicSidc},
 };
+
+use crate::components::{UiStateHandle, milsymbol::MilSymbolBuilder};
 
 pub struct FeatureSelectionPopup {
     menu_state: UiStateHandle,

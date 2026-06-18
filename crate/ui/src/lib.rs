@@ -1,27 +1,6 @@
 ﻿mod components;
 mod storage;
-mod util;
-
-use eframe::CreationContext;
-
-use egui_toast::Toasts;
-use felrax_core::map::pli::handle_map_click;
-use felrax_core::map::{Map, OverlayHandle, SelfPlacedHandle};
-use galileo::Map as GalileoMap;
-use galileo::error::GalileoError;
-use log::{debug, error};
-use parking_lot::RwLock;
-use std::sync::Arc;
-use std::sync::mpsc::Receiver;
-use thiserror::Error;
-
-use felrax_core::device::Device;
-use felrax_core::gps::GpsLocation;
-use felrax_core::plugin::bus::PluginBus;
-use felrax_core::plugin::discover::PluginDiscovery;
-
-use eframe::egui::{Align2, CentralPanel, Direction, Ui};
-use galileo_egui::{EguiMap, EguiMapState};
+pub mod util;
 
 use crate::components::smart_sidebar::SmartSidebarWidget;
 use crate::components::{
@@ -29,13 +8,29 @@ use crate::components::{
     GroupsPanel, GroupsSidebar, Info, MarkerIndicator, MarkerSelectionPopup, MenuIcons, Plugins,
     ScaleBar, SettingsPopup, TileSwitch, Toast, UiState, UiStateHandle, get_main_frame,
 };
-
 use crate::storage::AppStorage;
 use crate::util::{
     plugin::PluginFeatureIndex,
     polling,
     tile_layer::{BaseTile, switch_base_layer},
 };
+use eframe::CreationContext;
+use eframe::egui::{Align2, CentralPanel, Direction, Ui};
+use egui_toast::Toasts;
+use felrax_core::device::Device;
+use felrax_core::gps::GpsLocation;
+use felrax_core::map::pli::handle_map_click;
+use felrax_core::map::{Map, OverlayHandle, SelfPlacedHandle};
+use felrax_core::plugin::bus::PluginBus;
+use felrax_core::plugin::discover::PluginDiscovery;
+use galileo::Map as GalileoMap;
+use galileo::error::GalileoError;
+use galileo_egui::{EguiMap, EguiMapState};
+use log::{debug, error};
+use parking_lot::RwLock;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum UiError {

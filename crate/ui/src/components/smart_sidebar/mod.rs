@@ -2,7 +2,19 @@
     Align2, Area, Button, Color32, ColorImage, FontId, Frame, Id, Image, ImageSource, Order, Rect,
     Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
 };
-use felrax_core::milsymbol::{DStandard, MilSymbol, MilSymbolOptions};
+use felrax_core::{
+    map::{
+        LayerType, Map, SelfPlacedHandle, ShapeFeature, ShapeStyle,
+        layer::LayerManager,
+        marker::{MarkerMetaHandle, MarkerMode, feature_added_milsymbol, rasterize_svg},
+        screen_points_to_symbol_diameter_px,
+    },
+    milsymbol::{DStandard, MilSymbol, MilSymbolOptions},
+};
+use galileo_types::{
+    cartesian::{Size, Vector2},
+    geometry::Geom,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
@@ -482,12 +494,12 @@ pub struct SmartSidebarWidget;
 impl SmartSidebarWidget {
     pub fn show(
         ui: &mut Ui,
-        marker_meta: &crate::overlay::marker::MarkerMetaHandle,
-        layer_manager: &crate::overlay::layer::LayerManager,
+        marker_meta: &MarkerMetaHandle,
+        layer_manager: &LayerManager,
         map: &mut galileo::Map,
         plugin_bus: Option<&felrax_core::plugin::bus::PluginBus>,
         device_uid: &str,
-        self_placed: Option<&crate::overlay::SelfPlacedHandle>,
+        self_placed: Option<&SelfPlacedHandle>,
     ) {
         use galileo_types::cartesian::CartesianPoint2d as _;
 
@@ -506,7 +518,7 @@ impl SmartSidebarWidget {
         if let Some(ix) = sel.item_index {
             if let Some(sidc) = items.get(ix).and_then(|it| it.sidc.clone()) {
                 let mut meta = marker_meta.write();
-                meta.mode = crate::overlay::marker::MarkerMode::MilSymbol;
+                meta.mode = MarkerMode::MilSymbol;
                 meta.sidc = Some(sidc);
             }
         }
@@ -521,13 +533,6 @@ impl SmartSidebarWidget {
                 );
 
                 if let Some(position) = map.view().screen_to_map(screen_pt) {
-                    use crate::overlay::{
-                        LayerType, Overlay, ShapeFeature, ShapeStyle,
-                        screen_points_to_symbol_diameter_px,
-                    };
-                    use galileo_types::cartesian::{Size, Vector2};
-                    use galileo_types::geometry::Geom;
-
                     let size = screen_points_to_symbol_diameter_px(map, 19.0) as f64;
 
                     let opts = felrax_core::milsymbol::MilSymbolOptions {
@@ -542,14 +547,12 @@ impl SmartSidebarWidget {
                     let h = sym.height().ceil() as u32;
 
                     if w > 0 && h > 0 {
-                        if let Some(image) =
-                            crate::overlay::marker::rasterize_svg(sym.as_svg(), w, h)
-                        {
+                        if let Some(image) = rasterize_svg(sym.as_svg(), w, h) {
                             let (ax, ay) = sym.anchor();
                             let anchor_x = ax as f32 / w as f32;
                             let anchor_y = ay as f32 / h as f32;
 
-                            let marker_id = Overlay::add_shape(
+                            let marker_id = Map::add_shape(
                                 layer_manager,
                                 map,
                                 LayerType::Marker,
@@ -576,7 +579,7 @@ impl SmartSidebarWidget {
                                     sp.write().insert(marker_id, uid.clone());
                                 }
                                 for group_id in groups {
-                                    let env = crate::overlay::marker::feature_added_milsymbol(
+                                    let env = feature_added_milsymbol(
                                         device_uid,
                                         &uid,
                                         position.x(),
@@ -626,7 +629,7 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     let sym = MilSymbol::with_options(sidc, opts);
     let svg = sym.as_svg();
 
-    let img = crate::components::milsymbol::milsymbol_builder::rasterize_svg(&svg, render_size, render_size)
+    let img = crate::components::milsymbol::rasterize_svg(&svg, render_size, render_size)
         .unwrap_or_else(|| {
             ColorImage::from_rgba_unmultiplied(
                 [render_size as usize, render_size as usize],

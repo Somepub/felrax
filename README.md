@@ -1,26 +1,11 @@
-# Developing
+# Prerequisites
 
+## NB! 
 git submodule update --init
 
-## Android
-``` cargo install cargo-ndk ```
-
-``` rustup target add aarch64-linux-android ```
-
-``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/26.1.10909125/ ``` (for example I have ~/Android/Sdk/ndk/android-ndk-r27d)
-
-``` cd android/rust ```
-
-``` cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs/ build --release ```
-
-If you want it to work on Android emulator add ``` -t x86_64 ```
-
-After that you can run the application from the Android Studio.
-
 ## Windows
-gcc/gcc++ compiler (?)
-clang (?)
-protobuf-compiler
+LLVM [https://github.com/llvm/llvm-project/releases]
+protobuf-compiler [https://github.com/protocolbuffers/protobuf/releases] (NB! add env Path)
 
 ## Debian
 ```shell
@@ -54,6 +39,23 @@ cargo run felrax-desktop
 ```
 
 If something missing - add it
+
+# Building
+
+## Android
+``` cargo install cargo-ndk ```
+
+``` rustup target add aarch64-linux-android ```
+
+``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/26.1.10909125/ ``` (for example I have ~/Android/Sdk/ndk/android-ndk-r27d)
+
+``` cd android/rust ```
+
+``` cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs/ build --release ```
+
+If you want it to work on Android emulator add ``` -t x86_64 ```
+
+After that you can run the application from the Android Studio.
 
 # Features
 - Tiles switch

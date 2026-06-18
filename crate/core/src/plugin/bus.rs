@@ -2,13 +2,12 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use log::{debug, error};
 use parking_lot::RwLock;
 use prost::Message;
-use prost_types::Timestamp;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::device::Device;
 use crate::felrax_message::{Ack, Envelope, Version, envelope};
 use crate::group::UNSET;
+use crate::util::time::now_ts;
 
 // In-process message bus between host and plugins: commands in and events out.
 #[derive(Clone)]
@@ -28,8 +27,6 @@ struct Inner {
 impl PluginBus {
     pub fn new(device: &Device) -> Self {
         let (tx_cmd, rx_cmd) = unbounded::<Envelope>();
-        // Bounded event channel aEUR" prevents video frames from filling RAM when
-        // the network plugin can't drain fast enough. Oldest events are dropped.
         let (tx_evt, rx_evt) = bounded::<Vec<u8>>(64);
 
         Self {
@@ -114,8 +111,6 @@ impl PluginBus {
         );
         let mut out = Vec::with_capacity(env.encoded_len());
         if env.encode(&mut out).is_ok() {
-            // try_send drops the frame if the channel is full (e.g. network plugin
-            // is slow) rather than blocking the render thread or growing RAM.
             let _ = self.inner.tx_evt.try_send(out);
         }
     }
@@ -144,16 +139,5 @@ impl PluginBus {
 
     pub fn device(&self) -> Device {
         self.inner.device.read().clone()
-    }
-}
-
-fn now_ts() -> Timestamp {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-
-    Timestamp {
-        seconds: d.as_secs() as i64,
-        nanos: 0,
     }
 }

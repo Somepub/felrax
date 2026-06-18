@@ -1,7 +1,5 @@
 use eframe::egui::ahash::{AHashMap, HashSet, HashSetExt as _};
-use felrax_core::device::Device;
-
-use crate::overlay::chat::ChatMessage;
+use felrax_core::{device::Device, map::chat::ChatMessage};
 
 #[derive(serde::Deserialize, serde::Serialize, Clone)]
 pub struct AppStorage {
