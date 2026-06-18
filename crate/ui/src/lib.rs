@@ -1,14 +1,13 @@
 ﻿mod components;
-mod overlay;
 mod storage;
-mod symbols;
 mod util;
 
-// External
 use eframe::CreationContext;
 
 use egui_toast::Toasts;
-use galileo::Map;
+use felrax_core::map::pli::handle_map_click;
+use felrax_core::map::{Map, OverlayHandle, SelfPlacedHandle};
+use galileo::Map as GalileoMap;
 use galileo::error::GalileoError;
 use log::{debug, error};
 use parking_lot::RwLock;
@@ -16,7 +15,6 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use thiserror::Error;
 
-// Internal
 use felrax_core::device::Device;
 use felrax_core::gps::GpsLocation;
 use felrax_core::plugin::bus::PluginBus;
@@ -31,14 +29,7 @@ use crate::components::{
     GroupsPanel, GroupsSidebar, Info, MarkerIndicator, MarkerSelectionPopup, MenuIcons, Plugins,
     ScaleBar, SettingsPopup, TileSwitch, Toast, UiState, UiStateHandle, get_main_frame,
 };
-pub use crate::overlay::SelfPlacedHandle;
-pub use crate::overlay::drawing::{DrawingInProgressHandle, DrawingMode, create_draw_handler};
-pub use crate::overlay::marker::create_marker_handler;
-pub use crate::overlay::milgraphic::create_graphic_handler;
-pub use crate::overlay::pli::BubbleClickHandler;
-pub use crate::overlay::selection::create_selection_handler;
 
-use crate::overlay::{Overlay, OverlayHandle, pli::handle_map_click};
 use crate::storage::AppStorage;
 use crate::util::{
     plugin::PluginFeatureIndex,
@@ -69,7 +60,7 @@ pub struct FelraxUi {
     base_tile: BaseTile,
     plugin_bus: Option<Arc<PluginBus>>,
     plugin_index: PluginFeatureIndex,
-    self_placed_index: crate::overlay::SelfPlacedHandle,
+    self_placed_index: SelfPlacedHandle,
     device: Device,
     chat: Chat,
     camera_feed: CameraFeedPanel,
@@ -78,8 +69,10 @@ pub struct FelraxUi {
 const STORAGE_KEY: &str = "FELRAX";
 
 impl FelraxUi {
-    pub fn create_initial_map_with_layers(map: Map) -> (Map, OverlayHandle, UiStateHandle) {
-        let overlay_state = Arc::new(RwLock::new(Overlay::new()));
+    pub fn create_initial_map_with_layers(
+        map: GalileoMap,
+    ) -> (GalileoMap, OverlayHandle, UiStateHandle) {
+        let overlay_state = Arc::new(RwLock::new(Map::new()));
         let menu_state: UiStateHandle = Arc::new(RwLock::new(UiState::new()));
 
         (map, overlay_state, menu_state)
@@ -94,7 +87,7 @@ impl FelraxUi {
         menu_state: UiStateHandle,
         device: Device,
         plugin_bus: Option<Arc<PluginBus>>,
-        self_placed_index: crate::overlay::SelfPlacedHandle,
+        self_placed_index: SelfPlacedHandle,
     ) -> Self {
         let plugin_index = PluginFeatureIndex::default();
 

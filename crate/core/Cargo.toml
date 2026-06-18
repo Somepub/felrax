@@ -1,53 +1,33 @@
 [package]
-name = "felrax_core"
+name = "felrax-core"
 version.workspace = true
 edition.workspace = true
-
-[lib]
-crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["native"]
 native = []
-wasm = ["dep:wasm-bindgen", "dep:web-sys", "dep:js-sys", "dep:web-time", "dep:gloo", "dep:wasm-bindgen-futures", "dep:console_error_panic_hook", "dep:console_log"]
 
 [dependencies]
+galileo = { workspace = true }
+galileo-types = { workspace = true }
+galileo-egui = { workspace = true }
+
+wgpu = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
+uuid = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 parking_lot = { workspace = true }
-
 prost = { workspace = true }
 prost-types = { workspace = true }
+
 rand = "0.9.2"
 euclid = "0.22.13"
 crc32fast = "1"
 chrono = { version = "0.4.43", features = ["serde"] }
-
-galileo = { workspace = true }
-galileo-types = { workspace = true }
-galileo-egui = { workspace = true }
-wgpu = { workspace = true }
-egui = { workspace = true }
-eframe = { workspace = true }
-
-wasm-bindgen = { version = "0.2.114", optional = true }
-web-sys = { version = "0.3", optional = true, features = [
-    "Window", "Navigator", "Geolocation", "PositionOptions",
-    "Position", "Coordinates", "PositionError",
-    "HtmlCanvasElement", "CanvasRenderingContext2d",
-    "console",
-] }
-js-sys = { version = "0.3", optional = true }
-web-time = { workspace = true, optional = true }
-gloo = { version = "0.11", optional = true, features = ["futures"] }
-wasm-bindgen-futures = { version = "0.4", optional = true }
-console_error_panic_hook = { version = "0.1", optional = true }
-console_log = { version = "1.0", optional = true }
-
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-uuid = { workspace = true }
 anyhow = "1.0.101"
 lazy_static = "1.5.0"
 crossbeam-channel = "0.5.15"
@@ -58,9 +38,9 @@ ffmpeg-sidecar = "2.5"
 rust_h264 = "0.4"
 iroh = "1.0.0-rc.0"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "io-util", "macros"] }
-
-[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
-nokhwa = "0.10.11"
+resvg = "0.47.0"
+tiny-skia = "0.12.0"
+short-uuid = "0.2.1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"
@@ -69,7 +49,7 @@ ndk-sys = "0.6.0"
 ndk-context = "0.1.1"
 android-activity = { version = "0.6", features = ["native-activity"] }
 
-[target.'cfg(all(not(target_family = "wasm"), target_os = "windows"))'.dependencies]
+[target.'cfg(target_os = "windows")'.dependencies]
 irox-winlocation-api = "0.5.3"
 named_pipe = "0.4.1"
 windows-sys = { version = "0.61.2", features = [
@@ -81,14 +61,12 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
 ] }
 
-[target.'cfg(all(not(target_family = "wasm"), target_os = "linux"))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 gpsd_client = "0.1.5"
 is_executable = "1.0.5"
 
-[target.'cfg(target_family = "wasm")'.dependencies]
-uuid = { workspace = true, features = ["rng-getrandom"] }
-getrandom = { version = "0.3", features = ["wasm_js"] }
-getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+[target.'cfg(not(target_os = "android"))'.dependencies]
+nokhwa = "0.10.11"
 
 [build-dependencies]
 prost-build = "0.14.3"

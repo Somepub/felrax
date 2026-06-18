@@ -1,5 +1,5 @@
 [package]
-name = "felrax_android"
+name = "felrax-android"
 edition = "2021"
 
 [lib]
@@ -16,12 +16,8 @@ egui-wgpu = { workspace = true }
 log = { workspace = true }
 web-time = { workspace = true }
 
-felrax_ui = {workspace = true}
-felrax_core = { workspace = true }
-
-# Use this version until https://github.com/sfackler/rust-openssl/issues/2163 is fixed
-#openssl-sys = "=0.9.92"
-
+felrax-egui = {workspace = true}
+felrax-core = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }

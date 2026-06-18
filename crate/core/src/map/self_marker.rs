@@ -1,13 +1,17 @@
 use galileo::Map;
 use galileo::layer::FeatureId;
+
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
-use galileo_types::geo::impls::GeoPoint2d;
 use galileo_types::geo::{Crs, NewGeoPoint};
+
+use galileo_types::geo::impls::GeoPoint2d;
 use parking_lot::RwLock;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use crate::map::layer::{LayerManager, SelfMarkerLayer};
+use crate::map::screen_points_to_symbol_diameter_px;
 use crate::symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
 
 pub struct SelfMarker {
@@ -29,17 +33,22 @@ impl SelfMarker {
         }
     }
 
-    pub fn init_layer<S: Default + Send + Sync + 'static>(
-        &mut self,
-        map: &mut Map,
-        manager: &LayerManager<S>,
-        size_px: f32,
-    ) {
+    pub fn init_layer(&mut self, map: &mut Map, manager: &LayerManager) {
         if self.marker_layer.is_some() {
             return;
         }
+
+        #[cfg(not(target_os = "android"))]
+        let symbol_diameter_points = 9.0;
+        #[cfg(target_os = "android")]
+        let symbol_diameter_points = 6.5;
+
+        let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
+
         let symbol = ArrowPointSymbol::new(size_px, self.heading_idx.clone());
-        self.marker_layer = Some(manager.set_self_marker_layer(map, symbol));
+
+        let registered = manager.set_self_marker_layer(map, symbol);
+        self.marker_layer = Some(registered);
     }
 
     pub fn update_my_position(&mut self, lat: f64, lon: f64, heading_rad: f64) {
@@ -81,6 +90,7 @@ impl SelfMarker {
             return;
         };
         let Some(id) = self.my_feature_id else { return };
+
         layer.write().update_feature(FeatureId::from(id));
     }
 
@@ -91,9 +101,4 @@ impl SelfMarker {
         }
         changed
     }
-}
-
-pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
-    let ppp = map.view().dpi_scale_factor();
-    desired_points * ppp
 }

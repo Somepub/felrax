@@ -1,5 +1,5 @@
 [package]
-name = "felrax_ui"
+name = "felrax-egui"
 version.workspace = true
 edition.workspace = true
 
@@ -7,6 +7,7 @@ edition.workspace = true
 galileo = { workspace = true }
 galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
+felrax-core = { workspace = true }
 
 eframe = { workspace = true }
 serde = { workspace = true }
@@ -16,6 +17,7 @@ parking_lot = { workspace = true }
 web-time = { workspace = true }
 prost-types = { workspace = true }
 thiserror = { workspace = true }
+
 egui_extras = { version = "0.34", features = ["svg"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 crossbeam-channel = "0.5"
@@ -24,7 +26,6 @@ rust_h264 = "0.4"
 ffmpeg-sidecar = "2.5"
 iroh = "1.0.0-rc.0"
 socket2 = "0.5"
-felrax_core = { workspace = true }
 short-uuid = "0.2.1"
 egui-toast = "0.20.0"
 resvg = "0.47.0"

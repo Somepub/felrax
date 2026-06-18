@@ -1,11 +1,4 @@
 use eframe::egui::Color32;
-use felrax_core::device::Device;
-use felrax_core::felrax_message::feature::Geom as ProtoGeom;
-use felrax_core::felrax_message::{
-    Circle as ProtoCircle, Envelope, Event, Feature, FeatureAdded, Point as ProtoPoint,
-    Rectangle as ProtoRectangle, Rgba as ProtoRgba, Style, Version, envelope, event,
-};
-use felrax_core::plugin::bus::PluginBus;
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::layer::FeatureId;
 use galileo::{Color, Map};
@@ -18,8 +11,14 @@ use short_uuid::short;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::overlay::layer::LayerManager;
-use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
+use crate::felrax_message::{
+    Circle as ProtoCircle, Envelope, Event, Feature, FeatureAdded, Point as ProtoPoint,
+    Rectangle as ProtoRectangle, Rgba as ProtoRgba, Style, Version, envelope, event,
+    feature::Geom as ProtoGeom,
+};
+use crate::map::layer::LayerManager;
+use crate::map::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
+use crate::plugin::bus::PluginBus;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub enum DrawingMode {

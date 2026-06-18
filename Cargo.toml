@@ -38,5 +38,5 @@ prost-types = "0.14.3"
 thiserror = "2.0.18"
 uuid = { version = "1.21.0", features = ["v4"] }
 
-felrax_ui = { path = "crate/ui" }
-felrax_core = { path = "crate/core" }
+felrax-egui = { path = "crate/ui" }
+felrax-core = { path = "crate/core" }

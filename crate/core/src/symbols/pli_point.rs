@@ -18,7 +18,7 @@ use resvg::usvg::Tree;
 use resvg::{render, usvg};
 use tiny_skia::{Pixmap, Transform};
 
-use crate::overlay::layer::PliFeature;
+use crate::map::layer::PliFeature;
 use crate::util::usvg_fontdb;
 
 pub struct PliArrowSymbol {

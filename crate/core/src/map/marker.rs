@@ -1,13 +1,4 @@
 ﻿use eframe::egui::Color32;
-use felrax_core::device::Device;
-use felrax_core::felrax_message::feature::Geom as ProtoGeom;
-use felrax_core::felrax_message::{
-    Dot, Envelope, Event, Feature, FeatureAdded, MilSymbol as ProtoMilSymbol, Point as ProtoPoint,
-    Rgba as ProtoRgba, Style, Version, envelope, event,
-};
-use felrax_core::group;
-use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
-use felrax_core::plugin::bus::PluginBus;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::{CartesianPoint2d, Size, Vector2};
 use log::warn;
@@ -20,10 +11,17 @@ use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::{Color, Map};
 use galileo_types::geometry::Geom;
 
-use crate::components::milsymbol::milsymbol_builder::MilSymbolBuilderState;
-use crate::overlay::layer::LayerManager;
-use crate::overlay::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
-use crate::util::{time::now_ts, usvg_fontdb};
+use crate::felrax_message::{
+    Dot, Envelope, Event, Feature, FeatureAdded, MilSymbol as ProtoMilSymbol, Point as ProtoPoint,
+    Rgba as ProtoRgba, Style, Version, envelope, event, feature::Geom as ProtoGeom,
+};
+use crate::map::layer::LayerManager;
+use crate::map::milsymbol::MilSymbolBuilderState;
+use crate::map::{SelfPlacedHandle, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
+use crate::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
+use crate::plugin::bus::PluginBus;
+use crate::util::time::now_ts;
+use crate::util::usvg_fontdb;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MarkerMode {
@@ -132,7 +130,7 @@ pub fn create_marker_handler(
     marker_meta: Arc<RwLock<MarkerMeta>>,
     layer_manager: LayerManager,
     plugin_bus: Option<Arc<PluginBus>>,
-    self_placed: Option<crate::overlay::SelfPlacedHandle>,
+    self_placed: Option<SelfPlacedHandle>,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
         let UserEvent::Click(_, event) = ev else {

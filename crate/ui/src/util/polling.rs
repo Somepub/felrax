@@ -2,6 +2,7 @@ use std::sync::mpsc::Receiver;
 
 use eframe::egui::{Context, ahash::HashSet};
 use felrax_core::felrax_message::WebRtcSignalType;
+use felrax_core::map::OverlayHandle;
 use felrax_core::{device::Device, gps::GpsLocation, plugin::bus::PluginBus};
 use galileo_egui::EguiMapState;
 use log::{debug, error};
@@ -10,7 +11,6 @@ use parking_lot::RwLock;
 use crate::{
     components::Toast,
     components::camera::CameraFeedPanel,
-    overlay::OverlayHandle,
     util::plugin::{PluginFeatureIndex, apply_plugin_command},
 };
 

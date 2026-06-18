@@ -1,7 +1,6 @@
-use galileo::Map;
 use galileo::layer::FeatureLayer;
-use galileo::layer::feature_layer::Feature;
-use galileo::symbol::Symbol;
+use galileo::layer::feature_layer::FeatureLayerOptions;
+use galileo::{Map, layer::feature_layer::Feature};
 use galileo_types::cartesian::Point2;
 use galileo_types::geo::Crs;
 use galileo_types::geometry::Geom;
@@ -9,8 +8,11 @@ use galileo_types::geometry_type::CartesianSpace2d;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
+use crate::map::{ShapeFeature, ShapeSymbol};
 use crate::symbols::arrow_point::ArrowPointSymbol;
+use crate::symbols::pli_point::PliArrowSymbol;
 
+// cant use proto type
 #[derive(Debug, Clone)]
 pub struct PliFeature {
     pub uid: String,
@@ -29,27 +31,82 @@ impl Feature for PliFeature {
     }
 }
 
+pub type DrawLayer = Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
+pub type MarkerLayer =
+    Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
 pub type SelfMarkerLayer =
     Arc<RwLock<FeatureLayer<Point2, Point2, ArrowPointSymbol, CartesianSpace2d>>>;
-
-pub type PliLayer<S> = Arc<RwLock<FeatureLayer<Point2, PliFeature, S, CartesianSpace2d>>>;
+pub type PliLayer = Arc<RwLock<FeatureLayer<Point2, PliFeature, PliArrowSymbol, CartesianSpace2d>>>;
 
 #[derive(Clone, Default)]
-pub struct CurrentLayers<S: Default + Send + Sync> {
+pub struct CurrentLayers {
     pub self_marker_layer: Option<SelfMarkerLayer>,
-    pub pli_layer: Option<PliLayer<S>>,
+    pub draw_layer: Option<DrawLayer>,
+    pub marker_layer: Option<MarkerLayer>,
+    pub pli_layer: Option<PliLayer>,
 }
+pub type CurrentLayersState = Arc<RwLock<CurrentLayers>>;
 
 #[derive(Clone)]
-pub struct LayerManager<S: Default + Send + Sync> {
-    state: Arc<RwLock<CurrentLayers<S>>>,
+pub struct LayerManager {
+    state: CurrentLayersState,
 }
 
-impl<S: Default + Send + Sync + 'static> LayerManager<S> {
+impl LayerManager {
     pub fn new() -> Self {
         Self {
             state: Arc::new(RwLock::new(Default::default())),
         }
+    }
+
+    pub fn state(&self) -> CurrentLayersState {
+        self.state.clone()
+    }
+
+    pub fn set_draw_layer(&self, map: &mut Map) -> DrawLayer {
+        if let Some(existing) = self.state.read().draw_layer.clone() {
+            return existing;
+        }
+
+        let opts = FeatureLayerOptions {
+            sort_by_depth: false,
+            buffer_size_limit: 25_000_000,
+            use_antialiasing: true,
+        };
+        let draw_layer = FeatureLayer::new(
+            Vec::<ShapeFeature>::new(),
+            ShapeSymbol::default(),
+            Crs::EPSG3857,
+        )
+        .with_options(opts);
+
+        let layer = Arc::new(RwLock::new(draw_layer));
+        map.add_layer(layer.clone());
+        self.state.write().draw_layer = Some(layer.clone());
+        layer
+    }
+
+    pub fn set_marker_layer(&self, map: &mut Map) -> MarkerLayer {
+        if let Some(existing) = self.state.read().marker_layer.clone() {
+            return existing;
+        }
+
+        let opts = FeatureLayerOptions {
+            sort_by_depth: false,
+            buffer_size_limit: 5_000_000,
+            use_antialiasing: true,
+        };
+        let marker_layer = FeatureLayer::new(
+            Vec::<ShapeFeature>::new(),
+            ShapeSymbol::default(),
+            Crs::EPSG3857,
+        )
+        .with_options(opts);
+
+        let layer = Arc::new(RwLock::new(marker_layer));
+        map.add_layer(layer.clone());
+        self.state.write().marker_layer = Some(layer.clone());
+        layer
     }
 
     pub fn set_self_marker_layer(
@@ -67,15 +124,13 @@ impl<S: Default + Send + Sync + 'static> LayerManager<S> {
         self.state.write().self_marker_layer = Some(layer.clone());
         layer
     }
-}
 
-impl<S: Default + Symbol<PliFeature> + Send + Sync + 'static> LayerManager<S> {
-    pub fn set_pli_layer(&self, map: &mut Map, symbol: S) -> PliLayer<S> {
+    pub fn set_pli_layer(&self, map: &mut Map, symbol: PliArrowSymbol) -> PliLayer {
         if let Some(existing) = self.state.read().pli_layer.clone() {
             return existing;
         }
 
-        let layer: PliLayer<S> = Arc::new(RwLock::new(FeatureLayer::new(
+        let layer: PliLayer = Arc::new(RwLock::new(FeatureLayer::new(
             Vec::new(),
             symbol,
             Crs::EPSG3857,
