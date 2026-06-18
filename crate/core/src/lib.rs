@@ -16,9 +16,6 @@ pub mod milgraphics;
 pub mod milsymbol;
 #[cfg(feature = "native")]
 pub mod plugin;
-pub mod sdk;
 pub mod symbols;
-#[cfg(feature = "native")]
-pub mod text;
 #[cfg(feature = "native")]
 pub mod util;

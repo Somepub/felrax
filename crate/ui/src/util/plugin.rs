@@ -5,11 +5,17 @@ use eframe::egui::ahash::HashSet;
 use felrax_core::device::Device;
 use felrax_core::felrax_message::envelope::Body;
 use felrax_core::group;
+use felrax_core::map::layer::LayerManager;
+use felrax_core::map::{
+    LayerType, Map, OverlayHandle, ShapeFeature, ShapeStyle, chat,
+    screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
+};
 use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
 use felrax_core::plugin::PluginError;
 use felrax_core::plugin::bus::PluginBus;
+use felrax_core::util::time::now_ts;
 use galileo::layer::FeatureId;
-use galileo::{Color, Map};
+use galileo::{Color, Map as GalileoMap};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Size, Vector2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
@@ -22,14 +28,7 @@ use log::debug;
 use prost_types::Timestamp;
 use short_uuid::short;
 
-use crate::util::time::now_ts;
-
-use crate::overlay::layer::LayerManager;
-use crate::overlay::marker::rasterize_svg;
-use crate::overlay::{
-    LayerType, Overlay, OverlayHandle, ShapeFeature, ShapeStyle, chat,
-    screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
-};
+use crate::components::milsymbol::milsymbol_builder::rasterize_svg;
 
 #[derive(Default)]
 pub struct PluginFeatureIndex {
@@ -80,7 +79,7 @@ impl PluginFeatureIndex {
 
 pub fn apply_plugin_command(
     layer_manager: &LayerManager,
-    map: &mut Map,
+    map: &mut GalileoMap,
     index: &mut PluginFeatureIndex,
     overlay_state: &OverlayHandle,
     env: Envelope,
@@ -136,7 +135,7 @@ pub fn apply_plugin_command(
                         log::debug!("add feature: uid={}", feature_msg.uid);
                         let shape = ShapeFeature::try_from((feature_msg.clone(), &*map))?;
                         let kind = get_geo_kind(&feature_msg)?;
-                        let id = Overlay::add_shape(layer_manager, map, kind, shape);
+                        let id = Map::add_shape(layer_manager, map, kind, shape);
                         index.insert(feature_msg.uid.clone(), kind, id);
                     }
                 }
@@ -144,7 +143,7 @@ pub fn apply_plugin_command(
 
             Some(command::Cmd::RemoveFeature(rem)) => {
                 if let Some((kind, id)) = index.remove_by_uid(&rem.uid) {
-                    Overlay::remove_shape(layer_manager, map, kind, id);
+                    Map::remove_shape(layer_manager, map, kind, id);
                 }
             }
 
@@ -241,181 +240,6 @@ pub fn apply_plugin_command(
     }
 
     Ok(())
-}
-
-impl TryFrom<(Feature, &Map)> for ShapeFeature {
-    type Error = PluginError;
-
-    fn try_from((f, map): (Feature, &Map)) -> Result<Self, PluginError> {
-        let style_msg = f.style.unwrap_or_default();
-        let rgba_msg = style_msg.rgba.unwrap_or_default();
-
-        match f.geom.ok_or(PluginError::MissingGeom)? {
-            proto_feature::Geom::Dot(_p) => {
-                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
-                let pos = Point2::new(env_pos.lat, env_pos.lon);
-                let size = screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
-
-                Ok(ShapeFeature {
-                    geom: Geom::Point(pos),
-                    style: ShapeStyle::Point {
-                        color: Color::rgba(
-                            rgba_msg.r as u8,
-                            rgba_msg.g as u8,
-                            rgba_msg.b as u8,
-                            rgba_msg.a as u8,
-                        ),
-                        size: size as f64,
-                    },
-                })
-            }
-
-            proto_feature::Geom::Rectangle(r) => {
-                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
-                let center = Point2::new(env_pos.lat, env_pos.lon);
-
-                let half_w = (r.width_m as f64) * 0.5;
-                let half_h = (r.height_m as f64) * 0.5;
-
-                let p1 = Point2::new(center.x() - half_w, center.y() - half_h);
-                let p2 = Point2::new(center.x() - half_w, center.y() + half_h);
-                let p3 = Point2::new(center.x() + half_w, center.y() + half_h);
-                let p4 = Point2::new(center.x() + half_w, center.y() - half_h);
-
-                let contour = ClosedContour::new(vec![p1, p2, p3, p4, p1]);
-                let poly = Polygon::new(contour, vec![]);
-
-                let fill_msg = style_msg.fill_rgba.unwrap_or_default();
-                let outline = Color::rgba(
-                    rgba_msg.r as u8,
-                    rgba_msg.g as u8,
-                    rgba_msg.b as u8,
-                    rgba_msg.a as u8,
-                );
-
-                Ok(ShapeFeature {
-                    geom: Geom::Polygon(poly),
-                    style: ShapeStyle::Polygon {
-                        fill: if style_msg.fill {
-                            Color::rgba(
-                                fill_msg.r as u8,
-                                fill_msg.g as u8,
-                                fill_msg.b as u8,
-                                fill_msg.a as u8,
-                            )
-                        } else {
-                            Color::rgba(outline.r(), outline.g(), outline.b(), 20)
-                        },
-                        outline,
-                        stroke_width: style_msg.stroke.max(1.0) as f64,
-                    },
-                })
-            }
-
-            proto_feature::Geom::Circle(c) => {
-                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
-                let center = Point2::new(env_pos.lat, env_pos.lon);
-
-                let radius = c.radius_m as f64;
-                let n = 64usize;
-                let mut pts = Vec::with_capacity(n + 1);
-                for i in 0..n {
-                    let t = (i as f64) * 2.0 * std::f64::consts::PI / (n as f64);
-                    pts.push(Point2::new(
-                        center.x() + radius * t.cos(),
-                        center.y() + radius * t.sin(),
-                    ));
-                }
-                if let Some(first) = pts.first().copied() {
-                    pts.push(first);
-                }
-
-                let contour = ClosedContour::new(pts);
-                let poly = Polygon::new(contour, vec![]);
-
-                let fill_msg = style_msg.fill_rgba.unwrap_or_default();
-                let outline = Color::rgba(
-                    rgba_msg.r as u8,
-                    rgba_msg.g as u8,
-                    rgba_msg.b as u8,
-                    rgba_msg.a as u8,
-                );
-
-                Ok(ShapeFeature {
-                    geom: Geom::Polygon(poly),
-                    style: ShapeStyle::Polygon {
-                        fill: if style_msg.fill {
-                            Color::rgba(
-                                fill_msg.r as u8,
-                                fill_msg.g as u8,
-                                fill_msg.b as u8,
-                                fill_msg.a as u8,
-                            )
-                        } else {
-                            Color::rgba(outline.r(), outline.g(), outline.b(), 20)
-                        },
-                        outline,
-                        stroke_width: style_msg.stroke.max(1.0) as f64,
-                    },
-                })
-            }
-
-            proto_feature::Geom::Milsymbol(ms) => {
-                log::debug!("milsym recv1: sidc={}", ms.sidc);
-                let env_pos = f.pos.ok_or(PluginError::MissingPos)?;
-                let pos = Point2::new(env_pos.lat, env_pos.lon);
-
-                let size_px =
-                    screen_points_to_symbol_diameter_px(map, style_msg.size.max(1.0)) as f64;
-
-                let opts = MilSymbolOptions {
-                    size: size_px as f64,
-                    ..Default::default()
-                };
-                let sym = MilSymbol::with_options(&ms.sidc, opts);
-
-                let w = sym.width().ceil() as u32;
-                let h = sym.height().ceil() as u32;
-                log::debug!("milsym recv2: w={} h={}", w, h);
-
-                if w == 0 || h == 0 {
-                    return Err(PluginError::MissingSymbol.into());
-                }
-
-                let image = rasterize_svg(sym.as_svg(), w, h).ok_or_else(|| {
-                    log::error!(
-                        "milsym recv: rasterize_svg FAILED for sidc={} w={} h={}",
-                        ms.sidc,
-                        w,
-                        h
-                    );
-                    PluginError::InvalidSymbol.into()
-                })?;
-
-                log::debug!(
-                    "milsym recv: rasterize OK, anchor=({},{})",
-                    sym.anchor().0,
-                    sym.anchor().1
-                );
-
-                let (ax, ay) = sym.anchor();
-                let anchor_x = ax as f32 / w as f32;
-                let anchor_y = ay as f32 / h as f32;
-
-                Ok(ShapeFeature {
-                    geom: Geom::Point(pos),
-                    style: ShapeStyle::ScreenImage {
-                        image,
-                        anchor: Vector2::new(anchor_x, anchor_y),
-                        size: Size::new(w, h),
-                    },
-                })
-            }
-
-            proto_feature::Geom::Text(_t) => todo!("text geom not supported"),
-            _ => todo!("unsupported geom type"),
-        }
-    }
 }
 
 pub fn publish_chat_message(

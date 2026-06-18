@@ -6,7 +6,7 @@ use felrax_core::{
     gps::{GpsLocation, GpsManager, apply_settings},
     plugin::{init_host_bus, ipc::run_host_ipc},
 };
-use felrax_ui::{
+use felrax_egui::{
     BubbleClickHandler, FelraxUi, create_draw_handler, create_graphic_handler,
     create_marker_handler, create_selection_handler,
 };
@@ -84,7 +84,7 @@ fn main() {
         )
     };
 
-    let self_placed: felrax_ui::SelfPlacedHandle =
+    let self_placed: felrax_egui::SelfPlacedHandle =
         std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
 
     let draw_handler = create_draw_handler(

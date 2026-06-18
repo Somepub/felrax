@@ -9,7 +9,7 @@ use felrax_core::{
     gps::{GpsLocation, GpsManager},
     plugin::{discover::android::init_discovery_from_app, init_host_bus},
 };
-use felrax_ui::{
+use felrax_egui::{
     create_draw_handler, create_graphic_handler, create_marker_handler, create_selection_handler,
     BubbleClickHandler, FelraxUi,
 };
@@ -46,7 +46,7 @@ pub fn android_main(app: AndroidApp) {
             .with_max_level(LevelFilter::Debug)
             .with_filter(
                 android_logger::FilterBuilder::new()
-                    .parse("off,felrax_core=debug,felrax_ui=debug,felrax_android=debug")
+                    .parse("off,felrax_core=debug,felrax_egui=debug,felrax_android=debug")
                     .build(),
             ),
     );
@@ -88,7 +88,7 @@ pub fn android_main(app: AndroidApp) {
         )
     };
 
-    let self_placed: felrax_ui::SelfPlacedHandle =
+    let self_placed: felrax_egui::SelfPlacedHandle =
         std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
 
     let draw_handler = create_draw_handler(

@@ -1,5 +1,5 @@
+use eframe::egui::ahash::{AHashMap, HashSet};
 use parking_lot::RwLock;
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -12,13 +12,12 @@ pub struct ChatMessage {
 
 #[derive(Clone, Default)]
 pub struct ChatState {
-    pub chats: HashMap<String, Vec<ChatMessage>>,
-    pub unread: HashMap<String, usize>,
+    pub chats: AHashMap<String, Vec<ChatMessage>>,
+    pub unread: AHashMap<String, usize>,
     pub seen_uids: HashSet<String>,
     pub active_uid: Option<String>,
     pub opened_at: Option<u64>,
 }
-
 pub type ChatHandle = Arc<RwLock<ChatState>>;
 
 impl ChatState {
