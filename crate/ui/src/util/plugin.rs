@@ -1,21 +1,15 @@
-use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use eframe::egui::ahash::HashSet;
+use eframe::egui::ahash::{HashMap, HashSet};
 use felrax_core::device::Device;
 use felrax_core::felrax_message::envelope::Body;
 use felrax_core::group;
 use felrax_core::map::layer::LayerManager;
-use felrax_core::map::{
-    LayerType, Map, OverlayHandle, ShapeFeature, ShapeStyle, chat,
-    screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
-};
-use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions};
+use felrax_core::map::{LayerType, Map, OverlayHandle, ShapeFeature, chat};
 use felrax_core::plugin::PluginError;
 use felrax_core::plugin::bus::PluginBus;
 use felrax_core::util::time::now_ts;
 use galileo::Map as GalileoMap;
 use galileo::layer::FeatureId;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use felrax_core::felrax_message::{
     ChatMessage, Envelope, Event, Version, command, envelope, event, feature as proto_feature,
@@ -28,7 +22,7 @@ use short_uuid::short;
 pub struct PluginFeatureIndex {
     by_uid: HashMap<String, (LayerType, FeatureId)>,
     by_feature_id: HashMap<FeatureId, String>,
-    self_placed: std::collections::HashSet<String>,
+    self_placed: HashSet<String>,
 }
 
 impl PluginFeatureIndex {
