@@ -61,10 +61,11 @@ fn main() {
 
     let plugin_bus = init_host_bus(&device);
 
-    let raster_layer = RasterTileLayerBuilder::new_osm()
+    let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(cache_path.clone())
         .build()
         .expect("failed to create layer");
+    raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
     let init_map = MapBuilder::default()
         .with_latlon(59.437, 24.7536)
