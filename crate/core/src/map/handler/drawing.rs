@@ -6,10 +6,8 @@ use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::{ClosedContour, Polygon};
 use parking_lot::RwLock;
-use prost_types::Timestamp;
 use short_uuid::short;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::felrax_message::{
     Circle as ProtoCircle, Envelope, Event, Feature, FeatureAdded, Point as ProtoPoint,
@@ -19,6 +17,7 @@ use crate::felrax_message::{
 use crate::map::layer::LayerManager;
 use crate::map::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
 use crate::plugin::bus::PluginBus;
+use crate::util::time::now_ts;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub enum DrawingMode {
@@ -310,16 +309,6 @@ pub fn create_draw_handler(
 
             DrawingMode::None => EventPropagation::Propagate,
         }
-    }
-}
-
-fn now_ts() -> Timestamp {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    Timestamp {
-        seconds: d.as_secs() as i64,
-        nanos: 0,
     }
 }
 
