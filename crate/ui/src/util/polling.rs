@@ -9,9 +9,7 @@ use log::{debug, error};
 use parking_lot::RwLock;
 
 use crate::{
-    components::Toast,
-    components::camera::CameraFeedPanel,
-    util::plugin::{PluginFeatureIndex, apply_plugin_command},
+    components::Toast, components::camera::CameraFeedPanel, util::plugin::apply_plugin_command,
 };
 
 pub fn poll_and_schedule(
@@ -169,7 +167,6 @@ pub fn poll_plugin_cmd(
     plugin_bus: &PluginBus,
     overlay_state: &OverlayHandle,
     map_state: &mut EguiMapState,
-    plugin_index: &mut PluginFeatureIndex,
     device: &Device,
     deleted_uids: &mut HashSet<String>,
 ) -> bool {
@@ -185,7 +182,6 @@ pub fn poll_plugin_cmd(
         match apply_plugin_command(
             &layer_manager,
             map_state.map_mut(),
-            plugin_index,
             overlay_state,
             env,
             device,

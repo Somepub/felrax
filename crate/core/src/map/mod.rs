@@ -2,6 +2,7 @@ pub mod chat;
 pub mod handler;
 pub mod layer;
 pub mod pli;
+pub mod receiver;
 pub mod self_marker;
 
 use std::sync::Arc;
