@@ -6,16 +6,12 @@ use eframe::egui::{
 
 use crate::components::smart_sidebar::MilSymbolDragPayload;
 use felrax_core::{
-    map::{
-        marker::MarkerMetaHandle,
-        milsymbol::{
-            MainIconThumbKey, MilSymbolBuilderState, MilSymbolTextState, normalize_digits,
-        },
-    },
+    map::handler::marker::MarkerMetaHandle,
     milsymbol::{
         CONTEXT_VALUES, DStandard, ECHELON_VALUES, HQ_TF_DUMMY_VALUES, LEADERSHIP_VALUES,
-        MOBILITY_VALUES, MainIconRow, MilSymbol, MilSymbolOptions, SID_VALUES, STATUS_VALUES,
-        TOWED_ARRAY_VALUES, TextFields, ValueText, main_icons,
+        MOBILITY_VALUES, MainIconRow, MainIconThumbKey, MilSymbol, MilSymbolBuilderState,
+        MilSymbolOptions, MilSymbolTextState, SID_VALUES, STATUS_VALUES, TOWED_ARRAY_VALUES,
+        TextFields, ValueText, main_icons, normalize_digits,
     },
     util::usvg_fontdb,
 };

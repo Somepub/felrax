@@ -5,8 +5,8 @@
 use felrax_core::{
     map::{
         LayerType, Map, SelfPlacedHandle, ShapeFeature, ShapeStyle,
+        handler::marker::{MarkerMetaHandle, MarkerMode, feature_added_milsymbol, rasterize_svg},
         layer::LayerManager,
-        marker::{MarkerMetaHandle, MarkerMode, feature_added_milsymbol, rasterize_svg},
         screen_points_to_symbol_diameter_px,
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions},

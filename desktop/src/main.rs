@@ -5,13 +5,17 @@ use felrax_core::{
     device::{self, LocationSource},
     gps::{GpsLocation, GpsManager, apply_settings},
     map::{
-        SelfPlacedHandle, drawing::create_draw_handler, marker::create_marker_handler,
-        milgraphic::create_graphic_handler, pli::BubbleClickHandler,
+        SelfPlacedHandle,
+        handler::{
+            drawing::create_draw_handler, marker::create_marker_handler,
+            milgraphic::create_graphic_handler, selection::create_selection_handler,
+        },
+        pli::BubbleClickHandler,
     },
     plugin::{init_host_bus, ipc::run_host_ipc},
     text::init_text_service,
 };
-use felrax_egui::{FelraxUi, util::selection::create_selection_handler};
+use felrax_egui::FelraxUi;
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
@@ -103,8 +107,13 @@ fn main() {
         Some(self_placed.clone()),
     );
     let graphic_handler = create_graphic_handler(graphic_meta, layer_manager.clone());
-    let feature_action_handler =
-        create_selection_handler(menu_state.clone(), overlay_state.clone());
+    let menu_state_clone = menu_state.clone();
+    let feature_action_handler = create_selection_handler(
+        move || {
+            menu_state_clone.write().show_feature_action = true;
+        },
+        overlay_state.clone(),
+    );
 
     let mut native_options = eframe::NativeOptions::default();
     // Prevent tiny window when app starts

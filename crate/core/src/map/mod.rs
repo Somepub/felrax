@@ -1,9 +1,6 @@
 pub mod chat;
-pub mod drawing;
+pub mod handler;
 pub mod layer;
-pub mod marker;
-pub mod milgraphic;
-pub mod milsymbol;
 pub mod pli;
 pub mod self_marker;
 
@@ -29,10 +26,10 @@ use crate::{
     felrax_message::{Feature, StreamAnnounce, WebRtcSignal, feature as proto_feature},
     map::{
         chat::{ChatHandle, ChatState},
-        drawing::{DrawMeta, DrawMetaHandle, DrawingInProgressHandle, DrawingMode},
+        handler::drawing::{DrawMeta, DrawMetaHandle, DrawingInProgressHandle, DrawingMode},
+        handler::marker::{MarkerMeta, MarkerMetaHandle, MarkerMode, rasterize_svg},
+        handler::milgraphic::{GraphicMeta, GraphicMetaHandle},
         layer::LayerManager,
-        marker::{MarkerMeta, MarkerMetaHandle, MarkerMode, rasterize_svg},
-        milgraphic::{GraphicMeta, GraphicMetaHandle},
         pli::{Pli, PliHandle},
         self_marker::{SelfMarker, SelfMarkerRef},
     },
