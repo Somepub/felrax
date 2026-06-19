@@ -1,8 +1,8 @@
 use eframe::egui::{Align2, Area, Frame, Id, Ui, Window};
 use felrax_core::map::{
-    drawing::{DrawMetaHandle, DrawingInProgressHandle, DrawingMode},
-    marker::{MarkerMetaHandle, MarkerMode},
-    milgraphic::{GraphicMetaHandle, GraphicMode, GraphicSidc},
+    handler::drawing::{DrawMetaHandle, DrawingInProgressHandle, DrawingMode},
+    handler::marker::{MarkerMetaHandle, MarkerMode},
+    handler::milgraphic::{GraphicMetaHandle, GraphicMode, GraphicSidc},
 };
 
 use crate::components::{UiStateHandle, milsymbol::MilSymbolBuilder};

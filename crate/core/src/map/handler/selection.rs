@@ -1,18 +1,18 @@
 use eframe::egui::ahash::{HashMap, HashMapExt as _};
-use felrax_core::map::{LayerType, OverlayHandle};
 use galileo::Map;
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::layer::FeatureId;
 use log::debug;
-use parking_lot::RwLock;
-use std::sync::Arc;
 
-use crate::components::UiStateHandle;
+use crate::map::{LayerType, OverlayHandle};
 
-pub fn create_selection_handler(
-    menu_state: UiStateHandle,
+pub fn create_selection_handler<F>(
+    on_feature_selected: F,
     overlay_state: OverlayHandle,
-) -> impl UserEventHandler {
+) -> impl UserEventHandler
+where
+    F: Fn() + Send + Sync + 'static,
+{
     move |ev: &UserEvent, map: &mut Map| {
         let UserEvent::Click(_, event) = ev else {
             return EventPropagation::Propagate;
@@ -64,7 +64,7 @@ pub fn create_selection_handler(
             let mut items = selection_items_handle.write();
             items.clear();
             items.extend(found.into_iter());
-            menu_state.write().show_feature_action = true;
+            on_feature_selected();
             debug!("Show feature action");
             return EventPropagation::Stop;
         }

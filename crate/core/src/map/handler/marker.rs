@@ -3,9 +3,8 @@
     Rgba as ProtoRgba, Style, Version, envelope, event, feature::Geom as ProtoGeom,
 };
 use crate::map::layer::LayerManager;
-use crate::map::milsymbol::MilSymbolBuilderState;
 use crate::map::{SelfPlacedHandle, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
-use crate::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
+use crate::milsymbol::{MilSymbol, MilSymbolBuilderState, MilSymbolOptions, TextFields};
 use crate::plugin::bus::PluginBus;
 use crate::util::time::now_ts;
 use crate::util::usvg_fontdb;

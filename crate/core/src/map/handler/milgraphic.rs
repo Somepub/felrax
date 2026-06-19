@@ -8,8 +8,8 @@ use galileo_types::geometry::Geom;
 use log::warn;
 use parking_lot::RwLock;
 
+use crate::map::handler::marker::rasterize_svg;
 use crate::map::layer::LayerManager;
-use crate::map::marker::rasterize_svg;
 use crate::map::{LayerType, Map, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
 use crate::milgraphics::{Cp, MilGraphic, MilGraphicOptions};
 

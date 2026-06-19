@@ -7,13 +7,13 @@ use felrax_core::util::jni::init_activity_jni;
 use felrax_core::{
     device::Device,
     gps::{GpsLocation, GpsManager},
-    map::{
+    map::handler::{
         drawing::create_draw_handler, marker::create_marker_handler,
-        milgraphic::create_graphic_handler, pli::BubbleClickHandler, SelfPlacedHandle,
+        milgraphic::create_graphic_handler, selection::create_selection_handler,
     },
     plugin::{discover::android::init_discovery_from_app, init_host_bus},
 };
-use felrax_egui::{util::selection::create_selection_handler, FelraxUi};
+use felrax_egui::FelraxUi;
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
 };
