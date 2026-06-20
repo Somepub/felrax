@@ -1,0 +1,243 @@
+use std::sync::Arc;
+
+use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
+use galileo_types::{
+    cartesian::{CartesianPoint2d as _, Point2, Size, Vector2},
+    geometry::Geom,
+    impls::{ClosedContour, Polygon},
+};
+
+use crate::{
+    felrax_message::{Feature as FeatureProto, feature as proto_feature},
+    map::{
+        LayerType, ShapeFeature, screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
+        shape::ShapeStyle,
+    },
+    milsymbol::{MilSymbol, MilSymbolOptions},
+    plugin::PluginError,
+};
+
+pub struct ShapeFeatureBuilder;
+
+impl ShapeFeatureBuilder {
+    pub fn from_proto(
+        feature: FeatureProto,
+        map: &GalileoMap,
+    ) -> Result<ShapeFeature, PluginError> {
+        let style_msg = feature.style.unwrap_or_default();
+        let rgba_msg = style_msg.rgba.unwrap_or_default();
+
+        match feature.geom.ok_or(PluginError::MissingGeom)? {
+            proto_feature::Geom::Dot(_) => {
+                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let point = Point2::new(pos.lat, pos.lon);
+
+                let size = screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(point),
+                    style: ShapeStyle::Point {
+                        color: Color::rgba(
+                            rgba_msg.r as u8,
+                            rgba_msg.g as u8,
+                            rgba_msg.b as u8,
+                            rgba_msg.a as u8,
+                        ),
+                        size: size as f64,
+                    },
+                })
+            }
+
+            proto_feature::Geom::Rectangle(rectangle) => {
+                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let center = Point2::new(pos.lat, pos.lon);
+
+                let half_w = rectangle.width_m * 0.5;
+                let half_h = rectangle.height_m * 0.5;
+
+                let p1 = Point2::new(center.x() - half_w, center.y() - half_h);
+                let p2 = Point2::new(center.x() - half_w, center.y() + half_h);
+                let p3 = Point2::new(center.x() + half_w, center.y() + half_h);
+                let p4 = Point2::new(center.x() + half_w, center.y() - half_h);
+
+                let contour = ClosedContour::new(vec![p1, p2, p3, p4, p1]);
+                let polygon = Polygon::new(contour, vec![]);
+
+                let style = polygon_style(&style_msg, &rgba_msg);
+
+                Ok(ShapeFeature {
+                    geom: Geom::Polygon(polygon),
+                    style,
+                })
+            }
+
+            proto_feature::Geom::Circle(circle) => {
+                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let center = Point2::new(pos.lat, pos.lon);
+
+                let radius = circle.radius_m;
+                let polygon = circle_polygon(center, radius, 64);
+
+                let style = polygon_style(&style_msg, &rgba_msg);
+
+                Ok(ShapeFeature {
+                    geom: Geom::Polygon(polygon),
+                    style,
+                })
+            }
+
+            proto_feature::Geom::Milsymbol(ms) => {
+                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let point = Point2::new(pos.lat, pos.lon);
+
+                let size_px =
+                    screen_points_to_symbol_diameter_px(map, style_msg.size.max(1.0)) as f64;
+
+                let opts = MilSymbolOptions {
+                    size: size_px,
+                    ..Default::default()
+                };
+
+                let symbol = MilSymbol::with_options(&ms.sidc, opts);
+
+                let width = symbol.width().ceil() as u32;
+                let height = symbol.height().ceil() as u32;
+
+                if width == 0 || height == 0 {
+                    return Err(PluginError::MissingSymbol);
+                }
+
+                let image = rasterize_symbol_svg(symbol.as_svg(), width, height)
+                    .ok_or(PluginError::InvalidSymbol)?;
+
+                let (anchor_x, anchor_y) = symbol.anchor();
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(point),
+                    style: ShapeStyle::ScreenImage {
+                        image,
+                        anchor: Vector2::new(
+                            anchor_x as f32 / width as f32,
+                            anchor_y as f32 / height as f32,
+                        ),
+                        size: Size::new(width, height),
+                    },
+                })
+            }
+
+            proto_feature::Geom::Text(_) => {
+                todo!("text geom not supported")
+            }
+
+            _ => {
+                todo!("unsupported geom type")
+            }
+        }
+    }
+}
+
+pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, PluginError> {
+    match feature.geom.as_ref() {
+        Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
+        Some(proto_feature::Geom::Milsymbol(_)) => Ok(LayerType::Marker),
+
+        Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
+
+        None => Err(PluginError::MissingGeom),
+
+        Some(_) => todo!("unsupported geom type"),
+    }
+}
+
+fn polygon_style(
+    style_msg: &crate::felrax_message::Style,
+    rgba_msg: &crate::felrax_message::Rgba,
+) -> ShapeStyle {
+    let outline = Color::rgba(
+        rgba_msg.r as u8,
+        rgba_msg.g as u8,
+        rgba_msg.b as u8,
+        rgba_msg.a as u8,
+    );
+
+    let fill_msg = style_msg.fill_rgba.clone().unwrap_or_default();
+
+    let fill = if style_msg.fill {
+        Color::rgba(
+            fill_msg.r as u8,
+            fill_msg.g as u8,
+            fill_msg.b as u8,
+            fill_msg.a as u8,
+        )
+    } else {
+        Color::rgba(outline.r(), outline.g(), outline.b(), 20)
+    };
+
+    ShapeStyle::Polygon {
+        fill,
+        outline,
+        stroke_width: style_msg.stroke.max(1.0) as f64,
+    }
+}
+
+fn circle_polygon(center: Point2, radius: f64, points: usize) -> Polygon<Point2> {
+    let mut pts = Vec::with_capacity(points + 1);
+
+    for i in 0..points {
+        let t = (i as f64) * 2.0 * std::f64::consts::PI / (points as f64);
+
+        pts.push(Point2::new(
+            center.x() + radius * t.cos(),
+            center.y() + radius * t.sin(),
+        ));
+    }
+
+    if let Some(first) = pts.first().copied() {
+        pts.push(first);
+    }
+
+    let contour = ClosedContour::new(pts);
+    Polygon::new(contour, vec![])
+}
+
+fn rasterize_symbol_svg(svg: &str, width: u32, height: u32) -> Option<Arc<DecodedImage>> {
+    use crate::util::usvg_fontdb;
+
+    let mut opts = resvg::usvg::Options::default();
+    opts.fontdb = usvg_fontdb();
+
+    let tree = resvg::usvg::Tree::from_str(svg, &opts).ok()?;
+
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+
+    let svg_size = tree.size();
+    let sx = width as f32 / svg_size.width();
+    let sy = height as f32 / svg_size.height();
+    let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
+
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    let rgba: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|px| {
+            let a = px.alpha();
+
+            if a == 0 {
+                [0, 0, 0, 0]
+            } else {
+                let r = ((px.red() as u16 * 255) / a as u16) as u8;
+                let g = ((px.green() as u16 * 255) / a as u16) as u8;
+                let b = ((px.blue() as u16 * 255) / a as u16) as u8;
+
+                [r, g, b, a]
+            }
+        })
+        .collect();
+
+    let image = DecodedImage::from_raw(rgba, Size::new(width, height)).ok()?;
+
+    Some(Arc::new(image))
+}
