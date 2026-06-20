@@ -1,18 +1,9 @@
-use crate::{felrax_message::Feature, gps::GpsLocation};
+use crate::{felrax_message::Feature, gps::GpsLocation, map::pli::PliLocationUpdate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureSource {
     Local,
     Remote,
-}
-
-#[derive(Debug, Clone)]
-pub struct PliLocationUpdate {
-    pub uid: String,
-    pub callsign: String,
-    pub lat: f64,
-    pub lon: f64,
-    pub ts: u64,
 }
 
 #[derive(Debug, Clone)]

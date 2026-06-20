@@ -1,13 +1,11 @@
 use galileo::Color;
 use galileo::layer::feature_layer::symbol::Symbol;
 use galileo::render::render_bundle::RenderBundle;
-
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2 as P2f};
 use galileo_types::cartesian::{Point3, Vector2};
 use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
 use galileo_types::{ClosedContour as _, MultiPoint as _};
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 

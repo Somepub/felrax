@@ -1,32 +1,20 @@
+pub mod events;
 mod gps;
 mod plugin;
 
-use galileo::Map;
+use galileo::Map as GalileoMap;
 
 use crate::{
     device::Device,
-    felrax_message::{Envelope, StreamAnnounce, WebRtcSignal},
-    gps::GpsLocation,
     map::{
-        OverlayHandle,
-        controller::{gps::GpsReceiver as _, plugin::PluginReceiver as _},
-        layer::LayerManager,
-        renderer::{MapRenderer, RenderEvent, RenderReceiver as _, RenderResult},
+        controller::events::ControllerEvent,
+        renderer::{MapRenderer, RenderEvent, RenderReceiver as _},
+        state::OverlayHandle,
     },
     plugin::PluginError,
 };
 
-#[derive(Debug, Clone)]
-pub enum ControllerEvent {
-    Gps(GpsLocation),
-    Plugin(Envelope),
-}
-
-#[derive(Debug, Clone)]
-pub enum CameraEvent {
-    StreamAnnounce(StreamAnnounce),
-    WebRtcSignal(WebRtcSignal),
-}
+use self::{gps::GpsReceiver as _, plugin::PluginReceiver as _};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -67,30 +55,34 @@ impl ControllerResult {
 }
 
 pub struct MapController {
-    pub renderer: MapRenderer,
     pub overlay_state: OverlayHandle,
     pub device: Device,
+    pub renderer: MapRenderer,
 }
 
 impl MapController {
-    pub fn new(layer_manager: LayerManager, overlay_state: OverlayHandle, device: Device) -> Self {
+    pub fn new(overlay_state: OverlayHandle, device: Device) -> Self {
         Self {
-            renderer: MapRenderer::new(layer_manager),
             overlay_state,
             device,
+            renderer: MapRenderer::new(),
         }
     }
 
-    pub fn init_layers(&mut self, map: &mut Map) -> Result<ControllerResult, PluginError> {
-        let r = self
+    pub fn init_layers(&mut self, map: &mut GalileoMap) -> Result<ControllerResult, PluginError> {
+        let result = self
             .renderer
             .render(map, &self.overlay_state, RenderEvent::InitLayers)?;
-        Ok(ControllerResult::from_render(r))
+
+        Ok(ControllerResult {
+            map_changed: result.map_changed,
+            ui_changed: result.map_changed,
+        })
     }
 
     pub fn process(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         event: ControllerEvent,
     ) -> Result<ControllerResult, PluginError> {
         match event {
@@ -99,19 +91,36 @@ impl MapController {
         }
     }
 
-    pub fn tick(&mut self, map: &mut Map) -> Result<ControllerResult, PluginError> {
-        let r = self
+    pub fn process_queued(
+        &mut self,
+        map: &mut GalileoMap,
+    ) -> Result<ControllerResult, PluginError> {
+        let mut result = ControllerResult::unchanged();
+
+        loop {
+            let event = {
+                let mut overlay = self.overlay_state.write();
+                overlay.events.pop_front()
+            };
+
+            let Some(event) = event else {
+                break;
+            };
+
+            result.merge(self.process(map, event)?);
+        }
+
+        Ok(result)
+    }
+
+    pub fn tick(&mut self, map: &mut GalileoMap) -> Result<ControllerResult, PluginError> {
+        let result = self
             .renderer
             .render(map, &self.overlay_state, RenderEvent::TickPli)?;
-        Ok(ControllerResult::from_render(r))
-    }
-}
 
-impl ControllerResult {
-    pub fn from_render(r: RenderResult) -> Self {
-        Self {
-            map_changed: r.map_changed,
-            ui_changed: r.map_changed,
-        }
+        Ok(ControllerResult {
+            map_changed: result.map_changed,
+            ui_changed: result.map_changed,
+        })
     }
 }

@@ -14,8 +14,8 @@ use crate::felrax_message::{
     Rectangle as ProtoRectangle, Rgba as ProtoRgba, Style, Version, envelope, event,
     feature::Geom as ProtoGeom,
 };
-use crate::map::layer::LayerManager;
-use crate::map::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
+use crate::map::renderer::layers::LayerRegistry;
+use crate::map::shape::{ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
 use crate::plugin::bus::PluginBus;
 use crate::util::time::now_ts;
 
@@ -55,7 +55,7 @@ pub type DrawMetaHandle = Arc<RwLock<DrawMeta>>;
 pub fn create_draw_handler(
     draw_meta: Arc<RwLock<DrawMeta>>,
     drawing_progress: DrawingInProgressHandle,
-    layer_manager: LayerManager,
+    layers: LayerRegistry,
     plugin_bus: Option<Arc<PluginBus>>,
 ) -> impl UserEventHandler {
     move |ev: &UserEvent, map: &mut Map| {
@@ -80,7 +80,7 @@ pub fn create_draw_handler(
             draw_meta.color.a(),
         );
 
-        let layer = layer_manager.draw_layer(map);
+        let layer = layers.draw_layer(map);
         let mut in_progress = drawing_progress.write();
 
         let fill_enabled = draw_meta.fill;

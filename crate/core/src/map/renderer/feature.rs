@@ -1,8 +1,8 @@
 use crate::{
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
-    map::{
-        LayerType, ShapeFeature, screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
-        shape::ShapeStyle,
+    map::shape::{
+        LayerType, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px,
+        screen_px_to_symbol_diameter,
     },
     milsymbol::{MilSymbol, MilSymbolOptions},
     plugin::PluginError,

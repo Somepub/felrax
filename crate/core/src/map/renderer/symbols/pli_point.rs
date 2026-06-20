@@ -1,5 +1,5 @@
-use std::sync::Arc;
-
+use crate::map::renderer::pli::PliRenderFeature;
+use crate::util::usvg_fontdb;
 use galileo::Color;
 use galileo::decoded_image::DecodedImage;
 use galileo::layer::feature_layer::symbol::Symbol;
@@ -16,10 +16,8 @@ use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
 use resvg::usvg::Tree;
 use resvg::{render, usvg};
+use std::sync::Arc;
 use tiny_skia::{Pixmap, Transform};
-
-use crate::map::layer::PliFeature;
-use crate::util::usvg_fontdb;
 
 pub struct PliArrowSymbol {
     shape_pts: &'static [(f32, f32)],
@@ -49,7 +47,7 @@ impl PliArrowSymbol {
         let label_size_px = (symbol_size_px * multipler).clamp(10.0, 26.0);
         let label_style = pli_label_style(label_size_px);
 
-        let svg_data = include_bytes!("../../../assets/chat_bubble.svg");
+        let svg_data = include_bytes!("../../../../assets/chat_bubble.svg");
 
         let mut opt = usvg::Options::default();
         opt.fontdb = usvg_fontdb();
@@ -86,10 +84,10 @@ impl PliArrowSymbol {
     }
 }
 
-impl Symbol<PliFeature> for PliArrowSymbol {
+impl Symbol<PliRenderFeature> for PliArrowSymbol {
     fn render(
         &self,
-        feature: &PliFeature,
+        feature: &PliRenderFeature,
         geometry: &Geom<Point3>,
         _min_resolution: f64,
         bundle: &mut RenderBundle,

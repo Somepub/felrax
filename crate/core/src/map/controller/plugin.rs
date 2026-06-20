@@ -1,4 +1,4 @@
-use galileo::Map;
+use galileo::Map as GalileoMap;
 use log::debug;
 
 use crate::{
@@ -9,66 +9,55 @@ use crate::{
     group,
     map::{
         chat::ChatMessage,
-        controller::{ControllerResult, MapController},
-        events::CameraEvent,
-        renderer::{
-            FeatureSource, PliLocationUpdate, RenderEvent, RenderReceiver as _, RenderResult,
-        },
+        controller::{ControllerResult, MapController, events::CameraEvent},
+        pli::PliLocationUpdate,
+        renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RenderResult},
     },
     plugin::PluginError,
     util::time::now_ts,
 };
 
-fn controller_from_render(result: RenderResult) -> ControllerResult {
-    ControllerResult {
-        map_changed: result.map_changed,
-        ui_changed: result.map_changed,
-    }
-}
-
 pub trait PluginReceiver {
     fn receive_plugin(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         env: Envelope,
     ) -> Result<ControllerResult, PluginError>;
 
     fn process_add_feature(
         &mut self,
-        map: &mut Map,
-        feature: &FeatureProto,
+        map: &mut GalileoMap,
+        feature: FeatureProto,
         env: &Envelope,
     ) -> Result<ControllerResult, PluginError>;
 
     fn process_remove_feature(
         &mut self,
-        map: &mut Map,
-        msg: &RemoveFeature,
+        map: &mut GalileoMap,
+        msg: RemoveFeature,
     ) -> Result<ControllerResult, PluginError>;
 
     fn process_chat_message(
         &mut self,
-        map: &mut Map,
-        msg: &ChatMessageProto,
+        map: &mut GalileoMap,
+        msg: ChatMessageProto,
         env: &Envelope,
     ) -> Result<ControllerResult, PluginError>;
 
     fn process_stream_announce(
         &mut self,
-        sa: &StreamAnnounce,
+        sa: StreamAnnounce,
         env: &Envelope,
     ) -> Result<ControllerResult, PluginError>;
 
-    fn process_webrtc_signal(
-        &mut self,
-        sig: &WebRtcSignal,
-    ) -> Result<ControllerResult, PluginError>;
+    fn process_webrtc_signal(&mut self, sig: WebRtcSignal)
+    -> Result<ControllerResult, PluginError>;
 }
 
 impl PluginReceiver for MapController {
     fn receive_plugin(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         env: Envelope,
     ) -> Result<ControllerResult, PluginError> {
         let env_clone = env.clone();
@@ -78,31 +67,31 @@ impl PluginReceiver for MapController {
                 .device
                 .groups
                 .values()
-                .any(|g| g.enabled && g.receive && g.id == env.group);
+                .any(|group| group.enabled && group.receive && group.id == env.group);
 
             if !receives {
                 return Ok(ControllerResult::unchanged());
             }
         }
 
-        let cmd_body = match env.body {
-            Some(Command(cmd)) => cmd,
-            _ => return Err(PluginError::InvalidPluginBody),
+        let Some(Command(cmd_body)) = env.body else {
+            return Err(PluginError::InvalidPluginBody);
         };
 
         match cmd_body.cmd {
             Some(Cmd::AddFeature(add)) => {
                 let feature = add.feature.ok_or(PluginError::MissingFeature)?;
-                self.process_add_feature(map, &feature, &env_clone)
+
+                self.process_add_feature(map, feature, &env_clone)
             }
 
-            Some(Cmd::RemoveFeature(rem)) => self.process_remove_feature(map, &rem),
+            Some(Cmd::RemoveFeature(rem)) => self.process_remove_feature(map, rem),
 
-            Some(Cmd::ChatMessage(msg)) => self.process_chat_message(map, &msg, &env_clone),
+            Some(Cmd::ChatMessage(msg)) => self.process_chat_message(map, msg, &env_clone),
 
-            Some(Cmd::StreamAnnounce(sa)) => self.process_stream_announce(&sa, &env_clone),
+            Some(Cmd::StreamAnnounce(sa)) => self.process_stream_announce(sa, &env_clone),
 
-            Some(Cmd::WebrtcSignal(sig)) => self.process_webrtc_signal(&sig),
+            Some(Cmd::WebrtcSignal(sig)) => self.process_webrtc_signal(sig),
 
             _ => Err(PluginError::InvalidPluginCommand),
         }
@@ -110,8 +99,8 @@ impl PluginReceiver for MapController {
 
     fn process_add_feature(
         &mut self,
-        map: &mut Map,
-        feature: &FeatureProto,
+        map: &mut GalileoMap,
+        feature: FeatureProto,
         env: &Envelope,
     ) -> Result<ControllerResult, PluginError> {
         match feature.geom.clone().ok_or(PluginError::MissingGeom)? {
@@ -126,7 +115,7 @@ impl PluginReceiver for MapController {
                     map,
                     &self.overlay_state,
                     RenderEvent::PliLocation(PliLocationUpdate {
-                        uid: feature.uid.clone(),
+                        uid: feature.uid,
                         callsign: pli.callsign,
                         lat: pos.lat,
                         lon: pos.lon,
@@ -142,7 +131,7 @@ impl PluginReceiver for MapController {
                     map,
                     &self.overlay_state,
                     RenderEvent::AddFeature {
-                        feature: feature.clone(),
+                        feature,
                         source: FeatureSource::Remote,
                     },
                 )?;
@@ -154,16 +143,22 @@ impl PluginReceiver for MapController {
 
     fn process_remove_feature(
         &mut self,
-        _map: &mut Map,
-        _msg: &RemoveFeature,
+        map: &mut GalileoMap,
+        msg: RemoveFeature,
     ) -> Result<ControllerResult, PluginError> {
-        Ok(ControllerResult::unchanged())
+        let result = self.renderer.render(
+            map,
+            &self.overlay_state,
+            RenderEvent::RemoveFeature { uid: msg.uid },
+        )?;
+
+        Ok(controller_from_render(result))
     }
 
     fn process_chat_message(
         &mut self,
-        map: &mut Map,
-        msg: &ChatMessageProto,
+        map: &mut GalileoMap,
+        msg: ChatMessageProto,
         env: &Envelope,
     ) -> Result<ControllerResult, PluginError> {
         debug!("Received chat message: {:?}", msg);
@@ -187,7 +182,7 @@ impl PluginReceiver for MapController {
             env.sender_uid.clone(),
             ChatMessage {
                 uid: msg.uid.clone(),
-                text: msg.message.clone(),
+                text: msg.message,
                 ts,
                 from_self: false,
             },
@@ -214,7 +209,7 @@ impl PluginReceiver for MapController {
 
     fn process_stream_announce(
         &mut self,
-        sa: &StreamAnnounce,
+        sa: StreamAnnounce,
         env: &Envelope,
     ) -> Result<ControllerResult, PluginError> {
         if let Some(ts) = &env.ts {
@@ -226,9 +221,11 @@ impl PluginReceiver for MapController {
 
             if age > 120 {
                 log::debug!(
-                    "Ignoring stale StreamAnnounce from {} (age={age}s)",
-                    env.sender_uid
+                    "Ignoring stale StreamAnnounce from {} age={}s",
+                    env.sender_uid,
+                    age,
                 );
+
                 return Ok(ControllerResult::unchanged());
             }
         }
@@ -236,36 +233,50 @@ impl PluginReceiver for MapController {
         self.overlay_state
             .write()
             .camera_events
-            .push_back(CameraEvent::StreamAnnounce(sa.clone()));
+            .push_back(CameraEvent::StreamAnnounce(sa));
 
         Ok(ControllerResult::ui_changed())
     }
 
     fn process_webrtc_signal(
         &mut self,
-        sig: &WebRtcSignal,
+        sig: WebRtcSignal,
     ) -> Result<ControllerResult, PluginError> {
         if !sig.to_uid.is_empty() && sig.to_uid != self.device.uid {
             return Ok(ControllerResult::unchanged());
         }
+
         if sig.from_uid == self.device.uid {
             return Ok(ControllerResult::unchanged());
         }
 
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
+            .map(|duration| duration.as_millis() as i64)
             .unwrap_or(0);
 
         if sig.ts_ms > 0 && now_ms - sig.ts_ms > 60_000 {
+            log::debug!(
+                "Ignoring stale WebRtcSignal from {} age={}ms",
+                sig.from_uid,
+                now_ms - sig.ts_ms,
+            );
+
             return Ok(ControllerResult::unchanged());
         }
 
         self.overlay_state
             .write()
             .camera_events
-            .push_back(CameraEvent::WebRtcSignal(sig.clone()));
+            .push_back(CameraEvent::WebRtcSignal(sig));
 
         Ok(ControllerResult::ui_changed())
+    }
+}
+
+fn controller_from_render(result: RenderResult) -> ControllerResult {
+    ControllerResult {
+        map_changed: result.map_changed,
+        ui_changed: result.map_changed,
     }
 }
