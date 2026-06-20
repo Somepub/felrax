@@ -23,7 +23,7 @@ use felrax_core::map::pli::handle_map_click;
 use felrax_core::map::{Map, OverlayHandle, SelfPlacedHandle};
 use felrax_core::plugin::bus::PluginBus;
 use felrax_core::plugin::discover::PluginDiscovery;
-use galileo::Map as GalileoMap;
+use galileo::Map;
 use galileo::error::GalileoError;
 use galileo_egui::{EguiMap, EguiMapState};
 use log::{debug, error};
@@ -64,9 +64,7 @@ pub struct FelraxUi {
 const STORAGE_KEY: &str = "FELRAX";
 
 impl FelraxUi {
-    pub fn create_initial_map_with_layers(
-        map: GalileoMap,
-    ) -> (GalileoMap, OverlayHandle, UiStateHandle) {
+    pub fn create_initial_map_with_layers(map: Map) -> (Map, OverlayHandle, UiStateHandle) {
         let overlay_state = Arc::new(RwLock::new(Map::new()));
         let menu_state: UiStateHandle = Arc::new(RwLock::new(UiState::new()));
 

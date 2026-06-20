@@ -2,7 +2,7 @@
 
 use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
 use galileo::layer::FeatureId;
-use galileo::{Color, Map as GalileoMap};
+use galileo::{Color, Map};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geometry::Geom;
 use log::warn;
@@ -10,7 +10,7 @@ use parking_lot::RwLock;
 
 use crate::map::handler::marker::rasterize_svg;
 use crate::map::layer::LayerManager;
-use crate::map::{LayerType, Map, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
+use crate::map::{LayerType, MapState, ShapeFeature, screen_points_to_symbol_diameter_px};
 use crate::milgraphics::{Cp, MilGraphic, MilGraphicBuilderState, MilGraphicOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,7 +53,7 @@ pub fn create_graphic_handler(
     graphic_meta: GraphicMetaHandle,
     layer_manager: LayerManager,
 ) -> impl UserEventHandler {
-    move |ev: &UserEvent, map: &mut GalileoMap| {
+    move |ev: &UserEvent, map: &mut Map| {
         let UserEvent::Click(_, event) = ev else {
             return EventPropagation::Propagate;
         };
@@ -188,7 +188,7 @@ pub fn create_graphic_handler(
 
         let corners = [map_bl, map_tl, map_tr, map_br];
 
-        Map::add_shape(
+        MapState::add_shape(
             &layer_manager,
             map,
             LayerType::Draw,

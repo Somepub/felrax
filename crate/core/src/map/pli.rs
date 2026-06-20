@@ -1,3 +1,10 @@
+use crate::felrax_message::Pli as PliEntry;
+use crate::map::chat::ChatHandle;
+use crate::map::layer::{LayerManager, PliFeature, PliLayer};
+use crate::map::{
+    OverlayHandle, screen_points_to_symbol_diameter_px, symbols::pli_point::PliArrowSymbol,
+};
+
 use eframe::egui::ahash::{HashMap, HashMapExt as _};
 use galileo::Map;
 use galileo::control::{EventPropagation, MouseButton, UserEvent, UserEventHandler};
@@ -5,18 +12,11 @@ use galileo::layer::FeatureId;
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use galileo_types::geo::impls::GeoPoint2d;
 use galileo_types::geo::{Crs, NewGeoPoint as _};
-
 use galileo_types::geometry::Geom;
 use log::debug;
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use crate::felrax_message::Pli as PliEntry;
-use crate::map::chat::ChatHandle;
-use crate::map::layer::{LayerManager, PliFeature, PliLayer};
-use crate::map::{OverlayHandle, screen_points_to_symbol_diameter_px};
-use crate::symbols::pli_point::PliArrowSymbol;
 
 const STALE_SECS: u64 = 15 * 60;
 const REMOVE_SECS: u64 = 30 * 60;

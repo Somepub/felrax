@@ -1,18 +1,17 @@
+use crate::map::{
+    layer::{LayerManager, SelfMarkerLayer},
+    screen_points_to_symbol_diameter_px,
+    symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
+};
 use galileo::Map;
 use galileo::layer::FeatureId;
-
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
-use galileo_types::geo::{Crs, NewGeoPoint};
-
 use galileo_types::geo::impls::GeoPoint2d;
+use galileo_types::geo::{Crs, NewGeoPoint};
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, Ordering};
-
-use crate::map::layer::{LayerManager, SelfMarkerLayer};
-use crate::map::screen_points_to_symbol_diameter_px;
-use crate::symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx};
 
 pub struct SelfMarker {
     marker_layer: Option<SelfMarkerLayer>,

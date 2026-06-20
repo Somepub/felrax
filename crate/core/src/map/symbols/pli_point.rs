@@ -49,7 +49,7 @@ impl PliArrowSymbol {
         let label_size_px = (symbol_size_px * multipler).clamp(10.0, 26.0);
         let label_style = pli_label_style(label_size_px);
 
-        let svg_data = include_bytes!("../../assets/chat_bubble.svg");
+        let svg_data = include_bytes!("../../../assets/chat_bubble.svg");
 
         let mut opt = usvg::Options::default();
         opt.fontdb = usvg_fontdb();
