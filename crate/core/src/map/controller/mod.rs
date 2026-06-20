@@ -64,13 +64,6 @@ impl ControllerResult {
         self.map_changed |= other.map_changed;
         self.ui_changed |= other.ui_changed;
     }
-
-    fn from_render_result(r: RenderResult) -> Self {
-        Self {
-            map_changed: r.map_changed,
-            ui_changed: r.map_changed,
-        }
-    }
 }
 
 pub struct MapController {
@@ -92,7 +85,7 @@ impl MapController {
         let r = self
             .renderer
             .render(map, &self.overlay_state, RenderEvent::InitLayers)?;
-        Ok(ControllerResult::from_render_result(r))
+        Ok(ControllerResult::from_render(r))
     }
 
     pub fn process(
@@ -101,14 +94,8 @@ impl MapController {
         event: ControllerEvent,
     ) -> Result<ControllerResult, PluginError> {
         match event {
-            ControllerEvent::Gps(gps) => {
-                let r = self.receive_gps(map, gps)?;
-                Ok(ControllerResult::from_render_result(r))
-            }
-            ControllerEvent::Plugin(env) => {
-                let r = self.receive_plugin(map, env)?;
-                Ok(ControllerResult::from_render_result(r))
-            }
+            ControllerEvent::Gps(gps) => self.receive_gps(map, gps),
+            ControllerEvent::Plugin(env) => self.receive_plugin(map, env),
         }
     }
 
@@ -116,6 +103,15 @@ impl MapController {
         let r = self
             .renderer
             .render(map, &self.overlay_state, RenderEvent::TickPli)?;
-        Ok(ControllerResult::from_render_result(r))
+        Ok(ControllerResult::from_render(r))
+    }
+}
+
+impl ControllerResult {
+    pub fn from_render(r: RenderResult) -> Self {
+        Self {
+            map_changed: r.map_changed,
+            ui_changed: r.map_changed,
+        }
     }
 }

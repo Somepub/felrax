@@ -1,13 +1,9 @@
 mod events;
 mod feature;
 
-pub use events::{FeatureSource, PliLocationUpdate, RenderEvent, RenderResult};
-
-use galileo::Map as GalileoMap;
-use galileo::layer::FeatureId;
-
 use crate::{
     felrax_message::{Feature as FeatureProto, feature::Geom},
+    gps::GpsLocation,
     map::{
         LayerType, OverlayHandle, ShapeFeature,
         layer::LayerManager,
@@ -15,6 +11,9 @@ use crate::{
     },
     plugin::PluginError,
 };
+pub use events::{FeatureSource, PliLocationUpdate, RenderEvent, RenderResult};
+use galileo::Map as GalileoMap;
+use galileo::layer::FeatureId;
 
 pub trait RenderReceiver {
     fn render(
@@ -73,8 +72,6 @@ impl MapRenderer {
         feature: FeatureProto,
     ) -> Result<RenderResult, PluginError> {
         if matches!(feature.geom.as_ref(), Some(Geom::Pli(_))) {
-            // PLI is not a generic ShapeFeature.
-            // It has its own PLI layer and uid-based insert/update behavior.
             return Ok(RenderResult::unchanged());
         }
 
@@ -109,6 +106,56 @@ impl MapRenderer {
 
         Ok(RenderResult::map_changed())
     }
+
+    fn render_self_location(
+        &mut self,
+        overlay: &OverlayHandle,
+        gps: GpsLocation,
+    ) -> Result<RenderResult, PluginError> {
+        let self_marker = {
+            let overlay_read = overlay.read();
+            overlay_read.self_marker.clone()
+        };
+
+        self_marker.write().update_my_position(
+            gps.latitude,
+            gps.longitude,
+            gps.heading_deg.unwrap_or(0.0),
+        );
+
+        Ok(RenderResult::map_changed())
+    }
+
+    fn set_pli_unread(
+        &mut self,
+        overlay: &OverlayHandle,
+        uid: String,
+        unread: bool,
+    ) -> Result<RenderResult, PluginError> {
+        let pli = {
+            let overlay_read = overlay.read();
+            overlay_read.pli.clone()
+        };
+
+        let changed = pli.write().set_unread(&uid, unread);
+
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    fn tick_pli(&mut self, overlay: &OverlayHandle) -> Result<RenderResult, PluginError> {
+        let pli = {
+            let overlay_read = overlay.read();
+            overlay_read.pli.clone()
+        };
+
+        let changed = pli.write().tick();
+
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
 }
 
 impl RenderReceiver for MapRenderer {
@@ -133,20 +180,7 @@ impl RenderReceiver for MapRenderer {
                 Ok(RenderResult::map_changed())
             }
 
-            RenderEvent::SelfLocation(gps) => {
-                let self_marker = {
-                    let overlay_read = overlay.read();
-                    overlay_read.self_marker.clone()
-                };
-
-                self_marker.write().update_my_position(
-                    gps.latitude,
-                    gps.longitude,
-                    gps.heading_deg.unwrap_or(0.0),
-                );
-
-                Ok(RenderResult::map_changed())
-            }
+            RenderEvent::SelfLocation(gps) => self.render_self_location(overlay, gps),
 
             RenderEvent::AddFeature { feature, source: _ } => self.render_feature(map, feature),
 
@@ -158,31 +192,9 @@ impl RenderReceiver for MapRenderer {
 
             RenderEvent::PliLocation(update) => self.render_pli_location(overlay, update),
 
-            RenderEvent::SetPliUnread { uid, unread } => {
-                let pli = {
-                    let overlay_read = overlay.read();
-                    overlay_read.pli.clone()
-                };
+            RenderEvent::SetPliUnread { uid, unread } => self.set_pli_unread(overlay, uid, unread),
 
-                let changed = pli.write().set_unread(&uid, unread);
-
-                Ok(RenderResult {
-                    map_changed: changed,
-                })
-            }
-
-            RenderEvent::TickPli => {
-                let pli = {
-                    let overlay_read = overlay.read();
-                    overlay_read.pli.clone()
-                };
-
-                let changed = pli.write().tick();
-
-                Ok(RenderResult {
-                    map_changed: changed,
-                })
-            }
+            RenderEvent::TickPli => self.tick_pli(overlay),
         }
     }
 }
