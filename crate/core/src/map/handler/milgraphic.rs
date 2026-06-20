@@ -10,7 +10,8 @@ use parking_lot::RwLock;
 
 use crate::map::handler::marker::rasterize_svg;
 use crate::map::layer::LayerManager;
-use crate::map::{LayerType, MapState, ShapeFeature, screen_points_to_symbol_diameter_px};
+use crate::map::renderer::MapRenderer;
+use crate::map::{LayerType, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px};
 use crate::milgraphics::{Cp, MilGraphic, MilGraphicBuilderState, MilGraphicOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,7 +70,7 @@ pub fn create_graphic_handler(
             return EventPropagation::Stop;
         };
 
-        let draw_layer = layer_manager.set_draw_layer(map);
+        let draw_layer = layer_manager.draw_layer(map);
         let marker_diameter_px = screen_points_to_symbol_diameter_px(map, 7.0);
         let marker_radius_px = marker_diameter_px * 0.5;
         let marker_color = Color::rgba(255, 255, 255, 220);
@@ -188,8 +189,7 @@ pub fn create_graphic_handler(
 
         let corners = [map_bl, map_tl, map_tr, map_br];
 
-        MapState::add_shape(
-            &layer_manager,
+        MapRenderer::new(layer_manager.clone()).add_shape(
             map,
             LayerType::Draw,
             ShapeFeature {

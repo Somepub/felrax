@@ -144,7 +144,7 @@ pub fn create_marker_handler(
             return EventPropagation::Stop;
         };
 
-        let layer = layer_manager.set_marker_layer(map);
+        let layer = layer_manager.marker_layer(map);
 
         match mode {
             MarkerMode::Dot => {

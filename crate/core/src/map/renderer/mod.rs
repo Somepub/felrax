@@ -1,7 +1,7 @@
 mod events;
 mod feature;
 
-pub use events::{FeatureSource, RenderEvent, RenderResult};
+pub use events::{FeatureSource, PliLocationUpdate, RenderEvent, RenderResult};
 
 use galileo::Map as GalileoMap;
 use galileo::layer::FeatureId;
@@ -42,8 +42,8 @@ impl MapRenderer {
         feature: ShapeFeature,
     ) -> FeatureId {
         let layer = match kind {
-            LayerType::Marker => self.layer_manager.set_marker_layer(map),
-            LayerType::Draw => self.layer_manager.set_draw_layer(map),
+            LayerType::Marker => self.layer_manager.marker_layer(map),
+            LayerType::Draw => self.layer_manager.draw_layer(map),
         };
 
         let id = {
@@ -57,8 +57,8 @@ impl MapRenderer {
 
     pub fn remove_shape(&self, map: &mut GalileoMap, kind: LayerType, id: FeatureId) {
         let layer = match kind {
-            LayerType::Marker => self.layer_manager.set_marker_layer(map),
-            LayerType::Draw => self.layer_manager.set_draw_layer(map),
+            LayerType::Marker => self.layer_manager.marker_layer(map),
+            LayerType::Draw => self.layer_manager.draw_layer(map),
         };
 
         let mut layer = layer.write();
@@ -70,38 +70,44 @@ impl MapRenderer {
     fn render_feature(
         &mut self,
         map: &mut GalileoMap,
-        overlay: &OverlayHandle,
         feature: FeatureProto,
     ) -> Result<RenderResult, PluginError> {
-        match feature.geom.clone().ok_or(PluginError::MissingGeom)? {
-            Geom::Pli(pli) => {
-                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
-
-                self.render(
-                    map,
-                    overlay,
-                    RenderEvent::UpsertPli {
-                        uid: feature.uid,
-                        callsign: pli.callsign,
-                        lat: pos.lat,
-                        lon: pos.lon,
-                        ts: pli.ts,
-                    },
-                )
-            }
-
-            _ => {
-                let kind = feature_layer_kind(&feature)?;
-
-                let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
-
-                let id = self.add_shape(map, kind, shape);
-
-                log::debug!("Rendered feature uid={} id={:?}", feature.uid, id,);
-
-                Ok(RenderResult::map_changed())
-            }
+        if matches!(feature.geom.as_ref(), Some(Geom::Pli(_))) {
+            // PLI is not a generic ShapeFeature.
+            // It has its own PLI layer and uid-based insert/update behavior.
+            return Ok(RenderResult::unchanged());
         }
+
+        let kind = feature_layer_kind(&feature)?;
+
+        let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
+
+        let id = self.add_shape(map, kind, shape);
+
+        log::debug!("Rendered feature uid={} id={:?}", feature.uid, id,);
+
+        Ok(RenderResult::map_changed())
+    }
+
+    fn render_pli_location(
+        &mut self,
+        overlay: &OverlayHandle,
+        update: PliLocationUpdate,
+    ) -> Result<RenderResult, PluginError> {
+        let pli = {
+            let overlay_read = overlay.read();
+            overlay_read.pli.clone()
+        };
+
+        pli.write().update_from_proto(
+            update.uid,
+            update.callsign,
+            update.lat,
+            update.lon,
+            update.ts,
+        );
+
+        Ok(RenderResult::map_changed())
     }
 }
 
@@ -142,28 +148,15 @@ impl RenderReceiver for MapRenderer {
                 Ok(RenderResult::map_changed())
             }
 
-            RenderEvent::AddFeature { feature, source: _ } => {
-                self.render_feature(map, overlay, feature)
+            RenderEvent::AddFeature { feature, source: _ } => self.render_feature(map, feature),
+
+            RenderEvent::RemoveFeature { uid: _ } => {
+                // TODO:
+                // Need uid -> FeatureId index before remove-by-uid works.
+                Ok(RenderResult::unchanged())
             }
 
-            RenderEvent::RemoveFeature { uid: _ } => Ok(RenderResult::unchanged()),
-
-            RenderEvent::UpsertPli {
-                uid,
-                callsign,
-                lat,
-                lon,
-                ts,
-            } => {
-                let pli = {
-                    let overlay_read = overlay.read();
-                    overlay_read.pli.clone()
-                };
-
-                pli.write().update_from_proto(uid, callsign, lat, lon, ts);
-
-                Ok(RenderResult::map_changed())
-            }
+            RenderEvent::PliLocation(update) => self.render_pli_location(overlay, update),
 
             RenderEvent::SetPliUnread { uid, unread } => {
                 let pli = {

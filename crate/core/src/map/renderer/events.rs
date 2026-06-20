@@ -7,6 +7,15 @@ pub enum FeatureSource {
 }
 
 #[derive(Debug, Clone)]
+pub struct PliLocationUpdate {
+    pub uid: String,
+    pub callsign: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub ts: u64,
+}
+
+#[derive(Debug, Clone)]
 pub enum RenderEvent {
     InitLayers,
 
@@ -21,13 +30,7 @@ pub enum RenderEvent {
         uid: String,
     },
 
-    UpsertPli {
-        uid: String,
-        callsign: String,
-        lat: f64,
-        lon: f64,
-        ts: u64,
-    },
+    PliLocation(PliLocationUpdate),
 
     SetPliUnread {
         uid: String,

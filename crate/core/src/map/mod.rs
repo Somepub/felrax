@@ -1,5 +1,6 @@
 pub mod chat;
 pub mod controller;
+pub mod events;
 pub mod handler;
 pub mod layer;
 pub mod pli;
@@ -8,9 +9,10 @@ pub mod self_marker;
 pub mod shape;
 pub mod symbols;
 
+pub use events::{CameraEvent, ControllerEvent};
+
 use crate::map::{
     chat::{ChatHandle, ChatState},
-    controller::ControllerEvent,
     handler::{
         drawing::{DrawMeta, DrawMetaHandle, DrawingInProgressHandle, DrawingMode},
         marker::{MarkerMeta, MarkerMetaHandle, MarkerMode},
@@ -19,40 +21,17 @@ use crate::map::{
     layer::LayerManager,
     pli::{Pli, PliHandle},
     self_marker::{SelfMarker, SelfMarkerRef},
-    shape::{LayerType, ShapeFeature},
+    shape::{LayerType, SelectionItemsHandle, SelfPlacedHandle},
 };
 use eframe::egui::Color32;
 use egui::ahash::{HashMap, HashMapExt as _};
-use galileo::{Map, layer::FeatureId};
 use parking_lot::RwLock;
 use std::{collections::VecDeque, sync::Arc};
 
-pub type SelectionItemsHandle = Arc<RwLock<HashMap<FeatureId, LayerType>>>;
-
-pub type SelfPlacedHandle = std::sync::Arc<
-    parking_lot::RwLock<std::collections::HashMap<galileo::layer::FeatureId, String>>,
->;
-
-pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
-    let dpi_scale = map.view().dpi_scale_factor();
-    #[allow(unused_mut)]
-    let mut diameter = desired_px / dpi_scale;
-
-    // Android devices typically have much higher density so shrink the symbol size
-    #[cfg(target_os = "android")]
-    {
-        const ANDROID_SHRINK: f32 = 0.25;
-        diameter *= ANDROID_SHRINK;
-    }
-
-    diameter
-}
-
-pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
-    let ppp = map.view().dpi_scale_factor();
-
-    desired_points * ppp
-}
+pub use shape::{
+    ShapeFeature, ShapeStyle, ShapeSymbol, screen_points_to_symbol_diameter_px,
+    screen_px_to_symbol_diameter,
+};
 
 pub struct MapState {
     pub draw_meta: DrawMetaHandle,
@@ -65,6 +44,7 @@ pub struct MapState {
     pub layer_manager: LayerManager,
     pub self_marker: SelfMarkerRef,
     pub events: VecDeque<ControllerEvent>,
+    pub camera_events: VecDeque<CameraEvent>,
 }
 
 pub type OverlayHandle = Arc<RwLock<MapState>>;
@@ -113,6 +93,7 @@ impl MapState {
             pli,
             chat,
             events: VecDeque::new(),
+            camera_events: VecDeque::new(),
         }
     }
 }

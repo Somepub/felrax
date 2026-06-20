@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use egui::ahash::HashMap;
 use galileo::{
-    Color,
+    Color, Map,
     decoded_image::DecodedImage,
     layer::{FeatureId, feature_layer::Feature as FeatureTrait},
     render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
@@ -149,4 +149,23 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             }
         }
     }
+}
+
+pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
+    let dpi_scale = map.view().dpi_scale_factor();
+    #[allow(unused_mut)]
+    let mut diameter = desired_px / dpi_scale;
+
+    #[cfg(target_os = "android")]
+    {
+        const ANDROID_SHRINK: f32 = 0.25;
+        diameter *= ANDROID_SHRINK;
+    }
+
+    diameter
+}
+
+pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
+    let ppp = map.view().dpi_scale_factor();
+    desired_points * ppp
 }

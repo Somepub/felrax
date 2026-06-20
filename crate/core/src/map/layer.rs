@@ -61,7 +61,7 @@ impl LayerManager {
         self.state.clone()
     }
 
-    pub fn set_draw_layer(&self, map: &mut Map) -> DrawLayer {
+    pub fn draw_layer(&self, map: &mut Map) -> DrawLayer {
         if let Some(existing) = self.state.read().draw_layer.clone() {
             return existing;
         }
@@ -84,7 +84,7 @@ impl LayerManager {
         layer
     }
 
-    pub fn set_marker_layer(&self, map: &mut Map) -> MarkerLayer {
+    pub fn marker_layer(&self, map: &mut Map) -> MarkerLayer {
         if let Some(existing) = self.state.read().marker_layer.clone() {
             return existing;
         }
@@ -107,11 +107,7 @@ impl LayerManager {
         layer
     }
 
-    pub fn set_self_marker_layer(
-        &self,
-        map: &mut Map,
-        symbol: ArrowPointSymbol,
-    ) -> SelfMarkerLayer {
+    pub fn self_marker_layer(&self, map: &mut Map, symbol: ArrowPointSymbol) -> SelfMarkerLayer {
         let layer: SelfMarkerLayer = Arc::new(RwLock::new(FeatureLayer::new(
             Vec::new(),
             symbol,
@@ -123,7 +119,7 @@ impl LayerManager {
         layer
     }
 
-    pub fn set_pli_layer(&self, map: &mut Map, symbol: PliArrowSymbol) -> PliLayer {
+    pub fn pli_layer(&self, map: &mut Map, symbol: PliArrowSymbol) -> PliLayer {
         if let Some(existing) = self.state.read().pli_layer.clone() {
             return existing;
         }
