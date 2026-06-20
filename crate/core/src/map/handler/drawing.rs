@@ -80,7 +80,7 @@ pub fn create_draw_handler(
             draw_meta.color.a(),
         );
 
-        let layer = layer_manager.set_draw_layer(map);
+        let layer = layer_manager.draw_layer(map);
         let mut in_progress = drawing_progress.write();
 
         let fill_enabled = draw_meta.fill;

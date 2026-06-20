@@ -57,7 +57,7 @@ impl Pli {
         let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
 
         let symbol = PliArrowSymbol::new(size_px);
-        let layer = manager.set_pli_layer(map, symbol);
+        let layer = manager.pli_layer(map, symbol);
 
         self.layer = Some(layer);
     }

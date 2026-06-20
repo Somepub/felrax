@@ -46,7 +46,7 @@ impl SelfMarker {
 
         let symbol = ArrowPointSymbol::new(size_px, self.heading_idx.clone());
 
-        let registered = manager.set_self_marker_layer(map, symbol);
+        let registered = manager.self_marker_layer(map, symbol);
         self.marker_layer = Some(registered);
     }
 

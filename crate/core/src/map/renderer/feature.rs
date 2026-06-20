@@ -1,12 +1,3 @@
-use std::sync::Arc;
-
-use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
-use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2, Size, Vector2},
-    geometry::Geom,
-    impls::{ClosedContour, Polygon},
-};
-
 use crate::{
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
     map::{
@@ -16,6 +7,13 @@ use crate::{
     milsymbol::{MilSymbol, MilSymbolOptions},
     plugin::PluginError,
 };
+use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
+use galileo_types::{
+    cartesian::{CartesianPoint2d as _, Point2, Size, Vector2},
+    geometry::Geom,
+    impls::{ClosedContour, Polygon},
+};
+use std::sync::Arc;
 
 pub struct ShapeFeatureBuilder;
 
