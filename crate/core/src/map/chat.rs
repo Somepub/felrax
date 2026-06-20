@@ -2,7 +2,7 @@ use eframe::egui::ahash::{AHashMap, HashSet};
 use parking_lot::RwLock;
 use std::sync::Arc;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, Debug)]
 pub struct ChatMessage {
     pub uid: String,
     pub text: String,

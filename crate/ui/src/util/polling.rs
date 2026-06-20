@@ -8,30 +8,19 @@ use galileo_egui::EguiMapState;
 use log::{debug, error};
 use parking_lot::RwLock;
 
-use crate::{
-    components::Toast, components::camera::CameraFeedPanel, util::plugin::apply_plugin_command,
-};
+use crate::{components::Toast, components::camera::CameraFeedPanel};
 
 pub fn poll_and_schedule(
     ctx: &Context,
     overlay_state: &OverlayHandle,
     plugin_bus: Option<&PluginBus>,
     map_state: &mut EguiMapState,
-    plugin_index: &mut PluginFeatureIndex,
     device: &Device,
-    deleted_uids: &mut HashSet<String>,
     gps_rx: &Receiver<GpsLocation>,
     current_gps: &mut Option<RwLock<GpsLocation>>,
     camera_feed: &mut CameraFeedPanel,
 ) {
-    let plugin_changed = poll_plugin_cmd_if_available(
-        plugin_bus,
-        overlay_state,
-        map_state,
-        plugin_index,
-        device,
-        deleted_uids,
-    );
+    let plugin_changed = poll_plugin_cmd_if_available(plugin_bus, overlay_state, map_state, device);
 
     let pli_changed = {
         let pli = overlay_state.read().pli.clone();
@@ -113,19 +102,10 @@ fn poll_plugin_cmd_if_available(
     plugin_bus: Option<&PluginBus>,
     overlay_state: &OverlayHandle,
     map_state: &mut EguiMapState,
-    plugin_index: &mut PluginFeatureIndex,
     device: &Device,
-    deleted_uids: &mut HashSet<String>,
 ) -> bool {
     match plugin_bus {
-        Some(bus) => poll_plugin_cmd(
-            bus,
-            overlay_state,
-            map_state,
-            plugin_index,
-            device,
-            deleted_uids,
-        ),
+        Some(bus) => poll_plugin_cmd(bus, overlay_state, map_state, device),
         None => false,
     }
 }
@@ -185,7 +165,6 @@ pub fn poll_plugin_cmd(
             overlay_state,
             env,
             device,
-            deleted_uids,
         ) {
             Ok(_) => changed = true,
             Err(e) => {

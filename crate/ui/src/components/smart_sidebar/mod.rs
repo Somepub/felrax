@@ -4,7 +4,7 @@
 };
 use felrax_core::{
     map::{
-        LayerType, Map, SelfPlacedHandle, ShapeFeature, ShapeStyle,
+        LayerType, MapState, SelfPlacedHandle, ShapeFeature, ShapeStyle,
         handler::marker::{MarkerMetaHandle, MarkerMode, feature_added_milsymbol, rasterize_svg},
         layer::LayerManager,
         screen_points_to_symbol_diameter_px,
@@ -552,7 +552,7 @@ impl SmartSidebarWidget {
                             let anchor_x = ax as f32 / w as f32;
                             let anchor_y = ay as f32 / h as f32;
 
-                            let marker_id = Map::add_shape(
+                            let marker_id = MapState::add_shape(
                                 layer_manager,
                                 map,
                                 LayerType::Marker,

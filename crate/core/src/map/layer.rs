@@ -1,3 +1,5 @@
+use crate::map::shape::{ShapeFeature, ShapeSymbol};
+use crate::map::symbols::{arrow_point::ArrowPointSymbol, pli_point::PliArrowSymbol};
 use galileo::layer::FeatureLayer;
 use galileo::layer::feature_layer::FeatureLayerOptions;
 use galileo::{Map, layer::feature_layer::Feature};
@@ -7,10 +9,6 @@ use galileo_types::geometry::Geom;
 use galileo_types::geometry_type::CartesianSpace2d;
 use parking_lot::RwLock;
 use std::sync::Arc;
-
-use crate::map::{ShapeFeature, ShapeSymbol};
-use crate::symbols::arrow_point::ArrowPointSymbol;
-use crate::symbols::pli_point::PliArrowSymbol;
 
 // cant use proto type
 #[derive(Debug, Clone)]

@@ -7,7 +7,7 @@ use felrax_core::map::{LayerType, Map, OverlayHandle, ShapeFeature, chat};
 use felrax_core::plugin::PluginError;
 use felrax_core::plugin::bus::PluginBus;
 use felrax_core::util::time::now_ts;
-use galileo::Map as GalileoMap;
+use galileo::Map;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use felrax_core::felrax_message::{
@@ -51,18 +51,6 @@ pub fn publish_chat_message(
     };
 
     bus.publish_event(env);
-}
-
-fn get_geo_kind(f: &felrax_core::felrax_message::Feature) -> Result<LayerType, PluginError> {
-    match f.geom.as_ref() {
-        Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
-        Some(proto_feature::Geom::Milsymbol(_)) => Ok(LayerType::Marker),
-        Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
-        Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
-        Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
-        None => Err(PluginError::MissingGeom),
-        Some(_) => todo!("unsupported geom type"),
-    }
 }
 
 pub fn feature_removed_envelope(sender_uid: &str, feature_uid: &str, group_uid: u32) -> Envelope {
