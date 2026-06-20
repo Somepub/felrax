@@ -1,21 +1,25 @@
 mod events;
+mod feature;
 
 pub use events::{FeatureSource, RenderEvent, RenderResult};
 
-use galileo::Map;
+use galileo::Map as GalileoMap;
 use galileo::layer::FeatureId;
-use log::debug;
 
 use crate::{
     felrax_message::{Feature as FeatureProto, feature::Geom},
-    map::{LayerType, OverlayHandle, ShapeFeature, layer::LayerManager},
+    map::{
+        LayerType, OverlayHandle, ShapeFeature,
+        layer::LayerManager,
+        renderer::feature::{ShapeFeatureBuilder, feature_layer_kind},
+    },
     plugin::PluginError,
 };
 
 pub trait RenderReceiver {
     fn render(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         overlay: &OverlayHandle,
         event: RenderEvent,
     ) -> Result<RenderResult, PluginError>;
@@ -31,7 +35,12 @@ impl MapRenderer {
         Self { layer_manager }
     }
 
-    pub fn add_shape(&self, map: &mut Map, kind: LayerType, feature: ShapeFeature) -> FeatureId {
+    pub fn add_shape(
+        &self,
+        map: &mut GalileoMap,
+        kind: LayerType,
+        feature: ShapeFeature,
+    ) -> FeatureId {
         let layer = match kind {
             LayerType::Marker => self.layer_manager.set_marker_layer(map),
             LayerType::Draw => self.layer_manager.set_draw_layer(map),
@@ -46,7 +55,7 @@ impl MapRenderer {
         id
     }
 
-    pub fn remove_shape(&self, map: &mut Map, kind: LayerType, id: FeatureId) {
+    pub fn remove_shape(&self, map: &mut GalileoMap, kind: LayerType, id: FeatureId) {
         let layer = match kind {
             LayerType::Marker => self.layer_manager.set_marker_layer(map),
             LayerType::Draw => self.layer_manager.set_draw_layer(map),
@@ -60,16 +69,10 @@ impl MapRenderer {
 
     fn render_feature(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         overlay: &OverlayHandle,
         feature: FeatureProto,
     ) -> Result<RenderResult, PluginError> {
-        debug!(
-            "Render feature: {} {:?}",
-            feature.uid,
-            feature.geom.as_ref()
-        );
-
         match feature.geom.clone().ok_or(PluginError::MissingGeom)? {
             Geom::Pli(pli) => {
                 let pos = feature.pos.ok_or(PluginError::MissingPos)?;
@@ -88,11 +91,13 @@ impl MapRenderer {
             }
 
             _ => {
-                let shape = ShapeFeature::try_from((feature.clone(), &*map))?;
                 let kind = feature_layer_kind(&feature)?;
+
+                let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
+
                 let id = self.add_shape(map, kind, shape);
 
-                debug!("Rendered feature uid={} id={:?}", feature.uid, id);
+                log::debug!("Rendered feature uid={} id={:?}", feature.uid, id,);
 
                 Ok(RenderResult::map_changed())
             }
@@ -103,7 +108,7 @@ impl MapRenderer {
 impl RenderReceiver for MapRenderer {
     fn render(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         overlay: &OverlayHandle,
         event: RenderEvent,
     ) -> Result<RenderResult, PluginError> {
@@ -141,12 +146,7 @@ impl RenderReceiver for MapRenderer {
                 self.render_feature(map, overlay, feature)
             }
 
-            RenderEvent::RemoveFeature { uid: _ } => {
-                // TODO:
-                // To remove by uid cleanly, you need a uid -> FeatureId index.
-                // Your current remove_shape takes a FeatureId, not a uid.
-                Ok(RenderResult::unchanged())
-            }
+            RenderEvent::RemoveFeature { uid: _ } => Ok(RenderResult::unchanged()),
 
             RenderEvent::UpsertPli {
                 uid,
@@ -191,20 +191,5 @@ impl RenderReceiver for MapRenderer {
                 })
             }
         }
-    }
-}
-
-pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, PluginError> {
-    match feature.geom.as_ref() {
-        Some(Geom::Dot(_)) => Ok(LayerType::Marker),
-        Some(Geom::Milsymbol(_)) => Ok(LayerType::Marker),
-
-        Some(Geom::Rectangle(_)) => Ok(LayerType::Draw),
-        Some(Geom::Circle(_)) => Ok(LayerType::Draw),
-        Some(Geom::Text(_)) => Ok(LayerType::Draw),
-
-        None => Err(PluginError::MissingGeom),
-
-        Some(_) => todo!("unsupported geom type"),
     }
 }
