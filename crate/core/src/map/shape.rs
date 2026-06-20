@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use egui::ahash::HashMap;
 use galileo::{
     Color, Map,
@@ -13,6 +11,7 @@ use galileo_types::{
     geometry::Geom,
 };
 use parking_lot::RwLock;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayerType {

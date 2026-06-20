@@ -1,4 +1,4 @@
-use galileo::Map;
+use galileo::Map as GalileoMap;
 
 use crate::{
     gps::GpsLocation,
@@ -12,7 +12,7 @@ use crate::{
 pub trait GpsReceiver {
     fn receive_gps(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         gps: GpsLocation,
     ) -> Result<ControllerResult, PluginError>;
 }
@@ -20,12 +20,16 @@ pub trait GpsReceiver {
 impl GpsReceiver for MapController {
     fn receive_gps(
         &mut self,
-        map: &mut Map,
+        map: &mut GalileoMap,
         gps: GpsLocation,
     ) -> Result<ControllerResult, PluginError> {
-        let r = self
-            .renderer
-            .render(map, &self.overlay_state, RenderEvent::SelfLocation(gps))?;
-        Ok(ControllerResult::from_render(r))
+        let result =
+            self.renderer
+                .render(map, &self.overlay_state, RenderEvent::SelfLocation(gps))?;
+
+        Ok(ControllerResult {
+            map_changed: result.map_changed,
+            ui_changed: result.map_changed,
+        })
     }
 }
