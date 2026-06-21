@@ -1,74 +1,75 @@
-use eframe::egui::ahash::{HashMap, HashMapExt as _};
-use galileo::Map;
-use galileo::control::{EventPropagation, UserEvent, UserEventHandler};
-use galileo::layer::FeatureId;
-use log::debug;
+use galileo::{
+    Map,
+    control::{EventPropagation, UserEvent, UserEventHandler},
+};
 
-use crate::map::{LayerType, OverlayHandle};
+use crate::map::{
+    controller::InputEvent,
+    dispatcher::{DispatcherEvent, MapDispatcher},
+};
 
-pub fn create_selection_handler<F>(
-    on_feature_selected: F,
-    overlay_state: OverlayHandle,
-) -> impl UserEventHandler
+pub struct SelectionHandler<F>
 where
-    F: Fn() + Send + Sync + 'static,
+    F: Fn(String) + Send + Sync + 'static,
 {
-    move |ev: &UserEvent, map: &mut Map| {
-        let UserEvent::Click(_, event) = ev else {
+    dispatcher: MapDispatcher,
+    on_feature_selected: F,
+}
+
+impl<F> SelectionHandler<F>
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
+    pub fn new(dispatcher: MapDispatcher, on_feature_selected: F) -> Self {
+        Self {
+            dispatcher,
+            on_feature_selected,
+        }
+    }
+}
+
+impl<F> UserEventHandler for SelectionHandler<F>
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
+    fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
+        let UserEvent::Click(_, click) = event else {
             return EventPropagation::Propagate;
         };
 
-        let Some(position) = map.view().screen_to_map(event.screen_pointer_position) else {
+        let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
 
-        let overlay = overlay_state.read();
-        if overlay
-            .pli
-            .read()
-            .handle_bubble_click(map, event.screen_pointer_position, &overlay.chat)
-        {
-            return EventPropagation::Stop;
-        }
+        let Some(uid) = self
+            .dispatcher
+            .controller()
+            .renderer
+            .feature_at_position(map, position)
+        else {
+            self.dispatcher
+                .dispatch(DispatcherEvent::Input(InputEvent::ClearSelection));
 
-        debug!("Clicked at position: {:?}", position);
-
-        let (layer_manager, selection_items_handle) = {
-            let overlay = overlay_state.read();
-            (
-                overlay.layer_manager.clone(),
-                overlay.selection_items.clone(),
-            )
+            return EventPropagation::Propagate;
         };
 
-        let tol = map.view().resolution() * 7.0;
-        let mut found: HashMap<FeatureId, LayerType> = HashMap::new();
-        debug!("Searching for features within tolerance: {}", tol);
+        self.dispatcher
+            .dispatch(DispatcherEvent::Input(InputEvent::SelectFeature {
+                uid: uid.clone(),
+            }));
 
-        if let Some(draw_layer) = layer_manager.state().read().draw_layer.clone() {
-            let read = draw_layer.read();
-            for (id, _feat) in read.get_features_at(&position, tol) {
-                found.insert(id, LayerType::Draw);
-            }
-        }
+        (self.on_feature_selected)(uid);
 
-        if let Some(marker_layer) = layer_manager.state().read().marker_layer.clone() {
-            let read = marker_layer.read();
-            for (id, _feat) in read.get_features_at(&position, tol) {
-                found.insert(id, LayerType::Marker);
-            }
-        }
-
-        debug!("Found features: {:?}", found);
-        if !found.is_empty() {
-            let mut items = selection_items_handle.write();
-            items.clear();
-            items.extend(found.into_iter());
-            on_feature_selected();
-            debug!("Show feature action");
-            return EventPropagation::Stop;
-        }
-
-        EventPropagation::Propagate
+        EventPropagation::Stop
     }
+}
+
+pub fn create_selection_handler<F>(
+    dispatcher: MapDispatcher,
+    on_feature_selected: F,
+) -> SelectionHandler<F>
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
+    SelectionHandler::new(dispatcher, on_feature_selected)
 }

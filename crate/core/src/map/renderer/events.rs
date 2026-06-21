@@ -12,6 +12,8 @@ pub enum RenderEvent {
 
     SelfLocation(GpsLocation),
 
+    PliLocation(PliLocationUpdate),
+
     AddFeature {
         feature: Feature,
         source: FeatureSource,
@@ -20,8 +22,6 @@ pub enum RenderEvent {
     RemoveFeature {
         uid: String,
     },
-
-    PliLocation(PliLocationUpdate),
 
     SetPliUnread {
         uid: String,
@@ -43,9 +43,5 @@ impl RenderResult {
 
     pub fn map_changed() -> Self {
         Self { map_changed: true }
-    }
-
-    pub fn merge(&mut self, other: Self) {
-        self.map_changed |= other.map_changed;
     }
 }

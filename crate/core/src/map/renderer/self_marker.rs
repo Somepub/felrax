@@ -3,7 +3,7 @@ use crate::map::{
         layers::{LayerRegistry, SelfMarkerLayer},
         symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
     },
-    shape::screen_points_to_symbol_diameter_px,
+    screen_points_to_symbol_diameter_px,
 };
 use galileo::{
     Map as GalileoMap,
