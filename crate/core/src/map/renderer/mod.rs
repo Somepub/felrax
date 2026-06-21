@@ -155,11 +155,11 @@ impl MapRenderer {
         let mut changed = false;
 
         for (uid, stale) in tick.stale_changed {
-            changed |= self.pli.set_stale(uid, stale);
+            changed |= self.pli.set_stale(&uid, stale);
         }
 
         for uid in tick.removed {
-            changed |= self.pli.remove(uid);
+            changed |= self.pli.remove(&uid);
         }
 
         Ok(RenderResult {

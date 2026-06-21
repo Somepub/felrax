@@ -1,7 +1,3 @@
-// map/controller/chat.rs
-
-use galileo::Map;
-
 use crate::{
     felrax_message::{ChatMessage as ProtoChatMessage, Envelope},
     map::{
@@ -12,6 +8,7 @@ use crate::{
     plugin::PluginError,
     util::time::now_ts,
 };
+use galileo::Map;
 
 pub trait ChatReceiver {
     fn receive_chat(
@@ -43,11 +40,8 @@ impl ChatReceiver for MapController {
             env.sender_uid.clone(),
             ChatMessage {
                 uid: msg.uid,
-
                 text: msg.message,
-
                 ts,
-
                 from_self: false,
             },
         );
