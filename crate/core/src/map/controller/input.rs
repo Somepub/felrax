@@ -9,9 +9,19 @@ use galileo::Map;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
-    AddFeature { feature: Feature },
-    RemoveFeature { uid: String },
-    SelectFeature { uid: String },
+    Feature(FeatureInput),
+    Interaction(InteractionInput),
+}
+
+#[derive(Debug, Clone)]
+pub enum FeatureInput {
+    Add { feature: Feature },
+    Remove { uid: String },
+}
+
+#[derive(Debug, Clone)]
+pub enum InteractionInput {
+    Select { uid: String },
     ClearSelection,
 }
 

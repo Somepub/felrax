@@ -43,6 +43,14 @@ pub struct DrawMeta {
     pub mode: DrawMode,
 }
 
+impl Default for DrawMeta {
+    fn default() -> Self {
+        Self {
+            mode: DrawMode::None,
+        }
+    }
+}
+
 pub type DrawMetaHandle = Arc<RwLock<DrawMeta>>;
 
 pub struct DrawingHandler {

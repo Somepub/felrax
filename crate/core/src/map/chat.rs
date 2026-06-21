@@ -21,6 +21,10 @@ pub struct ChatState {
 pub type ChatHandle = Arc<RwLock<ChatState>>;
 
 impl ChatState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     pub fn messages(&self, uid: &str) -> Option<&[ChatMessage]> {
         self.chats.get(uid).map(|v| v.as_slice())
     }

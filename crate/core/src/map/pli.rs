@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use parking_lot::RwLock;
 
 const STALE_AFTER_SECS: u64 = 60;
 const REMOVE_AFTER_SECS: u64 = 180;
@@ -49,6 +52,8 @@ impl PliTickResult {
 pub struct PliState {
     entries: HashMap<String, PliRecord>,
 }
+
+pub type PliStateHandle = Arc<RwLock<PliState>>;
 
 impl PliState {
     pub fn new() -> Self {

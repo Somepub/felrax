@@ -31,15 +31,14 @@ impl MapController {
     fn receive_stream(&mut self, stream: StreamAnnounce) -> Result<ControllerResult, PluginError> {
         self.overlay
             .write()
-            .camera_events
-            .push_back(CameraEvent::StreamAnnounce(stream));
+            .active_streams
+            .insert(stream.stream_uid.clone(), stream);
 
         Ok(ControllerResult {
             map_changed: false,
             ui_changed: true,
         })
     }
-
     fn receive_webrtc(&mut self, signal: WebRtcSignal) -> Result<ControllerResult, PluginError> {
         if !signal.to_uid.is_empty() && signal.to_uid != self.device.uid {
             return Ok(ControllerResult::unchanged());
@@ -58,10 +57,7 @@ impl MapController {
             return Ok(ControllerResult::unchanged());
         }
 
-        self.overlay
-            .write()
-            .camera_events
-            .push_back(CameraEvent::WebRtcSignal(signal));
+        self.overlay.write().pending_iroh_signals.push(signal);
 
         Ok(ControllerResult {
             map_changed: false,
