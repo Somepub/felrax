@@ -1,9 +1,10 @@
 use crate::{
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
-    map::shape::{
+    map::renderer::shape::{
         LayerType, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px,
         screen_px_to_symbol_diameter,
     },
+    milgraphics::{Cp, MilGraphic},
     milsymbol::{MilSymbol, MilSymbolOptions},
     plugin::PluginError,
 };
@@ -120,6 +121,59 @@ impl ShapeFeatureBuilder {
                         ),
                         size: Size::new(width, height),
                     },
+                })
+            }
+
+            proto_feature::Geom::Milgraphic(graphic) => {
+                let map_cps: Vec<Cp> = graphic
+                    .control_points
+                    .iter()
+                    .map(|p| Cp::new(p.lat, -p.lon))
+                    .collect();
+
+                if map_cps.is_empty() {
+                    return Err(PluginError::MissingPos);
+                }
+
+                let g_tmp = MilGraphic::new(&graphic.sidc, map_cps.clone());
+                let bb = g_tmp.bbox();
+
+                if !bb.x1.is_finite() || bb.width() <= 0.0 || bb.height() <= 0.0 {
+                    return Err(PluginError::InvalidSymbol);
+                }
+
+                let local_pts: Vec<Cp> = map_cps
+                    .iter()
+                    .map(|p| Cp::new(p.x - bb.x1, p.y - bb.y1))
+                    .collect();
+
+                let graphic = MilGraphic::new(&graphic.sidc, local_pts);
+
+                let resolution = map.view().resolution();
+                let dpi = map.view().dpi_scale_factor() as f64;
+                let supersample = 4.0;
+
+                let px_w = ((bb.width() / resolution) * dpi * supersample)
+                    .ceil()
+                    .max(1.0) as u32;
+                let px_h = ((bb.height() / resolution) * dpi * supersample)
+                    .ceil()
+                    .max(1.0) as u32;
+                let px_w = px_w.min(4096);
+                let px_h = px_h.min(4096);
+
+                let image = rasterize_symbol_svg(graphic.as_svg(), px_w, px_h)
+                    .ok_or(PluginError::InvalidSymbol)?;
+
+                let map_bl = Point2::new(bb.x1, -bb.y2);
+                let map_tl = Point2::new(bb.x1, -bb.y1);
+                let map_tr = Point2::new(bb.x2, -bb.y1);
+                let map_br = Point2::new(bb.x2, -bb.y2);
+                let corners = [map_bl, map_tl, map_tr, map_br];
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
+                    style: ShapeStyle::WorldImage { image, corners },
                 })
             }
 

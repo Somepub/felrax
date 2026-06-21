@@ -1,20 +1,26 @@
-pub mod events;
+mod camera;
+mod chat;
+mod feature;
 mod gps;
-mod plugin;
-
-use galileo::Map as GalileoMap;
+mod input;
+mod network;
 
 use crate::{
     device::Device,
     map::{
-        controller::events::ControllerEvent,
         renderer::{MapRenderer, RenderEvent, RenderReceiver as _},
-        state::OverlayHandle,
+        state::MapStateHandle,
     },
-    plugin::PluginError,
+    plugin::{PluginError, bus::PluginBus},
 };
-
-use self::{gps::GpsReceiver as _, plugin::PluginReceiver as _};
+pub use camera::CameraReceiver;
+pub use chat::ChatReceiver;
+pub use feature::FeatureReceiver;
+use galileo::Map;
+pub use gps::GpsReceiver;
+pub use input::{InputEvent, InputReceiver};
+pub use network::NetworkReceiver;
+use prost::Message as _;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -30,22 +36,11 @@ impl ControllerResult {
         }
     }
 
-    pub fn map_changed() -> Self {
+    pub fn changed() -> Self {
         Self {
             map_changed: true,
             ui_changed: true,
         }
-    }
-
-    pub fn ui_changed() -> Self {
-        Self {
-            map_changed: false,
-            ui_changed: true,
-        }
-    }
-
-    pub fn needs_repaint(&self) -> bool {
-        self.map_changed || self.ui_changed
     }
 
     pub fn merge(&mut self, other: Self) {
@@ -54,73 +49,49 @@ impl ControllerResult {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum CameraEvent {
+    StreamAnnounce(crate::felrax_message::StreamAnnounce),
+    WebRtcSignal(crate::felrax_message::WebRtcSignal),
+}
+
 pub struct MapController {
-    pub overlay_state: OverlayHandle,
-    pub device: Device,
+    pub overlay: MapStateHandle,
     pub renderer: MapRenderer,
+    pub device: Device,
+    pub plugin_bus: Option<PluginBus>,
 }
 
 impl MapController {
-    pub fn new(overlay_state: OverlayHandle, device: Device) -> Self {
+    pub fn new(
+        overlay: MapStateHandle,
+        renderer: MapRenderer,
+        device: Device,
+        plugin_bus: Option<PluginBus>,
+    ) -> Self {
         Self {
-            overlay_state,
+            overlay,
+            renderer,
             device,
-            renderer: MapRenderer::new(),
+            plugin_bus,
         }
     }
 
-    pub fn init_layers(&mut self, map: &mut GalileoMap) -> Result<ControllerResult, PluginError> {
-        let result = self
-            .renderer
-            .render(map, &self.overlay_state, RenderEvent::InitLayers)?;
-
-        Ok(ControllerResult {
-            map_changed: result.map_changed,
-            ui_changed: result.map_changed,
-        })
-    }
-
-    pub fn process(
-        &mut self,
-        map: &mut GalileoMap,
-        event: ControllerEvent,
-    ) -> Result<ControllerResult, PluginError> {
-        match event {
-            ControllerEvent::Gps(gps) => self.receive_gps(map, gps),
-            ControllerEvent::Plugin(env) => self.receive_plugin(map, env),
-        }
-    }
-
-    pub fn process_queued(
-        &mut self,
-        map: &mut GalileoMap,
-    ) -> Result<ControllerResult, PluginError> {
-        let mut result = ControllerResult::unchanged();
-
-        loop {
-            let event = {
-                let mut overlay = self.overlay_state.write();
-                overlay.events.pop_front()
-            };
-
-            let Some(event) = event else {
-                break;
-            };
-
-            result.merge(self.process(map, event)?);
+    pub fn publish_envelope(
+        &self,
+        env: crate::felrax_message::Envelope,
+    ) -> Result<(), PluginError> {
+        if let Some(bus) = &self.plugin_bus {
+            bus.submit_message(&env.encode_to_vec());
         }
 
-        Ok(result)
+        Ok(())
     }
 
-    pub fn tick(&mut self, map: &mut GalileoMap) -> Result<ControllerResult, PluginError> {
-        let result = self
-            .renderer
-            .render(map, &self.overlay_state, RenderEvent::TickPli)?;
+    pub fn initialize(&mut self, map: &mut Map) -> Result<(), PluginError> {
+        self.renderer
+            .render(map, &self.overlay, RenderEvent::InitLayers)?;
 
-        Ok(ControllerResult {
-            map_changed: result.map_changed,
-            ui_changed: result.map_changed,
-        })
+        Ok(())
     }
 }

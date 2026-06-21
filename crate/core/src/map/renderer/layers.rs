@@ -1,19 +1,17 @@
 use std::sync::Arc;
 
 use galileo::{
-    Map as GalileoMap,
+    Map,
     layer::{FeatureLayer, feature_layer::FeatureLayerOptions},
 };
 use galileo_types::{cartesian::Point2, geo::Crs, geometry_type::CartesianSpace2d};
 use parking_lot::RwLock;
 
-use crate::map::{
-    renderer::{
-        pli::PliRenderFeature,
-        self_marker::SelfMarkerFeature,
-        symbols::{arrow_point::ArrowPointSymbol, pli_point::PliArrowSymbol},
-    },
+use crate::map::renderer::{
+    pli::PliRenderFeature,
+    self_marker::SelfMarkerFeature,
     shape::{ShapeFeature, ShapeSymbol},
+    symbols::{arrow_point::ArrowPointSymbol, pli_point::PliArrowSymbol},
 };
 
 pub type DrawLayer = Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
@@ -27,19 +25,23 @@ pub type SelfMarkerLayer =
 pub type PliLayer =
     Arc<RwLock<FeatureLayer<Point2, PliRenderFeature, PliArrowSymbol, CartesianSpace2d>>>;
 
+pub type PreviewLayer =
+    Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
+
 #[derive(Default)]
-pub struct GalileoLayers {
+pub struct Layers {
     pub draw: Option<DrawLayer>,
     pub marker: Option<MarkerLayer>,
     pub self_marker: Option<SelfMarkerLayer>,
     pub pli: Option<PliLayer>,
+    pub preview_layer: Option<PreviewLayer>,
 }
 
-pub type GalileoLayersState = Arc<RwLock<GalileoLayers>>;
+pub type LayersState = Arc<RwLock<Layers>>;
 
 #[derive(Clone, Default)]
 pub struct LayerRegistry {
-    layers: GalileoLayersState,
+    layers: LayersState,
 }
 
 impl LayerRegistry {
@@ -47,11 +49,11 @@ impl LayerRegistry {
         Self::default()
     }
 
-    pub fn state(&self) -> GalileoLayersState {
+    pub fn state(&self) -> LayersState {
         self.layers.clone()
     }
 
-    pub fn ensure_draw_layer(&self, map: &mut GalileoMap) -> DrawLayer {
+    pub fn ensure_draw_layer(&self, map: &mut Map) -> DrawLayer {
         if let Some(layer) = self.layers.read().draw.clone() {
             return layer;
         }
@@ -77,7 +79,25 @@ impl LayerRegistry {
         layer
     }
 
-    pub fn ensure_marker_layer(&self, map: &mut GalileoMap) -> MarkerLayer {
+    pub fn ensure_preview_layer(&mut self, map: &mut Map) -> PreviewLayer {
+        if let Some(layer) = self.layers.read().preview_layer.clone() {
+            return layer;
+        }
+
+        let layer = Arc::new(RwLock::new(FeatureLayer::new(
+            Vec::<ShapeFeature>::new(),
+            ShapeSymbol::default(),
+            Crs::EPSG3857,
+        )));
+
+        map.add_layer(layer.clone());
+
+        self.layers.write().preview_layer = Some(layer.clone());
+
+        layer
+    }
+
+    pub fn ensure_marker_layer(&self, map: &mut Map) -> MarkerLayer {
         if let Some(layer) = self.layers.read().marker.clone() {
             return layer;
         }
@@ -105,7 +125,7 @@ impl LayerRegistry {
 
     pub fn ensure_self_marker_layer(
         &self,
-        map: &mut GalileoMap,
+        map: &mut Map,
         symbol: ArrowPointSymbol,
     ) -> SelfMarkerLayer {
         if let Some(layer) = self.layers.read().self_marker.clone() {
@@ -124,7 +144,7 @@ impl LayerRegistry {
         layer
     }
 
-    pub fn ensure_pli_layer(&self, map: &mut GalileoMap, symbol: PliArrowSymbol) -> PliLayer {
+    pub fn ensure_pli_layer(&self, map: &mut Map, symbol: PliArrowSymbol) -> PliLayer {
         if let Some(layer) = self.layers.read().pli.clone() {
             return layer;
         }
@@ -141,23 +161,27 @@ impl LayerRegistry {
         layer
     }
 
-    pub fn set_draw_layer(&self, map: &mut GalileoMap) -> DrawLayer {
-        self.ensure_draw_layer(map)
+    pub fn get_draw_layer(&self) -> Option<DrawLayer> {
+        self.layers.read().draw.clone()
     }
 
-    pub fn set_marker_layer(&self, map: &mut GalileoMap) -> MarkerLayer {
-        self.ensure_marker_layer(map)
+    pub fn get_marker_layer(&self) -> Option<MarkerLayer> {
+        self.layers.read().marker.clone()
     }
 
-    pub fn set_self_marker_layer(
-        &self,
-        map: &mut GalileoMap,
-        symbol: ArrowPointSymbol,
-    ) -> SelfMarkerLayer {
-        self.ensure_self_marker_layer(map, symbol)
+    pub fn get_self_marker_layer(&self) -> Option<SelfMarkerLayer> {
+        self.layers.read().self_marker.clone()
     }
 
-    pub fn set_pli_layer(&self, map: &mut GalileoMap, symbol: PliArrowSymbol) -> PliLayer {
-        self.ensure_pli_layer(map, symbol)
+    pub fn get_pli_layer(&self) -> Option<PliLayer> {
+        self.layers.read().pli.clone()
+    }
+
+    pub fn get_preview_layer(&self) -> Option<PreviewLayer> {
+        self.layers.read().preview_layer.clone()
+    }
+
+    pub fn get_self_marker_layer_mut(&self) -> Option<SelfMarkerLayer> {
+        self.layers.read().self_marker.clone()
     }
 }

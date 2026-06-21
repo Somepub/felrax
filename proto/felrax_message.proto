@@ -87,6 +87,7 @@ message Feature {
     Text text = 13;
     Pli pli = 14;
     MilSymbol milsymbol = 15;
+    MilGraphic milgraphic = 16;
   }
 }
 
@@ -133,6 +134,11 @@ message Pli {
 
 message MilSymbol {
   string sidc = 1;
+}
+
+message MilGraphic {
+  string sidc = 1;
+  repeated Point control_points = 2;
 }
 
 message ChatMessage {

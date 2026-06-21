@@ -4,7 +4,7 @@ use crate::map::{
         layers::{LayerRegistry, PliLayer},
         symbols::pli_point::PliArrowSymbol,
     },
-    shape::screen_points_to_symbol_diameter_px,
+    screen_points_to_symbol_diameter_px,
 };
 use egui::ahash::{HashMap, HashMapExt as _};
 use galileo::{
