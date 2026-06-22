@@ -55,14 +55,12 @@ impl ChatReceiver for MapController {
             &self.overlay,
             RenderEvent::SetPliUnread {
                 uid: env.sender_uid.clone(),
-
                 unread: true,
             },
         )?;
 
         Ok(ControllerResult {
             map_changed: render.map_changed,
-
             ui_changed: true,
         })
     }
