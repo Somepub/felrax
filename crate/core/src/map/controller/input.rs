@@ -21,7 +21,7 @@ pub enum FeatureInput {
 
 #[derive(Debug, Clone)]
 pub enum InteractionInput {
-    Select { uid: String },
+    Select { uids: Vec<String> },
     ClearSelection,
 }
 
@@ -40,27 +40,8 @@ impl InputReceiver for MapController {
         event: InputEvent,
     ) -> Result<ControllerResult, PluginError> {
         match event {
-            InputEvent::AddFeature { feature } => self.add_feature(map, feature),
-
-            InputEvent::RemoveFeature { uid } => self.delete_feature(map, uid),
-
-            InputEvent::SelectFeature { uid } => {
-                self.overlay.write().selection_items.write().clear();
-
-                Ok(ControllerResult {
-                    map_changed: false,
-                    ui_changed: true,
-                })
-            }
-
-            InputEvent::ClearSelection => {
-                self.overlay.write().selection_items.write().clear();
-
-                Ok(ControllerResult {
-                    map_changed: false,
-                    ui_changed: true,
-                })
-            }
+            InputEvent::Feature(feature) => self.handle_feature(map, feature),
+            InputEvent::Interaction(interaction) => self.handle_interaction(interaction),
         }
     }
 }
@@ -108,5 +89,41 @@ impl MapController {
         self.publish_envelope(env)?;
 
         Ok(result)
+    }
+
+    fn handle_feature(
+        &mut self,
+        map: &mut Map,
+        event: FeatureInput,
+    ) -> Result<ControllerResult, PluginError> {
+        match event {
+            FeatureInput::Add { feature } => self.add_feature(map, feature),
+            FeatureInput::Remove { uid } => self.delete_feature(map, uid),
+        }
+    }
+
+    fn handle_interaction(
+        &mut self,
+        event: InteractionInput,
+    ) -> Result<ControllerResult, PluginError> {
+        match event {
+            InteractionInput::Select { uids } => {
+                *self.overlay.write().selected_features.write() = uids;
+
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+
+            InteractionInput::ClearSelection => {
+                self.overlay.write().selected_features.write().clear();
+
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+        }
     }
 }

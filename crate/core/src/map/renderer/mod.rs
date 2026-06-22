@@ -2,6 +2,7 @@ mod events;
 mod feature;
 pub mod layers;
 pub mod pli;
+pub mod registry;
 pub mod self_marker;
 pub mod shape;
 pub mod symbols;
@@ -15,6 +16,7 @@ use crate::{
             feature::{ShapeFeatureBuilder, feature_layer_kind},
             layers::LayerRegistry,
             pli::PliRenderer,
+            registry::FeatureRegistry,
             self_marker::SelfMarkerRenderer,
             shape::{LayerType, ShapeFeature},
         },
@@ -25,7 +27,6 @@ use crate::{
 pub use events::{FeatureSource, RenderEvent, RenderResult};
 use galileo::{Map, layer::FeatureId};
 use galileo_types::cartesian::Point2;
-use std::collections::HashMap;
 
 pub trait RenderReceiver {
     fn render(
@@ -38,24 +39,18 @@ pub trait RenderReceiver {
 
 pub struct MapRenderer {
     pub layers: LayerRegistry,
-
     pub self_marker: SelfMarkerRenderer,
-
     pub pli: PliRenderer,
-
-    feature_index: HashMap<String, (LayerType, FeatureId)>,
+    pub registry: FeatureRegistry,
 }
 
 impl MapRenderer {
     pub fn new() -> Self {
         Self {
             layers: LayerRegistry::new(),
-
             self_marker: SelfMarkerRenderer::new(),
-
             pli: PliRenderer::new(),
-
-            feature_index: HashMap::new(),
+            registry: FeatureRegistry::new(),
         }
     }
 
@@ -97,7 +92,8 @@ impl MapRenderer {
 
         let id = self.add_shape(map, kind, shape);
 
-        self.feature_index.insert(feature.uid.clone(), (kind, id));
+        self.registry
+            .insert(feature.uid.clone(), LayerType::Marker, id);
 
         Ok(RenderResult::map_changed())
     }
@@ -109,7 +105,6 @@ impl MapRenderer {
     ) -> Result<RenderResult, PluginError> {
         let record = {
             let overlay = overlay.read();
-
             let mut pli = overlay.pli.write();
 
             pli.upsert_location(&update)
@@ -130,7 +125,6 @@ impl MapRenderer {
     ) -> Result<RenderResult, PluginError> {
         let state_changed = {
             let overlay = overlay.read();
-
             let mut pli = overlay.pli.write();
 
             pli.set_unread(&uid, unread)
@@ -146,7 +140,6 @@ impl MapRenderer {
     fn tick_pli(&mut self, overlay: &MapStateHandle) -> Result<RenderResult, PluginError> {
         let tick = {
             let overlay = overlay.read();
-
             let mut pli = overlay.pli.write();
 
             pli.tick()
@@ -168,11 +161,11 @@ impl MapRenderer {
     }
 
     fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, PluginError> {
-        let Some((kind, id)) = self.feature_index.remove(&uid) else {
+        let Some(feature) = self.registry.remove(&uid) else {
             return Ok(RenderResult::unchanged());
         };
 
-        let changed = self.remove_shape(map, kind, id);
+        let changed = self.remove_shape(map, feature.layer, feature.feature_id);
 
         Ok(RenderResult {
             map_changed: changed,
@@ -187,7 +180,6 @@ impl MapRenderer {
     ) -> FeatureId {
         let layer = match kind {
             LayerType::Marker => self.layers.ensure_marker_layer(map),
-
             LayerType::Draw => self.layers.ensure_draw_layer(map),
         };
 
@@ -249,9 +241,9 @@ impl MapRenderer {
     }
 
     fn feature_uid(&self, feature_id: FeatureId) -> Option<String> {
-        self.feature_index.iter().find_map(|(uid, (_, id))| {
-            if *id == feature_id {
-                Some(uid.clone())
+        self.registry.all().find_map(|feature| {
+            if feature.feature_id == feature_id {
+                Some(feature.uid.clone())
             } else {
                 None
             }

@@ -2,10 +2,7 @@
 
 use crate::{
     felrax_message::{Dot, Feature, MilSymbol, Point, feature::Geom},
-    map::{
-        controller::InputEvent,
-        dispatcher::{DispatcherEvent, MapDispatcher},
-    },
+    map::{controller::FeatureInput, dispatcher::MapDispatcher},
 };
 use galileo::{
     Map,
@@ -24,6 +21,7 @@ pub enum MarkerMode {
     MilSymbol,
 }
 
+#[derive(Debug, Clone)]
 pub struct MarkerMeta {
     pub mode: MarkerMode,
     pub sidc: Option<String>,
@@ -115,7 +113,7 @@ impl UserEventHandler for MarkerHandler {
         drop(meta);
 
         self.dispatcher
-            .dispatch(DispatcherEvent::Input(InputEvent::AddFeature { feature }));
+            .dispatch_feature(FeatureInput::Add { feature });
 
         self.marker_meta.write().mode = MarkerMode::None;
 

@@ -9,7 +9,6 @@ use crate::{
             milgraphic::{GraphicMeta, GraphicMetaHandle},
         },
         pli::{PliState, PliStateHandle},
-        renderer::shape::SelectionItemsHandle,
     },
 };
 use egui::ahash::{HashMap, HashMapExt as _};
@@ -24,10 +23,10 @@ pub struct MapState {
     pub draw_meta: DrawMetaHandle,
     pub marker_meta: MarkerMetaHandle,
     pub graphic_meta: GraphicMetaHandle,
-    pub selection_items: SelectionItemsHandle,
     pub current_gps: Option<GpsLocation>,
     pub active_streams: HashMap<String, StreamAnnounce>,
     pub pending_iroh_signals: Vec<WebRtcSignal>,
+    pub selected_features: Arc<RwLock<Vec<String>>>,
 }
 
 impl MapState {
@@ -38,10 +37,10 @@ impl MapState {
             draw_meta: Arc::new(RwLock::new(DrawMeta::default())),
             marker_meta: Arc::new(RwLock::new(MarkerMeta::default())),
             graphic_meta: Arc::new(RwLock::new(GraphicMeta::new())),
-            selection_items: Arc::new(RwLock::new(HashMap::new())),
             current_gps: None,
             active_streams: HashMap::new(),
             pending_iroh_signals: Vec::new(),
+            selected_features: Arc::new(RwLock::new(Vec::new())),
         }
     }
 }

@@ -18,7 +18,7 @@ pub use chat::ChatReceiver;
 pub use feature::FeatureReceiver;
 use galileo::Map;
 pub use gps::GpsReceiver;
-pub use input::{InputEvent, InputReceiver};
+pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput};
 pub use network::NetworkReceiver;
 use prost::Message as _;
 

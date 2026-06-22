@@ -2,7 +2,8 @@ use crate::{
     felrax_message::Envelope,
     gps::GpsLocation,
     map::controller::{
-        ControllerResult, GpsReceiver, InputEvent, InputReceiver, MapController, NetworkReceiver,
+        ControllerResult, FeatureInput, GpsReceiver, InputEvent, InputReceiver, InteractionInput,
+        MapController, NetworkReceiver,
     },
     plugin::PluginError,
 };
@@ -37,6 +38,16 @@ impl MapDispatcher {
 
     pub fn dispatch(&self, event: DispatcherEvent) {
         let _ = self.tx.send(event);
+    }
+
+    pub fn dispatch_feature(&self, feature_input: FeatureInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Feature(feature_input)));
+    }
+
+    pub fn dispatch_interaction(&self, interaction_input: InteractionInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Interaction(
+            interaction_input,
+        )));
     }
 
     pub fn controller(&self) -> &MapController {

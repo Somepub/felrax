@@ -1,7 +1,7 @@
 ﻿use crate::{
     felrax_message::{Feature, MilGraphic, Point, feature::Geom},
     map::{
-        controller::InputEvent,
+        controller::{FeatureInput, InputEvent},
         dispatcher::{DispatcherEvent, MapDispatcher},
     },
     milgraphics::MilGraphicBuilderState,
@@ -114,7 +114,7 @@ impl UserEventHandler for MilGraphicHandler {
         };
 
         self.dispatcher
-            .dispatch(DispatcherEvent::Input(InputEvent::AddFeature { feature }));
+            .dispatch_feature(FeatureInput::Add { feature });
 
         EventPropagation::Stop
     }

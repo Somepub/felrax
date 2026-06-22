@@ -10,7 +10,7 @@ pub struct ChatMessage {
     pub from_self: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct ChatState {
     pub chats: AHashMap<String, Vec<ChatMessage>>,
     pub unread: AHashMap<String, usize>,

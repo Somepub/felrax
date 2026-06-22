@@ -1,9 +1,6 @@
 use crate::{
     felrax_message::{Circle, Feature, Point, Rectangle, feature::Geom},
-    map::{
-        controller::InputEvent,
-        dispatcher::{DispatcherEvent, MapDispatcher},
-    },
+    map::{controller::FeatureInput, dispatcher::MapDispatcher},
 };
 use galileo::{
     Map,
@@ -144,7 +141,7 @@ impl UserEventHandler for DrawingHandler {
         };
 
         self.dispatcher
-            .dispatch(DispatcherEvent::Input(InputEvent::AddFeature { feature }));
+            .dispatch_feature(FeatureInput::Add { feature });
 
         EventPropagation::Stop
     }
