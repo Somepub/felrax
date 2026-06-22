@@ -1,9 +1,6 @@
 ﻿use crate::{
     felrax_message::{Feature, MilGraphic, Point, feature::Geom},
-    map::{
-        controller::{FeatureInput, InputEvent},
-        dispatcher::{DispatcherEvent, MapDispatcher},
-    },
+    map::{controller::FeatureInput, dispatcher::MapDispatcher},
     milgraphics::MilGraphicBuilderState,
 };
 use galileo::{

@@ -67,7 +67,7 @@ pub fn create_selection_handler<F>(
     on_feature_selected: F,
 ) -> SelectionHandler<F>
 where
-    F: Fn(String) + Send + Sync + 'static,
+    F: Fn(Vec<String>) + Send + Sync + 'static,
 {
     SelectionHandler::new(dispatcher, on_feature_selected)
 }

@@ -1,38 +1,3 @@
-/*
-+----------------------------+                     +-------------------------------+
-|      Desktop plugin        |                     |        Desktop host           |
-| desktop_network_plugin     |                     | felrax-desktop                |
-|                            |                     |                               |
-| gRPC client                |                     | UI + PluginBus                |
-|            |               |                     |   - commands: plugin -> host  |
-|            v               |                     |   - events:   host -> plugin  |
-| sdk-thread                 |                     |            |                  |
-|            | FFI           |                     |            v                  |
-|            v               |                     | win_host / linux upcoming     |
-| felrax_desktop_sdk.lib     |                     |   - accept plugins            |
-|            |               |                     |   - ACK commands              |
-|            v               |                     |   - broadcast events          |
-| win_client / linux         |<------------------->|                               |
-|            |               |                     |                               |
-|            v               |                     |                               |
-| reader thread: ACK + EVENT |                     |                               |
-| writer thread: COMMAND     |                     |                               |
-+----------------------------+                     +-------------------------------+
-                                                                  |
-+----------------------------+                     +-------------------------------+
-|      Android plugin        |                     |        Android host           |
-| NetworkPluginService       |                     | ee.felrax.android app         |
-|                            |                     |                               |
-| GrpcClient                 |                     | PluginDiscovery               |
-|            |               |                     |   - finds plugin services     |
-|            v               |                     |   - bindService start/stop    |
-| FelraxBusClient            |                     | IFelraxBus service            |
-|            | binder SDK    |                     |   - sendMessage bytes -> bus  |
-|            v               |                     |   - registerListener events   |
-| IFelraxBus / listener      |<------------------->| IFelraxBusListener callbacks  |
-+---------------------------+                      +------------------------------+
- */
-
 pub mod bus;
 pub mod discover;
 pub mod ipc;
