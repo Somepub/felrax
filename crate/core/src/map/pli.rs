@@ -48,7 +48,7 @@ impl PliTickResult {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Debug, Clone)]
 pub struct PliState {
     entries: HashMap<String, PliRecord>,
 }

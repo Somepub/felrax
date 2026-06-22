@@ -28,7 +28,7 @@ pub type PliLayer =
 pub type PreviewLayer =
     Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Layers {
     pub draw: Option<DrawLayer>,
     pub marker: Option<MarkerLayer>,

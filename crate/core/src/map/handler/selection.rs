@@ -1,16 +1,12 @@
+use crate::map::{controller::InteractionInput, dispatcher::MapDispatcher, query::FeatureQuery};
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
 };
 
-use crate::map::{
-    controller::InputEvent,
-    dispatcher::{DispatcherEvent, MapDispatcher},
-};
-
 pub struct SelectionHandler<F>
 where
-    F: Fn(String) + Send + Sync + 'static,
+    F: Fn(Vec<String>) + Send + Sync + 'static,
 {
     dispatcher: MapDispatcher,
     on_feature_selected: F,
@@ -18,7 +14,7 @@ where
 
 impl<F> SelectionHandler<F>
 where
-    F: Fn(String) + Send + Sync + 'static,
+    F: Fn(Vec<String>) + Send + Sync + 'static,
 {
     pub fn new(dispatcher: MapDispatcher, on_feature_selected: F) -> Self {
         Self {
@@ -30,7 +26,7 @@ where
 
 impl<F> UserEventHandler for SelectionHandler<F>
 where
-    F: Fn(String) + Send + Sync + 'static,
+    F: Fn(Vec<String>) + Send + Sync + 'static,
 {
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
         let UserEvent::Click(_, click) = event else {
@@ -41,24 +37,26 @@ where
             return EventPropagation::Stop;
         };
 
-        let Some(uid) = self
-            .dispatcher
-            .controller()
-            .renderer
-            .feature_at_position(map, position)
-        else {
+        let uids = FeatureQuery::features_at_position(
+            map,
+            &self.dispatcher.controller().renderer,
+            position,
+        );
+        let uids = uids.into_iter().map(|uid| uid.uid).collect::<Vec<_>>();
+
+        if uids.is_empty() {
             self.dispatcher
-                .dispatch(DispatcherEvent::Input(InputEvent::ClearSelection));
+                .dispatch_interaction(InteractionInput::ClearSelection);
 
             return EventPropagation::Propagate;
-        };
+        }
+
+        let selected = uids.clone();
 
         self.dispatcher
-            .dispatch(DispatcherEvent::Input(InputEvent::SelectFeature {
-                uid: uid.clone(),
-            }));
+            .dispatch_interaction(InteractionInput::Select { uids });
 
-        (self.on_feature_selected)(uid);
+        (self.on_feature_selected)(selected);
 
         EventPropagation::Stop
     }

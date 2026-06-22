@@ -3,6 +3,7 @@ pub mod controller;
 pub mod dispatcher;
 pub mod handler;
 pub mod pli;
+pub mod query;
 pub mod renderer;
 pub mod state;
 

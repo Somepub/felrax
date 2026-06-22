@@ -1,8 +1,7 @@
-use egui::ahash::HashMap;
 use galileo::{
     Color, Map,
     decoded_image::DecodedImage,
-    layer::{FeatureId, feature_layer::Feature as FeatureTrait},
+    layer::feature_layer::Feature as FeatureTrait,
     render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
@@ -10,7 +9,6 @@ use galileo_types::{
     cartesian::{Point2, Point3, Size, Vector2},
     geometry::Geom,
 };
-use parking_lot::RwLock;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,10 +48,6 @@ pub enum ShapeStyle {
         corners: [Point2; 4],
     },
 }
-
-pub type SelectionItemsHandle = Arc<RwLock<HashMap<FeatureId, LayerType>>>;
-
-pub type SelfPlacedHandle = Arc<RwLock<std::collections::HashMap<FeatureId, String>>>;
 
 #[derive(Clone, Debug)]
 pub struct ShapeFeature {
