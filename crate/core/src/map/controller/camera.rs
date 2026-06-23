@@ -1,7 +1,9 @@
 use crate::{
     felrax_message::{StreamAnnounce, WebRtcSignal},
-    map::controller::{CameraEvent, ControllerResult, MapController},
-    plugin::PluginError,
+    map::{
+        MapError,
+        controller::{CameraEvent, ControllerResult, MapController},
+    },
 };
 use galileo::Map;
 
@@ -10,7 +12,7 @@ pub trait CameraReceiver {
         &mut self,
         map: &mut Map,
         event: CameraEvent,
-    ) -> Result<ControllerResult, PluginError>;
+    ) -> Result<ControllerResult, MapError>;
 }
 
 impl CameraReceiver for MapController {
@@ -18,17 +20,16 @@ impl CameraReceiver for MapController {
         &mut self,
         _map: &mut Map,
         event: CameraEvent,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         match event {
             CameraEvent::StreamAnnounce(stream) => self.receive_stream(stream),
-
             CameraEvent::WebRtcSignal(signal) => self.receive_webrtc(signal),
         }
     }
 }
 
 impl MapController {
-    fn receive_stream(&mut self, stream: StreamAnnounce) -> Result<ControllerResult, PluginError> {
+    fn receive_stream(&mut self, stream: StreamAnnounce) -> Result<ControllerResult, MapError> {
         self.overlay
             .write()
             .active_streams
@@ -39,7 +40,7 @@ impl MapController {
             ui_changed: true,
         })
     }
-    fn receive_webrtc(&mut self, signal: WebRtcSignal) -> Result<ControllerResult, PluginError> {
+    fn receive_webrtc(&mut self, signal: WebRtcSignal) -> Result<ControllerResult, MapError> {
         if !signal.to_uid.is_empty() && signal.to_uid != self.device.uid {
             return Ok(ControllerResult::unchanged());
         }

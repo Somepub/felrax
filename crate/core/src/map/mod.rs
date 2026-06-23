@@ -1,14 +1,28 @@
 pub mod chat;
 pub mod controller;
+pub mod feature;
 pub mod handler;
 pub mod pli;
 pub mod query;
 pub mod renderer;
 pub mod state;
 
-use crate::map::{renderer::MapRenderer, state::MapStateHandle};
+use crate::{
+    envelope::EnvelopeError,
+    map::{feature::FeatureError, renderer::MapRenderer, state::MapStateHandle},
+    network::bus::NetworkBus,
+};
 pub use controller::MapController;
 use galileo::Map;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum MapError {
+    #[error(transparent)]
+    Feature(#[from] FeatureError),
+    #[error(transparent)]
+    Envelope(#[from] EnvelopeError),
+}
 
 pub fn create_renderer() -> MapRenderer {
     MapRenderer::new()
@@ -17,7 +31,7 @@ pub fn create_renderer() -> MapRenderer {
 pub fn create_controller(
     overlay: MapStateHandle,
     device: crate::device::Device,
-    plugin_bus: Option<crate::plugin::bus::PluginBus>,
+    plugin_bus: Option<NetworkBus>,
 ) -> MapController {
     let renderer = create_renderer();
 

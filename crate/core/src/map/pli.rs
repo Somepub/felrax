@@ -88,30 +88,19 @@ impl PliState {
             .entry(update.uid.clone())
             .or_insert_with(|| PliRecord {
                 uid: update.uid.clone(),
-
                 callsign: update.callsign.clone(),
-
                 lat: update.lat,
-
                 lon: update.lon,
-
                 ts: update.ts,
-
                 stale: false,
-
                 unread: false,
             });
 
         entry.callsign = update.callsign.clone();
-
         entry.lat = update.lat;
-
         entry.lon = update.lon;
-
         entry.ts = update.ts;
-
         entry.stale = false;
-
         entry.clone()
     }
 
@@ -141,7 +130,6 @@ impl PliState {
 
         for (uid, entry) in self.entries.iter_mut() {
             let age = now.saturating_sub(entry.ts);
-
             let stale = age >= STALE_AFTER_SECS;
 
             if stale != entry.stale {

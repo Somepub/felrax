@@ -1,11 +1,14 @@
 use crate::{
+    envelope::EnvelopeError,
     felrax_message::{Envelope, command::Cmd, envelope::Body::Command},
     group,
-    map::controller::{
-        CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
-        FeatureReceiver as _, MapController,
+    map::{
+        MapError,
+        controller::{
+            CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
+            FeatureReceiver as _, MapController,
+        },
     },
-    plugin::PluginError,
 };
 use galileo::Map;
 
@@ -14,7 +17,7 @@ pub trait NetworkReceiver {
         &mut self,
         map: &mut Map,
         env: Envelope,
-    ) -> Result<ControllerResult, PluginError>;
+    ) -> Result<ControllerResult, MapError>;
 }
 
 impl NetworkReceiver for MapController {
@@ -22,7 +25,7 @@ impl NetworkReceiver for MapController {
         &mut self,
         map: &mut Map,
         env: Envelope,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         let env_clone = env.clone();
         if env.group != group::UNSET {
             let receives = self
@@ -40,13 +43,13 @@ impl NetworkReceiver for MapController {
             Some(Command(cmd)) => cmd,
 
             _ => {
-                return Err(PluginError::InvalidPluginBody);
+                return Err(EnvelopeError::InvalidBody.into());
             }
         };
 
         match cmd.cmd {
             Some(Cmd::AddFeature(add)) => {
-                let feature = add.feature.ok_or(PluginError::MissingFeature)?;
+                let feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
 
                 self.receive_feature(map, feature, false)
             }
@@ -63,7 +66,7 @@ impl NetworkReceiver for MapController {
                 self.receive_camera(map, CameraEvent::WebRtcSignal(sig))
             }
 
-            _ => Err(PluginError::InvalidPluginCommand),
+            _ => Err(EnvelopeError::InvalidCommand.into()),
         }
     }
 }

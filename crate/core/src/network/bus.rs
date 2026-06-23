@@ -1,7 +1,9 @@
 use crate::{
     device::Device,
+    envelope::EnvelopeError,
     felrax_message::{Ack, Envelope, Version, envelope},
     group::UNSET,
+    network::NetworkError,
     util::time::now_ts,
 };
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
@@ -58,10 +60,21 @@ impl NetworkBus {
         }
     }
 
-    pub fn submit_message(&self, bytes: &[u8]) -> Vec<u8> {
-        let env = match Envelope::decode(bytes) {
-            Ok(env) => env,
+    fn decode_envelope(&self, bytes: &[u8]) -> Result<Envelope, NetworkError> {
+        Envelope::decode(bytes).map_err(|dec_err| EnvelopeError::Decode(dec_err.to_string()).into())
+    }
 
+    fn encode_envelope(&self, env: &Envelope) -> Result<Vec<u8>, NetworkError> {
+        let mut out = Vec::with_capacity(env.encoded_len());
+
+        env.encode(&mut out)
+            .map_err(|enc_err| EnvelopeError::Encode(enc_err.to_string()).into())
+            .and_then(|()| Ok(out))
+    }
+
+    pub fn submit_message(&self, bytes: &[u8]) -> Vec<u8> {
+        let env = match self.decode_envelope(bytes) {
+            Ok(env) => env,
             Err(error) => {
                 error!("Failed to decode envelope: {}", error);
 
@@ -73,9 +86,8 @@ impl NetworkBus {
 
         match env.body {
             Some(envelope::Body::Command(_)) => {}
-
             _ => {
-                error!("Invalid envelope body");
+                error!("Invalid envelope body: {:?}", env.body);
 
                 return self.encode_ack_envelope(&env.uid, false);
             }
@@ -121,10 +133,13 @@ impl NetworkBus {
             env.body.as_ref().unwrap()
         );
 
-        let mut out = Vec::with_capacity(env.encoded_len());
-
-        if env.encode(&mut out).is_ok() {
-            let _ = self.inner.tx_event.try_send(out);
+        match self.encode_envelope(&env) {
+            Ok(bytes) => {
+                let _ = self.inner.tx_event.try_send(bytes);
+            }
+            Err(e) => {
+                error!("Failed to encode envelope: {} {}", env.uid, e);
+            }
         }
     }
 
@@ -145,11 +160,7 @@ impl NetworkBus {
             })),
         };
 
-        let mut out = Vec::with_capacity(env.encoded_len());
-
-        let _ = env.encode(&mut out);
-
-        out
+        self.encode_envelope(&env).ok().unwrap_or_default()
     }
 
     pub fn device(&self) -> Device {

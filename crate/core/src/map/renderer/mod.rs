@@ -1,5 +1,4 @@
 mod events;
-mod feature;
 pub mod layers;
 pub mod pli;
 pub mod registry;
@@ -10,9 +9,10 @@ pub mod symbols;
 use crate::{
     felrax_message::{Feature as FeatureProto, feature::Geom},
     map::{
+        MapError,
+        feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
         renderer::{
-            feature::{ShapeFeatureBuilder, feature_layer_kind},
             layers::LayerRegistry,
             pli::PliRenderer,
             registry::FeatureRegistry,
@@ -22,7 +22,6 @@ use crate::{
         state::MapStateHandle,
     },
     platform::gps::GpsLocation,
-    plugin::PluginError,
 };
 pub use events::{FeatureSource, RenderEvent, RenderResult};
 use galileo::{Map, layer::FeatureId};
@@ -34,7 +33,7 @@ pub trait RenderReceiver {
         map: &mut Map,
         overlay: &MapStateHandle,
         event: RenderEvent,
-    ) -> Result<RenderResult, PluginError>;
+    ) -> Result<RenderResult, MapError>;
 }
 
 pub struct MapRenderer {
@@ -54,7 +53,7 @@ impl MapRenderer {
         }
     }
 
-    fn init_layers(&mut self, map: &mut Map) -> Result<RenderResult, PluginError> {
+    fn init_layers(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
         let mut result = RenderResult::unchanged();
 
         result.map_changed |= self.self_marker.init_layer(map, &mut self.layers);
@@ -64,7 +63,7 @@ impl MapRenderer {
         Ok(result)
     }
 
-    fn render_self_location(&mut self, gps: GpsLocation) -> Result<RenderResult, PluginError> {
+    fn render_self_location(&mut self, gps: GpsLocation) -> Result<RenderResult, MapError> {
         let changed = self.self_marker.update_position(
             gps.latitude,
             gps.longitude,
@@ -81,7 +80,7 @@ impl MapRenderer {
         map: &mut Map,
         feature: FeatureProto,
         _source: FeatureSource,
-    ) -> Result<RenderResult, PluginError> {
+    ) -> Result<RenderResult, MapError> {
         if matches!(feature.geom.as_ref(), Some(Geom::Pli(_))) {
             return Ok(RenderResult::unchanged());
         }
@@ -102,7 +101,7 @@ impl MapRenderer {
         &mut self,
         overlay: &MapStateHandle,
         update: PliLocationUpdate,
-    ) -> Result<RenderResult, PluginError> {
+    ) -> Result<RenderResult, MapError> {
         let record = {
             let overlay = overlay.read();
             let mut pli = overlay.pli.write();
@@ -122,7 +121,7 @@ impl MapRenderer {
         overlay: &MapStateHandle,
         uid: String,
         unread: bool,
-    ) -> Result<RenderResult, PluginError> {
+    ) -> Result<RenderResult, MapError> {
         let state_changed = {
             let overlay = overlay.read();
             let mut pli = overlay.pli.write();
@@ -137,7 +136,7 @@ impl MapRenderer {
         })
     }
 
-    fn tick_pli(&mut self, overlay: &MapStateHandle) -> Result<RenderResult, PluginError> {
+    fn tick_pli(&mut self, overlay: &MapStateHandle) -> Result<RenderResult, MapError> {
         let tick = {
             let overlay = overlay.read();
             let mut pli = overlay.pli.write();
@@ -160,7 +159,7 @@ impl MapRenderer {
         })
     }
 
-    fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, PluginError> {
+    fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, MapError> {
         let Some(feature) = self.registry.remove(&uid) else {
             return Ok(RenderResult::unchanged());
         };
@@ -257,7 +256,7 @@ impl RenderReceiver for MapRenderer {
         map: &mut Map,
         overlay: &MapStateHandle,
         event: RenderEvent,
-    ) -> Result<RenderResult, PluginError> {
+    ) -> Result<RenderResult, MapError> {
         match event {
             RenderEvent::InitLayers => self.init_layers(map),
 

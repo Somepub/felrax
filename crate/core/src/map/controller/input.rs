@@ -2,8 +2,10 @@ use crate::{
     felrax_message::{
         Envelope, Event, Feature, FeatureAdded, FeatureRemoved, envelope::Body, event::Ev,
     },
-    map::controller::{ControllerResult, FeatureReceiver as _, MapController},
-    plugin::PluginError,
+    map::{
+        MapError,
+        controller::{ControllerResult, FeatureReceiver as _, MapController},
+    },
 };
 use galileo::Map;
 
@@ -30,7 +32,7 @@ pub trait InputReceiver {
         &mut self,
         map: &mut Map,
         event: InputEvent,
-    ) -> Result<ControllerResult, PluginError>;
+    ) -> Result<ControllerResult, MapError>;
 }
 
 impl InputReceiver for MapController {
@@ -38,7 +40,7 @@ impl InputReceiver for MapController {
         &mut self,
         map: &mut Map,
         event: InputEvent,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         match event {
             InputEvent::Feature(feature) => self.handle_feature(map, feature),
             InputEvent::Interaction(interaction) => self.handle_interaction(interaction),
@@ -51,7 +53,7 @@ impl MapController {
         &mut self,
         map: &mut Map,
         feature: Feature,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         let result = self.receive_feature(map, feature.clone(), true)?;
 
         let env = Envelope {
@@ -69,11 +71,7 @@ impl MapController {
         Ok(result)
     }
 
-    fn delete_feature(
-        &mut self,
-        map: &mut Map,
-        uid: String,
-    ) -> Result<ControllerResult, PluginError> {
+    fn delete_feature(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
         let result = self.remove_feature(map, uid.clone(), true)?;
 
         let env = Envelope {
@@ -95,7 +93,7 @@ impl MapController {
         &mut self,
         map: &mut Map,
         event: FeatureInput,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         match event {
             FeatureInput::Add { feature } => self.add_feature(map, feature),
             FeatureInput::Remove { uid } => self.delete_feature(map, uid),
@@ -105,7 +103,7 @@ impl MapController {
     fn handle_interaction(
         &mut self,
         event: InteractionInput,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         match event {
             InteractionInput::Select { uids } => {
                 *self.overlay.write().selected_features.write() = uids;
