@@ -1,7 +1,7 @@
+use crate::network::bus::NetworkBus;
+use crate::platform::ipc::{PIPE_PATH, win_pipe};
+
 use super::frame::{read_frame, write_frame};
-use crate::plugin::bus::PluginBus;
-use crate::plugin::ipc::PIPE_PATH;
-use crate::plugin::ipc::win_pipe;
 use crossbeam_channel::{Sender, unbounded};
 use log::{debug, warn};
 use std::io;
@@ -20,7 +20,7 @@ struct ClientHandle {
 // Windows host-side IPC server for plugins via \\.\pipe\felrax_bus.
 // Accepts clients, runs per-client read/write loops, and returns ACKs for commands.
 // Broadcasts host events to all connected clients via a shared client list.
-pub fn run_host_ipc(bus: Arc<PluginBus>) -> io::Result<()> {
+pub fn run_host_ipc(bus: Arc<NetworkBus>) -> io::Result<()> {
     let clients: Arc<Mutex<Vec<ClientHandle>>> = Arc::new(Mutex::new(Vec::new()));
 
     debug!("IPC HOST starting");
@@ -73,7 +73,7 @@ fn handle_client(
     client_id: ClientId,
     reader: win_pipe::PipeReader,
     writer: win_pipe::PipeWriter,
-    bus: Arc<PluginBus>,
+    bus: Arc<NetworkBus>,
     clients: Arc<Mutex<Vec<ClientHandle>>>,
 ) {
     debug!("IPC HOST handle_client {}", client_id);
@@ -99,7 +99,7 @@ fn handle_client(
 fn host_read_loop(
     client_id: ClientId,
     mut reader: win_pipe::PipeReader,
-    bus: Arc<PluginBus>,
+    bus: Arc<NetworkBus>,
     ack_tx: Sender<Vec<u8>>,
 ) {
     debug!("host read_loop {} started", client_id);

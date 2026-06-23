@@ -6,6 +6,13 @@ pub mod ipc;
 
 use crate::{dispatcher::DispatcherHandle, network::bus::NetworkBus};
 use std::sync::{Arc, OnceLock};
+use thiserror::Error;
+
+#[derive(Error, Debug)]
+pub enum PlatformError {
+    #[error("platform context not initialized")]
+    ContextNotInitialized,
+}
 
 pub type PlatformContextHandle = Arc<PlatformContext>;
 
@@ -30,9 +37,9 @@ pub fn init_platform_context(
         .clone()
 }
 
-pub fn get_platform_context() -> PlatformContextHandle {
+pub fn get_platform_context() -> Result<PlatformContextHandle, PlatformError> {
     PLATFORM_CONTEXT
         .get()
-        .expect("platform context not initialized")
-        .clone()
+        .ok_or(PlatformError::ContextNotInitialized)
+        .map(|h| h.clone())
 }

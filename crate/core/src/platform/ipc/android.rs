@@ -1,4 +1,4 @@
-use crate::plugin::HOST_BUS;
+use crate::{platform::get_platform_context, plugin::HOST_BUS};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString, JValue},
@@ -19,10 +19,15 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let Some(bus) = HOST_BUS.get() else {
-        return std::ptr::null_mut();
+    let ctx = match get_platform_context() {
+        Ok(ctx) => ctx,
+        Err(err) => {
+            log::error!("Failed to get platform context: {}", err);
+            return std::ptr::null_mut();
+        }
     };
 
+    let bus = &ctx.network;
     let out = bus.submit_message(&in_bytes);
 
     match env.byte_array_from_slice(&out) {
@@ -41,10 +46,15 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
     payload: JString,
 ) {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let Some(bus) = HOST_BUS.get() else {
-            return;
+        let ctx = match get_platform_context() {
+            Ok(ctx) => ctx,
+            Err(err) => {
+                log::error!("Failed to get platform context: {}", err);
+                return std::ptr::null_mut();
+            }
         };
 
+        let bus = &ctx.network;
         let from: String = env
             .get_string(&from_uid)
             .map(|s| s.into())
@@ -109,17 +119,35 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pollEvent(
     _bus_handle: i64,
 ) -> jbyteArray {
     let res = catch_unwind(AssertUnwindSafe(|| {
-        let Some(bus) = HOST_BUS.get() else {
+        let ctx = match get_platform_context() {
+            Ok(ctx) => ctx,
+
+            Err(err) => {
+                log::error!("Failed to get platform context: {}", err);
+                return std::ptr::null_mut();
+            }
+        };
+
+        let Some(out) = ctx.network.try_poll_event_bytes() else {
             return std::ptr::null_mut();
         };
-        let Some(out) = bus.try_poll_event_bytes() else {
-            return std::ptr::null_mut();
-        };
+
         match env.byte_array_from_slice(&out) {
             Ok(arr) => arr.into_raw(),
-            Err(_) => std::ptr::null_mut(),
+
+            Err(err) => {
+                log::error!("Failed to create Java byte array: {:?}", err);
+                std::ptr::null_mut()
+            }
         }
     }));
 
-    res.unwrap_or(std::ptr::null_mut())
+    match res {
+        Ok(arr) => arr,
+
+        Err(_) => {
+            log::error!("PluginNative_pollEvent panic");
+            std::ptr::null_mut()
+        }
+    }
 }

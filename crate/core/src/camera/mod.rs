@@ -36,6 +36,8 @@ pub fn get_max_fps() -> i32 {
 
 use std::sync::Mutex;
 
+use crate::network::bus::NetworkBus;
+
 static PREVIEW_NAL_TX: Mutex<Option<crossbeam_channel::Sender<Vec<u8>>>> = Mutex::new(None);
 
 pub fn start_preview() -> crossbeam_channel::Receiver<Vec<u8>> {
@@ -58,7 +60,7 @@ pub fn push_preview_nal(nal: Vec<u8>) {
 }
 
 pub fn announce_stream(
-    bus: &crate::plugin::bus::PluginBus,
+    bus: NetworkBus,
     sender_uid: &str,
     mediamtx_host: &str,
     mediamtx_port: i32,

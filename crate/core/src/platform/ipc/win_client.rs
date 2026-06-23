@@ -1,6 +1,5 @@
-use crate::plugin::ipc::PIPE_PATH;
-use crate::plugin::ipc::frame::{read_frame, write_frame};
-use crate::plugin::ipc::win_pipe;
+use crate::platform::ipc::frame::{read_frame, write_frame};
+use crate::platform::ipc::{PIPE_PATH, win_pipe};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use log::{debug, warn};
 use std::collections::VecDeque;

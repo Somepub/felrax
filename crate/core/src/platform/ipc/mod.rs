@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 #[cfg(not(target_os = "android"))]
-use crate::plugin::bus::PluginBus;
+use crate::network::bus::NetworkBus;
 
 pub mod frame;
 
@@ -35,7 +35,7 @@ const SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
 const PIPE_PATH: &str = r"\\.\pipe\felrax_bus";
 
 #[cfg(not(target_os = "android"))]
-pub fn run_host_ipc(bus: Arc<PluginBus>) -> std::io::Result<()> {
+pub fn run_host_ipc(bus: Arc<NetworkBus>) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
         return win_host::run_host_ipc(bus);

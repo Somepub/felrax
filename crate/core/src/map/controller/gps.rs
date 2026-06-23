@@ -1,10 +1,10 @@
 use crate::{
     map::{
+        MapError,
         controller::{ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver},
     },
     platform::gps::GpsLocation,
-    plugin::PluginError,
 };
 use galileo::Map;
 
@@ -13,7 +13,7 @@ pub trait GpsReceiver {
         &mut self,
         map: &mut Map,
         gps: GpsLocation,
-    ) -> Result<ControllerResult, PluginError>;
+    ) -> Result<ControllerResult, MapError>;
 }
 
 impl GpsReceiver for MapController {
@@ -21,7 +21,7 @@ impl GpsReceiver for MapController {
         &mut self,
         map: &mut Map,
         gps: GpsLocation,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         {
             let mut overlay = self.overlay.write();
             overlay.current_gps = Some(gps.clone());

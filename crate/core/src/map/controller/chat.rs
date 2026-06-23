@@ -1,11 +1,11 @@
 use crate::{
     felrax_message::{ChatMessage as ProtoChatMessage, Envelope},
     map::{
+        MapError,
         chat::ChatMessage,
         controller::{ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver},
     },
-    plugin::PluginError,
     util::time::now_ts,
 };
 use galileo::Map;
@@ -16,7 +16,7 @@ pub trait ChatReceiver {
         map: &mut Map,
         msg: ProtoChatMessage,
         env: &Envelope,
-    ) -> Result<ControllerResult, PluginError>;
+    ) -> Result<ControllerResult, MapError>;
 }
 
 impl ChatReceiver for MapController {
@@ -25,7 +25,7 @@ impl ChatReceiver for MapController {
         map: &mut Map,
         msg: ProtoChatMessage,
         env: &Envelope,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         if msg.recipient_uid != self.device.uid {
             return Ok(ControllerResult::unchanged());
         }

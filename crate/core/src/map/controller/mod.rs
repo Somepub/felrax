@@ -8,10 +8,11 @@ mod network;
 use crate::{
     device::Device,
     map::{
+        MapError,
         renderer::{MapRenderer, RenderEvent, RenderReceiver as _},
         state::MapStateHandle,
     },
-    plugin::{PluginError, bus::PluginBus},
+    network::bus::NetworkBus,
 };
 pub use camera::CameraReceiver;
 pub use chat::ChatReceiver;
@@ -59,7 +60,7 @@ pub struct MapController {
     pub overlay: MapStateHandle,
     pub renderer: MapRenderer,
     pub device: Device,
-    pub plugin_bus: Option<PluginBus>,
+    pub plugin_bus: Option<NetworkBus>,
 }
 
 impl MapController {
@@ -67,7 +68,7 @@ impl MapController {
         overlay: MapStateHandle,
         renderer: MapRenderer,
         device: Device,
-        plugin_bus: Option<PluginBus>,
+        plugin_bus: Option<NetworkBus>,
     ) -> Self {
         Self {
             overlay,
@@ -77,10 +78,7 @@ impl MapController {
         }
     }
 
-    pub fn publish_envelope(
-        &self,
-        env: crate::felrax_message::Envelope,
-    ) -> Result<(), PluginError> {
+    pub fn publish_envelope(&self, env: crate::felrax_message::Envelope) -> Result<(), MapError> {
         if let Some(bus) = &self.plugin_bus {
             bus.submit_message(&env.encode_to_vec());
         }
@@ -88,7 +86,7 @@ impl MapController {
         Ok(())
     }
 
-    pub fn initialize(&mut self, map: &mut Map) -> Result<(), PluginError> {
+    pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
         self.renderer
             .render(map, &self.overlay, RenderEvent::InitLayers)?;
 

@@ -1,11 +1,12 @@
 use crate::{
+    envelope::EnvelopeError,
     felrax_message::{Feature, feature::Geom},
     map::{
+        MapError,
         controller::{ControllerResult, MapController},
         pli::PliLocationUpdate,
         renderer::{FeatureSource, RenderEvent, RenderReceiver},
     },
-    plugin::PluginError,
 };
 use galileo::Map;
 
@@ -15,14 +16,14 @@ pub trait FeatureReceiver {
         map: &mut Map,
         feature: Feature,
         local: bool,
-    ) -> Result<ControllerResult, PluginError>;
+    ) -> Result<ControllerResult, MapError>;
 
     fn remove_feature(
         &mut self,
         map: &mut Map,
         uid: String,
         local: bool,
-    ) -> Result<ControllerResult, PluginError>;
+    ) -> Result<ControllerResult, MapError>;
 }
 
 impl FeatureReceiver for MapController {
@@ -31,10 +32,10 @@ impl FeatureReceiver for MapController {
         map: &mut Map,
         feature: Feature,
         local: bool,
-    ) -> Result<ControllerResult, PluginError> {
-        match feature.geom.clone().ok_or(PluginError::MissingGeom)? {
+    ) -> Result<ControllerResult, MapError> {
+        match feature.geom.clone().ok_or(EnvelopeError::MissingGeometry)? {
             Geom::Pli(pli) => {
-                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
 
                 let render = self.renderer.render(
                     map,
@@ -81,7 +82,7 @@ impl FeatureReceiver for MapController {
         map: &mut Map,
         uid: String,
         _local: bool,
-    ) -> Result<ControllerResult, PluginError> {
+    ) -> Result<ControllerResult, MapError> {
         let render =
             self.renderer
                 .render(map, &self.overlay, RenderEvent::RemoveFeature { uid })?;

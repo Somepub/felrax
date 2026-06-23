@@ -1,12 +1,15 @@
 use crate::{
+    envelope::EnvelopeError,
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
-    map::renderer::shape::{
-        LayerType, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px,
-        screen_px_to_symbol_diameter,
+    map::{
+        MapError,
+        renderer::shape::{
+            LayerType, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px,
+            screen_px_to_symbol_diameter,
+        },
     },
     milgraphics::{Cp, MilGraphic},
     milsymbol::{MilSymbol, MilSymbolOptions},
-    plugin::PluginError,
 };
 use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
 use galileo_types::{
@@ -15,20 +18,30 @@ use galileo_types::{
     impls::{ClosedContour, Polygon},
 };
 use std::sync::Arc;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum FeatureError {
+    #[error("Missing symbol")]
+    MissingSymbol,
+
+    #[error("Invalid symbol")]
+    InvalidSymbol,
+
+    #[error("Unsupported geometry type")]
+    UnsupportedGeometry,
+}
 
 pub struct ShapeFeatureBuilder;
 
 impl ShapeFeatureBuilder {
-    pub fn from_proto(
-        feature: FeatureProto,
-        map: &GalileoMap,
-    ) -> Result<ShapeFeature, PluginError> {
+    pub fn from_proto(feature: FeatureProto, map: &GalileoMap) -> Result<ShapeFeature, MapError> {
         let style_msg = feature.style.unwrap_or_default();
         let rgba_msg = style_msg.rgba.unwrap_or_default();
 
-        match feature.geom.ok_or(PluginError::MissingGeom)? {
+        match feature.geom.ok_or(EnvelopeError::MissingGeometry)? {
             proto_feature::Geom::Dot(_) => {
-                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = Point2::new(pos.lat, pos.lon);
 
                 let size = screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
@@ -48,7 +61,7 @@ impl ShapeFeatureBuilder {
             }
 
             proto_feature::Geom::Rectangle(rectangle) => {
-                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let center = Point2::new(pos.lat, pos.lon);
 
                 let half_w = rectangle.width_m * 0.5;
@@ -71,7 +84,7 @@ impl ShapeFeatureBuilder {
             }
 
             proto_feature::Geom::Circle(circle) => {
-                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let center = Point2::new(pos.lat, pos.lon);
 
                 let radius = circle.radius_m;
@@ -86,7 +99,7 @@ impl ShapeFeatureBuilder {
             }
 
             proto_feature::Geom::Milsymbol(ms) => {
-                let pos = feature.pos.ok_or(PluginError::MissingPos)?;
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = Point2::new(pos.lat, pos.lon);
 
                 let size_px =
@@ -103,11 +116,11 @@ impl ShapeFeatureBuilder {
                 let height = symbol.height().ceil() as u32;
 
                 if width == 0 || height == 0 {
-                    return Err(PluginError::MissingSymbol);
+                    return Err(FeatureError::MissingSymbol.into());
                 }
 
                 let image = rasterize_symbol_svg(symbol.as_svg(), width, height)
-                    .ok_or(PluginError::InvalidSymbol)?;
+                    .ok_or(FeatureError::InvalidSymbol)?;
 
                 let (anchor_x, anchor_y) = symbol.anchor();
 
@@ -132,14 +145,14 @@ impl ShapeFeatureBuilder {
                     .collect();
 
                 if map_cps.is_empty() {
-                    return Err(PluginError::MissingPos);
+                    return Err(EnvelopeError::MissingPosition.into());
                 }
 
                 let g_tmp = MilGraphic::new(&graphic.sidc, map_cps.clone());
                 let bb = g_tmp.bbox();
 
                 if !bb.x1.is_finite() || bb.width() <= 0.0 || bb.height() <= 0.0 {
-                    return Err(PluginError::InvalidSymbol);
+                    return Err(FeatureError::InvalidSymbol.into());
                 }
 
                 let local_pts: Vec<Cp> = map_cps
@@ -163,7 +176,7 @@ impl ShapeFeatureBuilder {
                 let px_h = px_h.min(4096);
 
                 let image = rasterize_symbol_svg(graphic.as_svg(), px_w, px_h)
-                    .ok_or(PluginError::InvalidSymbol)?;
+                    .ok_or(FeatureError::InvalidSymbol)?;
 
                 let map_bl = Point2::new(bb.x1, -bb.y2);
                 let map_tl = Point2::new(bb.x1, -bb.y1);
@@ -188,18 +201,15 @@ impl ShapeFeatureBuilder {
     }
 }
 
-pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, PluginError> {
+pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError> {
     match feature.geom.as_ref() {
         Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::Milsymbol(_)) => Ok(LayerType::Marker),
-
         Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
-
-        None => Err(PluginError::MissingGeom),
-
-        Some(_) => todo!("unsupported geom type"),
+        None => Err(EnvelopeError::MissingGeometry.into()),
+        Some(geo) => Err(EnvelopeError::InvalidGeometry(format!("{geo:?}")).into()),
     }
 }
 
