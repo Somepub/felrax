@@ -9,11 +9,14 @@ pub mod android_ime;
 
 pub mod bbox;
 pub mod device;
-pub mod gps;
+pub mod dispatcher;
 pub mod group;
 pub mod map;
 pub mod milgraphics;
 pub mod milsymbol;
+pub mod network;
+pub mod platform;
+
 #[cfg(feature = "native")]
 pub mod plugin;
 pub mod text;

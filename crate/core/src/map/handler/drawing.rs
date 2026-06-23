@@ -1,6 +1,7 @@
 use crate::{
+    dispatcher::Dispatcher,
     felrax_message::{Circle, Feature, Point, Rectangle, feature::Geom},
-    map::{controller::FeatureInput, dispatcher::MapDispatcher},
+    map::controller::FeatureInput,
 };
 use galileo::{
     Map,
@@ -51,14 +52,14 @@ impl Default for DrawMeta {
 pub type DrawMetaHandle = Arc<RwLock<DrawMeta>>;
 
 pub struct DrawingHandler {
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     draw_meta: DrawMetaHandle,
     drawing_in_progress: DrawingInProgressHandle,
 }
 
 impl DrawingHandler {
     pub fn new(
-        dispatcher: MapDispatcher,
+        dispatcher: Dispatcher,
         draw_meta: DrawMetaHandle,
         drawing_in_progress: DrawingInProgressHandle,
     ) -> Self {
@@ -149,7 +150,7 @@ impl UserEventHandler for DrawingHandler {
 }
 
 pub fn create_draw_handler(
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     draw_meta: DrawMetaHandle,
     drawing_in_progress: DrawingInProgressHandle,
 ) -> DrawingHandler {

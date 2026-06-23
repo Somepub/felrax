@@ -1,4 +1,4 @@
-use crate::{felrax_message::Feature, gps::GpsLocation, map::pli::PliLocationUpdate};
+use crate::{felrax_message::Feature, map::pli::PliLocationUpdate, platform::gps::GpsLocation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureSource {

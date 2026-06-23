@@ -2,8 +2,8 @@ use android_activity::AndroidApp;
 use log::debug;
 
 use crate::{
-    gps::GpsLocation,
     map::dispatcher::{DispatcherEvent, DispatcherHandle},
+    platform::{GpsLocation, GpsSettings},
 };
 
 pub struct AndroidGpsManager;

@@ -1,17 +1,14 @@
+use super::frame::{read_frame, write_frame};
+use crate::plugin::ipc::SOCKET_PATH;
+use crate::plugin::ipc::linux_socket::SocketStream;
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use log::{debug, warn};
 use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{os::unix::net::UnixStream, thread};
-
-use crossbeam_channel::{Receiver, Sender, unbounded};
-use log::{debug, warn};
-
-use crate::plugin::ipc::SOCKET_PATH;
-use crate::plugin::ipc::linux_socket::SocketStream;
-
-use super::frame::{read_frame, write_frame};
 
 pub struct ClientImpl {
     write_tx: Sender<Vec<u8>>,

@@ -1,6 +1,5 @@
 pub mod chat;
 pub mod controller;
-pub mod dispatcher;
 pub mod handler;
 pub mod pli;
 pub mod query;
@@ -9,7 +8,6 @@ pub mod state;
 
 use crate::map::{renderer::MapRenderer, state::MapStateHandle};
 pub use controller::MapController;
-pub use dispatcher::{DispatcherEvent, MapDispatcher};
 use galileo::Map;
 
 pub fn create_renderer() -> MapRenderer {

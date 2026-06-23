@@ -1,9 +1,9 @@
 use crate::{
-    gps::GpsLocation,
     map::{
         controller::{ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver},
     },
+    platform::gps::GpsLocation,
     plugin::PluginError,
 };
 use galileo::Map;

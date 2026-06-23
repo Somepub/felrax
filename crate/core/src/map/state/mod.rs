@@ -1,6 +1,5 @@
 use crate::{
     felrax_message::{StreamAnnounce, WebRtcSignal},
-    gps::GpsLocation,
     map::{
         chat::{ChatHandle, ChatState},
         handler::{
@@ -10,6 +9,7 @@ use crate::{
         },
         pli::{PliState, PliStateHandle},
     },
+    platform::gps::GpsLocation,
 };
 use egui::ahash::{HashMap, HashMapExt as _};
 use parking_lot::RwLock;

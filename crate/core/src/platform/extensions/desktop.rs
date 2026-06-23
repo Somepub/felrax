@@ -9,7 +9,7 @@ use std::{
     sync::OnceLock,
 };
 
-use super::DiscoveredPlugin;
+use crate::platform::extensions::Extension;
 
 struct RunningPlugin {
     child: Child,
@@ -50,7 +50,7 @@ fn is_plugin_binary(path: &Path) -> bool {
 
 // Currently only supporting executables, but its possible to support
 // script languages as well like Python, Node.
-pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
+pub fn discover() -> Vec<Extension> {
     let mut out = Vec::new();
     #[cfg(debug_assertions)]
     let plugins_root: PathBuf = std::env::var_os("FELRAX_PLUGINS")
@@ -117,7 +117,7 @@ pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
             continue;
         };
 
-        out.push(DiscoveredPlugin {
+        out.push(Extension {
             id: meta.id,
             name: meta.name,
             version: meta.version,
@@ -128,26 +128,26 @@ pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
     out
 }
 
-pub fn start_plugin(p: &DiscoveredPlugin) -> bool {
-    if running().read().contains_key(&p.id) {
+pub fn start(extension: &Extension) -> bool {
+    if running().read().contains_key(&extension.id) {
         return true;
     }
 
-    let child = match Command::new(&p.path).spawn() {
+    let child = match Command::new(&extension.path).spawn() {
         Ok(c) => c,
         Err(_) => return false,
     };
 
     running()
         .write()
-        .insert(p.id.clone(), RunningPlugin { child });
+        .insert(extension.id.clone(), RunningPlugin { child });
 
     true
 }
 
-pub fn stop_plugin(p: &DiscoveredPlugin) -> bool {
+pub fn stop(extension: &Extension) -> bool {
     let mut map = running().write();
-    let Some(mut rp) = map.remove(&p.id) else {
+    let Some(mut rp) = map.remove(&extension.id) else {
         return false;
     };
 

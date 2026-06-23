@@ -7,8 +7,6 @@ use jni::{
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-// Android JNI bridge for plugins - Java calls into Rust to submit commands and poll events.
-// Routes requests to the global host PluginBus and returns byte arrays.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
     env: JNIEnv,
