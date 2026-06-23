@@ -113,6 +113,7 @@ impl UserEventHandler for MarkerHandler {
         drop(meta);
 
         self.dispatcher
+            .handle()
             .dispatch_feature(FeatureInput::Add { feature });
 
         self.marker_meta.write().mode = MarkerMode::None;

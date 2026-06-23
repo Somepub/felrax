@@ -1,17 +1,12 @@
+use crate::gps::{GpsLocation, GpsSettings};
+use crate::map::DispatcherEvent;
+use crate::map::dispatcher::DispatcherHandle;
 use irox_winlocation_api::WindowsLocationAPI;
 use log::{debug, error, info};
+use prost_types::Timestamp;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use uuid::Uuid;
-
-use crate::felrax_message::feature::Geom;
-use crate::felrax_message::{
-    Envelope, Event, Feature, FeatureAdded, Pli, Point, Version, envelope, event,
-};
-use crate::gps::{GpsLocation, GpsSettings};
-use crate::plugin::get_host_bus;
-use prost_types::Timestamp;
 
 fn now_ts() -> Timestamp {
     let d = SystemTime::now()
@@ -47,59 +42,12 @@ fn windows_coord_to_location(
     })
 }
 
-fn publish_pli_for_location(location: &GpsLocation) {
-    let bus = get_host_bus();
-    let device = bus.device();
-
-    let groups = device.active_send_groups();
-    if groups.is_empty() {
-        return;
-    }
-
-    for group_id in groups {
-        let feature = Feature {
-            uid: device.uid.clone(),
-            style: None,
-            pos: Some(Point {
-                lat: location.latitude,
-                lon: location.longitude,
-            }),
-            geom: Some(Geom::Pli(Pli {
-                uid: device.uid.clone(),
-                callsign: device.callsign.clone(),
-                ts: location.timestamp,
-            })),
-        };
-
-        let env = Envelope {
-            version: Version::Version1 as i32,
-            uid: Uuid::new_v4().to_string(),
-            ts: Some(now_ts()),
-            sender_uid: device.uid.clone(),
-            group: group_id,
-            body: Some(envelope::Body::Event(Event {
-                ev: Some(event::Ev::FeatureAdded(FeatureAdded {
-                    feature: Some(feature),
-                })),
-            })),
-        };
-
-        let _ = bus.publish_event(env);
-    }
-}
-
-fn handle_location(
-    location: GpsLocation,
-    callback: &Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>,
-) {
-    if let Some(ref cb) = *callback.lock().unwrap() {
-        cb(location.clone());
-    }
-    publish_pli_for_location(&location);
+fn handle_location(location: GpsLocation, dispatcher: DispatcherHandle) {
+    dispatcher.dispatch(DispatcherEvent::Gps(location));
 }
 
 pub fn start_windows_location(
-    callback: Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>,
+    dispatcher: DispatcherHandle,
     settings: Arc<Mutex<GpsSettings>>,
 ) -> Result<(), String> {
     thread::spawn(move || match WindowsLocationAPI::connect() {
@@ -112,7 +60,7 @@ pub fn start_windows_location(
                     .unwrap_or(Instant::now()),
             ));
 
-            let cb = callback.clone();
+            let dispatcher_cb = dispatcher.clone();
             let settings_cb = settings.clone();
             let last_sent_cb = last_sent.clone();
 
@@ -137,7 +85,7 @@ pub fn start_windows_location(
 
                 if let Some(location) = windows_coord_to_location(&windows_coord) {
                     debug!("Got Windows location: {:?}", location);
-                    handle_location(location, &cb);
+                    handle_location(location, dispatcher.clone());
                     *last_sent_cb.lock().unwrap() = Instant::now();
                 }
             });
@@ -147,7 +95,7 @@ pub fn start_windows_location(
                     Ok(windows_coord) => {
                         if let Some(location) = windows_coord_to_location(&windows_coord) {
                             debug!("Got Windows location: {:?}", location);
-                            handle_location(location, &callback);
+                            handle_location(location, dispatcher_cb.clone());
                         }
                     }
                     Err(e) => {

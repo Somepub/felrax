@@ -46,6 +46,7 @@ where
 
         if uids.is_empty() {
             self.dispatcher
+                .handle()
                 .dispatch_interaction(InteractionInput::ClearSelection);
 
             return EventPropagation::Propagate;
@@ -54,6 +55,7 @@ where
         let selected = uids.clone();
 
         self.dispatcher
+            .handle()
             .dispatch_interaction(InteractionInput::Select { uids });
 
         (self.on_feature_selected)(selected);

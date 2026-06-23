@@ -1,3 +1,4 @@
+use crate::map::dispatcher::{DispatcherEvent, DispatcherHandle};
 use chrono::{DateTime, Utc};
 use gpsd_client::{GPS, GPSData};
 use log::{error, info};
@@ -10,7 +11,7 @@ use std::{
 use crate::gps::{GpsLocation, GpsSettings};
 
 pub fn start_gpsd(
-    callback: Arc<Mutex<Option<Box<dyn Fn(GpsLocation) + Send + 'static>>>>,
+    dispatcher: DispatcherHandle,
     settings: Arc<Mutex<GpsSettings>>,
 ) -> Result<(), String> {
     thread::spawn(move || {
@@ -59,9 +60,7 @@ pub fn start_gpsd(
                 heading_deg: Some(data.track as f64),
             };
 
-            if let Some(cb) = callback.lock().unwrap().as_ref() {
-                cb(location);
-            }
+            dispatcher.dispatch(DispatcherEvent::Gps(location));
 
             thread::sleep(Duration::from_millis(interval_ms));
         }
