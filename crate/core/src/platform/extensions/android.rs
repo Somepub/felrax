@@ -1,6 +1,3 @@
-use std::sync::{Arc, OnceLock};
-
-use super::DiscoveredPlugin;
 use android_activity::AndroidApp;
 use jni::{
     JNIEnv, JavaVM,
@@ -8,6 +5,7 @@ use jni::{
     objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue},
 };
 use log::error;
+use std::sync::{Arc, OnceLock};
 
 static DISCOVERY: OnceLock<DiscoveryJni> = OnceLock::new();
 
@@ -62,8 +60,8 @@ fn call_get_string(env: &mut JNIEnv<'_>, obj: &JObject<'_>, getter: &str) -> Jni
     Ok(env.get_string(&js)?.to_string_lossy().to_string())
 }
 
-pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
-    let res: JniResult<Vec<DiscoveredPlugin>> = with_env(|env, ctx| {
+pub fn discover_plugins() -> Vec<Extension> {
+    let res: JniResult<Vec<Extension>> = with_env(|env, ctx| {
         let cls = load_class_with_ctx_loader(env, &ctx, "ee.felrax.android.PluginDiscovery")?;
 
         let arr = env
@@ -88,7 +86,7 @@ pub fn discover_plugins() -> Vec<DiscoveredPlugin> {
             let name = call_get_string(env, &obj, "getName")?;
             let version = call_get_string(env, &obj, "getVersion")?;
 
-            out.push(DiscoveredPlugin {
+            out.push(Extension {
                 package_name,
                 service_name,
                 id,

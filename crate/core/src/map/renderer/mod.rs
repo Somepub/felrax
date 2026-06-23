@@ -9,7 +9,6 @@ pub mod symbols;
 
 use crate::{
     felrax_message::{Feature as FeatureProto, feature::Geom},
-    gps::GpsLocation,
     map::{
         pli::PliLocationUpdate,
         renderer::{
@@ -22,6 +21,7 @@ use crate::{
         },
         state::MapStateHandle,
     },
+    platform::gps::GpsLocation,
     plugin::PluginError,
 };
 pub use events::{FeatureSource, RenderEvent, RenderResult};

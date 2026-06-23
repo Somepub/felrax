@@ -1,41 +1,44 @@
+use crate::{
+    device::Device,
+    felrax_message::{Ack, Envelope, Version, envelope},
+    group::UNSET,
+    util::time::now_ts,
+};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use log::{debug, error};
 use parking_lot::RwLock;
 use prost::Message;
 use std::sync::Arc;
 
-use crate::device::Device;
-use crate::felrax_message::{Ack, Envelope, Version, envelope};
-use crate::group::UNSET;
-use crate::util::time::now_ts;
-
-// In-process message bus between host and plugins: commands in and events out.
 #[derive(Clone)]
-pub struct PluginBus {
+pub struct NetworkBus {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    tx_cmd: Sender<Envelope>,
-    rx_cmd: Receiver<Envelope>,
-    tx_evt: Sender<Vec<u8>>,
-    rx_evt: Receiver<Vec<u8>>,
+    tx_command: Sender<Envelope>,
+    rx_command: Receiver<Envelope>,
+    tx_event: Sender<Vec<u8>>,
+    rx_event: Receiver<Vec<u8>>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     device: RwLock<Device>,
 }
 
-impl PluginBus {
+impl NetworkBus {
     pub fn new(device: &Device) -> Self {
-        let (tx_cmd, rx_cmd) = unbounded::<Envelope>();
-        let (tx_evt, rx_evt) = bounded::<Vec<u8>>(64);
+        let (tx_command, rx_command) = unbounded::<Envelope>();
+        let (tx_event, rx_event) = bounded::<Vec<u8>>(64);
 
         Self {
             inner: Arc::new(Inner {
-                tx_cmd,
-                rx_cmd,
-                tx_evt,
-                rx_evt,
+                tx_command,
+                rx_command,
+
+                tx_event,
+                rx_event,
+
                 on_wake: RwLock::new(None),
+
                 device: RwLock::new(device.clone()),
             }),
         }
@@ -57,9 +60,11 @@ impl PluginBus {
 
     pub fn submit_message(&self, bytes: &[u8]) -> Vec<u8> {
         let env = match Envelope::decode(bytes) {
-            Ok(v) => v,
-            Err(e) => {
-                error!("Failed to decode envelope: {}", e);
+            Ok(env) => env,
+
+            Err(error) => {
+                error!("Failed to decode envelope: {}", error);
+
                 return self.encode_ack_envelope("", false);
             }
         };
@@ -68,29 +73,35 @@ impl PluginBus {
 
         match env.body {
             Some(envelope::Body::Command(_)) => {}
+
             _ => {
                 error!("Invalid envelope body");
+
                 return self.encode_ack_envelope(&env.uid, false);
             }
         }
 
         if env.group != UNSET {
             let device = self.inner.device.read();
+
             let receives = device
                 .groups
                 .values()
-                .any(|g| g.enabled && g.receive && g.id == env.group);
+                .any(|group| group.enabled && group.receive && group.id == env.group);
+
             if !receives {
                 debug!(
                     "Dropping envelope {} — group {} not in receive list",
                     env.uid, env.group
                 );
+
                 return self.encode_ack_envelope(&env.uid, true);
             }
         }
 
-        if self.inner.tx_cmd.send(env.clone()).is_err() {
+        if self.inner.tx_command.send(env.clone()).is_err() {
             error!("Failed to send envelope");
+
             return self.encode_ack_envelope(&env.uid, false);
         }
 
@@ -100,7 +111,7 @@ impl PluginBus {
     }
 
     pub fn try_recv_command(&self) -> Option<Envelope> {
-        self.inner.rx_cmd.try_recv().ok()
+        self.inner.rx_command.try_recv().ok()
     }
 
     pub fn publish_event(&self, env: Envelope) {
@@ -109,14 +120,16 @@ impl PluginBus {
             env.uid,
             env.body.as_ref().unwrap()
         );
+
         let mut out = Vec::with_capacity(env.encoded_len());
+
         if env.encode(&mut out).is_ok() {
-            let _ = self.inner.tx_evt.try_send(out);
+            let _ = self.inner.tx_event.try_send(out);
         }
     }
 
     pub fn try_poll_event_bytes(&self) -> Option<Vec<u8>> {
-        self.inner.rx_evt.try_recv().ok()
+        self.inner.rx_event.try_recv().ok()
     }
 
     fn encode_ack_envelope(&self, uid: &str, ok: bool) -> Vec<u8> {
@@ -133,7 +146,9 @@ impl PluginBus {
         };
 
         let mut out = Vec::with_capacity(env.encoded_len());
+
         let _ = env.encode(&mut out);
+
         out
     }
 

@@ -5,7 +5,7 @@ mod android;
 mod linux;
 
 #[cfg(target_os = "windows")]
-mod win;
+mod windows;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -15,11 +15,9 @@ pub struct GpsLocation {
     pub latitude: f64,
     pub longitude: f64,
     pub accuracy: f64,
-
     pub altitude: Option<f64>,
     pub speed: Option<f64>,
     pub heading_deg: Option<f64>,
-
     pub timestamp: u64,
 }
 
@@ -45,7 +43,7 @@ pub use android::AndroidGpsManager as GpsManager;
 pub use linux::LinuxGpsManager as GpsManager;
 
 #[cfg(target_os = "windows")]
-pub use win::WindowsGpsManager as GpsManager;
+pub use windows::WindowsGpsManager as GpsManager;
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm::WasmGpsManager as GpsManager;

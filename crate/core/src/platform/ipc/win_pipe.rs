@@ -1,10 +1,7 @@
-#![cfg(windows)]
-
 use std::io::{self, Read, Write};
 use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
-
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::*;

@@ -1,8 +1,9 @@
 ﻿use std::sync::Arc;
 
 use crate::{
+    dispatcher::Dispatcher,
     felrax_message::{Dot, Feature, MilSymbol, Point, feature::Geom},
-    map::{controller::FeatureInput, dispatcher::MapDispatcher},
+    map::controller::FeatureInput,
 };
 use galileo::{
     Map,
@@ -39,12 +40,12 @@ impl Default for MarkerMeta {
 pub type MarkerMetaHandle = Arc<RwLock<MarkerMeta>>;
 
 pub struct MarkerHandler {
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     marker_meta: MarkerMetaHandle,
 }
 
 impl MarkerHandler {
-    pub fn new(dispatcher: MapDispatcher, marker_meta: MarkerMetaHandle) -> Self {
+    pub fn new(dispatcher: Dispatcher, marker_meta: MarkerMetaHandle) -> Self {
         Self {
             dispatcher,
             marker_meta,
@@ -123,7 +124,7 @@ impl UserEventHandler for MarkerHandler {
 }
 
 pub fn create_marker_handler(
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     marker_meta: MarkerMetaHandle,
 ) -> MarkerHandler {
     MarkerHandler::new(dispatcher, marker_meta)

@@ -1,6 +1,7 @@
 ﻿use crate::{
+    dispatcher::Dispatcher,
     felrax_message::{Feature, MilGraphic, Point, feature::Geom},
-    map::{controller::FeatureInput, dispatcher::MapDispatcher},
+    map::controller::FeatureInput,
     milgraphics::MilGraphicBuilderState,
 };
 use galileo::{
@@ -46,12 +47,12 @@ impl GraphicMeta {
 }
 
 pub struct MilGraphicHandler {
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     graphic_meta: GraphicMetaHandle,
 }
 
 impl MilGraphicHandler {
-    pub fn new(dispatcher: MapDispatcher, graphic_meta: GraphicMetaHandle) -> Self {
+    pub fn new(dispatcher: Dispatcher, graphic_meta: GraphicMetaHandle) -> Self {
         Self {
             dispatcher,
             graphic_meta,
@@ -119,7 +120,7 @@ impl UserEventHandler for MilGraphicHandler {
 }
 
 pub fn create_graphic_handler(
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     graphic_meta: GraphicMetaHandle,
 ) -> MilGraphicHandler {
     MilGraphicHandler::new(dispatcher, graphic_meta)

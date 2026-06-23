@@ -1,4 +1,7 @@
-use crate::map::{controller::InteractionInput, dispatcher::MapDispatcher, query::FeatureQuery};
+use crate::{
+    dispatcher::Dispatcher,
+    map::{controller::InteractionInput, query::FeatureQuery},
+};
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
@@ -8,7 +11,7 @@ pub struct SelectionHandler<F>
 where
     F: Fn(Vec<String>) + Send + Sync + 'static,
 {
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     on_feature_selected: F,
 }
 
@@ -16,7 +19,7 @@ impl<F> SelectionHandler<F>
 where
     F: Fn(Vec<String>) + Send + Sync + 'static,
 {
-    pub fn new(dispatcher: MapDispatcher, on_feature_selected: F) -> Self {
+    pub fn new(dispatcher: Dispatcher, on_feature_selected: F) -> Self {
         Self {
             dispatcher,
             on_feature_selected,
@@ -65,7 +68,7 @@ where
 }
 
 pub fn create_selection_handler<F>(
-    dispatcher: MapDispatcher,
+    dispatcher: Dispatcher,
     on_feature_selected: F,
 ) -> SelectionHandler<F>
 where

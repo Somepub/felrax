@@ -1,12 +1,9 @@
 use crate::{
-    gps::{GpsLocation, GpsSettings},
-    map::dispatcher::{DispatcherEvent, DispatcherHandle},
+    dispatcher::{DispatcherEvent, DispatcherHandle},
+    platform::gps::{GpsLocation, GpsSettings},
 };
-
 use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
-
 use log::{debug, error, info};
-
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},

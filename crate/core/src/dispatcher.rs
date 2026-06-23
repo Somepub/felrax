@@ -1,10 +1,10 @@
 use crate::{
     felrax_message::Envelope,
-    gps::GpsLocation,
     map::controller::{
         ControllerResult, FeatureInput, GpsReceiver, InputEvent, InputReceiver, InteractionInput,
         MapController, NetworkReceiver,
     },
+    platform::gps::GpsLocation,
     plugin::PluginError,
 };
 use galileo::Map;
@@ -38,13 +38,13 @@ impl DispatcherHandle {
     }
 }
 
-pub struct MapDispatcher {
+pub struct Dispatcher {
     handle: DispatcherHandle,
     rx: Receiver<DispatcherEvent>,
     controller: MapController,
 }
 
-impl MapDispatcher {
+impl Dispatcher {
     pub fn new(controller: MapController) -> Self {
         let (tx, rx) = mpsc::channel();
 
@@ -86,9 +86,7 @@ impl MapDispatcher {
     ) -> Result<ControllerResult, PluginError> {
         match event {
             DispatcherEvent::Gps(gps) => self.controller.receive_gps(map, gps),
-
             DispatcherEvent::Network(env) => self.controller.receive_network(map, env),
-
             DispatcherEvent::Input(input) => self.controller.receive_input(map, input),
         }
     }

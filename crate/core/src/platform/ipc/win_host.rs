@@ -1,16 +1,13 @@
+use super::frame::{read_frame, write_frame};
+use crate::plugin::bus::PluginBus;
+use crate::plugin::ipc::PIPE_PATH;
+use crate::plugin::ipc::win_pipe;
+use crossbeam_channel::{Sender, unbounded};
+use log::{debug, warn};
 use std::io;
-use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-
-use crossbeam_channel::{Receiver, Sender, unbounded};
-use log::{debug, warn};
-
-use super::frame::{read_frame, write_frame};
-use crate::plugin::bus::PluginBus;
-use crate::plugin::ipc::SOCKET_PATH;
-use crate::plugin::ipc::linux_socket::SocketStream;
 
 type ClientId = u64;
 
@@ -20,13 +17,13 @@ struct ClientHandle {
     tx: Sender<Vec<u8>>,
 }
 
+// Windows host-side IPC server for plugins via \\.\pipe\felrax_bus.
+// Accepts clients, runs per-client read/write loops, and returns ACKs for commands.
+// Broadcasts host events to all connected clients via a shared client list.
 pub fn run_host_ipc(bus: Arc<PluginBus>) -> io::Result<()> {
-    let _ = std::fs::remove_file(&SOCKET_PATH);
-
-    let listener = UnixListener::bind(&SOCKET_PATH)?;
     let clients: Arc<Mutex<Vec<ClientHandle>>> = Arc::new(Mutex::new(Vec::new()));
 
-    debug!("IPC HOST starting on {}", SOCKET_PATH);
+    debug!("IPC HOST starting");
 
     {
         let bus = bus.clone();
@@ -52,38 +49,30 @@ pub fn run_host_ipc(bus: Arc<PluginBus>) -> io::Result<()> {
             .expect("failed to spawn ipc-host-broadcaster");
     }
 
+    let server = win_pipe::PipeServer::new(PIPE_PATH);
     let mut next_id: ClientId = 1;
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                debug!("IPC HOST client connected");
-                let client_id = next_id;
-                next_id += 1;
+    loop {
+        debug!("IPC HOST waiting for client...");
+        let (reader, writer) = server.accept()?;
+        debug!("IPC HOST client connected");
 
-                let reader = SocketStream::new(stream.try_clone()?);
-                let writer = SocketStream::new(stream);
+        let client_id = next_id;
+        next_id += 1;
 
-                let bus = bus.clone();
-                let clients = clients.clone();
-                thread::Builder::new()
-                    .name(format!("ipc-host-client-{}", client_id))
-                    .spawn(move || handle_client(client_id, reader, writer, bus, clients))
-                    .expect("failed to spawn client handler");
-            }
-            Err(e) => {
-                warn!("IPC HOST accept error: {}", e);
-            }
-        }
+        let bus = bus.clone();
+        let clients = clients.clone();
+        thread::Builder::new()
+            .name(format!("ipc-host-client-{}", client_id))
+            .spawn(move || handle_client(client_id, reader, writer, bus, clients))
+            .expect("failed to spawn client handler");
     }
-
-    Ok(())
 }
 
 fn handle_client(
     client_id: ClientId,
-    reader: SocketStream,
-    writer: SocketStream,
+    reader: win_pipe::PipeReader,
+    writer: win_pipe::PipeWriter,
     bus: Arc<PluginBus>,
     clients: Arc<Mutex<Vec<ClientHandle>>>,
 ) {
@@ -109,7 +98,7 @@ fn handle_client(
 
 fn host_read_loop(
     client_id: ClientId,
-    mut reader: SocketStream,
+    mut reader: win_pipe::PipeReader,
     bus: Arc<PluginBus>,
     ack_tx: Sender<Vec<u8>>,
 ) {
@@ -139,7 +128,11 @@ fn host_read_loop(
     debug!("host read_loop {} exited", client_id);
 }
 
-fn host_write_loop(client_id: ClientId, mut writer: SocketStream, rx: Receiver<Vec<u8>>) {
+fn host_write_loop(
+    client_id: ClientId,
+    mut writer: win_pipe::PipeWriter,
+    rx: crossbeam_channel::Receiver<Vec<u8>>,
+) {
     debug!("host write_loop {} started", client_id);
     loop {
         match rx.recv() {

@@ -1,15 +1,13 @@
+use crate::plugin::ipc::PIPE_PATH;
+use crate::plugin::ipc::frame::{read_frame, write_frame};
+use crate::plugin::ipc::win_pipe;
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use log::{debug, warn};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{io, thread};
-
-use crossbeam_channel::{Receiver, Sender, unbounded};
-use log::{debug, warn};
-
-use crate::plugin::ipc::PIPE_PATH;
-use crate::plugin::ipc::frame::{read_frame, write_frame};
-use crate::plugin::ipc::win_pipe;
 
 // Plugin-side IPC. Connects to the host pipe and spawns two threads:
 // ipc-client-reader: blocks on pipe reads, sorts incoming frames into ACKs or events
