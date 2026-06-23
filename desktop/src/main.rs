@@ -139,14 +139,6 @@ fn main() {
             let repaint_ctx = cc.egui_ctx.clone();
             let gps_manager = GpsManager::new();
 
-            gps_manager.set_location_callback({
-                let repaint_ctx = repaint_ctx.clone();
-                move |location: GpsLocation| {
-                    let _ = gps_tx.send(location);
-                    repaint_ctx.request_repaint();
-                }
-            });
-
             gps_manager
                 .start_location_updates()
                 .expect("Failed to start GPS");
