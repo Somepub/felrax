@@ -7,9 +7,7 @@ use crate::{
     },
     plugin::PluginError,
 };
-
 use galileo::Map;
-
 use std::sync::mpsc::{self, Receiver, Sender};
 
 #[derive(Debug, Clone)]
@@ -19,23 +17,12 @@ pub enum DispatcherEvent {
     Input(InputEvent),
 }
 
-pub struct MapDispatcher {
+#[derive(Clone)]
+pub struct DispatcherHandle {
     tx: Sender<DispatcherEvent>,
-    rx: Receiver<DispatcherEvent>,
-    controller: MapController,
 }
 
-impl MapDispatcher {
-    pub fn new(controller: MapController) -> Self {
-        let (tx, rx) = mpsc::channel();
-
-        Self { tx, rx, controller }
-    }
-
-    pub fn sender(&self) -> Sender<DispatcherEvent> {
-        self.tx.clone()
-    }
-
+impl DispatcherHandle {
     pub fn dispatch(&self, event: DispatcherEvent) {
         let _ = self.tx.send(event);
     }
@@ -48,6 +35,28 @@ impl MapDispatcher {
         self.dispatch(DispatcherEvent::Input(InputEvent::Interaction(
             interaction_input,
         )));
+    }
+}
+
+pub struct MapDispatcher {
+    handle: DispatcherHandle,
+    rx: Receiver<DispatcherEvent>,
+    controller: MapController,
+}
+
+impl MapDispatcher {
+    pub fn new(controller: MapController) -> Self {
+        let (tx, rx) = mpsc::channel();
+
+        Self {
+            handle: DispatcherHandle { tx },
+            rx,
+            controller,
+        }
+    }
+
+    pub fn handle(&self) -> DispatcherHandle {
+        self.handle.clone()
     }
 
     pub fn controller(&self) -> &MapController {

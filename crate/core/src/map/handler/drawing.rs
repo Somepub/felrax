@@ -141,6 +141,7 @@ impl UserEventHandler for DrawingHandler {
         };
 
         self.dispatcher
+            .handle()
             .dispatch_feature(FeatureInput::Add { feature });
 
         EventPropagation::Stop

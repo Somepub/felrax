@@ -111,6 +111,7 @@ impl UserEventHandler for MilGraphicHandler {
         };
 
         self.dispatcher
+            .handle()
             .dispatch_feature(FeatureInput::Add { feature });
 
         EventPropagation::Stop
