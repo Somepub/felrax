@@ -24,18 +24,8 @@ pub enum MapError {
     Envelope(#[from] EnvelopeError),
 }
 
-pub fn create_renderer() -> MapRenderer {
-    MapRenderer::new()
-}
-
-pub fn create_controller(
-    overlay: MapStateHandle,
-    device: crate::device::Device,
-    plugin_bus: Option<NetworkBus>,
-) -> MapController {
-    let renderer = create_renderer();
-
-    MapController::new(overlay, renderer, device, plugin_bus)
+pub fn create_controller(device: crate::device::Device) -> MapController {
+    MapController::new(device)
 }
 
 pub fn screen_points_to_symbol_diameter_px(map: &Map, points: f32) -> f32 {

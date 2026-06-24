@@ -1,10 +1,12 @@
 use crate::{
     felrax_message::Envelope,
-    map::controller::{
-        ControllerResult, FeatureInput, GpsReceiver, InputEvent, InputReceiver, InteractionInput,
-        MapController, NetworkReceiver,
+    map::{
+        MapError,
+        controller::{
+            ControllerResult, FeatureInput, GpsReceiver, InputEvent, InputReceiver,
+            InteractionInput, MapController, NetworkReceiver,
+        },
     },
-    network::NetworkError,
     platform::gps::GpsLocation,
 };
 use galileo::Map;
@@ -67,7 +69,7 @@ impl Dispatcher {
         &mut self.controller
     }
 
-    pub fn process_queued(&mut self, map: &mut Map) -> Result<ControllerResult, NetworkError> {
+    pub fn process_queued(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
         let mut result = ControllerResult::unchanged();
 
         while let Ok(event) = self.rx.try_recv() {
@@ -83,7 +85,7 @@ impl Dispatcher {
         &mut self,
         map: &mut Map,
         event: DispatcherEvent,
-    ) -> Result<ControllerResult, NetworkError> {
+    ) -> Result<ControllerResult, MapError> {
         match event {
             DispatcherEvent::Gps(gps) => self.controller.receive_gps(map, gps),
             DispatcherEvent::Network(env) => self.controller.receive_network(map, env),

@@ -39,7 +39,7 @@ impl FeatureReceiver for MapController {
 
                 let render = self.renderer.render(
                     map,
-                    &self.overlay,
+                    &self.map_state,
                     RenderEvent::PliLocation(PliLocationUpdate {
                         uid: feature.uid,
                         callsign: pli.callsign,
@@ -58,7 +58,7 @@ impl FeatureReceiver for MapController {
             _ => {
                 let render = self.renderer.render(
                     map,
-                    &self.overlay,
+                    &self.map_state,
                     RenderEvent::AddFeature {
                         feature,
                         source: if local {
@@ -85,7 +85,7 @@ impl FeatureReceiver for MapController {
     ) -> Result<ControllerResult, MapError> {
         let render =
             self.renderer
-                .render(map, &self.overlay, RenderEvent::RemoveFeature { uid })?;
+                .render(map, &self.map_state, RenderEvent::RemoveFeature { uid })?;
 
         Ok(ControllerResult {
             map_changed: render.map_changed,

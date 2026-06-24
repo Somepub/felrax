@@ -36,7 +36,7 @@ impl ChatReceiver for MapController {
             .map(|t| t.seconds as u64)
             .unwrap_or_else(|| now_ts().seconds as u64);
 
-        let pushed = self.overlay.read().chat.write().push_message(
+        let pushed = self.map_state.read().chat.write().push_message(
             env.sender_uid.clone(),
             ChatMessage {
                 uid: msg.uid,
@@ -52,7 +52,7 @@ impl ChatReceiver for MapController {
 
         let render = self.renderer.render(
             map,
-            &self.overlay,
+            &self.map_state,
             RenderEvent::SetPliUnread {
                 uid: env.sender_uid.clone(),
                 unread: true,

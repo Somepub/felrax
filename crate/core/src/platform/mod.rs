@@ -4,7 +4,7 @@ pub mod gps;
 pub mod ime;
 pub mod ipc;
 
-use crate::{dispatcher::DispatcherHandle, network::bus::NetworkBus};
+use crate::{device::Device, dispatcher::DispatcherHandle, network::bus::NetworkBus};
 use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 
@@ -21,16 +21,20 @@ pub struct PlatformContext {
     pub network: Arc<NetworkBus>,
 }
 
+impl Default for PlatformContext {
+    fn default() -> Self {
+        Self {
+            network: Arc::new(NetworkBus::new(&Device::new())),
+            dispatcher: DispatcherHandle::clone(),
+        }
+    }
+}
+
 static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
 
 pub fn init_platform_context() -> PlatformContextHandle {
     PLATFORM_CONTEXT
-        .get_or_init(|| {
-            Arc::new(PlatformContext {
-                network: Arc::new(NetworkBus::new(Device::new())),
-                dispatcher: DispatcherHandle::new(),
-            })
-        })
+        .get_or_init(|| Arc::new(PlatformContext::default()))
         .clone()
 }
 

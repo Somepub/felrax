@@ -21,12 +21,12 @@
           //"target": "aarch64-linux-android",
 
           "buildScripts": {
-            "enable": false,
+            "enable": true,
           },
         },
 
         "procMacro": {
-          "enable": false,
+          "enable": true,
         },
       },
     },

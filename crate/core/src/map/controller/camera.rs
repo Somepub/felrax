@@ -30,7 +30,7 @@ impl CameraReceiver for MapController {
 
 impl MapController {
     fn receive_stream(&mut self, stream: StreamAnnounce) -> Result<ControllerResult, MapError> {
-        self.overlay
+        self.map_state
             .write()
             .active_streams
             .insert(stream.stream_uid.clone(), stream);
@@ -58,7 +58,7 @@ impl MapController {
             return Ok(ControllerResult::unchanged());
         }
 
-        self.overlay.write().pending_iroh_signals.push(signal);
+        self.map_state.write().pending_iroh_signals.push(signal);
 
         Ok(ControllerResult {
             map_changed: false,

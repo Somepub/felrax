@@ -103,7 +103,7 @@ pub struct Device {
     pub manual_interval_seconds: u32,
     #[serde(default = "default_groups")]
     pub groups: HashMap<String, Group>,
-    #[cfg(any(target_os = "android", feature = "wasm"))]
+    #[cfg(target_os = "android")]
     #[serde(default)]
     pub screen_orientation: ScreenOrientation,
 }
