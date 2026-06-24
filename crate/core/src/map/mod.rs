@@ -7,11 +7,7 @@ pub mod query;
 pub mod renderer;
 pub mod state;
 
-use crate::{
-    envelope::EnvelopeError,
-    map::{feature::FeatureError, renderer::MapRenderer, state::MapStateHandle},
-    network::bus::NetworkBus,
-};
+use crate::{envelope::EnvelopeError, map::feature::FeatureError};
 pub use controller::MapController;
 use galileo::Map;
 use thiserror::Error;
@@ -22,10 +18,6 @@ pub enum MapError {
     Feature(#[from] FeatureError),
     #[error(transparent)]
     Envelope(#[from] EnvelopeError),
-}
-
-pub fn create_controller(device: crate::device::Device) -> MapController {
-    MapController::new(device)
 }
 
 pub fn screen_points_to_symbol_diameter_px(map: &Map, points: f32) -> f32 {

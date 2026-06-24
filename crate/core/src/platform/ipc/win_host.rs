@@ -32,7 +32,7 @@ pub fn run_host_ipc(bus: Arc<NetworkBus>) -> io::Result<()> {
             .name("ipc-host-broadcaster".into())
             .spawn(move || {
                 loop {
-                    if let Some(evt_bytes) = bus.try_poll_event_bytes() {
+                    if let Some(evt_bytes) = bus.try_recv_outbound_bytes() {
                         let mut frame = Vec::with_capacity(1 + evt_bytes.len());
                         frame.push(0x02);
                         frame.extend_from_slice(&evt_bytes);
@@ -115,7 +115,7 @@ fn host_read_loop(
             continue;
         }
 
-        let ack_bytes = bus.submit_message(&frame[1..]);
+        let ack_bytes = bus.receive_bytes(&frame[1..]);
         let mut out = Vec::with_capacity(1 + ack_bytes.len());
         out.push(0x01);
         out.extend_from_slice(&ack_bytes);

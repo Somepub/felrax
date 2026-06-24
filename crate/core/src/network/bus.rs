@@ -1,5 +1,4 @@
 use crate::{
-    device::Device,
     envelope::EnvelopeError,
     felrax_message::{Ack, Envelope, Version, envelope},
     group::UNSET,
@@ -18,36 +17,27 @@ pub struct NetworkBus {
 }
 
 struct Inner {
-    tx_command: Sender<Envelope>,
-    rx_command: Receiver<Envelope>,
-    tx_event: Sender<Vec<u8>>,
-    rx_event: Receiver<Vec<u8>>,
+    tx_inbound: Sender<Envelope>,
+    rx_inbound: Receiver<Envelope>,
+    tx_outbound: Sender<Vec<u8>>,
+    rx_outbound: Receiver<Vec<u8>>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
-    device: RwLock<Device>,
 }
 
 impl NetworkBus {
-    pub fn new(device: &Device) -> Self {
-        let (tx_command, rx_command) = unbounded::<Envelope>();
-        let (tx_event, rx_event) = bounded::<Vec<u8>>(64);
+    pub fn new() -> Self {
+        let (tx_inbound, rx_inbound) = unbounded::<Envelope>();
+        let (tx_outbound, rx_outbound) = bounded::<Vec<u8>>(64);
 
         Self {
             inner: Arc::new(Inner {
-                tx_command,
-                rx_command,
-
-                tx_event,
-                rx_event,
-
+                tx_inbound,
+                rx_inbound,
+                tx_outbound,
+                rx_outbound,
                 on_wake: RwLock::new(None),
-
-                device: RwLock::new(device.clone()),
             }),
         }
-    }
-
-    pub fn update_device(&self, device: &Device) {
-        *self.inner.device.write() = device.clone();
     }
 
     pub fn set_wake_hook(&self, f: impl Fn() + Send + Sync + 'static) {
@@ -61,109 +51,94 @@ impl NetworkBus {
     }
 
     fn decode_envelope(&self, bytes: &[u8]) -> Result<Envelope, NetworkError> {
-        Envelope::decode(bytes).map_err(|dec_err| EnvelopeError::Decode(dec_err.to_string()).into())
+        Envelope::decode(bytes).map_err(|e| EnvelopeError::Decode(e.to_string()).into())
     }
 
     fn encode_envelope(&self, env: &Envelope) -> Result<Vec<u8>, NetworkError> {
         let mut out = Vec::with_capacity(env.encoded_len());
 
         env.encode(&mut out)
-            .map_err(|enc_err| EnvelopeError::Encode(enc_err.to_string()).into())
-            .and_then(|()| Ok(out))
+            .map_err(|e| EnvelopeError::Encode(e.to_string()))?;
+
+        Ok(out)
     }
 
-    pub fn submit_message(&self, bytes: &[u8]) -> Vec<u8> {
-        let env = match self.decode_envelope(bytes) {
-            Ok(env) => env,
-            Err(error) => {
-                error!("Failed to decode envelope: {}", error);
-
-                return self.encode_ack_envelope("", false);
-            }
-        };
-
-        debug!("submit_message: {:?}", env);
-
-        match env.body {
-            Some(envelope::Body::Command(_)) => {}
-            _ => {
-                error!("Invalid envelope body: {:?}", env.body);
-
-                return self.encode_ack_envelope(&env.uid, false);
-            }
-        }
-
-        if env.group != UNSET {
-            let device = self.inner.device.read();
-
-            let receives = device
-                .groups
-                .values()
-                .any(|group| group.enabled && group.receive && group.id == env.group);
-
-            if !receives {
-                debug!(
-                    "Dropping envelope {} — group {} not in receive list",
-                    env.uid, env.group
-                );
-
-                return self.encode_ack_envelope(&env.uid, true);
-            }
-        }
-
-        if self.inner.tx_command.send(env.clone()).is_err() {
-            error!("Failed to send envelope");
-
-            return self.encode_ack_envelope(&env.uid, false);
-        }
-
-        self.wake();
-
-        self.encode_ack_envelope(&env.uid, true)
-    }
-
-    pub fn try_recv_command(&self) -> Option<Envelope> {
-        self.inner.rx_command.try_recv().ok()
-    }
-
-    pub fn publish_event(&self, env: Envelope) {
-        debug!(
-            "Publishing event: {} {:?}",
-            env.uid,
-            env.body.as_ref().unwrap()
-        );
-
-        match self.encode_envelope(&env) {
-            Ok(bytes) => {
-                let _ = self.inner.tx_event.try_send(bytes);
-            }
-            Err(e) => {
-                error!("Failed to encode envelope: {} {}", env.uid, e);
-            }
-        }
-    }
-
-    pub fn try_poll_event_bytes(&self) -> Option<Vec<u8>> {
-        self.inner.rx_event.try_recv().ok()
-    }
-
-    fn encode_ack_envelope(&self, uid: &str, ok: bool) -> Vec<u8> {
+    fn encode_ack(&self, uid: &str, ok: bool) -> Vec<u8> {
         let env = Envelope {
             version: Version::Version1 as i32,
             uid: uid.to_string(),
             ts: Some(now_ts()),
             sender_uid: "host".to_string(),
             group: UNSET,
+
             body: Some(envelope::Body::Ack(Ack {
                 uid: uid.to_string(),
                 ok,
             })),
         };
 
-        self.encode_envelope(&env).ok().unwrap_or_default()
+        self.encode_envelope(&env).unwrap_or_default()
+    }
+}
+
+// Incoming
+impl NetworkBus {
+    pub fn receive_bytes(&self, bytes: &[u8]) -> Vec<u8> {
+        let env = match self.decode_envelope(bytes) {
+            Ok(env) => env,
+
+            Err(err) => {
+                error!("Failed to decode envelope: {}", err);
+
+                return self.encode_ack("", false);
+            }
+        };
+
+        debug!("Received envelope: {}", env.uid);
+
+        match env.body {
+            Some(envelope::Body::Command(_)) => {}
+
+            _ => {
+                error!("Invalid envelope body: {:?}", env.body);
+
+                return self.encode_ack(&env.uid, false);
+            }
+        }
+
+        if self.inner.tx_inbound.send(env.clone()).is_err() {
+            error!("Failed to queue inbound envelope");
+
+            return self.encode_ack(&env.uid, false);
+        }
+
+        self.wake();
+
+        self.encode_ack(&env.uid, true)
     }
 
-    pub fn device(&self) -> Device {
-        self.inner.device.read().clone()
+    pub fn try_recv_inbound(&self) -> Option<Envelope> {
+        self.inner.rx_inbound.try_recv().ok()
+    }
+}
+
+// Outgoing
+impl NetworkBus {
+    pub fn send_envelope(&self, env: Envelope) {
+        debug!("Sending envelope: {} {:?}", env.uid, env.body.as_ref(),);
+
+        match self.encode_envelope(&env) {
+            Ok(bytes) => {
+                let _ = self.inner.tx_outbound.try_send(bytes);
+            }
+
+            Err(err) => {
+                error!("Failed to encode envelope {}: {}", env.uid, err,);
+            }
+        }
+    }
+
+    pub fn try_recv_outbound_bytes(&self) -> Option<Vec<u8>> {
+        self.inner.rx_outbound.try_recv().ok()
     }
 }

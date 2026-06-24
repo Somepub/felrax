@@ -11,7 +11,6 @@ pub mod android_ime;
 pub mod bbox;
 #[cfg(feature = "native")]
 pub mod camera;
-pub mod device;
 pub mod dispatcher;
 pub mod envelope;
 pub mod group;
@@ -20,6 +19,7 @@ pub mod milgraphics;
 pub mod milsymbol;
 pub mod network;
 pub mod platform;
+pub mod profile;
 pub mod text;
 #[cfg(feature = "native")]
 pub mod util;

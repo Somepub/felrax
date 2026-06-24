@@ -14,27 +14,14 @@ use short_uuid::short;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::util::input::chat_input;
-use crate::util::plugin::publish_chat_message;
-
 pub struct Chat {
-    overlay_state: OverlayHandle,
     input_buffer: String,
-    device: Device,
-    plugin_bus: Option<Arc<PluginBus>>,
 }
 
 impl Chat {
-    pub fn new(
-        overlay_state: OverlayHandle,
-        device: Device,
-        plugin_bus: Option<Arc<PluginBus>>,
-    ) -> Self {
+    pub fn new() -> Self {
         Self {
-            overlay_state,
             input_buffer: String::new(),
-            device,
-            plugin_bus,
         }
     }
 

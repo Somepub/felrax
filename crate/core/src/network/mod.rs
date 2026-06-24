@@ -15,7 +15,7 @@ pub enum NetworkError {
 }
 
 pub fn publish(env: Envelope) {
-    let ctx = get_platform_context().expect("platform context not initialized");
+    let ctx = get_platform_context();
 
-    ctx.network.publish_event(env);
+    ctx.network.send_envelope(env);
 }

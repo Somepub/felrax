@@ -36,7 +36,7 @@ pub fn get_max_fps() -> i32 {
 
 use std::sync::Mutex;
 
-use crate::network::bus::NetworkBus;
+use crate::network::{self, bus::NetworkBus};
 
 static PREVIEW_NAL_TX: Mutex<Option<crossbeam_channel::Sender<Vec<u8>>>> = Mutex::new(None);
 
@@ -107,5 +107,5 @@ pub fn announce_stream(
         })),
     };
 
-    bus.publish_event(env);
+    network::publish(env);
 }
