@@ -23,15 +23,12 @@ pub struct PlatformContext {
 
 static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
 
-pub fn init_platform_context(
-    dispatcher: DispatcherHandle,
-    network: Arc<NetworkBus>,
-) -> PlatformContextHandle {
+pub fn init_platform_context() -> PlatformContextHandle {
     PLATFORM_CONTEXT
         .get_or_init(|| {
             Arc::new(PlatformContext {
-                dispatcher,
-                network,
+                network: Arc::new(NetworkBus::new(Device::new())),
+                dispatcher: DispatcherHandle::new(),
             })
         })
         .clone()
