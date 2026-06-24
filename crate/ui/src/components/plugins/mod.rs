@@ -1,17 +1,17 @@
 use eframe::egui::{Align2, Ui, Window};
-use felrax_core::plugin::discover::{DiscoveredPlugin, PluginDiscovery};
+use felrax_core::platform::extensions::{Extension, ExtensionManager};
 
 use crate::components::UiStateHandle;
 use crate::storage::AppStorage;
 
 pub struct Plugins {
-    plugins: Vec<DiscoveredPlugin>,
+    plugins: Vec<Extension>,
     menu_state: UiStateHandle,
 }
 
 impl Plugins {
     pub fn new(menu_state: UiStateHandle) -> Self {
-        let plugins = PluginDiscovery::discover_plugins();
+        let plugins = ExtensionManager::discover();
 
         Self {
             plugins,
@@ -28,7 +28,7 @@ impl Plugins {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
                 if ui.button("Refresh").clicked() {
-                    self.plugins = PluginDiscovery::discover_plugins();
+                    self.plugins = ExtensionManager::discover();
                 }
 
                 if ui.button("Cancel").clicked() {
@@ -49,10 +49,10 @@ impl Plugins {
                         ui.horizontal(|ui| {
                             if ui.checkbox(&mut checked, "").changed() {
                                 if checked {
-                                    PluginDiscovery::start_plugin(plugin);
+                                    ExtensionManager::start(plugin);
                                     storage.enable_plugin(plugin.id.clone());
                                 } else {
-                                    PluginDiscovery::stop_plugin(plugin);
+                                    ExtensionManager::stop(plugin);
                                     storage.disable_plugin(&plugin.id);
                                 }
                             }

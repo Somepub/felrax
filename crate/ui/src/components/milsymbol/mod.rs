@@ -6,7 +6,7 @@ use eframe::egui::{
 
 use crate::components::smart_sidebar::MilSymbolDragPayload;
 use felrax_core::{
-    map::handler::marker::MarkerMetaHandle,
+    map::handler::marker::MarkerStateHandle,
     milsymbol::{
         CONTEXT_VALUES, DStandard, ECHELON_VALUES, HQ_TF_DUMMY_VALUES, LEADERSHIP_VALUES,
         MOBILITY_VALUES, MainIconRow, MainIconThumbKey, MilSymbol, MilSymbolBuilderState,
@@ -17,11 +17,11 @@ use felrax_core::{
 };
 
 pub struct MilSymbolBuilder {
-    marker_meta: MarkerMetaHandle,
+    marker_meta: MarkerStateHandle,
 }
 
 impl MilSymbolBuilder {
-    pub fn new(marker_meta: MarkerMetaHandle) -> Self {
+    pub fn new(marker_meta: MarkerStateHandle) -> Self {
         Self { marker_meta }
     }
 
@@ -30,19 +30,15 @@ impl MilSymbolBuilder {
             d.insert_temp(Id::new("ms_thumb_budget"), 0usize);
         });
 
-        let mut state = self
-            .marker_meta
-            .read()
-            .milsymbol_builder
-            .clone()
-            .unwrap_or_default();
+        let mut state = {
+            let meta = self.marker_meta.read();
+            meta.milsymbol_builder.clone().unwrap_or_default()
+        };
 
         let mut changed = false;
 
         ui.vertical(|ui| {
-            ui.set_max_width(25.0);
-
-            ui.add_space(4.0);
+            ui.set_max_width(260.0);
 
             changed |= self.show_standard(ui, &mut state);
             changed |= self.show_symbol_fields(ui, &mut state);
@@ -52,9 +48,6 @@ impl MilSymbolBuilder {
             ui.separator();
 
             changed |= self.show_text_amplifiers(ui, &mut state);
-
-            ui.add_space(8.0);
-            ui.separator();
         });
 
         let sidc = state.to_sidc();
@@ -62,7 +55,7 @@ impl MilSymbolBuilder {
         if changed {
             let mut meta = self.marker_meta.write();
             meta.milsymbol_builder = Some(state.clone());
-            meta.sidc = Some(sidc.clone());
+            meta.set_sidc(sidc.clone());
         }
 
         let label = selected_main_icon_label(&state);
@@ -71,8 +64,10 @@ impl MilSymbolBuilder {
 
     fn show_standard(&self, ui: &mut Ui, state: &mut MilSymbolBuilderState) -> bool {
         let mut changed = false;
+
         ui.horizontal(|ui| {
             ui.label("Standard:");
+
             ComboBox::from_id_salt("ms_std")
                 .selected_text(match state.standard {
                     DStandard::App6D => "APP-6D",
@@ -82,11 +77,13 @@ impl MilSymbolBuilder {
                     changed |= ui
                         .selectable_value(&mut state.standard, DStandard::App6D, "APP-6D")
                         .changed();
+
                     changed |= ui
                         .selectable_value(&mut state.standard, DStandard::MilStd2525D, "2525D")
                         .changed();
                 });
         });
+
         changed
     }
 
@@ -113,6 +110,7 @@ impl MilSymbolBuilder {
         let ctx = state.context;
         let ss = state.symbol_set.clone();
         let em = state.echelon_mobility.clone();
+
         changed |= value_combo_char_with_thumb(
             ui,
             "ms_sid",
@@ -126,6 +124,7 @@ impl MilSymbolBuilder {
         let ctx = state.context;
         let sid = state.sid;
         let em = state.echelon_mobility.clone();
+
         changed |= symbol_set_combo_with_thumb(ui, &mut state.symbol_set, std, move |v| {
             make_preview_sidc(ctx, sid, v, status, hq, &em)
         });
@@ -134,6 +133,7 @@ impl MilSymbolBuilder {
         let sid = state.sid;
         let ss = state.symbol_set.clone();
         let em = state.echelon_mobility.clone();
+
         changed |= value_combo_char_with_thumb(
             ui,
             "ms_status",
@@ -148,6 +148,7 @@ impl MilSymbolBuilder {
         let sid = state.sid;
         let ss = state.symbol_set.clone();
         let em = state.echelon_mobility.clone();
+
         changed |= value_combo_char_with_thumb(
             ui,
             "ms_hqtf",
@@ -164,6 +165,7 @@ impl MilSymbolBuilder {
         let ss2 = state.symbol_set.clone();
         let status = state.status;
         let hq = state.hq_tf_dummy;
+
         changed |= echelon_mobility_combo_with_thumb(
             ui,
             &mut state.echelon_mobility,
@@ -183,9 +185,10 @@ impl MilSymbolBuilder {
 
         ui.horizontal(|ui| {
             ui.label("Main icon:");
+
             ComboBox::from_id_salt("ms_main_icon")
                 .selected_text(selected_text)
-                .width(25.0)
+                .width(220.0)
                 .show_ui(ui, |ui| {
                     let mut shown = 0usize;
 
@@ -193,18 +196,17 @@ impl MilSymbolBuilder {
                         if row.symbol_set != state.symbol_set {
                             continue;
                         }
+
                         if !search.is_empty() && !row.path.to_ascii_lowercase().contains(&search) {
                             continue;
                         }
 
                         if shown > 300 {
-                            ui.label("aEUR|too many results (refine search)");
+                            ui.label("Too many results; refine search");
                             break;
                         }
 
-                        let clicked = self.main_icon_row_ui(ui, state, row);
-
-                        if clicked {
+                        if self.main_icon_row_ui(ui, state, row) {
                             state.main_icon_code6 = row.code6.to_string();
                             changed = true;
                             ui.close();
@@ -230,19 +232,16 @@ impl MilSymbolBuilder {
         row: &'static MainIconRow,
     ) -> bool {
         let selected = state.main_icon_code6 == row.code6;
-
         let mut tex: Option<TextureHandle> = None;
 
         if let Some(k) = MainIconThumbKey::from_state_and_row(state, row.code6) {
             let tk = Id::new(k.texture_name());
 
-            let cached: Option<TextureHandle> = ui.ctx().data(|d| d.get_temp(tk));
-
-            if let Some(t) = cached {
+            if let Some(t) = ui.ctx().data(|d| d.get_temp(tk)) {
                 tex = Some(t);
             } else {
                 let budget_key = Id::new("ms_thumb_budget");
-                let used: usize = ui.ctx().data(|d| d.get_temp(budget_key).unwrap_or(0usize));
+                let used: usize = ui.ctx().data(|d| d.get_temp(budget_key).unwrap_or(0));
 
                 if used < 4 {
                     let sidc = k.sidc();
@@ -252,18 +251,23 @@ impl MilSymbolBuilder {
                         text_fields: TextFields::default(),
                         ..Default::default()
                     };
+
                     let sym = MilSymbol::with_options(&sidc, opts);
+
                     let img = rasterize_svg(sym.as_svg(), 32, 32).unwrap_or_else(|| {
                         ColorImage::from_rgba_unmultiplied([32, 32], &[0u8; 32 * 32 * 4])
                     });
+
                     let t = ui
                         .ctx()
                         .load_texture(k.texture_name(), img, TextureOptions::LINEAR);
+
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(tk, t.clone());
                         let u: usize = d.get_temp(budget_key).unwrap_or(0);
                         d.insert_temp(budget_key, u + 1);
                     });
+
                     tex = Some(t);
                     ui.ctx().request_repaint();
                 } else {
@@ -276,6 +280,7 @@ impl MilSymbolBuilder {
             let rect = ui
                 .allocate_exact_size(Vec2::new(32.0, 32.0), Sense::hover())
                 .0;
+
             if let Some(t) = tex.as_ref() {
                 ui.put(
                     rect,
@@ -287,6 +292,7 @@ impl MilSymbolBuilder {
             } else {
                 ui.put(rect, Spinner::new());
             }
+
             ui.selectable_label(selected, row.path)
         });
 
@@ -303,152 +309,128 @@ impl MilSymbolBuilder {
                     .id_salt("ms_text_fields_scroll")
                     .max_height(260.0)
                     .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            let text_state = &mut state.text;
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.quantity",
-                                "Quantity",
-                                &mut text_state.quantity
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.reinforced_reduced",
-                                "Reinforced/Reduced",
-                                &mut text_state.reinforced_reduced
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.staff_comments",
-                                "Staff comments",
-                                &mut text_state.staff_comments
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.additional_information",
-                                "Additional information",
-                                &mut text_state.additional_information
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.evaluation_rating",
-                                "Evaluation rating",
-                                &mut text_state.evaluation_rating
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.combat_effectiveness",
-                                "Combat effectiveness",
-                                &mut text_state.combat_effectiveness
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.signature_equipment",
-                                "Signature equipment",
-                                &mut text_state.signature_equipment
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.higher_formation",
-                                "Higher formation",
-                                &mut text_state.higher_formation
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.hostile",
-                                "Hostile",
-                                &mut text_state.hostile
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.iff_sif",
-                                "IFF/SIF",
-                                &mut text_state.iff_sif
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.sigint",
-                                "SIGINT",
-                                &mut text_state.sigint
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.unique_designation",
-                                "Unique designation",
-                                &mut text_state.unique_designation
-                            );
-                            changed |=
-                                label_input!(ui, "ms_text.type", "Type", &mut text_state.type_);
-                            changed |= label_input!(ui, "ms_text.dtg", "DTG", &mut text_state.dtg);
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.altitude_depth",
-                                "Altitude/Depth",
-                                &mut text_state.altitude_depth
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.location",
-                                "Location",
-                                &mut text_state.location
-                            );
-                            changed |=
-                                label_input!(ui, "ms_text.speed", "Speed", &mut text_state.speed);
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.special_headquarters",
-                                "Special HQ",
-                                &mut text_state.special_headquarters
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.platform_type",
-                                "Platform type",
-                                &mut text_state.platform_type
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.equipment_teardown_time",
-                                "Equipment teardown time",
-                                &mut text_state.equipment_teardown_time
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.common_identifier",
-                                "Common identifier",
-                                &mut text_state.common_identifier
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.auxiliary_equipment_indicator",
-                                "Aux equipment indicator",
-                                &mut text_state.auxiliary_equipment_indicator
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.headquarters_element",
-                                "HQ element",
-                                &mut text_state.headquarters_element
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.installation_composition",
-                                "Installation composition",
-                                &mut text_state.installation_composition
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.guarded_unit",
-                                "Guarded unit",
-                                &mut text_state.guarded_unit
-                            );
-                            changed |= label_input!(
-                                ui,
-                                "ms_text.special_designator",
-                                "Special designator",
-                                &mut text_state.special_designator
-                            );
-                        });
+                        let text = &mut state.text;
+
+                        changed |=
+                            label_input!(ui, "ms_text.quantity", "Quantity", &mut text.quantity);
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.reinforced_reduced",
+                            "Reinforced/Reduced",
+                            &mut text.reinforced_reduced
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.staff_comments",
+                            "Staff comments",
+                            &mut text.staff_comments
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.additional_information",
+                            "Additional information",
+                            &mut text.additional_information
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.evaluation_rating",
+                            "Evaluation rating",
+                            &mut text.evaluation_rating
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.combat_effectiveness",
+                            "Combat effectiveness",
+                            &mut text.combat_effectiveness
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.signature_equipment",
+                            "Signature equipment",
+                            &mut text.signature_equipment
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.higher_formation",
+                            "Higher formation",
+                            &mut text.higher_formation
+                        );
+                        changed |=
+                            label_input!(ui, "ms_text.hostile", "Hostile", &mut text.hostile);
+                        changed |=
+                            label_input!(ui, "ms_text.iff_sif", "IFF/SIF", &mut text.iff_sif);
+                        changed |= label_input!(ui, "ms_text.sigint", "SIGINT", &mut text.sigint);
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.unique_designation",
+                            "Unique designation",
+                            &mut text.unique_designation
+                        );
+                        changed |= label_input!(ui, "ms_text.type", "Type", &mut text.type_);
+                        changed |= label_input!(ui, "ms_text.dtg", "DTG", &mut text.dtg);
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.altitude_depth",
+                            "Altitude/Depth",
+                            &mut text.altitude_depth
+                        );
+                        changed |=
+                            label_input!(ui, "ms_text.location", "Location", &mut text.location);
+                        changed |= label_input!(ui, "ms_text.speed", "Speed", &mut text.speed);
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.special_headquarters",
+                            "Special HQ",
+                            &mut text.special_headquarters
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.platform_type",
+                            "Platform type",
+                            &mut text.platform_type
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.equipment_teardown_time",
+                            "Equipment teardown time",
+                            &mut text.equipment_teardown_time
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.common_identifier",
+                            "Common identifier",
+                            &mut text.common_identifier
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.auxiliary_equipment_indicator",
+                            "Aux equipment indicator",
+                            &mut text.auxiliary_equipment_indicator
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.headquarters_element",
+                            "HQ element",
+                            &mut text.headquarters_element
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.installation_composition",
+                            "Installation composition",
+                            &mut text.installation_composition
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.guarded_unit",
+                            "Guarded unit",
+                            &mut text.guarded_unit
+                        );
+                        changed |= label_input!(
+                            ui,
+                            "ms_text.special_designator",
+                            "Special designator",
+                            &mut text.special_designator
+                        );
                     });
             });
 
@@ -465,6 +447,7 @@ impl MilSymbolBuilder {
     ) {
         #[cfg(not(target_os = "android"))]
         let symbol_size = 64.0;
+
         #[cfg(target_os = "android")]
         let symbol_size = 128.0;
 
@@ -477,10 +460,10 @@ impl MilSymbolBuilder {
         };
 
         let symbol = MilSymbol::with_options(sidc, opts);
-
         let svg_markup = symbol
             .as_svg()
             .replace(r#"fill="black""#, r#"fill="white""#);
+
         let pixel_width = symbol.width().ceil() as u32;
         let pixel_height = symbol.height().ceil() as u32;
 
@@ -492,17 +475,20 @@ impl MilSymbolBuilder {
             return;
         };
 
-        let texture_handle =
-            ui.ctx()
-                .load_texture("milsym_preview", color_image, TextureOptions::LINEAR);
+        let texture = ui
+            .ctx()
+            .load_texture("milsym_preview", color_image, TextureOptions::LINEAR);
 
         let pixels_per_point = ui.ctx().pixels_per_point();
+
         #[cfg(target_os = "android")]
         let max_preview_height_px = 220.0_f32;
+
         #[cfg(not(target_os = "android"))]
         let max_preview_height_px = 120.0_f32;
 
-        let preview_scale = (max_preview_height_px / (pixel_height as f32)).min(1.0);
+        let preview_scale = (max_preview_height_px / pixel_height as f32).min(1.0);
+
         let display_size = Vec2::new(
             pixel_width as f32 * preview_scale / pixels_per_point,
             pixel_height as f32 * preview_scale / pixels_per_point,
@@ -515,10 +501,11 @@ impl MilSymbolBuilder {
 
         ui.dnd_drag_source(Id::new("milsym_preview_drag"), payload, |ui| {
             ui.add(Image::new(ImageSource::Texture(load::SizedTexture::new(
-                texture_handle.id(),
+                texture.id(),
                 display_size,
             ))));
-            ui.small("aSz Drag to sidebar");
+
+            ui.small("Drag to sidebar");
         });
     }
 }

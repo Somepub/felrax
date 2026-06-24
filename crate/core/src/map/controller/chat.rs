@@ -10,6 +10,25 @@ use crate::{
 };
 use galileo::Map;
 
+#[derive(Debug, Clone)]
+pub enum ChatInput {
+    Open {
+        uid: String,
+    },
+    Close,
+    SendMessage {
+        to_uid: String,
+        text: String,
+    },
+    ReceiveMessage {
+        from_uid: String,
+        message: ChatMessage,
+    },
+    MarkRead {
+        uid: String,
+    },
+}
+
 pub trait ChatReceiver {
     fn receive_chat(
         &mut self,
@@ -50,7 +69,7 @@ impl ChatReceiver for MapController {
             return Ok(ControllerResult::unchanged());
         }
 
-        let render = self.renderer.render(
+        let render = self.renderer.write().render(
             map,
             &self.map_state,
             RenderEvent::SetPliUnread {

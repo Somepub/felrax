@@ -3,10 +3,9 @@
     Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
 };
 use felrax_core::{
+    dispatcher::Dispatcher,
     map::{
-        LayerType, MapState, SelfPlacedHandle, ShapeFeature, ShapeStyle,
-        handler::marker::{MarkerMetaHandle, MarkerMode, feature_added_milsymbol, rasterize_svg},
-        layer::LayerManager,
+        handler::marker::{MarkerMode, MarkerStateHandle},
         screen_points_to_symbol_diameter_px,
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions},
@@ -494,14 +493,18 @@ pub struct SmartSidebarWidget;
 impl SmartSidebarWidget {
     pub fn show(
         ui: &mut Ui,
-        marker_meta: &MarkerMetaHandle,
-        layer_manager: &LayerManager,
+        marker_meta: &MarkerStateHandle,
+        dispatcher: &Dispatcher,
         map: &mut galileo::Map,
-        plugin_bus: Option<&felrax_core::plugin::bus::PluginBus>,
-        device_uid: &str,
-        self_placed: Option<&SelfPlacedHandle>,
     ) {
+        use felrax_core::{
+            felrax_message::{
+                Feature, MilSymbol as FeatureMilSymbol, Point, feature::Geom as FeatureGeom,
+            },
+            map::controller::FeatureInput,
+        };
         use galileo_types::cartesian::CartesianPoint2d as _;
+        use short_uuid::short;
 
         let items_id = Id::new("smart_sidebar_items");
         let settings_id = Id::new("smart_sidebar_settings");
@@ -509,6 +512,7 @@ impl SmartSidebarWidget {
         let mut items: Vec<SmartSidebarItem> = ui
             .ctx()
             .data_mut(|d| d.get_persisted(items_id).unwrap_or_default());
+
         let mut settings: SmartSidebarSettings = ui
             .ctx()
             .data_mut(|d| d.get_persisted(settings_id).unwrap_or_default());
@@ -525,6 +529,7 @@ impl SmartSidebarWidget {
 
         let map_rect = ui.max_rect();
         let map_drop_resp = ui.interact(map_rect, Id::new("milsym_map_drop"), Sense::hover());
+
         if let Some(payload) = map_drop_resp.dnd_release_payload::<MilSymbolDragPayload>() {
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
                 let screen_pt = galileo_types::cartesian::Point2::new(
@@ -533,68 +538,23 @@ impl SmartSidebarWidget {
                 );
 
                 if let Some(position) = map.view().screen_to_map(screen_pt) {
-                    let size = screen_points_to_symbol_diameter_px(map, 19.0) as f64;
-
-                    let opts = felrax_core::milsymbol::MilSymbolOptions {
-                        size,
-                        text_outline_color: "white".to_string(),
-                        text_outline_width: 12.0,
+                    let feature = Feature {
+                        uid: short!().to_string(),
+                        pos: Some(Point {
+                            lat: position.x(),
+                            lon: position.y(),
+                        }),
+                        geom: Some(FeatureGeom::Milsymbol(FeatureMilSymbol {
+                            sidc: payload.sidc.clone(),
+                        })),
                         ..Default::default()
                     };
-                    let sym = felrax_core::milsymbol::MilSymbol::with_options(&payload.sidc, opts);
 
-                    let w = sym.width().ceil() as u32;
-                    let h = sym.height().ceil() as u32;
+                    dispatcher
+                        .handle()
+                        .dispatch_feature(FeatureInput::Add { feature });
 
-                    if w > 0 && h > 0 {
-                        if let Some(image) = rasterize_svg(sym.as_svg(), w, h) {
-                            let (ax, ay) = sym.anchor();
-                            let anchor_x = ax as f32 / w as f32;
-                            let anchor_y = ay as f32 / h as f32;
-
-                            let marker_id = MapState::add_shape(
-                                layer_manager,
-                                map,
-                                LayerType::Marker,
-                                ShapeFeature {
-                                    geom: Geom::Point(position),
-                                    style: ShapeStyle::ScreenImage {
-                                        image,
-                                        anchor: Vector2::new(anchor_x, anchor_y),
-                                        size: Size::new(w, h),
-                                    },
-                                },
-                            );
-
-                            if let Some(bus) = plugin_bus {
-                                let device = bus.device();
-
-                                let groups = device.active_send_groups();
-                                if groups.is_empty() {
-                                    return;
-                                }
-
-                                let uid = marker_id.uuid_string();
-                                if let Some(sp) = self_placed {
-                                    sp.write().insert(marker_id, uid.clone());
-                                }
-                                for group_id in groups {
-                                    let env = feature_added_milsymbol(
-                                        device_uid,
-                                        &uid,
-                                        position.x(),
-                                        position.y(),
-                                        19.0f32,
-                                        &payload.sidc,
-                                        group_id,
-                                    );
-                                    bus.publish_event(env);
-                                }
-                            }
-
-                            map.redraw();
-                        }
-                    }
+                    map.redraw();
                 }
             }
         }

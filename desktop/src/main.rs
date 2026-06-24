@@ -1,14 +1,18 @@
 use eframe::egui::IconData;
 use felrax_core::{
-    map::{SelfPlacedHandle, create_default_handlers},
+    map::handler::{
+        drawing::create_draw_handler, marker::create_marker_handler,
+        selection::create_selection_handler,
+    },
     platform::{PlatformConfig, init_platform},
     text::init_text_service,
 };
-use felrax_egui::FelraxUi;
+use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
-use std::path::PathBuf;
+use parking_lot::RwLock;
+use std::{path::PathBuf, sync::Arc};
 
 fn load_icon() -> IconData {
     let icon_bytes = include_bytes!("../assets/felrax_logo.png");
@@ -39,13 +43,14 @@ fn main() {
 
     let profile_dir = PathBuf::from("./");
 
-    let platform = init_platform(
+    let mut platform = init_platform(
         profile_dir,
         PlatformConfig {
             gps: true,
             ipc: true,
         },
-    );
+    )
+    .expect("Failed to initialize platform");
 
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_checked(cache_path.clone())
@@ -54,15 +59,45 @@ fn main() {
 
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
-    let map = MapBuilder::default()
+    let mut map = MapBuilder::default()
         .with_latlon(59.437, 24.7536)
         .with_z_level(8)
         .with_layer(raster_layer)
         .build();
 
-    let self_placed: SelfPlacedHandle = Default::default();
+    platform
+        .dispatcher
+        .initialize(&mut map)
+        .expect("Failed to initialize map renderer");
+    let core_state = platform.dispatcher.map_state();
+    let renderer_handle = platform.dispatcher.renderer();
+    let dispatcher_handle = platform.dispatcher.handle();
 
-    let handlers = create_default_handlers(platform.dispatcher.clone(), self_placed.clone());
+    let (drawing, marker_meta) = {
+        let state = core_state.read();
+
+        (state.draw_meta.clone(), state.marker_meta.clone())
+    };
+    let menu_state = UiStateHandle::default();
+
+    let handlers: Vec<Box<dyn UserEventHandler>> = vec![
+        Box::new(create_draw_handler(dispatcher_handle.clone(), drawing)),
+        Box::new(create_marker_handler(
+            dispatcher_handle.clone(),
+            marker_meta,
+        )),
+        Box::new(create_selection_handler(
+            dispatcher_handle.clone(),
+            renderer_handle.clone(),
+            {
+                let core_state = core_state.clone();
+
+                move |uids| {
+                    *core_state.read().selected_features.write() = uids;
+                }
+            },
+        )),
+    ];
 
     let mut native_options = eframe::NativeOptions::default();
 
@@ -71,24 +106,27 @@ fn main() {
         .with_inner_size([1200.0, 800.0])
         .with_icon(load_icon());
 
+    let context = platform.context.clone();
+    let cache_path_for_app = cache_path.clone();
+    let mut dispatcher = Some(platform.dispatcher);
+
     galileo_egui::InitBuilder::new(map)
         .with_native_options(native_options)
         .with_logging(false)
-        .with_handlers(
-            handlers
-                .into_iter()
-                .map(|h| Box::new(h) as Box<dyn UserEventHandler>)
-                .collect(),
-        )
+        .with_handlers(handlers)
         .with_app_name("Felrax")
         .with_app_builder(move |map_state, cc| {
+            let dispatcher = dispatcher
+                .take()
+                .expect("App builder called more than once");
+
             Box::new(FelraxUi::new(
                 map_state,
-                platform.dispatcher.clone(),
+                dispatcher,
+                context.clone(),
                 cc,
-                platform.clone(),
-                cache_path.clone(),
-                self_placed.clone(),
+                cache_path_for_app.clone(),
+                menu_state.clone(),
             ))
         })
         .init()

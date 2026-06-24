@@ -7,23 +7,25 @@ mod network;
 
 use crate::{
     envelope::EnvelopeBuilder,
-    felrax_message::{Envelope, Feature},
+    felrax_message::{ChatMessage, Envelope, Feature, StreamAnnounce, StreamTransport},
     map::{
         MapError,
-        renderer::{MapRenderer, RenderEvent, RenderReceiver as _},
+        renderer::{MapRenderer, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
     network::publish,
     platform::gps::GpsLocation,
     profile::ProfileHandle,
+    util::time::now_ts,
 };
-pub use camera::CameraReceiver;
-pub use chat::ChatReceiver;
+pub use camera::{CameraInput, CameraReceiver};
+pub use chat::{ChatInput, ChatReceiver};
 pub use feature::FeatureReceiver;
 use galileo::Map;
 pub use gps::GpsReceiver;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput};
 pub use network::NetworkReceiver;
+use parking_lot::RwLock;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -60,7 +62,7 @@ pub enum CameraEvent {
 
 pub struct MapController {
     pub map_state: MapStateHandle,
-    pub renderer: MapRenderer,
+    pub renderer: RendererHandle,
     pub profile: ProfileHandle,
 }
 
@@ -68,13 +70,14 @@ impl MapController {
     pub fn new(profile: ProfileHandle) -> Self {
         Self {
             map_state: MapStateHandle::default(),
-            renderer: MapRenderer::new(),
+            renderer: RendererHandle::default(),
             profile,
         }
     }
 
     pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
         self.renderer
+            .write()
             .render(map, &self.map_state, RenderEvent::InitLayers)?;
 
         Ok(())
@@ -98,6 +101,50 @@ impl MapController {
 
     pub fn broadcast_pli(&self, gps: &GpsLocation) {
         self.broadcast(|group| EnvelopeBuilder::pli(&self.profile.read().identity, group, &gps));
+    }
+
+    pub fn broadcast_stream_announce(
+        &self,
+        uid: &str,
+        transport: StreamTransport,
+        is_active: bool,
+    ) {
+        self.broadcast(|group| {
+            let stream = StreamAnnounce {
+                stream_uid: uid.to_string(),
+                active: is_active,
+                transport: transport as i32,
+                stream_url: String::new(),
+                multicast_group: if transport == StreamTransport::RtpUdp {
+                    "239.255.42.99".to_string()
+                } else {
+                    String::new()
+                },
+                rtp_port: if transport == StreamTransport::RtpUdp {
+                    5004
+                } else {
+                    0
+                },
+                sender_ip: String::new(),
+            };
+
+            EnvelopeBuilder::stream_announce(&self.profile.read().identity, group, stream)
+        });
+    }
+
+    pub fn broadcast_chat_message(&self, to_uid: String, text: String, message_uid: String) {
+        self.broadcast(|group| {
+            EnvelopeBuilder::chat_message(
+                &self.profile.read().identity,
+                group,
+                ChatMessage {
+                    uid: message_uid.clone(),
+                    recipient_uid: to_uid.clone(),
+                    message: text.clone(),
+                    ts: Some(now_ts()),
+                },
+            )
+        });
     }
 
     pub fn broadcast<F>(&self, mut build: F)

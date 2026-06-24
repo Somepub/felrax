@@ -1,7 +1,6 @@
-use std::{ptr, slice};
-
-use felrax_core::plugin::ipc::ClientInner;
+use felrax_core::platform::ipc::ClientInner;
 use log::{debug, error};
+use std::{ptr, slice};
 
 pub const FELRAX_OK: i32 = 0;
 pub const FELRAX_NO_MSG: i32 = 1;

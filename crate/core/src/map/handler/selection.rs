@@ -1,6 +1,6 @@
 use crate::{
-    dispatcher::Dispatcher,
-    map::{controller::InteractionInput, query::FeatureQuery},
+    dispatcher::DispatcherHandle,
+    map::{controller::InteractionInput, renderer::RendererHandle},
 };
 use galileo::{
     Map,
@@ -11,7 +11,8 @@ pub struct SelectionHandler<F>
 where
     F: Fn(Vec<String>) + Send + Sync + 'static,
 {
-    dispatcher: Dispatcher,
+    dispatcher: DispatcherHandle,
+    renderer: RendererHandle,
     on_feature_selected: F,
 }
 
@@ -19,9 +20,14 @@ impl<F> SelectionHandler<F>
 where
     F: Fn(Vec<String>) + Send + Sync + 'static,
 {
-    pub fn new(dispatcher: Dispatcher, on_feature_selected: F) -> Self {
+    pub fn new(
+        dispatcher: DispatcherHandle,
+        renderer: RendererHandle,
+        on_feature_selected: F,
+    ) -> Self {
         Self {
             dispatcher,
+            renderer,
             on_feature_selected,
         }
     }
@@ -40,39 +46,36 @@ where
             return EventPropagation::Stop;
         };
 
-        let uids = FeatureQuery::features_at_position(
-            map,
-            &self.dispatcher.controller().renderer,
-            position,
-        );
-        let uids = uids.into_iter().map(|uid| uid.uid).collect::<Vec<_>>();
+        let uid = {
+            let renderer = self.renderer.read();
+            renderer.feature_at_position(map, position)
+        };
 
-        if uids.is_empty() {
+        let Some(uid) = uid else {
             self.dispatcher
-                .handle()
                 .dispatch_interaction(InteractionInput::ClearSelection);
 
             return EventPropagation::Propagate;
-        }
+        };
 
-        let selected = uids.clone();
+        let uids = vec![uid];
 
         self.dispatcher
-            .handle()
-            .dispatch_interaction(InteractionInput::Select { uids });
+            .dispatch_interaction(InteractionInput::Select { uids: uids.clone() });
 
-        (self.on_feature_selected)(selected);
+        (self.on_feature_selected)(uids);
 
         EventPropagation::Stop
     }
 }
 
 pub fn create_selection_handler<F>(
-    dispatcher: Dispatcher,
+    dispatcher: DispatcherHandle,
+    renderer: RendererHandle,
     on_feature_selected: F,
 ) -> SelectionHandler<F>
 where
     F: Fn(Vec<String>) + Send + Sync + 'static,
 {
-    SelectionHandler::new(dispatcher, on_feature_selected)
+    SelectionHandler::new(dispatcher, renderer, on_feature_selected)
 }

@@ -1,17 +1,17 @@
 use eframe::egui::{
     Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Ui,
 };
-use felrax_core::{device::Device, gps::GpsLocation};
+use felrax_core::{platform::gps::GpsLocation, profile::Identity};
 use parking_lot::RwLock;
 
 pub struct Info<'a> {
     gps: Option<&'a RwLock<GpsLocation>>,
-    device: Device,
+    identity: Identity,
 }
 
 impl<'a> Info<'a> {
-    pub fn new(gps: Option<&'a RwLock<GpsLocation>>, device: Device) -> Self {
-        Self { gps, device }
+    pub fn new(gps: Option<&'a RwLock<GpsLocation>>, identity: Identity) -> Self {
+        Self { gps, identity }
     }
 
     pub fn show(self, ui: &mut Ui) {
@@ -23,17 +23,17 @@ impl<'a> Info<'a> {
             .show(ui.ctx(), |ui| {
                 Frame::NONE
                     .fill(Color32::from_rgba_unmultiplied(0, 0, 0, 160))
-                    .corner_radius(CornerRadius::same(6.0 as u8))
-                    .inner_margin(Margin::symmetric(5 as i8, 4 as i8))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(5, 4))
                     .show(ui, |ui| {
                         ui.set_width(120.0);
 
-                        // TODO:: Maybe no clone or clone with Arc?
-                        self.row(ui, "CAL", self.device.callsign.clone());
+                        self.row(ui, "CAL", self.identity.callsign.clone());
 
                         let (lat_s, lon_s, spd_s, alt_s) = match self.gps.as_ref() {
                             Some(gps_lock) => {
                                 let gps = gps_lock.read();
+
                                 (
                                     format!("{:.6}", gps.latitude),
                                     format!("{:.6}", gps.longitude),
@@ -45,6 +45,7 @@ impl<'a> Info<'a> {
                                         .unwrap_or_else(|| "—".into()),
                                 )
                             }
+
                             None => ("-".into(), "-".into(), "-".into(), "-".into()),
                         };
 
@@ -63,6 +64,7 @@ impl<'a> Info<'a> {
                     .color(Color32::from_gray(160))
                     .size(11.0),
             );
+
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new(value).color(Color32::WHITE).size(13.0));
             });

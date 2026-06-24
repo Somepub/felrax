@@ -29,9 +29,10 @@ impl GpsReceiver for MapController {
 
         self.broadcast_pli(&gps);
 
-        let render = self
-            .renderer
-            .render(map, &self.map_state, RenderEvent::SelfLocation(gps))?;
+        let render =
+            self.renderer
+                .write()
+                .render(map, &self.map_state, RenderEvent::SelfLocation(gps))?;
 
         Ok(ControllerResult {
             map_changed: render.map_changed,

@@ -9,7 +9,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{LocationSource, ReportingRate, ScreenOrientation, Settings};
 use std::sync::Arc;
-pub use storage::{ProfileStorage, load_profile, save_profile};
+pub use storage::{ProfileStoreHandle, load_profile_store};
 
 pub type ProfileHandle = Arc<RwLock<LocalProfile>>;
 

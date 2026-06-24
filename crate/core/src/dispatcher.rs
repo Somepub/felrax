@@ -3,9 +3,10 @@ use crate::{
     map::{
         MapError,
         controller::{
-            ControllerResult, FeatureInput, GpsReceiver, InputEvent, InputReceiver,
-            InteractionInput, MapController, NetworkReceiver,
+            CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
+            InputReceiver, InteractionInput, MapController, NetworkReceiver,
         },
+        renderer::RendererHandle,
         state::MapStateHandle,
     },
     platform::gps::GpsLocation,
@@ -40,6 +41,14 @@ impl DispatcherHandle {
             interaction_input,
         )));
     }
+
+    pub fn dispatch_chat(&self, chat_input: ChatInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Chat(chat_input)));
+    }
+
+    pub fn dispatch_camera(&self, camera_input: CameraInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Camera(camera_input)));
+    }
 }
 
 pub struct Dispatcher {
@@ -57,6 +66,10 @@ impl Dispatcher {
             rx,
             controller,
         }
+    }
+
+    pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
+        self.controller.initialize(map)
     }
 
     pub fn handle(&self) -> DispatcherHandle {
@@ -77,6 +90,10 @@ impl Dispatcher {
 
     pub fn profile(&self) -> &ProfileHandle {
         &self.controller.profile
+    }
+
+    pub fn renderer(&self) -> &RendererHandle {
+        &self.controller.renderer
     }
 
     pub fn process_queued(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
