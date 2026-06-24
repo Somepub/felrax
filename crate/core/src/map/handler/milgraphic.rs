@@ -1,5 +1,5 @@
 ﻿use crate::{
-    dispatcher::Dispatcher,
+    dispatcher::DispatcherHandle,
     felrax_message::{Feature, MilGraphic, Point, feature::Geom},
     map::controller::FeatureInput,
     milgraphics::MilGraphicBuilderState,
@@ -47,12 +47,12 @@ impl GraphicMeta {
 }
 
 pub struct MilGraphicHandler {
-    dispatcher: Dispatcher,
+    dispatcher: DispatcherHandle,
     graphic_meta: GraphicMetaHandle,
 }
 
 impl MilGraphicHandler {
-    pub fn new(dispatcher: Dispatcher, graphic_meta: GraphicMetaHandle) -> Self {
+    pub fn new(dispatcher: DispatcherHandle, graphic_meta: GraphicMetaHandle) -> Self {
         Self {
             dispatcher,
             graphic_meta,
@@ -112,7 +112,6 @@ impl UserEventHandler for MilGraphicHandler {
         };
 
         self.dispatcher
-            .handle()
             .dispatch_feature(FeatureInput::Add { feature });
 
         EventPropagation::Stop
@@ -120,7 +119,7 @@ impl UserEventHandler for MilGraphicHandler {
 }
 
 pub fn create_graphic_handler(
-    dispatcher: Dispatcher,
+    dispatcher: DispatcherHandle,
     graphic_meta: GraphicMetaHandle,
 ) -> MilGraphicHandler {
     MilGraphicHandler::new(dispatcher, graphic_meta)

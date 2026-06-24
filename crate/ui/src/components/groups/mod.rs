@@ -2,7 +2,7 @@ use eframe::egui::{
     Align, Align2, Area, Button, Color32, FontId, Frame, Id, Key, Layout, Modifiers, Order,
     RichText, Sense, Stroke, StrokeKind, Ui, Window, vec2,
 };
-use felrax_core::device::Device;
+use felrax_core::profile::ProfileStoreHandle;
 
 use crate::{components::UiStateHandle, util::input::group_name_input};
 
@@ -13,14 +13,18 @@ pub struct GroupDragPayload {
 
 pub struct GroupsPanel {
     menu_state: UiStateHandle,
+    profile_store: ProfileStoreHandle,
 }
 
 impl GroupsPanel {
-    pub fn new(menu_state: UiStateHandle) -> Self {
-        Self { menu_state }
+    pub fn new(menu_state: UiStateHandle, profile_store: ProfileStoreHandle) -> Self {
+        Self {
+            menu_state,
+            profile_store,
+        }
     }
 
-    pub fn show(&self, ui: &mut Ui, device: &mut Device) {
+    pub fn show(&self, ui: &mut Ui) {
         let mut open = self.menu_state.read().show_groups;
         if !open {
             return;
@@ -36,6 +40,11 @@ impl GroupsPanel {
             .show(ui.ctx(), |ui| {
                 ui.set_min_width(280.0);
 
+                let mut changed = false;
+                let profile_handle = self.profile_store.profile();
+                let mut profile = profile_handle.write();
+                let groups = &mut profile.groups;
+
                 let new_name_id = Id::new("groups_panel_new_name");
                 let mut new_name: String = ui
                     .ctx()
@@ -44,17 +53,21 @@ impl GroupsPanel {
                 ui.horizontal(|ui| {
                     let w = ui.available_width() - 64.0;
                     group_name_input(ui, &mut new_name, w);
+
                     let trimmed = new_name.trim().to_string();
-                    let can_add = !trimmed.is_empty() && !device.groups.contains_key(&trimmed);
+                    let can_add = !trimmed.is_empty() && !groups.entries.contains_key(&trimmed);
+
                     let enter =
                         ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers == Modifiers::NONE);
-                    if ui.add_enabled(can_add, Button::new("+ Add")).clicked()
-                        || (can_add && enter)
+
+                    if ui.add_enabled(can_add, Button::new("+ Add")).clicked() || (can_add && enter)
                     {
-                        device.add_group(&trimmed);
+                        groups.add(&trimmed);
                         new_name.clear();
+                        changed = true;
                     }
                 });
+
                 ui.ctx().data_mut(|d| d.insert_temp(new_name_id, new_name));
 
                 ui.add_space(4.0);
@@ -62,9 +75,8 @@ impl GroupsPanel {
                 ui.add_space(2.0);
 
                 let mut to_delete: Option<String> = None;
-                let mut changed = false;
 
-                let mut names: Vec<String> = device.groups.keys().cloned().collect();
+                let mut names: Vec<String> = groups.entries.keys().cloned().collect();
                 names.sort_by(|a, b| {
                     let a_pub = a.eq_ignore_ascii_case(felrax_core::group::PUBLIC_NAME);
                     let b_pub = b.eq_ignore_ascii_case(felrax_core::group::PUBLIC_NAME);
@@ -78,8 +90,9 @@ impl GroupsPanel {
                         for name in names.iter() {
                             let is_public =
                                 name.eq_ignore_ascii_case(felrax_core::group::PUBLIC_NAME);
-                            let (receive, send, enabled) = device
-                                .groups
+
+                            let (receive, send, enabled) = groups
+                                .entries
                                 .get(name)
                                 .map(|g| (g.receive, g.send, g.enabled))
                                 .unwrap_or((true, true, true));
@@ -93,8 +106,9 @@ impl GroupsPanel {
 
                             if let Some(action) = ui.ctx().data(|d| d.get_temp::<RowAction>(row_id))
                             {
-                                ui.ctx().data_mut(|d| d.remove::<RowAction>(row_id.into()));
-                                if let Some(g) = device.groups.get_mut(name) {
+                                ui.ctx().data_mut(|d| d.remove::<RowAction>(row_id));
+
+                                if let Some(g) = groups.entries.get_mut(name) {
                                     match action {
                                         RowAction::Delete => to_delete = Some(name.clone()),
                                         RowAction::SetReceive(v) => {
@@ -109,7 +123,7 @@ impl GroupsPanel {
                                             g.enabled = v;
                                             changed = true;
                                         }
-                                        _ => {}
+                                        RowAction::Unpin => {}
                                     }
                                 }
                             }
@@ -119,11 +133,13 @@ impl GroupsPanel {
                     });
 
                 if let Some(name) = to_delete {
-                    device.remove_group(&name);
+                    groups.remove(&name);
                     changed = true;
                 }
+
                 if changed {
-                    device.save();
+                    drop(profile);
+                    self.profile_store.save();
                 }
 
                 ui.add_space(4.0);
@@ -138,16 +154,6 @@ impl GroupsPanel {
             self.menu_state.write().show_groups = false;
         }
     }
-}
-
-#[derive(Clone)]
-enum RowAction {
-    Delete,
-    SetReceive(bool),
-    SetSend(bool),
-    SetEnabled(bool),
-    // Used by GroupsSidebar
-    Unpin,
 }
 
 fn draw_group_row(
@@ -377,10 +383,25 @@ fn draw_group_row(
     );
 }
 
-pub struct GroupsSidebar;
+#[derive(Clone)]
+enum RowAction {
+    Delete,
+    SetReceive(bool),
+    SetSend(bool),
+    SetEnabled(bool),
+    Unpin,
+}
+
+pub struct GroupsSidebar {
+    profile_store: ProfileStoreHandle,
+}
 
 impl GroupsSidebar {
-    pub fn show(ui: &mut Ui, device: &mut Device) {
+    pub fn new(profile_store: ProfileStoreHandle) -> Self {
+        Self { profile_store }
+    }
+
+    pub fn show(&self, ui: &mut Ui) {
         let pinned_id = Id::new("groups_sidebar_pinned");
 
         let drop_resp = ui.interact(
@@ -388,10 +409,12 @@ impl GroupsSidebar {
             Id::new("groups_sidebar_drop"),
             Sense::hover(),
         );
+
         if let Some(payload) = drop_resp.dnd_release_payload::<GroupDragPayload>() {
             let mut pinned: Vec<String> = ui
                 .ctx()
                 .data_mut(|d| d.get_persisted(pinned_id).unwrap_or_default());
+
             if !pinned.contains(&payload.name.clone()) {
                 pinned.push(payload.name.clone());
                 ui.ctx().data_mut(|d| d.insert_persisted(pinned_id, pinned));
@@ -422,6 +445,7 @@ impl GroupsSidebar {
 
                 let mid = rect.center();
                 let dx = 4.0;
+
                 ui.painter().line_segment(
                     [mid + vec2(dx, -10.0), mid + vec2(-dx, 0.0)],
                     Stroke::new(2.0, Color32::from_white_alpha(160)),
@@ -442,10 +466,6 @@ impl GroupsSidebar {
             return;
         }
 
-        let pinned: Vec<String> = ui
-            .ctx()
-            .data_mut(|d| d.get_persisted(pinned_id).unwrap_or_default());
-
         Area::new(Id::new("groups_sidebar_rail"))
             .order(Order::Foreground)
             .anchor(Align2::LEFT_CENTER, [18.0, 0.0])
@@ -459,6 +479,7 @@ impl GroupsSidebar {
                         ui.set_min_width(140.0);
 
                         let w = ui.available_width();
+
                         if ui.add_sized([w, 24.0], Button::new("Close")).clicked() {
                             ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
                         }
@@ -466,6 +487,10 @@ impl GroupsSidebar {
                         ui.add_space(6.0);
                         ui.separator();
                         ui.add_space(4.0);
+
+                        let profile_handle = self.profile_store.profile();
+                        let mut profile = profile_handle.write();
+                        let groups = &mut profile.groups;
 
                         let mut pinned: Vec<String> = ui
                             .ctx()
@@ -475,13 +500,13 @@ impl GroupsSidebar {
                         let mut changed = false;
 
                         for name in pinned.clone().iter() {
-                            if !device.groups.contains_key(name) {
+                            if !groups.entries.contains_key(name) {
                                 to_unpin = Some(name.clone());
                                 continue;
                             }
 
-                            let (receive, send, enabled) = device
-                                .groups
+                            let (receive, send, enabled) = groups
+                                .entries
                                 .get(name)
                                 .map(|g| (g.receive, g.send, g.enabled))
                                 .unwrap_or((true, true, true));
@@ -491,28 +516,29 @@ impl GroupsSidebar {
 
                             if let Some(action) = ui.ctx().data(|d| d.get_temp::<RowAction>(row_id))
                             {
-                                ui.ctx().data_mut(|d| d.remove::<RowAction>(row_id.into()));
+                                ui.ctx().data_mut(|d| d.remove::<RowAction>(row_id));
+
                                 match action {
                                     RowAction::Unpin => to_unpin = Some(name.clone()),
                                     RowAction::SetReceive(v) => {
-                                        if let Some(g) = device.groups.get_mut(name) {
+                                        if let Some(g) = groups.entries.get_mut(name) {
                                             g.receive = v;
                                             changed = true;
                                         }
                                     }
                                     RowAction::SetSend(v) => {
-                                        if let Some(g) = device.groups.get_mut(name) {
+                                        if let Some(g) = groups.entries.get_mut(name) {
                                             g.send = v;
                                             changed = true;
                                         }
                                     }
                                     RowAction::SetEnabled(v) => {
-                                        if let Some(g) = device.groups.get_mut(name) {
+                                        if let Some(g) = groups.entries.get_mut(name) {
                                             g.enabled = v;
                                             changed = true;
                                         }
                                     }
-                                    _ => {}
+                                    RowAction::Delete => {}
                                 }
                             }
 
@@ -523,7 +549,9 @@ impl GroupsSidebar {
 
                         let (rect, resp) = ui
                             .allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+
                         let hovering = resp.dnd_hover_payload::<GroupDragPayload>().is_some();
+
                         ui.painter().rect_filled(
                             rect,
                             6.0,
@@ -534,6 +562,7 @@ impl GroupsSidebar {
                                 if hovering { 80 } else { 20 },
                             ),
                         );
+
                         ui.painter().rect_stroke(
                             rect,
                             6.0,
@@ -547,6 +576,7 @@ impl GroupsSidebar {
                             ),
                             StrokeKind::Inside,
                         );
+
                         ui.painter().text(
                             rect.center(),
                             Align2::CENTER_CENTER,
@@ -554,6 +584,7 @@ impl GroupsSidebar {
                             FontId::proportional(11.0),
                             Color32::from_white_alpha(if hovering { 200 } else { 80 }),
                         );
+
                         if let Some(payload) = resp.dnd_release_payload::<GroupDragPayload>() {
                             if !pinned.contains(&payload.name.clone()) {
                                 pinned.push(payload.name.clone());
@@ -562,12 +593,14 @@ impl GroupsSidebar {
                             }
                         }
 
-                        if let Some(n) = to_unpin {
-                            pinned.retain(|x| x != &n);
+                        if let Some(name) = to_unpin {
+                            pinned.retain(|x| x != &name);
                             ui.ctx().data_mut(|d| d.insert_persisted(pinned_id, pinned));
                         }
+
                         if changed {
-                            device.save();
+                            drop(profile);
+                            self.profile_store.save();
                         }
                     });
             });

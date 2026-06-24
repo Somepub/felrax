@@ -26,6 +26,8 @@ use crate::{
 pub use events::{FeatureSource, RenderEvent, RenderResult};
 use galileo::{Map, layer::FeatureId};
 use galileo_types::cartesian::Point2;
+use parking_lot::RwLock;
+use std::sync::Arc;
 
 pub trait RenderReceiver {
     fn render(
@@ -41,6 +43,14 @@ pub struct MapRenderer {
     pub self_marker: SelfMarkerRenderer,
     pub pli: PliRenderer,
     pub registry: FeatureRegistry,
+}
+
+pub type RendererHandle = Arc<RwLock<MapRenderer>>;
+
+impl Default for MapRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MapRenderer {
@@ -64,6 +74,11 @@ impl MapRenderer {
     }
 
     fn render_self_location(&mut self, gps: GpsLocation) -> Result<RenderResult, MapError> {
+        log::debug!(
+            "render_self_location: lat={} lon={}",
+            gps.latitude,
+            gps.longitude
+        );
         let changed = self.self_marker.update_position(
             gps.latitude,
             gps.longitude,

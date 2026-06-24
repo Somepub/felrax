@@ -2,9 +2,9 @@ use crate::{
     dispatcher::Dispatcher,
     map::controller::MapController,
     network::bus::NetworkBus,
-    profile::{ProfileHandle, load_profile},
+    profile::{ProfileHandle, ProfileStoreHandle, load_profile_store},
 };
-use log::error;
+use log::{error, info};
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
@@ -26,6 +26,7 @@ impl Default for PlatformConfig {
 }
 
 pub struct PlatformContext {
+    pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
 }
@@ -50,13 +51,16 @@ pub fn init_platform(
     profile_dir: impl AsRef<Path>,
     config: PlatformConfig,
 ) -> Result<PlatformRuntime, String> {
-    let profile = load_profile(profile_dir);
+    let profile_store = load_profile_store(profile_dir);
+    let profile = profile_store.profile();
 
     let network = Arc::new(NetworkBus::new());
+
     let controller = MapController::new(profile.clone());
     let dispatcher = Dispatcher::new(controller);
 
     let context = Arc::new(PlatformContext {
+        profile_store,
         profile,
         network: network.clone(),
     });
@@ -66,13 +70,14 @@ pub fn init_platform(
     if config.gps {
         let gps = crate::platform::gps::GpsManager::new(dispatcher.handle());
         gps.start_location_updates()?;
+        info!("GPS location updates started");
     }
 
     if config.ipc {
-        match crate::platform::ipc::run_host_ipc(network) {
-            Ok(_) => {}
+        std::thread::spawn(move || match crate::platform::ipc::run_host_ipc(network) {
+            Ok(_) => info!("Host IPC started"),
             Err(e) => error!("Failed to run host IPC: {}", e),
-        }
+        });
     }
 
     Ok(PlatformRuntime {

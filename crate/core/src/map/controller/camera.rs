@@ -1,11 +1,29 @@
 use crate::{
-    felrax_message::{StreamAnnounce, WebRtcSignal},
+    felrax_message::{StreamAnnounce, StreamTransport, WebRtcSignal},
     map::{
         MapError,
         controller::{CameraEvent, ControllerResult, MapController},
     },
 };
 use galileo::Map;
+
+#[derive(Debug, Clone)]
+pub enum CameraInput {
+    StartStreaming {
+        transport: StreamTransport,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+        iframe: u32,
+        front: bool,
+        #[cfg(not(target_os = "android"))]
+        camera_device: usize,
+    },
+    StopStreaming {
+        transport: StreamTransport,
+    },
+}
 
 pub trait CameraReceiver {
     fn receive_camera(

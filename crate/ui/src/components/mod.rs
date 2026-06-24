@@ -102,6 +102,12 @@ pub struct UiState {
     pub show_groups: bool,
 }
 
+impl Default for UiState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[derive(PartialEq)]
 pub enum Panel {
     Camera,

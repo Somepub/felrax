@@ -1,0 +1,23 @@
+{
+  "identity": {
+    "uid": "c443c10f327abf51",
+    "callsign": "AlphaC4"
+  },
+  "settings": {
+    "location_enabled": true,
+    "location_source": "Auto",
+    "reporting_rate": "Default",
+    "manual_interval_seconds": 30
+  },
+  "groups": {
+    "entries": {
+      "Public": {
+        "id": 1008216875,
+        "name": "Public",
+        "receive": true,
+        "send": true,
+        "enabled": true
+      }
+    }
+  }
+}

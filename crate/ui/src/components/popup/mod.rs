@@ -1,27 +1,30 @@
 use eframe::egui::{Align2, Area, Frame, Id, Ui, Window};
-use felrax_core::map::{
-    handler::drawing::{DrawMetaHandle, DrawingInProgressHandle, DrawingMode},
-    handler::marker::{MarkerMetaHandle, MarkerMode},
-    handler::milgraphic::{GraphicMetaHandle, GraphicMode, GraphicSidc},
+use felrax_core::{
+    map::handler::{
+        drawing::{DrawMode, DrawingStateHandle},
+        marker::{MarkerMode, MarkerStateHandle},
+        milgraphic::{GraphicMetaHandle, GraphicMode},
+    },
+    milgraphics::GraphicSidc,
 };
 
 use crate::components::{UiStateHandle, milsymbol::MilSymbolBuilder};
 
 pub struct FeatureSelectionPopup {
     menu_state: UiStateHandle,
-    drawing_state: DrawMetaHandle,
+    drawing: DrawingStateHandle,
     graphic_meta: GraphicMetaHandle,
 }
 
 impl FeatureSelectionPopup {
     pub fn new(
         menu_state: UiStateHandle,
-        drawing_state: DrawMetaHandle,
+        drawing: DrawingStateHandle,
         graphic_meta: GraphicMetaHandle,
     ) -> Self {
         Self {
             menu_state,
-            drawing_state,
+            drawing,
             graphic_meta,
         }
     }
@@ -41,14 +44,16 @@ impl FeatureSelectionPopup {
                         if ui.button("X Cancel").clicked() {
                             self.menu_state.write().show_draw_selection = false;
                         }
+
                         ui.separator();
 
                         if ui.button("Rectangle").clicked() {
-                            self.drawing_state.write().mode = DrawingMode::Rectangle;
+                            self.drawing.write().start(DrawMode::Rectangle);
                             self.menu_state.write().show_draw_selection = false;
                         }
+
                         if ui.button("Circle").clicked() {
-                            self.drawing_state.write().mode = DrawingMode::Circle;
+                            self.drawing.write().start(DrawMode::Circle);
                             self.menu_state.write().show_draw_selection = false;
                         }
                     });
@@ -59,11 +64,7 @@ impl FeatureSelectionPopup {
                     ui.horizontal_wrapped(|ui| {
                         for &g in GraphicSidc::ALL_LINES {
                             if ui.button(g.label()).clicked() {
-                                let mut meta = self.graphic_meta.write();
-                                meta.state.graphic = g;
-                                meta.mode = GraphicMode::Placing;
-                                meta.reset();
-                                self.menu_state.write().show_draw_selection = false;
+                                self.select_graphic(g);
                             }
                         }
                     });
@@ -71,11 +72,7 @@ impl FeatureSelectionPopup {
                     ui.horizontal_wrapped(|ui| {
                         for &g in GraphicSidc::ALL_AREAS {
                             if ui.button(g.label()).clicked() {
-                                let mut meta = self.graphic_meta.write();
-                                meta.state.graphic = g;
-                                meta.mode = GraphicMode::Placing;
-                                meta.reset();
-                                self.menu_state.write().show_draw_selection = false;
+                                self.select_graphic(g);
                             }
                         }
                     });
@@ -83,42 +80,42 @@ impl FeatureSelectionPopup {
                     ui.horizontal_wrapped(|ui| {
                         for &g in GraphicSidc::ALL_POINTS {
                             if ui.button(g.label()).clicked() {
-                                let mut meta = self.graphic_meta.write();
-                                meta.state.graphic = g;
-                                meta.mode = GraphicMode::Placing;
-                                meta.reset();
-                                self.menu_state.write().show_draw_selection = false;
+                                self.select_graphic(g);
                             }
                         }
                     });
                 });
             });
     }
+
+    fn select_graphic(&self, graphic: GraphicSidc) {
+        let mut meta = self.graphic_meta.write();
+
+        meta.reset();
+        meta.state.graphic = graphic;
+        meta.mode = GraphicMode::Placing;
+
+        self.menu_state.write().show_draw_selection = false;
+    }
 }
 
 pub struct DrawingIndicator {
-    drawing_meta: DrawMetaHandle,
-    drawing_in_progress: DrawingInProgressHandle,
+    drawing: DrawingStateHandle,
     graphic_meta: GraphicMetaHandle,
 }
 
 impl DrawingIndicator {
-    pub fn new(
-        drawing_meta: DrawMetaHandle,
-        drawing_in_progress: DrawingInProgressHandle,
-        graphic_meta: GraphicMetaHandle,
-    ) -> Self {
+    pub fn new(drawing: DrawingStateHandle, graphic_meta: GraphicMetaHandle) -> Self {
         Self {
-            drawing_meta,
-            drawing_in_progress,
+            drawing,
             graphic_meta,
         }
     }
 
     pub fn show(self, ui: &mut Ui) {
         let current_mode = {
-            let meta = self.drawing_meta.read();
-            meta.mode
+            let drawing = self.drawing.read();
+            drawing.mode
         };
 
         let (graphic_mode, graphic_label, pending, needed) = {
@@ -131,18 +128,18 @@ impl DrawingIndicator {
             )
         };
 
-        if current_mode == DrawingMode::None && graphic_mode == GraphicMode::None {
+        if current_mode == DrawMode::None && graphic_mode == GraphicMode::None {
             return;
         }
 
-        Window::new("Marker Indicator")
+        Window::new("Drawing Indicator")
             .movable(true)
             .resizable(false)
             .show(ui.ctx(), |ui| {
                 Frame::popup(ui.style()).show(ui, |ui| {
                     #[cfg(target_os = "android")]
                     {
-                        if current_mode != DrawingMode::None {
+                        if current_mode != DrawMode::None {
                             self.render_android(ui, current_mode);
                         }
                         if graphic_mode != GraphicMode::None {
@@ -152,7 +149,7 @@ impl DrawingIndicator {
 
                     #[cfg(not(target_os = "android"))]
                     {
-                        if current_mode != DrawingMode::None {
+                        if current_mode != DrawMode::None {
                             self.render_desktop(ui, current_mode);
                         }
                         if graphic_mode != GraphicMode::None {
@@ -164,29 +161,39 @@ impl DrawingIndicator {
     }
 
     #[cfg(target_os = "android")]
-    fn render_android(&self, ui: &mut Ui, current_mode: DrawingMode) {
+    fn render_android(&self, ui: &mut Ui, current_mode: DrawMode) {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("Drawing: {}", current_mode.as_str()));
+
                 if ui.button("X").clicked() {
-                    self.drawing_meta.write().mode = DrawingMode::None;
-                    self.drawing_in_progress.write().first_point = None;
+                    self.drawing.write().cancel();
                 }
             });
 
             ui.horizontal(|ui| {
                 ui.label("Color:");
-                let mut color = { self.drawing_meta.read().color };
+
+                let mut color = {
+                    let drawing = self.drawing.read();
+                    drawing.style.color
+                };
+
                 if ui.color_edit_button_srgba(&mut color).changed() {
-                    self.drawing_meta.write().color = color;
+                    self.drawing.write().style.color = color;
                 }
             });
 
             ui.horizontal(|ui| {
                 ui.label("Fill:");
-                let mut fill = { self.drawing_meta.read().fill };
+
+                let mut fill = {
+                    let drawing = self.drawing.read();
+                    drawing.style.fill
+                };
+
                 if ui.checkbox(&mut fill, "").changed() {
-                    self.drawing_meta.write().fill = fill;
+                    self.drawing.write().style.fill = fill;
                 }
             });
         });
@@ -197,36 +204,49 @@ impl DrawingIndicator {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("Graphic: {label}"));
+
                 if ui.button("X").clicked() {
                     let mut meta = self.graphic_meta.write();
                     meta.mode = GraphicMode::None;
                     meta.reset();
                 }
             });
+
             ui.label(format!("Points: {pending} / {needed}"));
         });
     }
 
     #[cfg(not(target_os = "android"))]
-    fn render_desktop(&self, ui: &mut Ui, current_mode: DrawingMode) {
+    fn render_desktop(&self, ui: &mut Ui, current_mode: DrawMode) {
         ui.horizontal(|ui| {
             ui.label(format!("Drawing: {}", current_mode.as_str()));
+
             if ui.button("X Cancel").clicked() {
-                self.drawing_meta.write().mode = DrawingMode::None;
-                self.drawing_in_progress.write().first_point = None;
+                self.drawing.write().cancel();
             }
+
             ui.separator();
 
             ui.label("Color:");
-            let mut color = { self.drawing_meta.read().color };
+
+            let mut color = {
+                let drawing = self.drawing.read();
+                drawing.style.color
+            };
+
             if ui.color_edit_button_srgba(&mut color).changed() {
-                self.drawing_meta.write().color = color;
+                self.drawing.write().style.color = color;
             }
 
             ui.label("Fill:");
-            let mut fill = { self.drawing_meta.read().fill };
+
+            let mut fill = {
+                let drawing = self.drawing.read();
+                drawing.style.fill
+            };
+
             if ui.checkbox(&mut fill, "").changed() {
-                self.drawing_meta.write().fill = fill;
+                self.drawing.write().style.fill = fill;
             }
         });
     }
@@ -237,6 +257,7 @@ impl DrawingIndicator {
             ui.label(format!("Graphic: {label}"));
             ui.separator();
             ui.label(format!("Points: {pending} / {needed}"));
+
             if ui.button("X Cancel").clicked() {
                 let mut meta = self.graphic_meta.write();
                 meta.mode = GraphicMode::None;
@@ -247,11 +268,11 @@ impl DrawingIndicator {
 }
 
 pub struct MarkerIndicator {
-    marker_meta: MarkerMetaHandle,
+    marker_meta: MarkerStateHandle,
 }
 
 impl MarkerIndicator {
-    pub fn new(marker_meta: MarkerMetaHandle) -> Self {
+    pub fn new(marker_meta: MarkerStateHandle) -> Self {
         Self { marker_meta }
     }
 
@@ -280,9 +301,9 @@ impl MarkerIndicator {
 
                         if current_mode != MarkerMode::MilSymbol {
                             ui.label("Color:");
-                            let mut color = self.marker_meta.read().color;
+                            let mut color = self.marker_meta.read().style.color;
                             if ui.color_edit_button_srgba(&mut color).changed() {
-                                self.marker_meta.write().color = color;
+                                self.marker_meta.write().style.color = color;
                             }
                         }
 
@@ -298,11 +319,11 @@ impl MarkerIndicator {
 
 pub struct MarkerSelectionPopup {
     ui_state: UiStateHandle,
-    marker_meta: MarkerMetaHandle,
+    marker_meta: MarkerStateHandle,
 }
 
 impl MarkerSelectionPopup {
-    pub fn new(menu_state: UiStateHandle, marker_meta: MarkerMetaHandle) -> Self {
+    pub fn new(menu_state: UiStateHandle, marker_meta: MarkerStateHandle) -> Self {
         Self {
             ui_state: menu_state,
             marker_meta,

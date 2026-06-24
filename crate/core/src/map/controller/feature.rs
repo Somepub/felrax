@@ -37,7 +37,7 @@ impl FeatureReceiver for MapController {
             Geom::Pli(pli) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
 
-                let render = self.renderer.render(
+                let render = self.renderer.write().render(
                     map,
                     &self.map_state,
                     RenderEvent::PliLocation(PliLocationUpdate {
@@ -56,7 +56,7 @@ impl FeatureReceiver for MapController {
             }
 
             _ => {
-                let render = self.renderer.render(
+                let render = self.renderer.write().render(
                     map,
                     &self.map_state,
                     RenderEvent::AddFeature {
@@ -83,9 +83,11 @@ impl FeatureReceiver for MapController {
         uid: String,
         _local: bool,
     ) -> Result<ControllerResult, MapError> {
-        let render =
-            self.renderer
-                .render(map, &self.map_state, RenderEvent::RemoveFeature { uid })?;
+        let render = self.renderer.write().render(
+            map,
+            &self.map_state,
+            RenderEvent::RemoveFeature { uid },
+        )?;
 
         Ok(ControllerResult {
             map_changed: render.map_changed,
