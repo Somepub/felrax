@@ -1,7 +1,5 @@
 use crate::{
-    felrax_message::{
-        Envelope, Event, Feature, FeatureAdded, FeatureRemoved, envelope::Body, event::Ev,
-    },
+    felrax_message::Feature,
     map::{
         MapError,
         controller::{ControllerResult, FeatureReceiver as _, MapController},
@@ -54,37 +52,17 @@ impl MapController {
         map: &mut Map,
         feature: Feature,
     ) -> Result<ControllerResult, MapError> {
-        let result = self.receive_feature(map, feature.clone(), true)?;
+        self.broadcast_feature_added(feature.clone());
 
-        let env = Envelope {
-            sender_uid: self.device.uid.clone(),
-            body: Some(Body::Event(Event {
-                ev: Some(Ev::FeatureAdded(FeatureAdded {
-                    feature: Some(feature),
-                })),
-            })),
-            ..Default::default()
-        };
-
-        self.publish_envelope(env)?;
+        let result = self.receive_feature(map, feature, true)?;
 
         Ok(result)
     }
 
     fn delete_feature(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
-        let result = self.remove_feature(map, uid.clone(), true)?;
+        self.broadcast_feature_removed(uid.clone());
 
-        let env = Envelope {
-            sender_uid: self.device.uid.clone(),
-
-            body: Some(Body::Event(Event {
-                ev: Some(Ev::FeatureRemoved(FeatureRemoved { uid })),
-            })),
-
-            ..Default::default()
-        };
-
-        self.publish_envelope(env)?;
+        let result = self.remove_feature(map, uid, true)?;
 
         Ok(result)
     }
@@ -106,7 +84,7 @@ impl MapController {
     ) -> Result<ControllerResult, MapError> {
         match event {
             InteractionInput::Select { uids } => {
-                *self.overlay.write().selected_features.write() = uids;
+                *self.map_state.write().selected_features.write() = uids;
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -115,7 +93,7 @@ impl MapController {
             }
 
             InteractionInput::ClearSelection => {
-                self.overlay.write().selected_features.write().clear();
+                self.map_state.write().selected_features.write().clear();
 
                 Ok(ControllerResult {
                     map_changed: false,

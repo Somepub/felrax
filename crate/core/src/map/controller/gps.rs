@@ -23,13 +23,15 @@ impl GpsReceiver for MapController {
         gps: GpsLocation,
     ) -> Result<ControllerResult, MapError> {
         {
-            let mut overlay = self.overlay.write();
+            let mut overlay = self.map_state.write();
             overlay.current_gps = Some(gps.clone());
         }
 
+        self.broadcast_pli(&gps);
+
         let render = self
             .renderer
-            .render(map, &self.overlay, RenderEvent::SelfLocation(gps))?;
+            .render(map, &self.map_state, RenderEvent::SelfLocation(gps))?;
 
         Ok(ControllerResult {
             map_changed: render.map_changed,
