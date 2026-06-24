@@ -28,11 +28,12 @@ impl NetworkReceiver for MapController {
     ) -> Result<ControllerResult, MapError> {
         let env_clone = env.clone();
         if env.group != group::UNSET {
-            let receives = self
-                .device
+            let profile = self.profile.read();
+            let receives = profile
                 .groups
-                .values()
-                .any(|g| g.enabled && g.receive && g.id == env.group);
+                .active_receive_groups()
+                .iter()
+                .any(|g| *g == env.group);
 
             if !receives {
                 return Ok(ControllerResult::unchanged());

@@ -6,8 +6,10 @@ use crate::{
             ControllerResult, FeatureInput, GpsReceiver, InputEvent, InputReceiver,
             InteractionInput, MapController, NetworkReceiver,
         },
+        state::MapStateHandle,
     },
     platform::gps::GpsLocation,
+    profile::ProfileHandle,
 };
 use galileo::Map;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -67,6 +69,14 @@ impl Dispatcher {
 
     pub fn controller_mut(&mut self) -> &mut MapController {
         &mut self.controller
+    }
+
+    pub fn map_state(&self) -> &MapStateHandle {
+        &self.controller.map_state
+    }
+
+    pub fn profile(&self) -> &ProfileHandle {
+        &self.controller.profile
     }
 
     pub fn process_queued(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {

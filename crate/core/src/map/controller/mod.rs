@@ -6,7 +6,6 @@ mod input;
 mod network;
 
 use crate::{
-    device::Device,
     envelope::EnvelopeBuilder,
     felrax_message::{Envelope, Feature},
     map::{
@@ -16,6 +15,7 @@ use crate::{
     },
     network::publish,
     platform::gps::GpsLocation,
+    profile::ProfileHandle,
 };
 pub use camera::CameraReceiver;
 pub use chat::ChatReceiver;
@@ -61,15 +61,15 @@ pub enum CameraEvent {
 pub struct MapController {
     pub map_state: MapStateHandle,
     pub renderer: MapRenderer,
-    pub device: Device,
+    pub profile: ProfileHandle,
 }
 
 impl MapController {
-    pub fn new(device: Device) -> Self {
+    pub fn new(profile: ProfileHandle) -> Self {
         Self {
             map_state: MapStateHandle::default(),
             renderer: MapRenderer::new(),
-            device,
+            profile,
         }
     }
 
@@ -80,25 +80,32 @@ impl MapController {
         Ok(())
     }
 
+    pub fn get_map_state(&self) -> &MapStateHandle {
+        &self.map_state
+    }
+
     pub fn broadcast_feature_added(&self, feature: Feature) {
         self.broadcast(|group| {
-            EnvelopeBuilder::feature_added(&self.device, group, feature.clone())
+            EnvelopeBuilder::feature_added(&self.profile.read().identity, group, feature.clone())
         });
     }
 
     pub fn broadcast_feature_removed(&self, uid: String) {
-        self.broadcast(|group| EnvelopeBuilder::feature_removed(&self.device, group, uid.clone()));
+        self.broadcast(|group| {
+            EnvelopeBuilder::feature_removed(&self.profile.read().identity, group, uid.clone())
+        });
     }
 
     pub fn broadcast_pli(&self, gps: &GpsLocation) {
-        self.broadcast(|group| EnvelopeBuilder::pli(&self.device, group, &gps));
+        self.broadcast(|group| EnvelopeBuilder::pli(&self.profile.read().identity, group, &gps));
     }
 
     pub fn broadcast<F>(&self, mut build: F)
     where
         F: FnMut(u32) -> Envelope,
     {
-        for group in self.device.active_send_groups() {
+        let profile = self.profile.read();
+        for group in profile.groups.active_send_groups() {
             publish(build(group));
         }
     }

@@ -41,11 +41,12 @@ impl MapController {
         })
     }
     fn receive_webrtc(&mut self, signal: WebRtcSignal) -> Result<ControllerResult, MapError> {
-        if !signal.to_uid.is_empty() && signal.to_uid != self.device.uid {
+        let profile = self.profile.read();
+        if !signal.to_uid.is_empty() && signal.to_uid != profile.identity.uid {
             return Ok(ControllerResult::unchanged());
         }
 
-        if signal.from_uid == self.device.uid {
+        if signal.from_uid == profile.identity.uid {
             return Ok(ControllerResult::unchanged());
         }
 

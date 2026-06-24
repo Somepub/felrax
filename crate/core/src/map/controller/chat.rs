@@ -26,7 +26,7 @@ impl ChatReceiver for MapController {
         msg: ProtoChatMessage,
         env: &Envelope,
     ) -> Result<ControllerResult, MapError> {
-        if msg.recipient_uid != self.device.uid {
+        if msg.recipient_uid != self.profile.read().identity.uid {
             return Ok(ControllerResult::unchanged());
         }
 

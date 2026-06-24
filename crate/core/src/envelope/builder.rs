@@ -1,11 +1,11 @@
 use crate::{
-    device::Device,
     felrax_message::{
         Ack, ChatMessage, Command, Envelope, Event, Feature, FeatureAdded, FeatureRemoved, Pli,
         Point, StreamAnnounce, Version, WebRtcSignal, envelope, event, feature::Geom,
     },
     group::UNSET,
     platform::gps::GpsLocation,
+    profile::Identity,
     util::time::now_ts,
 };
 use uuid::Uuid;
@@ -13,23 +13,23 @@ use uuid::Uuid;
 pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
-    pub fn event(device: &Device, group: u32, event: Event) -> Envelope {
+    pub fn event(identity: &Identity, group: u32, event: Event) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             uid: Uuid::new_v4().to_string(),
             ts: Some(now_ts()),
-            sender_uid: device.uid.clone(),
+            sender_uid: identity.uid.clone(),
             group,
             body: Some(envelope::Body::Event(event)),
         }
     }
 
-    pub fn command(device: &Device, group: u32, command: Command) -> Envelope {
+    pub fn command(identity: &Identity, group: u32, command: Command) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             uid: Uuid::new_v4().to_string(),
             ts: Some(now_ts()),
-            sender_uid: device.uid.clone(),
+            sender_uid: identity.uid.clone(),
             group,
             body: Some(envelope::Body::Command(command)),
         }
@@ -49,38 +49,9 @@ impl EnvelopeBuilder {
         }
     }
 
-    pub fn pli(device: &Device, group: u32, location: &GpsLocation) -> Envelope {
-        let feature = Feature {
-            uid: device.uid.clone(),
-            style: None,
-            pos: Some(Point {
-                lat: location.latitude,
-                lon: location.longitude,
-            }),
-            geom: Some(Geom::Pli(Pli {
-                uid: device.uid.clone(),
-                callsign: device.callsign.clone(),
-                ts: location.timestamp,
-            })),
-        };
-
-        Envelope {
-            version: Version::Version1 as i32,
-            uid: Uuid::new_v4().to_string(),
-            ts: Some(now_ts()),
-            sender_uid: device.uid.clone(),
-            group,
-            body: Some(envelope::Body::Event(Event {
-                ev: Some(event::Ev::FeatureAdded(FeatureAdded {
-                    feature: Some(feature),
-                })),
-            })),
-        }
-    }
-
-    pub fn feature_added(device: &Device, group: u32, feature: Feature) -> Envelope {
+    pub fn feature_added(identity: &Identity, group: u32, feature: Feature) -> Envelope {
         Self::event(
-            device,
+            identity,
             group,
             Event {
                 ev: Some(event::Ev::FeatureAdded(FeatureAdded {
@@ -90,9 +61,9 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn feature_removed(device: &Device, group: u32, uid: impl Into<String>) -> Envelope {
+    pub fn feature_removed(identity: &Identity, group: u32, uid: impl Into<String>) -> Envelope {
         Self::event(
-            device,
+            identity,
             group,
             Event {
                 ev: Some(event::Ev::FeatureRemoved(FeatureRemoved {
@@ -102,9 +73,27 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn chat_message(device: &Device, group: u32, message: ChatMessage) -> Envelope {
+    pub fn pli(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
+        let feature = Feature {
+            uid: identity.uid.clone(),
+            style: None,
+            pos: Some(Point {
+                lat: location.latitude,
+                lon: location.longitude,
+            }),
+            geom: Some(Geom::Pli(Pli {
+                uid: identity.uid.clone(),
+                callsign: identity.callsign.clone(),
+                ts: location.timestamp,
+            })),
+        };
+
+        Self::feature_added(identity, group, feature)
+    }
+
+    pub fn chat_message(identity: &Identity, group: u32, message: ChatMessage) -> Envelope {
         Self::event(
-            device,
+            identity,
             group,
             Event {
                 ev: Some(event::Ev::ChatMessage(message)),
@@ -112,9 +101,9 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn stream_announce(device: &Device, group: u32, announce: StreamAnnounce) -> Envelope {
+    pub fn stream_announce(identity: &Identity, group: u32, announce: StreamAnnounce) -> Envelope {
         Self::event(
-            device,
+            identity,
             group,
             Event {
                 ev: Some(event::Ev::StreamAnnounce(announce)),
@@ -122,9 +111,9 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn webrtc_signal(device: &Device, group: u32, signal: WebRtcSignal) -> Envelope {
+    pub fn webrtc_signal(identity: &Identity, group: u32, signal: WebRtcSignal) -> Envelope {
         Self::event(
-            device,
+            identity,
             group,
             Event {
                 ev: Some(event::Ev::WebrtcSignal(signal)),
