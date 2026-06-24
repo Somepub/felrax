@@ -50,7 +50,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             Ok(ctx) => ctx,
             Err(err) => {
                 log::error!("Failed to get platform context: {}", err);
-                return std::ptr::null_mut();
+                return;
             }
         };
 
@@ -107,6 +107,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
 
         bus.publish_event(env_msg);
     }));
+
     if result.is_err() {
         log::error!("sendWebRtcSignal panic");
     }
