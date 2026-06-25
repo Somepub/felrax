@@ -216,6 +216,7 @@ pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError>
         Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Milgraphic(_)) => Ok(LayerType::Draw),
         None => Err(EnvelopeError::MissingGeometry.into()),
         Some(geo) => Err(EnvelopeError::InvalidGeometry(format!("{geo:?}")).into()),
     }

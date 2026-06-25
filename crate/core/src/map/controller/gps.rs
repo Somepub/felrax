@@ -23,8 +23,8 @@ impl GpsReceiver for MapController {
         gps: GpsLocation,
     ) -> Result<ControllerResult, MapError> {
         {
-            let mut overlay = self.map_state.write();
-            overlay.current_gps = Some(gps.clone());
+            let state = self.map_state.read();
+            *state.current_gps.write() = Some(gps.clone());
         }
 
         self.broadcast_pli(&gps);

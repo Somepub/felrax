@@ -10,7 +10,7 @@ use crate::{
     felrax_message::{ChatMessage, Envelope, Feature, StreamAnnounce, StreamTransport},
     map::{
         MapError,
-        renderer::{MapRenderer, RenderEvent, RenderReceiver as _, RendererHandle},
+        renderer::{RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
     network::publish,
@@ -25,7 +25,6 @@ use galileo::Map;
 pub use gps::GpsReceiver;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput};
 pub use network::NetworkReceiver;
-use parking_lot::RwLock;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {

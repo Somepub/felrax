@@ -1,3 +1,4 @@
+mod draft_points;
 mod events;
 pub mod layers;
 pub mod pli;
@@ -13,6 +14,7 @@ use crate::{
         feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
         renderer::{
+            draft_points::DraftPointRenderer,
             layers::LayerRegistry,
             pli::PliRenderer,
             registry::FeatureRegistry,
@@ -44,6 +46,7 @@ pub struct MapRenderer {
     pub self_marker: SelfMarkerRenderer,
     pub pli: PliRenderer,
     pub registry: FeatureRegistry,
+    pub draft_points: DraftPointRenderer,
 }
 
 pub type RendererHandle = Arc<RwLock<MapRenderer>>;
@@ -61,6 +64,7 @@ impl MapRenderer {
             self_marker: SelfMarkerRenderer::new(),
             pli: PliRenderer::new(),
             registry: FeatureRegistry::new(),
+            draft_points: DraftPointRenderer::default(),
         }
     }
 
@@ -272,7 +276,7 @@ impl RenderReceiver for MapRenderer {
     fn render(
         &mut self,
         map: &mut Map,
-        overlay: &MapStateHandle,
+        map_state: &MapStateHandle,
         event: RenderEvent,
     ) -> Result<RenderResult, MapError> {
         match event {
@@ -286,11 +290,28 @@ impl RenderReceiver for MapRenderer {
 
             RenderEvent::RemoveFeature { uid } => self.remove_feature(map, uid),
 
-            RenderEvent::PliLocation(update) => self.render_pli_location(overlay, update),
+            RenderEvent::PliLocation(update) => self.render_pli_location(map_state, update),
 
-            RenderEvent::SetPliUnread { uid, unread } => self.set_pli_unread(overlay, uid, unread),
+            RenderEvent::SetPliUnread { uid, unread } => {
+                self.set_pli_unread(map_state, uid, unread)
+            }
 
-            RenderEvent::TickPli => self.tick_pli(overlay),
+            RenderEvent::TickPli => self.tick_pli(map_state),
+            RenderEvent::SetDraftPoints { points } => {
+                let changed = self.draft_points.set_points(map, &mut self.layers, points);
+
+                Ok(RenderResult {
+                    map_changed: changed,
+                })
+            }
+
+            RenderEvent::ClearDraftPoints => {
+                let changed = self.draft_points.clear(map, &mut self.layers);
+
+                Ok(RenderResult {
+                    map_changed: changed,
+                })
+            }
         }
     }
 }

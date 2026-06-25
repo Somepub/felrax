@@ -1,3 +1,5 @@
+use galileo_types::cartesian::Point2;
+
 use crate::{felrax_message::Feature, map::pli::PliLocationUpdate, platform::gps::GpsLocation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,26 +11,24 @@ pub enum FeatureSource {
 #[derive(Debug, Clone)]
 pub enum RenderEvent {
     InitLayers,
-
     SelfLocation(GpsLocation),
-
     PliLocation(PliLocationUpdate),
-
     AddFeature {
         feature: Feature,
         source: FeatureSource,
     },
-
     RemoveFeature {
         uid: String,
     },
-
     SetPliUnread {
         uid: String,
         unread: bool,
     },
-
     TickPli,
+    SetDraftPoints {
+        points: Vec<Point2>,
+    },
+    ClearDraftPoints,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

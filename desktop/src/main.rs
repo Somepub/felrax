@@ -2,7 +2,7 @@ use eframe::egui::IconData;
 use felrax_core::{
     map::handler::{
         drawing::create_draw_handler, marker::create_marker_handler,
-        selection::create_selection_handler,
+        milgraphic::create_graphic_handler, selection::create_selection_handler,
     },
     platform::{PlatformConfig, init_platform},
     text::init_text_service,
@@ -11,8 +11,7 @@ use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
-use parking_lot::RwLock;
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 fn load_icon() -> IconData {
     let icon_bytes = include_bytes!("../assets/felrax_logo.png");
@@ -73,15 +72,23 @@ fn main() {
     let renderer_handle = platform.dispatcher.renderer();
     let dispatcher_handle = platform.dispatcher.handle();
 
-    let (drawing, marker_meta) = {
+    let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
 
-        (state.draw_meta.clone(), state.marker_meta.clone())
+        (
+            state.draw_meta.clone(),
+            state.marker_meta.clone(),
+            state.graphic_meta.clone(),
+        )
     };
     let menu_state = UiStateHandle::default();
 
     let handlers: Vec<Box<dyn UserEventHandler>> = vec![
         Box::new(create_draw_handler(dispatcher_handle.clone(), drawing)),
+        Box::new(create_graphic_handler(
+            dispatcher_handle.clone(),
+            graphic_meta,
+        )),
         Box::new(create_marker_handler(
             dispatcher_handle.clone(),
             marker_meta,

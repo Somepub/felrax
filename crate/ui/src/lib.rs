@@ -1,6 +1,7 @@
 ﻿mod components;
 mod storage;
 pub mod util;
+use crate::components::Info;
 use crate::components::smart_sidebar::SmartSidebarWidget;
 pub use crate::components::{
     CameraFeedPanel, Chat, DrawingIndicator, FeatureActionPopup, FeatureSelectionPopup,
@@ -132,8 +133,10 @@ impl eframe::App for FelraxUi {
 
         let dispatcher_handle = self.dispatcher.handle();
         let state = self.dispatcher.map_state();
+        let profile = self.dispatcher.profile();
+        let identity = profile.read().identity.clone();
 
-        let (drawing, marker_meta, graphic_meta, selected_features) = {
+        let (drawing, marker_meta, graphic_meta, selected_features, current_gps) = {
             let state = state.read();
 
             (
@@ -141,6 +144,7 @@ impl eframe::App for FelraxUi {
                 state.marker_meta.clone(),
                 state.graphic_meta.clone(),
                 state.selected_features.clone(),
+                state.current_gps.clone(),
             )
         };
 
@@ -154,6 +158,8 @@ impl eframe::App for FelraxUi {
                     self.camera_feed.receive.streams.len(),
                 )
                 .show(ui);
+
+                Info::new(current_gps, identity).show(ui);
 
                 DrawingIndicator::new(drawing.clone(), graphic_meta.clone()).show(ui);
 
