@@ -1,13 +1,15 @@
 use crate::{
     felrax_message::{
         Ack, ChatMessage, Command, Envelope, Event, Feature, FeatureAdded, FeatureRemoved, Pli,
-        Point, StreamAnnounce, Version, WebRtcSignal, envelope, event, feature::Geom,
+        Point, Rgba, StreamAnnounce, Style, Version, WebRtcSignal, envelope, event, feature::Geom,
     },
     group::UNSET,
     platform::gps::GpsLocation,
     profile::Identity,
     util::time::now_ts,
 };
+use galileo_types::cartesian::Point2;
+use short_uuid::short;
 use uuid::Uuid;
 
 pub struct EnvelopeBuilder;
@@ -46,6 +48,18 @@ impl EnvelopeBuilder {
                 uid: uid.into(),
                 ok,
             })),
+        }
+    }
+
+    pub fn feature_build(pos: (f64, f64), geom: Geom, style: Option<Style>) -> Feature {
+        Feature {
+            uid: short!().to_string(),
+            pos: Some(Point {
+                lat: pos.0,
+                lon: pos.1,
+            }),
+            geom: Some(geom),
+            style,
         }
     }
 
@@ -119,5 +133,59 @@ impl EnvelopeBuilder {
                 ev: Some(event::Ev::WebrtcSignal(signal)),
             },
         )
+    }
+
+    pub fn default_outline_rgba() -> Rgba {
+        Rgba {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 255,
+        }
+    }
+
+    pub fn default_fill_rgba() -> Rgba {
+        Rgba {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 40,
+        }
+    }
+
+    pub fn default_style_for_geom(geom: &Geom) -> Style {
+        match geom {
+            Geom::Dot(_) => Style {
+                rgba: Some(EnvelopeBuilder::default_outline_rgba()),
+                stroke: 2.0,
+                size: 10.0,
+                fill: false,
+                fill_rgba: None,
+            },
+
+            Geom::Milsymbol(_) => Style {
+                rgba: None,
+                stroke: 0.0,
+                size: 19.0,
+                fill: false,
+                fill_rgba: None,
+            },
+
+            Geom::Rectangle(_) | Geom::Circle(_) => Style {
+                rgba: Some(EnvelopeBuilder::default_outline_rgba()),
+                stroke: 2.0,
+                size: 1.0,
+                fill: false,
+                fill_rgba: Some(EnvelopeBuilder::default_fill_rgba()),
+            },
+
+            _ => crate::felrax_message::Style {
+                rgba: Some(EnvelopeBuilder::default_outline_rgba()),
+                stroke: 2.0,
+                size: 10.0,
+                fill: false,
+                fill_rgba: None,
+            },
+        }
     }
 }

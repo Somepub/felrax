@@ -1,8 +1,8 @@
 use crate::{
-    envelope::EnvelopeError,
+    envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
     map::{
-        MapError,
+        MapError, lat_lon_to_web_mercator,
         renderer::shape::{
             LayerType, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px,
             screen_px_to_symbol_diameter,
@@ -36,13 +36,21 @@ pub struct ShapeFeatureBuilder;
 
 impl ShapeFeatureBuilder {
     pub fn from_proto(feature: FeatureProto, map: &GalileoMap) -> Result<ShapeFeature, MapError> {
-        let style_msg = feature.style.unwrap_or_default();
-        let rgba_msg = style_msg.rgba.unwrap_or_default();
+        let geom = feature.geom.ok_or(EnvelopeError::MissingGeometry)?;
 
-        match feature.geom.ok_or(EnvelopeError::MissingGeometry)? {
+        let style_msg = feature
+            .style
+            .unwrap_or_else(|| EnvelopeBuilder::default_style_for_geom(&geom));
+
+        let rgba_msg = style_msg
+            .rgba
+            .clone()
+            .unwrap_or_else(EnvelopeBuilder::default_outline_rgba);
+
+        match geom {
             proto_feature::Geom::Dot(_) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
-                let point = Point2::new(pos.lat, pos.lon);
+                let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
                 let size = screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
 
@@ -62,7 +70,7 @@ impl ShapeFeatureBuilder {
 
             proto_feature::Geom::Rectangle(rectangle) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
-                let center = Point2::new(pos.lat, pos.lon);
+                let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
                 let half_w = rectangle.width_m * 0.5;
                 let half_h = rectangle.height_m * 0.5;
@@ -85,7 +93,7 @@ impl ShapeFeatureBuilder {
 
             proto_feature::Geom::Circle(circle) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
-                let center = Point2::new(pos.lat, pos.lon);
+                let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
                 let radius = circle.radius_m;
                 let polygon = circle_polygon(center, radius, 64);
@@ -100,7 +108,7 @@ impl ShapeFeatureBuilder {
 
             proto_feature::Geom::Milsymbol(ms) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
-                let point = Point2::new(pos.lat, pos.lon);
+                let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
                 let size_px =
                     screen_points_to_symbol_diameter_px(map, style_msg.size.max(1.0)) as f64;

@@ -1,7 +1,8 @@
 use crate::{
     dispatcher::DispatcherHandle,
+    envelope::EnvelopeBuilder,
     felrax_message::{Circle, Feature, Point, Rectangle, feature::Geom},
-    map::controller::FeatureInput,
+    map::{controller::FeatureInput, web_mercator_to_lat_lon},
 };
 use egui::Color32;
 use galileo::{
@@ -10,7 +11,6 @@ use galileo::{
 };
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use parking_lot::RwLock;
-use short_uuid::short;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -137,18 +137,17 @@ impl UserEventHandler for DrawingHandler {
                 let center_x = (position.x() + first_point.x()) * 0.5;
                 let center_y = (position.y() + first_point.y()) * 0.5;
 
-                Feature {
-                    uid: short!().to_string(),
-                    pos: Some(Point {
-                        lat: center_x,
-                        lon: center_y,
-                    }),
-                    geom: Some(Geom::Rectangle(Rectangle {
+                let center = Point2::new(center_x, center_y);
+                let (lat, lon) = web_mercator_to_lat_lon(center);
+
+                EnvelopeBuilder::feature_build(
+                    (lat, lon),
+                    Geom::Rectangle(Rectangle {
                         width_m: width,
                         height_m: height,
-                    })),
-                    ..Default::default()
-                }
+                    }),
+                    None,
+                )
             }
 
             DrawMode::Circle => {
@@ -156,15 +155,13 @@ impl UserEventHandler for DrawingHandler {
                 let dy = position.y() - first_point.y();
                 let radius = (dx * dx + dy * dy).sqrt();
 
-                Feature {
-                    uid: short!().to_string(),
-                    pos: Some(Point {
-                        lat: first_point.x(),
-                        lon: first_point.y(),
-                    }),
-                    geom: Some(Geom::Circle(Circle { radius_m: radius })),
-                    ..Default::default()
-                }
+                let (lat, lon) = web_mercator_to_lat_lon(first_point);
+
+                EnvelopeBuilder::feature_build(
+                    (lat, lon),
+                    Geom::Circle(Circle { radius_m: radius }),
+                    None,
+                )
             }
 
             DrawMode::None => {
