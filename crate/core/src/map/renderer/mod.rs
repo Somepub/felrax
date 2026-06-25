@@ -26,6 +26,7 @@ use crate::{
 pub use events::{FeatureSource, RenderEvent, RenderResult};
 use galileo::{Map, layer::FeatureId};
 use galileo_types::cartesian::Point2;
+use log::debug;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
@@ -109,6 +110,7 @@ impl MapRenderer {
         self.registry
             .insert(feature.uid.clone(), LayerType::Marker, id);
 
+        debug!("Rendered feature: {:?}", feature);
         Ok(RenderResult::map_changed())
     }
 
@@ -204,6 +206,7 @@ impl MapRenderer {
         };
 
         layer.read().update_feature(id);
+        map.redraw();
 
         id
     }

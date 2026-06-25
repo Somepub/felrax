@@ -1,4 +1,6 @@
 ﻿use crate::dispatcher::DispatcherHandle;
+use crate::envelope::EnvelopeBuilder;
+use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
     felrax_message::{Dot, Feature, MilSymbol, Point, feature::Geom},
@@ -135,33 +137,20 @@ impl UserEventHandler for MarkerHandler {
         let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
+        let (lat, lon) = web_mercator_to_lat_lon(position);
 
         let feature = match mode {
-            MarkerMode::Dot => Feature {
-                uid: short!().to_string(),
-                pos: Some(Point {
-                    lat: position.x(),
-                    lon: position.y(),
-                }),
-                geom: Some(Geom::Dot(Dot::default())),
-                ..Default::default()
-            },
-
-            MarkerMode::MilSymbol => {
-                let Some(sidc) = sidc else {
-                    return EventPropagation::Stop;
-                };
-
-                Feature {
-                    uid: short!().to_string(),
-                    pos: Some(Point {
-                        lat: position.x(),
-                        lon: position.y(),
-                    }),
-                    geom: Some(Geom::Milsymbol(MilSymbol { sidc })),
-                    ..Default::default()
-                }
+            MarkerMode::Dot => {
+                EnvelopeBuilder::feature_build((lat, lon), Geom::Dot(Dot::default()), None)
             }
+
+            MarkerMode::MilSymbol => EnvelopeBuilder::feature_build(
+                (lat, lon),
+                Geom::Milsymbol(MilSymbol {
+                    sidc: sidc.unwrap_or_default(),
+                }),
+                None,
+            ),
 
             MarkerMode::Text => {
                 return EventPropagation::Stop;
