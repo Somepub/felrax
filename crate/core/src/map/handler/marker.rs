@@ -3,7 +3,7 @@ use crate::envelope::EnvelopeBuilder;
 use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
-    felrax_message::{Dot, Feature, MilSymbol, Point, feature::Geom},
+    felrax_message::{Dot, MilSymbol, feature::Geom},
     map::controller::FeatureInput,
 };
 use egui::Color32;
@@ -11,9 +11,7 @@ use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
 };
-use galileo_types::cartesian::CartesianPoint2d as _;
 use parking_lot::RwLock;
-use short_uuid::short;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -12,6 +12,8 @@ use crate::{
     util::time::now_ts,
 };
 use galileo::Map;
+use galileo_types::cartesian::Point2;
+use log::error;
 use short_uuid::short;
 
 #[derive(Debug, Clone)]
@@ -32,6 +34,8 @@ pub enum FeatureInput {
 pub enum InteractionInput {
     Select { uids: Vec<String> },
     ClearSelection,
+    SetDraftPoints { points: Vec<Point2> },
+    ClearDraftPoints,
 }
 
 pub trait InputReceiver {
@@ -50,7 +54,7 @@ impl InputReceiver for MapController {
     ) -> Result<ControllerResult, MapError> {
         match event {
             InputEvent::Feature(feature) => self.handle_feature(map, feature),
-            InputEvent::Interaction(interaction) => self.handle_interaction(interaction),
+            InputEvent::Interaction(interaction) => self.handle_interaction(map, interaction),
             InputEvent::Chat(chat) => self.handle_chat(map, chat),
             InputEvent::Camera(camera) => self.handle_camera_input(map, camera),
         }
@@ -64,7 +68,13 @@ impl MapController {
         feature: Feature,
     ) -> Result<ControllerResult, MapError> {
         self.broadcast_feature_added(feature.clone());
-        self.receive_feature(map, feature, true)
+        match self.receive_feature(map, feature, true) {
+            Ok(result) => Ok(result),
+            Err(err) => {
+                error!("Failed to add feature: {}", err);
+                Err(err)
+            }
+        }
     }
 
     fn delete_feature(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
@@ -85,6 +95,7 @@ impl MapController {
 
     fn handle_interaction(
         &mut self,
+        map: &mut Map,
         event: InteractionInput,
     ) -> Result<ControllerResult, MapError> {
         match event {
@@ -103,6 +114,32 @@ impl MapController {
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,
+                })
+            }
+
+            InteractionInput::SetDraftPoints { points } => {
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::SetDraftPoints { points },
+                )?;
+
+                Ok(ControllerResult {
+                    map_changed: true,
+                    ui_changed: false,
+                })
+            }
+
+            InteractionInput::ClearDraftPoints => {
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::ClearDraftPoints,
+                )?;
+
+                Ok(ControllerResult {
+                    map_changed: true,
+                    ui_changed: false,
                 })
             }
         }

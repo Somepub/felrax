@@ -8,7 +8,6 @@ use crate::{
     profile::Identity,
     util::time::now_ts,
 };
-use galileo_types::cartesian::Point2;
 use short_uuid::short;
 use uuid::Uuid;
 

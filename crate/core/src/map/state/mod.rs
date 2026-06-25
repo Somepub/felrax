@@ -1,15 +1,13 @@
 use crate::{
     felrax_message::{StreamAnnounce, WebRtcSignal},
     map::{
-        chat::{ChatHandle, ChatState},
+        chat::ChatHandle,
         handler::{
-            drawing::{DrawingState, DrawingStateHandle},
-            marker::{MarkerMeta, MarkerStateHandle},
-            milgraphic::{GraphicMeta, GraphicMetaHandle},
+            drawing::DrawingStateHandle, marker::MarkerStateHandle, milgraphic::GraphicMetaHandle,
         },
-        pli::{PliState, PliStateHandle},
+        pli::PliStateHandle,
     },
-    platform::gps::GpsLocation,
+    platform::gps::GpsStateHandle,
 };
 use egui::ahash::{HashMap, HashMapExt as _};
 use galileo_types::cartesian::Point2;
@@ -48,7 +46,7 @@ pub struct MapState {
     pub marker_meta: MarkerStateHandle,
     pub graphic_meta: GraphicMetaHandle,
     pub drawing_in_progress: DrawingInProgressHandle,
-    pub current_gps: Option<GpsLocation>,
+    pub current_gps: GpsStateHandle,
     pub active_streams: HashMap<String, StreamAnnounce>,
     pub pending_iroh_signals: Vec<WebRtcSignal>,
     pub selected_features: Arc<RwLock<Vec<String>>>,
@@ -57,13 +55,13 @@ pub struct MapState {
 impl MapState {
     pub fn new() -> Self {
         Self {
-            pli: Arc::new(RwLock::new(PliState::new())),
-            chat: Arc::new(RwLock::new(ChatState::new())),
-            draw_meta: Arc::new(RwLock::new(DrawingState::default())),
-            marker_meta: Arc::new(RwLock::new(MarkerMeta::default())),
-            graphic_meta: Arc::new(RwLock::new(GraphicMeta::new())),
-            drawing_in_progress: Arc::new(RwLock::new(DrawingInProgress::default())),
-            current_gps: None,
+            pli: PliStateHandle::default(),
+            chat: ChatHandle::default(),
+            draw_meta: DrawingStateHandle::default(),
+            marker_meta: MarkerStateHandle::default(),
+            graphic_meta: GraphicMetaHandle::default(),
+            drawing_in_progress: DrawingInProgressHandle::default(),
+            current_gps: GpsStateHandle::default(),
             active_streams: HashMap::new(),
             pending_iroh_signals: Vec::new(),
             selected_features: Arc::new(RwLock::new(Vec::new())),

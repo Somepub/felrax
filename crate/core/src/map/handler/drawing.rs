@@ -1,8 +1,11 @@
 use crate::{
     dispatcher::DispatcherHandle,
     envelope::EnvelopeBuilder,
-    felrax_message::{Circle, Feature, Point, Rectangle, feature::Geom},
-    map::{controller::FeatureInput, web_mercator_to_lat_lon},
+    felrax_message::{Circle, Rectangle, feature::Geom},
+    map::{
+        controller::{FeatureInput, InteractionInput},
+        web_mercator_to_lat_lon,
+    },
 };
 use egui::Color32;
 use galileo::{
@@ -107,7 +110,7 @@ impl UserEventHandler for DrawingHandler {
             return EventPropagation::Propagate;
         };
 
-        let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
+        let Some(map_point) = map.view().screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
 
@@ -121,21 +124,30 @@ impl UserEventHandler for DrawingHandler {
             let mode = drawing.mode;
 
             let Some(first_point) = drawing.first_point else {
-                drawing.first_point = Some(position);
+                drawing.first_point = Some(map_point);
+
+                self.dispatcher
+                    .dispatch_interaction(InteractionInput::SetDraftPoints {
+                        points: vec![map_point],
+                    });
+
                 return EventPropagation::Stop;
             };
 
             drawing.clear_progress();
+
+            self.dispatcher
+                .dispatch_interaction(InteractionInput::ClearDraftPoints);
 
             (mode, first_point)
         };
 
         let feature = match mode {
             DrawMode::Rectangle => {
-                let width = (position.x() - first_point.x()).abs();
-                let height = (position.y() - first_point.y()).abs();
-                let center_x = (position.x() + first_point.x()) * 0.5;
-                let center_y = (position.y() + first_point.y()) * 0.5;
+                let width = (map_point.x() - first_point.x()).abs();
+                let height = (map_point.y() - first_point.y()).abs();
+                let center_x = (map_point.x() + first_point.x()) * 0.5;
+                let center_y = (map_point.y() + first_point.y()) * 0.5;
 
                 let center = Point2::new(center_x, center_y);
                 let (lat, lon) = web_mercator_to_lat_lon(center);
@@ -151,8 +163,8 @@ impl UserEventHandler for DrawingHandler {
             }
 
             DrawMode::Circle => {
-                let dx = position.x() - first_point.x();
-                let dy = position.y() - first_point.y();
+                let dx = map_point.x() - first_point.x();
+                let dy = map_point.y() - first_point.y();
                 let radius = (dx * dx + dy * dy).sqrt();
 
                 let (lat, lon) = web_mercator_to_lat_lon(first_point);

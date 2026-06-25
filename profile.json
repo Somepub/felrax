@@ -1,7 +1,7 @@
 {
   "identity": {
     "uid": "c443c10f327abf51",
-    "callsign": "AlphaC4"
+    "callsign": "MKWin1"
   },
   "settings": {
     "location_enabled": true,
@@ -11,6 +11,13 @@
   },
   "groups": {
     "entries": {
+      "test": {
+        "id": 3632233996,
+        "name": "test",
+        "receive": true,
+        "send": true,
+        "enabled": true
+      },
       "Public": {
         "id": 1008216875,
         "name": "Public",

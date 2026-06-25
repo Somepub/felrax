@@ -10,7 +10,10 @@ mod windows;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-#[derive(Debug, Clone)]
+use parking_lot::RwLock;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Default)]
 pub struct GpsLocation {
     pub latitude: f64,
     pub longitude: f64,
@@ -20,6 +23,8 @@ pub struct GpsLocation {
     pub heading_deg: Option<f64>,
     pub timestamp: u64,
 }
+
+pub type GpsStateHandle = Arc<RwLock<Option<GpsLocation>>>;
 
 #[derive(Debug, Clone)]
 pub struct GpsSettings {

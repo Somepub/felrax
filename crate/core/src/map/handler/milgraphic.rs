@@ -1,14 +1,17 @@
 ﻿use crate::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, MilGraphic, Point, feature::Geom},
-    map::controller::FeatureInput,
+    map::{
+        controller::{FeatureInput, InteractionInput},
+        web_mercator_to_lat_lon,
+    },
     milgraphics::MilGraphicBuilderState,
 };
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
 };
-use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
+use galileo_types::cartesian::Point2;
 use parking_lot::RwLock;
 use short_uuid::short;
 use std::sync::Arc;
@@ -20,6 +23,7 @@ pub enum GraphicMode {
     Placing,
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct GraphicMeta {
     pub mode: GraphicMode,
     pub state: MilGraphicBuilderState,
@@ -68,45 +72,61 @@ impl UserEventHandler for MilGraphicHandler {
 
         {
             let meta = self.graphic_meta.read();
+
             if meta.mode == GraphicMode::None {
                 return EventPropagation::Propagate;
             }
         }
 
-        let Some(map_pos) = map.view().screen_to_map(click.screen_pointer_position) else {
+        let Some(map_point) = map.view().screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
 
-        let mut meta = self.graphic_meta.write();
-        meta.pending.push(map_pos);
+        let (ready, sidc, map_points) = {
+            let mut meta = self.graphic_meta.write();
 
-        if !meta.is_ready() {
+            meta.pending.push(map_point);
+
+            let ready = meta.is_ready();
+            let sidc = meta.state.graphic.sidc().to_string();
+            let map_points = meta.pending.clone();
+
+            if ready {
+                meta.reset();
+                meta.mode = GraphicMode::None;
+            }
+
+            (ready, sidc, map_points)
+        };
+
+        if !ready {
+            self.dispatcher
+                .dispatch_interaction(InteractionInput::SetDraftPoints { points: map_points });
+
             return EventPropagation::Stop;
         }
 
-        let sidc = meta.state.graphic.sidc().to_string();
-        let points = meta.pending.clone();
+        self.dispatcher
+            .dispatch_interaction(InteractionInput::SetDraftPoints { points: Vec::new() });
 
-        meta.reset();
-        meta.mode = GraphicMode::None;
+        let control_points: Vec<Point> = map_points
+            .iter()
+            .map(|point| {
+                let (lat, lon) = web_mercator_to_lat_lon(*point);
+                Point { lat, lon }
+            })
+            .collect();
 
-        drop(meta);
+        let Some(first_point) = control_points.first().cloned() else {
+            return EventPropagation::Stop;
+        };
 
         let feature = Feature {
             uid: short!().to_string(),
-            pos: Some(Point {
-                lat: points[0].x(),
-                lon: points[0].y(),
-            }),
+            pos: Some(first_point),
             geom: Some(Geom::Milgraphic(MilGraphic {
                 sidc,
-                control_points: points
-                    .iter()
-                    .map(|p| Point {
-                        lat: p.x(),
-                        lon: p.y(),
-                    })
-                    .collect(),
+                control_points,
             })),
             ..Default::default()
         };

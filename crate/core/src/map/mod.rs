@@ -12,7 +12,7 @@ pub use controller::MapController;
 use galileo::Map;
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
-    geo::{Crs, GeoPoint as _, NewGeoPoint as _, impls::GeoPoint2d},
+    geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
 };
 use thiserror::Error;
 

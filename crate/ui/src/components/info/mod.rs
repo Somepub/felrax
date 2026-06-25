@@ -1,16 +1,15 @@
 use eframe::egui::{
     Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Ui,
 };
-use felrax_core::{platform::gps::GpsLocation, profile::Identity};
-use parking_lot::RwLock;
+use felrax_core::{platform::gps::GpsStateHandle, profile::Identity};
 
-pub struct Info<'a> {
-    gps: Option<&'a RwLock<GpsLocation>>,
+pub struct Info {
+    gps: GpsStateHandle,
     identity: Identity,
 }
 
-impl<'a> Info<'a> {
-    pub fn new(gps: Option<&'a RwLock<GpsLocation>>, identity: Identity) -> Self {
+impl Info {
+    pub fn new(gps: GpsStateHandle, identity: Identity) -> Self {
         Self { gps, identity }
     }
 
@@ -30,11 +29,11 @@ impl<'a> Info<'a> {
 
                         self.row(ui, "CAL", self.identity.callsign.clone());
 
-                        let (lat_s, lon_s, spd_s, alt_s) = match self.gps.as_ref() {
-                            Some(gps_lock) => {
-                                let gps = gps_lock.read();
+                        let (lat_s, lon_s, spd_s, alt_s) = {
+                            let gps = self.gps.read();
 
-                                (
+                            match gps.as_ref() {
+                                Some(gps) => (
                                     format!("{:.6}", gps.latitude),
                                     format!("{:.6}", gps.longitude),
                                     gps.speed
@@ -43,10 +42,10 @@ impl<'a> Info<'a> {
                                     gps.altitude
                                         .map(|v| format!("{:.0} m", v))
                                         .unwrap_or_else(|| "—".into()),
-                                )
-                            }
+                                ),
 
-                            None => ("-".into(), "-".into(), "-".into(), "-".into()),
+                                None => ("-".into(), "-".into(), "-".into(), "-".into()),
+                            }
                         };
 
                         self.row(ui, "LAT", lat_s);
