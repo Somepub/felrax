@@ -247,7 +247,7 @@ impl MilSymbolBuilder {
                     let sidc = k.sidc();
                     let opts = MilSymbolOptions {
                         size: 32.0,
-                        standard: k.getStandard(),
+                        standard: k.get_standard(),
                         text_fields: TextFields::default(),
                         ..Default::default()
                     };

@@ -243,7 +243,7 @@ impl MainIconThumbKey {
         s
     }
 
-    pub fn getStandard(self) -> DStandard {
+    pub fn get_standard(self) -> DStandard {
         self.standard
     }
 }

@@ -64,6 +64,8 @@ impl FelraxUi {
         tile_cache_dir: std::path::PathBuf,
         menu_state: UiStateHandle,
     ) -> Self {
+        log::info!("Starting Felrax UI");
+        
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
         let base_tile = BaseTile::Osm;
@@ -90,6 +92,8 @@ impl FelraxUi {
 
         let groups_sidebar = GroupsSidebar::new(platform.profile_store.clone());
 
+        log::info!("UI initialized");
+        
         Self {
             map_state,
             dispatcher,
