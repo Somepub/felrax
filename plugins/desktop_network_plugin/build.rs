@@ -1,5 +1,6 @@
 use std::{env, path::PathBuf};
 
+#[cfg(not(target_os = "android"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let repo_root = manifest_dir.join("..").join("..").canonicalize()?;

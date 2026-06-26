@@ -1,27 +1,24 @@
 #![cfg(target_os = "android")]
-use android_activity::AndroidApp;
 
+use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
-use felrax_core::android_ime::{AndroidImeContext, AndroidImeEditableHandler};
-use felrax_core::util::jni::init_activity_jni;
 use felrax_core::{
-    device::Device,
-    gps::{GpsLocation, GpsManager},
+    android_ime::{AndroidImeContext, AndroidImeEditableHandler},
     map::handler::{
         drawing::create_draw_handler, marker::create_marker_handler,
         milgraphic::create_graphic_handler, selection::create_selection_handler,
     },
-    plugin::{discover::android::init_discovery_from_app, init_host_bus},
+    platform::{init_platform, PlatformConfig},
+    text::init_text_service,
+    util::jni::init_activity_jni,
 };
-use felrax_egui::FelraxUi;
+use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
 };
 use galileo_egui::InitBuilder;
-use jni::objects::JObject;
-use jni::JavaVM;
+use jni::{objects::JObject, JavaVM};
 use log::LevelFilter;
-use std::sync::mpsc;
 use wgpu::Backends;
 
 pub struct EguiImeHandler {
@@ -52,141 +49,125 @@ pub fn android_main(app: AndroidApp) {
             ),
     );
 
-    init_discovery_from_app(&app);
     init_activity_jni(&app);
-    let data_dir = app.internal_data_path().unwrap();
-    let device = Device::new(&data_dir);
-    let plugin_bus = init_host_bus(&device);
 
-    let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
+    let _ = init_text_service();
+
+    let data_dir = app
+        .internal_data_path()
+        .expect("Android internal data path missing");
 
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
 
-    let _ = felrax_core::text::init_text_service();
+    let mut platform = init_platform(data_dir.clone(), PlatformConfig::default(), &app)
+        .expect("Failed to initialize platform");
 
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
-        .with_file_cache_checked(&tile_cache_dir.clone())
+        .with_file_cache_checked(tile_cache_dir.clone())
         .build()
-        .expect("failed to create layer");
+        .expect("failed to create raster tile layer");
+
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
-    let init_map = MapBuilder::default()
+    let mut map = MapBuilder::default()
         .with_latlon(59.437, 24.7536)
         .with_z_level(8)
         .with_layer(raster_layer)
         .build();
 
-    let (map, overlay_state, menu_state) = FelraxUi::create_initial_map_with_layers(init_map);
-    let (draw_meta, marker_meta, drawing_in_progress, layer_manager, graphic_meta) = {
-        let overlay = overlay_state.read();
+    platform
+        .dispatcher
+        .initialize(&mut map)
+        .expect("Failed to initialize map renderer");
+
+    let core_state = platform.dispatcher.map_state();
+    let renderer_handle = platform.dispatcher.renderer();
+    let dispatcher_handle = platform.dispatcher.handle();
+
+    let (drawing, marker_meta, graphic_meta) = {
+        let state = core_state.read();
+
         (
-            overlay.draw_meta.clone(),
-            overlay.marker_meta.clone(),
-            overlay.drawing_in_progress.clone(),
-            overlay.layer_manager.clone(),
-            overlay.graphic_meta.clone(),
+            state.draw_meta.clone(),
+            state.marker_meta.clone(),
+            state.graphic_meta.clone(),
         )
     };
 
-    let self_placed: SelfPlacedHandle =
-        std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new()));
+    let menu_state = UiStateHandle::default();
 
-    let draw_handler = create_draw_handler(
-        draw_meta,
-        drawing_in_progress,
-        layer_manager.clone(),
-        Some(plugin_bus.clone()),
-    );
-    let marker_handler = create_marker_handler(
-        marker_meta,
-        layer_manager.clone(),
-        Some(plugin_bus.clone()),
-        Some(self_placed.clone()),
-    );
-    let graphic_handler = create_graphic_handler(graphic_meta, layer_manager.clone());
-    let feature_action_handler =
-        create_selection_handler(menu_state.clone(), overlay_state.clone());
+    let handlers: Vec<Box<dyn UserEventHandler>> = vec![
+        Box::new(create_draw_handler(dispatcher_handle.clone(), drawing)),
+        Box::new(create_graphic_handler(
+            dispatcher_handle.clone(),
+            graphic_meta,
+        )),
+        Box::new(create_marker_handler(
+            dispatcher_handle.clone(),
+            marker_meta,
+        )),
+        Box::new(create_selection_handler(
+            dispatcher_handle.clone(),
+            renderer_handle.clone(),
+            {
+                let core_state = core_state.clone();
+
+                move |uids| {
+                    *core_state.read().selected_features.write() = uids;
+                }
+            },
+        )),
+    ];
 
     let persistence_file = data_dir.join("felrax.ron");
+
     let mut native_options = eframe::NativeOptions::default();
     native_options.android_app = Some(app.clone());
     native_options.persist_window = true;
-    native_options.persistence_path = Some(persistence_file.into());
+    native_options.persistence_path = Some(persistence_file);
+
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
+            // Android should use GLES/GL backend here.
             create_new.instance_descriptor.backends = Backends::GL;
         }
         WgpuSetup::Existing(_) => {}
     }
 
+    let platform_context = platform.context.clone();
+    let tile_cache_dir_for_app = tile_cache_dir.clone();
+    let app_for_builder = app.clone();
+
+    let mut dispatcher = Some(platform.dispatcher);
+
     InitBuilder::new(map)
         .with_native_options(native_options)
         .with_logging(false)
-        .with_handlers([
-            Box::new(draw_handler) as Box<dyn UserEventHandler>,
-            Box::new(marker_handler) as Box<dyn UserEventHandler>,
-            Box::new(graphic_handler) as Box<dyn UserEventHandler>,
-            Box::new(feature_action_handler) as Box<dyn UserEventHandler>,
-            Box::new(BubbleClickHandler {
-                overlay: overlay_state.clone(),
-            }),
-        ])
+        .with_handlers(handlers)
+        .with_app_name("Felrax")
         .with_app_builder(move |map_state, cc| {
-            let repaint_ctx = cc.egui_ctx.clone();
-            let gps_manager = GpsManager::new();
-
-            gps_manager.set_location_callback({
-                let repaint_ctx = repaint_ctx.clone();
-                move |location: GpsLocation| {
-                    let _ = gps_tx.send(location);
-                    repaint_ctx.request_repaint();
-                }
-            });
-
-            {
-                use felrax_core::device::LocationSource;
-                use felrax_core::gps::android::apply_settings;
-
-                let interval_ms = device
-                    .reporting_rate
-                    .interval_seconds(device.manual_interval_seconds)
-                    as i64
-                    * 1000;
-
-                let source = match device.location_source {
-                    LocationSource::Auto => 0,
-                    LocationSource::GpsOnly => 1,
-                    LocationSource::NetworkOnly => 2,
-                };
-
-                apply_settings(device.location_enabled, interval_ms, source);
-            }
-
-            gps_manager
-                .start_location_updates(&app)
-                .expect("Failed to start GPS");
-
-            plugin_bus.set_wake_hook({
-                let ctx = cc.egui_ctx.clone();
-                let waker = app.create_waker();
-                move || {
-                    ctx.request_repaint();
-                    waker.wake();
-                }
-            });
+            let dispatcher = dispatcher
+                .take()
+                .expect("App builder called more than once");
 
             let ime_context: Option<AndroidImeContext> = (|| {
                 let vm: JavaVM = unsafe {
-                    JavaVM::from_raw(app.vm_as_ptr() as *mut *const jni::sys::JNIInvokeInterface_)
-                        .ok()?
+                    JavaVM::from_raw(
+                        app_for_builder.vm_as_ptr() as *mut *const jni::sys::JNIInvokeInterface_
+                    )
+                    .ok()?
                 };
+
                 let mut env = vm.attach_current_thread().ok()?;
-                let activity_obj = unsafe { JObject::from_raw(app.activity_as_ptr() as *mut _) };
+
+                let activity_obj =
+                    unsafe { JObject::from_raw(app_for_builder.activity_as_ptr() as *mut _) };
+
                 AndroidImeContext::new(&mut env, &activity_obj).ok()
             })();
 
-            if let Some(ctx) = ime_context.clone() {
+            if let Some(ctx) = ime_context {
                 felrax_core::android_ime::init_global(
                     ctx,
                     EguiImeHandler::new(cc.egui_ctx.clone()),
@@ -195,18 +176,13 @@ pub fn android_main(app: AndroidApp) {
 
             Box::new(FelraxUi::new(
                 map_state,
+                dispatcher,
+                platform_context.clone(),
                 cc,
-                gps_rx,
-                tile_cache_dir.clone(),
-                overlay_state.clone(),
+                tile_cache_dir_for_app.clone(),
                 menu_state.clone(),
-                device.clone(),
-                Some(plugin_bus.clone()),
-                self_placed.clone(),
             ))
         })
         .init()
         .expect("Couldn't create Android window");
-
-    std::process::exit(0);
 }

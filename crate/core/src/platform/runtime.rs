@@ -50,6 +50,7 @@ pub fn get_platform_context() -> PlatformContextHandle {
 pub fn init_platform(
     profile_dir: impl AsRef<Path>,
     config: PlatformConfig,
+    #[cfg(target_os = "android")] app: &AndroidApp,
 ) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store(profile_dir);
     let profile = profile_store.profile();
@@ -69,11 +70,15 @@ pub fn init_platform(
 
     if config.gps {
         let gps = crate::platform::gps::GpsManager::new(dispatcher.handle());
+        #[cfg(not(target_os = "android"))]
         gps.start_location_updates()?;
+        #[cfg(target_os = "android")]
+        gps.start_location_updates(app)?;
         info!("GPS location updates started");
     }
 
     if config.ipc {
+        #[cfg(not(target_os = "android"))]
         std::thread::spawn(move || match crate::platform::ipc::run_host_ipc(network) {
             Ok(_) => info!("Host IPC started"),
             Err(e) => error!("Failed to run host IPC: {}", e),

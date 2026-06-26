@@ -1,5 +1,6 @@
 [package]
 name = "felrax-desktop-sdk"
+supported-targets = 'cfg(any(target_os = "linux", target_os = "windows"))'
 version.workspace = true
 edition.workspace = true
 

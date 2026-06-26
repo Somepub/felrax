@@ -282,13 +282,7 @@ impl MapController {
 
                     crate::camera::android::start_capture(&device_uid, mode_str);
 
-                    self.broadcast_stream_announce(
-                        &device_uid,
-                        GRPC_HOST,
-                        GRPC_PORT,
-                        transport,
-                        true,
-                    );
+                    self.broadcast_stream_announce(&device_uid, transport, true);
                 }
 
                 #[cfg(not(target_os = "android"))]
@@ -318,13 +312,7 @@ impl MapController {
 
                     crate::camera::android::stop_capture(mode_str);
 
-                    self.broadcast_stream_announce(
-                        &device_uid,
-                        crate::camera::android::GRPC_HOST,
-                        crate::camera::android::GRPC_PORT,
-                        transport,
-                        false,
-                    );
+                    self.broadcast_stream_announce(&device_uid, transport, false);
                 }
 
                 #[cfg(not(target_os = "android"))]

@@ -149,7 +149,10 @@ impl ShapeFeatureBuilder {
                 let map_cps: Vec<Cp> = graphic
                     .control_points
                     .iter()
-                    .map(|p| Cp::new(p.lat, -p.lon))
+                    .map(|p| {
+                        let map_point = lat_lon_to_web_mercator(p.lat, p.lon);
+                        Cp::new(map_point.x(), -map_point.y())
+                    })
                     .collect();
 
                 if map_cps.is_empty() {
@@ -159,7 +162,13 @@ impl ShapeFeatureBuilder {
                 let g_tmp = MilGraphic::new(&graphic.sidc, map_cps.clone());
                 let bb = g_tmp.bbox();
 
-                if !bb.x1.is_finite() || bb.width() <= 0.0 || bb.height() <= 0.0 {
+                if !bb.x1.is_finite()
+                    || !bb.y1.is_finite()
+                    || !bb.x2.is_finite()
+                    || !bb.y2.is_finite()
+                    || bb.width() <= 0.0
+                    || bb.height() <= 0.0
+                {
                     return Err(FeatureError::InvalidSymbol.into());
                 }
 
@@ -168,7 +177,7 @@ impl ShapeFeatureBuilder {
                     .map(|p| Cp::new(p.x - bb.x1, p.y - bb.y1))
                     .collect();
 
-                let graphic = MilGraphic::new(&graphic.sidc, local_pts);
+                let graphic_svg = MilGraphic::new(&graphic.sidc, local_pts);
 
                 let resolution = map.view().resolution();
                 let dpi = map.view().dpi_scale_factor() as f64;
@@ -176,25 +185,41 @@ impl ShapeFeatureBuilder {
 
                 let px_w = ((bb.width() / resolution) * dpi * supersample)
                     .ceil()
-                    .max(1.0) as u32;
+                    .max(32.0) as u32;
+
                 let px_h = ((bb.height() / resolution) * dpi * supersample)
                     .ceil()
-                    .max(1.0) as u32;
+                    .max(32.0) as u32;
+
                 let px_w = px_w.min(4096);
                 let px_h = px_h.min(4096);
 
-                let image = rasterize_symbol_svg(graphic.as_svg(), px_w, px_h)
+                log::debug!(
+                    "milgraphic sidc={} cps={} bbox={}x{} px={}x{} res={} dpi={}",
+                    graphic.sidc,
+                    map_cps.len(),
+                    bb.width(),
+                    bb.height(),
+                    px_w,
+                    px_h,
+                    resolution,
+                    dpi,
+                );
+
+                let image = rasterize_symbol_svg(graphic_svg.as_svg(), px_w, px_h)
                     .ok_or(FeatureError::InvalidSymbol)?;
 
                 let map_bl = Point2::new(bb.x1, -bb.y2);
                 let map_tl = Point2::new(bb.x1, -bb.y1);
                 let map_tr = Point2::new(bb.x2, -bb.y1);
                 let map_br = Point2::new(bb.x2, -bb.y2);
-                let corners = [map_bl, map_tl, map_tr, map_br];
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
-                    style: ShapeStyle::WorldImage { image, corners },
+                    style: ShapeStyle::WorldImage {
+                        image,
+                        corners: [map_bl, map_tl, map_tr, map_br],
+                    },
                 })
             }
 
