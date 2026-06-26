@@ -1,6 +1,5 @@
 use crate::{
-    gps::{GpsLocation, GpsSettings},
-    map::dispatcher::{DispatcherEvent, DispatcherHandle},
+  dispatcher::{DispatcherEvent, DispatcherHandle}, platform::gps::{GpsLocation, GpsSettings},
 };
 
 use chrono::{DateTime, Utc};

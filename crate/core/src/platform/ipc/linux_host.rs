@@ -1,7 +1,8 @@
+use crate::network::bus::NetworkBus;
+use crate::platform::ipc::SOCKET_PATH;
+use crate::platform::ipc::linux_socket::SocketStream;
+
 use super::frame::{read_frame, write_frame};
-use crate::plugin::bus::PluginBus;
-use crate::plugin::ipc::SOCKET_PATH;
-use crate::plugin::ipc::linux_socket::SocketStream;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use log::{debug, warn};
 use std::io;
@@ -18,7 +19,7 @@ struct ClientHandle {
     tx: Sender<Vec<u8>>,
 }
 
-pub fn run_host_ipc(bus: Arc<PluginBus>) -> io::Result<()> {
+pub fn run_host_ipc(bus: Arc<NetworkBus>) -> io::Result<()> {
     let _ = std::fs::remove_file(&SOCKET_PATH);
 
     let listener = UnixListener::bind(&SOCKET_PATH)?;
@@ -33,7 +34,7 @@ pub fn run_host_ipc(bus: Arc<PluginBus>) -> io::Result<()> {
             .name("ipc-host-broadcaster".into())
             .spawn(move || {
                 loop {
-                    if let Some(evt_bytes) = bus.try_poll_event_bytes() {
+                    if let Some(evt_bytes) = bus.try_recv_outbound_bytes() {
                         let mut frame = Vec::with_capacity(1 + evt_bytes.len());
                         frame.push(0x02);
                         frame.extend_from_slice(&evt_bytes);
@@ -82,7 +83,7 @@ fn handle_client(
     client_id: ClientId,
     reader: SocketStream,
     writer: SocketStream,
-    bus: Arc<PluginBus>,
+    bus: Arc<NetworkBus>,
     clients: Arc<Mutex<Vec<ClientHandle>>>,
 ) {
     debug!("IPC HOST handle_client {}", client_id);
@@ -108,7 +109,7 @@ fn handle_client(
 fn host_read_loop(
     client_id: ClientId,
     mut reader: SocketStream,
-    bus: Arc<PluginBus>,
+    bus: Arc<NetworkBus>,
     ack_tx: Sender<Vec<u8>>,
 ) {
     debug!("host read_loop {} started", client_id);
@@ -124,7 +125,7 @@ fn host_read_loop(
             continue;
         }
 
-        let ack_bytes = bus.submit_message(&frame[1..]);
+        let ack_bytes = bus.receive_bytes(&frame[1..]);
         let mut out = Vec::with_capacity(1 + ack_bytes.len());
         out.push(0x01);
         out.extend_from_slice(&ack_bytes);

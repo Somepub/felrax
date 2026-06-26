@@ -155,6 +155,7 @@ fn extract_message_type(env: &Envelope) -> &str {
                     Some(feature::Geom::Dot(_)) => "dot",
                     Some(feature::Geom::Rectangle(_)) => "rectangle",
                     Some(feature::Geom::Circle(_)) => "circle",
+                    Some(feature::Geom::Milgraphic(_)) => "milgraphic",
                     None => "add_feature",
                 }
             }
@@ -174,6 +175,7 @@ fn extract_message_type(env: &Envelope) -> &str {
                     Some(feature::Geom::Dot(_)) => "dot",
                     Some(feature::Geom::Rectangle(_)) => "rectangle",
                     Some(feature::Geom::Circle(_)) => "circle",
+                    Some(feature::Geom::Milgraphic(_)) => "milgraphic",
                     None => "feature_added",
                 }
             }

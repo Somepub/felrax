@@ -1,4 +1,4 @@
-use eframe::egui::IconData;
+use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::Backends};
 use felrax_core::{
     map::handler::{
         drawing::create_draw_handler, marker::create_marker_handler,
@@ -112,10 +112,19 @@ fn main() {
         .viewport
         .with_inner_size([1200.0, 800.0])
         .with_icon(load_icon());
-
+    match &mut native_options.wgpu_options.wgpu_setup {
+          WgpuSetup::CreateNew(create_new) => {
+            // Force GL backend to avoid issues with Vulkan (maybe in future we can just use default or Vulkan)
+            create_new.instance_descriptor.backends = Backends::GL;
+        }
+        WgpuSetup::Existing(_) => {}
+    };
+      
     let context = platform.context.clone();
     let cache_path_for_app = cache_path.clone();
     let mut dispatcher = Some(platform.dispatcher);
+
+    log::info!("Starting Felrax desktop application");
 
     galileo_egui::InitBuilder::new(map)
         .with_native_options(native_options)
