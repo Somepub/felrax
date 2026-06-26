@@ -16,16 +16,18 @@
           ],
         },*/
         "cargo": {
-          // "target": "x86_64-unknown-linux-gnu"
-          "target": "x86_64-pc-windows-msvc",
-          //"target": "aarch64-linux-android",
+          //"target": "x86_64-unknown-linux-gnu"
+          //"target": "x86_64-pc-windows-msvc",
+          "target": "aarch64-linux-android",
 
           "buildScripts": {
             "enable": true,
+            //"enable": false,
           },
         },
 
         "procMacro": {
+          //"enable": false,
           "enable": true,
         },
       },

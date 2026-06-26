@@ -1,10 +1,11 @@
 [package]
 name = "felrax-desktop-network-plugin"
+supported-targets = 'cfg(any(target_os = "linux", target_os = "windows"))'
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "felrax_desktop_network_plugin"
+name = "felrax-desktop-network-plugin"
 path = "src/main.rs"
 
 [dependencies]

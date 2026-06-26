@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "android"))]
 use felrax_core::platform::ipc::ClientInner;
 use log::{debug, error};
 use std::{ptr, slice};

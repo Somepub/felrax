@@ -1697,7 +1697,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
- "wgpu 29.0.1",
+ "wgpu 29.0.0",
  "windows-sys 0.61.2",
  "winit",
 ]
@@ -1747,7 +1747,7 @@ dependencies = [
  "thiserror 2.0.18",
  "type-map",
  "web-time",
- "wgpu 29.0.1",
+ "wgpu 29.0.0",
  "winit",
 ]
 
@@ -2035,27 +2035,8 @@ dependencies = [
  "log",
  "parking_lot 0.12.5",
  "web-time",
- "wgpu 29.0.1",
+ "wgpu 29.0.0",
  "winit",
-]
-
-[[package]]
-name = "felrax-bus-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "env_logger",
- "futures",
- "log",
- "prost 0.14.3",
- "prost-types 0.14.3",
- "tokio",
- "tokio-stream",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
- "uuid",
 ]
 
 [[package]]
@@ -2103,7 +2084,7 @@ dependencies = [
  "tiny-skia 0.12.0",
  "tokio",
  "uuid",
- "wgpu 29.0.1",
+ "wgpu 29.0.0",
  "windows-sys 0.61.2",
 ]
 
@@ -2196,6 +2177,25 @@ dependencies = [
  "uuid",
  "web-time",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "felrax-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "env_logger",
+ "futures",
+ "log",
+ "prost 0.14.3",
+ "prost-types 0.14.3",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "uuid",
 ]
 
 [[package]]
@@ -2593,7 +2593,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
- "wgpu 29.0.1",
+ "wgpu 29.0.0",
  "winit",
 ]
 
@@ -8836,9 +8836,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu"
-version = "29.0.1"
+version = "29.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72c239a9a747bbd379590985bac952c2e53cb19873f7072b3370c6a6a8e06837"
+checksum = "78f9f386699b1fb8b8a05bfe82169b24d151f05702d2905a0bf93bc454fcc825"
 dependencies = [
  "arrayvec",
  "bitflags 2.11.1",
