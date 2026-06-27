@@ -27,12 +27,13 @@ pub use scale_bar::ScaleBar;
 pub use settings_popup::SettingsPopup;
 use std::sync::Arc;
 
-//pub use tile_switch::TileSwitch;
+pub use tile_switch::TileSwitch;
 //pub use toast::Toast;
 
 pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]
     {
+        use eframe::egui::Margin;
         use felrax_core::util::orientation::is_landscape;
 
         Frame::NONE.inner_margin(if is_landscape() {

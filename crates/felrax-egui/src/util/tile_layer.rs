@@ -6,6 +6,7 @@ use galileo::layer::RasterTileLayer;
 use galileo::layer::data_provider::remove_parameters_modifier;
 use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
 use galileo::tile_schema::TileIndex;
+use log::debug;
 
 use crate::UiError;
 
@@ -94,14 +95,37 @@ pub fn switch_base_layer(
     tile: BaseTile,
     tile_cache_dir: Option<&std::path::Path>,
 ) -> Result<BaseTile, UiError> {
+    debug!("Switching base start");
+
     let layer = build_tile_layer(tile, Some(map_state.messenger()), tile_cache_dir)?;
 
-    let mut map = map_state.map_mut();
-    let layers = map.layers_mut();
-    if !layers.is_empty() {
-        layers.remove(0);
+    debug!("Switched base layer to {:?}", tile);
+
+    {
+        let mut map = map_state.map_mut();
+
+        debug!("Removing old base layer");
+
+        let layers = map.layers_mut();
+
+        debug!("Layer count: {}", layers.len());
+
+        if !layers.is_empty() {
+            debug!("Removing layer at index 0");
+            layers.remove(0);
+        }
+
+        debug!("Inserting new layer at index 0");
+        layers.insert(0, layer);
+
+        debug!("Layer count: {}", layers.len());
+
+        map.redraw();
     }
-    layers.insert(0, layer);
+
     map_state.request_redraw();
+
+    debug!("Switching base end");
+
     Ok(tile)
 }
