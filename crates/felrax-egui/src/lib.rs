@@ -1,24 +1,29 @@
 ﻿mod components;
 mod storage;
 pub mod util;
+
 use crate::components::Info;
 use crate::components::smart_sidebar::SmartSidebarWidget;
+
 pub use crate::components::{
     CameraFeedPanel, Chat, DrawingIndicator, FeatureActionPopup, FeatureSelectionPopup,
     GroupsPanel, GroupsSidebar, MarkerIndicator, MarkerSelectionPopup, MenuIcons, Plugins,
     ScaleBar, SettingsPopup, UiState, UiStateHandle, get_main_frame,
 };
+
 use crate::storage::AppStorage;
 use crate::util::{polling, tile_layer::BaseTile};
+
 use eframe::CreationContext;
 use eframe::egui::{CentralPanel, Ui};
-use felrax_core::dispatcher::Dispatcher;
-use felrax_core::platform::PlatformContextHandle;
+
 use felrax_core::platform::extensions::ExtensionManager;
+use felrax_core::runtime::RuntimeHandle;
+
 use galileo::Map;
 use galileo::error::GalileoError;
 use galileo_egui::{EguiMap, EguiMapState};
-use log::error;
+
 use parking_lot::RwLock;
 use std::sync::Arc;
 use thiserror::Error;
@@ -37,8 +42,7 @@ pub enum UiError {
 
 pub struct FelraxUi {
     map_state: EguiMapState,
-    dispatcher: Dispatcher,
-    platform: PlatformContextHandle,
+    runtime: RuntimeHandle,
     storage: AppStorage,
     menu_state: UiStateHandle,
     tile_cache_dir: std::path::PathBuf,
@@ -58,14 +62,13 @@ impl FelraxUi {
 
     pub fn new(
         map_state: EguiMapState,
-        dispatcher: Dispatcher,
-        platform: PlatformContextHandle,
+        runtime: RuntimeHandle,
         cc: &CreationContext<'_>,
         tile_cache_dir: std::path::PathBuf,
         menu_state: UiStateHandle,
     ) -> Self {
         log::info!("Starting Felrax UI");
-        
+
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
         let base_tile = BaseTile::Osm;
@@ -76,14 +79,15 @@ impl FelraxUi {
             .unwrap_or_default();
 
         let plugins = ExtensionManager::discover();
-        for p in &plugins {
-            if storage.is_plugin_enabled(&p.id) {
-                ExtensionManager::start(p);
+        for plugin in &plugins {
+            if storage.is_plugin_enabled(&plugin.id) {
+                ExtensionManager::start(plugin);
             }
         }
 
-        let dispatcher_handle = dispatcher.handle();
-        let core_map_state = dispatcher.map_state();
+        let dispatcher_handle = runtime.dispatcher();
+        let core_map_state = runtime.map_state();
+        let platform = runtime.context();
 
         let chat = Chat::new(core_map_state.clone(), dispatcher_handle.clone());
 
@@ -93,11 +97,10 @@ impl FelraxUi {
         let groups_sidebar = GroupsSidebar::new(platform.profile_store.clone());
 
         log::info!("UI initialized");
-        
+
         Self {
             map_state,
-            dispatcher,
-            platform,
+            runtime,
             storage,
             menu_state,
             tile_cache_dir,
@@ -117,27 +120,14 @@ impl eframe::App for FelraxUi {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
-        match self.dispatcher.process_queued(self.map_state.map_mut()) {
-            Ok(result) => {
-                if result.map_changed {
-                    self.map_state.request_redraw();
-                }
-
-                if result.ui_changed {
-                    ctx.request_repaint();
-                }
-            }
-
-            Err(err) => {
-                error!("Failed to process events: {}", err);
-            }
-        }
-
         polling::poll_and_schedule(&ctx, &mut self.camera_feed);
 
-        let dispatcher_handle = self.dispatcher.handle();
-        let state = self.dispatcher.map_state();
-        let profile = self.dispatcher.profile();
+        let dispatcher_handle = self.runtime.dispatcher();
+        let renderer_handle = self.runtime.renderer();
+        let state = self.runtime.map_state();
+        let profile = self.runtime.profile();
+        let platform = self.runtime.context();
+
         let identity = profile.read().identity.clone();
 
         let (drawing, marker_meta, graphic_meta, selected_features, current_gps) = {
@@ -187,15 +177,20 @@ impl eframe::App for FelraxUi {
                         .show(ui, &selected);
                 }
 
-                ScaleBar::show(ui, self.map_state.map());
+                {
+                    let map = self.map_state.map();
+                    ScaleBar::show(ui, &*map);
+                }
 
-                SettingsPopup::new(self.menu_state.clone(), self.platform.profile_store.clone())
+                SettingsPopup::new(self.menu_state.clone(), platform.profile_store.clone())
                     .show(ui);
 
-                GroupsPanel::new(self.menu_state.clone(), self.platform.profile_store.clone())
-                    .show(ui);
+                GroupsPanel::new(self.menu_state.clone(), platform.profile_store.clone()).show(ui);
 
-                self.chat.show(ui, self.map_state.map_mut());
+                {
+                    let mut map = self.map_state.map_mut();
+                    self.chat.show(ui, &mut *map);
+                }
 
                 {
                     let show = self.menu_state.read().show_camera_feed;
@@ -209,12 +204,16 @@ impl eframe::App for FelraxUi {
                     menu.stream_mode = mode;
                 }
 
-                SmartSidebarWidget::show(
-                    ui,
-                    &marker_meta,
-                    &self.dispatcher,
-                    self.map_state.map_mut(),
-                );
+                {
+                    let mut map = self.map_state.map_mut();
+
+                    SmartSidebarWidget::show(
+                        ui,
+                        &marker_meta,
+                        dispatcher_handle.clone(),
+                        &mut *map,
+                    );
+                }
 
                 self.groups_sidebar.show(ui);
             });

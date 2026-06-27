@@ -96,7 +96,8 @@ pub fn switch_base_layer(
 ) -> Result<BaseTile, UiError> {
     let layer = build_tile_layer(tile, Some(map_state.messenger()), tile_cache_dir)?;
 
-    let layers = map_state.map_mut().layers_mut();
+    let mut map = map_state.map_mut();
+    let layers = map.layers_mut();
     if !layers.is_empty() {
         layers.remove(0);
     }

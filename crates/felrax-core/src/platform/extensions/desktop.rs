@@ -24,6 +24,11 @@ struct PluginMetadata {
 
 static RUNNING: OnceLock<RwLock<HashMap<String, RunningPlugin>>> = OnceLock::new();
 
+pub fn init() -> Result<(), String> {
+    let _ = running();
+    Ok(())
+}
+
 fn running() -> &'static RwLock<HashMap<String, RunningPlugin>> {
     RUNNING.get_or_init(|| RwLock::new(HashMap::new()))
 }
@@ -40,23 +45,30 @@ fn is_plugin_binary(path: &Path) -> bool {
     #[cfg(target_os = "linux")]
     {
         use is_executable::IsExecutable;
+
         if path.extension().is_some() {
             return false;
         }
 
         path.is_executable()
     }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = path;
+        false
+    }
 }
 
-// Currently only supporting executables, but its possible to support
-// script languages as well like Python, Node.
 pub fn discover() -> Vec<Extension> {
     let mut out = Vec::new();
+
     #[cfg(debug_assertions)]
     let plugins_root: PathBuf = std::env::var_os("FELRAX_PLUGINS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
             manifest_dir
                 .parent()
                 .and_then(|p| p.parent())
@@ -64,6 +76,7 @@ pub fn discover() -> Vec<Extension> {
                 .join("desktop")
                 .join("_plugins")
         });
+
     #[cfg(not(debug_assertions))]
     let plugins_root = PathBuf::from("plugins");
 
@@ -73,16 +86,22 @@ pub fn discover() -> Vec<Extension> {
 
     for entry in dir_iter.flatten() {
         let plugin_dir = entry.path();
+
         if !plugin_dir.is_dir() {
             error!("Not a directory: {}", plugin_dir.display());
             continue;
         }
 
         let meta_path = plugin_dir.join("meta.json");
+
         let meta_bytes = match fs::read(&meta_path) {
             Ok(v) => v,
-            Err(_) => {
-                error!("Failed to read plugin metadata: {}", meta_path.display());
+            Err(e) => {
+                error!(
+                    "Failed to read plugin metadata: {}, {:?}",
+                    meta_path.display(),
+                    e
+                );
                 continue;
             }
         };
@@ -99,22 +118,9 @@ pub fn discover() -> Vec<Extension> {
             }
         };
 
-        let mut binary_path = None;
-
-        let Ok(files) = fs::read_dir(&plugin_dir) else {
-            continue;
-        };
-
-        for f in files.flatten() {
-            let p = f.path();
-            if p.is_file() && is_plugin_binary(&p) {
-                binary_path = Some(p);
-                break;
-            }
-        }
-
-        let Some(binary_path) = binary_path else {
-            continue;
+        let binary_path = match find_plugin_binary(&plugin_dir) {
+            Some(v) => v,
+            None => continue,
         };
 
         out.push(Extension {
@@ -128,6 +134,20 @@ pub fn discover() -> Vec<Extension> {
     out
 }
 
+fn find_plugin_binary(plugin_dir: &Path) -> Option<PathBuf> {
+    let files = fs::read_dir(plugin_dir).ok()?;
+
+    for file in files.flatten() {
+        let path = file.path();
+
+        if path.is_file() && is_plugin_binary(&path) {
+            return Some(path);
+        }
+    }
+
+    None
+}
+
 pub fn start(extension: &Extension) -> bool {
     if running().read().contains_key(&extension.id) {
         return true;
@@ -135,7 +155,13 @@ pub fn start(extension: &Extension) -> bool {
 
     let child = match Command::new(&extension.path).spawn() {
         Ok(c) => c,
-        Err(_) => return false,
+        Err(e) => {
+            error!(
+                "Failed to start plugin {} at {}: {:?}",
+                extension.id, extension.path, e
+            );
+            return false;
+        }
     };
 
     running()
@@ -147,12 +173,14 @@ pub fn start(extension: &Extension) -> bool {
 
 pub fn stop(extension: &Extension) -> bool {
     let mut map = running().write();
-    let Some(mut rp) = map.remove(&extension.id) else {
+
+    let Some(mut running_plugin) = map.remove(&extension.id) else {
         return false;
     };
 
-    let _ = rp.child.kill();
-    let _ = rp.child.wait();
+    let _ = running_plugin.child.kill();
+    let _ = running_plugin.child.wait();
+
     true
 }
 

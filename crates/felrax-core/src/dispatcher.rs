@@ -12,8 +12,12 @@ use crate::{
     platform::gps::GpsLocation,
     profile::ProfileHandle,
 };
+use crossbeam_channel::{Receiver, Sender};
 use galileo::Map;
-use std::sync::mpsc::{self, Receiver, Sender};
+use parking_lot::RwLock;
+use std::sync::Arc;
+
+type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
 
 #[derive(Debug, Clone)]
 pub enum DispatcherEvent {
@@ -25,11 +29,22 @@ pub enum DispatcherEvent {
 #[derive(Clone)]
 pub struct DispatcherHandle {
     tx: Sender<DispatcherEvent>,
+    runtime_waker: RuntimeWaker,
 }
 
 impl DispatcherHandle {
     pub fn dispatch(&self, event: DispatcherEvent) {
-        let _ = self.tx.send(event);
+        if self.tx.send(event).is_ok() {
+            self.wake_runtime();
+        }
+    }
+
+    pub fn dispatch_network(&self, envelope: Envelope) {
+        self.dispatch(DispatcherEvent::Network(envelope));
+    }
+
+    pub fn dispatch_gps(&self, gps: GpsLocation) {
+        self.dispatch(DispatcherEvent::Gps(gps));
     }
 
     pub fn dispatch_feature(&self, feature_input: FeatureInput) {
@@ -49,6 +64,20 @@ impl DispatcherHandle {
     pub fn dispatch_camera(&self, camera_input: CameraInput) {
         self.dispatch(DispatcherEvent::Input(InputEvent::Camera(camera_input)));
     }
+
+    pub fn set_runtime_waker(&self, wake_tx: Sender<()>) {
+        *self.runtime_waker.write() = Some(wake_tx);
+    }
+
+    pub fn clear_runtime_waker(&self) {
+        *self.runtime_waker.write() = None;
+    }
+
+    fn wake_runtime(&self) {
+        if let Some(wake_tx) = self.runtime_waker.read().as_ref() {
+            let _ = wake_tx.try_send(());
+        }
+    }
 }
 
 pub struct Dispatcher {
@@ -59,10 +88,12 @@ pub struct Dispatcher {
 
 impl Dispatcher {
     pub fn new(controller: MapController) -> Self {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = crossbeam_channel::unbounded();
+
+        let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
 
         Self {
-            handle: DispatcherHandle { tx },
+            handle: DispatcherHandle { tx, runtime_waker },
             rx,
             controller,
         }
@@ -84,16 +115,20 @@ impl Dispatcher {
         &mut self.controller
     }
 
-    pub fn map_state(&self) -> &MapStateHandle {
-        &self.controller.map_state
+    pub fn map_state(&self) -> MapStateHandle {
+        self.controller.map_state.clone()
     }
 
-    pub fn profile(&self) -> &ProfileHandle {
-        &self.controller.profile
+    pub fn profile(&self) -> ProfileHandle {
+        self.controller.profile.clone()
     }
 
-    pub fn renderer(&self) -> &RendererHandle {
-        &self.controller.renderer
+    pub fn renderer(&self) -> RendererHandle {
+        self.controller.renderer.clone()
+    }
+
+    pub fn has_queued(&self) -> bool {
+        !self.rx.is_empty()
     }
 
     pub fn process_queued(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
@@ -101,7 +136,6 @@ impl Dispatcher {
 
         while let Ok(event) = self.rx.try_recv() {
             let current = self.process(map, event)?;
-
             result.merge(current);
         }
 
