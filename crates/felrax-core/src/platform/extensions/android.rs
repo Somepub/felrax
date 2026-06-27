@@ -29,15 +29,16 @@ pub fn init(app: &AndroidApp) -> Result<(), String> {
         )
     };
 
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
+    let context = {
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
 
-    let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
 
-    let context = env
-        .new_global_ref(activity)
-        .map_err(|e| format!("new_global_ref(activity) failed: {e:?}"))?;
+        env.new_global_ref(activity)
+            .map_err(|e| format!("new_global_ref(activity) failed: {e:?}"))?
+    };
 
     JNI.set(AndroidExtensionJni { vm, context })
         .map_err(|_| "Android extension JNI already initialized".to_string())?;

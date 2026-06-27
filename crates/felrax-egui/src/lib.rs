@@ -2,8 +2,8 @@
 mod storage;
 pub mod util;
 
-use crate::components::Info;
 use crate::components::smart_sidebar::SmartSidebarWidget;
+use crate::components::{Info, TileSwitch};
 
 pub use crate::components::{
     CameraFeedPanel, Chat, DrawingIndicator, FeatureActionPopup, FeatureSelectionPopup,
@@ -12,6 +12,7 @@ pub use crate::components::{
 };
 
 use crate::storage::AppStorage;
+use crate::util::tile_layer::switch_base_layer;
 use crate::util::{polling, tile_layer::BaseTile};
 
 use eframe::CreationContext;
@@ -24,6 +25,7 @@ use galileo::Map;
 use galileo::error::GalileoError;
 use galileo_egui::{EguiMap, EguiMapState};
 
+use log::{debug, error};
 use parking_lot::RwLock;
 use std::sync::Arc;
 use thiserror::Error;
@@ -167,6 +169,23 @@ impl eframe::App for FelraxUi {
                 MarkerIndicator::new(marker_meta.clone()).show(ui);
 
                 MarkerSelectionPopup::new(self.menu_state.clone(), marker_meta.clone()).show(ui);
+
+                TileSwitch {
+                    menu_state: self.menu_state.clone(),
+                    current: self.base_tile,
+                    on_change: |tile| match switch_base_layer(
+                        &mut self.map_state,
+                        tile,
+                        Some(&self.tile_cache_dir),
+                    ) {
+                        Ok(tile) => debug!("Base layer switched to {}", tile),
+                        Err(e) => {
+                            error!("Failed to switch base layer: {}", e);
+                            //Toast::error(&e.to_string());
+                        }
+                    },
+                }
+                .show(ui);
 
                 Plugins::new(self.menu_state.clone()).show(ui, &mut self.storage);
 
