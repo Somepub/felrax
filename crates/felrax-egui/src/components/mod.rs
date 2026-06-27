@@ -13,25 +13,22 @@ pub mod smart_sidebar;
 pub mod tile_switch;
 pub mod toast;
 
-use eframe::egui::{Frame, Margin};
-use parking_lot::RwLock;
-use std::sync::Arc;
-
 pub use camera::CameraFeedPanel;
-pub use camera::StreamPanel;
-pub use camera::receive::{RgbaFrame, decode, decode_loop_software, iroh, rtp, viewer};
 pub use chat::Chat;
+use eframe::egui::Frame;
 pub use feature_action_popup::FeatureActionPopup;
 pub use groups::{GroupsPanel, GroupsSidebar};
 pub use info::Info;
 pub use menu_icons::MenuIcons;
+use parking_lot::RwLock;
 pub use plugins::Plugins;
 pub use popup::{DrawingIndicator, FeatureSelectionPopup, MarkerIndicator, MarkerSelectionPopup};
 pub use scale_bar::ScaleBar;
 pub use settings_popup::SettingsPopup;
+use std::sync::Arc;
 
-pub use tile_switch::TileSwitch;
-pub use toast::Toast;
+//pub use tile_switch::TileSwitch;
+//pub use toast::Toast;
 
 pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]

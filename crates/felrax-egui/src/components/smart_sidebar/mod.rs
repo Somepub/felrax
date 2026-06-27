@@ -3,16 +3,9 @@
     Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
 };
 use felrax_core::{
-    dispatcher::Dispatcher,
-    map::{
-        handler::marker::{MarkerMode, MarkerStateHandle},
-        screen_points_to_symbol_diameter_px,
-    },
+    dispatcher::DispatcherHandle,
+    map::handler::marker::{MarkerMode, MarkerStateHandle},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions},
-};
-use galileo_types::{
-    cartesian::{Size, Vector2},
-    geometry::Geom,
 };
 use serde::{Deserialize, Serialize};
 
@@ -494,7 +487,7 @@ impl SmartSidebarWidget {
     pub fn show(
         ui: &mut Ui,
         marker_meta: &MarkerStateHandle,
-        dispatcher: &Dispatcher,
+        dispatcher: DispatcherHandle,
         map: &mut galileo::Map,
     ) {
         use felrax_core::{
@@ -550,9 +543,7 @@ impl SmartSidebarWidget {
                         ..Default::default()
                     };
 
-                    dispatcher
-                        .handle()
-                        .dispatch_feature(FeatureInput::Add { feature });
+                    dispatcher.dispatch_feature(FeatureInput::Add { feature });
 
                     map.redraw();
                 }

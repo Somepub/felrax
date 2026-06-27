@@ -1,8 +1,4 @@
-﻿use thiserror::Error;
-
-use crate::{map::MapError, network::NetworkError, platform::PlatformError};
-
-pub mod felrax_message {
+﻿pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
 }
 
@@ -18,9 +14,13 @@ pub mod milsymbol;
 pub mod network;
 pub mod platform;
 pub mod profile;
+pub mod runtime;
 pub mod text;
 #[cfg(feature = "native")]
 pub mod util;
+
+use crate::{map::MapError, network::NetworkError, platform::PlatformError};
+use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {

@@ -1,0 +1,97 @@
+pub mod host;
+
+pub use host::{RuntimeHost, RuntimeOptions};
+
+use crate::{
+    dispatcher::DispatcherHandle,
+    map::{renderer::RendererHandle, state::MapStateHandle},
+    platform::PlatformContextHandle,
+    profile::ProfileHandle,
+};
+use crossbeam_channel::Sender;
+use galileo::SharedMap;
+use parking_lot::RwLock;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
+#[derive(Debug, Clone)]
+pub enum RuntimeCommand {
+    Stop,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeSnapshot {
+    pub tick: u64,
+    pub last_tick_ms: u128,
+}
+
+#[derive(Clone)]
+pub struct RuntimeHandle {
+    pub(crate) command_tx: Sender<RuntimeCommand>,
+    pub(crate) wake_tx: Sender<()>,
+    pub(crate) snapshot: Arc<RwLock<RuntimeSnapshot>>,
+    pub(crate) running: Arc<AtomicBool>,
+    pub(crate) map: SharedMap,
+    pub(crate) dispatcher: DispatcherHandle,
+    pub(crate) map_state: MapStateHandle,
+    pub(crate) renderer: RendererHandle,
+    pub(crate) profile: ProfileHandle,
+    pub(crate) context: PlatformContextHandle,
+}
+
+impl RuntimeHandle {
+    pub fn stop(&self) {
+        let _ = self.command_tx.send(RuntimeCommand::Stop);
+        self.running.store(false, Ordering::SeqCst);
+        self.wake();
+    }
+
+    pub fn wake(&self) {
+        let _ = self.wake_tx.try_send(());
+    }
+
+    pub fn snapshot(&self) -> RuntimeSnapshot {
+        self.snapshot.read().clone()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    pub fn map(&self) -> SharedMap {
+        self.map.clone()
+    }
+
+    pub fn dispatcher(&self) -> DispatcherHandle {
+        self.dispatcher.clone()
+    }
+
+    pub fn map_state(&self) -> MapStateHandle {
+        self.map_state.clone()
+    }
+
+    pub fn renderer(&self) -> RendererHandle {
+        self.renderer.clone()
+    }
+
+    pub fn profile(&self) -> ProfileHandle {
+        self.profile.clone()
+    }
+
+    pub fn context(&self) -> PlatformContextHandle {
+        self.context.clone()
+    }
+}
+
+pub(crate) struct RuntimeShared {
+    pub command_rx: crossbeam_channel::Receiver<RuntimeCommand>,
+    pub wake_rx: crossbeam_channel::Receiver<()>,
+    pub snapshot: Arc<RwLock<RuntimeSnapshot>>,
+    pub running: Arc<AtomicBool>,
+    pub started_at: Instant,
+}
