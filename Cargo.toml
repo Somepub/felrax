@@ -1,19 +1,24 @@
 [workspace]
-members = [
-    "desktop",
-    "crate/ui",
-    "crate/core",
-    "crate/desktop_sdk",
-    "android/rust",
-    "plugins/desktop_network_plugin",
-    "server"
-]
-exclude = ["galileo"]
 resolver = "2"
+
+members = [
+    "crates/felrax-egui",
+    "crates/felrax-core",
+    "crates/felrax-desktop-sdk",
+    #"crates/felrax-wasm-sdk",
+    "server",
+    "desktop",
+    "desktop/plugins/felrax-desktop-network-plugin",
+]
+
+exclude = [
+    "android",
+    "galileo",
+]
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0"
+version = "1.0.0"
 
 [workspace.dependencies]
 galileo = { path = "galileo/galileo" }
@@ -38,5 +43,5 @@ prost-types = "0.14.3"
 thiserror = "2.0.18"
 uuid = { version = "1.21.0", features = ["v4"] }
 
-felrax-egui = { path = "crate/ui" }
-felrax-core = { path = "crate/core" }
+felrax-egui = { path = "crates/felrax-egui" }
+felrax-core = { path = "crates/felrax-core" }

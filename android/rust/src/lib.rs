@@ -3,12 +3,14 @@
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::{
-    android_ime::{AndroidImeContext, AndroidImeEditableHandler},
     map::handler::{
         drawing::create_draw_handler, marker::create_marker_handler,
         milgraphic::create_graphic_handler, selection::create_selection_handler,
     },
-    platform::{init_platform, PlatformConfig},
+    platform::{
+        ime::{init_global, AndroidImeContext, AndroidImeEditableHandler},
+        init_platform, PlatformConfig,
+    },
     text::init_text_service,
     util::jni::init_activity_jni,
 };
@@ -168,10 +170,7 @@ pub fn android_main(app: AndroidApp) {
             })();
 
             if let Some(ctx) = ime_context {
-                felrax_core::android_ime::init_global(
-                    ctx,
-                    EguiImeHandler::new(cc.egui_ctx.clone()),
-                );
+                init_global(ctx, EguiImeHandler::new(cc.egui_ctx.clone()));
             }
 
             Box::new(FelraxUi::new(

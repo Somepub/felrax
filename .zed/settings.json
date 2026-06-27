@@ -2,6 +2,7 @@
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
+        "linkedProjects": ["android/rust/Cargo.toml"],
         /*"check": {
           "overrideCommand": [
             "cargo",
