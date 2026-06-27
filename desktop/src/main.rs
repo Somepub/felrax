@@ -113,13 +113,13 @@ fn main() {
         .with_inner_size([1200.0, 800.0])
         .with_icon(load_icon());
     match &mut native_options.wgpu_options.wgpu_setup {
-          WgpuSetup::CreateNew(create_new) => {
+        WgpuSetup::CreateNew(create_new) => {
             // Force GL backend to avoid issues with Vulkan (maybe in future we can just use default or Vulkan)
             create_new.instance_descriptor.backends = Backends::GL;
         }
         WgpuSetup::Existing(_) => {}
     };
-      
+
     let context = platform.context.clone();
     let cache_path_for_app = cache_path.clone();
     let mut dispatcher = Some(platform.dispatcher);

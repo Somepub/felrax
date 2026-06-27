@@ -53,7 +53,7 @@
         />
 
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".FelraxActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:windowLayoutInDisplayCutoutMode="never"

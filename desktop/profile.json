@@ -1,0 +1,23 @@
+{
+  "identity": {
+    "uid": "3fd33d07c85e03fa",
+    "callsign": "Golf3F"
+  },
+  "settings": {
+    "location_enabled": true,
+    "location_source": "Auto",
+    "reporting_rate": "Default",
+    "manual_interval_seconds": 30
+  },
+  "groups": {
+    "entries": {
+      "Public": {
+        "id": 1008216875,
+        "name": "Public",
+        "receive": true,
+        "send": true,
+        "enabled": true
+      }
+    }
+  }
+}
