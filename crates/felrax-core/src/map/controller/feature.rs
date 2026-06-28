@@ -1,10 +1,9 @@
 use crate::{
     envelope::EnvelopeError,
-    felrax_message::{Feature, feature::Geom},
+    felrax_message::Feature,
     map::{
         MapError,
         controller::{ControllerResult, MapController},
-        pli::PliLocationUpdate,
         renderer::{FeatureSource, RenderEvent, RenderReceiver},
     },
 };
@@ -33,48 +32,28 @@ impl FeatureReceiver for MapController {
         feature: Feature,
         local: bool,
     ) -> Result<ControllerResult, MapError> {
-        match feature.geom.clone().ok_or(EnvelopeError::MissingGeometry)? {
-            Geom::Pli(pli) => {
-                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
+        let _ = feature
+            .geom
+            .as_ref()
+            .ok_or(EnvelopeError::MissingGeometry)?;
 
-                let render = self.renderer.write().render(
-                    map,
-                    &self.map_state,
-                    RenderEvent::PliLocation(PliLocationUpdate {
-                        uid: feature.uid,
-                        callsign: pli.callsign,
-                        lat: pos.lat,
-                        lon: pos.lon,
-                        ts: pli.ts,
-                    }),
-                )?;
+        let render = self.renderer.write().render(
+            map,
+            &self.map_state,
+            RenderEvent::AddFeature {
+                feature,
+                source: if local {
+                    FeatureSource::Local
+                } else {
+                    FeatureSource::Remote
+                },
+            },
+        )?;
 
-                Ok(ControllerResult {
-                    map_changed: render.map_changed,
-                    ui_changed: render.map_changed,
-                })
-            }
-
-            _ => {
-                let render = self.renderer.write().render(
-                    map,
-                    &self.map_state,
-                    RenderEvent::AddFeature {
-                        feature,
-                        source: if local {
-                            FeatureSource::Local
-                        } else {
-                            FeatureSource::Remote
-                        },
-                    },
-                )?;
-
-                Ok(ControllerResult {
-                    map_changed: render.map_changed,
-                    ui_changed: render.map_changed,
-                })
-            }
-        }
+        Ok(ControllerResult {
+            map_changed: render.map_changed,
+            ui_changed: render.map_changed,
+        })
     }
 
     fn remove_feature(
