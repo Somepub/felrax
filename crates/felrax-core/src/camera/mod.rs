@@ -36,7 +36,12 @@ pub fn get_max_fps() -> i32 {
 
 use std::sync::Mutex;
 
-use crate::network::{self, bus::NetworkBus};
+use crate::{
+    dispatcher,
+    envelope::EnvelopeBuilder,
+    network::{self, bus::NetworkBus},
+    profile::Identity,
+};
 
 static PREVIEW_NAL_TX: Mutex<Option<crossbeam_channel::Sender<Vec<u8>>>> = Mutex::new(None);
 
@@ -60,8 +65,8 @@ pub fn push_preview_nal(nal: Vec<u8>) {
 }
 
 pub fn announce_stream(
-    bus: NetworkBus,
-    sender_uid: &str,
+    dispatcher: &dispatcher::Dispatcher,
+    identity: &Identity,
     mediamtx_host: &str,
     mediamtx_port: i32,
     transport: crate::felrax_message::StreamTransport,
@@ -77,35 +82,24 @@ pub fn announce_stream(
 
     let is_rtp = transport == crate::felrax_message::StreamTransport::RtpUdp;
 
-    let env = Envelope {
-        version: Version::Version1 as i32,
-        uid: uuid::Uuid::new_v4().to_string(),
-        ts: Some(Timestamp {
-            seconds: d.as_secs() as i64,
-            nanos: 0,
-        }),
-        sender_uid: sender_uid.to_string(),
-        group: 0,
-        body: Some(envelope::Body::Command(Command {
-            cmd: Some(command::Cmd::StreamAnnounce(StreamAnnounce {
-                stream_uid: sender_uid.to_string(),
-                active,
-                transport: transport as i32,
-                stream_url: if !is_rtp && active {
-                    format!("http://{}:{}/{}", mediamtx_host, mediamtx_port, sender_uid)
-                } else {
-                    String::new()
-                },
-                multicast_group: if is_rtp {
-                    "239.1.1.100".to_string()
-                } else {
-                    String::new()
-                },
-                rtp_port: if is_rtp { 5004 } else { 0 },
-                sender_ip: String::new(),
-            })),
-        })),
-    };
+    /*let env = EnvelopeBuilder::stream_announce(identity, );
+    let announcement = StreamAnnounce {
+        stream_uid: sender_uid.to_string(),
+        active,
+        transport: transport as i32,
+        stream_url: if !is_rtp && active {
+            format!("http://{}:{}/{}", mediamtx_host, mediamtx_port, sender_uid)
+        } else {
+            String::new()
+        },
+        multicast_group: if is_rtp {
+            "239.1.1.100".to_string()
+        } else {
+            String::new()
+        },
+        rtp_port: if is_rtp { 5004 } else { 0 },
+        sender_ip: String::new(),
+    }
 
-    network::publish(env);
+    network::publish(env);*/
 }

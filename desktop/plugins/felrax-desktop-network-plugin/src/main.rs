@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use tokio::sync::mpsc;
 
+use crate::felrax_message::command::Cmd;
+use crate::felrax_message::envelope::Body;
+use crate::felrax_message::event::Ev;
 use crate::felrax_message::{
     AddFeature, Command, Envelope, FeatureAdded, FeatureRemoved, RemoveFeature, envelope,
 };
@@ -125,7 +128,7 @@ impl Sdk {
         };
 
         match ev.ev {
-            Some(crate::felrax_message::event::Ev::FeatureAdded(FeatureAdded { feature })) => {
+            Some(Ev::FeatureAdded(FeatureAdded { feature })) => {
                 let uid = Uuid::new_v4().to_string();
                 let feature = feature?;
                 Some(Envelope {
@@ -134,30 +137,24 @@ impl Sdk {
                     ts: env.ts,
                     sender_uid: env.sender_uid,
                     group: env.group,
-                    body: Some(envelope::Body::Command(Command {
-                        cmd: Some(crate::felrax_message::command::Cmd::AddFeature(
-                            AddFeature {
-                                feature: Some(feature),
-                            },
-                        )),
+                    body: Some(Body::Command(Command {
+                        cmd: Some(Cmd::AddFeature(AddFeature {
+                            feature: Some(feature),
+                        })),
                     })),
                 })
             }
-            Some(crate::felrax_message::event::Ev::FeatureRemoved(FeatureRemoved { uid })) => {
-                Some(Envelope {
-                    version: env.version,
-                    uid: uid.clone(),
-                    ts: env.ts,
-                    sender_uid: env.sender_uid,
-                    group: env.group,
-                    body: Some(envelope::Body::Command(Command {
-                        cmd: Some(crate::felrax_message::command::Cmd::RemoveFeature(
-                            RemoveFeature { uid },
-                        )),
-                    })),
-                })
-            }
-            Some(crate::felrax_message::event::Ev::ChatMessage(msg)) => {
+            Some(Ev::FeatureRemoved(FeatureRemoved { uid })) => Some(Envelope {
+                version: env.version,
+                uid: uid.clone(),
+                ts: env.ts,
+                sender_uid: env.sender_uid,
+                group: env.group,
+                body: Some(Body::Command(Command {
+                    cmd: Some(Cmd::RemoveFeature(RemoveFeature { uid })),
+                })),
+            }),
+            Some(Ev::ChatMessageSent(msg)) => {
                 debug!("Received chat message: {:?}", msg);
                 return Some(Envelope {
                     version: env.version,
@@ -165,29 +162,29 @@ impl Sdk {
                     ts: env.ts,
                     sender_uid: env.sender_uid,
                     group: env.group,
-                    body: Some(envelope::Body::Command(Command {
-                        cmd: Some(crate::felrax_message::command::Cmd::ChatMessage(msg)),
+                    body: Some(Body::Command(Command {
+                        cmd: Some(Cmd::SendChatMessage(msg)),
                     })),
                 });
             }
-            Some(crate::felrax_message::event::Ev::StreamAnnounce(sa)) => Some(Envelope {
+            Some(Ev::StreamUpdated(sa)) => Some(Envelope {
                 version: env.version,
                 uid: Uuid::new_v4().to_string(),
                 ts: env.ts,
                 sender_uid: env.sender_uid,
                 group: env.group,
-                body: Some(envelope::Body::Command(Command {
-                    cmd: Some(crate::felrax_message::command::Cmd::StreamAnnounce(sa)),
+                body: Some(Body::Command(Command {
+                    cmd: Some(Cmd::UpdateStream(sa)),
                 })),
             }),
-            Some(crate::felrax_message::event::Ev::WebrtcSignal(sig)) => Some(Envelope {
+            Some(Ev::WebrtcSignalPublished(sig)) => Some(Envelope {
                 version: env.version,
                 uid: Uuid::new_v4().to_string(),
                 ts: env.ts,
                 sender_uid: env.sender_uid,
                 group: env.group,
-                body: Some(envelope::Body::Command(Command {
-                    cmd: Some(crate::felrax_message::command::Cmd::WebrtcSignal(sig)),
+                body: Some(Body::Command(Command {
+                    cmd: Some(Cmd::PublishWebrtcSignal(sig)),
                 })),
             }),
             _ => None,

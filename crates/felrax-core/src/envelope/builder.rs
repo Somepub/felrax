@@ -1,8 +1,12 @@
 use crate::{
     felrax_message::{
-        Ack, AddFeature, ChatMessage, Command, Envelope, Event, Feature, FeatureAdded,
-        FeatureRemoved, Pli, Point, RemoveFeature, Rgba, StreamAnnounce, Style, Version,
-        WebRtcSignal, command::Cmd, envelope, event, feature::Geom,
+        Ack, AddFeature, ChatMessage, ChatMessageSent, Command, Envelope, Event, Feature,
+        FeatureAdded, FeatureRemoved, Pli, PliUpdated, Point, RemoveFeature, Rgba, StreamAnnounce,
+        StreamUpdated, Style, UpdatePli, Version, WebRtcSignal, WebRtcSignalPublished,
+        command::Cmd,
+        envelope,
+        event::{self, Ev},
+        feature::Geom,
     },
     group::UNSET,
     platform::gps::GpsLocation,
@@ -113,40 +117,40 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn pli_command(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
-        let feature = Feature {
+    fn pli_location(identity: &Identity, location: &GpsLocation) -> Pli {
+        Pli {
             uid: identity.uid.clone(),
-            style: None,
+            callsign: identity.callsign.clone(),
             pos: Some(Point {
                 lat: location.latitude,
                 lon: location.longitude,
             }),
-            geom: Some(Geom::Pli(Pli {
-                uid: identity.uid.clone(),
-                callsign: identity.callsign.clone(),
-                ts: location.timestamp,
-            })),
-        };
+            ts: location.timestamp,
+        }
+    }
 
-        Self::add_feature_command(identity, group, feature)
+    pub fn pli_command(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
+        Self::command(
+            identity,
+            group,
+            Command {
+                cmd: Some(Cmd::UpdatePli(UpdatePli {
+                    location: Some(Self::pli_location(identity, location)),
+                })),
+            },
+        )
     }
 
     pub fn pli(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
-        let feature = Feature {
-            uid: identity.uid.clone(),
-            style: None,
-            pos: Some(Point {
-                lat: location.latitude,
-                lon: location.longitude,
-            }),
-            geom: Some(Geom::Pli(Pli {
-                uid: identity.uid.clone(),
-                callsign: identity.callsign.clone(),
-                ts: location.timestamp,
-            })),
-        };
-
-        Self::feature_added(identity, group, feature)
+        Self::event(
+            identity,
+            group,
+            Event {
+                ev: Some(Ev::PliUpdated(PliUpdated {
+                    location: Some(Self::pli_location(identity, location)),
+                })),
+            },
+        )
     }
 
     pub fn chat_message(identity: &Identity, group: u32, message: ChatMessage) -> Envelope {
@@ -154,7 +158,9 @@ impl EnvelopeBuilder {
             identity,
             group,
             Event {
-                ev: Some(event::Ev::ChatMessage(message)),
+                ev: Some(event::Ev::ChatMessageSent(ChatMessageSent {
+                    message: Some(message),
+                })),
             },
         )
     }
@@ -164,7 +170,9 @@ impl EnvelopeBuilder {
             identity,
             group,
             Event {
-                ev: Some(event::Ev::StreamAnnounce(announce)),
+                ev: Some(event::Ev::StreamUpdated(StreamUpdated {
+                    stream: Some(announce),
+                })),
             },
         )
     }
@@ -174,7 +182,9 @@ impl EnvelopeBuilder {
             identity,
             group,
             Event {
-                ev: Some(event::Ev::WebrtcSignal(signal)),
+                ev: Some(event::Ev::WebrtcSignalPublished(WebRtcSignalPublished {
+                    signal: Some(signal),
+                })),
             },
         )
     }
