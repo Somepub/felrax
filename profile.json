@@ -11,16 +11,16 @@
   },
   "groups": {
     "entries": {
-      "test": {
-        "id": 3632233996,
-        "name": "test",
+      "Public": {
+        "id": 1008216875,
+        "name": "Public",
         "receive": true,
         "send": true,
         "enabled": true
       },
-      "Public": {
-        "id": 1008216875,
-        "name": "Public",
+      "test": {
+        "id": 3632233996,
+        "name": "test",
         "receive": true,
         "send": true,
         "enabled": true

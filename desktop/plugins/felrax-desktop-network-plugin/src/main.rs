@@ -15,7 +15,8 @@ use crate::felrax_message::command::Cmd;
 use crate::felrax_message::envelope::Body;
 use crate::felrax_message::event::Ev;
 use crate::felrax_message::{
-    AddFeature, Command, Envelope, FeatureAdded, FeatureRemoved, RemoveFeature, envelope,
+    AddFeature, Command, Envelope, FeatureAdded, FeatureRemoved, PublishWebRtcSignal,
+    RemoveFeature, SendChatMessage, SendPicture, UpdateFeature, UpdatePli, UpdateStream, envelope,
 };
 
 pub mod felrax_message {
@@ -41,7 +42,7 @@ fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>)
             }
         }
         _ => {
-            if let Some(cmd) = Sdk::event_to_command(env) {
+            if let Some(cmd) = Sdk::to_host_command(env) {
                 if to_sdk.send(cmd).is_err() {
                     error!("sdk receiver dropped");
                 }
@@ -121,74 +122,54 @@ impl Sdk {
         }
     }
 
-    pub fn event_to_command(env: Envelope) -> Option<Envelope> {
-        let ev = match env.body {
-            Some(envelope::Body::Event(ev)) => ev,
+    pub fn to_host_command(env: Envelope) -> Option<Envelope> {
+        if matches!(env.body, Some(envelope::Body::Command(_))) {
+            return Some(env);
+        }
+
+        let event = match env.body {
+            Some(envelope::Body::Event(event)) => event,
             _ => return None,
         };
 
-        match ev.ev {
-            Some(Ev::FeatureAdded(FeatureAdded { feature })) => {
-                let uid = Uuid::new_v4().to_string();
-                let feature = feature?;
-                Some(Envelope {
-                    version: env.version,
-                    uid,
-                    ts: env.ts,
-                    sender_uid: env.sender_uid,
-                    group: env.group,
-                    body: Some(Body::Command(Command {
-                        cmd: Some(Cmd::AddFeature(AddFeature {
-                            feature: Some(feature),
-                        })),
-                    })),
-                })
+        let cmd = match event.ev? {
+            Ev::FeatureAdded(msg) => Cmd::AddFeature(AddFeature {
+                feature: msg.feature,
+            }),
+
+            Ev::FeatureUpdated(msg) => Cmd::UpdateFeature(UpdateFeature {
+                feature: msg.feature,
+            }),
+
+            Ev::FeatureRemoved(msg) => Cmd::RemoveFeature(RemoveFeature { uid: msg.uid }),
+
+            Ev::PliUpdated(msg) => Cmd::UpdatePli(UpdatePli {
+                location: msg.location,
+            }),
+
+            Ev::ChatMessageSent(msg) => Cmd::SendChatMessage(SendChatMessage {
+                message: msg.message,
+            }),
+
+            Ev::StreamUpdated(msg) => Cmd::UpdateStream(UpdateStream { stream: msg.stream }),
+
+            Ev::WebrtcSignalPublished(msg) => {
+                Cmd::PublishWebrtcSignal(PublishWebRtcSignal { signal: msg.signal })
             }
-            Some(Ev::FeatureRemoved(FeatureRemoved { uid })) => Some(Envelope {
-                version: env.version,
-                uid: uid.clone(),
-                ts: env.ts,
-                sender_uid: env.sender_uid,
-                group: env.group,
-                body: Some(Body::Command(Command {
-                    cmd: Some(Cmd::RemoveFeature(RemoveFeature { uid })),
-                })),
+
+            Ev::PictureSent(msg) => Cmd::SendPicture(SendPicture {
+                picture: msg.picture,
             }),
-            Some(Ev::ChatMessageSent(msg)) => {
-                debug!("Received chat message: {:?}", msg);
-                return Some(Envelope {
-                    version: env.version,
-                    uid: env.uid,
-                    ts: env.ts,
-                    sender_uid: env.sender_uid,
-                    group: env.group,
-                    body: Some(Body::Command(Command {
-                        cmd: Some(Cmd::SendChatMessage(msg)),
-                    })),
-                });
-            }
-            Some(Ev::StreamUpdated(sa)) => Some(Envelope {
-                version: env.version,
-                uid: Uuid::new_v4().to_string(),
-                ts: env.ts,
-                sender_uid: env.sender_uid,
-                group: env.group,
-                body: Some(Body::Command(Command {
-                    cmd: Some(Cmd::UpdateStream(sa)),
-                })),
-            }),
-            Some(Ev::WebrtcSignalPublished(sig)) => Some(Envelope {
-                version: env.version,
-                uid: Uuid::new_v4().to_string(),
-                ts: env.ts,
-                sender_uid: env.sender_uid,
-                group: env.group,
-                body: Some(Body::Command(Command {
-                    cmd: Some(Cmd::PublishWebrtcSignal(sig)),
-                })),
-            }),
-            _ => None,
-        }
+        };
+
+        Some(Envelope {
+            version: env.version,
+            uid: Uuid::new_v4().to_string(),
+            ts: env.ts,
+            sender_uid: env.sender_uid,
+            group: env.group,
+            body: Some(envelope::Body::Command(Command { cmd: Some(cmd) })),
+        })
     }
 }
 
