@@ -8,6 +8,8 @@ use crate::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
         },
+        pli::PliLocationUpdate,
+        renderer::{RenderEvent, RenderReceiver},
     },
 };
 use galileo::Map;
@@ -34,6 +36,7 @@ impl NetworkReceiver for MapController {
         );
 
         let env_clone = env.clone();
+
         if env.group != group::UNSET {
             let profile = self.profile.read();
             let receive_groups = profile.groups.active_receive_groups();
@@ -72,16 +75,68 @@ impl NetworkReceiver for MapController {
                 self.receive_feature(map, feature, false)
             }
 
-            Some(Cmd::RemoveFeature(rem)) => self.remove_feature(map, rem.uid, false),
+            Some(Cmd::UpdateFeature(update)) => {
+                let feature = update.feature.ok_or(EnvelopeError::MissingFeature)?;
 
-            Some(Cmd::ChatMessage(msg)) => self.receive_chat(map, msg, &env_clone),
+                log::debug!(
+                    "receive_network UpdateFeature uid={} geom={:?}",
+                    feature.uid,
+                    feature.geom.as_ref()
+                );
 
-            Some(Cmd::StreamAnnounce(sa)) => {
-                self.receive_camera(map, CameraEvent::StreamAnnounce(sa))
+                self.receive_feature(map, feature, false)
             }
 
-            Some(Cmd::WebrtcSignal(sig)) => {
-                self.receive_camera(map, CameraEvent::WebRtcSignal(sig))
+            Some(Cmd::RemoveFeature(rem)) => self.remove_feature(map, rem.uid, false),
+
+            Some(Cmd::UpdatePli(update)) => {
+                let location = update.location.ok_or(EnvelopeError::InvalidCommand)?;
+                let pos = location.pos.ok_or(EnvelopeError::MissingPosition)?;
+
+                log::debug!(
+                    "receive_network UpdatePli uid={} callsign={} lat={} lon={}",
+                    location.uid,
+                    location.callsign,
+                    pos.lat,
+                    pos.lon
+                );
+
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::PliLocation(PliLocationUpdate {
+                        uid: location.uid,
+                        callsign: location.callsign,
+                        lat: pos.lat,
+                        lon: pos.lon,
+                        ts: location.ts,
+                    }),
+                )?;
+
+                Ok(ControllerResult {
+                    map_changed: render.map_changed,
+                    ui_changed: render.map_changed,
+                })
+            }
+
+            Some(Cmd::SendChatMessage(cmd)) => {
+                let message = cmd.message.ok_or(EnvelopeError::InvalidCommand)?;
+
+                self.receive_chat(map, message, &env_clone)
+            }
+
+            Some(Cmd::SendPicture(_)) => todo!(),
+
+            Some(Cmd::UpdateStream(cmd)) => {
+                let stream = cmd.stream.ok_or(EnvelopeError::InvalidCommand)?;
+
+                self.receive_camera(map, CameraEvent::StreamAnnounce(stream))
+            }
+
+            Some(Cmd::PublishWebrtcSignal(cmd)) => {
+                let signal = cmd.signal.ok_or(EnvelopeError::InvalidCommand)?;
+
+                self.receive_camera(map, CameraEvent::WebRtcSignal(signal))
             }
 
             _ => {

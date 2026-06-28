@@ -8,7 +8,7 @@ pub mod shape;
 pub mod symbols;
 
 use crate::{
-    felrax_message::{Feature as FeatureProto, feature::Geom},
+    felrax_message::Feature as FeatureProto,
     map::{
         MapError,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
@@ -72,7 +72,6 @@ impl MapRenderer {
         let mut result = RenderResult::unchanged();
 
         result.map_changed |= self.self_marker.init_layer(map, &mut self.layers);
-
         result.map_changed |= self.pli.init_layer(map, &mut self.layers);
 
         Ok(result)
@@ -84,6 +83,7 @@ impl MapRenderer {
             gps.latitude,
             gps.longitude
         );
+
         let changed = self.self_marker.update_position(
             gps.latitude,
             gps.longitude,
@@ -101,20 +101,25 @@ impl MapRenderer {
         feature: FeatureProto,
         _source: FeatureSource,
     ) -> Result<RenderResult, MapError> {
-        if matches!(feature.geom.as_ref(), Some(Geom::Pli(_))) {
-            return Ok(RenderResult::unchanged());
-        }
-
         let kind = feature_layer_kind(&feature)?;
+
+        let registry_kind = match &kind {
+            LayerType::Marker => LayerType::Marker,
+            LayerType::Draw => LayerType::Draw,
+        };
 
         let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
 
+        if let Some(existing) = self.registry.remove(&feature.uid) {
+            self.remove_shape(map, existing.layer, existing.feature_id);
+        }
+
         let id = self.add_shape(map, kind, shape);
 
-        self.registry
-            .insert(feature.uid.clone(), LayerType::Marker, id);
+        self.registry.insert(feature.uid.clone(), registry_kind, id);
 
         debug!("Rendered feature: {:?}", feature);
+
         Ok(RenderResult::map_changed())
     }
 
@@ -218,7 +223,6 @@ impl MapRenderer {
     pub fn remove_shape(&mut self, map: &mut Map, kind: LayerType, id: FeatureId) -> bool {
         let layer = match kind {
             LayerType::Marker => self.layers.ensure_marker_layer(map),
-
             LayerType::Draw => self.layers.ensure_draw_layer(map),
         };
 
@@ -297,6 +301,7 @@ impl RenderReceiver for MapRenderer {
             }
 
             RenderEvent::TickPli => self.tick_pli(map_state),
+
             RenderEvent::SetDraftPoints { points } => {
                 let changed = self.draft_points.set_points(map, &mut self.layers, points);
 

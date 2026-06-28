@@ -12,12 +12,6 @@ enum Version {
   VERSION_1 = 1;
 }
 
-message FetchRequest {
-  repeated string message_types = 1;
-  uint64 since_unix_ms = 2;
-  uint32 limit = 3;
-}
-
 message Envelope {
   Version version = 1;
   string uid = 2;
@@ -40,39 +34,27 @@ message Ack {
 message Command {
   oneof cmd {
     AddFeature add_feature = 1;
-    RemoveFeature remove_feature = 2;
-    ChatMessage chat_message = 3;
-    VideoFrame video_frame = 4;
-    StreamAnnounce stream_announce = 5;
-    WebRtcSignal webrtc_signal = 6;
+    UpdateFeature update_feature = 2;
+    RemoveFeature remove_feature = 3;
+    UpdatePli update_pli = 4;
+    SendChatMessage send_chat_message = 5;
+    SendPicture send_picture = 6;
+    UpdateStream update_stream = 7;
+    PublishWebRtcSignal publish_webrtc_signal = 8;
   }
 }
 
 message Event {
   oneof ev {
     FeatureAdded feature_added = 1;
-    FeatureRemoved feature_removed = 2;
-    ChatMessage chat_message = 3;
-    VideoFrame video_frame = 4;
-    StreamAnnounce stream_announce = 5;
-    WebRtcSignal webrtc_signal = 6;
+    FeatureUpdated feature_updated = 2;
+    FeatureRemoved feature_removed = 3;
+    PliUpdated pli_updated = 4;
+    ChatMessageSent chat_message_sent = 5;
+    PictureSent picture_sent = 6;
+    StreamUpdated stream_updated = 7;
+    WebRtcSignalPublished webrtc_signal_published = 8;
   }
-}
-
-message AddFeature {
-  Feature feature = 1;
-}
-
-message RemoveFeature {
-  string uid = 1;
-}
-
-message FeatureAdded {
-  Feature feature = 1;
-}
-
-message FeatureRemoved {
-  string uid = 1;
 }
 
 message Feature {
@@ -85,10 +67,33 @@ message Feature {
     Rectangle rectangle = 11;
     Circle circle = 12;
     Text text = 13;
-    Pli pli = 14;
-    MilSymbol milsymbol = 15;
-    MilGraphic milgraphic = 16;
+    MilSymbol milsymbol = 14;
+    MilGraphic milgraphic = 15;
   }
+}
+
+message AddFeature {
+  Feature feature = 1;
+}
+
+message UpdateFeature {
+  Feature feature = 1;
+}
+
+message RemoveFeature {
+  string uid = 1;
+}
+
+message FeatureAdded {
+  Feature feature = 1;
+}
+
+message FeatureUpdated {
+  Feature feature = 1;
+}
+
+message FeatureRemoved {
+  string uid = 1;
 }
 
 message Rgba {
@@ -126,10 +131,19 @@ message Text {
   string value = 1;
 }
 
+message UpdatePli {
+  Pli location = 1;
+}
+
+message PliUpdated {
+  Pli location = 1;
+}
+
 message Pli {
   string uid = 1;
   string callsign = 2;
-  uint64 ts = 3;
+  Point pos = 3;
+  uint64 ts = 4;
 }
 
 message MilSymbol {
@@ -139,6 +153,38 @@ message MilSymbol {
 message MilGraphic {
   string sidc = 1;
   repeated Point control_points = 2;
+}
+
+message SendChatMessage {
+  ChatMessage message = 1;
+}
+
+message ChatMessageSent {
+  ChatMessage message = 1;
+}
+
+message UpdateStream {
+  StreamAnnounce stream = 1;
+}
+
+message StreamUpdated {
+  StreamAnnounce stream = 1;
+}
+
+message PublishWebRtcSignal {
+  WebRtcSignal signal = 1;
+}
+
+message WebRtcSignalPublished {
+  WebRtcSignal signal = 1;
+}
+
+message SendPicture {
+  Picture picture = 1;
+}
+
+message PictureSent {
+  Picture picture = 1;
 }
 
 message ChatMessage {
@@ -171,7 +217,7 @@ message WebRtcSignal {
   string to_uid = 2; // empty = broadcast
   WebRtcSignalType type = 3;
   string payload = 4;
-  int64 ts_ms = 5; // unix millis — receivers ignore signals older than 60s
+  int64 ts_ms = 5;
 }
 
 enum WebRtcSignalType {
@@ -181,12 +227,26 @@ enum WebRtcSignalType {
   LEAVE = 3;
 }
 
-message VideoFrame {
-  string stream_uid = 1;
-  uint32 width = 2;
-  uint32 height = 3;
-  bytes jpeg_data = 4;
-  uint64 frame_seq = 5;
+message Picture {
+  string uid = 1;
+  string sender_uid = 2;
+  string title = 3;
+  bytes avif_data = 4;
+  uint32 width = 5;
+  uint32 height = 6;
+  Point pos = 7;
+  google.protobuf.Timestamp ts = 8;
+}
+
+enum PictureFormat {
+  PICTURE_FORMAT_UNSPECIFIED = 0;
+  PICTURE_FORMAT_AVIF = 1;
+}
+
+message FetchRequest {
+  repeated string message_types = 1;
+  uint64 since_unix_ms = 2;
+  uint32 limit = 3;
 }
 
 service FelraxBus {
