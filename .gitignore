@@ -7,7 +7,7 @@ build
 node_modules
 tools
 *.aar
-device.json
+profile.json
 local.properties
 android/webview/src/main/assets/
 felrax_message_pb*
