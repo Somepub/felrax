@@ -6,12 +6,11 @@ import android.content.ServiceConnection
 import android.os.Binder
 import android.os.IBinder
 import android.util.Log
-import com.google.protobuf.Timestamp
 import ee.felrax.networkplugin.GrpcClient
 import ee.felrax.sdk.FelraxBusClient
 import felrax_message.FelraxMessage
 import java.util.UUID
-import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentLinkedDeque
 
 class NetworkPluginService : Service() {
 
@@ -20,7 +19,7 @@ class NetworkPluginService : Service() {
     private lateinit var client: GrpcClient
     private var busClient: FelraxBusClient? = null
     private var busConn: ServiceConnection? = null
-    private val pendingCommands = ArrayDeque<FelraxMessage.Envelope>()
+    private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
     private val serverAddr = "192.168.3.3"
     //private val serverAddr = "212.227.39.208"
 
@@ -30,7 +29,7 @@ class NetworkPluginService : Service() {
         client = GrpcClient(serverAddr, 50051) { envelope ->
             Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
 
-            val cmdEnv = eventToCommand(envelope)
+            val cmdEnv = toHostCommand(envelope)
             if (cmdEnv != null) {
                 Log.i(TAG, "Forwarding COMMAND uid=${cmdEnv.uid}")
                 val bc = busClient
@@ -61,14 +60,17 @@ class NetworkPluginService : Service() {
             context = this,
             hostPackage = "ee.felrax.android",
             busHandle = 1L,
-            onConnected = { _client ->
-                busClient = _client
+            onConnected = { newClient ->
+                busClient?.close()
+                busClient = newClient
+
                 Log.i(TAG, "Connected to host bus")
 
-                while (pendingCommands.isNotEmpty()) {
-                    val env = pendingCommands.removeFirst()
+                while (true) {
+                    val env = pendingCommands.pollFirst() ?: break
+
                     try {
-                        _client.send(env)
+                        newClient.send(env)
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to send queued env", t)
                         pendingCommands.addFirst(env)
@@ -83,10 +85,10 @@ class NetworkPluginService : Service() {
                     sinceUnixMs = tenMinAgo,
                     limit = 0,
                     onEnvelope = { env ->
-                        val cmdEnv = eventToCommand(env)
+                        val cmdEnv = toHostCommand(env)
                         if (cmdEnv != null) {
                             try {
-                                _client.send(cmdEnv)
+                                newClient.send(cmdEnv)
                             } catch (t: Throwable) {
                                 Log.e(TAG, "Failed to send fetched env", t)
                             }
@@ -97,7 +99,7 @@ class NetworkPluginService : Service() {
                     }
                 )
 
-                _client.addEventListener { envelope ->
+                newClient.addEventListener { envelope ->
                     Log.d(TAG, "Sending bus env to grpc: ${envelope.uid}")
                     client.sendEnvelope(envelope)
                 }
@@ -119,7 +121,8 @@ class NetworkPluginService : Service() {
     override fun onDestroy() {
         try {
             busConn?.let { unbindService(it) }
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
 
         busConn = null
         busClient = null
@@ -134,119 +137,107 @@ class NetworkPluginService : Service() {
         return Binder()
     }
 
-    private fun eventToCommand(env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
+    fun toHostCommand(env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
         if (env.hasCommand()) {
             return env
         }
 
-        if (!env.hasEvent()) return null
+        if (!env.hasEvent()) {
+            return null
+        }
 
-        val uid = UUID.randomUUID().toString()
-
-        return when {
+        val command = when {
             env.event.hasFeatureAdded() -> {
-                val feature = env.event.featureAdded.feature
+                FelraxMessage.Command.newBuilder()
+                    .setAddFeature(
+                        FelraxMessage.AddFeature.newBuilder()
+                            .setFeature(env.event.featureAdded.feature)
+                            .build()
+                    )
+                    .build()
+            }
 
-                FelraxMessage.Envelope.newBuilder()
-                    .setVersion(env.version)
-                    .setUid(uid)
-                    .setSenderUid(env.senderUid)
-                    .setTs(env.ts)
-                    .setGroup(env.group)
-                    .setCommand(
-                        FelraxMessage.Command.newBuilder()
-                            .setAddFeature(
-                                FelraxMessage.AddFeature.newBuilder()
-                                    .setFeature(feature)
-                                    .build()
-                            )
+            env.event.hasFeatureUpdated() -> {
+                FelraxMessage.Command.newBuilder()
+                    .setUpdateFeature(
+                        FelraxMessage.UpdateFeature.newBuilder()
+                            .setFeature(env.event.featureUpdated.feature)
                             .build()
                     )
                     .build()
             }
 
             env.event.hasFeatureRemoved() -> {
-                val uidToRemove = env.event.featureRemoved.uid
-
-                FelraxMessage.Envelope.newBuilder()
-                    .setVersion(env.version)
-                    .setUid(uid)
-                    .setSenderUid(env.senderUid)
-                    .setTs(env.ts)
-                    .setGroup(env.group)
-                    .setCommand(
-                        FelraxMessage.Command.newBuilder()
-                            .setRemoveFeature(
-                                FelraxMessage.RemoveFeature.newBuilder()
-                                    .setUid(uidToRemove)
-                                    .build()
-                            )
+                FelraxMessage.Command.newBuilder()
+                    .setRemoveFeature(
+                        FelraxMessage.RemoveFeature.newBuilder()
+                            .setUid(env.event.featureRemoved.uid)
                             .build()
                     )
                     .build()
             }
 
-            env.event.hasChatMessage() -> {
-                FelraxMessage.Envelope.newBuilder()
-                    .setVersion(env.version)
-                    .setUid(env.uid)
-                    .setSenderUid(env.senderUid)
-                    .setTs(env.ts)
-                    .setGroup(env.group)
-                    .setCommand(
-                        FelraxMessage.Command.newBuilder()
-                            .setChatMessage(env.event.chatMessage)
+            env.event.hasPliUpdated() -> {
+                FelraxMessage.Command.newBuilder()
+                    .setUpdatePli(
+                        FelraxMessage.UpdatePli.newBuilder()
+                            .setLocation(env.event.pliUpdated.location)
                             .build()
                     )
                     .build()
             }
 
-            env.event.hasVideoFrame() -> {
-                FelraxMessage.Envelope.newBuilder()
-                    .setVersion(env.version)
-                    .setUid(UUID.randomUUID().toString())
-                    .setSenderUid(env.senderUid)
-                    .setTs(env.ts)
-                    .setGroup(env.group)
-                    .setCommand(
-                        FelraxMessage.Command.newBuilder()
-                            .setVideoFrame(env.event.videoFrame)
+            env.event.hasChatMessageSent() -> {
+                FelraxMessage.Command.newBuilder()
+                    .setSendChatMessage(
+                        FelraxMessage.SendChatMessage.newBuilder()
+                            .setMessage(env.event.chatMessageSent.message)
                             .build()
                     )
                     .build()
             }
 
-            env.event.hasStreamAnnounce() -> {
-                FelraxMessage.Envelope.newBuilder()
-                    .setVersion(env.version)
-                    .setUid(UUID.randomUUID().toString())
-                    .setSenderUid(env.senderUid)
-                    .setTs(env.ts)
-                    .setGroup(env.group)
-                    .setCommand(
-                        FelraxMessage.Command.newBuilder()
-                            .setStreamAnnounce(env.event.streamAnnounce)
+            env.event.hasStreamUpdated() -> {
+                FelraxMessage.Command.newBuilder()
+                    .setUpdateStream(
+                        FelraxMessage.UpdateStream.newBuilder()
+                            .setStream(env.event.streamUpdated.stream)
                             .build()
                     )
                     .build()
             }
 
-            env.event.hasWebrtcSignal() -> {
-                FelraxMessage.Envelope.newBuilder()
-                    .setVersion(env.version)
-                    .setUid(UUID.randomUUID().toString())
-                    .setSenderUid(env.senderUid)
-                    .setTs(env.ts)
-                    .setGroup(env.group)
-                    .setCommand(
-                        FelraxMessage.Command.newBuilder()
-                            .setWebrtcSignal(env.event.webrtcSignal)
+            env.event.hasWebrtcSignalPublished() -> {
+                FelraxMessage.Command.newBuilder()
+                    .setPublishWebrtcSignal(
+                        FelraxMessage.PublishWebRtcSignal.newBuilder()
+                            .setSignal(env.event.webrtcSignalPublished.signal)
                             .build()
                     )
                     .build()
             }
 
-            else -> null
+            env.event.hasPictureSent() -> {
+                FelraxMessage.Command.newBuilder()
+                    .setSendPicture(
+                        FelraxMessage.SendPicture.newBuilder()
+                            .setPicture(env.event.pictureSent.picture)
+                            .build()
+                    )
+                    .build()
+            }
+
+            else -> return null
         }
+
+        return FelraxMessage.Envelope.newBuilder()
+            .setVersion(env.version)
+            .setUid(UUID.randomUUID().toString())
+            .setSenderUid(env.senderUid)
+            .setTs(env.ts)
+            .setGroup(env.group)
+            .setCommand(command)
+            .build()
     }
+
 }
