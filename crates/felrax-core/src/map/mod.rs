@@ -44,14 +44,10 @@ pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {
     (lat, lon)
 }
 
-pub fn screen_points_to_symbol_diameter_px(map: &Map, points: f32) -> f32 {
-    let dpi = map.view().dpi_scale_factor();
-
-    points * dpi
+pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
+    desired_px * map.view().dpi_scale_factor().max(1.0)
 }
 
-pub fn screen_px_to_symbol_diameter(map: &Map, px: f32) -> f32 {
-    let resolution = map.view().resolution();
-
-    (px as f64 * resolution) as f32
+pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
+    desired_points * map.view().dpi_scale_factor().max(1.0)
 }

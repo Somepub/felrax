@@ -1,5 +1,5 @@
 #[cfg(target_os = "android")]
-mod android;
+pub mod android;
 
 #[cfg(not(target_os = "android"))]
 mod desktop;

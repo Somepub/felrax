@@ -1,7 +1,8 @@
 use crate::{
     felrax_message::{
-        Ack, ChatMessage, Command, Envelope, Event, Feature, FeatureAdded, FeatureRemoved, Pli,
-        Point, Rgba, StreamAnnounce, Style, Version, WebRtcSignal, envelope, event, feature::Geom,
+        Ack, AddFeature, ChatMessage, Command, Envelope, Event, Feature, FeatureAdded,
+        FeatureRemoved, Pli, Point, RemoveFeature, Rgba, StreamAnnounce, Style, Version,
+        WebRtcSignal, command::Cmd, envelope, event, feature::Geom,
     },
     group::UNSET,
     platform::gps::GpsLocation,
@@ -84,6 +85,50 @@ impl EnvelopeBuilder {
                 })),
             },
         )
+    }
+
+    pub fn add_feature_command(identity: &Identity, group: u32, feature: Feature) -> Envelope {
+        Self::command(
+            identity,
+            group,
+            Command {
+                cmd: Some(Cmd::AddFeature(AddFeature {
+                    feature: Some(feature),
+                })),
+            },
+        )
+    }
+
+    pub fn remove_feature_command(
+        identity: &Identity,
+        group: u32,
+        uid: impl Into<String>,
+    ) -> Envelope {
+        Self::command(
+            identity,
+            group,
+            Command {
+                cmd: Some(Cmd::RemoveFeature(RemoveFeature { uid: uid.into() })),
+            },
+        )
+    }
+
+    pub fn pli_command(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
+        let feature = Feature {
+            uid: identity.uid.clone(),
+            style: None,
+            pos: Some(Point {
+                lat: location.latitude,
+                lon: location.longitude,
+            }),
+            geom: Some(Geom::Pli(Pli {
+                uid: identity.uid.clone(),
+                callsign: identity.callsign.clone(),
+                ts: location.timestamp,
+            })),
+        };
+
+        Self::add_feature_command(identity, group, feature)
     }
 
     pub fn pli(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {

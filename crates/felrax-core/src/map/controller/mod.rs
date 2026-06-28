@@ -88,13 +88,21 @@ impl MapController {
 
     pub fn broadcast_feature_added(&self, feature: Feature) {
         self.broadcast(|group| {
-            EnvelopeBuilder::feature_added(&self.profile.read().identity, group, feature.clone())
+            EnvelopeBuilder::add_feature_command(
+                &self.profile.read().identity,
+                group,
+                feature.clone(),
+            )
         });
     }
 
     pub fn broadcast_feature_removed(&self, uid: String) {
         self.broadcast(|group| {
-            EnvelopeBuilder::feature_removed(&self.profile.read().identity, group, uid.clone())
+            EnvelopeBuilder::remove_feature_command(
+                &self.profile.read().identity,
+                group,
+                uid.clone(),
+            )
         });
     }
 
