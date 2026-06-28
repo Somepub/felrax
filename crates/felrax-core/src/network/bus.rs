@@ -94,7 +94,7 @@ impl NetworkBus {
             }
         };
 
-        debug!("Received envelope: {}", env.uid);
+        debug!("Received envelope: {} {:?}", env.uid, env.body.as_ref());
 
         match env.body {
             Some(envelope::Body::Command(_)) => {}
@@ -125,15 +125,17 @@ impl NetworkBus {
 // Outgoing
 impl NetworkBus {
     pub fn send_envelope(&self, env: Envelope) {
-        debug!("Sending envelope: {} {:?}", env.uid, env.body.as_ref(),);
+        debug!("Sending envelope: {} {:?}", env.uid, env.body.as_ref());
 
         match self.encode_envelope(&env) {
             Ok(bytes) => {
-                let _ = self.inner.tx_outbound.try_send(bytes);
+                if let Err(err) = self.inner.tx_outbound.try_send(bytes) {
+                    error!("Failed to queue outbound envelope {}: {}", env.uid, err);
+                }
             }
 
             Err(err) => {
-                error!("Failed to encode envelope {}: {}", env.uid, err,);
+                error!("Failed to encode envelope {}: {}", env.uid, err);
             }
         }
     }

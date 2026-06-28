@@ -26,16 +26,27 @@ impl NetworkReceiver for MapController {
         map: &mut Map,
         env: Envelope,
     ) -> Result<ControllerResult, MapError> {
+        log::debug!(
+            "receive_network uid={} group={} body={:?}",
+            env.uid,
+            env.group,
+            env.body.as_ref()
+        );
+
         let env_clone = env.clone();
         if env.group != group::UNSET {
             let profile = self.profile.read();
-            let receives = profile
-                .groups
-                .active_receive_groups()
-                .iter()
-                .any(|g| *g == env.group);
+            let receive_groups = profile.groups.active_receive_groups();
+            let receives = receive_groups.iter().any(|g| *g == env.group);
 
             if !receives {
+                log::debug!(
+                    "receive_network dropped uid={} group={} active_receive_groups={:?}",
+                    env.uid,
+                    env.group,
+                    receive_groups
+                );
+
                 return Ok(ControllerResult::unchanged());
             }
         }
@@ -52,6 +63,12 @@ impl NetworkReceiver for MapController {
             Some(Cmd::AddFeature(add)) => {
                 let feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
 
+                log::debug!(
+                    "receive_network AddFeature uid={} geom={:?}",
+                    feature.uid,
+                    feature.geom.as_ref()
+                );
+
                 self.receive_feature(map, feature, false)
             }
 
@@ -67,7 +84,10 @@ impl NetworkReceiver for MapController {
                 self.receive_camera(map, CameraEvent::WebRtcSignal(sig))
             }
 
-            _ => Err(EnvelopeError::InvalidCommand.into()),
+            _ => {
+                log::error!("Unknown command: {:?}", cmd.cmd);
+                Err(EnvelopeError::InvalidCommand.into())
+            }
         }
     }
 }

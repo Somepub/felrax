@@ -96,13 +96,20 @@ object LocationProvider : LocationListener {
 
     @JvmStatic
     fun startFromContext(ctx: Context) {
-        if (
-            ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            Log.w("ee.felrax.android", "Fine location permission not granted; not starting")
+        val hasFine =
+            ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+
+        val hasCoarse =
+            ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+
+        if (!hasFine && !hasCoarse) {
+            Log.w("ee.felrax.android", "Location permission not granted; not starting")
             return
         }
+
+        enabled = true
         startLocationInternal(ctx)
     }
 

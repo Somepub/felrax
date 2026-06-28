@@ -1,7 +1,7 @@
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
-use crate::platform::PlatformRuntime;
+use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::{Map, SharedMap};
-use log::{error, info};
+use log::{debug, error, info};
 use parking_lot::RwLock;
 use std::{
     sync::{
@@ -58,6 +58,14 @@ impl RuntimeHost {
 
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
+
+        {
+            let wake_tx = wake_tx.clone();
+
+            platform.context.network.set_wake_hook(move || {
+                let _ = wake_tx.try_send(());
+            });
+        }
 
         let map_state = platform.dispatcher.map_state();
         let renderer = platform.dispatcher.renderer();
@@ -145,6 +153,8 @@ fn run_runtime_loop(
 }
 
 fn process_runtime_once(platform: &mut PlatformRuntime, map: &SharedMap, shared: &RuntimeShared) {
+    drain_network_into_dispatcher(platform);
+
     if !platform.dispatcher.has_queued() {
         return;
     }
@@ -162,6 +172,21 @@ fn process_runtime_once(platform: &mut PlatformRuntime, map: &SharedMap, shared:
         Err(err) => {
             error!("Runtime dispatcher error: {err}");
         }
+    }
+}
+
+fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) {
+    let dispatcher = platform.dispatcher.handle();
+
+    while let Some(env) = platform.context.network.try_recv_inbound() {
+        debug!(
+            "runtime draining network uid={} group={} body={:?}",
+            env.uid,
+            env.group,
+            env.body.as_ref()
+        );
+
+        dispatcher.dispatch(DispatcherEvent::Network(env));
     }
 }
 

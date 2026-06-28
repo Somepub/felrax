@@ -3,10 +3,8 @@ use crate::{
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
     map::{
         MapError, lat_lon_to_web_mercator,
-        renderer::shape::{
-            LayerType, ShapeFeature, ShapeStyle, screen_points_to_symbol_diameter_px,
-            screen_px_to_symbol_diameter,
-        },
+        renderer::shape::{LayerType, ShapeFeature, ShapeStyle},
+        screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
     },
     milgraphics::{Cp, MilGraphic},
     milsymbol::{MilSymbol, MilSymbolOptions},

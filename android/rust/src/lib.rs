@@ -1,7 +1,5 @@
 #![cfg(target_os = "android")]
 
-use std::sync::OnceLock;
-
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::{
@@ -10,6 +8,7 @@ use felrax_core::{
         milgraphic::create_graphic_handler, selection::create_selection_handler,
     },
     platform::{
+        extensions::android as android_extensions,
         ime::{init_global, AndroidImeContext, AndroidImeEditableHandler},
         init_platform, PlatformConfig,
     },
@@ -24,6 +23,7 @@ use galileo::{
 use galileo_egui::InitBuilder;
 use jni::{objects::JObject, JavaVM};
 use log::LevelFilter;
+use std::sync::OnceLock;
 use wgpu::Backends;
 
 static ANDROID_RUNTIME: OnceLock<RuntimeHandle> = OnceLock::new();
@@ -57,6 +57,8 @@ pub fn android_main(app: AndroidApp) {
     );
 
     init_activity_jni(&app);
+
+    android_extensions::init(&app).expect("Failed to initialize Android extension JNI");
 
     let _ = init_text_service();
 
