@@ -1,7 +1,7 @@
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::sync::Arc;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::network::bus::NetworkBus;
 
 pub mod frame;
@@ -27,6 +27,9 @@ pub mod linux_host;
 #[cfg(target_os = "android")]
 pub mod android;
 
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
+
 // Add /run/socket for prod?
 #[cfg(target_os = "linux")]
 const SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
@@ -34,7 +37,7 @@ const SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
 #[cfg(target_os = "windows")]
 const PIPE_PATH: &str = r"\\.\pipe\felrax_bus";
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn run_host_ipc(bus: Arc<NetworkBus>) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -50,7 +53,7 @@ pub fn run_host_ipc(bus: Arc<NetworkBus>) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub struct ClientInner {
     #[cfg(target_os = "windows")]
     imp: win_client::ClientImpl,
@@ -58,7 +61,7 @@ pub struct ClientInner {
     imp: linux_client::ClientImpl,
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 impl ClientInner {
     pub fn connect() -> std::io::Result<Self> {
         #[cfg(target_os = "windows")]

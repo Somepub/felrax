@@ -5,7 +5,7 @@ members = [
     "crates/felrax-egui",
     "crates/felrax-core",
     "crates/felrax-desktop-sdk",
-    #"crates/felrax-wasm-sdk",
+    "crates/felrax-wasm-sdk",
     "server",
     "desktop",
     "desktop/plugins/felrax-desktop-network-plugin",

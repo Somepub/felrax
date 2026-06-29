@@ -2,34 +2,32 @@
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
-        //"linkedProjects": ["android/rust/Cargo.toml"],
-        /*"check": {
-          "overrideCommand": [
-            "cargo",
-            "check",
-            "--message-format=json",
-            "--features",
-            "wasm",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--manifest-path",
-            "crate/core/Cargo.toml",
-          ],
-        },*/
+        "linkedProjects": ["crates/felrax-wasm-sdk/Cargo.toml"],
+
         "cargo": {
-          //"target": "x86_64-unknown-linux-gnu"
-          "target": "x86_64-pc-windows-msvc",
-          //"target": "aarch64-linux-android",
+          "target": "wasm32-unknown-unknown",
+          "allTargets": false,
 
           "buildScripts": {
-            "enable": true,
-            //"enable": false,
+            "enable": false,
           },
         },
 
         "procMacro": {
-          //"enable": false,
           "enable": true,
+        },
+
+        "check": {
+          "overrideCommand": [
+            "cargo",
+            "check",
+            "--manifest-path",
+            "crates/felrax-wasm-sdk/Cargo.toml",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--message-format=json",
+          ],
+          "invocationStrategy": "once",
         },
       },
     },
