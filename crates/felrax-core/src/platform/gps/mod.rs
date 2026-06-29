@@ -8,7 +8,7 @@ mod linux;
 mod windows;
 
 #[cfg(target_arch = "wasm32")]
-mod wasm;
+pub mod wasm;
 
 use parking_lot::RwLock;
 use std::sync::Arc;

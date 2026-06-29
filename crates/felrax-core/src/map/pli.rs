@@ -1,8 +1,6 @@
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, sync::Arc};
+
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use parking_lot::RwLock;
 

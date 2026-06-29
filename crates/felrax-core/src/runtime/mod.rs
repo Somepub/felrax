@@ -1,6 +1,16 @@
+pub mod common;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub mod host;
 
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub use host::{RuntimeHost, RuntimeOptions};
+
+#[cfg(target_arch = "wasm32")]
+pub use wasm::WasmRuntime;
 
 use crate::{
     dispatcher::DispatcherHandle,
@@ -11,13 +21,11 @@ use crate::{
 use crossbeam_channel::Sender;
 use galileo::SharedMap;
 use parking_lot::RwLock;
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Instant,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
+use web_time::Instant;
 
 #[derive(Debug, Clone)]
 pub enum RuntimeCommand {
@@ -89,9 +97,9 @@ impl RuntimeHandle {
 }
 
 pub(crate) struct RuntimeShared {
-    pub command_rx: crossbeam_channel::Receiver<RuntimeCommand>,
-    pub wake_rx: crossbeam_channel::Receiver<()>,
-    pub snapshot: Arc<RwLock<RuntimeSnapshot>>,
-    pub running: Arc<AtomicBool>,
-    pub started_at: Instant,
+    pub(crate) command_rx: crossbeam_channel::Receiver<RuntimeCommand>,
+    pub(crate) wake_rx: crossbeam_channel::Receiver<()>,
+    pub(crate) snapshot: Arc<RwLock<RuntimeSnapshot>>,
+    pub(crate) running: Arc<AtomicBool>,
+    pub(crate) started_at: Instant,
 }

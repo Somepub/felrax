@@ -3,7 +3,7 @@
 }
 
 pub mod bbox;
-#[cfg(feature = "native")]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod camera;
 pub mod dispatcher;
 pub mod envelope;
@@ -16,7 +16,6 @@ pub mod platform;
 pub mod profile;
 pub mod runtime;
 pub mod text;
-#[cfg(feature = "native")]
 pub mod util;
 
 use crate::{map::MapError, network::NetworkError, platform::PlatformError};

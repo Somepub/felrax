@@ -15,7 +15,7 @@ galileo-egui = { workspace = true }
 wgpu = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["rng-getrandom"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 log = { workspace = true }
@@ -23,6 +23,7 @@ thiserror = { workspace = true }
 parking_lot = { workspace = true }
 prost = { workspace = true }
 prost-types = { workspace = true }
+web-time = { workspace = true }
 
 rand = "0.9.2"
 euclid = "0.22.13"
@@ -31,13 +32,6 @@ chrono = { version = "0.4.43", features = ["serde"] }
 anyhow = "1.0.101"
 lazy_static = "1.5.0"
 crossbeam-channel = "0.5.15"
-libloading = "0.9.0"
-interprocess = "2.3.1"
-socket2 = "0.5"
-ffmpeg-sidecar = "2.5"
-rust_h264 = "0.4"
-iroh = "1.0.0-rc.0"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "io-util", "macros"] }
 resvg = "0.47.0"
 tiny-skia = "0.12.0"
 short-uuid = "0.2.1"
@@ -65,8 +59,29 @@ windows-sys = { version = "0.61.2", features = [
 gpsd_client = "0.1.5"
 is_executable = "1.0.5"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+ffmpeg-sidecar = "2.5"
 nokhwa = "0.10.11"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+socket2 = "0.5"
+rust_h264 = "0.4"
+iroh = "1.0.0-rc.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.114"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Navigator",
+    "Geolocation",
+    "PositionOptions",
+    "Position",
+    "Coordinates",
+    "PositionError",
+    "Storage",
+] }
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
 
 [build-dependencies]
 prost-build = "0.14.3"

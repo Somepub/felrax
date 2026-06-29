@@ -288,7 +288,7 @@ impl MapController {
                     self.broadcast_stream_announce(&device_uid, transport, true);
                 }
 
-                #[cfg(not(target_os = "android"))]
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
                     crate::camera::desktop::start_capture(camera_device, width, height, fps);
 
@@ -320,7 +320,7 @@ impl MapController {
                     self.broadcast_stream_announce(&device_uid, transport, false);
                 }
 
-                #[cfg(not(target_os = "android"))]
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
                     crate::camera::desktop::stop_capture();
 

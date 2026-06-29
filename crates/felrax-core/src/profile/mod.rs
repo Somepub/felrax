@@ -9,7 +9,12 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{LocationSource, ReportingRate, ScreenOrientation, Settings};
 use std::sync::Arc;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub use storage::{ProfileStoreHandle, load_profile_store};
+
+#[cfg(target_arch = "wasm32")]
+pub use storage::{ProfileStoreHandle, WasmProfileStorage, load_profile_store_wasm};
 
 pub type ProfileHandle = Arc<RwLock<LocalProfile>>;
 
