@@ -2,32 +2,16 @@
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
-        "linkedProjects": ["crates/felrax-wasm-sdk/Cargo.toml"],
-
         "cargo": {
-          "target": "wasm32-unknown-unknown",
+          //"target": "x86_64-unknown-linux-gnu"
+          "target": "x86_64-pc-windows-msvc",
           "allTargets": false,
-
           "buildScripts": {
-            "enable": false,
+            "enable": true,
           },
         },
-
         "procMacro": {
           "enable": true,
-        },
-
-        "check": {
-          "overrideCommand": [
-            "cargo",
-            "check",
-            "--manifest-path",
-            "crates/felrax-wasm-sdk/Cargo.toml",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--message-format=json",
-          ],
-          "invocationStrategy": "once",
         },
       },
     },
