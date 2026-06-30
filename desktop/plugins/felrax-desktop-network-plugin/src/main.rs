@@ -1,23 +1,4 @@
-use anyhow::{Context, Result, anyhow};
-use crossbeam_channel::unbounded;
-use log::debug;
-use log::{error, info, warn};
-use prost::Message;
-use std::ptr;
-use std::thread;
-use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
-use uuid::Uuid;
-
-use tokio::sync::mpsc;
-
-use crate::felrax_message::command::Cmd;
-use crate::felrax_message::envelope::Body;
-use crate::felrax_message::event::Ev;
-use crate::felrax_message::{
-    AddFeature, Command, Envelope, FeatureAdded, FeatureRemoved, PublishWebRtcSignal,
-    RemoveFeature, SendChatMessage, SendPicture, UpdateFeature, UpdatePli, UpdateStream, envelope,
-};
+mod grpc;
 
 pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
@@ -28,11 +9,26 @@ pub mod felrax_sdk {
     include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
 }
 
+use crate::felrax_message::command::Cmd;
+use crate::felrax_message::event::Ev;
+use crate::felrax_message::{
+    AddFeature, Command, Envelope, PublishWebRtcSignal, RemoveFeature, SendChatMessage,
+    SendPicture, UpdateFeature, UpdatePli, UpdateStream, envelope,
+};
+use anyhow::{Context, Result, anyhow};
+use crossbeam_channel::unbounded;
 use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
 };
-
-mod grpc;
+use log::debug;
+use log::{error, info, warn};
+use prost::Message;
+use std::ptr;
+use std::thread;
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc;
+use uuid::Uuid;
 
 fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
     match env.body {
@@ -280,18 +276,7 @@ async fn main() -> Result<()> {
         .as_millis() as u64
         - 10 * 60 * 1000;
 
-    match grpc::fetch_messages(
-        server_addr,
-        vec![
-            "pli".to_string(),
-            "chat_message".to_string(),
-            "stream_announce".to_string(),
-        ],
-        ten_min_ago,
-        0,
-    )
-    .await
-    {
+    match grpc::fetch_messages(server_addr, ten_min_ago, 0).await {
         Ok(msgs) => {
             for env in msgs {
                 process_envelope(env, &to_sdk_tx);

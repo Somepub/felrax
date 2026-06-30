@@ -12,9 +12,14 @@ pub mod viewer;
 #[cfg(not(target_os = "android"))]
 pub use desktop::{DesktopCamera, grab_frame, list_cameras, start_capture, stop_capture};
 
-pub use decode::{FfmpegInfo, check_ffmpeg_hw, decode_loop, decode_loop_software};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub use decode::{FfmpegInfo, check_ffmpeg_hw};
+
+use crate::{dispatcher, profile::Identity};
+pub use decode::{decode_loop, decode_loop_software};
 pub use iroh::IrohStream;
 pub use rtp::RtpStream;
+use std::sync::Mutex;
 pub use viewer::StreamViewer;
 
 pub struct RgbaFrame {
@@ -33,15 +38,6 @@ pub fn get_max_fps() -> i32 {
         60
     }
 }
-
-use std::sync::Mutex;
-
-use crate::{
-    dispatcher,
-    envelope::EnvelopeBuilder,
-    network::{self, bus::NetworkBus},
-    profile::Identity,
-};
 
 static PREVIEW_NAL_TX: Mutex<Option<crossbeam_channel::Sender<Vec<u8>>>> = Mutex::new(None);
 

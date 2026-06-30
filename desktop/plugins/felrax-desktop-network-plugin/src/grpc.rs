@@ -11,12 +11,7 @@ use tokio::sync::mpsc;
 use tokio::time::sleep;
 use tonic::transport::Channel;
 
-pub async fn fetch_messages(
-    addr: &str,
-    types: Vec<String>,
-    since_unix_ms: u64,
-    limit: u32,
-) -> Result<Vec<Envelope>> {
+pub async fn fetch_messages(addr: &str, since_unix_ms: u64, limit: u32) -> Result<Vec<Envelope>> {
     let url = format!("http://{}", addr);
     let channel = Channel::from_shared(url)
         .context("invalid grpc url")?
@@ -26,7 +21,6 @@ pub async fn fetch_messages(
     let mut client = FelraxBusClient::new(channel);
 
     let req = tonic::Request::new(FetchRequest {
-        message_types: types,
         since_unix_ms,
         limit,
     });

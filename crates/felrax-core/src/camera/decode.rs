@@ -11,6 +11,7 @@ pub struct FfmpegInfo {
     pub hwaccel: &'static str,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn check_ffmpeg_hw() -> Option<FfmpegInfo> {
     use std::process::Command;
     use std::sync::OnceLock;
@@ -67,6 +68,7 @@ pub fn check_ffmpeg_hw() -> Option<FfmpegInfo> {
         .clone()
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn decode_loop_ffmpeg(
     nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
     frame_tx: Sender<RgbaFrame>,
@@ -303,7 +305,7 @@ pub fn decode_loop(
     stop: Arc<AtomicBool>,
 ) {
     log::info!("[{sender_uid}] decode_loop started");
-    #[cfg(not(target_os = "android"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     if let Some(ffmpeg_info) = check_ffmpeg_hw() {
         log::info!(
             "[{sender_uid}] FFmpeg hwaccel available: {} at {:?}",

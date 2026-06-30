@@ -89,7 +89,6 @@ class GrpcClient(
                     return@execute
                 }
                 val request = FelraxMessage.FetchRequest.newBuilder()
-                    .addAllMessageTypes(types)
                     .setSinceUnixMs(sinceUnixMs)
                     .setLimit(limit)
                     .build()
