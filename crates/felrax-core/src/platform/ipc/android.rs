@@ -57,7 +57,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             .unwrap_or_default();
 
         use crate::felrax_message::{
-            Command, Envelope, Version, WebRtcSignal, WebRtcSignalType, command, envelope,
+            Command, Envelope, PublishWebRtcSignal, Version, WebRtcSignal, WebRtcSignalType,
+            command, envelope,
         };
         use prost::Message;
         use prost_types::Timestamp;
@@ -83,12 +84,14 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             sender_uid: from.clone(),
             group: 0,
             body: Some(envelope::Body::Command(Command {
-                cmd: Some(command::Cmd::WebrtcSignal(WebRtcSignal {
-                    from_uid: from,
-                    to_uid: to,
-                    r#type: sig_type as i32,
-                    payload: pay,
-                    ts_ms: d.as_millis() as i64,
+                cmd: Some(command::Cmd::PublishWebrtcSignal(PublishWebRtcSignal {
+                    signal: Some(WebRtcSignal {
+                        from_uid: from,
+                        to_uid: to,
+                        r#type: sig_type as i32,
+                        payload: pay,
+                        ts_ms: d.as_millis() as i64,
+                    }),
                 })),
             })),
         };
