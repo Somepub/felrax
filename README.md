@@ -4,8 +4,8 @@
 git submodule update --init
 
 ## Windows
-LLVM [https://github.com/llvm/llvm-project/releases]
-protobuf-compiler [https://github.com/protocolbuffers/protobuf/releases] (NB! add env Path)
+- LLVM [https://github.com/llvm/llvm-project/releases] (or `winget install --id LLVM.LLVM -e `)
+- protobuf-compiler [https://github.com/protocolbuffers/protobuf/releases] (NB! add env Path)
 
 ## Debian
 ```shell
@@ -33,11 +33,6 @@ sudo dnf install \
   protobuf-devel \
   gpsd~~ - Crashes
 
-```shell
-cd .\dev\felrax\
-cargo run felrax-desktop
-```
-
 If something missing - add it
 
 # Building
@@ -57,9 +52,15 @@ If you want it to work on Android emulator add ``` -t x86_64 ```
 
 After that you can run the application from the Android Studio.
 
+# Develop
+```shell
+cd .\dev\felrax\
+cargo run felrax-desktop
+```
+
 # Features
 - Tiles switch
-- SDK
+- SDK (WASM, Android, Windows, Linux)
 - Plugin system (network grpc plugin Android, Windows, Linux)
 - Few Drawing features
 - Few Marker features
@@ -67,7 +68,8 @@ After that you can run the application from the Android Studio.
 - Self GPS location
 - PLI
 - Callsign and info box, tiles zoom info
-- milsymbol
+- Milsymbol
+- Very very basic Milgraphics
 - Settings UI (callsign, GPS polling)
 - Individual chat
 - Groups system
@@ -77,12 +79,11 @@ After that you can run the application from the Android Studio.
 # TODO
 - README for plugins, SDK
 - Features sizes differ from platform
-- Tactical graphics
 - Add more drawing features
 - Feature info (on click)
 - Better style (use material design?)
 - Better menu icons
-- Layer manager
+- Layer manager UI
 - Improve performance
 - Fedora build, Arch build, etc - Figure out why it crashes
 - Android 16kb alignment
@@ -90,4 +91,3 @@ After that you can run the application from the Android Studio.
 - Fix Android debug crash (build without --release); something to do with debug_symbol
 - Android Vulkan backend
 - Routes
-- Browser based build
