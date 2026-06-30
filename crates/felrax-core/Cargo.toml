@@ -67,6 +67,7 @@ nokhwa = "0.10.11"
 socket2 = "0.5"
 rust_h264 = "0.4"
 iroh = "1.0.0-rc.0"
+tokio = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.114"
