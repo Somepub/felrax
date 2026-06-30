@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-felrax_ui = { workspace = true }
-felrax_core = { workspace = true }
+felrax-egui = { workspace = true }
+felrax-core = { workspace = true }
 
 galileo = { workspace = true }
 galileo-types = { workspace = true }
@@ -16,7 +16,4 @@ image = "0.25.9"
 log = { workspace = true }
 env_logger = { workspace = true }
 parking_lot = { workspace = true }
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
-
-[target.'cfg(windows)'.dependencies]
-windows-core = { version = "0.62", features = ["std"] }
+web-time = { workspace = true }

@@ -1,10 +1,10 @@
 [package]
-name = "felrax-bus-server"
+name = "felrax-server"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "felrax_bus_server"
+name = "felrax-server"
 path = "src/main.rs"
 
 [dependencies]

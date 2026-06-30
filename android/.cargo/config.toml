@@ -1,0 +1,13 @@
+[build]
+target = "aarch64-linux-android"
+target-dir = "target"
+
+[target.aarch64-linux-android]
+linker = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android35-clang.cmd"
+ar = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+
+[env]
+CC_aarch64_linux_android = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android35-clang.cmd"
+CXX_aarch64_linux_android = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android35-clang++.cmd"
+AR_aarch64_linux_android = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+ANDROID_NDK_HOME = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198"

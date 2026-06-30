@@ -20,56 +20,41 @@ type SubscriberId = u64;
 type ResponseStream = Pin<Box<dyn Stream<Item = Result<Envelope, Status>> + Send>>;
 
 struct StoredMessage {
-    ts_unix_ms: u64,
-    msg_type: String,
+    ts: u64,
     data: bytes::Bytes,
 }
 
 struct MessageStore {
     messages: Vec<StoredMessage>,
-    by_type: HashMap<String, Vec<usize>>,
 }
 
 impl MessageStore {
     fn new() -> Self {
         Self {
             messages: Vec::new(),
-            by_type: HashMap::new(),
         }
     }
 
-    fn add(&mut self, msg_type: String, ts_unix_ms: u64, data: bytes::Bytes) {
-        let idx = self.messages.len();
+    fn add(&mut self, ts_unix_ms: u64, data: bytes::Bytes) {
         self.messages.push(StoredMessage {
-            ts_unix_ms,
-            msg_type: msg_type.clone(),
+            ts: ts_unix_ms,
             data,
         });
-        self.by_type.entry(msg_type).or_default().push(idx);
     }
 
-    fn fetch(&self, types: &[String], since_unix_ms: u64, limit: u32) -> Vec<Envelope> {
+    fn fetch(&self, since_unix_ms: u64, limit: u32) -> Vec<Envelope> {
         let limit = if limit == 0 {
             usize::MAX
         } else {
             limit as usize
         };
         let mut results = Vec::new();
-        let type_set: Option<std::collections::HashSet<&str>> = if types.is_empty() {
-            None
-        } else {
-            Some(types.iter().map(|s| s.as_str()).collect())
-        };
 
         for msg in self.messages.iter().rev() {
-            if msg.ts_unix_ms < since_unix_ms {
+            if msg.ts < since_unix_ms {
                 continue;
             }
-            if let Some(ref types) = type_set {
-                if !types.contains(msg.msg_type.as_str()) {
-                    continue;
-                }
-            }
+
             if let Ok(env) = Envelope::decode(&msg.data[..]) {
                 results.push(env);
                 if results.len() >= limit {
@@ -129,63 +114,17 @@ impl AppState {
     }
 
     async fn store_and_broadcast(&self, env: Envelope, exclude_id: Option<SubscriberId>) {
-        let msg_type = extract_message_type(&env).to_string();
         let ts_unix_ms = envelope_timestamp_ms(&env);
         let data = env.encode_to_vec().into();
 
         {
             let mut store = self.store.lock().await;
-            store.add(msg_type, ts_unix_ms, data);
+            store.add(ts_unix_ms, data);
         }
 
         let mut broadcast = self.broadcast.lock().await;
         let count = broadcast.send(&env, exclude_id);
         info!("broadcast to {} subscribers", count);
-    }
-}
-
-fn extract_message_type(env: &Envelope) -> &str {
-    match &env.body {
-        Some(envelope::Body::Command(cmd)) => match &cmd.cmd {
-            Some(command::Cmd::AddFeature(f)) => {
-                match f.feature.as_ref().and_then(|feat| feat.geom.as_ref()) {
-                    Some(feature::Geom::Pli(_)) => "pli",
-                    Some(feature::Geom::Milsymbol(_)) => "milsymbol",
-                    Some(feature::Geom::Text(_)) => "text",
-                    Some(feature::Geom::Dot(_)) => "dot",
-                    Some(feature::Geom::Rectangle(_)) => "rectangle",
-                    Some(feature::Geom::Circle(_)) => "circle",
-                    None => "add_feature",
-                }
-            }
-            Some(command::Cmd::RemoveFeature(_)) => "remove_feature",
-            Some(command::Cmd::ChatMessage(_)) => "chat_message",
-            Some(command::Cmd::VideoFrame(_)) => "video_frame",
-            Some(command::Cmd::StreamAnnounce(_)) => "stream_announce",
-            Some(command::Cmd::WebrtcSignal(_)) => "webrtc_signal",
-            None => "unknown",
-        },
-        Some(envelope::Body::Event(ev)) => match &ev.ev {
-            Some(event::Ev::FeatureAdded(f)) => {
-                match f.feature.as_ref().and_then(|feat| feat.geom.as_ref()) {
-                    Some(feature::Geom::Pli(_)) => "pli",
-                    Some(feature::Geom::Milsymbol(_)) => "milsymbol",
-                    Some(feature::Geom::Text(_)) => "text",
-                    Some(feature::Geom::Dot(_)) => "dot",
-                    Some(feature::Geom::Rectangle(_)) => "rectangle",
-                    Some(feature::Geom::Circle(_)) => "circle",
-                    None => "feature_added",
-                }
-            }
-            Some(event::Ev::FeatureRemoved(_)) => "feature_removed",
-            Some(event::Ev::ChatMessage(_)) => "chat_message",
-            Some(event::Ev::VideoFrame(_)) => "video_frame",
-            Some(event::Ev::StreamAnnounce(_)) => "stream_announce",
-            Some(event::Ev::WebrtcSignal(_)) => "webrtc_signal",
-            None => "unknown",
-        },
-        Some(envelope::Body::Ack(_)) => "ack",
-        None => "unknown",
     }
 }
 
@@ -246,7 +185,7 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
         let req = request.into_inner();
         info!("fetch request: {:?}", req);
         let store = self.store.lock().await;
-        let results = store.fetch(&req.message_types, req.since_unix_ms, req.limit);
+        let results = store.fetch(req.since_unix_ms, req.limit);
         let stream = tokio_stream::iter(results.into_iter().map(Ok));
         Ok(Response::new(Box::pin(stream)))
     }

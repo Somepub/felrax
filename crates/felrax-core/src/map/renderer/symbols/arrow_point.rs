@@ -1,0 +1,148 @@
+use galileo::Color;
+use galileo::layer::feature_layer::symbol::Symbol;
+use galileo::render::render_bundle::RenderBundle;
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2 as P2f};
+use galileo_types::cartesian::{Point3, Vector2};
+use galileo_types::geometry::Geom;
+use galileo_types::impls::ClosedContour;
+use galileo_types::{ClosedContour as _, MultiPoint as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
+
+const STEPS: usize = 256;
+
+#[inline]
+fn rgba8(c: Color) -> [u8; 4] {
+    [c.r(), c.g(), c.b(), c.a()]
+}
+
+pub struct ArrowPointSymbol {
+    size_px: f32,
+    heading_idx: Arc<AtomicU16>,
+    shapes: Arc<Vec<&'static [(f32, f32)]>>,
+}
+
+impl ArrowPointSymbol {
+    pub fn new(size_px: f32, heading_idx: Arc<AtomicU16>) -> Self {
+        let contours = precompute_contours(STEPS);
+
+        let mut shapes: Vec<&'static [(f32, f32)]> = Vec::with_capacity(STEPS);
+
+        for contour in contours {
+            let pts: &'static [(f32, f32)] = Box::leak(
+                contour
+                    .iter_points()
+                    .map(|p| (p.x(), p.y()))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            );
+
+            shapes.push(pts);
+        }
+
+        Self {
+            size_px,
+            heading_idx,
+            shapes: Arc::new(shapes),
+        }
+    }
+}
+
+impl<F> Symbol<F> for ArrowPointSymbol {
+    fn render(
+        &self,
+        _feature: &F,
+        geometry: &Geom<Point3>,
+        _min_resolution: f64,
+        bundle: &mut RenderBundle,
+    ) {
+        let idx = (self.heading_idx.load(Ordering::Relaxed) as usize) % self.shapes.len();
+        let shape = self.shapes[idx];
+
+        let halo_outline = Some(((self.size_px * 0.5).clamp(0.6, 2.0), rgba8(Color::WHITE)));
+        let main_outline = Some((0.25, rgba8(Color::BLACK)));
+
+        let fill = rgba8(Color::rgba(0, 170, 255, 235));
+
+        match geometry {
+            Geom::Point(p) => {
+                if let Some((w, c)) = halo_outline {
+                    bundle.add_screen_shape(
+                        p,
+                        shape,
+                        self.size_px,
+                        rgba8(Color::rgba(0, 0, 0, 0)),
+                        Some((w, c)),
+                        Vector2::new(0.0, 0.0),
+                        false,
+                    );
+                }
+
+                bundle.add_screen_shape(
+                    p,
+                    shape,
+                    self.size_px,
+                    fill,
+                    main_outline,
+                    Vector2::new(0.0, 0.0),
+                    false,
+                );
+            }
+            Geom::MultiPoint(points) => {
+                for p in points.iter_points() {
+                    if let Some((w, c)) = halo_outline {
+                        bundle.add_screen_shape(
+                            &p,
+                            shape,
+                            self.size_px,
+                            rgba8(Color::rgba(0, 0, 0, 0)),
+                            Some((w, c)),
+                            Vector2::new(0.0, 0.0),
+                            false,
+                        );
+                    }
+
+                    bundle.add_screen_shape(
+                        &p,
+                        shape,
+                        self.size_px,
+                        fill,
+                        main_outline,
+                        Vector2::new(0.0, 0.0),
+                        false,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn precompute_contours(steps: usize) -> Vec<ClosedContour<P2f<f32>>> {
+    let base: [(f32, f32); 4] = [(0.0, -1.55), (1.05, 1.35), (0.0, 1.05), (-1.05, 1.35)];
+
+    (0..steps)
+        .map(|i| {
+            let a = (i as f32) * (std::f32::consts::TAU / steps as f32);
+            let (s, c) = a.sin_cos();
+
+            let pts = base
+                .iter()
+                .map(|(x, y)| {
+                    let rx = x * c - y * s;
+                    let ry = x * s + y * c;
+                    P2f::new(rx, ry)
+                })
+                .collect::<Vec<_>>();
+
+            ClosedContour::new(pts)
+        })
+        .collect()
+}
+
+pub fn heading_rad_to_idx(heading_rad: f64) -> u16 {
+    let two_pi = std::f64::consts::TAU;
+    let h = heading_rad.rem_euclid(two_pi);
+    let idx = (h / two_pi * STEPS as f64).round() as i64;
+    (idx.rem_euclid(STEPS as i64)) as u16
+}

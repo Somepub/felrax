@@ -28,18 +28,18 @@ class FelraxLocationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) {
-            Log.e(TAG, "missing location permission, stopping")
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         try {
             startForeground(NOTIF_ID, buildNotification())
         } catch (t: Throwable) {
             Log.e(TAG, "startForeground failed: ${t.message}", t)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            Log.e(TAG, "missing location permission, stopping")
             stopSelf()
             return START_NOT_STICKY
         }

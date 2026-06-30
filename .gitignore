@@ -7,8 +7,9 @@ build
 node_modules
 tools
 *.aar
-device.json
+profile.json
 local.properties
-desktop/plugins/*
+android/webview/src/main/assets/
 felrax_message_pb*
 __pycache__
+.zed/settings.json

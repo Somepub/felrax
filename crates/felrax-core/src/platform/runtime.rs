@@ -1,0 +1,141 @@
+use crate::{
+    dispatcher::Dispatcher,
+    map::controller::MapController,
+    network::bus::NetworkBus,
+    profile::{ProfileHandle, ProfileStoreHandle},
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::profile::load_profile_store;
+
+#[cfg(target_arch = "wasm32")]
+use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
+
+#[cfg(target_os = "android")]
+use android_activity::AndroidApp;
+
+use log::{error, info};
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
+
+#[derive(Debug, Clone)]
+pub struct PlatformConfig {
+    pub gps: bool,
+    pub ipc: bool,
+    #[cfg(target_arch = "wasm32")]
+    pub wasm_storage: WasmProfileStorage,
+}
+
+impl Default for PlatformConfig {
+    fn default() -> Self {
+        Self {
+            gps: true,
+            ipc: true,
+            #[cfg(target_arch = "wasm32")]
+            wasm_storage: WasmProfileStorage::LocalStorage,
+        }
+    }
+}
+
+pub struct PlatformContext {
+    pub profile_store: ProfileStoreHandle,
+    pub profile: ProfileHandle,
+    pub network: Arc<NetworkBus>,
+}
+
+pub type PlatformContextHandle = Arc<PlatformContext>;
+
+pub struct PlatformRuntime {
+    pub context: PlatformContextHandle,
+    pub dispatcher: Dispatcher,
+}
+
+static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
+
+pub fn get_platform_context() -> PlatformContextHandle {
+    PLATFORM_CONTEXT
+        .get()
+        .expect("Platform not initialized")
+        .clone()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn init_platform(
+    profile_dir: impl AsRef<Path>,
+    config: PlatformConfig,
+    #[cfg(target_os = "android")] app: &AndroidApp,
+) -> Result<PlatformRuntime, String> {
+    let profile_store = load_profile_store(profile_dir);
+
+    init_platform_with_store(
+        profile_store,
+        config,
+        #[cfg(target_os = "android")]
+        app,
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn init_platform_wasm(config: PlatformConfig) -> Result<PlatformRuntime, String> {
+    let profile_store = load_profile_store_wasm("felrax.profile", config.wasm_storage);
+
+    init_platform_with_store(profile_store, config)
+}
+
+fn init_platform_with_store(
+    profile_store: ProfileStoreHandle,
+    config: PlatformConfig,
+    #[cfg(target_os = "android")] app: &AndroidApp,
+) -> Result<PlatformRuntime, String> {
+    let profile = profile_store.profile();
+    let network = Arc::new(NetworkBus::new());
+
+    let controller = MapController::new(profile.clone());
+    let dispatcher = Dispatcher::new(controller);
+
+    let context = Arc::new(PlatformContext {
+        profile_store,
+        profile,
+        network: network.clone(),
+    });
+
+    let _ = PLATFORM_CONTEXT.set(context.clone());
+
+    if config.gps {
+        let gps = crate::platform::gps::GpsManager::new(dispatcher.handle());
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Err(err) = gps.start_location_updates() {
+                log::warn!("Failed to start WASM GPS: {err}");
+            }
+        }
+
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            gps.start_location_updates()?;
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            gps.start_location_updates(app)?;
+        }
+
+        info!("GPS location updates started");
+    }
+
+    if config.ipc {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        std::thread::spawn(move || match crate::platform::ipc::run_host_ipc(network) {
+            Ok(_) => info!("Host IPC started"),
+            Err(e) => error!("Failed to run host IPC: {}", e),
+        });
+    }
+
+    Ok(PlatformRuntime {
+        context,
+        dispatcher,
+    })
+}
