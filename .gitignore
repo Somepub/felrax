@@ -12,3 +12,4 @@ local.properties
 android/webview/src/main/assets/
 felrax_message_pb*
 __pycache__
+.zed/settings.json
