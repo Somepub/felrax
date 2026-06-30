@@ -1,0 +1,58 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Felrax WASM</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                width: 100%;
+                height: 100%;
+                overflow: hidden;
+            }
+
+            canvas {
+                width: 100vw;
+                height: 100vh;
+                display: block;
+            }
+        </style>
+    </head>
+
+    <body>
+        <canvas id="felrax-map"></canvas>
+
+        <script type="module">
+            import init, {
+                start_map,
+                felraxSendMessage,
+                felraxPollEvent,
+                felraxPushGps,
+            } from "./pkg/felrax_wasm_sdk.js";
+
+            await init();
+            start_map();
+
+            window.felraxSendMessage = felraxSendMessage;
+            window.felraxPollEvent = felraxPollEvent;
+            window.felraxPushGps = felraxPushGps;
+
+            function pollFelraxEvents() {
+                while (true) {
+                    const bytes = felraxPollEvent();
+
+                    if (bytes === null || bytes.length === 0) {
+                        break;
+                    }
+
+                    console.log("Felrax outbound event bytes", bytes);
+                }
+
+                requestAnimationFrame(pollFelraxEvents);
+            }
+
+            requestAnimationFrame(pollFelraxEvents);
+        </script>
+    </body>
+</html>

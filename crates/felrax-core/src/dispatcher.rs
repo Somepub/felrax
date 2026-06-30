@@ -1,0 +1,156 @@
+use crate::{
+    felrax_message::Envelope,
+    map::{
+        MapError,
+        controller::{
+            CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
+            InputReceiver, InteractionInput, MapController, NetworkReceiver,
+        },
+        renderer::RendererHandle,
+        state::MapStateHandle,
+    },
+    platform::gps::GpsLocation,
+    profile::ProfileHandle,
+};
+use crossbeam_channel::{Receiver, Sender};
+use galileo::Map;
+use parking_lot::RwLock;
+use std::sync::Arc;
+
+type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
+
+#[derive(Debug, Clone)]
+pub enum DispatcherEvent {
+    Network(Envelope),
+    Gps(GpsLocation),
+    Input(InputEvent),
+}
+
+#[derive(Clone)]
+pub struct DispatcherHandle {
+    tx: Sender<DispatcherEvent>,
+    runtime_waker: RuntimeWaker,
+}
+
+impl DispatcherHandle {
+    pub fn dispatch(&self, event: DispatcherEvent) {
+        if self.tx.send(event).is_ok() {
+            self.wake_runtime();
+        }
+    }
+
+    pub fn dispatch_network(&self, envelope: Envelope) {
+        self.dispatch(DispatcherEvent::Network(envelope));
+    }
+
+    pub fn dispatch_gps(&self, gps: GpsLocation) {
+        self.dispatch(DispatcherEvent::Gps(gps));
+    }
+
+    pub fn dispatch_feature(&self, feature_input: FeatureInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Feature(feature_input)));
+    }
+
+    pub fn dispatch_interaction(&self, interaction_input: InteractionInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Interaction(
+            interaction_input,
+        )));
+    }
+
+    pub fn dispatch_chat(&self, chat_input: ChatInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Chat(chat_input)));
+    }
+
+    pub fn dispatch_camera(&self, camera_input: CameraInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Camera(camera_input)));
+    }
+
+    pub fn set_runtime_waker(&self, wake_tx: Sender<()>) {
+        *self.runtime_waker.write() = Some(wake_tx);
+    }
+
+    pub fn clear_runtime_waker(&self) {
+        *self.runtime_waker.write() = None;
+    }
+
+    fn wake_runtime(&self) {
+        if let Some(wake_tx) = self.runtime_waker.read().as_ref() {
+            let _ = wake_tx.try_send(());
+        }
+    }
+}
+
+pub struct Dispatcher {
+    handle: DispatcherHandle,
+    rx: Receiver<DispatcherEvent>,
+    controller: MapController,
+}
+
+impl Dispatcher {
+    pub fn new(controller: MapController) -> Self {
+        let (tx, rx) = crossbeam_channel::unbounded();
+
+        let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
+
+        Self {
+            handle: DispatcherHandle { tx, runtime_waker },
+            rx,
+            controller,
+        }
+    }
+
+    pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
+        self.controller.initialize(map)
+    }
+
+    pub fn handle(&self) -> DispatcherHandle {
+        self.handle.clone()
+    }
+
+    pub fn controller(&self) -> &MapController {
+        &self.controller
+    }
+
+    pub fn controller_mut(&mut self) -> &mut MapController {
+        &mut self.controller
+    }
+
+    pub fn map_state(&self) -> MapStateHandle {
+        self.controller.map_state.clone()
+    }
+
+    pub fn profile(&self) -> ProfileHandle {
+        self.controller.profile.clone()
+    }
+
+    pub fn renderer(&self) -> RendererHandle {
+        self.controller.renderer.clone()
+    }
+
+    pub fn has_queued(&self) -> bool {
+        !self.rx.is_empty()
+    }
+
+    pub fn process_queued(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        let mut result = ControllerResult::unchanged();
+
+        while let Ok(event) = self.rx.try_recv() {
+            let current = self.process(map, event)?;
+            result.merge(current);
+        }
+
+        Ok(result)
+    }
+
+    pub fn process(
+        &mut self,
+        map: &mut Map,
+        event: DispatcherEvent,
+    ) -> Result<ControllerResult, MapError> {
+        match event {
+            DispatcherEvent::Gps(gps) => self.controller.receive_gps(map, gps),
+            DispatcherEvent::Network(env) => self.controller.receive_network(map, env),
+            DispatcherEvent::Input(input) => self.controller.receive_input(map, input),
+        }
+    }
+}
