@@ -6,7 +6,7 @@ use crate::components::smart_sidebar::SmartSidebarWidget;
 use crate::components::{Info, TileSwitch};
 
 pub use crate::components::{
-    CameraFeedPanel, Chat, GroupsPanel, GroupsSidebar, MenuIcons, Plugins, ScaleBar, SettingsPopup,
+    CameraFeedPanel, Chat, GroupsPanel, GroupsSidebar, MenuIcons, Plugins, ScaleBar, SettingsPanel,
     ToolPalette, UiState, UiStateHandle, get_main_frame,
 };
 
@@ -196,7 +196,7 @@ impl eframe::App for FelraxUi {
                     ScaleBar::show(ui, &*map);
                 }
 
-                SettingsPopup::new(self.menu_state.clone(), platform.profile_store.clone())
+                SettingsPanel::new(self.menu_state.clone(), platform.profile_store.clone())
                     .show(ui);
 
                 GroupsPanel::new(self.menu_state.clone(), platform.profile_store.clone()).show(ui);
