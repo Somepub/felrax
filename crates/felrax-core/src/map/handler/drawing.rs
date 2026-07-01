@@ -1,7 +1,7 @@
 use crate::{
     dispatcher::DispatcherHandle,
     envelope::EnvelopeBuilder,
-    felrax_message::{Circle, Rectangle, feature::Geom},
+    felrax_message::{Circle, Rectangle, Rgba, Style, feature::Geom},
     map::{
         controller::{FeatureInput, InteractionInput},
         web_mercator_to_lat_lon,
@@ -114,7 +114,7 @@ impl UserEventHandler for DrawingHandler {
             return EventPropagation::Stop;
         };
 
-        let (mode, first_point) = {
+        let (mode, first_point, style) = {
             let mut drawing = self.drawing.write();
 
             if drawing.mode == DrawMode::None {
@@ -134,13 +134,16 @@ impl UserEventHandler for DrawingHandler {
                 return EventPropagation::Stop;
             };
 
+            let style = drawing.style;
             drawing.clear_progress();
 
             self.dispatcher
                 .dispatch_interaction(InteractionInput::ClearDraftPoints);
 
-            (mode, first_point)
+            (mode, first_point, style)
         };
+
+        let feature_style = Some(draw_style(style));
 
         let feature = match mode {
             DrawMode::Rectangle => {
@@ -158,7 +161,7 @@ impl UserEventHandler for DrawingHandler {
                         width_m: width,
                         height_m: height,
                     }),
-                    None,
+                    feature_style,
                 )
             }
 
@@ -172,7 +175,7 @@ impl UserEventHandler for DrawingHandler {
                 EnvelopeBuilder::feature_build(
                     (lat, lon),
                     Geom::Circle(Circle { radius_m: radius }),
-                    None,
+                    feature_style,
                 )
             }
 
@@ -185,6 +188,34 @@ impl UserEventHandler for DrawingHandler {
             .dispatch_feature(FeatureInput::Add { feature });
 
         EventPropagation::Stop
+    }
+}
+
+fn draw_style(style: DrawStyle) -> Style {
+    Style {
+        rgba: Some(color_to_rgba(style.color)),
+        stroke: style.stroke_width,
+        size: 1.0,
+        fill: style.fill,
+        fill_rgba: Some(fill_rgba(style.color)),
+    }
+}
+
+fn color_to_rgba(color: Color32) -> Rgba {
+    Rgba {
+        r: color.r().into(),
+        g: color.g().into(),
+        b: color.b().into(),
+        a: color.a().into(),
+    }
+}
+
+fn fill_rgba(color: Color32) -> Rgba {
+    Rgba {
+        r: color.r().into(),
+        g: color.g().into(),
+        b: color.b().into(),
+        a: 40,
     }
 }
 

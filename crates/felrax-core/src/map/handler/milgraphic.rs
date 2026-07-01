@@ -93,7 +93,9 @@ impl UserEventHandler for MilGraphicHandler {
 
             if ready {
                 meta.reset();
-                meta.mode = GraphicMode::None;
+
+                // Keep mode active so the same tactical graphic can be placed again.
+                meta.mode = GraphicMode::Placing;
             }
 
             (ready, sidc, map_points)

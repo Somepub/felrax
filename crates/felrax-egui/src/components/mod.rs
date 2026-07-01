@@ -1,12 +1,7 @@
 ﻿pub mod camera;
 pub mod chat;
-pub mod drawing_indicator;
-pub mod feature_action_popup;
-pub mod feature_selection_popup;
 pub mod groups;
 pub mod info;
-pub mod marker_indicator;
-pub mod marker_selection_popup;
 pub mod menu_icons;
 pub mod milsymbol;
 pub mod plugins;
@@ -15,25 +10,21 @@ pub mod settings_popup;
 pub mod smart_sidebar;
 pub mod tile_switch;
 pub mod toast;
+pub mod tool_palette;
 
 pub use camera::CameraFeedPanel;
 pub use chat::Chat;
-pub use drawing_indicator::DrawingIndicator;
 use eframe::egui::Frame;
-pub use feature_action_popup::FeatureActionPopup;
-pub use feature_selection_popup::FeatureSelectionPopup;
 pub use groups::{GroupsPanel, GroupsSidebar};
 pub use info::Info;
-pub use marker_indicator::MarkerIndicator;
-pub use marker_selection_popup::MarkerSelectionPopup;
 pub use menu_icons::MenuIcons;
 use parking_lot::RwLock;
 pub use plugins::Plugins;
 pub use scale_bar::ScaleBar;
 pub use settings_popup::SettingsPopup;
 use std::sync::Arc;
-
 pub use tile_switch::TileSwitch;
+pub use tool_palette::ToolPalette;
 //pub use toast::Toast;
 
 pub fn get_main_frame() -> Frame {

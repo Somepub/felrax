@@ -3,7 +3,7 @@ use crate::envelope::EnvelopeBuilder;
 use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
-    felrax_message::{Dot, MilSymbol, feature::Geom},
+    felrax_message::{Dot, MilSymbol, Rgba, Style, feature::Geom},
     map::controller::FeatureInput,
 };
 use egui::Color32;
@@ -37,14 +37,12 @@ impl MarkerMode {
 #[derive(Debug, Clone)]
 pub struct MarkerStyle {
     pub color: Color32,
-    pub size: f32,
 }
 
 impl Default for MarkerStyle {
     fn default() -> Self {
         Self {
             color: Color32::BLACK,
-            size: 8.0,
         }
     }
 }
@@ -122,7 +120,7 @@ impl UserEventHandler for MarkerHandler {
             return EventPropagation::Propagate;
         };
 
-        let (mode, sidc, _style) = {
+        let (mode, sidc, style) = {
             let meta = self.marker_meta.read();
 
             if meta.mode == MarkerMode::None {
@@ -135,11 +133,14 @@ impl UserEventHandler for MarkerHandler {
         let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
+
         let (lat, lon) = web_mercator_to_lat_lon(position);
 
         let feature = match mode {
             MarkerMode::Dot => {
-                EnvelopeBuilder::feature_build((lat, lon), Geom::Dot(Dot::default()), None)
+                let geom = Geom::Dot(Dot::default());
+
+                EnvelopeBuilder::feature_build((lat, lon), geom, Some(dot_style(style.color)))
             }
 
             MarkerMode::MilSymbol => EnvelopeBuilder::feature_build(
@@ -162,9 +163,26 @@ impl UserEventHandler for MarkerHandler {
         self.dispatcher
             .dispatch_feature(FeatureInput::Add { feature });
 
-        self.marker_meta.write().cancel();
-
         EventPropagation::Stop
+    }
+}
+
+fn dot_style(color: Color32) -> Style {
+    Style {
+        rgba: Some(color_to_rgba(color)),
+        stroke: 2.0,
+        size: 10.0,
+        fill: false,
+        fill_rgba: None,
+    }
+}
+
+fn color_to_rgba(color: Color32) -> Rgba {
+    Rgba {
+        r: color.r().into(),
+        g: color.g().into(),
+        b: color.b().into(),
+        a: color.a().into(),
     }
 }
 

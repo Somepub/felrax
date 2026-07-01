@@ -6,9 +6,8 @@ use crate::components::smart_sidebar::SmartSidebarWidget;
 use crate::components::{Info, TileSwitch};
 
 pub use crate::components::{
-    CameraFeedPanel, Chat, DrawingIndicator, FeatureActionPopup, FeatureSelectionPopup,
-    GroupsPanel, GroupsSidebar, MarkerIndicator, MarkerSelectionPopup, MenuIcons, Plugins,
-    ScaleBar, SettingsPopup, UiState, UiStateHandle, get_main_frame,
+    CameraFeedPanel, Chat, GroupsPanel, GroupsSidebar, MenuIcons, Plugins, ScaleBar, SettingsPopup,
+    ToolPalette, UiState, UiStateHandle, get_main_frame,
 };
 
 use crate::storage::AppStorage;
@@ -132,11 +131,19 @@ impl eframe::App for FelraxUi {
 
         let identity = profile.read().identity.clone();
 
-        let (drawing, marker_meta, graphic_meta, selected_features, current_gps) = {
+        let (
+            drawing,
+            drawing_in_progress,
+            marker_meta,
+            graphic_meta,
+            selected_features,
+            current_gps,
+        ) = {
             let state = state.read();
 
             (
                 state.draw_meta.clone(),
+                state.drawing_in_progress.clone(),
                 state.marker_meta.clone(),
                 state.graphic_meta.clone(),
                 state.selected_features.clone(),
@@ -157,18 +164,13 @@ impl eframe::App for FelraxUi {
 
                 Info::new(current_gps, identity).show(ui);
 
-                DrawingIndicator::new(drawing.clone(), graphic_meta.clone()).show(ui);
-
-                FeatureSelectionPopup::new(
+                ToolPalette::new(
                     self.menu_state.clone(),
                     drawing.clone(),
                     graphic_meta.clone(),
+                    marker_meta.clone(),
                 )
                 .show(ui);
-
-                MarkerIndicator::new(marker_meta.clone()).show(ui);
-
-                MarkerSelectionPopup::new(self.menu_state.clone(), marker_meta.clone()).show(ui);
 
                 TileSwitch {
                     menu_state: self.menu_state.clone(),
@@ -188,13 +190,6 @@ impl eframe::App for FelraxUi {
                 .show(ui);
 
                 Plugins::new(self.menu_state.clone()).show(ui, &mut self.storage);
-
-                {
-                    let selected = selected_features.read().clone();
-
-                    FeatureActionPopup::new(self.menu_state.clone(), dispatcher_handle.clone())
-                        .show(ui, &selected);
-                }
 
                 {
                     let map = self.map_state.map();
