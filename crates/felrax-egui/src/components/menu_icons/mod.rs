@@ -37,7 +37,6 @@ impl MenuIcons {
 
         let icons: &[(Panel, ImageSource<'static>)] = &[
             (Panel::Camera, include_image!("../../../assets/camera.svg")),
-            (Panel::Marker, include_image!("../../../assets/pointer.svg")),
             (Panel::Drawer, include_image!("../../../assets/pencil.svg")),
             (Panel::Tiles, include_image!("../../../assets/tiles.svg")),
             (
