@@ -1,83 +1,29 @@
-mod actions;
-mod body;
-mod icons;
-mod layout;
-mod widgets;
-
-use crate::components::UiStateHandle;
-use eframe::egui::{Area, Color32, Frame, Id, Margin, Order, Rect, Ui, pos2, vec2};
-use felrax_core::map::handler::{
-    drawing::{DrawMode, DrawingStateHandle},
-    marker::{MarkerMode, MarkerStateHandle},
-    milgraphic::{GraphicMetaHandle, GraphicMode},
+use crate::components::{
+    UiIcon, UiStateHandle, UiTheme, milsymbol::MilSymbolBuilder, paint_icon, section_title,
+};
+use eframe::egui::{
+    self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
+    ScrollArea, Sense, Slider, Stroke, Ui, UiBuilder, color_picker, pos2, vec2,
+};
+use felrax_core::{
+    map::handler::{
+        drawing::{DrawMode, DrawingStateHandle},
+        marker::{MarkerMode, MarkerStateHandle},
+        milgraphic::{GraphicMetaHandle, GraphicMode},
+    },
+    milgraphics::GraphicSidc,
 };
 
 pub const TOOL_PALETTE_W: f32 = 468.0;
-
-pub(crate) const NAV_W: f32 = 54.0;
-pub(crate) const HEADER_H: f32 = 76.0;
-pub(crate) const PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
+const NAV_W: f32 = 54.0;
+const HEADER_H: f32 = 76.0;
+const PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum PaletteTab {
+enum PaletteTab {
     Points,
     Lines,
     Areas,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum PaletteIcon {
-    Circle,
-    Line,
-    Rect,
-    Text,
-    Shield,
-    Target,
-    Pin,
-    Cbrn,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct PaletteColors {
-    pub bg: Color32,
-    pub rail: Color32,
-    pub header: Color32,
-    pub chip: Color32,
-    pub chip_hover: Color32,
-    pub border: Color32,
-    pub border_soft: Color32,
-    pub text: Color32,
-    pub text_muted: Color32,
-    pub section: Color32,
-    pub danger: Color32,
-    pub danger_bg: Color32,
-    pub danger_border: Color32,
-    pub active_chip: Color32,
-    pub active_chip_text: Color32,
-    pub hint: Color32,
-}
-
-impl PaletteColors {
-    pub fn v0() -> Self {
-        Self {
-            bg: Color32::from_rgb(18, 18, 18),
-            rail: Color32::from_rgb(8, 9, 12),
-            header: Color32::from_rgb(18, 18, 18),
-            chip: Color32::from_rgb(34, 34, 34),
-            chip_hover: Color32::from_rgb(43, 43, 43),
-            border: Color32::from_rgb(54, 54, 54),
-            border_soft: Color32::from_rgba_premultiplied(255, 255, 255, 18),
-            text: Color32::from_rgb(245, 245, 245),
-            text_muted: Color32::from_rgb(161, 161, 170),
-            section: Color32::from_rgb(176, 190, 204),
-            danger: Color32::from_rgb(255, 132, 140),
-            danger_bg: Color32::from_rgb(58, 21, 27),
-            danger_border: Color32::from_rgb(140, 56, 64),
-            active_chip: Color32::from_rgb(235, 236, 238),
-            active_chip_text: Color32::from_rgb(18, 18, 18),
-            hint: Color32::from_rgb(190, 198, 208),
-        }
-    }
 }
 
 pub struct ToolPalette {
@@ -109,7 +55,7 @@ impl ToolPalette {
 
         let ctx = ui.ctx().clone();
         let screen = ctx.content_rect();
-        let colors = PaletteColors::v0();
+        let theme = UiTheme::tactical_dark();
         let portrait = screen.height() > screen.width();
 
         let panel_rect = if portrait {
@@ -140,7 +86,7 @@ impl ToolPalette {
                 ui.set_max_size(panel_rect.size());
 
                 Frame::new()
-                    .fill(colors.bg)
+                    .fill(theme.bg)
                     .inner_margin(Margin::same(0))
                     .show(ui, |ui| {
                         ui.set_min_size(panel_rect.size());
@@ -167,8 +113,8 @@ impl ToolPalette {
                         let main_rect =
                             Rect::from_min_max(pos2(rail_rect.right(), full.top()), full.max);
 
-                        self.show_nav_rail(ui, rail_rect, colors, &mut tab);
-                        self.show_main(ui, main_rect, colors, tab);
+                        self.show_nav_rail(ui, rail_rect, theme, &mut tab);
+                        self.show_main(ui, main_rect, theme, tab);
                     });
             });
 
@@ -212,5 +158,733 @@ impl ToolPalette {
                 menu.show_draw_selection = true;
             }
         }
+    }
+
+    fn show_nav_rail(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: &mut PaletteTab) {
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Center)),
+        );
+
+        child
+            .painter()
+            .rect_filled(rect, 0.0, Color32::from_rgb(8, 9, 12));
+        child.add_space(14.0);
+
+        if self.nav_button(
+            &mut child,
+            *tab == PaletteTab::Points,
+            UiIcon::Circle,
+            theme,
+        ) {
+            *tab = PaletteTab::Points;
+            self.set_tab_flags(PaletteTab::Points);
+        }
+
+        child.add_space(20.0);
+
+        if self.nav_button(&mut child, *tab == PaletteTab::Lines, UiIcon::Line, theme) {
+            *tab = PaletteTab::Lines;
+            self.set_tab_flags(PaletteTab::Lines);
+        }
+
+        child.add_space(20.0);
+
+        if self.nav_button(&mut child, *tab == PaletteTab::Areas, UiIcon::Rect, theme) {
+            *tab = PaletteTab::Areas;
+            self.set_tab_flags(PaletteTab::Areas);
+        }
+    }
+
+    fn show_main(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: PaletteTab) {
+        let header_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + HEADER_H));
+        let body_rect = Rect::from_min_max(pos2(rect.left(), header_rect.bottom()), rect.max);
+
+        self.show_header(ui, header_rect, theme, tab);
+
+        let mut body_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(body_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+
+        body_ui.painter().rect_filled(body_rect, 0.0, theme.bg);
+
+        Frame::new()
+            .fill(theme.bg)
+            .inner_margin(Margin {
+                left: 16,
+                right: 34,
+                top: 14,
+                bottom: 18,
+            })
+            .show(&mut body_ui, |ui| {
+                let body_width = (body_rect.width() - 50.0).max(0.0);
+
+                ui.set_min_width(body_width);
+                ui.set_max_width(body_width);
+
+                ScrollArea::vertical()
+                    .id_salt("tool_palette_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+
+                        self.placement_hint(ui, theme, tab);
+
+                        match tab {
+                            PaletteTab::Points => self.points_body(ui, theme),
+                            PaletteTab::Lines => self.lines_body(ui, theme),
+                            PaletteTab::Areas => self.areas_body(ui, theme),
+                        }
+                    });
+            });
+    }
+
+    fn show_header(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: PaletteTab) {
+        let header_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::left_to_right(Align::Min)),
+        );
+
+        header_ui.painter().rect_filled(rect, 0.0, theme.header);
+        header_ui.painter().hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, theme.border_soft),
+        );
+
+        let icon_rect = Rect::from_min_size(
+            pos2(rect.left() + 16.0, rect.top() + 21.0),
+            vec2(34.0, 34.0),
+        );
+
+        header_ui
+            .painter()
+            .rect_filled(icon_rect, 8.0, theme.primary_soft);
+
+        header_ui.painter().rect_stroke(
+            icon_rect,
+            8.0,
+            Stroke::new(1.0, theme.border),
+            egui::StrokeKind::Inside,
+        );
+
+        paint_icon(
+            &header_ui,
+            icon_rect.center(),
+            UiIcon::Shield,
+            theme.text,
+            15.0,
+        );
+
+        header_ui.painter().text(
+            pos2(icon_rect.right() + 10.0, rect.top() + 30.0),
+            Align2::LEFT_CENTER,
+            "Add to Map",
+            FontId::proportional(15.0),
+            theme.text,
+        );
+
+        let subtitle = match tab {
+            PaletteTab::Points => {
+                let marker = match self.marker_meta.read().mode {
+                    MarkerMode::Dot => "Dot",
+                    MarkerMode::Text => "Text",
+                    MarkerMode::MilSymbol => "MilSymbol",
+                    MarkerMode::None => "MilSymbol",
+                };
+
+                format!("Marker · {marker}")
+            }
+            PaletteTab::Lines => "Draw · Lines".to_owned(),
+            PaletteTab::Areas => "Draw · Areas".to_owned(),
+        };
+
+        header_ui.painter().text(
+            pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
+            Align2::LEFT_CENTER,
+            subtitle,
+            FontId::proportional(12.0),
+            theme.text_muted,
+        );
+
+        let cancel_rect = Rect::from_min_size(
+            pos2(rect.right() - 98.0, rect.top() + 22.0),
+            vec2(82.0, 32.0),
+        );
+
+        if danger_button(
+            &header_ui,
+            cancel_rect,
+            theme,
+            "×  Cancel",
+            Id::new("tool_palette_cancel"),
+        ) {
+            self.close_all();
+        }
+    }
+
+    fn placement_hint(&self, ui: &mut Ui, theme: UiTheme, tab: PaletteTab) {
+        let graphic_status = {
+            let graphic = self.graphic_meta.read();
+
+            if graphic.mode == GraphicMode::None {
+                None
+            } else {
+                Some((
+                    graphic.state.graphic.label().to_owned(),
+                    graphic.pending.len(),
+                    graphic.state.graphic.min_points(),
+                ))
+            }
+        };
+
+        if let Some((label, pending, min_points)) = graphic_status {
+            if min_points <= 1 {
+                hint_line(ui, theme, &format!("{label}: click map to place"));
+            } else {
+                hint_line(
+                    ui,
+                    theme,
+                    &format!("{label}: {pending}/{min_points} points placed"),
+                );
+            }
+
+            ui.add_space(16.0);
+            ui.ctx().request_repaint();
+            return;
+        }
+
+        let drawing = self.drawing.read();
+
+        if drawing.mode != DrawMode::None {
+            let needed = match drawing.mode {
+                DrawMode::Rectangle | DrawMode::Circle => 2,
+                DrawMode::None => 0,
+            };
+
+            let placed = if drawing.first_point.is_some() { 1 } else { 0 };
+
+            hint_line(
+                ui,
+                theme,
+                &format!("{}: {placed}/{needed} points placed", drawing.mode.as_str()),
+            );
+
+            ui.add_space(16.0);
+            ui.ctx().request_repaint();
+            return;
+        }
+
+        let marker_mode = self.marker_meta.read().mode;
+
+        if marker_mode != MarkerMode::None && tab == PaletteTab::Points {
+            let label = match marker_mode {
+                MarkerMode::Dot => "Dot",
+                MarkerMode::Text => "Text",
+                MarkerMode::MilSymbol => "MilSymbol",
+                MarkerMode::None => "",
+            };
+
+            hint_line(ui, theme, &format!("{label}: click map to place"));
+            ui.add_space(16.0);
+        }
+    }
+
+    fn points_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        let marker_mode = self.marker_meta.read().mode;
+
+        self.section(ui, theme, "POINT TYPE", |this, ui| {
+            ui.horizontal(|ui| {
+                let chip_w = this.three_col_width(ui);
+
+                if this.choice_chip(
+                    ui,
+                    chip_w,
+                    "Dot",
+                    UiIcon::Circle,
+                    marker_mode == MarkerMode::Dot,
+                    theme,
+                ) {
+                    this.select_dot();
+                }
+
+                if this.choice_chip(
+                    ui,
+                    chip_w,
+                    "Text",
+                    UiIcon::Text,
+                    marker_mode == MarkerMode::Text,
+                    theme,
+                ) {
+                    this.select_text();
+                }
+
+                if this.choice_chip(
+                    ui,
+                    chip_w,
+                    "MilSym...",
+                    UiIcon::Shield,
+                    marker_mode == MarkerMode::MilSymbol,
+                    theme,
+                ) {
+                    this.select_mil_symbol();
+                }
+            });
+        });
+
+        self.marker_style_body(ui, theme);
+
+        ui.add_space(22.0);
+
+        self.section(ui, theme, "TACTICAL POINTS", |this, ui| {
+            let active_graphic = {
+                let graphic = this.graphic_meta.read();
+
+                if graphic.mode == GraphicMode::None {
+                    None
+                } else {
+                    Some(graphic.state.graphic)
+                }
+            };
+
+            ui.horizontal(|ui| {
+                let chip_w = this.three_col_width(ui);
+
+                for graphic in GraphicSidc::ALL_POINTS.iter().copied() {
+                    if this.choice_chip(
+                        ui,
+                        chip_w,
+                        short_graphic_label(graphic.label()),
+                        graphic_icon(graphic),
+                        active_graphic == Some(graphic),
+                        theme,
+                    ) {
+                        this.start_graphic(graphic);
+                    }
+                }
+            });
+        });
+
+        ui.add_space(22.0);
+
+        if marker_mode == MarkerMode::MilSymbol {
+            MilSymbolBuilder::new(self.marker_meta.clone()).show(ui);
+        }
+    }
+
+    fn lines_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        let draw_mode = self.drawing.read().mode;
+
+        self.section(ui, theme, "DRAWINGS", |this, ui| {
+            let chip_w = this.three_col_width(ui);
+
+            ui.horizontal(|ui| {
+                if this.choice_chip(
+                    ui,
+                    chip_w,
+                    "Rectangle",
+                    UiIcon::Rect,
+                    draw_mode == DrawMode::Rectangle,
+                    theme,
+                ) {
+                    this.start_drawing(DrawMode::Rectangle);
+                }
+
+                if this.choice_chip(
+                    ui,
+                    chip_w,
+                    "Circle",
+                    UiIcon::Circle,
+                    draw_mode == DrawMode::Circle,
+                    theme,
+                ) {
+                    this.start_drawing(DrawMode::Circle);
+                }
+
+                ui.allocate_exact_size(vec2(chip_w, 38.0), Sense::hover());
+            });
+        });
+
+        self.drawing_style_body(ui, theme);
+
+        ui.add_space(22.0);
+
+        self.section(ui, theme, "TACTICAL LINES", |this, ui| {
+            this.graphic_grid(ui, GraphicSidc::ALL_LINES, theme);
+        });
+    }
+
+    fn areas_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        self.section(ui, theme, "TACTICAL AREAS", |this, ui| {
+            this.graphic_grid(ui, GraphicSidc::ALL_AREAS, theme);
+        });
+    }
+
+    fn marker_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        let mode = self.marker_meta.read().mode;
+
+        if !matches!(mode, MarkerMode::Dot | MarkerMode::Text) {
+            return;
+        }
+
+        ui.add_space(22.0);
+
+        self.section(ui, theme, "MARKER STYLE", |this, ui| {
+            let style = this.marker_meta.read().style.clone();
+
+            style_row(ui, theme, "Color", |ui| {
+                let mut color = style.color;
+
+                if color_picker::color_edit_button_srgba(
+                    ui,
+                    &mut color,
+                    color_picker::Alpha::Opaque,
+                )
+                .changed()
+                {
+                    this.marker_meta.write().style.color = color;
+                }
+            });
+        });
+    }
+
+    fn drawing_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        let mode = self.drawing.read().mode;
+
+        if !matches!(mode, DrawMode::Rectangle | DrawMode::Circle) {
+            return;
+        }
+
+        ui.add_space(22.0);
+
+        self.section(ui, theme, "DRAWING STYLE", |this, ui| {
+            let style = this.drawing.read().style;
+
+            style_row(ui, theme, "Color", |ui| {
+                let mut color = style.color;
+
+                if color_picker::color_edit_button_srgba(
+                    ui,
+                    &mut color,
+                    color_picker::Alpha::Opaque,
+                )
+                .changed()
+                {
+                    this.drawing.write().style.color = color;
+                }
+            });
+
+            ui.add_space(12.0);
+
+            style_row(ui, theme, "Outline", |ui| {
+                let mut stroke_width = style.stroke_width;
+
+                if ui
+                    .add_sized(
+                        [240.0, 20.0],
+                        Slider::new(&mut stroke_width, 1.0..=12.0)
+                            .show_value(true)
+                            .text("px"),
+                    )
+                    .changed()
+                {
+                    this.drawing.write().style.stroke_width = stroke_width;
+                }
+            });
+
+            ui.add_space(12.0);
+
+            style_row(ui, theme, "Fill", |ui| {
+                let mut fill = style.fill;
+
+                if ui.checkbox(&mut fill, "").changed() {
+                    this.drawing.write().style.fill = fill;
+                }
+            });
+        });
+    }
+
+    fn graphic_grid(&self, ui: &mut Ui, graphics: &[GraphicSidc], theme: UiTheme) {
+        let chip_w = self.three_col_width(ui);
+        let mut idx = 0;
+
+        let active_graphic = {
+            let graphic = self.graphic_meta.read();
+
+            if graphic.mode == GraphicMode::None {
+                None
+            } else {
+                Some(graphic.state.graphic)
+            }
+        };
+
+        while idx < graphics.len() {
+            ui.horizontal(|ui| {
+                for col in 0..3 {
+                    if let Some(graphic) = graphics.get(idx + col).copied() {
+                        if self.choice_chip(
+                            ui,
+                            chip_w,
+                            short_graphic_label(graphic.label()),
+                            graphic_icon(graphic),
+                            active_graphic == Some(graphic),
+                            theme,
+                        ) {
+                            self.start_graphic(graphic);
+                        }
+                    } else {
+                        ui.allocate_exact_size(vec2(chip_w, 38.0), Sense::hover());
+                    }
+                }
+            });
+
+            idx += 3;
+
+            if idx < graphics.len() {
+                ui.add_space(10.0);
+            }
+        }
+    }
+
+    fn section(
+        &mut self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        title: &str,
+        add_contents: impl FnOnce(&mut Self, &mut Ui),
+    ) {
+        section_title(ui, theme, title);
+        ui.add_space(10.0);
+        add_contents(self, ui);
+    }
+
+    fn nav_button(&self, ui: &mut Ui, active: bool, icon: UiIcon, theme: UiTheme) -> bool {
+        let (rect, response) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
+
+        let fill = if active {
+            Color32::from_rgb(35, 36, 40)
+        } else if response.hovered() {
+            Color32::from_rgb(23, 25, 30)
+        } else {
+            Color32::TRANSPARENT
+        };
+
+        ui.painter().rect_filled(rect, 10.0, fill);
+
+        paint_icon(
+            ui,
+            rect.center(),
+            icon,
+            if active { theme.text } else { theme.text_muted },
+            18.0,
+        );
+
+        response.clicked()
+    }
+
+    fn choice_chip(
+        &self,
+        ui: &mut Ui,
+        width: f32,
+        label: &str,
+        icon: UiIcon,
+        active: bool,
+        theme: UiTheme,
+    ) -> bool {
+        let (rect, response) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
+
+        let fill = if active {
+            theme.primary
+        } else if response.hovered() {
+            theme.secondary_hover
+        } else {
+            theme.secondary
+        };
+
+        let text = if active {
+            theme.primary_text
+        } else {
+            theme.text
+        };
+
+        let stroke = if active {
+            Stroke::new(1.0, theme.primary)
+        } else {
+            Stroke::new(1.0, theme.border)
+        };
+
+        ui.painter().rect_filled(rect, 8.0, fill);
+        ui.painter()
+            .rect_stroke(rect, 8.0, stroke, egui::StrokeKind::Inside);
+
+        paint_icon(
+            ui,
+            pos2(rect.left() + 22.0, rect.center().y),
+            icon,
+            text,
+            14.0,
+        );
+
+        let text_rect = Rect::from_min_max(
+            pos2(rect.left() + 40.0, rect.top()),
+            pos2(rect.right() - 8.0, rect.bottom()),
+        );
+
+        ui.painter().with_clip_rect(text_rect).text(
+            pos2(text_rect.left(), rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(12.5),
+            text,
+        );
+
+        response.clicked()
+    }
+
+    fn three_col_width(&self, ui: &Ui) -> f32 {
+        ((ui.available_width() - 16.0) / 3.0).max(96.0)
+    }
+
+    fn select_dot(&self) {
+        self.cancel_drawing();
+        self.cancel_graphic();
+        self.marker_meta.write().select_dot();
+    }
+
+    fn select_text(&self) {
+        self.cancel_drawing();
+        self.cancel_graphic();
+        self.marker_meta.write().select_text();
+    }
+
+    fn select_mil_symbol(&self) {
+        self.cancel_drawing();
+        self.cancel_graphic();
+        self.marker_meta.write().select_mil_symbol();
+    }
+
+    fn start_drawing(&self, mode: DrawMode) {
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
+        self.drawing.write().start(mode);
+    }
+
+    fn start_graphic(&self, graphic: GraphicSidc) {
+        self.marker_meta.write().cancel();
+        self.cancel_drawing();
+
+        let mut meta = self.graphic_meta.write();
+
+        meta.reset();
+        meta.state.graphic = graphic;
+        meta.mode = GraphicMode::Placing;
+    }
+
+    fn cancel_drawing(&self) {
+        self.drawing.write().cancel();
+    }
+
+    fn cancel_graphic(&self) {
+        let mut meta = self.graphic_meta.write();
+
+        meta.mode = GraphicMode::None;
+        meta.reset();
+    }
+
+    fn dismiss(&self) {
+        let mut menu = self.menu_state.write();
+
+        menu.show_draw_selection = false;
+        menu.show_marker_selection = false;
+    }
+
+    fn close_all(&self) {
+        self.dismiss();
+        self.cancel_drawing();
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
+    }
+}
+
+fn hint_line(ui: &mut Ui, theme: UiTheme, text: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(text).size(12.0).color(theme.text_muted));
+    });
+}
+
+fn style_row(ui: &mut Ui, theme: UiTheme, label: &str, add_contents: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+
+        ui.add_sized(
+            [76.0, 22.0],
+            egui::Label::new(RichText::new(label).size(13.0).color(theme.text_muted)),
+        );
+
+        add_contents(ui);
+    });
+}
+
+fn danger_button(ui: &Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
+
+    let fill = if response.hovered() {
+        theme.danger_bg_hover
+    } else {
+        theme.danger_bg
+    };
+
+    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_stroke(
+        rect,
+        8.0,
+        Stroke::new(1.0, theme.danger_border),
+        egui::StrokeKind::Inside,
+    );
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(13.0),
+        theme.danger,
+    );
+
+    response.clicked()
+}
+
+fn graphic_icon(graphic: GraphicSidc) -> UiIcon {
+    match graphic {
+        GraphicSidc::Target => UiIcon::Target,
+        GraphicSidc::PointOfInterest => UiIcon::Pin,
+        GraphicSidc::CbrnPoint => UiIcon::Cbrn,
+        _ if graphic.is_area() => UiIcon::Rect,
+        _ => UiIcon::Line,
+    }
+}
+
+fn short_graphic_label(label: &str) -> &str {
+    match label {
+        "Point of Interest" => "Point of ...",
+        "CBRN Point" => "CBRN P...",
+        "Phase Line" => "Phase...",
+        "Line of Contact" => "Line...",
+        "Final Coord Line" => "Final...",
+        "Limit of Advance" => "Limit...",
+        "Line of Departure" => "Depart...",
+        "Axis of Advance" => "Axis...",
+        "Direction of Attack" => "Attack...",
+        "Assembly Area" => "Assembly",
+        "Engagement Area" => "Engage...",
+        "Fortified Area" => "Fortified",
+        "Extraction Zone" => "Extract...",
+        "Landing Zone" => "Landing",
+        "Pickup Zone" => "Pickup",
+        "Obstacle Zone" => "Obstacle",
+        other => other,
     }
 }

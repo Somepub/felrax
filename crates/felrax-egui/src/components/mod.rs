@@ -11,6 +11,7 @@ pub mod smart_sidebar;
 pub mod tile_switch;
 pub mod toast;
 pub mod tool_palette;
+pub mod ui_kit;
 
 pub use camera::CameraFeedPanel;
 pub use chat::Chat;
@@ -25,6 +26,7 @@ pub use settings_panel::SettingsPanel;
 use std::sync::Arc;
 pub use tile_switch::TileSwitch;
 pub use tool_palette::ToolPalette;
+pub use ui_kit::*;
 //pub use toast::Toast;
 
 pub fn get_main_frame() -> Frame {

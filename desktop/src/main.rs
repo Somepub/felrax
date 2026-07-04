@@ -14,6 +14,9 @@ use galileo::{
 };
 use std::path::PathBuf;
 
+#[cfg(feature = "hotreload")]
+use std::sync::Arc;
+
 fn load_icon() -> IconData {
     let icon_bytes = include_bytes!("../assets/felrax_logo.png");
 
@@ -87,6 +90,9 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
 fn main() {
     env_logger::init();
 
+    #[cfg(feature = "hotreload")]
+    dioxus_devtools::connect_subsecond();
+
     let _ = init_text_service();
 
     #[cfg(debug_assertions)]
@@ -123,11 +129,10 @@ fn main() {
 
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
-            // Force GL backend to avoid issues with Vulkan (maybe in future we can just use default or Vulkan)
             create_new.instance_descriptor.backends = Backends::GL;
         }
         WgpuSetup::Existing(_) => {}
-    };
+    }
 
     let shared_map = runtime.map();
     let runtime_for_app = runtime.clone();
@@ -152,4 +157,3 @@ fn main() {
         .init()
         .expect("Couldn't create desktop window");
 }
-
