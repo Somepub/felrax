@@ -119,6 +119,28 @@ impl eframe::App for FelraxUi {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        #[cfg(feature = "hotreload")]
+        {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                subsecond::call(|| {
+                    self.update_inner(ui, _frame);
+                });
+            }));
+
+            if let Err(err) = result {
+                log::error!("hotreload update panic: {:?}", err);
+            }
+        }
+
+        #[cfg(not(feature = "hotreload"))]
+        {
+            self.update_inner(ui, _frame);
+        }
+    }
+}
+
+impl FelraxUi {
+    fn update_inner(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
         polling::poll_and_schedule(&ctx, &mut self.camera_feed);

@@ -1,70 +1,19 @@
-mod sections;
-mod widgets;
+use crate::components::{
+    PanelShell, UiIcon, UiStateHandle, UiTheme, card, primary_button, secondary_button,
+    section_header, styled_combo, text_input,
+};
+use eframe::egui::{
+    Align2, DragValue, FontId, Id, Label, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
+use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
 
-use crate::components::UiStateHandle;
-use eframe::egui::{Area, Color32, Frame, Id, Margin, Order, Rect, Ui, pos2, vec2};
-use felrax_core::profile::ProfileStoreHandle;
+#[cfg(target_os = "android")]
+use felrax_core::profile::ScreenOrientation;
 
-pub(crate) const SETTINGS_PANEL_W: f32 = 430.0;
-pub(crate) const HEADER_H: f32 = 76.0;
-pub(crate) const FOOTER_H: f32 = 64.0;
-pub(crate) const PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
+#[cfg(target_os = "android")]
+use felrax_core::util::orientation::set_orientation;
 
-#[derive(Clone, Copy)]
-pub(crate) struct SettingsColors {
-    pub bg: Color32,
-    pub header: Color32,
-    pub card: Color32,
-    pub input: Color32,
-    pub input_hover: Color32,
-    pub border: Color32,
-    pub border_soft: Color32,
-    pub text: Color32,
-    pub text_muted: Color32,
-    pub section: Color32,
-    pub primary: Color32,
-    pub primary_soft: Color32,
-    pub primary_text: Color32,
-    pub danger: Color32,
-    pub danger_bg: Color32,
-    pub danger_border: Color32,
-    pub secondary: Color32,
-    pub secondary_hover: Color32,
-}
-
-impl SettingsColors {
-    pub fn v0() -> Self {
-        Self {
-            bg: Color32::from_rgb(18, 18, 18),
-            header: Color32::from_rgb(18, 18, 18),
-            card: Color32::from_rgb(23, 23, 23),
-            input: Color32::from_rgb(64, 64, 64),
-            input_hover: Color32::from_rgb(75, 75, 75),
-            border: Color32::from_rgb(54, 54, 54),
-            border_soft: Color32::from_rgba_premultiplied(255, 255, 255, 18),
-            text: Color32::from_rgb(245, 245, 245),
-            text_muted: Color32::from_rgb(161, 161, 170),
-            section: Color32::from_rgb(176, 190, 204),
-            primary: Color32::from_rgb(235, 236, 238),
-            primary_soft: Color32::from_rgb(43, 45, 51),
-            primary_text: Color32::from_rgb(18, 18, 18),
-            danger: Color32::from_rgb(255, 132, 140),
-            danger_bg: Color32::from_rgb(58, 21, 27),
-            danger_border: Color32::from_rgb(140, 56, 64),
-            secondary: Color32::from_rgb(34, 34, 34),
-            secondary_hover: Color32::from_rgb(43, 43, 43),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum SettingsIcon {
-    Settings,
-    Radio,
-    MapPin,
-    Check,
-    Close,
-}
+const SETTINGS_PANEL_W: f32 = 430.0;
 
 pub struct SettingsPanel {
     menu_state: UiStateHandle,
@@ -84,74 +33,310 @@ impl SettingsPanel {
             return;
         }
 
-        let ctx = ui.ctx().clone();
-        let screen = ctx.content_rect();
-        let colors = SettingsColors::v0();
-        let portrait = screen.height() > screen.width();
+        let mut reset_clicked = false;
+        let mut save_clicked = false;
 
-        let panel_rect = if portrait {
-            let height = (screen.height() * PORTRAIT_HEIGHT_FRACTION).clamp(300.0, screen.height());
+        let response = PanelShell::new("settings_panel")
+            .title("Settings")
+            .subtitle("Device & reporting")
+            .icon(UiIcon::Settings)
+            .width(SETTINGS_PANEL_W)
+            .right_margin(24)
+            .show_with_footer(
+                ui,
+                |ui, theme| {
+                    self.show_body(ui, theme);
+                },
+                |ui, theme| {
+                    let (row_rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
 
-            Rect::from_min_max(
-                pos2(screen.left(), screen.bottom() - height),
-                pos2(screen.right(), screen.bottom()),
-            )
-        } else {
-            let width = SETTINGS_PANEL_W.min(screen.width());
+                    let reset_rect = Rect::from_min_size(row_rect.left_top(), vec2(82.0, 36.0));
 
-            Rect::from_min_max(
-                pos2(screen.right() - width, screen.top()),
-                pos2(screen.right(), screen.bottom()),
-            )
-        };
+                    if secondary_button(
+                        ui,
+                        reset_rect,
+                        theme,
+                        "Reset",
+                        Id::new("settings_panel_reset"),
+                    ) {
+                        reset_clicked = true;
+                    }
 
-        Area::new(Id::new("settings_panel"))
-            .order(Order::Foreground)
-            .fixed_pos(panel_rect.min)
-            .show(&ctx, |ui| {
-                ui.set_min_size(panel_rect.size());
-                ui.set_max_size(panel_rect.size());
+                    let save_rect = Rect::from_min_size(
+                        pos2(row_rect.right() - 88.0, row_rect.top()),
+                        vec2(88.0, 36.0),
+                    );
 
-                Frame::new()
-                    .fill(colors.bg)
-                    .inner_margin(Margin::same(0))
-                    .show(ui, |ui| {
-                        ui.set_min_size(panel_rect.size());
-                        ui.set_max_size(panel_rect.size());
+                    if primary_button(ui, save_rect, theme, "Save", Id::new("settings_panel_save"))
+                    {
+                        save_clicked = true;
+                    }
+                },
+            );
 
-                        let full = ui.max_rect();
+        if response.close_clicked {
+            self.menu_state.write().show_settings = false;
+        }
 
-                        if portrait {
-                            let handle = Rect::from_center_size(
-                                pos2(full.center().x, full.top() + 10.0),
-                                vec2(42.0, 4.0),
+        if reset_clicked {
+            self.reset_settings();
+        }
+
+        if save_clicked {
+            self.profile_store.save();
+            self.menu_state.write().show_settings = false;
+        }
+    }
+
+    fn show_body(&self, ui: &mut Ui, theme: UiTheme) {
+        let mut changed = false;
+        let profile_handle = self.profile_store.profile();
+        let mut profile = profile_handle.write();
+
+        card(ui, theme, |ui| {
+            section_header(ui, theme, UiIcon::Radio, "DEVICE");
+            ui.add_space(14.0);
+
+            ui.label(RichText::new("Callsign").size(12.0).color(theme.text_muted));
+
+            ui.add_space(6.0);
+
+            changed |= text_input(
+                ui,
+                theme,
+                "settings.callsign",
+                &mut profile.identity.callsign,
+                "e.g. Echo18",
+            );
+        });
+
+        ui.add_space(18.0);
+
+        card(ui, theme, |ui| {
+            section_header(ui, theme, UiIcon::MapPin, "LOCATION REPORTING");
+            ui.add_space(14.0);
+
+            changed |= enabled_toggle(ui, theme, "Enabled", &mut profile.settings.location_enabled);
+
+            ui.add_space(16.0);
+
+            let enabled = profile.settings.location_enabled;
+
+            ui.add_enabled_ui(enabled, |ui| {
+                let before_source = profile.settings.location_source;
+
+                select_row(ui, theme, "Source", |ui| {
+                    styled_combo(
+                        ui,
+                        "settings.source",
+                        profile.settings.location_source.label(),
+                        180.0,
+                        theme,
+                        |ui| {
+                            ui.selectable_value(
+                                &mut profile.settings.location_source,
+                                LocationSource::Auto,
+                                LocationSource::Auto.label(),
                             );
 
-                            ui.painter().rect_filled(
-                                handle,
-                                2.0,
-                                Color32::from_rgba_premultiplied(255, 255, 255, 44),
+                            ui.selectable_value(
+                                &mut profile.settings.location_source,
+                                LocationSource::GpsOnly,
+                                LocationSource::GpsOnly.label(),
                             );
+
+                            ui.selectable_value(
+                                &mut profile.settings.location_source,
+                                LocationSource::NetworkOnly,
+                                LocationSource::NetworkOnly.label(),
+                            );
+                        },
+                    );
+                });
+
+                if profile.settings.location_source != before_source {
+                    changed = true;
+                }
+
+                ui.add_space(12.0);
+
+                let before_rate = profile.settings.reporting_rate;
+
+                select_row(ui, theme, "Rate", |ui| {
+                    styled_combo(
+                        ui,
+                        "settings.rate",
+                        profile.settings.reporting_rate.label(),
+                        180.0,
+                        theme,
+                        |ui| {
+                            for &rate in ReportingRate::ALL {
+                                ui.selectable_value(
+                                    &mut profile.settings.reporting_rate,
+                                    rate,
+                                    rate.label(),
+                                );
+                            }
+                        },
+                    );
+                });
+
+                if profile.settings.reporting_rate != before_rate {
+                    changed = true;
+                }
+
+                if profile.settings.reporting_rate == ReportingRate::Manual {
+                    ui.add_space(12.0);
+
+                    select_row(ui, theme, "Interval", |ui| {
+                        let response = ui.add_sized(
+                            [180.0, 34.0],
+                            DragValue::new(&mut profile.settings.manual_interval_seconds)
+                                .range(5..=3600)
+                                .speed(1.0)
+                                .suffix(" s"),
+                        );
+
+                        if response.changed() {
+                            changed = true;
                         }
-
-                        self.show_main(ui, full, colors);
                     });
+                }
             });
+        });
+
+        #[cfg(target_os = "android")]
+        {
+            ui.add_space(18.0);
+
+            card(ui, theme, |ui| {
+                section_header(ui, theme, UiIcon::Settings, "DISPLAY");
+                ui.add_space(14.0);
+
+                let before = profile.settings.screen_orientation;
+
+                select_row(ui, theme, "Orientation", |ui| {
+                    styled_combo(
+                        ui,
+                        "settings.orientation",
+                        profile.settings.screen_orientation.label(),
+                        180.0,
+                        theme,
+                        |ui| {
+                            ui.selectable_value(
+                                &mut profile.settings.screen_orientation,
+                                ScreenOrientation::Auto,
+                                ScreenOrientation::Auto.label(),
+                            );
+
+                            ui.selectable_value(
+                                &mut profile.settings.screen_orientation,
+                                ScreenOrientation::Landscape,
+                                ScreenOrientation::Landscape.label(),
+                            );
+
+                            ui.selectable_value(
+                                &mut profile.settings.screen_orientation,
+                                ScreenOrientation::Portrait,
+                                ScreenOrientation::Portrait.label(),
+                            );
+                        },
+                    );
+                });
+
+                if profile.settings.screen_orientation != before {
+                    changed = true;
+                    set_orientation(profile.settings.screen_orientation);
+                }
+            });
+        }
+
+        if changed {
+            drop(profile);
+            self.profile_store.save();
+        }
     }
 
-    fn show_main(&self, ui: &mut Ui, rect: Rect, colors: SettingsColors) {
-        let header_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + HEADER_H));
-        let footer_rect = Rect::from_min_max(
-            pos2(rect.left(), rect.bottom() - FOOTER_H),
-            pos2(rect.right(), rect.bottom()),
-        );
-        let body_rect = Rect::from_min_max(
-            pos2(rect.left(), header_rect.bottom()),
-            pos2(rect.right(), footer_rect.top()),
+    fn reset_settings(&self) {
+        let profile_handle = self.profile_store.profile();
+        let mut profile = profile_handle.write();
+
+        profile.settings.location_enabled = true;
+        profile.settings.location_source = LocationSource::Auto;
+        profile.settings.reporting_rate = ReportingRate::Default;
+        profile.settings.manual_interval_seconds = 30;
+
+        #[cfg(target_os = "android")]
+        {
+            profile.settings.screen_orientation = ScreenOrientation::Auto;
+            set_orientation(ScreenOrientation::Auto);
+        }
+
+        drop(profile);
+        self.profile_store.save();
+    }
+}
+
+fn select_row(ui: &mut Ui, theme: UiTheme, label: &str, add_contents: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(38.0);
+
+        ui.add_sized(
+            [82.0, 22.0],
+            Label::new(RichText::new(label).size(14.0).color(theme.text_muted)),
         );
 
-        self.show_header(ui, header_rect, colors);
-        self.show_body(ui, body_rect, colors);
-        self.show_footer(ui, footer_rect, colors);
+        add_contents(ui);
+    });
+}
+
+fn enabled_toggle(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+
+    let box_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - 10.0), vec2(20.0, 20.0));
+
+    let fill = if *value { theme.primary } else { theme.input };
+    let stroke = if *value {
+        Stroke::new(1.0, theme.primary)
+    } else {
+        Stroke::new(1.0, theme.border)
+    };
+
+    ui.painter().rect_filled(box_rect, 5.0, fill);
+    ui.painter()
+        .rect_stroke(box_rect, 5.0, stroke, StrokeKind::Inside);
+
+    if *value {
+        crate::components::paint_icon(
+            ui,
+            box_rect.center(),
+            UiIcon::Check,
+            theme.primary_text,
+            13.0,
+        );
     }
+
+    ui.painter().text(
+        pos2(box_rect.right() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        theme.text,
+    );
+
+    ui.painter().text(
+        pos2(rect.right(), rect.center().y),
+        Align2::RIGHT_CENTER,
+        if *value { "On" } else { "Off" },
+        FontId::proportional(12.0),
+        theme.text_muted,
+    );
+
+    if response.clicked() {
+        *value = !*value;
+        return true;
+    }
+
+    false
 }

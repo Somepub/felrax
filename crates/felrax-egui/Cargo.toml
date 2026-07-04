@@ -3,6 +3,9 @@ name = "felrax-egui"
 version.workspace = true
 edition.workspace = true
 
+[features]
+hotreload = ["dep:dioxus-devtools", "dep:subsecond"]
+
 [dependencies]
 galileo = { workspace = true }
 galileo-types = { workspace = true }
@@ -34,6 +37,8 @@ tokio = "1"
 uuid.workspace = true
 anyhow = "1.0.102"
 base64 = "0.22"
+dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
+subsecond = { version = "0.8.0-alpha.0", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
