@@ -105,7 +105,7 @@ impl Default for UiState {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, Copy)]
 pub enum Panel {
     Camera,
     Marker,

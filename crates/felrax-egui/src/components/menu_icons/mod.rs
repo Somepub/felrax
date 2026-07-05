@@ -1,10 +1,55 @@
-use eframe::egui::emath::OrderedFloat;
 use eframe::egui::{
-    Align, Align2, Area, Color32, Id, ImageSource, Layout, Rect, Response, Sense, SizeHint,
-    TextureOptions, Ui, Vec2, include_image, load::TexturePoll, pos2, vec2,
+    self, Align2, Area, Color32, CornerRadius, FontId, Id, RichText, Sense, Stroke, Ui, vec2,
 };
+use egui_phosphor_icons::{add_fonts, icons};
 
 use crate::components::{Panel, UiStateHandle};
+
+struct ToolbarItem {
+    panel: Panel,
+    icon: fn() -> RichText,
+    label: &'static str,
+}
+
+static TOOLBAR: &[ToolbarItem] = &[
+    ToolbarItem {
+        panel: Panel::Marker,
+        icon: || icons::MAP_PIN.regular(),
+        label: "Add to Map",
+    },
+    ToolbarItem {
+        panel: Panel::Camera,
+        icon: || icons::VIDEO_CAMERA.regular(),
+        label: "Camera Feed",
+    },
+    ToolbarItem {
+        panel: Panel::Tiles,
+        icon: || icons::STACK.regular(),
+        label: "Map Tiles",
+    },
+    ToolbarItem {
+        panel: Panel::Plugins,
+        icon: || icons::PUZZLE_PIECE.regular(),
+        label: "Plugins",
+    },
+    ToolbarItem {
+        panel: Panel::Groups,
+        icon: || icons::USERS_THREE.regular(),
+        label: "Groups",
+    },
+    ToolbarItem {
+        panel: Panel::Settings,
+        icon: || icons::GEAR_SIX.regular(),
+        label: "Settings",
+    },
+];
+
+fn active_color() -> Color32 {
+    Color32::from_rgb(212, 175, 55)
+}
+fn muted_color() -> Color32 {
+    Color32::from_rgb(161, 161, 170)
+}
 
 pub struct MenuIcons {
     ui_state: UiStateHandle,
@@ -19,120 +64,106 @@ impl MenuIcons {
         }
     }
 
-    pub fn show(mut self, ui: &mut Ui) {
+    pub fn install_fonts(ctx: &eframe::egui::Context) {
+        let mut fonts = egui::FontDefinitions::default();
+        add_fonts(&mut fonts);
+        ctx.set_fonts(fonts);
+    }
+
+    pub fn show(&self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let state = self.ui_state.read();
+
+        let active_panel = if state.show_marker_selection {
+            Some(Panel::Marker)
+        } else if state.show_camera_feed {
+            Some(Panel::Camera)
+        } else if state.show_tiles_overlay {
+            Some(Panel::Tiles)
+        } else if state.show_plugins_selection {
+            Some(Panel::Plugins)
+        } else if state.show_settings {
+            Some(Panel::Settings)
+        } else if state.show_groups {
+            Some(Panel::Groups)
+        } else {
+            None
+        };
+
+        drop(state);
+
+        let bg = Color32::from_rgba_premultiplied(18, 18, 18, 200);
+        let border = Color32::from_rgba_premultiplied(54, 54, 54, 180);
+        let active_bg = Color32::from_rgba_premultiplied(212, 175, 55, 40);
+        let hover_bg = Color32::from_rgba_premultiplied(255, 255, 255, 15);
+        let icon_size = 44.0;
+        let gap = 4.0;
+        let pad = 6.0;
+        let cnt = TOOLBAR.len() as f32;
+        let total_w = icon_size * cnt + gap * (cnt + pad * 2.0);
+        let total_h = icon_size + pad;
+
         Area::new(Id::new("menu_icons"))
-            .anchor(Align2::LEFT_TOP, [16.0, super::get_top_margin()])
-            .show(ui.ctx(), |ui| {
+            .anchor(Align2::LEFT_TOP, [12.0, super::get_top_margin()])
+            .show(&ctx, |ui| {
+                let outer = egui::Rect::from_min_size(ui.cursor().min, vec2(total_w, total_h));
+                ui.painter().rect_filled(outer, CornerRadius::same(12), bg);
+                ui.painter().rect_stroke(
+                    outer,
+                    CornerRadius::same(12),
+                    Stroke::new(1.0, border),
+                    egui::StrokeKind::Inside,
+                );
+
                 ui.horizontal(|ui| {
-                    self.render_icons(ui);
+                    ui.add_space(pad);
+                    for item in TOOLBAR {
+                        let active = active_panel == Some(item.panel);
+                        let badge = item.panel == Panel::Camera && self.active_streams > 0;
+
+                        let (rect, resp) =
+                            ui.allocate_exact_size(vec2(icon_size, icon_size), Sense::click());
+
+                        let fill = if active {
+                            active_bg
+                        } else if resp.hovered() {
+                            hover_bg
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+
+                        let color = if active {
+                            active_color()
+                        } else {
+                            muted_color()
+                        };
+                        let color = if active {
+                            active_color()
+                        } else {
+                            muted_color()
+                        };
+                        let icon_rt = (item.icon)().color(color).size(20.0);
+                        ui.put(rect, egui::Label::new(icon_rt).selectable(false));
+
+                        if badge {
+                            let dc = rect.right_top() + vec2(-6.0, 6.0);
+                            ui.painter()
+                                .circle_filled(dc, 5.0, Color32::from_rgb(220, 50, 50));
+                            ui.painter()
+                                .circle_stroke(dc, 5.0, Stroke::new(1.5, Color32::WHITE));
+                        }
+
+                        resp.clone().on_hover_text(item.label);
+
+                        if resp.clicked() {
+                            let mut state = self.ui_state.write();
+                            state.toggle_panel(item.panel);
+                        }
+
+                        ui.add_space(gap);
+                    }
                 });
             });
-    }
-
-    fn render_icons(&mut self, ui: &mut Ui) {
-        #[cfg(not(target_os = "android"))]
-        let icon_size = vec2(48.0, 48.0);
-        #[cfg(target_os = "android")]
-        let icon_size = vec2(32.0, 32.0);
-
-        let icons: &[(Panel, ImageSource<'static>)] = &[
-            (Panel::Camera, include_image!("../../../assets/camera.svg")),
-            (Panel::Drawer, include_image!("../../../assets/pencil.svg")),
-            (Panel::Tiles, include_image!("../../../assets/tiles.svg")),
-            (
-                Panel::Plugins,
-                include_image!("../../../assets/plugins.svg"),
-            ),
-            (
-                Panel::Settings,
-                include_image!("../../../assets/settings.svg"),
-            ),
-            (Panel::Groups, include_image!("../../../assets/groups.svg")),
-        ];
-
-        for (label, image) in icons {
-            // Wrap camera icon in a relative-layout container so we can
-            // paint a badge dot over it when streams are active.
-            if *label == Panel::Camera && self.active_streams > 0 {
-                let (outer_rect, outer_resp) =
-                    ui.allocate_exact_size(icon_size + vec2(0.0, 0.0), Sense::hover());
-                // Draw the icon normally inside that rect.
-                let mut icon_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(outer_rect));
-                let resp = self.shadow_icon(&mut icon_ui, icon_size, image.clone());
-                // Red badge in the top-right corner.
-                let badge_center = outer_rect.right_top() + vec2(-4.0, 4.0);
-                ui.painter()
-                    .circle_filled(badge_center, 5.0, Color32::from_rgb(220, 50, 50));
-                ui.painter().circle_stroke(
-                    badge_center,
-                    5.0,
-                    eframe::egui::Stroke::new(1.5, Color32::WHITE),
-                );
-                if resp.clicked() || outer_resp.clicked() {
-                    let mut state = self.ui_state.write();
-                    state.toggle_panel(Panel::Camera);
-                }
-            } else {
-                if self.shadow_icon(ui, icon_size, image.clone()).clicked() {
-                    let mut state = self.ui_state.write();
-                    match label {
-                        Panel::Camera => state.toggle_panel(Panel::Camera),
-                        Panel::Marker => state.toggle_panel(Panel::Marker),
-                        Panel::Tiles => state.toggle_panel(Panel::Tiles),
-                        Panel::Drawer => state.toggle_panel(Panel::Drawer),
-                        Panel::Plugins => state.toggle_panel(Panel::Plugins),
-                        Panel::Settings => state.toggle_panel(Panel::Settings),
-                        Panel::Groups => state.toggle_panel(Panel::Groups),
-                    }
-                }
-            }
-            ui.add_space(6.0);
-        }
-    }
-
-    fn shadow_icon(&mut self, ui: &mut Ui, size: Vec2, image: ImageSource<'static>) -> Response {
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let child = ui.child_ui(rect, Layout::top_down(Align::Min), None);
-
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let painter = child.painter();
-
-        let outline_color = Color32::from_black_alpha(255);
-        let shadow_rect = rect.expand(1.2);
-        let fg_rect = rect;
-
-        if let Ok(TexturePoll::Ready { texture }) = image.clone().load(
-            child.ctx(),
-            TextureOptions::LINEAR,
-            SizeHint::Scale(OrderedFloat(1.0)),
-        ) {
-            let tex_id = texture.id;
-
-            let offsets = [
-                vec2(-1.0, 0.0),
-                vec2(1.0, 0.0),
-                vec2(0.0, -1.0),
-                vec2(0.0, 1.0),
-                vec2(-1.0, -1.0),
-                vec2(-1.0, 1.0),
-                vec2(1.0, -1.0),
-                vec2(1.0, 1.0),
-            ];
-
-            for off in offsets {
-                painter.image(tex_id, shadow_rect.translate(off), uv, outline_color);
-            }
-        }
-
-        let ppp = ui.ctx().pixels_per_point();
-        let scale = OrderedFloat(ppp * 2.0);
-        if let Ok(TexturePoll::Ready { texture }) =
-            image.load(child.ctx(), TextureOptions::LINEAR, SizeHint::Scale(scale))
-        {
-            let tex_id = texture.id;
-            painter.image(tex_id, fg_rect, uv, Color32::WHITE);
-        }
-
-        response
     }
 }

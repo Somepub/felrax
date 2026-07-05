@@ -71,6 +71,7 @@ impl FelraxUi {
         log::info!("Starting Felrax UI");
 
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        crate::components::menu_icons::MenuIcons::install_fonts(&cc.egui_ctx);
 
         let base_tile = BaseTile::Osm;
 
