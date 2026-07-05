@@ -1,4 +1,4 @@
-use super::{UiIcon, UiTheme, paint_icon};
+use super::{UiIcon, UiTheme, paint_icon, phosphor_icon};
 use eframe::egui::{
     self, Align2, Color32, ComboBox, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke,
     TextEdit, Ui, pos2, vec2,
@@ -32,7 +32,7 @@ pub fn section_header(ui: &mut Ui, theme: UiTheme, icon: UiIcon, title: &str) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
 
-        paint_icon(ui, rect.center(), icon, theme.text_muted, 14.0);
+        phosphor_icon(ui, rect.center(), icon, theme.text_muted, 14.0);
 
         ui.add_space(4.0);
 
@@ -115,7 +115,7 @@ pub fn styled_combo(
 }
 
 pub fn toolbar_button(
-    ui: &Ui,
+    ui: &mut Ui,
     rect: Rect,
     theme: UiTheme,
     icon: UiIcon,
@@ -138,7 +138,7 @@ pub fn toolbar_button(
         eframe::egui::StrokeKind::Inside,
     );
 
-    paint_icon(
+    phosphor_icon(
         ui,
         pos2(rect.left() + 20.0, rect.center().y),
         icon,
@@ -157,7 +157,7 @@ pub fn toolbar_button(
     response.clicked()
 }
 
-pub fn icon_button(ui: &Ui, rect: Rect, theme: UiTheme, icon: UiIcon, id: Id) -> bool {
+pub fn icon_button(ui: &mut Ui, rect: Rect, theme: UiTheme, icon: UiIcon, id: Id) -> bool {
     let response = ui.interact(rect, id, Sense::click());
 
     let fill = if response.hovered() {
@@ -167,7 +167,7 @@ pub fn icon_button(ui: &Ui, rect: Rect, theme: UiTheme, icon: UiIcon, id: Id) ->
     };
 
     ui.painter().rect_filled(rect, 7.0, fill);
-    paint_icon(ui, rect.center(), icon, theme.text_muted, 15.0);
+    phosphor_icon(ui, rect.center(), icon, theme.text_muted, 15.0);
 
     response.clicked()
 }
@@ -200,7 +200,7 @@ pub fn secondary_button(ui: &Ui, rect: Rect, theme: UiTheme, label: &str, id: Id
     response.clicked()
 }
 
-pub fn primary_button(ui: &Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) -> bool {
+pub fn primary_button(ui: &mut Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) -> bool {
     let response = ui.interact(rect, id, Sense::click());
 
     let fill = if response.hovered() {
@@ -211,7 +211,7 @@ pub fn primary_button(ui: &Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) 
 
     ui.painter().rect_filled(rect, 8.0, fill);
 
-    paint_icon(
+    phosphor_icon(
         ui,
         pos2(rect.left() + 21.0, rect.center().y),
         UiIcon::Check,
@@ -252,7 +252,7 @@ pub fn status_pill(ui: &Ui, rect: Rect, theme: UiTheme, text: &str, active: bool
     );
 }
 
-pub fn checkbox_tile(ui: &Ui, rect: Rect, theme: UiTheme, checked: bool, id: Id) -> bool {
+pub fn checkbox_tile(ui: &mut Ui, rect: Rect, theme: UiTheme, checked: bool, id: Id) -> bool {
     let response = ui.interact(rect, id, Sense::click());
 
     let fill = if checked { theme.primary } else { theme.input };
@@ -267,7 +267,7 @@ pub fn checkbox_tile(ui: &Ui, rect: Rect, theme: UiTheme, checked: bool, id: Id)
         .rect_stroke(rect, 4.0, stroke, eframe::egui::StrokeKind::Inside);
 
     if checked {
-        paint_icon(ui, rect.center(), UiIcon::Check, theme.primary_text, 12.0);
+        phosphor_icon(ui, rect.center(), UiIcon::Check, theme.primary_text, 12.0);
     }
 
     response.clicked()

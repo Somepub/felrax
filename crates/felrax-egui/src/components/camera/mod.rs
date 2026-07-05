@@ -24,6 +24,7 @@ pub struct CameraFeedPanel {
     pub receive: StreamPanel,
     dispatcher: DispatcherHandle,
     profile_store: ProfileStoreHandle,
+    menu_state: crate::components::UiStateHandle,
 
     fps: i32,
     bitrate: i32,
@@ -48,11 +49,16 @@ pub struct CameraFeedPanel {
 }
 
 impl CameraFeedPanel {
-    pub fn new(dispatcher: DispatcherHandle, profile_store: ProfileStoreHandle) -> Self {
+    pub fn new(
+        dispatcher: DispatcherHandle,
+        profile_store: ProfileStoreHandle,
+        menu_state: crate::components::UiStateHandle,
+    ) -> Self {
         Self {
             receive: StreamPanel::new(),
             dispatcher,
             profile_store,
+            menu_state,
             fps: 30,
             bitrate: 4_000_000,
             width: 640,
@@ -159,8 +165,8 @@ impl CameraFeedPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, show: bool) {
-        if !show {
+    pub fn show(&mut self, ui: &mut Ui) {
+        if !self.menu_state.read().show_camera_feed {
             return;
         }
 
@@ -170,20 +176,23 @@ impl CameraFeedPanel {
             self.fps = self.max_fps;
         }
 
-        PanelShell::new("camera_feed_panel")
+        let response = PanelShell::new("camera_feed_panel")
             .title("Camera Feed")
             .subtitle(if self.tab == 0 {
                 "Broadcast your camera"
             } else {
                 "Watch incoming streams"
             })
-            .icon(UiIcon::Puzzle)
+            .icon(UiIcon::Camera)
             .width(572.0)
-            .close_button(false)
             .right_margin(28)
             .show(ui, |ui, theme| {
                 self.show_body(ui, theme);
             });
+
+        if response.close_clicked {
+            self.menu_state.write().show_camera_feed = false;
+        }
     }
 
     fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) {
@@ -214,7 +223,7 @@ impl CameraFeedPanel {
 
     fn stream_body(&mut self, ui: &mut Ui, theme: UiTheme) {
         card(ui, theme, |ui| {
-            section_header(ui, theme, UiIcon::Radio, "STREAM");
+            section_header(ui, theme, UiIcon::Camera, "STREAM");
 
             ui.add_space(12.0);
 

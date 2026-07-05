@@ -1,4 +1,4 @@
-use super::{UiIcon, UiTheme, icon_button, paint_icon};
+use super::{UiIcon, UiTheme, icon_button, phosphor_icon};
 use eframe::egui::{
     Align, Align2, Area, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Stroke, Ui,
     UiBuilder, pos2, vec2,
@@ -181,7 +181,7 @@ impl PanelShell {
     }
 
     fn paint_header(&self, ui: &mut Ui, rect: Rect, theme: UiTheme) -> bool {
-        let header_ui = ui.new_child(
+        let mut header_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
                 .layout(Layout::left_to_right(Align::Min)),
@@ -210,7 +210,13 @@ impl PanelShell {
             eframe::egui::StrokeKind::Inside,
         );
 
-        paint_icon(&header_ui, icon_rect.center(), self.icon, theme.text, 16.0);
+        phosphor_icon(
+            &mut header_ui,
+            icon_rect.center(),
+            self.icon,
+            theme.text,
+            16.0,
+        );
 
         header_ui.painter().text(
             pos2(icon_rect.right() + 10.0, rect.top() + 30.0),
@@ -238,7 +244,7 @@ impl PanelShell {
         );
 
         icon_button(
-            &header_ui,
+            &mut header_ui,
             close_rect,
             theme,
             UiIcon::Close,
