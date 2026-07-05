@@ -1,8 +1,9 @@
-use super::{UiIcon, UiTheme, icon_button, phosphor_icon};
 use eframe::egui::{
     Align, Align2, Area, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Stroke, Ui,
     UiBuilder, pos2, vec2,
 };
+
+use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 
 const DEFAULT_HEADER_H: f32 = 76.0;
 const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
@@ -188,6 +189,7 @@ impl PanelShell {
         );
 
         header_ui.painter().rect_filled(rect, 0.0, theme.header);
+
         header_ui.painter().hline(
             rect.x_range(),
             rect.bottom() - 0.5,
@@ -215,7 +217,7 @@ impl PanelShell {
             icon_rect.center(),
             self.icon,
             theme.text,
-            16.0,
+            15.0,
         );
 
         header_ui.painter().text(
@@ -226,29 +228,31 @@ impl PanelShell {
             theme.text,
         );
 
-        header_ui.painter().text(
-            pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
-            Align2::LEFT_CENTER,
-            &self.subtitle,
-            FontId::proportional(12.0),
-            theme.text_muted,
-        );
+        if !self.subtitle.is_empty() {
+            header_ui.painter().text(
+                pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
+                Align2::LEFT_CENTER,
+                &self.subtitle,
+                FontId::proportional(12.0),
+                theme.text_muted,
+            );
+        }
 
         if !self.close_button {
             return false;
         }
 
         let close_rect = Rect::from_min_size(
-            pos2(rect.right() - 94.0, rect.top() + 22.0),
-            vec2(78.0, 32.0),
+            pos2(rect.right() - 52.0, rect.top() + 22.0),
+            vec2(36.0, 36.0),
         );
 
-        icon_button(
+        ComponentButtons::icon_button(
             &mut header_ui,
             close_rect,
             theme,
             UiIcon::Close,
-            Id::new((self.id, "close")),
+            self.id.with("close"),
         )
     }
 
@@ -272,17 +276,18 @@ impl PanelShell {
             .inner_margin(Margin {
                 left: 16,
                 right: self.right_margin,
-                top: 18,
+                top: 14,
                 bottom: 18,
             })
             .show(&mut body_ui, |ui| {
-                let width = (rect.width() - 16.0 - self.right_margin as f32).max(0.0);
+                let horizontal_margin = 16.0 + self.right_margin as f32;
+                let body_width = (rect.width() - horizontal_margin).max(0.0);
 
-                ui.set_min_width(width);
-                ui.set_max_width(width);
+                ui.set_min_width(body_width);
+                ui.set_max_width(body_width);
 
                 ScrollArea::vertical()
-                    .id_salt((self.id, "scroll"))
+                    .id_salt(self.id.with("scroll"))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -301,10 +306,11 @@ impl PanelShell {
         let mut footer_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
-                .layout(Layout::left_to_right(Align::Center)),
+                .layout(Layout::top_down(Align::Min)),
         );
 
         footer_ui.painter().rect_filled(rect, 0.0, theme.header);
+
         footer_ui.painter().hline(
             rect.x_range(),
             rect.top() + 0.5,
@@ -313,9 +319,19 @@ impl PanelShell {
 
         Frame::new()
             .fill(theme.header)
-            .inner_margin(Margin::symmetric(16, 14))
+            .inner_margin(Margin {
+                left: 16,
+                right: self.right_margin,
+                top: 14,
+                bottom: 14,
+            })
             .show(&mut footer_ui, |ui| {
-                ui.set_width(rect.width() - 32.0);
+                let horizontal_margin = 16.0 + self.right_margin as f32;
+                let width = (rect.width() - horizontal_margin).max(0.0);
+
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+
                 add_footer(ui, theme);
             });
     }

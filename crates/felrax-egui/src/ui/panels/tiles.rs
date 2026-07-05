@@ -1,9 +1,12 @@
 use crate::{
-    components::{
-        PanelShell, UiIcon, UiStateHandle, UiTheme, phosphor_icon, section_title, styled_combo,
-        text_input,
+    map::tile_layer::BaseTile,
+    ui::{
+        components::{
+            ComponentDisplay, ComponentInputs, ComponentLayout, ComponentSelection, InputWidth,
+            PanelShell, Segment, UiIcon, UiTheme, phosphor_icon,
+        },
+        state::UiStateHandle,
     },
-    util::tile_layer::BaseTile,
 };
 use eframe::egui::{
     Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, ScrollArea, Sense, Stroke,
@@ -13,10 +16,25 @@ use serde::{Deserialize, Serialize};
 
 const TILES_PANEL_W: f32 = 572.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TileSource {
     Online,
     Local,
+}
+
+impl TileSource {
+    const SEGMENTS: [Segment<Self>; 2] = [
+        Segment {
+            value: Self::Online,
+            icon: UiIcon::NetworkWeb,
+            label: "Online",
+        },
+        Segment {
+            value: Self::Local,
+            icon: UiIcon::Local,
+            label: "Local",
+        },
+    ];
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -320,7 +338,7 @@ where
         }
 
         let mut selected_online_tile = None;
-        let active_label = online_tile_label(self.current.clone()).unwrap_or("Unknown");
+        let active_label = online_tile_label(self.current).unwrap_or("Unknown");
 
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
@@ -362,7 +380,13 @@ where
             .ctx()
             .data(|data| data.get_temp(selected_tile_id).unwrap_or(self.current));
 
-        segmented_source_toggle(ui, theme, &mut source);
+        ComponentSelection::segmented_control(
+            ui,
+            theme,
+            "tiles_panel_source_segmented",
+            &mut source,
+            &TileSource::SEGMENTS,
+        );
 
         ui.ctx()
             .data_mut(|data| data.insert_temp(source_id, source));
@@ -393,7 +417,7 @@ where
         theme: UiTheme,
         selected_tile: BaseTile,
     ) -> Option<BaseTile> {
-        info_line(
+        ComponentDisplay::info_line(
             ui,
             theme,
             UiIcon::Radio,
@@ -440,7 +464,7 @@ where
     }
 
     fn show_local(&self, ui: &mut Ui, theme: UiTheme) {
-        info_line(
+        ComponentDisplay::info_line(
             ui,
             theme,
             UiIcon::MapPin,
@@ -481,12 +505,9 @@ where
 
                 ui.ctx()
                     .data_mut(|data| data.insert_persisted(active_local_id, active_local.clone()));
-
-                // TODO core/map:
-                // Switch to this local tile source once MBTiles/PMTiles/directory support exists.
             }
 
-            if local_remove_clicked(ui, theme, &tile.id, tile.name.as_str()) {
+            if local_remove_clicked(ui, theme, &tile.id) {
                 remove_id = Some(tile.id.clone());
             }
 
@@ -520,105 +541,6 @@ where
                 .data_mut(|data| data.insert_temp(adding_id, adding));
         }
     }
-}
-
-fn segmented_source_toggle(ui: &mut Ui, theme: UiTheme, source: &mut TileSource) {
-    let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-
-    ui.painter().rect_filled(outer, 9.0, theme.input);
-    ui.painter().rect_stroke(
-        outer,
-        9.0,
-        Stroke::new(1.0, theme.border),
-        StrokeKind::Inside,
-    );
-
-    let inner = outer.shrink(4.0);
-    let gap = 4.0;
-    let w = (inner.width() - gap) / 2.0;
-
-    let online_rect = Rect::from_min_size(inner.min, vec2(w, inner.height()));
-    let local_rect = Rect::from_min_size(
-        pos2(online_rect.right() + gap, inner.top()),
-        vec2(w, inner.height()),
-    );
-
-    if source_button(
-        ui,
-        theme,
-        online_rect,
-        UiIcon::NetworkWeb,
-        "Online",
-        *source == TileSource::Online,
-        Id::new("tiles_source_online"),
-    ) {
-        *source = TileSource::Online;
-    }
-
-    if source_button(
-        ui,
-        theme,
-        local_rect,
-        UiIcon::Local,
-        "Local",
-        *source == TileSource::Local,
-        Id::new("tiles_source_local"),
-    ) {
-        *source = TileSource::Local;
-    }
-}
-
-fn source_button(
-    ui: &mut Ui,
-    theme: UiTheme,
-    rect: Rect,
-    icon: UiIcon,
-    label: &str,
-    active: bool,
-    id: Id,
-) -> bool {
-    let response = ui.interact(rect, id, Sense::click());
-
-    let fill = if active {
-        theme.primary
-    } else if response.hovered() {
-        theme.secondary_hover
-    } else {
-        Color32::TRANSPARENT
-    };
-
-    let text = if active {
-        theme.primary_text
-    } else {
-        theme.text_muted
-    };
-
-    ui.painter().rect_filled(rect, 7.0, fill);
-
-    let text_pos = pos2(rect.center().x - 8.0, rect.center().y);
-    let icon_pos = pos2(text_pos.x - 24.0, rect.center().y);
-
-    phosphor_icon(ui, icon_pos, icon, text, 14.0);
-
-    ui.painter().text(
-        text_pos,
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(14.0),
-        text,
-    );
-
-    response.clicked()
-}
-
-fn info_line(ui: &mut Ui, theme: UiTheme, icon: UiIcon, text: &str) {
-    ui.horizontal(|ui| {
-        let (icon_rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-
-        phosphor_icon(ui, icon_rect.center(), icon, theme.primary, 13.0);
-
-        ui.label(RichText::new(text).size(12.0).color(theme.text_muted));
-    });
 }
 
 fn online_tile_card(
@@ -675,6 +597,7 @@ fn online_tile_card(
 
         ui.painter()
             .circle_filled(check_rect.center(), 10.0, theme.primary);
+
         phosphor_icon(
             ui,
             check_rect.center(),
@@ -735,6 +658,7 @@ fn local_empty_state(ui: &mut Ui, theme: UiTheme) {
 
                 ui.painter()
                     .circle_filled(icon_rect.center(), 20.0, theme.primary_soft);
+
                 phosphor_icon(ui, icon_rect.center(), UiIcon::Stack, theme.text, 20.0);
 
                 ui.add_space(8.0);
@@ -807,6 +731,7 @@ fn local_tile_row(ui: &mut Ui, theme: UiTheme, tile: &LocalTile, active: bool) -
 
     let text_left = icon_rect.right() + 12.0;
     let text_right = rect.right() - 48.0;
+
     let clip = Rect::from_min_max(
         pos2(text_left, rect.top() + 10.0),
         pos2(text_right, rect.bottom() - 8.0),
@@ -853,7 +778,7 @@ fn local_tile_row(ui: &mut Ui, theme: UiTheme, tile: &LocalTile, active: bool) -
     response.clicked()
 }
 
-fn local_remove_clicked(ui: &mut Ui, theme: UiTheme, id: &str, _name: &str) -> bool {
+fn local_remove_clicked(ui: &mut Ui, theme: UiTheme, id: &str) -> bool {
     let rect = Rect::from_min_size(
         pos2(ui.min_rect().right() - 42.0, ui.cursor().min.y - 58.0),
         vec2(30.0, 30.0),
@@ -894,6 +819,7 @@ fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
     };
 
     ui.painter().rect_filled(rect, 12.0, fill);
+
     ui.painter().rect_stroke(
         rect,
         12.0,
@@ -952,10 +878,11 @@ fn add_local_form(
         .corner_radius(12.0)
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
-            section_title(ui, theme, "DISPLAY NAME");
+            ComponentLayout::section_title(ui, theme, "DISPLAY NAME");
+
             ui.add_space(6.0);
 
-            if text_input(
+            if ComponentInputs::text_input(
                 ui,
                 theme,
                 "tiles_local_name_input",
@@ -968,10 +895,11 @@ fn add_local_form(
 
             ui.add_space(12.0);
 
-            section_title(ui, theme, "FILE OR DIRECTORY PATH");
+            ComponentLayout::section_title(ui, theme, "FILE OR DIRECTORY PATH");
+
             ui.add_space(6.0);
 
-            if text_input(
+            if ComponentInputs::text_input(
                 ui,
                 theme,
                 "tiles_local_path_input",
@@ -984,14 +912,15 @@ fn add_local_form(
 
             ui.add_space(12.0);
 
-            section_title(ui, theme, "FORMAT");
+            ComponentLayout::section_title(ui, theme, "FORMAT");
+
             ui.add_space(6.0);
 
-            styled_combo(
+            ComponentInputs::combo(
                 ui,
                 "tiles_local_format_combo",
                 format.label(),
-                ui.available_width(),
+                InputWidth::Fill,
                 theme,
                 |ui| {
                     for item in LocalTileFormat::ALL {
@@ -1099,6 +1028,7 @@ fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
     };
 
     ui.painter().rect_filled(rect, 8.0, fill);
+
     ui.painter().rect_stroke(
         rect,
         8.0,
@@ -1150,11 +1080,5 @@ fn size_label(size_mb: u64) -> String {
 }
 
 fn default_local_tiles() -> Vec<LocalTile> {
-    vec![LocalTile {
-        id: "local-1".to_owned(),
-        name: "AO — Baltic Region".to_owned(),
-        path: "/sdcard/tiles/baltic.mbtiles".to_owned(),
-        format: LocalTileFormat::Mbtiles,
-        size_mb: 842,
-    }]
+    vec![]
 }

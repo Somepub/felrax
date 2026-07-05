@@ -1,21 +1,25 @@
 use crate::{
-    components::{
-        PanelShell, UiIcon, UiTheme, checkbox_tile, phosphor_icon, status_pill, toolbar_button,
-    },
     storage::AppStorage,
+    ui::{
+        components::{
+            ComponentButtons, ComponentDisplay, ComponentIcons, EmptyStateContent, PanelShell,
+            PillState, UiIcon, UiTheme,
+        },
+        state::UiStateHandle,
+    },
 };
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use felrax_core::platform::extensions::{Extension, ExtensionManager};
 
 const PLUGINS_PANEL_W: f32 = 572.0;
 
-pub struct Plugins {
+pub struct PluginsPanel {
     plugins: Vec<Extension>,
-    menu_state: crate::components::UiStateHandle,
+    menu_state: UiStateHandle,
 }
 
-impl Plugins {
-    pub fn new(menu_state: crate::components::UiStateHandle) -> Self {
+impl PluginsPanel {
+    pub fn new(menu_state: UiStateHandle) -> Self {
         Self {
             plugins: ExtensionManager::discover(),
             menu_state,
@@ -47,7 +51,16 @@ impl Plugins {
                 ui.add_space(12.0);
 
                 if self.plugins.is_empty() {
-                    empty_state(ui, theme);
+                    ComponentDisplay::empty_state(
+                        ui,
+                        theme,
+                        EmptyStateContent {
+                            icon: UiIcon::Puzzle,
+                            title: "No plugins installed",
+                            body: "Install an extension to enable extra Felrax features.",
+                        },
+                    );
+
                     return;
                 }
 
@@ -79,7 +92,7 @@ impl Plugins {
         let refresh_rect =
             Rect::from_min_size(pos2(rect.left(), rect.top() + 5.0), vec2(94.0, 30.0));
 
-        if toolbar_button(
+        if ComponentButtons::toolbar_button(
             ui,
             refresh_rect,
             theme,
@@ -118,15 +131,16 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
     };
 
     ui.painter().rect_filled(rect, 8.0, fill);
+
     ui.painter()
-        .rect_stroke(rect, 8.0, stroke, eframe::egui::StrokeKind::Inside);
+        .rect_stroke(rect, 8.0, stroke, StrokeKind::Inside);
 
     let power_rect = Rect::from_min_size(
         pos2(rect.left() + 12.0, rect.top() + 19.0),
         vec2(20.0, 20.0),
     );
 
-    let checkbox_clicked = checkbox_tile(
+    let checkbox_clicked = ComponentButtons::checkbox_tile(
         ui,
         power_rect,
         theme,
@@ -135,7 +149,7 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
     );
 
     if enabled {
-        phosphor_icon(
+        ComponentIcons::paint(
             ui,
             power_rect.center(),
             UiIcon::Power,
@@ -165,6 +179,7 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
     );
 
     let version_text = format!("v{}", plugin.version);
+
     let version_rect =
         Rect::from_min_size(pos2(text_left + 138.0, rect.top() + 12.0), vec2(58.0, 17.0));
 
@@ -192,33 +207,17 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
         theme.text_muted,
     );
 
-    status_pill(
+    ComponentDisplay::status_pill(
         ui,
         status_rect,
         theme,
         if enabled { "ON" } else { "OFF" },
-        enabled,
+        if enabled {
+            PillState::Active
+        } else {
+            PillState::Inactive
+        },
     );
 
     response.clicked() || checkbox_clicked
-}
-
-fn empty_state(ui: &mut Ui, theme: UiTheme) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 160.0), Sense::hover());
-
-    phosphor_icon(
-        ui,
-        pos2(rect.center().x, rect.top() + 56.0),
-        UiIcon::Puzzle,
-        Color32::from_rgba_premultiplied(161, 161, 170, 120),
-        28.0,
-    );
-
-    ui.painter().text(
-        pos2(rect.center().x, rect.top() + 96.0),
-        Align2::CENTER_CENTER,
-        "No plugins installed.",
-        FontId::proportional(13.0),
-        theme.text_muted,
-    );
 }

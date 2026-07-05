@@ -1,6 +1,9 @@
-use crate::components::{
-    PanelShell, UiIcon, UiStateHandle, UiTheme, card, primary_button, secondary_button,
-    section_header, styled_combo, text_input,
+use crate::ui::{
+    components::{
+        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, InputWidth, PanelShell,
+        SectionHeader, UiIcon, UiTheme,
+    },
+    state::UiStateHandle,
 };
 use eframe::egui::{
     Align2, DragValue, FontId, Id, Label, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -53,7 +56,7 @@ impl SettingsPanel {
 
                     let reset_rect = Rect::from_min_size(row_rect.left_top(), vec2(82.0, 36.0));
 
-                    if secondary_button(
+                    if ComponentButtons::secondary_button(
                         ui,
                         reset_rect,
                         theme,
@@ -68,8 +71,13 @@ impl SettingsPanel {
                         vec2(88.0, 36.0),
                     );
 
-                    if primary_button(ui, save_rect, theme, "Save", Id::new("settings_panel_save"))
-                    {
+                    if ComponentButtons::primary_button(
+                        ui,
+                        save_rect,
+                        theme,
+                        "Save",
+                        Id::new("settings_panel_save"),
+                    ) {
                         save_clicked = true;
                     }
                 },
@@ -94,15 +102,23 @@ impl SettingsPanel {
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
 
-        card(ui, theme, |ui| {
-            section_header(ui, theme, UiIcon::Radio, "DEVICE");
+        ComponentLayout::card(ui, theme, |ui| {
+            ComponentLayout::section_header(
+                ui,
+                theme,
+                SectionHeader {
+                    icon: UiIcon::Radio,
+                    title: "DEVICE",
+                },
+            );
+
             ui.add_space(14.0);
 
             ui.label(RichText::new("Callsign").size(12.0).color(theme.text_muted));
 
             ui.add_space(6.0);
 
-            changed |= text_input(
+            changed |= ComponentInputs::text_input(
                 ui,
                 theme,
                 "settings.callsign",
@@ -113,8 +129,16 @@ impl SettingsPanel {
 
         ui.add_space(18.0);
 
-        card(ui, theme, |ui| {
-            section_header(ui, theme, UiIcon::MapPin, "LOCATION REPORTING");
+        ComponentLayout::card(ui, theme, |ui| {
+            ComponentLayout::section_header(
+                ui,
+                theme,
+                SectionHeader {
+                    icon: UiIcon::MapPin,
+                    title: "LOCATION REPORTING",
+                },
+            );
+
             ui.add_space(14.0);
 
             changed |= enabled_toggle(ui, theme, "Enabled", &mut profile.settings.location_enabled);
@@ -126,12 +150,12 @@ impl SettingsPanel {
             ui.add_enabled_ui(enabled, |ui| {
                 let before_source = profile.settings.location_source;
 
-                select_row(ui, theme, "Source", |ui| {
-                    styled_combo(
+                ComponentInputs::select_row(ui, theme, "Source", |ui| {
+                    ComponentInputs::combo(
                         ui,
                         "settings.source",
                         profile.settings.location_source.label(),
-                        180.0,
+                        InputWidth::Exact(180.0),
                         theme,
                         |ui| {
                             ui.selectable_value(
@@ -163,12 +187,12 @@ impl SettingsPanel {
 
                 let before_rate = profile.settings.reporting_rate;
 
-                select_row(ui, theme, "Rate", |ui| {
-                    styled_combo(
+                ComponentInputs::select_row(ui, theme, "Rate", |ui| {
+                    ComponentInputs::combo(
                         ui,
                         "settings.rate",
                         profile.settings.reporting_rate.label(),
-                        180.0,
+                        InputWidth::Exact(180.0),
                         theme,
                         |ui| {
                             for &rate in ReportingRate::ALL {
@@ -189,7 +213,7 @@ impl SettingsPanel {
                 if profile.settings.reporting_rate == ReportingRate::Manual {
                     ui.add_space(12.0);
 
-                    select_row(ui, theme, "Interval", |ui| {
+                    ComponentInputs::select_row(ui, theme, "Interval", |ui| {
                         let response = ui.add_sized(
                             [180.0, 34.0],
                             DragValue::new(&mut profile.settings.manual_interval_seconds)
@@ -210,18 +234,26 @@ impl SettingsPanel {
         {
             ui.add_space(18.0);
 
-            card(ui, theme, |ui| {
-                section_header(ui, theme, UiIcon::Settings, "DISPLAY");
+            ComponentLayout::card(ui, theme, |ui| {
+                ComponentLayout::section_header(
+                    ui,
+                    theme,
+                    SectionHeader {
+                        icon: UiIcon::Settings,
+                        title: "DISPLAY",
+                    },
+                );
+
                 ui.add_space(14.0);
 
                 let before = profile.settings.screen_orientation;
 
-                select_row(ui, theme, "Orientation", |ui| {
-                    styled_combo(
+                ComponentInputs::select_row(ui, theme, "Orientation", |ui| {
+                    ComponentInputs::combo(
                         ui,
                         "settings.orientation",
                         profile.settings.screen_orientation.label(),
-                        180.0,
+                        InputWidth::Exact(180.0),
                         theme,
                         |ui| {
                             ui.selectable_value(
@@ -278,25 +310,13 @@ impl SettingsPanel {
     }
 }
 
-fn select_row(ui: &mut Ui, theme: UiTheme, label: &str, add_contents: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(38.0);
-
-        ui.add_sized(
-            [82.0, 22.0],
-            Label::new(RichText::new(label).size(14.0).color(theme.text_muted)),
-        );
-
-        add_contents(ui);
-    });
-}
-
 fn enabled_toggle(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
 
     let box_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - 10.0), vec2(20.0, 20.0));
 
     let fill = if *value { theme.primary } else { theme.input };
+
     let stroke = if *value {
         Stroke::new(1.0, theme.primary)
     } else {
@@ -304,16 +324,17 @@ fn enabled_toggle(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut bool) ->
     };
 
     ui.painter().rect_filled(box_rect, 5.0, fill);
+
     ui.painter()
         .rect_stroke(box_rect, 5.0, stroke, StrokeKind::Inside);
 
     if *value {
-        crate::components::phosphor_icon(
+        ComponentIcons::paint(
             ui,
             box_rect.center(),
             UiIcon::Check,
             theme.primary_text,
-            13.0,
+            12.0,
         );
     }
 
@@ -323,14 +344,6 @@ fn enabled_toggle(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut bool) ->
         label,
         FontId::proportional(14.0),
         theme.text,
-    );
-
-    ui.painter().text(
-        pos2(rect.right(), rect.center().y),
-        Align2::RIGHT_CENTER,
-        if *value { "On" } else { "Off" },
-        FontId::proportional(12.0),
-        theme.text_muted,
     );
 
     if response.clicked() {
