@@ -8,7 +8,7 @@ use eframe::egui::{
 use felrax_core::profile::ProfileStoreHandle;
 use web_time::{SystemTime, UNIX_EPOCH};
 
-const GROUPS_PANEL_W: f32 = 568.0;
+const GROUPS_PANEL_W: f32 = 572.0;
 const MIN_PASSPHRASE_LENGTH: usize = 16;
 
 #[derive(Clone, Debug)]
