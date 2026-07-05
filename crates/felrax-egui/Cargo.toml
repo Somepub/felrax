@@ -22,6 +22,7 @@ prost-types = { workspace = true }
 thiserror = { workspace = true }
 
 egui_extras = { version = "0.34", features = ["svg"] }
+egui_phosphor_icons = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 crossbeam-channel = "0.5"
 openh264 = { version = "0.9", features = ["source"] }
