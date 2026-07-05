@@ -61,7 +61,7 @@ impl GroupsPanel {
         let response = PanelShell::new("groups_panel")
             .title("Groups")
             .subtitle(subtitle)
-            .icon(UiIcon::Radio)
+            .icon(UiIcon::Users)
             .width(GROUPS_PANEL_W)
             .header_height(64.0)
             .right_margin(10)

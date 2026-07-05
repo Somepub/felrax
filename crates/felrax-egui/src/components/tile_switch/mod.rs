@@ -326,7 +326,7 @@ where
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
             .subtitle("Choose an online or offline basemap")
-            .icon(UiIcon::Rect)
+            .icon(UiIcon::Stack)
             .width(TILES_PANEL_W)
             .header_height(64.0)
             .right_margin(16)

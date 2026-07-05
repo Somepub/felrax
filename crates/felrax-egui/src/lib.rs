@@ -93,8 +93,11 @@ impl FelraxUi {
 
         let chat = Chat::new(core_map_state.clone(), dispatcher_handle.clone());
 
-        let camera_feed =
-            CameraFeedPanel::new(dispatcher_handle.clone(), platform.profile_store.clone());
+        let camera_feed = CameraFeedPanel::new(
+            dispatcher_handle.clone(),
+            platform.profile_store.clone(),
+            menu_state.clone(),
+        );
 
         let groups_sidebar = GroupsSidebar::new(platform.profile_store.clone());
 
@@ -229,10 +232,7 @@ impl FelraxUi {
                     self.chat.show(ui, &mut *map);
                 }
 
-                {
-                    let show = self.menu_state.read().show_camera_feed;
-                    self.camera_feed.show(ui, show);
-                }
+                self.camera_feed.show(ui);
 
                 {
                     let mut map = self.map_state.map_mut();
