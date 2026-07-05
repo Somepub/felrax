@@ -13,7 +13,7 @@ use felrax_core::profile::ScreenOrientation;
 #[cfg(target_os = "android")]
 use felrax_core::util::orientation::set_orientation;
 
-const SETTINGS_PANEL_W: f32 = 430.0;
+const SETTINGS_PANEL_W: f32 = 572.0;
 
 pub struct SettingsPanel {
     menu_state: UiStateHandle,

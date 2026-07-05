@@ -14,7 +14,7 @@ use felrax_core::{
     milgraphics::GraphicSidc,
 };
 
-pub const TOOL_PALETTE_W: f32 = 468.0;
+pub const TOOL_PALETTE_W: f32 = 572.0;
 const NAV_W: f32 = 54.0;
 const HEADER_H: f32 = 76.0;
 const PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;

@@ -178,7 +178,7 @@ impl CameraFeedPanel {
                 "Watch incoming streams"
             })
             .icon(UiIcon::Puzzle)
-            .width(450.0)
+            .width(572.0)
             .close_button(false)
             .right_margin(28)
             .show(ui, |ui, theme| {

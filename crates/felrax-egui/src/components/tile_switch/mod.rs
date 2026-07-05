@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 
-const TILES_PANEL_W: f32 = 430.0;
+const TILES_PANEL_W: f32 = 572.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TileSource {
