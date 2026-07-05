@@ -230,14 +230,7 @@ impl FelraxUi {
 
                 {
                     let show = self.menu_state.read().show_camera_feed;
-                    let mut sending = self.menu_state.read().camera_sending;
-                    let mut mode = self.menu_state.read().stream_mode;
-
-                    self.camera_feed.show(ui, show, &mut sending, &mut mode);
-
-                    let mut menu = self.menu_state.write();
-                    menu.camera_sending = sending;
-                    menu.stream_mode = mode;
+                    self.camera_feed.show(ui, show);
                 }
 
                 {
