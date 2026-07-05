@@ -1,0 +1,597 @@
+pub mod receive;
+
+use crate::ui::{
+    components::{
+        ComponentInputs, ComponentLayout, ComponentSelection, InputWidth, PanelShell,
+        SectionHeader, Segment, UiIcon, UiTheme,
+    },
+    state::UiStateHandle,
+};
+use eframe::egui::{
+    Align2, Color32, ColorImage, Context, FontId, Id, Rect, RichText, Sense, Stroke, TextureHandle,
+    TextureOptions, Ui, pos2, vec2,
+};
+use felrax_core::{
+    dispatcher::DispatcherHandle, felrax_message::StreamTransport, map::controller::CameraInput,
+    profile::ProfileStoreHandle,
+};
+use receive::{RgbaFrame, StreamPanel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const CAMERA_PANEL_W: f32 = 572.0;
+
+pub type CameraFeedPanel = CameraPanel;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CameraTab {
+    Stream,
+    Watch,
+}
+
+impl CameraTab {
+    const SEGMENTS: [Segment<Self>; 2] = [
+        Segment {
+            value: Self::Stream,
+            icon: UiIcon::Camera,
+            label: "Stream",
+        },
+        Segment {
+            value: Self::Watch,
+            icon: UiIcon::Radio,
+            label: "Watch",
+        },
+    ];
+
+    fn subtitle(self) -> &'static str {
+        match self {
+            Self::Stream => "Broadcast your camera",
+            Self::Watch => "Watch incoming streams",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RouteMode {
+    Public,
+    Local,
+}
+
+impl RouteMode {
+    const SEGMENTS: [Segment<Self>; 2] = [
+        Segment {
+            value: Self::Public,
+            icon: UiIcon::NetworkWeb,
+            label: "Public",
+        },
+        Segment {
+            value: Self::Local,
+            icon: UiIcon::Local,
+            label: "Local",
+        },
+    ];
+
+    fn transport(self) -> StreamTransport {
+        match self {
+            Self::Public => StreamTransport::Webrtc,
+            Self::Local => StreamTransport::RtpUdp,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BitratePreset {
+    Low,
+    Medium,
+    High,
+    Ultra,
+}
+
+impl BitratePreset {
+    const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::Ultra];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::Ultra => "Ultra",
+        }
+    }
+
+    fn value(self) -> i32 {
+        match self {
+            Self::Low => 1_000_000,
+            Self::Medium => 2_500_000,
+            Self::High => 4_000_000,
+            Self::Ultra => 8_000_000,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QualityPreset {
+    Speed,
+    Balanced,
+    Smaller,
+}
+
+impl QualityPreset {
+    const ALL: [Self; 3] = [Self::Speed, Self::Balanced, Self::Smaller];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Speed => "Speed",
+            Self::Balanced => "Balanced",
+            Self::Smaller => "Smaller",
+        }
+    }
+
+    fn iframe(self) -> i32 {
+        match self {
+            Self::Speed => 1,
+            Self::Balanced => 2,
+            Self::Smaller => 5,
+        }
+    }
+}
+
+pub struct CameraPanel {
+    pub receive: StreamPanel,
+    dispatcher: DispatcherHandle,
+    profile_store: ProfileStoreHandle,
+    menu_state: UiStateHandle,
+
+    fps: i32,
+    width: i32,
+    height: i32,
+    front: bool,
+    max_fps: i32,
+
+    bitrate: BitratePreset,
+    quality: QualityPreset,
+    tab: CameraTab,
+    route_mode: RouteMode,
+
+    streaming: bool,
+    preview_open: bool,
+    preview_frames: Option<crossbeam_channel::Receiver<RgbaFrame>>,
+    preview_stop: Option<Arc<AtomicBool>>,
+    preview_texture: Option<TextureHandle>,
+
+    #[cfg(not(target_os = "android"))]
+    device: usize,
+
+    #[cfg(not(target_os = "android"))]
+    device_list: Vec<String>,
+}
+
+impl CameraPanel {
+    pub fn new(
+        dispatcher: DispatcherHandle,
+        profile_store: ProfileStoreHandle,
+        menu_state: UiStateHandle,
+    ) -> Self {
+        Self {
+            receive: StreamPanel::new(),
+            dispatcher,
+            profile_store,
+            menu_state,
+
+            fps: 30,
+            width: 640,
+            height: 480,
+            front: false,
+            max_fps: felrax_core::camera::get_max_fps(),
+
+            bitrate: BitratePreset::High,
+            quality: QualityPreset::Speed,
+            tab: CameraTab::Stream,
+            route_mode: RouteMode::Public,
+
+            streaming: false,
+            preview_open: true,
+            preview_frames: None,
+            preview_stop: None,
+            preview_texture: None,
+
+            #[cfg(not(target_os = "android"))]
+            device: 0,
+
+            #[cfg(not(target_os = "android"))]
+            device_list: Vec::new(),
+        }
+    }
+
+    pub fn poll_preview(&mut self, ctx: &Context) -> bool {
+        let mut changed = false;
+
+        if let Some(ref frames) = self.preview_frames {
+            let mut last = None;
+
+            while let Ok(frame) = frames.try_recv() {
+                last = Some(frame);
+            }
+
+            if let Some(frame) = last {
+                self.preview_texture = Some(ctx.load_texture(
+                    "preview_stream",
+                    ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba),
+                    TextureOptions::LINEAR,
+                ));
+
+                changed = true;
+            }
+        }
+
+        changed
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        if !self.menu_state.read().show_camera_feed {
+            return;
+        }
+
+        self.push_camera_settings();
+        self.clamp_fps();
+
+        let response = PanelShell::new("camera_feed_panel")
+            .title("Camera Feed")
+            .subtitle(self.tab.subtitle())
+            .icon(UiIcon::Camera)
+            .width(CAMERA_PANEL_W)
+            .right_margin(28)
+            .show(ui, |ui, theme| {
+                self.show_body(ui, theme);
+            });
+
+        if response.close_clicked {
+            self.menu_state.write().show_camera_feed = false;
+        }
+    }
+
+    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        ComponentSelection::segmented_control(
+            ui,
+            theme,
+            "camera_panel_tab",
+            &mut self.tab,
+            &CameraTab::SEGMENTS,
+        );
+
+        ui.add_space(14.0);
+
+        match self.tab {
+            CameraTab::Stream => self.stream_body(ui, theme),
+            CameraTab::Watch => {
+                let own_uid = self.profile_store.profile().read().identity.uid.clone();
+                self.receive.show(ui, &own_uid);
+            }
+        }
+    }
+
+    fn stream_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        ComponentLayout::card(ui, theme, |ui| {
+            ComponentLayout::section_header(
+                ui,
+                theme,
+                SectionHeader {
+                    icon: UiIcon::Camera,
+                    title: "STREAM",
+                },
+            );
+
+            ui.add_space(12.0);
+
+            ComponentLayout::section_title(ui, theme, "Mode");
+            ui.add_space(6.0);
+
+            ComponentSelection::segmented_control(
+                ui,
+                theme,
+                "camera_route_mode",
+                &mut self.route_mode,
+                &RouteMode::SEGMENTS,
+            );
+
+            ui.add_space(14.0);
+
+            ComponentLayout::section_title(ui, theme, "FPS");
+            ui.add_space(4.0);
+
+            ComponentInputs::slider_value_row(ui, theme, &mut self.fps, 5..=self.max_fps, 5, "");
+
+            ui.add_space(10.0);
+
+            ComponentLayout::section_title(ui, theme, "Resolution");
+            ui.add_space(4.0);
+
+            ComponentInputs::slider_value_row(ui, theme, &mut self.width, 320..=1920, 160, "px");
+
+            ComponentInputs::slider_value_row(ui, theme, &mut self.height, 240..=1080, 120, "px");
+
+            ui.add_space(10.0);
+
+            ComponentLayout::section_title(ui, theme, "Bitrate");
+            ui.add_space(4.0);
+
+            ComponentInputs::combo(
+                ui,
+                "camera_bitrate",
+                self.bitrate.label(),
+                InputWidth::Exact(180.0),
+                theme,
+                |ui| {
+                    for preset in BitratePreset::ALL {
+                        ui.selectable_value(&mut self.bitrate, preset, preset.label());
+                    }
+                },
+            );
+
+            ui.add_space(12.0);
+
+            ComponentLayout::section_title(ui, theme, "Quality");
+            ui.add_space(4.0);
+
+            ComponentInputs::combo(
+                ui,
+                "camera_quality",
+                self.quality.label(),
+                InputWidth::Exact(180.0),
+                theme,
+                |ui| {
+                    for preset in QualityPreset::ALL {
+                        ui.selectable_value(&mut self.quality, preset, preset.label());
+                    }
+                },
+            );
+
+            ui.add_space(12.0);
+
+            ComponentLayout::section_title(ui, theme, "Camera");
+            ui.add_space(4.0);
+
+            self.camera_source_controls(ui, theme);
+        });
+
+        ui.add_space(14.0);
+
+        self.stream_toggle_button(ui, theme);
+
+        if self.streaming {
+            self.preview_section(ui, theme);
+        }
+    }
+
+    fn camera_source_controls(&mut self, ui: &mut Ui, theme: UiTheme) {
+        #[cfg(target_os = "android")]
+        {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.front, false, "Back");
+                ui.selectable_value(&mut self.front, true, "Front");
+            });
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            if self.device_list.is_empty() {
+                self.device_list = felrax_core::camera::desktop::list_cameras();
+            }
+
+            if self.device_list.is_empty() {
+                ui.label(
+                    RichText::new("No webcam found")
+                        .size(12.0)
+                        .color(theme.text_muted),
+                );
+
+                return;
+            }
+
+            let current = self
+                .device_list
+                .get(self.device)
+                .cloned()
+                .unwrap_or_default();
+
+            ComponentInputs::combo(
+                ui,
+                "camera_device",
+                &current,
+                InputWidth::Exact(220.0),
+                theme,
+                |ui| {
+                    for (index, name) in self.device_list.iter().enumerate() {
+                        ui.selectable_value(&mut self.device, index, name);
+                    }
+                },
+            );
+        }
+    }
+
+    fn stream_toggle_button(&mut self, ui: &mut Ui, theme: UiTheme) {
+        let label = if self.streaming {
+            "Stop Streaming"
+        } else {
+            "Start Streaming"
+        };
+
+        let color = if self.streaming {
+            Color32::from_rgb(200, 60, 60)
+        } else {
+            Color32::from_rgb(60, 160, 60)
+        };
+
+        if stream_button(ui, theme, label, color) {
+            if self.streaming {
+                self.stop_streaming();
+            } else {
+                self.start_streaming();
+            }
+        }
+    }
+
+    fn preview_section(&mut self, ui: &mut Ui, theme: UiTheme) {
+        ui.add_space(10.0);
+
+        let arrow = if self.preview_open { "▾" } else { "▸" };
+
+        if ui
+            .selectable_label(self.preview_open, format!("{arrow} Preview"))
+            .clicked()
+        {
+            self.preview_open = !self.preview_open;
+
+            if self.preview_open {
+                self.start_preview_decoder();
+            } else {
+                self.stop_preview_decoder();
+            }
+        }
+
+        if !self.preview_open {
+            return;
+        }
+
+        ui.add_space(6.0);
+
+        if let Some(ref texture) = self.preview_texture {
+            let size = texture.size_vec2();
+            let aspect = if size.y > 0.0 { size.x / size.y } else { 1.6 };
+            let preview_w = ui.available_width();
+
+            ui.image(eframe::egui::load::SizedTexture {
+                id: texture.id(),
+                size: vec2(preview_w, preview_w / aspect),
+            });
+
+            ui.ctx().request_repaint();
+        } else if self.preview_frames.is_some() {
+            ui.label(
+                RichText::new("Waiting for frames...")
+                    .size(11.0)
+                    .color(theme.text_muted),
+            );
+
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn start_streaming(&mut self) {
+        self.streaming = true;
+
+        if self.preview_open {
+            self.start_preview_decoder();
+        }
+
+        self.dispatcher
+            .dispatch_camera(CameraInput::StartStreaming {
+                transport: self.route_mode.transport(),
+                width: self.width as u32,
+                height: self.height as u32,
+                fps: self.fps as u32,
+                bitrate: self.bitrate.value() as u32,
+                iframe: self.quality.iframe() as u32,
+                front: self.front,
+
+                #[cfg(not(target_os = "android"))]
+                camera_device: self.device,
+            });
+    }
+
+    fn stop_streaming(&mut self) {
+        self.streaming = false;
+        self.stop_preview_decoder();
+
+        self.dispatcher.dispatch_camera(CameraInput::StopStreaming {
+            transport: self.route_mode.transport(),
+        });
+    }
+
+    fn device_uid(&self) -> String {
+        self.profile_store.profile().read().identity.uid.clone()
+    }
+
+    fn start_preview_decoder(&mut self) {
+        if let Some(ref stop) = self.preview_stop {
+            stop.store(false, Ordering::SeqCst);
+        }
+
+        let device_uid = self.device_uid();
+        let nal_rx = felrax_core::camera::start_preview();
+        let (frame_tx, frame_rx) = crossbeam_channel::bounded::<RgbaFrame>(60);
+        let stop = Arc::new(AtomicBool::new(true));
+        let uid = format!("preview-{device_uid}");
+        let thread_stop = stop.clone();
+
+        std::thread::spawn(move || {
+            crate::ui::panels::camera::receive::decode_loop_software(
+                nal_rx,
+                frame_tx,
+                &uid,
+                thread_stop,
+            );
+        });
+
+        self.preview_frames = Some(frame_rx);
+        self.preview_stop = Some(stop);
+    }
+
+    fn stop_preview_decoder(&mut self) {
+        if let Some(ref stop) = self.preview_stop {
+            stop.store(false, Ordering::SeqCst);
+        }
+
+        self.preview_frames = None;
+        self.preview_stop = None;
+        self.preview_texture = None;
+
+        felrax_core::camera::stop_preview();
+    }
+
+    fn push_camera_settings(&self) {
+        #[cfg(target_os = "android")]
+        felrax_core::camera::android::configure_camera(
+            self.fps,
+            self.bitrate.value(),
+            self.width,
+            self.height,
+            self.front,
+            self.quality.iframe(),
+        );
+    }
+
+    fn clamp_fps(&mut self) {
+        self.max_fps = felrax_core::camera::get_max_fps();
+
+        if self.fps > self.max_fps {
+            self.fps = self.max_fps;
+        }
+    }
+}
+
+fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+
+    let fill = if response.hovered() {
+        Color32::from_rgb(
+            (color.r() as f32 * 0.85) as u8,
+            (color.g() as f32 * 0.85) as u8,
+            (color.b() as f32 * 0.85) as u8,
+        )
+    } else {
+        color
+    };
+
+    ui.painter().rect_filled(rect, 8.0, fill);
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(14.0),
+        Color32::WHITE,
+    );
+
+    response.clicked()
+}
