@@ -1,7 +1,7 @@
-use super::{UiIcon, UiTheme, paint_icon, phosphor_icon};
+use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{
-    self, Align2, Color32, ComboBox, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke,
-    TextEdit, Ui, pos2, vec2,
+    Align2, Color32, ComboBox, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke, TextEdit,
+    Ui, pos2, vec2,
 };
 
 pub fn card(ui: &mut Ui, theme: UiTheme, add_contents: impl FnOnce(&mut Ui)) {

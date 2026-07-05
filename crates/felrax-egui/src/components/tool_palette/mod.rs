@@ -1,5 +1,6 @@
 use crate::components::{
-    UiIcon, UiStateHandle, UiTheme, milsymbol::MilSymbolBuilder, paint_icon, section_title,
+    UiIcon, UiStateHandle, UiTheme, icon_button, milsymbol::MilSymbolBuilder, phosphor_icon,
+    section_title,
 };
 use eframe::egui::{
     self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
@@ -243,7 +244,7 @@ impl ToolPalette {
     }
 
     fn show_header(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: PaletteTab) {
-        let header_ui = ui.new_child(
+        let mut header_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
                 .layout(Layout::left_to_right(Align::Min)),
@@ -272,10 +273,10 @@ impl ToolPalette {
             egui::StrokeKind::Inside,
         );
 
-        paint_icon(
-            &header_ui,
+        phosphor_icon(
+            &mut header_ui,
             icon_rect.center(),
-            UiIcon::Shield,
+            UiIcon::Pin,
             theme.text,
             15.0,
         );
@@ -311,17 +312,17 @@ impl ToolPalette {
             theme.text_muted,
         );
 
-        let cancel_rect = Rect::from_min_size(
-            pos2(rect.right() - 98.0, rect.top() + 22.0),
-            vec2(82.0, 32.0),
+        let close_rect = Rect::from_min_size(
+            pos2(rect.right() - 52.0, rect.top() + 22.0),
+            vec2(36.0, 36.0),
         );
 
-        if danger_button(
-            &header_ui,
-            cancel_rect,
+        if icon_button(
+            &mut header_ui,
+            close_rect,
             theme,
-            "×  Cancel",
-            Id::new("tool_palette_cancel"),
+            UiIcon::Close,
+            Id::new("tool_palette_close"),
         ) {
             self.close_all();
         }
@@ -398,42 +399,49 @@ impl ToolPalette {
         let marker_mode = self.marker_meta.read().mode;
 
         self.section(ui, theme, "POINT TYPE", |this, ui| {
-            ui.horizontal(|ui| {
-                let chip_w = this.three_col_width(ui);
+            let chip_w = this.three_col_width(ui);
 
-                if this.choice_chip(
-                    ui,
-                    chip_w,
-                    "Dot",
-                    UiIcon::Circle,
-                    marker_mode == MarkerMode::Dot,
-                    theme,
-                ) {
-                    this.select_dot();
-                }
+            egui::Grid::new("point_type_grid")
+                .num_columns(3)
+                .spacing(vec2(2.0, 2.0))
+                .min_col_width(0.0)
+                .max_col_width(92.0)
+                .show(ui, |ui| {
+                    if this.choice_chip(
+                        ui,
+                        chip_w,
+                        "Dot",
+                        UiIcon::Circle,
+                        marker_mode == MarkerMode::Dot,
+                        theme,
+                    ) {
+                        this.select_dot();
+                    }
 
-                if this.choice_chip(
-                    ui,
-                    chip_w,
-                    "Text",
-                    UiIcon::Text,
-                    marker_mode == MarkerMode::Text,
-                    theme,
-                ) {
-                    this.select_text();
-                }
+                    if this.choice_chip(
+                        ui,
+                        chip_w,
+                        "Text",
+                        UiIcon::Text,
+                        marker_mode == MarkerMode::Text,
+                        theme,
+                    ) {
+                        this.select_text();
+                    }
 
-                if this.choice_chip(
-                    ui,
-                    chip_w,
-                    "MilSym...",
-                    UiIcon::Shield,
-                    marker_mode == MarkerMode::MilSymbol,
-                    theme,
-                ) {
-                    this.select_mil_symbol();
-                }
-            });
+                    if this.choice_chip(
+                        ui,
+                        chip_w,
+                        "MilSym...",
+                        UiIcon::Pin,
+                        marker_mode == MarkerMode::MilSymbol,
+                        theme,
+                    ) {
+                        this.select_mil_symbol();
+                    }
+
+                    ui.end_row();
+                });
         });
 
         self.marker_style_body(ui, theme);
@@ -451,22 +459,7 @@ impl ToolPalette {
                 }
             };
 
-            ui.horizontal(|ui| {
-                let chip_w = this.three_col_width(ui);
-
-                for graphic in GraphicSidc::ALL_POINTS.iter().copied() {
-                    if this.choice_chip(
-                        ui,
-                        chip_w,
-                        short_graphic_label(graphic.label()),
-                        graphic_icon(graphic),
-                        active_graphic == Some(graphic),
-                        theme,
-                    ) {
-                        this.start_graphic(graphic);
-                    }
-                }
-            });
+            this.graphic_grid(ui, GraphicSidc::ALL_POINTS, theme);
         });
 
         ui.add_space(22.0);
@@ -482,31 +475,37 @@ impl ToolPalette {
         self.section(ui, theme, "DRAWINGS", |this, ui| {
             let chip_w = this.three_col_width(ui);
 
-            ui.horizontal(|ui| {
-                if this.choice_chip(
-                    ui,
-                    chip_w,
-                    "Rectangle",
-                    UiIcon::Rect,
-                    draw_mode == DrawMode::Rectangle,
-                    theme,
-                ) {
-                    this.start_drawing(DrawMode::Rectangle);
-                }
+            egui::Grid::new("drawings_grid")
+                .num_columns(3)
+                .spacing(vec2(2.0, 2.0))
+                .min_col_width(0.0)
+                .max_col_width(92.0)
+                .show(ui, |ui| {
+                    if this.choice_chip(
+                        ui,
+                        chip_w,
+                        "Rectangle",
+                        UiIcon::Rect,
+                        draw_mode == DrawMode::Rectangle,
+                        theme,
+                    ) {
+                        this.start_drawing(DrawMode::Rectangle);
+                    }
 
-                if this.choice_chip(
-                    ui,
-                    chip_w,
-                    "Circle",
-                    UiIcon::Circle,
-                    draw_mode == DrawMode::Circle,
-                    theme,
-                ) {
-                    this.start_drawing(DrawMode::Circle);
-                }
+                    if this.choice_chip(
+                        ui,
+                        chip_w,
+                        "Circle",
+                        UiIcon::Circle,
+                        draw_mode == DrawMode::Circle,
+                        theme,
+                    ) {
+                        this.start_drawing(DrawMode::Circle);
+                    }
 
-                ui.allocate_exact_size(vec2(chip_w, 38.0), Sense::hover());
-            });
+                    ui.allocate_exact_size(vec2(chip_w, 38.0), Sense::hover());
+                    ui.end_row();
+                });
         });
 
         self.drawing_style_body(ui, theme);
@@ -610,7 +609,6 @@ impl ToolPalette {
 
     fn graphic_grid(&self, ui: &mut Ui, graphics: &[GraphicSidc], theme: UiTheme) {
         let chip_w = self.three_col_width(ui);
-        let mut idx = 0;
 
         let active_graphic = {
             let graphic = self.graphic_meta.read();
@@ -622,32 +620,37 @@ impl ToolPalette {
             }
         };
 
-        while idx < graphics.len() {
-            ui.horizontal(|ui| {
-                for col in 0..3 {
-                    if let Some(graphic) = graphics.get(idx + col).copied() {
-                        if self.choice_chip(
-                            ui,
-                            chip_w,
-                            short_graphic_label(graphic.label()),
-                            graphic_icon(graphic),
-                            active_graphic == Some(graphic),
-                            theme,
-                        ) {
-                            self.start_graphic(graphic);
-                        }
-                    } else {
-                        ui.allocate_exact_size(vec2(chip_w, 38.0), Sense::hover());
+        egui::Grid::new(format!("graphic_grid_{:?}", graphics.as_ptr()))
+            .num_columns(3)
+            .spacing(vec2(2.0, 2.0))
+            .min_col_width(0.0)
+            .max_col_width(92.0)
+            .show(ui, |ui| {
+                for (idx, graphic) in graphics.iter().copied().enumerate() {
+                    if self.choice_chip(
+                        ui,
+                        chip_w,
+                        short_graphic_label(graphic.label()),
+                        graphic_icon(graphic),
+                        active_graphic == Some(graphic),
+                        theme,
+                    ) {
+                        self.start_graphic(graphic);
+                    }
+
+                    if (idx + 1) % 3 == 0 {
+                        ui.end_row();
                     }
                 }
+
+                let remainder = graphics.len() % 3;
+                if remainder != 0 {
+                    for _ in remainder..3 {
+                        ui.allocate_exact_size(vec2(chip_w, 38.0), Sense::hover());
+                    }
+                    ui.end_row();
+                }
             });
-
-            idx += 3;
-
-            if idx < graphics.len() {
-                ui.add_space(10.0);
-            }
-        }
     }
 
     fn section(
@@ -675,7 +678,7 @@ impl ToolPalette {
 
         ui.painter().rect_filled(rect, 10.0, fill);
 
-        paint_icon(
+        phosphor_icon(
             ui,
             rect.center(),
             icon,
@@ -705,7 +708,7 @@ impl ToolPalette {
             theme.secondary
         };
 
-        let text = if active {
+        let text_color = if active {
             theme.primary_text
         } else {
             theme.text
@@ -721,32 +724,42 @@ impl ToolPalette {
         ui.painter()
             .rect_stroke(rect, 8.0, stroke, egui::StrokeKind::Inside);
 
-        paint_icon(
+        phosphor_icon(
             ui,
-            pos2(rect.left() + 22.0, rect.center().y),
+            pos2(rect.left() + 16.0, rect.center().y),
             icon,
-            text,
-            14.0,
+            text_color,
+            12.0,
         );
 
         let text_rect = Rect::from_min_max(
-            pos2(rect.left() + 40.0, rect.top()),
+            pos2(rect.left() + 36.0, rect.top()),
             pos2(rect.right() - 8.0, rect.bottom()),
         );
 
-        ui.painter().with_clip_rect(text_rect).text(
-            pos2(text_rect.left(), rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(12.5),
-            text,
-        );
+        if text_rect.width() > 0.0 {
+            let galley = ui.painter().layout(
+                label.to_owned(),
+                FontId::proportional(12.0),
+                text_color,
+                text_rect.width(),
+            );
+
+            let text_pos = pos2(
+                text_rect.left(),
+                text_rect.center().y - galley.size().y * 0.5,
+            );
+
+            ui.painter()
+                .with_clip_rect(text_rect)
+                .galley(text_pos, galley, text_color);
+        }
 
         response.clicked()
     }
 
     fn three_col_width(&self, ui: &Ui) -> f32 {
-        ((ui.available_width() - 16.0) / 3.0).max(96.0)
+        124.00
     }
 
     fn select_dot(&self) {

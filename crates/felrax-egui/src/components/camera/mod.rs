@@ -1,14 +1,13 @@
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, Context, FontId, Frame, Id, Layout, RichText, Slider,
-    TextureHandle, TextureOptions, Ui, vec2,
+    Align2, Color32, ColorImage, Context, FontId, Id, Rect, RichText, Sense, Slider, Stroke,
+    TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::components::camera::receive::RgbaFrame;
 use crate::components::ui_kit::{
-    UiIcon, UiTheme, card, paint_icon, primary_button, section_header, section_title, styled_combo,
-    toolbar_button,
+    UiIcon, UiTheme, card, phosphor_icon, section_header, section_title, styled_combo,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle, felrax_message::StreamTransport, map::controller::CameraInput,
@@ -20,12 +19,17 @@ pub use receive::StreamPanel;
 
 use super::ui_kit::PanelShell;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CameraTab {
+    Stream,
+    Watch,
+}
+
 pub struct CameraFeedPanel {
     pub receive: StreamPanel,
     dispatcher: DispatcherHandle,
     profile_store: ProfileStoreHandle,
     menu_state: crate::components::UiStateHandle,
-
     fps: i32,
     bitrate: i32,
     width: i32,
@@ -33,19 +37,18 @@ pub struct CameraFeedPanel {
     front: bool,
     iframe: i32,
     max_fps: i32,
-
-    #[cfg(not(target_os = "android"))]
-    device: usize,
-    #[cfg(not(target_os = "android"))]
-    device_list: Vec<String>,
-
-    tab: u8,
+    tab: CameraTab,
     route_mode: u8,
     streaming: bool,
     preview_open: bool,
     preview_frames: Option<crossbeam_channel::Receiver<RgbaFrame>>,
     preview_stop: Option<Arc<AtomicBool>>,
     preview_texture: Option<TextureHandle>,
+
+    #[cfg(not(target_os = "android"))]
+    device: usize,
+    #[cfg(not(target_os = "android"))]
+    device_list: Vec<String>,
 }
 
 impl CameraFeedPanel {
@@ -70,7 +73,7 @@ impl CameraFeedPanel {
             device: 0,
             #[cfg(not(target_os = "android"))]
             device_list: Vec::new(),
-            tab: 0,
+            tab: CameraTab::Stream,
             route_mode: 1,
             streaming: false,
             preview_open: true,
@@ -178,10 +181,9 @@ impl CameraFeedPanel {
 
         let response = PanelShell::new("camera_feed_panel")
             .title("Camera Feed")
-            .subtitle(if self.tab == 0 {
-                "Broadcast your camera"
-            } else {
-                "Watch incoming streams"
+            .subtitle(match self.tab {
+                CameraTab::Stream => "Broadcast your camera",
+                CameraTab::Watch => "Watch incoming streams",
             })
             .icon(UiIcon::Camera)
             .width(572.0)
@@ -196,28 +198,16 @@ impl CameraFeedPanel {
     }
 
     fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) {
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(self.tab == 0, RichText::new("Stream").size(13.0))
-                .clicked()
-            {
-                self.tab = 0;
-            }
-            if ui
-                .selectable_label(self.tab == 1, RichText::new("Watch").size(13.0))
-                .clicked()
-            {
-                self.tab = 1;
-            }
-        });
+        segmented_camera_toggle(ui, theme, &mut self.tab);
 
         ui.add_space(14.0);
 
-        if self.tab == 0 {
-            self.stream_body(ui, theme);
-        } else {
-            let own_uid = self.profile_store.profile().read().identity.uid.clone();
-            self.receive.show(ui, &own_uid);
+        match self.tab {
+            CameraTab::Stream => self.stream_body(ui, theme),
+            CameraTab::Watch => {
+                let own_uid = self.profile_store.profile().read().identity.uid.clone();
+                self.receive.show(ui, &own_uid);
+            }
         }
     }
 
@@ -546,4 +536,93 @@ impl CameraFeedPanel {
 
         resp.clicked()
     }
+}
+
+fn segmented_camera_toggle(ui: &mut Ui, theme: UiTheme, tab: &mut CameraTab) {
+    let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+
+    ui.painter().rect_filled(outer, 9.0, theme.input);
+    ui.painter().rect_stroke(
+        outer,
+        9.0,
+        Stroke::new(1.0, theme.border),
+        eframe::egui::StrokeKind::Inside,
+    );
+
+    let inner = outer.shrink(4.0);
+    let gap = 4.0;
+    let w = (inner.width() - gap) / 2.0;
+
+    let stream_rect = Rect::from_min_size(inner.min, vec2(w, inner.height()));
+    let watch_rect = Rect::from_min_size(
+        pos2(stream_rect.right() + gap, inner.top()),
+        vec2(w, inner.height()),
+    );
+
+    if camera_segment_button(
+        ui,
+        theme,
+        stream_rect,
+        UiIcon::Camera,
+        "Stream",
+        *tab == CameraTab::Stream,
+        Id::new("camera_tab_stream"),
+    ) {
+        *tab = CameraTab::Stream;
+    }
+
+    if camera_segment_button(
+        ui,
+        theme,
+        watch_rect,
+        UiIcon::Radio,
+        "Watch",
+        *tab == CameraTab::Watch,
+        Id::new("camera_tab_watch"),
+    ) {
+        *tab = CameraTab::Watch;
+    }
+}
+
+fn camera_segment_button(
+    ui: &mut Ui,
+    theme: UiTheme,
+    rect: Rect,
+    icon: UiIcon,
+    label: &str,
+    active: bool,
+    id: Id,
+) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
+
+    let fill = if active {
+        theme.primary
+    } else if response.hovered() {
+        theme.secondary_hover
+    } else {
+        Color32::TRANSPARENT
+    };
+
+    let text = if active {
+        theme.primary_text
+    } else {
+        theme.text_muted
+    };
+
+    ui.painter().rect_filled(rect, 7.0, fill);
+
+    let text_pos = pos2(rect.center().x - 12.0, rect.center().y);
+    let icon_pos = pos2(text_pos.x - 22.0, rect.center().y);
+
+    phosphor_icon(ui, icon_pos, icon, text, 14.0);
+
+    ui.painter().text(
+        text_pos,
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        text,
+    );
+
+    response.clicked()
 }

@@ -1,6 +1,6 @@
 use crate::{
     components::{
-        PanelShell, UiIcon, UiTheme, checkbox_tile, paint_icon, status_pill, toolbar_button,
+        PanelShell, UiIcon, UiTheme, checkbox_tile, phosphor_icon, status_pill, toolbar_button,
     },
     storage::AppStorage,
 };
@@ -135,7 +135,7 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
     );
 
     if enabled {
-        paint_icon(
+        phosphor_icon(
             ui,
             power_rect.center(),
             UiIcon::Power,
@@ -206,7 +206,7 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
 fn empty_state(ui: &mut Ui, theme: UiTheme) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 160.0), Sense::hover());
 
-    paint_icon(
+    phosphor_icon(
         ui,
         pos2(rect.center().x, rect.top() + 56.0),
         UiIcon::Puzzle,

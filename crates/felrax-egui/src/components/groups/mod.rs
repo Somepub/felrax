@@ -1,5 +1,5 @@
 use crate::components::{
-    PanelShell, UiIcon, UiStateHandle, UiTheme, paint_icon, section_title, text_input,
+    PanelShell, UiIcon, UiStateHandle, UiTheme, phosphor_icon, section_title, text_input,
 };
 use eframe::egui::{
     self, Align, Align2, Area, Color32, FontId, Frame, Id, Key, Layout, Margin, Rect, RichText,
@@ -287,7 +287,7 @@ impl GroupsPanel {
 fn passphrase_label(ui: &mut Ui, theme: UiTheme) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-        paint_icon(ui, rect.center(), UiIcon::Shield, theme.text_muted, 12.0);
+        phosphor_icon(ui, rect.center(), UiIcon::Shield, theme.text_muted, 12.0);
         ui.add_space(4.0);
         section_title(ui, theme, "PASSPHRASE");
     });
@@ -350,12 +350,16 @@ fn passphrase_row(
             .rect_filled(eye_rect, 6.0, theme.secondary_hover);
     }
 
-    ui.painter().text(
+    phosphor_icon(
+        ui,
         eye_rect.center(),
-        Align2::CENTER_CENTER,
-        if *show_pass { "◉" } else { "⊙" },
-        FontId::proportional(12.0),
-        theme.text_muted,
+        UiIcon::Eye,
+        if *show_pass {
+            theme.primary
+        } else {
+            theme.text_muted
+        },
+        14.0,
     );
 
     if response.clicked() {
@@ -660,14 +664,14 @@ fn small_square_button(
     };
 
     ui.painter().rect_filled(rect, 6.0, fill);
-    paint_icon(ui, rect.center(), icon, color, 13.0);
+    phosphor_icon(ui, rect.center(), icon, color, 13.0);
 
     response.on_hover_text(hover).clicked() || ui.interact(rect, id, Sense::click()).clicked()
 }
 
 fn paint_icon_inline(ui: &mut Ui, icon: UiIcon, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-    paint_icon(ui, rect.center(), icon, color, 11.0);
+    phosphor_icon(ui, rect.center(), icon, color, 11.0);
 }
 
 fn empty_state(ui: &mut Ui, theme: UiTheme) {
@@ -679,7 +683,7 @@ fn empty_state(ui: &mut Ui, theme: UiTheme) {
         ui.painter()
             .circle_filled(icon_rect.center(), 28.0, theme.primary_soft);
 
-        paint_icon(ui, icon_rect.center(), UiIcon::Radio, theme.text, 26.0);
+        phosphor_icon(ui, icon_rect.center(), UiIcon::Radio, theme.text, 26.0);
 
         ui.add_space(14.0);
 
@@ -933,15 +937,20 @@ fn sidebar_row(
             ui.horizontal(|ui| {
                 let name_w = (ui.available_width() - 104.0).max(42.0);
 
-                ui.add_sized(
-                    [name_w, 24.0],
-                    egui::Label::new(RichText::new(name).size(12.0).color(if enabled {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    }))
-                    .truncate(),
+                let name_rect = egui::Rect::from_min_size(ui.cursor().min, vec2(name_w, 24.0));
+                let text_color = if enabled {
+                    theme.text
+                } else {
+                    theme.text_muted
+                };
+                ui.painter().text(
+                    name_rect.left_center(),
+                    Align2::LEFT_CENTER,
+                    name,
+                    FontId::proportional(12.0),
+                    text_color,
                 );
+                ui.allocate_exact_size(vec2(name_w, 24.0), Sense::hover());
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if small_square_button(

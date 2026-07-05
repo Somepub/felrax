@@ -1,6 +1,6 @@
 use crate::{
     components::{
-        PanelShell, UiIcon, UiStateHandle, UiTheme, paint_icon, section_title, styled_combo,
+        PanelShell, UiIcon, UiStateHandle, UiTheme, phosphor_icon, section_title, styled_combo,
         text_input,
     },
     util::tile_layer::BaseTile,
@@ -320,8 +320,7 @@ where
         }
 
         let mut selected_online_tile = None;
-
-        let active_label = online_tile_label(self.current).unwrap_or("Unknown");
+        let active_label = online_tile_label(self.current.clone()).unwrap_or("Unknown");
 
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
@@ -347,15 +346,21 @@ where
         if let Some(tile) = selected_online_tile {
             self.current = tile;
             (self.on_change)(tile);
-            self.menu_state.write().show_tiles_overlay = false;
+            ui.ctx().request_repaint();
         }
     }
 
     fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) -> Option<BaseTile> {
         let source_id = Id::new("tiles_panel_source");
+        let selected_tile_id = Id::new("tiles_panel_selected_tile");
+
         let mut source: TileSource = ui
             .ctx()
             .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online));
+
+        let selected_tile: BaseTile = ui
+            .ctx()
+            .data(|data| data.get_temp(selected_tile_id).unwrap_or(self.current));
 
         segmented_source_toggle(ui, theme, &mut source);
 
@@ -364,20 +369,34 @@ where
 
         ui.add_space(18.0);
 
-        match source {
-            TileSource::Online => self.show_online(ui, theme),
+        let selected = match source {
+            TileSource::Online => self.show_online(ui, theme, selected_tile),
             TileSource::Local => {
                 self.show_local(ui, theme);
                 None
             }
+        };
+
+        if let Some(tile) = selected {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(selected_tile_id, tile));
+
+            return Some(tile);
         }
+
+        None
     }
 
-    fn show_online(&self, ui: &mut Ui, theme: UiTheme) -> Option<BaseTile> {
+    fn show_online(
+        &self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        selected_tile: BaseTile,
+    ) -> Option<BaseTile> {
         info_line(
             ui,
             theme,
-            UiIcon::Circle,
+            UiIcon::Radio,
             "Streamed over the network. Requires a connection.",
         );
 
@@ -397,8 +416,13 @@ where
                 for row in ONLINE_TILES.chunks(2) {
                     ui.horizontal(|ui| {
                         for tile in row {
-                            if online_tile_card(ui, theme, *tile, self.current == tile.tile, card_w)
-                            {
+                            if online_tile_card(
+                                ui,
+                                theme,
+                                *tile,
+                                selected_tile == tile.tile,
+                                card_w,
+                            ) {
                                 selected = Some(tile.tile);
                             }
                         }
@@ -419,7 +443,7 @@ where
         info_line(
             ui,
             theme,
-            UiIcon::Shield,
+            UiIcon::MapPin,
             "Stored on this device. Local tile loading is TODO in core.",
         );
 
@@ -523,7 +547,7 @@ fn segmented_source_toggle(ui: &mut Ui, theme: UiTheme, source: &mut TileSource)
         ui,
         theme,
         online_rect,
-        UiIcon::Circle,
+        UiIcon::NetworkWeb,
         "Online",
         *source == TileSource::Online,
         Id::new("tiles_source_online"),
@@ -535,7 +559,7 @@ fn segmented_source_toggle(ui: &mut Ui, theme: UiTheme, source: &mut TileSource)
         ui,
         theme,
         local_rect,
-        UiIcon::Shield,
+        UiIcon::Local,
         "Local",
         *source == TileSource::Local,
         Id::new("tiles_source_local"),
@@ -545,7 +569,7 @@ fn segmented_source_toggle(ui: &mut Ui, theme: UiTheme, source: &mut TileSource)
 }
 
 fn source_button(
-    ui: &Ui,
+    ui: &mut Ui,
     theme: UiTheme,
     rect: Rect,
     icon: UiIcon,
@@ -571,16 +595,13 @@ fn source_button(
 
     ui.painter().rect_filled(rect, 7.0, fill);
 
-    paint_icon(
-        ui,
-        pos2(rect.center().x - 36.0, rect.center().y),
-        icon,
-        text,
-        14.0,
-    );
+    let text_pos = pos2(rect.center().x - 8.0, rect.center().y);
+    let icon_pos = pos2(text_pos.x - 24.0, rect.center().y);
+
+    phosphor_icon(ui, icon_pos, icon, text, 14.0);
 
     ui.painter().text(
-        pos2(rect.center().x - 18.0, rect.center().y),
+        text_pos,
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(14.0),
@@ -594,7 +615,7 @@ fn info_line(ui: &mut Ui, theme: UiTheme, icon: UiIcon, text: &str) {
     ui.horizontal(|ui| {
         let (icon_rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
 
-        paint_icon(ui, icon_rect.center(), icon, theme.primary, 13.0);
+        phosphor_icon(ui, icon_rect.center(), icon, theme.primary, 13.0);
 
         ui.label(RichText::new(text).size(12.0).color(theme.text_muted));
     });
@@ -654,12 +675,12 @@ fn online_tile_card(
 
         ui.painter()
             .circle_filled(check_rect.center(), 10.0, theme.primary);
-        paint_icon(
+        phosphor_icon(
             ui,
             check_rect.center(),
             UiIcon::Check,
             theme.primary_text,
-            13.0,
+            12.0,
         );
     }
 
@@ -714,7 +735,7 @@ fn local_empty_state(ui: &mut Ui, theme: UiTheme) {
 
                 ui.painter()
                     .circle_filled(icon_rect.center(), 20.0, theme.primary_soft);
-                paint_icon(ui, icon_rect.center(), UiIcon::Shield, theme.text, 20.0);
+                phosphor_icon(ui, icon_rect.center(), UiIcon::Stack, theme.text, 20.0);
 
                 ui.add_space(8.0);
 
@@ -772,14 +793,10 @@ fn local_tile_row(ui: &mut Ui, theme: UiTheme, tile: &LocalTile, active: bool) -
         if active { theme.primary } else { theme.input },
     );
 
-    paint_icon(
+    phosphor_icon(
         ui,
         icon_rect.center(),
-        if active {
-            UiIcon::Check
-        } else {
-            UiIcon::Shield
-        },
+        if active { UiIcon::Check } else { UiIcon::Rect },
         if active {
             theme.primary_text
         } else {
@@ -852,7 +869,7 @@ fn local_remove_clicked(ui: &mut Ui, theme: UiTheme, id: &str, _name: &str) -> b
 
     ui.painter().rect_filled(rect, 7.0, fill);
 
-    paint_icon(
+    phosphor_icon(
         ui,
         rect.center(),
         UiIcon::Close,

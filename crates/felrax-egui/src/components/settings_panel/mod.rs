@@ -308,7 +308,7 @@ fn enabled_toggle(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut bool) ->
         .rect_stroke(box_rect, 5.0, stroke, StrokeKind::Inside);
 
     if *value {
-        crate::components::paint_icon(
+        crate::components::phosphor_icon(
             ui,
             box_rect.center(),
             UiIcon::Check,
