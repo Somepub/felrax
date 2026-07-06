@@ -1,9 +1,13 @@
-use eframe::egui::{
-    Align2, ComboBox, FontId, Frame, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit, Ui,
-    pos2, vec2,
-};
+#![allow(dead_code)]
 
 use super::UiTheme;
+use eframe::egui::{
+    Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit,
+    TextStyle, Ui, pos2, vec2,
+};
+
+#[cfg(target_os = "android")]
+use felrax_core::platform::ime::with_ime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
@@ -26,71 +30,100 @@ impl InputWidth {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct TextInputSpec {
+    pub ime_key: &'static str,
+    pub width: InputWidth,
+    pub kind: InputKind,
+    pub hint: &'static str,
+}
+
+impl TextInputSpec {
+    pub fn text(ime_key: &'static str, hint: &'static str) -> Self {
+        Self {
+            ime_key,
+            width: InputWidth::Fill,
+            kind: InputKind::Text,
+            hint,
+        }
+    }
+
+    pub fn password(ime_key: &'static str, hint: &'static str, width: InputWidth) -> Self {
+        Self {
+            ime_key,
+            width,
+            kind: InputKind::Password,
+            hint,
+        }
+    }
+
+    pub fn width(mut self, width: InputWidth) -> Self {
+        self.width = width;
+        self
+    }
+}
+
 pub struct ComponentInputs;
 
 impl ComponentInputs {
     pub fn text_input(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        spec: TextInputSpec,
         value: &mut String,
-        hint: &str,
     ) -> bool {
-        Self::text_field(ui, theme, id, value, hint, InputKind::Text, InputWidth::Fill)
+        Self::text_field(ui, theme, spec, value)
     }
 
     pub fn password_input(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        ime_key: &'static str,
         value: &mut String,
         width: InputWidth,
-        hint: &str,
+        hint: &'static str,
     ) -> bool {
-        Self::text_field(ui, theme, id, value, hint, InputKind::Password, width)
+        Self::text_field(
+            ui,
+            theme,
+            TextInputSpec::password(ime_key, hint, width),
+            value,
+        )
+    }
+
+    pub fn chat_input(
+        ui: &mut Ui,
+        theme: UiTheme,
+        ime_key: &'static str,
+        value: &mut String,
+    ) -> bool {
+        Self::text_field(
+            ui,
+            theme,
+            TextInputSpec {
+                ime_key,
+                width: InputWidth::Fill,
+                kind: InputKind::Text,
+                hint: "Message...",
+            },
+            value,
+        )
     }
 
     pub fn text_field(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        spec: TextInputSpec,
         value: &mut String,
-        hint: &str,
-        kind: InputKind,
-        width: InputWidth,
     ) -> bool {
         let mut changed = false;
+        let width = spec.width.resolve(ui);
+        let id = Id::new("component_text_input").with(spec.ime_key);
 
         ui.scope(|ui| {
             Self::apply_input_style(ui, theme);
 
-            let mut edit = TextEdit::singleline(value)
-                .id_source(id)
-                .hint_text(RichText::new(hint).color(theme.text_muted))
-                .text_color(theme.text);
-
-            if kind == InputKind::Password {
-                edit = edit
-                    .font(eframe::egui::TextStyle::Monospace)
-                    .password(true);
-            } else {
-                edit = edit.frame(
-                    Frame::new()
-                        .fill(theme.input)
-                        .stroke(Stroke::new(1.0, theme.border))
-                        .corner_radius(7.0)
-                        .inner_margin(Margin::symmetric(10, 7)),
-                );
-            }
-
-            let height = match kind {
-                InputKind::Text => 38.0,
-                InputKind::Password => 36.0,
-            };
-
-            let response = ui.add_sized([width.resolve(ui), height], edit);
-
-            changed = response.changed();
+            changed = Self::singleline(ui, theme, id, spec, width, value);
         });
 
         changed
@@ -192,6 +225,118 @@ impl ComponentInputs {
         changed
     }
 
+    fn singleline(
+        ui: &mut Ui,
+        theme: UiTheme,
+        id: Id,
+        spec: TextInputSpec,
+        width: f32,
+        value: &mut String,
+    ) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            if let Some(changed) = Self::singleline_android(ui, theme, id, spec, width, value) {
+                return changed;
+            }
+        }
+
+        let edit = Self::text_edit(theme, spec, value).id(id);
+
+        ui.add_sized([width, Self::height(spec.kind)], edit)
+            .changed()
+    }
+
+    #[cfg(target_os = "android")]
+    fn singleline_android(
+        ui: &mut Ui,
+        theme: UiTheme,
+        id: Id,
+        spec: TextInputSpec,
+        width: f32,
+        value: &mut String,
+    ) -> Option<bool> {
+        with_ime(|ime| {
+            use eframe::egui::text::{CCursor, CCursorRange};
+
+            let output = Self::text_edit(theme, spec, value)
+                .id(id)
+                .desired_width(width)
+                .show(ui);
+
+            let response = &output.response;
+
+            if response.gained_focus() {
+                let _ = ime.activate(spec.ime_key);
+
+                let mut content = ime.get_or_create(spec.ime_key).content_mut();
+                content.text = value.clone();
+
+                let end = content.text.len();
+                content.selection = end..end;
+                content.composition = None;
+            }
+
+            if response.lost_focus() && ime.active_key() == Some(spec.ime_key) {
+                let _ = ime.deactivate();
+            }
+
+            let mut changed = response.changed();
+
+            if ime.active_key() == Some(spec.ime_key) {
+                let content = ime.get_or_create(spec.ime_key).content();
+                let ime_text = content.text.clone();
+                let ime_cursor_byte = content.selection.start;
+
+                drop(content);
+
+                if *value != ime_text {
+                    *value = ime_text;
+                    changed = true;
+                }
+
+                let cursor_char = byte_to_char_index(value, ime_cursor_byte);
+
+                let mut state = output.state.clone();
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(cursor_char))));
+                state.store(ui.ctx(), id);
+            }
+
+            changed
+        })
+    }
+
+    fn text_edit<'a>(theme: UiTheme, spec: TextInputSpec, value: &'a mut String) -> TextEdit<'a> {
+        let mut edit = TextEdit::singleline(value)
+            .hint_text(RichText::new(spec.hint).color(theme.text_muted))
+            .text_color(theme.text);
+
+        match spec.kind {
+            InputKind::Text => {
+                edit = edit.frame(
+                    Frame::new()
+                        .fill(theme.input)
+                        .stroke(Stroke::new(1.0, theme.border))
+                        .corner_radius(7.0)
+                        .inner_margin(Margin::symmetric(10, 7)),
+                );
+            }
+            InputKind::Password => {
+                edit = edit.font(TextStyle::Monospace).password(true);
+            }
+        }
+
+        edit
+    }
+
+    fn height(kind: InputKind) -> f32 {
+        match kind {
+            InputKind::Text => 38.0,
+            InputKind::Password => 36.0,
+        }
+    }
+
     fn apply_input_style(ui: &mut Ui, theme: UiTheme) {
         let style = ui.style_mut();
 
@@ -214,4 +359,17 @@ impl ComponentInputs {
         out.push('…');
         out
     }
+}
+
+fn byte_to_char_index(text: &str, byte: usize) -> usize {
+    let byte = byte.min(text.len());
+
+    let safe_byte = text
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= byte)
+        .last()
+        .unwrap_or(0);
+
+    text[..safe_byte].chars().count()
 }

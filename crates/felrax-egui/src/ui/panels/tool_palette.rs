@@ -1,19 +1,20 @@
-use crate::{UiStateHandle, ui::{
-    components::{
-        ChoiceChip, ComponentButtons, ComponentIcons, ComponentLayout, ComponentSelection, UiIcon,
-        UiTheme, milsymbol::MilSymbolBuilder,
+use crate::{
+    UiStateHandle,
+    ui::{
+        components::{
+            ChoiceChip, ComponentButtons, ComponentIcons, ComponentLayout, ComponentSelection,
+            MilSymbolBuilder, UiIcon, UiTheme,
+        },
+        platform_margin::safe_insets,
     },
-    platform_margin::safe_insets,
-}};
+};
 use eframe::egui::{
     self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
     ScrollArea, Sense, Slider, Stroke, Ui, UiBuilder, color_picker, pos2, vec2,
 };
 use felrax_core::{
-    map::handler::{
-        drawing::{DrawMode, DrawingStateHandle},
-        marker::{MarkerMode, MarkerStateHandle},
-        milgraphic::{GraphicMetaHandle, GraphicMode},
+    map::{
+        DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerMode, MarkerStateHandle,
     },
     milgraphics::GraphicSidc,
 };
@@ -23,8 +24,6 @@ pub const TOOL_PALETTE_W: f32 = 572.0;
 const NAV_W: f32 = 54.0;
 const HEADER_H: f32 = 76.0;
 const PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
-
-pub type ToolPalettePanel = ToolPalette;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PaletteTab {

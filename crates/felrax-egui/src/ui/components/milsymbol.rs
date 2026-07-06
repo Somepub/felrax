@@ -1,25 +1,30 @@
+#![allow(dead_code)]
+
+use crate::ui::components::{ComponentInputs, TextInputSpec, UiTheme};
 use eframe::egui::{
     self, Align2, Color32, ColorImage, ComboBox, FontId, Frame, Id, Layout, Margin, Rect, RichText,
-    Sense, Stroke, TextEdit, TextureOptions, Ui, pos2, vec2,
+    Sense, Stroke, TextureOptions, Ui, pos2, vec2,
 };
-
 use felrax_core::{
-    map::handler::marker::MarkerStateHandle,
+    map::{MarkerStateHandle, rasterize_symbol_rgba},
     milsymbol::{
         CONTEXT_VALUES, DStandard, ECHELON_VALUES, HQ_TF_DUMMY_VALUES, LEADERSHIP_VALUES,
         MOBILITY_VALUES, MilSymbol, MilSymbolBuilderState, MilSymbolOptions, MilSymbolTextState,
         SID_VALUES, STATUS_VALUES, TOWED_ARRAY_VALUES, TextFields, ValueText, main_icons,
     },
-    util::usvg_fontdb,
 };
-
-use crate::ui::widgets::smart_sidebar::MilSymbolDragPayload;
 
 const FIELD_LABEL_W: f32 = 156.0;
 const FIELD_W: f32 = 174.0;
 const FIELD_H: f32 = 38.0;
 const PREVIEW_BOX: f32 = 108.0;
 const PREVIEW_SYMBOL_MAX: f32 = 82.0;
+
+#[derive(Debug, Clone)]
+pub struct MilSymbolDragPayload {
+    pub sidc: String,
+    pub label: String,
+}
 
 #[derive(Clone, Copy)]
 struct BuilderColors {
@@ -45,6 +50,21 @@ impl BuilderColors {
             section: Color32::from_rgb(176, 190, 204),
             preview_blue: Color32::from_rgb(82, 194, 236),
         }
+    }
+
+    fn theme(self) -> UiTheme {
+        let mut theme = UiTheme::tactical_dark();
+
+        theme.card = self.card;
+        theme.input = self.field;
+        theme.input_hover = self.field_hover;
+        theme.border = self.border;
+        theme.border_active = Color32::from_rgb(100, 100, 100);
+        theme.text = self.text;
+        theme.text_muted = self.muted;
+        theme.section = self.section;
+
+        theme
     }
 }
 
@@ -206,6 +226,17 @@ impl MilSymbolBuilder {
         colors: BuilderColors,
     ) -> bool {
         let mut changed = false;
+
+        changed |= text_field(
+            ui,
+            "ms_main_icon_search",
+            "Search icon",
+            &mut state.main_icon_search,
+            colors,
+        );
+
+        ui.add_space(10.0);
+
         let selected_text = selected_main_icon_label(state);
 
         field_row(ui, "Main icon", colors, |ui| {
@@ -463,15 +494,20 @@ impl MilSymbolBuilder {
         let pixel_width = symbol.width().ceil().max(1.0) as u32;
         let pixel_height = symbol.height().ceil().max(1.0) as u32;
 
-        let Some(color_image) = rasterize_svg(&svg_markup, pixel_width, pixel_height) else {
+        let Some(rendered) = rasterize_symbol_rgba(&svg_markup, pixel_width, pixel_height) else {
             return;
         };
+
+        let color_image = ColorImage::from_rgba_unmultiplied(
+            [rendered.width as usize, rendered.height as usize],
+            &rendered.rgba,
+        );
 
         let texture = ui
             .ctx()
             .load_texture("milsym_preview", color_image, TextureOptions::LINEAR);
 
-        let natural = vec2(pixel_width as f32, pixel_height as f32);
+        let natural = vec2(rendered.width as f32, rendered.height as f32);
 
         let scale = (PREVIEW_SYMBOL_MAX / natural.x)
             .min(PREVIEW_SYMBOL_MAX / natural.y)
@@ -479,7 +515,6 @@ impl MilSymbolBuilder {
 
         let display_size = natural * scale;
         let image_rect = Rect::from_center_size(box_rect.center(), display_size);
-
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
 
         ui.painter()
@@ -528,6 +563,7 @@ fn field_row(ui: &mut Ui, label: &str, colors: BuilderColors, add_field: impl Fn
             |ui| {
                 ui.set_min_width(FIELD_W);
                 ui.set_max_width(FIELD_W);
+
                 add_field(ui);
             },
         );
@@ -545,6 +581,7 @@ fn styled_combo(
         let style = ui.style_mut();
 
         style.spacing.interact_size.y = FIELD_H;
+
         style.visuals.widgets.inactive.bg_fill = colors.field;
         style.visuals.widgets.hovered.bg_fill = colors.field_hover;
         style.visuals.widgets.active.bg_fill = colors.field_hover;
@@ -570,7 +607,7 @@ fn styled_combo(
 
 fn text_field(
     ui: &mut Ui,
-    id: &str,
+    id: &'static str,
     label: &str,
     value: &mut String,
     colors: BuilderColors,
@@ -581,34 +618,8 @@ fn text_field(
         ui.label(RichText::new(label).size(12.0).color(colors.muted));
         ui.add_space(4.0);
 
-        ui.scope(|ui| {
-            let style = ui.style_mut();
-
-            style.visuals.extreme_bg_color = colors.field;
-            style.visuals.widgets.inactive.bg_fill = colors.field;
-            style.visuals.widgets.hovered.bg_fill = colors.field_hover;
-            style.visuals.widgets.active.bg_fill = colors.field_hover;
-            style.visuals.widgets.inactive.bg_stroke =
-                Stroke::new(1.0, Color32::from_rgb(82, 82, 85));
-            style.visuals.widgets.hovered.bg_stroke =
-                Stroke::new(1.0, Color32::from_rgb(96, 96, 99));
-
-            let response = ui.add_sized(
-                [ui.available_width(), 36.0],
-                TextEdit::singleline(value)
-                    .id_source(id)
-                    .text_color(colors.text)
-                    .frame(
-                        Frame::new()
-                            .fill(colors.field)
-                            .stroke(Stroke::new(1.0, Color32::from_rgb(82, 82, 85)))
-                            .corner_radius(7.0)
-                            .inner_margin(Margin::symmetric(8, 6)),
-                    ),
-            );
-
-            changed |= response.changed();
-        });
+        changed =
+            ComponentInputs::text_input(ui, colors.theme(), TextInputSpec::text(id, ""), value);
     });
 
     changed
@@ -832,43 +843,6 @@ fn shorten(text: &str, max: usize) -> String {
         .collect::<String>();
 
     out.push('…');
+
     out
-}
-
-pub fn rasterize_svg(svg_markup: &str, pixel_width: u32, pixel_height: u32) -> Option<ColorImage> {
-    let mut resvg_options = resvg::usvg::Options::default();
-    resvg_options.fontdb = usvg_fontdb();
-
-    let tree = resvg::usvg::Tree::from_str(svg_markup, &resvg_options).ok()?;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(pixel_width, pixel_height)?;
-
-    let svg_size = tree.size();
-    let scale_x = pixel_width as f32 / svg_size.width();
-    let scale_y = pixel_height as f32 / svg_size.height();
-    let transform = resvg::tiny_skia::Transform::from_scale(scale_x, scale_y);
-
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-
-    let rgba_bytes: Vec<u8> = pixmap
-        .pixels()
-        .iter()
-        .flat_map(|pixel| {
-            let alpha = pixel.alpha();
-
-            if alpha == 0 {
-                [0u8, 0u8, 0u8, 0u8]
-            } else {
-                let red = ((pixel.red() as u16 * 255) / alpha as u16) as u8;
-                let green = ((pixel.green() as u16 * 255) / alpha as u16) as u8;
-                let blue = ((pixel.blue() as u16 * 255) / alpha as u16) as u8;
-
-                [red, green, blue, alpha]
-            }
-        })
-        .collect();
-
-    Some(ColorImage::from_rgba_unmultiplied(
-        [pixel_width as usize, pixel_height as usize],
-        &rgba_bytes,
-    ))
 }

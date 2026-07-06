@@ -1,6 +1,6 @@
 use eframe::egui::Context;
 
-use crate::ui::panels::CameraFeedPanel;
+use crate::ui::CameraFeedPanel;
 
 pub fn poll_and_schedule(ctx: &Context, camera_feed: &mut CameraFeedPanel) {
     let camera_changed = poll_camera(ctx, camera_feed);

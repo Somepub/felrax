@@ -1,4 +1,4 @@
-use crate::map::renderer::{MapRenderer, shape::LayerType};
+use crate::map::renderer::{LayerType, MapRenderer};
 use galileo::Map;
 use galileo_types::cartesian::Point2;
 

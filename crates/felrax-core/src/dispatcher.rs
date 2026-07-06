@@ -1,13 +1,9 @@
 use crate::{
     felrax_message::Envelope,
     map::{
-        MapError,
-        controller::{
-            CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
-            InputReceiver, InteractionInput, MapController, NetworkReceiver,
-        },
-        renderer::RendererHandle,
-        state::MapStateHandle,
+        CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
+        InputReceiver, InteractionInput, MapController, MapError, MapStateHandle, NetworkReceiver,
+        RendererHandle,
     },
     platform::gps::GpsLocation,
     profile::ProfileHandle,

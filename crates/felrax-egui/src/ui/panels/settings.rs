@@ -1,7 +1,7 @@
 use crate::ui::{
     components::{
         ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, InputWidth, PanelShell,
-        SectionHeader, UiIcon, UiTheme,
+        SectionHeader, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
 };
@@ -121,9 +121,8 @@ impl SettingsPanel {
             changed |= ComponentInputs::text_input(
                 ui,
                 theme,
-                "settings.callsign",
+                TextInputSpec::text("settings.callsign", "e.g. Echo18"),
                 &mut profile.identity.callsign,
-                "e.g. Echo18",
             );
         });
 

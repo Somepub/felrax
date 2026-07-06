@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use eframe::egui::{Color32, Context, Pos2, RichText, TextStyle, TextWrapMode, Ui, WidgetText};
 use egui_phosphor_icons::{add_fonts, icons};
 

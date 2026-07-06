@@ -1,0 +1,60 @@
+use galileo::decoded_image::DecodedImage;
+use galileo_types::cartesian::Size;
+use std::sync::Arc;
+
+pub struct RasterizedSymbol {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn rasterize_symbol_rgba(svg: &str, width: u32, height: u32) -> Option<RasterizedSymbol> {
+    use crate::util::usvg_fontdb;
+
+    let mut opts = resvg::usvg::Options::default();
+    opts.fontdb = usvg_fontdb();
+
+    let tree = resvg::usvg::Tree::from_str(svg, &opts).ok()?;
+
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+
+    let svg_size = tree.size();
+    let sx = width as f32 / svg_size.width();
+    let sy = height as f32 / svg_size.height();
+    let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
+
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    let rgba = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|px| {
+            let a = px.alpha();
+
+            if a == 0 {
+                [0, 0, 0, 0]
+            } else {
+                let r = ((px.red() as u16 * 255) / a as u16) as u8;
+                let g = ((px.green() as u16 * 255) / a as u16) as u8;
+                let b = ((px.blue() as u16 * 255) / a as u16) as u8;
+
+                [r, g, b, a]
+            }
+        })
+        .collect();
+
+    Some(RasterizedSymbol {
+        rgba,
+        width,
+        height,
+    })
+}
+
+pub fn rasterize_symbol_svg(svg: &str, width: u32, height: u32) -> Option<Arc<DecodedImage>> {
+    let rendered = rasterize_symbol_rgba(svg, width, height)?;
+
+    let image =
+        DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
+
+    Some(Arc::new(image))
+}

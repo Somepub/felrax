@@ -1,8 +1,7 @@
-﻿mod storage;
-
-pub mod map;
-pub mod ui;
-pub mod util;
+﻿mod map;
+mod storage;
+mod ui;
+mod util;
 
 use crate::ui::STORAGE_KEY;
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};

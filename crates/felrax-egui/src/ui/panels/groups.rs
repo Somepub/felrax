@@ -1,7 +1,7 @@
 use crate::ui::{
     components::{
-        ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
-        EmptyStateContent, InputKind, InputWidth, PanelShell, UiIcon, UiTheme,
+        ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout, EmptyStateContent,
+        InputKind, InputWidth, PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     widgets::GroupDragPayload,
@@ -115,9 +115,8 @@ impl GroupsPanel {
         if ComponentInputs::text_input(
             ui,
             theme,
-            "groups_panel_name_input",
+            TextInputSpec::text("new_channel", "Channel name..."),
             &mut new_name,
-            "Channel name...",
         ) {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(new_name_id, new_name.clone()));
@@ -325,11 +324,13 @@ fn passphrase_row(
         let changed = ComponentInputs::text_field(
             ui,
             theme,
-            "groups_panel_passphrase_input",
+            TextInputSpec {
+                ime_key: "groups_panel_passphrase_input",
+                width: InputWidth::Exact(input_w),
+                kind: input_kind,
+                hint: "At least 16 characters",
+            },
             passphrase,
-            "At least 16 characters",
-            input_kind,
-            InputWidth::Exact(input_w),
         );
 
         if changed {

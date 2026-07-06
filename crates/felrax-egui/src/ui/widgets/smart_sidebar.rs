@@ -1,4 +1,4 @@
-use crate::ui::{components::milsymbol::rasterize_svg, platform_margin::safe_insets};
+use crate::ui::platform_margin::safe_insets;
 use eframe::egui::{
     Align2, Area, Button, Color32, ColorImage, FontId, Frame, Id, Image, ImageSource, Order, Rect,
     Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
@@ -8,9 +8,7 @@ use felrax_core::{
     envelope::EnvelopeBuilder,
     felrax_message::{MilSymbol as FeatureMilSymbol, feature::Geom},
     map::{
-        controller::FeatureInput,
-        handler::marker::{MarkerMode, MarkerStateHandle},
-        web_mercator_to_lat_lon,
+        FeatureInput, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba, web_mercator_to_lat_lon,
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions},
 };
@@ -640,7 +638,9 @@ impl SmartSidebarWidget {
 
         let feature = EnvelopeBuilder::feature_build(
             (lat, lon),
-            Geom::Milsymbol(FeatureMilSymbol { sidc: payload.sidc.clone() }),
+            Geom::Milsymbol(FeatureMilSymbol {
+                sidc: payload.sidc.clone(),
+            }),
             None,
         );
 
@@ -681,14 +681,14 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     let symbol = MilSymbol::with_options(sidc, options);
     let svg = symbol.as_svg();
 
-    let image =
-        rasterize_svg(&svg, render_size, render_size)
-            .unwrap_or_else(|| {
-                ColorImage::from_rgba_unmultiplied(
-                    [render_size as usize, render_size as usize],
-                    &vec![0; render_size as usize * render_size as usize * 4],
-                )
-            });
+    let image = rasterize_symbol_rgba(&svg, render_size, render_size)
+        .map(|rendered| {
+            ColorImage::from_rgba_unmultiplied(
+                [rendered.width as usize, rendered.height as usize],
+                &rendered.rgba,
+            )
+        })
+        .unwrap_or_else(|| transparent_color_image(render_size, render_size));
 
     let texture = ui.ctx().load_texture(
         format!("smart_sidebar_thumb:{sidc}"),
@@ -706,4 +706,10 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     ui.ctx().request_repaint();
 
     Some(texture)
+}
+
+fn transparent_color_image(width: u32, height: u32) -> ColorImage {
+    let rgba = vec![0; width as usize * height as usize * 4];
+
+    ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba)
 }

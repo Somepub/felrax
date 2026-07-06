@@ -3,7 +3,7 @@ use crate::{
     ui::{
         components::{
             ComponentDisplay, ComponentInputs, ComponentLayout, ComponentSelection, InputWidth,
-            PanelShell, Segment, UiIcon, UiTheme, phosphor_icon,
+            PanelShell, Segment, TextInputSpec, UiIcon, UiTheme, phosphor_icon,
         },
         state::UiStateHandle,
     },
@@ -885,9 +885,8 @@ fn add_local_form(
             if ComponentInputs::text_input(
                 ui,
                 theme,
-                "tiles_local_name_input",
+                TextInputSpec::text("tiles_local_name_input", "e.g. AO — Baltic Region"),
                 &mut name,
-                "e.g. AO — Baltic Region",
             ) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(name_id, name.clone()));
@@ -902,9 +901,8 @@ fn add_local_form(
             if ComponentInputs::text_input(
                 ui,
                 theme,
-                "tiles_local_path_input",
+                TextInputSpec::text("tiles_local_path_input", "/sdcard/tiles/region.mbtiles"),
                 &mut path,
-                "/sdcard/tiles/region.mbtiles",
             ) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(path_id, path.clone()));
