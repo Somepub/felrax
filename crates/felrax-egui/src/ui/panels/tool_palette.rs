@@ -1,10 +1,10 @@
-use crate::ui::{
+use crate::{UiStateHandle, ui::{
     components::{
         ChoiceChip, ComponentButtons, ComponentIcons, ComponentLayout, ComponentSelection, UiIcon,
-        UiStateHandle, UiTheme, milsymbol::MilSymbolBuilder,
+        UiTheme, milsymbol::MilSymbolBuilder,
     },
-    safe_area::safe_insets,
-};
+    platform_margin::safe_insets,
+}};
 use eframe::egui::{
     self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
     ScrollArea, Sense, Slider, Stroke, Ui, UiBuilder, color_picker, pos2, vec2,

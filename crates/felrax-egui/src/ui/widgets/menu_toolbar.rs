@@ -1,6 +1,6 @@
 use crate::ui::{
     components::{ComponentIcons, UiIcon},
-    safe_area::get_top_margin,
+    platform_margin::get_top_margin,
     state::{Panel, UiStateHandle},
 };
 use eframe::egui::{self, Align2, Area, Color32, CornerRadius, Id, Sense, Stroke, Ui, vec2};

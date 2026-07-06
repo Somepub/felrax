@@ -4,11 +4,8 @@ pub mod map;
 pub mod ui;
 pub mod util;
 
-pub use crate::ui::{
-    CameraFeedPanel, CameraPanel, Chat, FelraxUi, GroupsPanel, GroupsSidebar, Info, MenuIcons,
-    MenuToolbar, Plugins, PluginsPanel, ScaleBar, SettingsPanel, SmartSidebarWidget, TileSwitch,
-    ToolPalette, ToolPalettePanel, UiState, UiStateHandle, get_main_frame,
-};
+use crate::ui::STORAGE_KEY;
+pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
 
 use eframe::egui::Ui;
 use galileo::error::GalileoError;
@@ -28,7 +25,7 @@ pub enum UiError {
 
 impl eframe::App for FelraxUi {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.save_storage(storage);
+        eframe::set_value(storage, STORAGE_KEY, &self.get_storage());
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {

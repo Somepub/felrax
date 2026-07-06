@@ -314,7 +314,7 @@ impl StreamPanel {
             return false;
         };
 
-        let screen = ui.ctx().screen_rect();
+        let screen = ui.ctx().content_rect();
 
         Area::new("fullscreen_stream".into())
             .fixed_pos(screen.min)
