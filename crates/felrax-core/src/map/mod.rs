@@ -1,19 +1,31 @@
-pub mod chat;
-pub mod controller;
-pub mod feature;
-pub mod handler;
-pub mod pli;
-pub mod query;
-pub mod renderer;
-pub mod state;
+mod chat;
+mod controller;
+mod feature;
+mod handler;
+mod pli;
+mod query;
+mod renderer;
+mod state;
 
 use crate::{envelope::EnvelopeError, map::feature::FeatureError};
-pub use controller::MapController;
+pub use chat::{ChatHandle, ChatMessage, ChatState};
+pub use controller::{
+    CameraEvent, CameraInput, CameraReceiver, ChatInput, ControllerResult, FeatureInput,
+    GpsReceiver, InputEvent, InputReceiver, InteractionInput, MapController, NetworkReceiver,
+};
 use galileo::Map;
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
 };
+pub use handler::{
+    DrawMode, DrawingHandler, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerHandler,
+    MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler, create_draw_handler,
+    create_graphic_handler, create_marker_handler, create_selection_handler,
+};
+pub use query::{FeatureHit, FeatureQuery};
+pub use renderer::{RendererHandle, rasterize_symbol_rgba, rasterize_symbol_svg};
+pub use state::MapStateHandle;
 use thiserror::Error;
 
 #[derive(Debug, Error)]

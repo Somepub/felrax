@@ -2,9 +2,7 @@ use crate::{
     felrax_message::{StreamAnnounce, WebRtcSignal},
     map::{
         chat::ChatHandle,
-        handler::{
-            drawing::DrawingStateHandle, marker::MarkerStateHandle, milgraphic::GraphicMetaHandle,
-        },
+        handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
         pli::PliStateHandle,
     },
     platform::gps::GpsStateHandle,

@@ -14,7 +14,7 @@ pub use wasm::WasmRuntime;
 
 use crate::{
     dispatcher::DispatcherHandle,
-    map::{renderer::RendererHandle, state::MapStateHandle},
+    map::{MapStateHandle, RendererHandle},
     platform::PlatformContextHandle,
     profile::ProfileHandle,
 };

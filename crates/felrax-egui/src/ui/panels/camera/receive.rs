@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 pub use decode::decode_loop_software;
 use eframe::egui::load::SizedTexture;
 use eframe::egui::{
@@ -6,11 +8,8 @@ use eframe::egui::{
 };
 pub use felrax_core::camera::RgbaFrame;
 pub use felrax_core::camera::decode;
-pub use felrax_core::camera::iroh;
 use felrax_core::camera::iroh::IrohStream;
-pub use felrax_core::camera::rtp;
 use felrax_core::camera::rtp::RtpStream;
-pub use felrax_core::camera::viewer;
 use felrax_core::camera::viewer::StreamViewer;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;

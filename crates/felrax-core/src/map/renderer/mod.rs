@@ -1,11 +1,12 @@
 mod draft_points;
 mod events;
-pub mod layers;
-pub mod pli;
-pub mod registry;
-pub mod self_marker;
-pub mod shape;
-pub mod symbols;
+mod layers;
+mod pli;
+mod raster;
+mod registry;
+mod self_marker;
+mod shape;
+mod symbols;
 
 use crate::{
     felrax_message::Feature as FeatureProto,
@@ -13,23 +14,22 @@ use crate::{
         MapError,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
-        renderer::{
-            draft_points::DraftPointRenderer,
-            layers::LayerRegistry,
-            pli::PliRenderer,
-            registry::FeatureRegistry,
-            self_marker::SelfMarkerRenderer,
-            shape::{LayerType, ShapeFeature},
-        },
         state::MapStateHandle,
     },
     platform::gps::GpsLocation,
 };
+pub use draft_points::DraftPointRenderer;
 pub use events::{FeatureSource, RenderEvent, RenderResult};
 use galileo::{Map, layer::FeatureId};
 use galileo_types::cartesian::Point2;
+pub use layers::LayerRegistry;
 use log::debug;
 use parking_lot::RwLock;
+pub use pli::PliRenderer;
+pub use raster::{rasterize_symbol_rgba, rasterize_symbol_svg};
+pub use registry::FeatureRegistry;
+pub use self_marker::SelfMarkerRenderer;
+pub use shape::{LayerType, ShapeFeature, ShapeStyle};
 use std::sync::Arc;
 
 pub trait RenderReceiver {

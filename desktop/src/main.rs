@@ -1,8 +1,8 @@
 use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::Backends};
 use felrax_core::{
-    map::handler::{
-        drawing::create_draw_handler, marker::create_marker_handler,
-        milgraphic::create_graphic_handler, selection::create_selection_handler,
+    map::{
+        create_draw_handler, create_graphic_handler, create_marker_handler,
+        create_selection_handler,
     },
     platform::{PlatformConfig, init_platform},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},

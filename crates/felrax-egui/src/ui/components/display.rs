@@ -1,8 +1,9 @@
+#![allow(dead_code)]
+
+use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{
     Align2, Color32, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, Ui, vec2,
 };
-
-use super::{UiIcon, UiTheme, phosphor_icon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PillState {

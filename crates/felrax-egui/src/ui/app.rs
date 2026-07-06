@@ -1,20 +1,23 @@
 use crate::{
-    map::{BaseTile, switch_base_layer}, storage::AppStorage, ui::{
-        components::chat::Chat, get_main_frame, panels::{
-            CameraFeedPanel, GroupsPanel, PluginsPanel, SettingsPanel, TileSwitch,
-            ToolPalette,
-        }, state::{UiState, UiStateHandle}, widgets::{GroupsSidebar, Info, MenuToolbar, ScaleBar, SmartSidebarWidget},
-        
-    }, util::polling,
+    map::{BaseTile, switch_base_layer},
+    storage::AppStorage,
+    ui::{
+        get_main_frame,
+        panels::{
+            CameraFeedPanel, GroupsPanel, PluginsPanel, SettingsPanel, TileSwitch, ToolPalette,
+        },
+        state::{UiState, UiStateHandle},
+        widgets::{Chat, GroupsSidebar, Info, MenuToolbar, ScaleBar, SmartSidebarWidget},
+    },
+    util::polling,
 };
 use eframe::{
     CreationContext, Frame,
     egui::{CentralPanel, Ui},
 };
 use felrax_core::{
-    dispatcher::DispatcherHandle, map::handler::marker::MarkerStateHandle,
-    platform::extensions::ExtensionManager, platform::gps::GpsStateHandle, profile::Identity,
-    runtime::RuntimeHandle,
+    dispatcher::DispatcherHandle, map::MarkerStateHandle, platform::extensions::ExtensionManager,
+    platform::gps::GpsStateHandle, profile::Identity, runtime::RuntimeHandle,
 };
 use galileo::Map;
 use galileo_egui::{EguiMap, EguiMapState};

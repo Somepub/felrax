@@ -1,6 +1,6 @@
 use crate::{
     dispatcher::Dispatcher,
-    map::controller::MapController,
+    map::MapController,
     network::bus::NetworkBus,
     profile::{ProfileHandle, ProfileStoreHandle},
 };

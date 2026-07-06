@@ -1,6 +1,7 @@
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2};
+#![allow(dead_code)]
 
 use super::{UiIcon, UiTheme, phosphor_icon};
+use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonVariant {

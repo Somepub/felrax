@@ -8,11 +8,11 @@ use crate::ui::{
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Align2, Color32, ColorImage, Context, FontId, RichText, Sense, TextureHandle,
-    TextureOptions, Ui, vec2,
+    Align2, Color32, ColorImage, Context, FontId, RichText, Sense, TextureHandle, TextureOptions,
+    Ui, vec2,
 };
 use felrax_core::{
-    dispatcher::DispatcherHandle, felrax_message::StreamTransport, map::controller::CameraInput,
+    dispatcher::DispatcherHandle, felrax_message::StreamTransport, map::CameraInput,
     profile::ProfileStoreHandle,
 };
 use receive::{RgbaFrame, StreamPanel};

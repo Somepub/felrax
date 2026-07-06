@@ -2,20 +2,19 @@ use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
     map::{
-        MapError, lat_lon_to_web_mercator,
-        renderer::shape::{LayerType, ShapeFeature, ShapeStyle},
+        MapError, lat_lon_to_web_mercator, rasterize_symbol_svg,
+        renderer::{LayerType, ShapeFeature, ShapeStyle},
         screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
     },
     milgraphics::{Cp, MilGraphic},
     milsymbol::{MilSymbol, MilSymbolOptions},
 };
-use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
+use galileo::{Color, Map as GalileoMap};
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2, Size, Vector2},
     geometry::Geom,
     impls::{ClosedContour, Polygon},
 };
-use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -224,10 +223,6 @@ impl ShapeFeatureBuilder {
             proto_feature::Geom::Text(_) => {
                 todo!("text geom not supported")
             }
-
-            _ => {
-                todo!("unsupported geom type")
-            }
         }
     }
 }
@@ -241,7 +236,6 @@ pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError>
         Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Milgraphic(_)) => Ok(LayerType::Draw),
         None => Err(EnvelopeError::MissingGeometry.into()),
-        Some(geo) => Err(EnvelopeError::InvalidGeometry(format!("{geo:?}")).into()),
     }
 }
 
@@ -294,44 +288,4 @@ fn circle_polygon(center: Point2, radius: f64, points: usize) -> Polygon<Point2>
 
     let contour = ClosedContour::new(pts);
     Polygon::new(contour, vec![])
-}
-
-fn rasterize_symbol_svg(svg: &str, width: u32, height: u32) -> Option<Arc<DecodedImage>> {
-    use crate::util::usvg_fontdb;
-
-    let mut opts = resvg::usvg::Options::default();
-    opts.fontdb = usvg_fontdb();
-
-    let tree = resvg::usvg::Tree::from_str(svg, &opts).ok()?;
-
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
-
-    let svg_size = tree.size();
-    let sx = width as f32 / svg_size.width();
-    let sy = height as f32 / svg_size.height();
-    let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
-
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-
-    let rgba: Vec<u8> = pixmap
-        .pixels()
-        .iter()
-        .flat_map(|px| {
-            let a = px.alpha();
-
-            if a == 0 {
-                [0, 0, 0, 0]
-            } else {
-                let r = ((px.red() as u16 * 255) / a as u16) as u8;
-                let g = ((px.green() as u16 * 255) / a as u16) as u8;
-                let b = ((px.blue() as u16 * 255) / a as u16) as u8;
-
-                [r, g, b, a]
-            }
-        })
-        .collect();
-
-    let image = DecodedImage::from_raw(rgba, Size::new(width, height)).ok()?;
-
-    Some(Arc::new(image))
 }
