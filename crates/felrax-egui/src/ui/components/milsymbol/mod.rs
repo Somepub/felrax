@@ -3,7 +3,6 @@ use eframe::egui::{
     Sense, Stroke, TextEdit, TextureOptions, Ui, pos2, vec2,
 };
 
-use crate::components::smart_sidebar::MilSymbolDragPayload;
 use felrax_core::{
     map::handler::marker::MarkerStateHandle,
     milsymbol::{
@@ -13,6 +12,8 @@ use felrax_core::{
     },
     util::usvg_fontdb,
 };
+
+use crate::ui::widgets::smart_sidebar::MilSymbolDragPayload;
 
 const FIELD_LABEL_W: f32 = 156.0;
 const FIELD_W: f32 = 174.0;

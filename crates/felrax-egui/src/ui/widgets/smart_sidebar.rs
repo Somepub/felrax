@@ -1,4 +1,4 @@
-use crate::ui::safe_area::safe_insets;
+use crate::ui::{components::milsymbol::rasterize_svg, platform_margin::safe_insets};
 use eframe::egui::{
     Align2, Area, Button, Color32, ColorImage, FontId, Frame, Id, Image, ImageSource, Order, Rect,
     Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
@@ -10,7 +10,7 @@ use felrax_core::{
     map::{
         controller::FeatureInput,
         handler::marker::{MarkerMode, MarkerStateHandle},
-        screen_points_to_symbol_diameter_px, web_mercator_to_lat_lon,
+        web_mercator_to_lat_lon,
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions},
 };
@@ -640,7 +640,7 @@ impl SmartSidebarWidget {
 
         let feature = EnvelopeBuilder::feature_build(
             (lat, lon),
-            Geom::Milsymbol(FeatureMilSymbol { sidc: payload.sidc }),
+            Geom::Milsymbol(FeatureMilSymbol { sidc: payload.sidc.clone() }),
             None,
         );
 
@@ -682,7 +682,7 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     let svg = symbol.as_svg();
 
     let image =
-        crate::ui::panels::tool_palette::milsymbol::rasterize_svg(&svg, render_size, render_size)
+        rasterize_svg(&svg, render_size, render_size)
             .unwrap_or_else(|| {
                 ColorImage::from_rgba_unmultiplied(
                     [render_size as usize, render_size as usize],

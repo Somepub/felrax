@@ -1,20 +1,15 @@
 use crate::{
-    map::tile_layer::{BaseTile, switch_base_layer},
-    storage::AppStorage,
-    ui::{
-        get_main_frame,
-        panels::{
-            CameraFeedPanel, Chat, GroupsPanel, PluginsPanel, SettingsPanel, TileSwitch,
+    map::{BaseTile, switch_base_layer}, storage::AppStorage, ui::{
+        components::chat::Chat, get_main_frame, panels::{
+            CameraFeedPanel, GroupsPanel, PluginsPanel, SettingsPanel, TileSwitch,
             ToolPalette,
-        },
-        state::{UiState, UiStateHandle},
-        widgets::{GroupsSidebar, Info, MenuToolbar, ScaleBar, SmartSidebarWidget},
-    },
-    util::polling,
+        }, state::{UiState, UiStateHandle}, widgets::{GroupsSidebar, Info, MenuToolbar, ScaleBar, SmartSidebarWidget},
+        
+    }, util::polling,
 };
 use eframe::{
-    CreationContext, Frame, Storage,
-    egui::{CentralPanel, Context, Ui},
+    CreationContext, Frame,
+    egui::{CentralPanel, Ui},
 };
 use felrax_core::{
     dispatcher::DispatcherHandle, map::handler::marker::MarkerStateHandle,
@@ -28,7 +23,7 @@ use parking_lot::RwLock;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const STORAGE_KEY: &str = "FELRAX";
+pub const STORAGE_KEY: &str = "FELRAX";
 
 pub struct FelraxUi {
     map_state: EguiMapState,
@@ -128,8 +123,8 @@ impl FelraxUi {
         }
     }
 
-    fn update_inner(&mut self, ctx: &Context, _frame: &mut Frame) {
-        polling::poll_and_schedule(ctx, &mut self.camera_feed);
+    pub fn update_inner(&mut self, ui: &mut Ui, _frame: &mut Frame) {
+        polling::poll_and_schedule(ui.ctx(), &mut self.camera_feed);
 
         let dispatcher = self.runtime.dispatcher();
         let map_state_handle = self.runtime.map_state();
@@ -145,7 +140,7 @@ impl FelraxUi {
 
         CentralPanel::default()
             .frame(get_main_frame())
-            .show(ctx, |ui| {
+            .show_inside(ui, |ui| {
                 self.show_map(ui);
                 self.show_map_widgets(ui, current_gps, identity, marker_meta, dispatcher);
                 self.show_panels(ui);
@@ -228,5 +223,9 @@ impl FelraxUi {
             },
         }
         .show(ui);
+    }
+
+    pub fn get_storage(&self) -> &AppStorage {
+        &self.storage
     }
 }

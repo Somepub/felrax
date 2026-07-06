@@ -1,5 +1,5 @@
 use crate::{
-    map::tile_layer::BaseTile,
+    map::BaseTile,
     ui::{
         components::{
             ComponentDisplay, ComponentInputs, ComponentLayout, ComponentSelection, InputWidth,

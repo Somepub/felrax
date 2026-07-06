@@ -1,14 +1,14 @@
 use crate::ui::{
     components::{
-        ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
-        EmptyStateContent, InputKind, InputWidth, PanelShell, UiIcon, UiTheme, phosphor_icon,
+        ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
+        EmptyStateContent, InputKind, InputWidth, PanelShell, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     widgets::GroupDragPayload,
 };
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Id, Key, Layout, Margin, Rect, RichText, Sense,
-    Stroke, StrokeKind, Ui, pos2, vec2,
+    Stroke, Ui, pos2, vec2,
 };
 use felrax_core::profile::ProfileStoreHandle;
 use web_time::{SystemTime, UNIX_EPOCH};

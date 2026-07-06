@@ -1,7 +1,7 @@
 use crate::ui::components::{ComponentIcons, UiIcon, UiTheme};
 use eframe::egui::{
-    self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, RichText, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Sense, Stroke,
+    StrokeKind, Ui, vec2,
 };
 use felrax_core::profile::ProfileStoreHandle;
 
@@ -58,8 +58,8 @@ impl GroupsSidebar {
                 .ctx()
                 .data_mut(|data| data.get_persisted(pinned_id).unwrap_or_default());
 
-            if !pinned.contains(&payload.name) {
-                pinned.push(payload.name);
+            if !pinned.contains(&payload.name.clone()) {
+                pinned.push(payload.name.clone());
                 ui.ctx()
                     .data_mut(|data| data.insert_persisted(pinned_id, pinned));
             }
@@ -360,8 +360,8 @@ fn drop_zone(ui: &mut Ui, theme: UiTheme, pinned_id: Id, pinned: &mut Vec<String
     );
 
     if let Some(payload) = response.dnd_release_payload::<GroupDragPayload>() {
-        if !pinned.contains(&payload.name) {
-            pinned.push(payload.name);
+        if !pinned.contains(&payload.name.clone()) {
+            pinned.push(payload.name.clone());
             ui.ctx()
                 .data_mut(|data| data.insert_persisted(pinned_id, pinned.clone()));
         }

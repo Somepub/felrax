@@ -7,6 +7,7 @@ pub mod milsymbol;
 mod selection;
 mod shell;
 mod theme;
+pub mod chat;
 
 pub use buttons::{ButtonContent, ButtonVariant, ComponentButtons};
 pub use display::{ComponentDisplay, EmptyStateContent, PillState};

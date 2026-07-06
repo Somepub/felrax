@@ -6,7 +6,7 @@ use crate::ui::{
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Align2, DragValue, FontId, Id, Label, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
 
