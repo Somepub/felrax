@@ -42,14 +42,14 @@ impl PaletteTab {
     }
 }
 
-pub struct ToolPalette {
+pub struct FeatureTools {
     menu_state: UiStateHandle,
     drawing: DrawingStateHandle,
     graphic_meta: GraphicMetaHandle,
     marker_meta: MarkerStateHandle,
 }
 
-impl ToolPalette {
+impl FeatureTools {
     pub fn new(
         menu_state: UiStateHandle,
         drawing: DrawingStateHandle,

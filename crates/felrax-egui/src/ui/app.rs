@@ -4,7 +4,7 @@ use crate::{
     ui::{
         get_main_frame,
         panels::{
-            CameraFeedPanel, GroupsPanel, PluginsPanel, SettingsPanel, TileSwitch, ToolPalette,
+            CameraFeedPanel, FeatureTools, GroupsPanel, PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
         widgets::{Chat, GroupsSidebar, Info, MenuToolbar, ScaleBar, SmartSidebarWidget},
@@ -36,7 +36,7 @@ pub struct FelraxUi {
     tile_cache_dir: PathBuf,
     base_tile: BaseTile,
 
-    tool_palette: ToolPalette,
+    tool_palette: FeatureTools,
     plugins: PluginsPanel,
     settings: SettingsPanel,
     groups: GroupsPanel,
@@ -89,7 +89,8 @@ impl FelraxUi {
             )
         };
 
-        let tool_palette = ToolPalette::new(menu_state.clone(), drawing, graphic_meta, marker_meta);
+        let tool_palette =
+            FeatureTools::new(menu_state.clone(), drawing, graphic_meta, marker_meta);
 
         let plugins = PluginsPanel::new(menu_state.clone());
 
