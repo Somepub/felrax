@@ -1,0 +1,202 @@
+use eframe::egui::{
+    Align, Align2, Color32, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense,
+    Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
+};
+
+use super::{ComponentIcons, UiIcon, UiTheme};
+
+#[derive(Clone, Copy, Debug)]
+pub struct FieldRow<'a> {
+    pub label: &'a str,
+    pub label_width: f32,
+    pub height: f32,
+}
+
+impl<'a> FieldRow<'a> {
+    pub fn new(label: &'a str) -> Self {
+        Self {
+            label,
+            label_width: 110.0,
+            height: 38.0,
+        }
+    }
+
+    pub fn label_width(mut self, width: f32) -> Self {
+        self.label_width = width;
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ActionRow<'a> {
+    pub icon: Option<UiIcon>,
+    pub title: &'a str,
+    pub subtitle: Option<&'a str>,
+    pub height: f32,
+}
+
+impl<'a> ActionRow<'a> {
+    pub fn new(title: &'a str) -> Self {
+        Self {
+            icon: None,
+            title,
+            subtitle: None,
+            height: 58.0,
+        }
+    }
+
+    pub fn icon(mut self, icon: UiIcon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn subtitle(mut self, subtitle: &'a str) -> Self {
+        self.subtitle = Some(subtitle);
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+pub struct ComponentRows;
+
+impl ComponentRows {
+    pub fn field_row(
+        ui: &mut Ui,
+        theme: UiTheme,
+        row: FieldRow<'_>,
+        add_field: impl FnOnce(&mut Ui),
+    ) {
+        ui.horizontal(|ui| {
+            ui.set_min_height(row.height);
+
+            ui.add_sized(
+                [row.label_width, row.height],
+                Label::new(RichText::new(row.label).size(13.0).color(theme.text_muted)),
+            );
+
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), row.height),
+                Layout::left_to_right(Align::Center),
+                add_field,
+            );
+        });
+    }
+
+    pub fn action_row(
+        ui: &mut Ui,
+        theme: UiTheme,
+        id: impl std::hash::Hash,
+        row: ActionRow<'_>,
+        add_action: impl FnOnce(&mut Ui),
+    ) -> bool {
+        let width = ui.available_width();
+        let (rect, response) = ui.allocate_exact_size(vec2(width, row.height), Sense::click());
+
+        let fill = if response.hovered() {
+            theme.card_hover
+        } else {
+            theme.card
+        };
+
+        ui.painter().rect_filled(rect, 10.0, fill);
+        ui.painter().rect_stroke(
+            rect,
+            10.0,
+            Stroke::new(1.0, theme.border),
+            eframe::egui::StrokeKind::Inside,
+        );
+
+        let content_rect = rect.shrink2(vec2(12.0, 8.0));
+        let action_w = 96.0;
+
+        let text_left = if let Some(icon) = row.icon {
+            let icon_rect = Rect::from_min_size(
+                pos2(content_rect.left(), content_rect.center().y - 16.0),
+                vec2(32.0, 32.0),
+            );
+
+            ui.painter().rect_filled(icon_rect, 8.0, theme.primary_soft);
+
+            ComponentIcons::paint(ui, icon_rect.center(), icon, theme.text, 15.0);
+
+            icon_rect.right() + 10.0
+        } else {
+            content_rect.left()
+        };
+
+        let text_rect = Rect::from_min_max(
+            pos2(text_left, content_rect.top()),
+            pos2(content_rect.right() - action_w, content_rect.bottom()),
+        );
+
+        paint_action_text(ui, theme, text_rect, row.title, row.subtitle);
+
+        let action_rect = Rect::from_min_max(
+            pos2(content_rect.right() - action_w, content_rect.top()),
+            content_rect.right_bottom(),
+        );
+
+        let mut action_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(action_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+
+        add_action(&mut action_ui);
+
+        response.clicked()
+    }
+
+    pub fn status_row(ui: &mut Ui, theme: UiTheme, label: &str, value: &str, active: bool) {
+        ui.horizontal(|ui| {
+            ui.set_min_height(28.0);
+
+            ui.label(RichText::new(label).size(12.0).color(theme.text_muted));
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let color = if active {
+                    Color32::from_rgb(74, 222, 128)
+                } else {
+                    theme.text_muted
+                };
+
+                ui.label(RichText::new(value).size(12.0).color(color));
+            });
+        });
+    }
+}
+
+fn paint_action_text(ui: &Ui, theme: UiTheme, rect: Rect, title: &str, subtitle: Option<&str>) {
+    let title_y = if subtitle.is_some() {
+        rect.center().y - 8.0
+    } else {
+        rect.center().y
+    };
+
+    ui.painter().text(
+        pos2(rect.left(), title_y),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(14.0),
+        theme.text,
+    );
+
+    if let Some(subtitle) = subtitle {
+        ui.painter().text(
+            pos2(rect.left(), rect.center().y + 11.0),
+            Align2::LEFT_CENTER,
+            subtitle,
+            FontId::proportional(11.0),
+            theme.text_muted,
+        );
+    }
+}
