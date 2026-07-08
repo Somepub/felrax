@@ -1,7 +1,6 @@
-use crate::ui::components::{ComponentInputs, UiTheme};
+use crate::ui::components::{ComponentInputs, ComponentWindows, FloatingWindowSpec, UiTheme};
 use eframe::egui::{
-    Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Stroke, Ui, UiBuilder, Vec2,
-    Window, pos2,
+    Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, pos2,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -66,28 +65,22 @@ impl Chat {
             Color32::TRANSPARENT
         };
 
-        let response = Window::new(RichText::new(header_text).size(14.0).strong())
-            .id(Id::new(("chat_window", uid.as_str())))
-            .collapsible(true)
-            .resizable(true)
-            .default_pos(window_pos)
+        let result = ComponentWindows::floating_window(
+            ui,
+            FloatingWindowSpec::new(
+                Id::new(("chat_window", uid.as_str())),
+                header_text,
+                window_pos,
+            )
             .default_size(Vec2::new(420.0, 300.0))
             .min_size(Vec2::new(200.0, 150.0))
-            .frame(
-                Frame::NONE
-                    .fill(Color32::from_rgb(20, 20, 20))
-                    .stroke(Stroke::new(2.0, border_color))
-                    .inner_margin(Margin::same(10)),
-            )
-            .show(ui.ctx(), |ui| {
+            .border_color(border_color),
+            |ui| {
                 self.show_window_body(ui, &uid, &messages);
-            });
+            },
+        );
 
-        let is_expanded = response
-            .map(|response| response.inner.is_some())
-            .unwrap_or(false);
-
-        if is_expanded && is_unread {
+        if result.expanded && is_unread {
             self.dispatcher
                 .dispatch_chat(ChatInput::MarkRead { uid: uid.clone() });
 

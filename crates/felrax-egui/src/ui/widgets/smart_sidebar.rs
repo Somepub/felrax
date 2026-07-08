@@ -1,7 +1,10 @@
-use crate::ui::platform_margin::safe_insets;
+use crate::ui::{
+    components::{ComponentMedia, MilSymbolDragPayload},
+    platform_margin::safe_insets,
+};
 use eframe::egui::{
-    Align2, Area, Button, Color32, ColorImage, FontId, Frame, Id, Image, ImageSource, Order, Rect,
-    Sense, Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
+    Align2, Area, Button, Color32, FontId, Frame, Id, Image, ImageSource, Order, Rect, Sense,
+    Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -14,12 +17,6 @@ use felrax_core::{
 };
 use galileo::Map;
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone)]
-pub struct MilSymbolDragPayload {
-    pub sidc: String,
-    pub label: String,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SidebarEdge {
@@ -683,12 +680,9 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
 
     let image = rasterize_symbol_rgba(&svg, render_size, render_size)
         .map(|rendered| {
-            ColorImage::from_rgba_unmultiplied(
-                [rendered.width as usize, rendered.height as usize],
-                &rendered.rgba,
-            )
+            ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
         })
-        .unwrap_or_else(|| transparent_color_image(render_size, render_size));
+        .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
 
     let texture = ui.ctx().load_texture(
         format!("smart_sidebar_thumb:{sidc}"),
@@ -706,10 +700,4 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     ui.ctx().request_repaint();
 
     Some(texture)
-}
-
-fn transparent_color_image(width: u32, height: u32) -> ColorImage {
-    let rgba = vec![0; width as usize * height as usize * 4];
-
-    ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba)
 }

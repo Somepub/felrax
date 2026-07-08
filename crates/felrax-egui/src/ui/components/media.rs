@@ -86,6 +86,31 @@ impl ComponentMedia {
 
         ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba)
     }
+
+    pub fn paint_texture_contained(
+        ui: &Ui,
+        texture_id: TextureId,
+        natural: Vec2,
+        target_rect: Rect,
+        max_size: Vec2,
+    ) -> Rect {
+        let natural = vec2(natural.x.max(1.0), natural.y.max(1.0));
+
+        let scale = (max_size.x / natural.x)
+            .min(max_size.y / natural.y)
+            .min(1.0);
+
+        let display_size = natural * scale;
+        let image_rect = Rect::from_center_size(target_rect.center(), display_size);
+
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+
+        ui.painter()
+            .with_clip_rect(target_rect)
+            .image(texture_id, image_rect, uv, Color32::WHITE);
+
+        image_rect
+    }
 }
 
 fn fit_size(natural: Vec2, available: Vec2, mode: FitMode) -> Vec2 {
