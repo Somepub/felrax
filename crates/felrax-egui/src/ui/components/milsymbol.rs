@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use crate::ui::components::{ComponentInputs, TextInputSpec, UiTheme};
+use crate::ui::components::{ComponentInputs, ComponentMedia, TextInputSpec, UiTheme};
 use eframe::egui::{
     self, Align2, Color32, ColorImage, ComboBox, FontId, Frame, Id, Layout, Margin, Rect, RichText,
     Sense, Stroke, TextureOptions, Ui, pos2, vec2,
@@ -498,28 +498,20 @@ impl MilSymbolBuilder {
             return;
         };
 
-        let color_image = ColorImage::from_rgba_unmultiplied(
-            [rendered.width as usize, rendered.height as usize],
-            &rendered.rgba,
-        );
+        let color_image =
+            ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
 
         let texture = ui
             .ctx()
             .load_texture("milsym_preview", color_image, TextureOptions::LINEAR);
 
-        let natural = vec2(rendered.width as f32, rendered.height as f32);
-
-        let scale = (PREVIEW_SYMBOL_MAX / natural.x)
-            .min(PREVIEW_SYMBOL_MAX / natural.y)
-            .min(1.0);
-
-        let display_size = natural * scale;
-        let image_rect = Rect::from_center_size(box_rect.center(), display_size);
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-
-        ui.painter()
-            .with_clip_rect(box_rect)
-            .image(texture.id(), image_rect, uv, Color32::WHITE);
+        ComponentMedia::paint_texture_contained(
+            ui,
+            texture.id(),
+            vec2(rendered.width as f32, rendered.height as f32),
+            box_rect,
+            vec2(PREVIEW_SYMBOL_MAX, PREVIEW_SYMBOL_MAX),
+        );
     }
 }
 

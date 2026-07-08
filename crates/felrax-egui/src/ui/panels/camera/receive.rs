@@ -1,10 +1,9 @@
 #![allow(dead_code)]
 
 pub use decode::decode_loop_software;
-use eframe::egui::load::SizedTexture;
 use eframe::egui::{
     Align, Area, Button, Color32, ColorImage, Context, Frame, Layout, Order, RichText,
-    TextureHandle, TextureOptions, Ui, vec2,
+    TextureHandle, TextureOptions, Ui,
 };
 pub use felrax_core::camera::RgbaFrame;
 pub use felrax_core::camera::decode;
@@ -13,6 +12,9 @@ use felrax_core::camera::rtp::RtpStream;
 use felrax_core::camera::viewer::StreamViewer;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
+
+use crate::ui::components::ComponentMedia;
+use crate::ui::components::TextureFit;
 
 #[derive(Clone)]
 pub struct StreamInfo {
@@ -353,29 +355,7 @@ impl StreamPanel {
             return;
         };
 
-        let size = texture.size_vec2();
-        let available = ui.available_size();
-        let aspect = if size.y > 0.0 { size.x / size.y } else { 1.6 };
-        let max_h = (available.y - 4.0).max(1.0);
-        let width = max_h * aspect;
-
-        if width > available.x {
-            let height = (available.x / aspect).max(1.0);
-
-            ui.image(SizedTexture {
-                id: texture.id(),
-                size: vec2(available.x, height),
-            });
-        } else {
-            let pad = ((available.x - width) / 2.0).max(0.0);
-
-            ui.add_space(pad);
-
-            ui.image(SizedTexture {
-                id: texture.id(),
-                size: vec2(width, max_h),
-            });
-        }
+        ComponentMedia::texture(ui, texture, TextureFit::contain(ui.available_size()));
     }
 
     fn show_stream_group(&mut self, ui: &mut Ui, stream: &StreamInfo) {
@@ -485,14 +465,7 @@ fn show_tile_texture(ui: &mut Ui, tile: &StreamTile, active_label: &str) {
     let frozen = tile.last_frame_time.elapsed().as_secs() > 5;
 
     if let Some(texture) = &tile.texture {
-        let size = texture.size_vec2();
-        let aspect = if size.y > 0.0 { size.x / size.y } else { 1.6 };
-        let width = ui.available_width();
-
-        ui.image(SizedTexture {
-            id: texture.id(),
-            size: vec2(width, width / aspect),
-        });
+        ComponentMedia::texture_width(ui, texture, ui.available_width());
 
         let state = if frozen { "FREEZED" } else { active_label };
 

@@ -2,8 +2,8 @@ use crate::{
     UiStateHandle,
     ui::{
         components::{
-            ChoiceChip, ComponentButtons, ComponentIcons, ComponentLayout, ComponentSelection,
-            MilSymbolBuilder, UiIcon, UiTheme,
+            ChoiceChip, ComponentButtons, ComponentIcons, ComponentLayout, ComponentNavigation,
+            ComponentSelection, MilSymbolBuilder, NavRailItem, UiIcon, UiTheme,
         },
         platform_margin::safe_insets,
     },
@@ -32,15 +32,23 @@ enum PaletteTab {
     Areas,
 }
 
-impl PaletteTab {
-    fn icon(self) -> UiIcon {
-        match self {
-            Self::Points => UiIcon::Circle,
-            Self::Lines => UiIcon::Line,
-            Self::Areas => UiIcon::Rect,
-        }
-    }
-}
+const NAV_ITEMS: [NavRailItem<PaletteTab>; 3] = [
+    NavRailItem {
+        value: PaletteTab::Points,
+        icon: UiIcon::Circle,
+        label: "Points",
+    },
+    NavRailItem {
+        value: PaletteTab::Lines,
+        icon: UiIcon::Line,
+        label: "Lines",
+    },
+    NavRailItem {
+        value: PaletteTab::Areas,
+        icon: UiIcon::Rect,
+        label: "Areas",
+    },
+];
 
 pub struct FeatureTools {
     menu_state: UiStateHandle,
@@ -183,25 +191,8 @@ impl FeatureTools {
     }
 
     fn show_nav_rail(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: &mut PaletteTab) {
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(rect)
-                .layout(Layout::top_down(Align::Center)),
-        );
-
-        child
-            .painter()
-            .rect_filled(rect, 0.0, Color32::from_rgb(8, 9, 12));
-
-        child.add_space(14.0);
-
-        for next in [PaletteTab::Points, PaletteTab::Lines, PaletteTab::Areas] {
-            if self.nav_button(&mut child, *tab == next, next.icon(), theme) {
-                *tab = next;
-                self.set_tab_flags(next);
-            }
-
-            child.add_space(20.0);
+        if ComponentNavigation::icon_rail(ui, rect, theme, tab, &NAV_ITEMS) {
+            self.set_tab_flags(*tab);
         }
     }
 
@@ -671,30 +662,6 @@ impl FeatureTools {
         ComponentLayout::section_title(ui, theme, title);
         ui.add_space(10.0);
         add_contents(self, ui);
-    }
-
-    fn nav_button(&self, ui: &mut Ui, active: bool, icon: UiIcon, theme: UiTheme) -> bool {
-        let (rect, response) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
-
-        let fill = if active {
-            Color32::from_rgb(35, 36, 40)
-        } else if response.hovered() {
-            Color32::from_rgb(23, 25, 30)
-        } else {
-            Color32::TRANSPARENT
-        };
-
-        ui.painter().rect_filled(rect, 10.0, fill);
-
-        ComponentIcons::paint(
-            ui,
-            rect.center(),
-            icon,
-            if active { theme.text } else { theme.text_muted },
-            18.0,
-        );
-
-        response.clicked()
     }
 
     fn choice_chip(
