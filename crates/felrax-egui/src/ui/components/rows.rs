@@ -173,6 +173,25 @@ impl ComponentRows {
             });
         });
     }
+
+    pub fn custom_row(
+        ui: &mut Ui,
+        fill: Color32,
+        stroke: Stroke,
+        height: f32,
+        add_contents: impl FnOnce(&mut Ui),
+    ) {
+        Frame::new()
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(8.0)
+            .inner_margin(Margin::symmetric(8, 7))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(height);
+                add_contents(ui);
+            });
+    }
 }
 
 fn paint_action_text(ui: &Ui, theme: UiTheme, rect: Rect, title: &str, subtitle: Option<&str>) {
