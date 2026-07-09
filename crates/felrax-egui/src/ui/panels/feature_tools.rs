@@ -8,10 +8,12 @@ use crate::{
         platform_margin::safe_insets,
     },
 };
+
 use eframe::egui::{
     self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, RichText,
     ScrollArea, Sense, Slider, Stroke, Ui, UiBuilder, color_picker, pos2, vec2,
 };
+
 use felrax_core::{
     map::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerMode, MarkerStateHandle,
@@ -19,11 +21,14 @@ use felrax_core::{
     milgraphics::GraphicSidc,
 };
 
-pub const TOOL_PALETTE_W: f32 = 572.0;
+pub const FEATURE_TOOLS_PANEL_W: f32 = 572.0;
 
 const NAV_W: f32 = 54.0;
 const HEADER_H: f32 = 76.0;
 const PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
+
+pub type ToolPalette = FeatureToolsPanel;
+pub type ToolPalettePanel = FeatureToolsPanel;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PaletteTab {
@@ -50,14 +55,14 @@ const NAV_ITEMS: [NavRailItem<PaletteTab>; 3] = [
     },
 ];
 
-pub struct FeatureTools {
+pub struct FeatureToolsPanel {
     menu_state: UiStateHandle,
     drawing: DrawingStateHandle,
     graphic_meta: GraphicMetaHandle,
     marker_meta: MarkerStateHandle,
 }
 
-impl FeatureTools {
+impl FeatureToolsPanel {
     pub fn new(
         menu_state: UiStateHandle,
         drawing: DrawingStateHandle,
@@ -90,7 +95,7 @@ impl FeatureTools {
                 pos2(screen.right(), screen.bottom()),
             )
         } else {
-            let width = TOOL_PALETTE_W.min(screen.width());
+            let width = FEATURE_TOOLS_PANEL_W.min(screen.width());
 
             Rect::from_min_max(
                 pos2(screen.right() - width, screen.top()),
@@ -98,11 +103,11 @@ impl FeatureTools {
             )
         };
 
-        let tab_id = Id::new("tool_palette_selected_tab");
+        let tab_id = Id::new("feature_tools_selected_tab");
         let default_tab = self.default_tab();
         let mut tab = ctx.data(|data| data.get_temp(tab_id).unwrap_or(default_tab));
 
-        Area::new(Id::new("tool_palette_overlay"))
+        Area::new(Id::new("feature_tools_overlay"))
             .order(Order::Foreground)
             .fixed_pos(panel_rect.min)
             .show(&ctx, |ui| {
@@ -225,7 +230,7 @@ impl FeatureTools {
                 ui.set_max_width(body_width);
 
                 ScrollArea::vertical()
-                    .id_salt("tool_palette_scroll")
+                    .id_salt("feature_tools_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -306,7 +311,7 @@ impl FeatureTools {
             close_rect,
             theme,
             UiIcon::Close,
-            Id::new("tool_palette_close"),
+            Id::new("feature_tools_close"),
         ) {
             self.close_all();
         }
@@ -676,7 +681,7 @@ impl FeatureTools {
         ComponentSelection::choice_chip(
             ui,
             theme,
-            ("tool_palette_chip", label, active),
+            ("feature_tools_chip", label, active),
             ChoiceChip {
                 width,
                 height: 38.0,

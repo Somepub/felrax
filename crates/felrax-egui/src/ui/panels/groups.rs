@@ -1,7 +1,8 @@
 use crate::ui::{
     components::{
-        ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout, EmptyStateContent,
-        InputKind, InputWidth, PanelShell, TextInputSpec, UiIcon, UiTheme,
+        ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
+        ComponentRows, EmptyStateContent, FieldRow, InputKind, InputWidth, PanelShell,
+        TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     widgets::GroupDragPayload,
@@ -147,14 +148,7 @@ impl GroupsPanel {
 
         ui.add_space(8.0);
 
-        passphrase_row(
-            ui,
-            theme,
-            &mut new_pass,
-            &mut show_pass,
-            new_pass_id,
-            show_pass_id,
-        );
+        passphrase_row(ui, theme, &mut new_pass, &mut show_pass);
 
         ui.add_space(6.0);
 
@@ -307,85 +301,60 @@ fn passphrase_row(
     theme: UiTheme,
     passphrase: &mut String,
     show_pass: &mut bool,
-    pass_id: Id,
-    show_pass_id: Id,
-) {
-    ui.horizontal(|ui| {
-        let button_w = 36.0;
-        let gap = 8.0;
-        let input_w = (ui.available_width() - button_w - gap).max(80.0);
+) -> bool {
+    let mut changed = false;
 
-        let input_kind = if *show_pass {
-            InputKind::Text
-        } else {
-            InputKind::Password
-        };
-
-        let changed = ComponentInputs::text_field(
-            ui,
-            theme,
-            TextInputSpec {
-                ime_key: "groups_panel_passphrase_input",
-                width: InputWidth::Exact(input_w),
-                kind: input_kind,
-                hint: "At least 16 characters",
-            },
-            passphrase,
-        );
-
-        if changed {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(pass_id, passphrase.clone()));
-        }
-
-        if small_square_button(ui, theme, UiIcon::Refresh, false, "Generate passphrase") {
-            *passphrase = generate_passphrase(24);
-            *show_pass = false;
-
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(pass_id, passphrase.clone()));
-
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(show_pass_id, *show_pass));
-        }
-    });
-
-    let eye_rect = Rect::from_min_size(
-        pos2(ui.min_rect().right() - 74.0, ui.cursor().min.y - 32.0),
-        vec2(26.0, 26.0),
-    );
-
-    let response = ui.interact(eye_rect, Id::new("groups_panel_show_pass"), Sense::click());
-
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(eye_rect, 6.0, theme.secondary_hover);
-    }
-
-    let icon = if *show_pass {
-        UiIcon::EyeSlash
-    } else {
-        UiIcon::Eye
-    };
-
-    ComponentIcons::paint(
+    ComponentRows::field_row(
         ui,
-        eye_rect.center(),
-        icon,
-        if *show_pass {
-            theme.primary
-        } else {
-            theme.text_muted
+        theme,
+        FieldRow::new("Passphrase").label_width(94.0).height(38.0),
+        |ui| {
+            let input_w = (ui.available_width() - 42.0).max(80.0);
+
+            let input_kind = if *show_pass {
+                InputKind::Text
+            } else {
+                InputKind::Password
+            };
+
+            changed |= ComponentInputs::text_field(
+                ui,
+                theme,
+                TextInputSpec {
+                    ime_key: "groups_panel_passphrase_input",
+                    width: InputWidth::Exact(input_w),
+                    kind: input_kind,
+                    hint: "At least 16 characters",
+                },
+                passphrase,
+            );
+
+            let button_rect = eframe::egui::Rect::from_min_size(
+                eframe::egui::pos2(ui.cursor().min.x + 6.0, ui.cursor().min.y),
+                eframe::egui::vec2(34.0, 34.0),
+            );
+
+            let icon = if *show_pass {
+                UiIcon::EyeSlash
+            } else {
+                UiIcon::Eye
+            };
+
+            if ComponentButtons::icon_button(
+                ui,
+                button_rect,
+                theme,
+                icon,
+                eframe::egui::Id::new("groups_panel_passphrase_visibility"),
+            ) {
+                *show_pass = !*show_pass;
+            }
+
+            ui.allocate_exact_size(eframe::egui::vec2(42.0, 34.0), eframe::egui::Sense::hover());
         },
-        14.0,
     );
 
-    if response.clicked() {
-        *show_pass = !*show_pass;
-
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(show_pass_id, *show_pass));
-    }
+    changed
 }
 
 fn create_channel_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
@@ -457,95 +426,82 @@ fn group_row(
 
     let mut action = None;
 
-    Frame::new()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(8.0)
-        .inner_margin(Margin::symmetric(8, 7))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+    ComponentRows::custom_row(ui, fill, stroke, 52.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.dnd_drag_source(row_id.with("drag"), payload, |ui| {
+                draw_grip(ui, theme);
+            });
 
-            ui.horizontal(|ui| {
-                ui.dnd_drag_source(row_id.with("drag"), payload, |ui| {
-                    draw_grip(ui, theme);
-                });
+            let controls_w = if is_public { 128.0 } else { 158.0 };
+            let name_w = (ui.available_width() - controls_w).max(80.0);
 
-                let controls_w = if is_public { 128.0 } else { 158.0 };
-                let name_w = (ui.available_width() - controls_w).max(80.0);
-
-                ui.allocate_ui_with_layout(
-                    vec2(name_w, 38.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.add_sized(
-                            [name_w, 18.0],
-                            egui::Label::new(RichText::new(name).size(14.0).strong().color(
-                                if enabled {
-                                    theme.text
-                                } else {
-                                    theme.text_muted
-                                },
-                            ))
-                            .truncate(),
-                        );
-
-                        ui.horizontal(|ui| {
-                            paint_icon_inline(ui, UiIcon::Shield, Color32::from_rgb(88, 220, 133));
-
-                            ui.label(
-                                RichText::new("Encrypted")
-                                    .size(11.0)
-                                    .color(theme.text_muted),
-                            );
-                        });
-                    },
+            ui.allocate_ui_with_layout(vec2(name_w, 38.0), Layout::top_down(Align::Min), |ui| {
+                ui.add_sized(
+                    [name_w, 18.0],
+                    egui::Label::new(RichText::new(name).size(14.0).strong().color(if enabled {
+                        theme.text
+                    } else {
+                        theme.text_muted
+                    }))
+                    .truncate(),
                 );
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if !is_public
-                        && small_square_button(ui, theme, UiIcon::Close, false, "Remove group")
-                    {
-                        action = Some(GroupRowAction::Delete);
-                    }
+                ui.horizontal(|ui| {
+                    paint_icon_inline(ui, UiIcon::Shield, Color32::from_rgb(88, 220, 133));
 
-                    if small_square_button(ui, theme, UiIcon::Circle, false, "Show join QR code") {
-                        action = Some(GroupRowAction::ShowQr);
-                    }
-
-                    if small_square_button(
-                        ui,
-                        theme,
-                        UiIcon::Power,
-                        enabled,
-                        if enabled { "Enabled" } else { "Disabled" },
-                    ) {
-                        action = Some(GroupRowAction::SetEnabled(!enabled));
-                    }
-
-                    if toggle_badge(
-                        ui,
-                        theme,
-                        "TX",
-                        send,
-                        Color32::from_rgb(38, 92, 132),
-                        Color32::from_rgb(130, 200, 255),
-                    ) {
-                        action = Some(GroupRowAction::SetSend(!send));
-                    }
-
-                    if toggle_badge(
-                        ui,
-                        theme,
-                        "RX",
-                        receive,
-                        Color32::from_rgb(80, 86, 78),
-                        theme.primary,
-                    ) {
-                        action = Some(GroupRowAction::SetReceive(!receive));
-                    }
+                    ui.label(
+                        RichText::new("Encrypted")
+                            .size(11.0)
+                            .color(theme.text_muted),
+                    );
                 });
             });
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !is_public
+                    && small_square_button(ui, theme, UiIcon::Close, false, "Remove group")
+                {
+                    action = Some(GroupRowAction::Delete);
+                }
+
+                if small_square_button(ui, theme, UiIcon::Circle, false, "Show join QR code") {
+                    action = Some(GroupRowAction::ShowQr);
+                }
+
+                if small_square_button(
+                    ui,
+                    theme,
+                    UiIcon::Power,
+                    enabled,
+                    if enabled { "Enabled" } else { "Disabled" },
+                ) {
+                    action = Some(GroupRowAction::SetEnabled(!enabled));
+                }
+
+                if toggle_badge(
+                    ui,
+                    theme,
+                    "TX",
+                    send,
+                    Color32::from_rgb(38, 92, 132),
+                    Color32::from_rgb(130, 200, 255),
+                ) {
+                    action = Some(GroupRowAction::SetSend(!send));
+                }
+
+                if toggle_badge(
+                    ui,
+                    theme,
+                    "RX",
+                    receive,
+                    Color32::from_rgb(80, 86, 78),
+                    theme.primary,
+                ) {
+                    action = Some(GroupRowAction::SetReceive(!receive));
+                }
+            });
         });
+    });
 
     action
 }
