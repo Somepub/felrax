@@ -1,6 +1,5 @@
-use eframe::egui::{Frame, Margin, RichText, Sense, Stroke, Ui, vec2};
-
 use super::{UiIcon, UiTheme, phosphor_icon};
+use eframe::egui::{Frame, Margin, RichText, Sense, Stroke, Ui, vec2};
 
 #[derive(Clone, Copy, Debug)]
 pub struct SectionHeader {

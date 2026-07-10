@@ -76,8 +76,8 @@ impl MenuToolbar {
         let pad = 6.0;
         let count = TOOLBAR.len() as f32;
 
-        let total_w = pad * 2.0 + icon_size * count + gap * (count - 1.0);
-        let total_h = pad * 2.0 + icon_size;
+        let total_w = pad * 2.0 + icon_size * count + gap * count;
+        let total_h = pad * icon_size;
 
         let mut clicked_panel = None;
 

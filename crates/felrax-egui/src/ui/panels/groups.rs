@@ -8,8 +8,8 @@ use crate::ui::{
     widgets::GroupDragPayload,
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Frame, Id, Key, Layout, Margin, Rect, RichText, Sense,
-    Stroke, Ui, pos2, vec2,
+    Align, Align2, Color32, FontId, Id, Key, Label, Layout, Modifiers, RichText, Sense, Stroke, Ui,
+    pos2, vec2,
 };
 use felrax_core::profile::ProfileStoreHandle;
 use web_time::{SystemTime, UNIX_EPOCH};
@@ -177,7 +177,7 @@ impl GroupsPanel {
 
         if create_channel_button(ui, theme, can_add)
             || ui.input(|input| {
-                input.key_pressed(Key::Enter) && input.modifiers == egui::Modifiers::NONE && can_add
+                input.key_pressed(Key::Enter) && input.modifiers == Modifiers::NONE && can_add
             })
         {
             groups.add(&trimmed);
@@ -438,7 +438,7 @@ fn group_row(
             ui.allocate_ui_with_layout(vec2(name_w, 38.0), Layout::top_down(Align::Min), |ui| {
                 ui.add_sized(
                     [name_w, 18.0],
-                    egui::Label::new(RichText::new(name).size(14.0).strong().color(if enabled {
+                    Label::new(RichText::new(name).size(14.0).strong().color(if enabled {
                         theme.text
                     } else {
                         theme.text_muted

@@ -1,5 +1,5 @@
 ﻿// Allow unused and dead code because some might be a feature and not currently used
-#![allow(unused)]
+//#![allow(unused)]
 
 mod buttons;
 mod display;
@@ -25,6 +25,8 @@ pub use milsymbol::{MilSymbolBuilder, MilSymbolDragPayload};
 pub use navigation::{ComponentNavigation, NavRailItem};
 pub use rows::{ActionRow, ComponentRows, FieldRow};
 pub use selection::{ChoiceChip, ComponentSelection, Segment, SegmentStyle};
-pub use shell::{PanelResponse, PanelShell};
+pub use shell::{
+    PanelResponse, PanelShell, ResponsivePanel, ResponsivePanelContext, paint_portrait_handle,
+};
 pub use theme::UiTheme;
 pub use windows::{ComponentWindows, FloatingWindowResult, FloatingWindowSpec};

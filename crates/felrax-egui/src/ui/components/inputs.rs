@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use super::UiTheme;
 use eframe::egui::{
     Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit,
