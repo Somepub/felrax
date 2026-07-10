@@ -6,7 +6,7 @@ mod settings;
 mod tiles;
 
 pub use camera::CameraFeedPanel;
-pub use feature_tools::FeatureTools;
+pub use feature_tools::FeatureToolsPanel;
 pub use groups::GroupsPanel;
 pub use plugins::PluginsPanel;
 pub use settings::SettingsPanel;

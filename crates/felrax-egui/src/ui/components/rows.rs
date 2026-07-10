@@ -1,9 +1,8 @@
-use eframe::egui::{
-    Align, Align2, Color32, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense,
-    Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
-};
-
 use super::{ComponentIcons, UiIcon, UiTheme};
+use eframe::egui::{
+    Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Rect, RichText, Sense, Stroke,
+    Ui, UiBuilder, Vec2, pos2, vec2,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct FieldRow<'a> {

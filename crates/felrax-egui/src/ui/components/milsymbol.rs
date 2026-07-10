@@ -1,9 +1,7 @@
-#![allow(dead_code)]
-
 use crate::ui::components::{ComponentInputs, ComponentMedia, TextInputSpec, UiTheme};
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, ComboBox, FontId, Frame, Id, Layout, Margin, Rect, RichText,
-    Sense, Stroke, TextureOptions, Ui, pos2, vec2,
+    self, Align2, Color32, ComboBox, FontId, Frame, Id, Layout, Margin, Rect, RichText, Sense,
+    Stroke, TextureOptions, Ui, pos2, vec2,
 };
 use felrax_core::{
     map::{MarkerStateHandle, rasterize_symbol_rgba},

@@ -1,6 +1,5 @@
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
-
 use super::{UiIcon, UiTheme, phosphor_icon};
+use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Segment<T> {

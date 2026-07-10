@@ -1,6 +1,5 @@
-use eframe::egui::{Align, Color32, Id, Layout, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, vec2};
-
 use super::{ComponentIcons, UiIcon, UiTheme};
+use eframe::egui::{Align, Color32, Layout, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, vec2};
 
 #[derive(Clone, Copy, Debug)]
 pub struct NavRailItem<T> {

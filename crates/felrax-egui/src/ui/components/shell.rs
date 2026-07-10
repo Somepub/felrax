@@ -1,12 +1,12 @@
-use eframe::egui::{
-    Align, Align2, Area, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Stroke, Ui,
-    UiBuilder, pos2, vec2,
-};
-
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
+use eframe::egui::{
+    Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
+    Stroke, Ui, UiBuilder, pos2, vec2,
+};
 
 const DEFAULT_HEADER_H: f32 = 76.0;
 const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
+const DEFAULT_FOOTER_H: f32 = 64.0;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PanelResponse {
@@ -98,84 +98,40 @@ impl PanelShell {
         F: FnOnce(&mut Ui, UiTheme),
         G: FnOnce(&mut Ui, UiTheme),
     {
-        let ctx = ui.ctx().clone();
-        let screen = ctx.content_rect();
-        let theme = UiTheme::tactical_dark();
-        let portrait = screen.height() > screen.width();
-
-        let panel_rect = if portrait {
-            let height =
-                (screen.height() * self.portrait_height_fraction).clamp(300.0, screen.height());
-
-            Rect::from_min_max(
-                pos2(screen.left(), screen.bottom() - height),
-                pos2(screen.right(), screen.bottom()),
-            )
-        } else {
-            let width = self.width.min(screen.width());
-
-            Rect::from_min_max(
-                pos2(screen.right() - width, screen.top()),
-                pos2(screen.right(), screen.bottom()),
-            )
-        };
-
         let mut response = PanelResponse::default();
+        let has_footer = add_footer.is_some();
 
-        Area::new(self.id)
-            .order(Order::Foreground)
-            .fixed_pos(panel_rect.min)
-            .show(&ctx, |ui| {
-                ui.set_min_size(panel_rect.size());
-                ui.set_max_size(panel_rect.size());
+        ResponsivePanel::new(self.id)
+            .width(self.width)
+            .portrait_height_fraction(self.portrait_height_fraction)
+            .show(ui, |ui, panel| {
+                let full = panel.rect;
+                let theme = panel.theme;
 
-                Frame::new()
-                    .fill(theme.bg)
-                    .inner_margin(Margin::same(0))
-                    .show(ui, |ui| {
-                        ui.set_min_size(panel_rect.size());
-                        ui.set_max_size(panel_rect.size());
+                if panel.portrait {
+                    paint_portrait_handle(ui, full);
+                }
 
-                        let full = ui.max_rect();
+                let footer_h = if has_footer { DEFAULT_FOOTER_H } else { 0.0 };
 
-                        if portrait {
-                            let handle = Rect::from_center_size(
-                                pos2(full.center().x, full.top() + 10.0),
-                                vec2(42.0, 4.0),
-                            );
+                let header_rect =
+                    Rect::from_min_max(full.min, pos2(full.right(), full.top() + self.header_h));
 
-                            ui.painter().rect_filled(
-                                handle,
-                                2.0,
-                                eframe::egui::Color32::from_rgba_premultiplied(255, 255, 255, 44),
-                            );
-                        }
+                let footer_rect =
+                    Rect::from_min_max(pos2(full.left(), full.bottom() - footer_h), full.max);
 
-                        let footer_h = if add_footer.is_some() { 64.0 } else { 0.0 };
+                let body_rect = Rect::from_min_max(
+                    pos2(full.left(), header_rect.bottom()),
+                    pos2(full.right(), footer_rect.top()),
+                );
 
-                        let header_rect = Rect::from_min_max(
-                            full.min,
-                            pos2(full.right(), full.top() + self.header_h),
-                        );
+                response.close_clicked = self.paint_header(ui, header_rect, theme);
 
-                        let footer_rect = Rect::from_min_max(
-                            pos2(full.left(), full.bottom() - footer_h),
-                            full.max,
-                        );
+                self.show_body(ui, body_rect, theme, add_body);
 
-                        let body_rect = Rect::from_min_max(
-                            pos2(full.left(), header_rect.bottom()),
-                            pos2(full.right(), footer_rect.top()),
-                        );
-
-                        response.close_clicked = self.paint_header(ui, header_rect, theme);
-
-                        self.show_body(ui, body_rect, theme, add_body);
-
-                        if let Some(add_footer) = add_footer {
-                            self.show_footer(ui, footer_rect, theme, add_footer);
-                        }
-                    });
+                if let Some(add_footer) = add_footer {
+                    self.show_footer(ui, footer_rect, theme, add_footer);
+                }
             });
 
         response
@@ -281,6 +237,7 @@ impl PanelShell {
             })
             .show(&mut body_ui, |ui| {
                 let horizontal_margin = 16.0 + self.right_margin as f32;
+
                 let body_width = (rect.width() - horizontal_margin).max(0.0);
 
                 ui.set_min_width(body_width);
@@ -327,6 +284,7 @@ impl PanelShell {
             })
             .show(&mut footer_ui, |ui| {
                 let horizontal_margin = 16.0 + self.right_margin as f32;
+
                 let width = (rect.width() - horizontal_margin).max(0.0);
 
                 ui.set_min_width(width);
@@ -335,4 +293,103 @@ impl PanelShell {
                 add_footer(ui, theme);
             });
     }
+}
+
+const DEFAULT_WIDTH: f32 = 430.0;
+const MIN_PORTRAIT_HEIGHT: f32 = 300.0;
+
+#[derive(Debug, Clone, Copy)]
+pub struct ResponsivePanelContext {
+    pub rect: Rect,
+    pub theme: UiTheme,
+    pub portrait: bool,
+}
+
+pub struct ResponsivePanel {
+    id: Id,
+    width: f32,
+    portrait_height_fraction: f32,
+}
+
+impl ResponsivePanel {
+    pub fn new(id: impl std::hash::Hash) -> Self {
+        Self {
+            id: Id::new(id),
+            width: DEFAULT_WIDTH,
+            portrait_height_fraction: DEFAULT_PORTRAIT_HEIGHT_FRACTION,
+        }
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub fn portrait_height_fraction(mut self, value: f32) -> Self {
+        self.portrait_height_fraction = value.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, ResponsivePanelContext)) {
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        let portrait = screen.height() > screen.width();
+        let theme = UiTheme::tactical_dark();
+
+        let panel_rect = self.panel_rect(screen, portrait);
+
+        Area::new(self.id)
+            .order(Order::Foreground)
+            .fixed_pos(panel_rect.min)
+            .show(&ctx, |ui| {
+                ui.set_min_size(panel_rect.size());
+                ui.set_max_size(panel_rect.size());
+
+                Frame::new()
+                    .fill(theme.bg)
+                    .inner_margin(Margin::same(0))
+                    .show(ui, |ui| {
+                        ui.set_min_size(panel_rect.size());
+                        ui.set_max_size(panel_rect.size());
+
+                        add_contents(
+                            ui,
+                            ResponsivePanelContext {
+                                rect: ui.max_rect(),
+                                theme,
+                                portrait,
+                            },
+                        );
+                    });
+            });
+    }
+
+    fn panel_rect(&self, screen: Rect, portrait: bool) -> Rect {
+        if portrait {
+            let height = (screen.height() * self.portrait_height_fraction)
+                .clamp(MIN_PORTRAIT_HEIGHT, screen.height());
+
+            Rect::from_min_max(
+                pos2(screen.left(), screen.bottom() - height),
+                pos2(screen.right(), screen.bottom()),
+            )
+        } else {
+            let width = self.width.min(screen.width());
+
+            Rect::from_min_max(
+                pos2(screen.right() - width, screen.top()),
+                pos2(screen.right(), screen.bottom()),
+            )
+        }
+    }
+}
+
+pub fn paint_portrait_handle(ui: &Ui, rect: Rect) {
+    let handle = Rect::from_center_size(pos2(rect.center().x, rect.top() + 10.0), vec2(42.0, 4.0));
+
+    ui.painter().rect_filled(
+        handle,
+        2.0,
+        Color32::from_rgba_premultiplied(255, 255, 255, 44),
+    );
 }
