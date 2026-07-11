@@ -1,5 +1,6 @@
 pub mod receive;
 
+use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ComponentInputs, ComponentLayout, ComponentSelection, InputWidth, PanelShell,
@@ -255,7 +256,7 @@ impl CameraPanel {
             &CameraTab::SEGMENTS,
         );
 
-        ui.add_space(14.0);
+        ui.add_space(S14);
 
         match self.tab {
             CameraTab::Stream => self.stream_body(ui, theme),
@@ -277,10 +278,10 @@ impl CameraPanel {
                 },
             );
 
-            ui.add_space(12.0);
+            ui.add_space(S12);
 
             ComponentLayout::section_title(ui, theme, "Mode");
-            ui.add_space(6.0);
+            ui.add_space(S6);
 
             ComponentSelection::segmented_control(
                 ui,
@@ -290,26 +291,26 @@ impl CameraPanel {
                 &RouteMode::SEGMENTS,
             );
 
-            ui.add_space(14.0);
+            ui.add_space(S14);
 
             ComponentLayout::section_title(ui, theme, "FPS");
-            ui.add_space(4.0);
+            ui.add_space(S4);
 
             ComponentInputs::slider_value_row(ui, theme, &mut self.fps, 5..=self.max_fps, 5, "");
 
-            ui.add_space(10.0);
+            ui.add_space(S10);
 
             ComponentLayout::section_title(ui, theme, "Resolution");
-            ui.add_space(4.0);
+            ui.add_space(S4);
 
             ComponentInputs::slider_value_row(ui, theme, &mut self.width, 320..=1920, 160, "px");
 
             ComponentInputs::slider_value_row(ui, theme, &mut self.height, 240..=1080, 120, "px");
 
-            ui.add_space(10.0);
+            ui.add_space(S10);
 
             ComponentLayout::section_title(ui, theme, "Bitrate");
-            ui.add_space(4.0);
+            ui.add_space(S4);
 
             ComponentInputs::combo(
                 ui,
@@ -324,10 +325,10 @@ impl CameraPanel {
                 },
             );
 
-            ui.add_space(12.0);
+            ui.add_space(S12);
 
             ComponentLayout::section_title(ui, theme, "Quality");
-            ui.add_space(4.0);
+            ui.add_space(S4);
 
             ComponentInputs::combo(
                 ui,
@@ -342,15 +343,15 @@ impl CameraPanel {
                 },
             );
 
-            ui.add_space(12.0);
+            ui.add_space(S12);
 
             ComponentLayout::section_title(ui, theme, "Camera");
-            ui.add_space(4.0);
+            ui.add_space(S4);
 
             self.camera_source_controls(ui, theme);
         });
 
-        ui.add_space(14.0);
+        ui.add_space(S14);
 
         self.stream_toggle_button(ui, theme);
 
@@ -377,7 +378,7 @@ impl CameraPanel {
             if self.device_list.is_empty() {
                 ui.label(
                     RichText::new("No webcam found")
-                        .size(12.0)
+                        .size(FS)
                         .color(theme.text_muted),
                 );
 
@@ -428,7 +429,7 @@ impl CameraPanel {
     }
 
     fn preview_section(&mut self, ui: &mut Ui, theme: UiTheme) {
-        ui.add_space(10.0);
+        ui.add_space(S10);
 
         let arrow = if self.preview_open { "▾" } else { "▸" };
 
@@ -449,7 +450,7 @@ impl CameraPanel {
             return;
         }
 
-        ui.add_space(6.0);
+        ui.add_space(S6);
 
         if let Some(ref texture) = self.preview_texture {
             let size = texture.size_vec2();
@@ -585,7 +586,7 @@ fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32) -> b
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         Color32::WHITE,
     );
 

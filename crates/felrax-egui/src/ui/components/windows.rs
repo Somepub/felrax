@@ -1,3 +1,4 @@
+use super::tokens::*;
 use eframe::egui::{Color32, Frame, Id, Margin, Pos2, RichText, Stroke, Ui, Vec2, Window};
 
 #[derive(Clone, Debug)]
@@ -80,7 +81,7 @@ impl ComponentWindows {
         spec: FloatingWindowSpec,
         add_contents: impl FnOnce(&mut Ui),
     ) -> FloatingWindowResult {
-        let response = Window::new(RichText::new(spec.title).size(14.0).strong())
+        let response = Window::new(RichText::new(spec.title).size(FM).strong())
             .id(spec.id)
             .collapsible(spec.collapsible)
             .resizable(spec.resizable)

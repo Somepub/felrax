@@ -1,3 +1,4 @@
+use super::tokens::*;
 use super::{ComponentIcons, UiIcon, UiTheme};
 use eframe::egui::{
     Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Rect, RichText, Sense, Stroke,
@@ -106,11 +107,11 @@ impl ComponentRows {
             theme.card
         };
 
-        ui.painter().rect_filled(rect, 10.0, fill);
+        ui.painter().rect_filled(rect, R10, fill);
         ui.painter().rect_stroke(
             rect,
             10.0,
-            Stroke::new(1.0, theme.border),
+            Stroke::new(SW, theme.border),
             eframe::egui::StrokeKind::Inside,
         );
 
@@ -159,7 +160,7 @@ impl ComponentRows {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
 
-            ui.label(RichText::new(label).size(12.0).color(theme.text_muted));
+            ui.label(RichText::new(label).size(FS).color(theme.text_muted));
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let color = if active {
@@ -168,7 +169,7 @@ impl ComponentRows {
                     theme.text_muted
                 };
 
-                ui.label(RichText::new(value).size(12.0).color(color));
+                ui.label(RichText::new(value).size(FS).color(color));
             });
         });
     }
@@ -183,7 +184,7 @@ impl ComponentRows {
         Frame::new()
             .fill(fill)
             .stroke(stroke)
-            .corner_radius(8.0)
+            .corner_radius(R8)
             .inner_margin(Margin::symmetric(8, 7))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());

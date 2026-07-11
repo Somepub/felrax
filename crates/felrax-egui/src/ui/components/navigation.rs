@@ -1,3 +1,4 @@
+use super::tokens::*;
 use super::{ComponentIcons, UiIcon, UiTheme};
 use eframe::egui::{Align, Color32, Layout, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, vec2};
 
@@ -29,11 +30,9 @@ impl ComponentNavigation {
                 .layout(Layout::top_down(Align::Center)),
         );
 
-        rail_ui
-            .painter()
-            .rect_filled(rect, 0.0, Color32::from_rgb(8, 9, 12));
+        rail_ui.painter().rect_filled(rect, 0.0, theme.rail);
 
-        rail_ui.add_space(14.0);
+        rail_ui.add_space(S14);
 
         for item in items {
             let active = *selected == item.value;
@@ -43,7 +42,7 @@ impl ComponentNavigation {
                 changed = true;
             }
 
-            rail_ui.add_space(20.0);
+            rail_ui.add_space(S20);
         }
 
         changed
@@ -56,23 +55,24 @@ impl ComponentNavigation {
         icon: UiIcon,
         label: &'static str,
     ) -> bool {
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ICON_BTN, ICON_BTN), Sense::click());
 
         let fill = if active {
-            Color32::from_rgb(35, 36, 40)
+            theme.nav_active_bg
         } else if response.hovered() {
-            Color32::from_rgb(23, 25, 30)
+            theme.nav_hover_bg
         } else {
             Color32::TRANSPARENT
         };
 
-        ui.painter().rect_filled(rect, 10.0, fill);
+        ui.painter().rect_filled(rect, R10, fill);
 
         if active {
             ui.painter().rect_stroke(
                 rect,
                 10.0,
-                Stroke::new(1.0, theme.border),
+                Stroke::new(SW, theme.border),
                 eframe::egui::StrokeKind::Inside,
             );
         }
@@ -82,7 +82,7 @@ impl ComponentNavigation {
             rect.center(),
             icon,
             if active { theme.text } else { theme.text_muted },
-            18.0,
+            NAV_ICON,
         );
 
         response.on_hover_text(label).clicked()
@@ -102,7 +102,8 @@ impl ComponentNavigation {
         ui.horizontal(|ui| {
             for item in items {
                 let active = *selected == item.value;
-                let (rect, response) = ui.allocate_exact_size(vec2(42.0, 38.0), Sense::click());
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ICON_BTN, ROW_H), Sense::click());
 
                 let fill = if active {
                     theme.card_active
@@ -112,11 +113,11 @@ impl ComponentNavigation {
                     theme.card
                 };
 
-                ui.painter().rect_filled(rect, 9.0, fill);
+                ui.painter().rect_filled(rect, R8, fill);
                 ui.painter().rect_stroke(
                     rect,
-                    9.0,
-                    Stroke::new(1.0, theme.border),
+                    R8,
+                    Stroke::new(SW, theme.border),
                     eframe::egui::StrokeKind::Inside,
                 );
 

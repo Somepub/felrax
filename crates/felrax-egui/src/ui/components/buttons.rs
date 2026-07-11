@@ -1,3 +1,4 @@
+use super::tokens::*;
 use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2};
 
@@ -35,12 +36,12 @@ impl ComponentButtons {
             theme.secondary
         };
 
-        ui.painter().rect_filled(rect, 7.0, fill);
+        ui.painter().rect_filled(rect, R7, fill);
 
         ui.painter().rect_stroke(
             rect,
-            7.0,
-            Stroke::new(1.0, theme.border),
+            R7,
+            Stroke::new(SW, theme.border),
             eframe::egui::StrokeKind::Inside,
         );
 
@@ -49,14 +50,14 @@ impl ComponentButtons {
             pos2(rect.left() + 20.0, rect.center().y),
             icon,
             theme.text,
-            13.0,
+            BTN_ICON,
         );
 
         ui.painter().text(
             pos2(rect.left() + 36.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(12.5),
+            FontId::proportional(FMS),
             theme.text,
         );
 
@@ -72,9 +73,9 @@ impl ComponentButtons {
             Color32::TRANSPARENT
         };
 
-        ui.painter().rect_filled(rect, 7.0, fill);
+        ui.painter().rect_filled(rect, R7, fill);
 
-        phosphor_icon(ui, rect.center(), icon, theme.text_muted, 15.0);
+        phosphor_icon(ui, rect.center(), icon, theme.text_muted, SECTION_ICON);
 
         response.clicked()
     }
@@ -152,16 +153,16 @@ impl ComponentButtons {
             _ => theme.text_muted,
         };
 
-        ui.painter().rect_filled(rect, 8.0, fill);
+        ui.painter().rect_filled(rect, R8, fill);
 
         if matches!(variant, ButtonVariant::Secondary | ButtonVariant::Danger) {
             let stroke = match variant {
-                ButtonVariant::Danger => Stroke::new(1.0, theme.danger_border),
-                _ => Stroke::new(1.0, theme.border),
+                ButtonVariant::Danger => Stroke::new(SW, theme.danger_border),
+                _ => Stroke::new(SW, theme.border),
             };
 
             ui.painter()
-                .rect_stroke(rect, 8.0, stroke, eframe::egui::StrokeKind::Inside);
+                .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
         }
 
         match content {
@@ -170,7 +171,7 @@ impl ComponentButtons {
                     rect.center(),
                     Align2::CENTER_CENTER,
                     label,
-                    FontId::proportional(14.0),
+                    FontId::proportional(FM),
                     text,
                 );
             }
@@ -180,19 +181,19 @@ impl ComponentButtons {
                     pos2(rect.left() + 21.0, rect.center().y),
                     icon,
                     text,
-                    13.0,
+                    BTN_ICON,
                 );
 
                 ui.painter().text(
                     pos2(rect.left() + 39.0, rect.center().y),
                     Align2::LEFT_CENTER,
                     label,
-                    FontId::proportional(14.0),
+                    FontId::proportional(FM),
                     text,
                 );
             }
             ButtonContent::IconOnly(icon) => {
-                phosphor_icon(ui, rect.center(), icon, text, 15.0);
+                phosphor_icon(ui, rect.center(), icon, text, SECTION_ICON);
             }
         }
 
@@ -211,18 +212,18 @@ impl ComponentButtons {
         };
 
         let stroke = if checked {
-            Stroke::new(1.0, theme.primary)
+            Stroke::new(SW, theme.primary)
         } else {
-            Stroke::new(1.0, theme.border)
+            Stroke::new(SW, theme.border)
         };
 
-        ui.painter().rect_filled(rect, 4.0, fill);
+        ui.painter().rect_filled(rect, R4, fill);
 
         ui.painter()
-            .rect_stroke(rect, 4.0, stroke, eframe::egui::StrokeKind::Inside);
+            .rect_stroke(rect, R4, stroke, eframe::egui::StrokeKind::Inside);
 
         if checked {
-            phosphor_icon(ui, rect.center(), UiIcon::Check, theme.primary_text, 12.0);
+            phosphor_icon(ui, rect.center(), UiIcon::Check, theme.primary_text, FS);
         }
 
         response.clicked()

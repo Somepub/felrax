@@ -1,3 +1,4 @@
+use super::tokens::*;
 use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{Frame, Margin, RichText, Sense, Stroke, Ui, vec2};
 
@@ -15,8 +16,8 @@ impl ComponentLayout {
 
         Frame::new()
             .fill(theme.card)
-            .stroke(Stroke::new(1.0, theme.border))
-            .corner_radius(10.0)
+            .stroke(Stroke::new(SW, theme.border))
+            .corner_radius(R10)
             .inner_margin(Margin::same(16))
             .show(ui, |ui| {
                 let width = (outer_width - 32.0).max(0.0);
@@ -31,7 +32,7 @@ impl ComponentLayout {
     pub fn section_title(ui: &mut Ui, theme: UiTheme, title: &str) {
         ui.label(
             RichText::new(title)
-                .size(12.0)
+                .size(FS)
                 .strong()
                 .color(theme.section),
         );

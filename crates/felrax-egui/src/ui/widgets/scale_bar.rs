@@ -1,3 +1,5 @@
+use crate::ui::components::tokens::*;
+use crate::ui::components::UiTheme;
 use crate::ui::platform_margin::safe_insets;
 use eframe::egui::{
     Align2, Area, Color32, FontId, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -10,6 +12,8 @@ impl ScaleBar {
     pub fn show(ui: &mut Ui, _map: &Map) {
         let (_, bottom, _, left) = safe_insets();
 
+        let theme = UiTheme::tactical_dark();
+
         Area::new(Id::new("scale_bar"))
             .order(Order::Foreground)
             .anchor(Align2::LEFT_BOTTOM, [12.0 + left, -(18.0 + bottom)])
@@ -20,8 +24,7 @@ impl ScaleBar {
 
                 let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
 
-                ui.painter()
-                    .rect_filled(rect, 6.0, Color32::from_rgba_premultiplied(0, 0, 0, 135));
+                ui.painter().rect_filled(rect, 6.0, theme.scale_bar_bg);
 
                 let line_y = rect.bottom() - 8.0;
                 let line_left = rect.left() + 12.0;
@@ -48,7 +51,7 @@ impl ScaleBar {
                 ui.painter().rect_stroke(
                     Rect::from_min_size(rect.min, rect.size()),
                     6.0,
-                    Stroke::new(1.0, Color32::from_rgba_premultiplied(255, 255, 255, 35)),
+                    Stroke::new(SW, theme.scale_bar_stroke),
                     StrokeKind::Inside,
                 );
 

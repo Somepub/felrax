@@ -1,4 +1,5 @@
 use super::UiTheme;
+use super::tokens::*;
 use eframe::egui::{
     Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit,
     TextStyle, Ui, pos2, vec2,
@@ -138,24 +139,24 @@ impl ComponentInputs {
         ui.scope(|ui| {
             let style = ui.style_mut();
 
-            style.spacing.interact_size.y = 36.0;
+            style.spacing.interact_size.y = SEGMENT_H;
 
             style.visuals.widgets.inactive.bg_fill = theme.input;
             style.visuals.widgets.hovered.bg_fill = theme.input_hover;
             style.visuals.widgets.active.bg_fill = theme.input_hover;
 
-            style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, theme.text);
-            style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, theme.text);
-            style.visuals.widgets.active.fg_stroke = Stroke::new(1.0, theme.text);
+            style.visuals.widgets.inactive.fg_stroke = Stroke::new(SW, theme.text);
+            style.visuals.widgets.hovered.fg_stroke = Stroke::new(SW, theme.text);
+            style.visuals.widgets.active.fg_stroke = Stroke::new(SW, theme.text);
 
-            style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, theme.border);
-            style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, theme.border);
+            style.visuals.widgets.inactive.bg_stroke = Stroke::new(SW, theme.border);
+            style.visuals.widgets.hovered.bg_stroke = Stroke::new(SW, theme.border);
 
             ComboBox::from_id_salt(id)
                 .selected_text(
                     RichText::new(Self::shorten(selected_text, 22))
                         .color(theme.text)
-                        .size(14.0),
+                        .size(FM),
                 )
                 .width(width.resolve(ui))
                 .show_ui(ui, add_contents);
@@ -173,7 +174,7 @@ impl ComponentInputs {
 
             ui.add_sized(
                 [82.0, 22.0],
-                Label::new(RichText::new(label).size(14.0).color(theme.text_muted)),
+                Label::new(RichText::new(label).size(FM).color(theme.text_muted)),
             );
 
             add_contents(ui);
@@ -207,7 +208,7 @@ impl ComponentInputs {
                 vec2(46.0, 22.0),
             );
 
-            ui.painter().rect_filled(value_rect, 5.0, theme.input);
+            ui.painter().rect_filled(value_rect, R5, theme.input);
 
             ui.painter().text(
                 value_rect.center(),
@@ -315,8 +316,8 @@ impl ComponentInputs {
                 edit = edit.frame(
                     Frame::new()
                         .fill(theme.input)
-                        .stroke(Stroke::new(1.0, theme.border))
-                        .corner_radius(7.0)
+                        .stroke(Stroke::new(SW, theme.border))
+                        .corner_radius(R7)
                         .inner_margin(Margin::symmetric(10, 7)),
                 );
             }
@@ -330,8 +331,8 @@ impl ComponentInputs {
 
     fn height(kind: InputKind) -> f32 {
         match kind {
-            InputKind::Text => 38.0,
-            InputKind::Password => 36.0,
+            InputKind::Text => INPUT_H,
+            InputKind::Password => SEGMENT_H,
         }
     }
 
@@ -343,9 +344,9 @@ impl ComponentInputs {
         style.visuals.widgets.hovered.bg_fill = theme.input_hover;
         style.visuals.widgets.active.bg_fill = theme.input_hover;
 
-        style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, theme.border);
-        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, theme.border);
-        style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme.border_active);
+        style.visuals.widgets.inactive.bg_stroke = Stroke::new(SW, theme.border);
+        style.visuals.widgets.hovered.bg_stroke = Stroke::new(SW, theme.border);
+        style.visuals.widgets.active.bg_stroke = Stroke::new(SW, theme.border_active);
     }
 
     fn shorten(text: &str, max: usize) -> String {
