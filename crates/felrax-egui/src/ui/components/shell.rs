@@ -4,9 +4,11 @@ use eframe::egui::{
     Stroke, Ui, UiBuilder, pos2, vec2,
 };
 
-const DEFAULT_HEADER_H: f32 = 76.0;
-const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
-const DEFAULT_FOOTER_H: f32 = 64.0;
+pub const DEFAULT_PANEL_W: f32 = 572.0;
+pub const DEFAULT_HEADER_H: f32 = 76.0;
+pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
+pub const DEFAULT_FOOTER_H: f32 = 64.0;
+pub const DEFAULT_RIGHT_MARGIN: i8 = 12;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PanelResponse {
@@ -32,11 +34,11 @@ impl PanelShell {
             title: String::new(),
             subtitle: String::new(),
             icon: UiIcon::Settings,
-            width: 430.0,
+            width: DEFAULT_PANEL_W,
             header_h: DEFAULT_HEADER_H,
             portrait_height_fraction: DEFAULT_PORTRAIT_HEIGHT_FRACTION,
             close_button: true,
-            right_margin: 24,
+            right_margin: DEFAULT_RIGHT_MARGIN,
         }
     }
 
@@ -295,7 +297,6 @@ impl PanelShell {
     }
 }
 
-const DEFAULT_WIDTH: f32 = 430.0;
 const MIN_PORTRAIT_HEIGHT: f32 = 300.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -315,7 +316,7 @@ impl ResponsivePanel {
     pub fn new(id: impl std::hash::Hash) -> Self {
         Self {
             id: Id::new(id),
-            width: DEFAULT_WIDTH,
+            width: DEFAULT_PANEL_W,
             portrait_height_fraction: DEFAULT_PORTRAIT_HEIGHT_FRACTION,
         }
     }

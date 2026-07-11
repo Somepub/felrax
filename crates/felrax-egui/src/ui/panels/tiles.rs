@@ -14,8 +14,6 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 
-const TILES_PANEL_W: f32 = 572.0;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TileSource {
     Online,
@@ -344,9 +342,6 @@ where
             .title("Map Tiles")
             .subtitle("Choose an online or offline basemap")
             .icon(UiIcon::Stack)
-            .width(TILES_PANEL_W)
-            .header_height(64.0)
-            .right_margin(16)
             .show_with_footer(
                 ui,
                 |ui, theme| {

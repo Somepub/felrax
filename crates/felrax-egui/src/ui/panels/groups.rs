@@ -14,7 +14,6 @@ use eframe::egui::{
 use felrax_core::profile::ProfileStoreHandle;
 use web_time::{SystemTime, UNIX_EPOCH};
 
-const GROUPS_PANEL_W: f32 = 572.0;
 const MIN_PASSPHRASE_LENGTH: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,9 +61,6 @@ impl GroupsPanel {
             .title("Groups")
             .subtitle(subtitle)
             .icon(UiIcon::Users)
-            .width(GROUPS_PANEL_W)
-            .header_height(64.0)
-            .right_margin(10)
             .show_with_footer(
                 ui,
                 |ui, theme| {

@@ -19,8 +19,6 @@ use receive::{RgbaFrame, StreamPanel};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const CAMERA_PANEL_W: f32 = 572.0;
-
 pub type CameraFeedPanel = CameraPanel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -239,8 +237,6 @@ impl CameraPanel {
             .title("Camera Feed")
             .subtitle(self.tab.subtitle())
             .icon(UiIcon::Camera)
-            .width(CAMERA_PANEL_W)
-            .right_margin(28)
             .show(ui, |ui, theme| {
                 self.show_body(ui, theme);
             });
