@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
@@ -107,7 +108,7 @@ impl GroupsPanel {
 
         ComponentLayout::section_title(ui, theme, "NEW CHANNEL");
 
-        ui.add_space(8.0);
+        ui.add_space(S8);
 
         if ComponentInputs::text_input(
             ui,
@@ -129,7 +130,7 @@ impl GroupsPanel {
         let name_valid = !trimmed.is_empty() && !name_taken;
 
         if name_taken {
-            ui.add_space(4.0);
+            ui.add_space(S4);
 
             ui.label(
                 RichText::new("A channel with this name already exists.")
@@ -138,15 +139,15 @@ impl GroupsPanel {
             );
         }
 
-        ui.add_space(12.0);
+        ui.add_space(S12);
 
         passphrase_label(ui, theme);
 
-        ui.add_space(8.0);
+        ui.add_space(S8);
 
         passphrase_row(ui, theme, &mut new_pass, &mut show_pass);
 
-        ui.add_space(6.0);
+        ui.add_space(S6);
 
         let pass_valid = new_pass.chars().count() >= MIN_PASSPHRASE_LENGTH;
 
@@ -167,7 +168,7 @@ impl GroupsPanel {
             }),
         );
 
-        ui.add_space(14.0);
+        ui.add_space(S14);
 
         let can_add = name_valid && pass_valid;
 
@@ -194,9 +195,9 @@ impl GroupsPanel {
             changed = true;
         }
 
-        ui.add_space(18.0);
+        ui.add_space(S18);
         ui.separator();
-        ui.add_space(16.0);
+        ui.add_space(S16);
 
         let mut names: Vec<String> = groups.entries.keys().cloned().collect();
 
@@ -264,7 +265,7 @@ impl GroupsPanel {
                     }
                 }
 
-                ui.add_space(8.0);
+                ui.add_space(S8);
             }
 
             if let Some(name) = to_delete {
@@ -286,7 +287,7 @@ fn passphrase_label(ui: &mut Ui, theme: UiTheme) {
 
         ComponentIcons::paint(ui, rect.center(), UiIcon::Shield, theme.text_muted, 12.0);
 
-        ui.add_space(4.0);
+        ui.add_space(S4);
 
         ComponentLayout::section_title(ui, theme, "PASSPHRASE");
     });
@@ -372,13 +373,13 @@ fn create_channel_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
         theme.text_muted
     };
 
-    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter().rect_filled(rect, R7, fill);
 
     ui.painter().text(
         pos2(rect.center().x - 54.0, rect.center().y),
         Align2::CENTER_CENTER,
         "+",
-        FontId::proportional(18.0),
+        FontId::proportional(FXL),
         text,
     );
 
@@ -386,7 +387,7 @@ fn create_channel_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
         pos2(rect.center().x - 34.0, rect.center().y),
         Align2::LEFT_CENTER,
         "Create channel",
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         text,
     );
 
@@ -409,15 +410,15 @@ fn group_row(
     };
 
     let fill = if enabled {
-        Color32::from_rgba_premultiplied(24, 48, 32, 210)
+        theme.group_row_active
     } else {
-        Color32::from_rgba_premultiplied(28, 28, 28, 210)
+        theme.card
     };
 
     let stroke = if enabled {
-        Stroke::new(1.0, Color32::from_rgba_premultiplied(126, 210, 150, 105))
+        Stroke::new(SW, theme.group_row_active_border)
     } else {
-        Stroke::new(1.0, theme.border)
+        Stroke::new(SW, theme.border)
     };
 
     let mut action = None;
@@ -434,7 +435,7 @@ fn group_row(
             ui.allocate_ui_with_layout(vec2(name_w, 38.0), Layout::top_down(Align::Min), |ui| {
                 ui.add_sized(
                     [name_w, 18.0],
-                    Label::new(RichText::new(name).size(14.0).strong().color(if enabled {
+                    Label::new(RichText::new(name).size(FM).strong().color(if enabled {
                         theme.text
                     } else {
                         theme.text_muted
@@ -443,7 +444,7 @@ fn group_row(
                 );
 
                 ui.horizontal(|ui| {
-                    paint_icon_inline(ui, UiIcon::Shield, Color32::from_rgb(88, 220, 133));
+                    paint_icon_inline(ui, UiIcon::Shield, theme.encrypted_icon);
 
                     ui.label(
                         RichText::new("Encrypted")
@@ -479,8 +480,8 @@ fn group_row(
                     theme,
                     "TX",
                     send,
-                    Color32::from_rgb(38, 92, 132),
-                    Color32::from_rgb(130, 200, 255),
+                    theme.toggle_tx_bg,
+                    theme.toggle_tx_text,
                 ) {
                     action = Some(GroupRowAction::SetSend(!send));
                 }
@@ -490,7 +491,7 @@ fn group_row(
                     theme,
                     "RX",
                     receive,
-                    Color32::from_rgb(80, 86, 78),
+                    theme.toggle_none_bg,
                     theme.primary,
                 ) {
                     action = Some(GroupRowAction::SetReceive(!receive));
@@ -567,7 +568,7 @@ fn small_square_button(
     let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
 
     let fill = if active {
-        Color32::from_rgb(18, 92, 54)
+        theme.create_btn_bg
     } else if response.hovered() {
         theme.secondary_hover
     } else {
@@ -575,7 +576,7 @@ fn small_square_button(
     };
 
     let color = if active {
-        Color32::from_rgb(102, 245, 156)
+        theme.create_btn_text
     } else {
         theme.text_muted
     };
@@ -599,7 +600,7 @@ fn footer_hint(ui: &mut Ui, theme: UiTheme) {
 
         ui.label(
             RichText::new("Drag a group into the sidebar to pin it")
-                .size(12.0)
+                .size(FS)
                 .color(theme.text_muted),
         );
     });

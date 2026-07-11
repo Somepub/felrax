@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 use crate::ui::components::{ComponentInputs, ComponentWindows, FloatingWindowSpec, UiTheme};
 use eframe::egui::{
     Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, pos2,
@@ -113,7 +114,7 @@ impl Chat {
 
                     for message in messages {
                         draw_message(ui, message);
-                        ui.add_space(6.0);
+                        ui.add_space(S6);
                     }
                 });
         });
@@ -171,7 +172,7 @@ fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
             ui.label(
                 RichText::new(&time_str)
                     .color(Color32::from_gray(160))
-                    .size(10.0),
+                    .size(FMONO),
             );
         });
 
@@ -184,7 +185,7 @@ fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
                 .inner_margin(Margin::symmetric(8, 6))
                 .show(ui, |ui| {
                     ui.set_max_width(ui.available_width() * 0.75);
-                    ui.label(RichText::new(&msg.text).color(Color32::WHITE).size(14.0));
+                    ui.label(RichText::new(&msg.text).color(Color32::WHITE).size(FM));
                 });
         });
 
@@ -195,7 +196,7 @@ fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
         ui.label(
             RichText::new(&time_str)
                 .color(Color32::from_gray(160))
-                .size(10.0),
+                .size(FMONO),
         );
     });
 
@@ -206,7 +207,7 @@ fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
             .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width() * 0.75);
-                ui.label(RichText::new(&msg.text).color(Color32::WHITE).size(14.0));
+                ui.label(RichText::new(&msg.text).color(Color32::WHITE).size(FM));
             });
     });
 }

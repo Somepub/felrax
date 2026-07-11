@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 mod areas;
 mod lines;
 mod points;
@@ -87,11 +88,10 @@ impl FeatureToolsPanel {
             let theme = panel.theme;
 
             if panel.portrait {
-                paint_portrait_handle(ui, full);
+                paint_portrait_handle(ui, full, theme);
             }
 
             let rail_rect = Rect::from_min_max(full.min, pos2(full.left() + NAV_W, full.bottom()));
-
             let main_rect = Rect::from_min_max(pos2(rail_rect.right(), full.top()), full.max);
 
             self.show_nav_rail(ui, rail_rect, theme, &mut tab);
@@ -168,7 +168,7 @@ impl FeatureToolsPanel {
         header_ui.painter().hline(
             rect.x_range(),
             rect.bottom() - 0.5,
-            Stroke::new(1.0, theme.border_soft),
+            Stroke::new(SW, theme.border_soft),
         );
 
         let icon_rect = Rect::from_min_size(
@@ -183,7 +183,7 @@ impl FeatureToolsPanel {
         header_ui.painter().rect_stroke(
             icon_rect,
             8.0,
-            Stroke::new(1.0, theme.border),
+            Stroke::new(SW, theme.border),
             egui::StrokeKind::Inside,
         );
 
@@ -199,7 +199,7 @@ impl FeatureToolsPanel {
             pos2(icon_rect.right() + 10.0, rect.top() + 30.0),
             Align2::LEFT_CENTER,
             "Add to Map",
-            FontId::proportional(15.0),
+            FontId::proportional(FHEADER),
             theme.text,
         );
 
@@ -207,7 +207,7 @@ impl FeatureToolsPanel {
             pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
             Align2::LEFT_CENTER,
             self.subtitle(tab),
-            FontId::proportional(12.0),
+            FontId::proportional(FS),
             theme.text_muted,
         );
 
@@ -310,7 +310,7 @@ impl FeatureToolsPanel {
                 );
             }
 
-            ui.add_space(16.0);
+            ui.add_space(S16);
             ui.ctx().request_repaint();
             return;
         }
@@ -331,7 +331,7 @@ impl FeatureToolsPanel {
                 &format!("{}: {placed}/{needed} points placed", drawing.mode.as_str()),
             );
 
-            ui.add_space(16.0);
+            ui.add_space(S16);
             ui.ctx().request_repaint();
             return;
         }
@@ -347,7 +347,7 @@ impl FeatureToolsPanel {
             };
 
             hint_line(ui, theme, &format!("{label}: click map to place"));
-            ui.add_space(16.0);
+            ui.add_space(S16);
         }
     }
 
@@ -394,7 +394,7 @@ impl FeatureToolsPanel {
             index += 3;
 
             if index < graphics.len() {
-                ui.add_space(10.0);
+                ui.add_space(S10);
             }
         }
     }
@@ -407,7 +407,7 @@ impl FeatureToolsPanel {
         add_contents: impl FnOnce(&mut Self, &mut Ui),
     ) {
         ComponentLayout::section_title(ui, theme, title);
-        ui.add_space(10.0);
+        ui.add_space(S10);
         add_contents(self, ui);
     }
 
@@ -503,7 +503,7 @@ impl FeatureToolsPanel {
 
 fn hint_line(ui: &mut Ui, theme: UiTheme, text: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(text).size(12.0).color(theme.text_muted));
+        ui.label(RichText::new(text).size(FS).color(theme.text_muted));
     });
 }
 

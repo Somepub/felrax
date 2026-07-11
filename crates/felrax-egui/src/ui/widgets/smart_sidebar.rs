@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{ComponentMedia, MilSymbolDragPayload},
     platform_margin::safe_insets,
@@ -236,7 +237,7 @@ impl SmartSidebar {
                 ui.painter().rect_stroke(
                     rect,
                     10.0,
-                    Stroke::new(1.0, Color32::from_white_alpha(80)),
+                    Stroke::new(SW, Color32::from_white_alpha(80)),
                     StrokeKind::Inside,
                 );
 
@@ -302,12 +303,12 @@ impl SmartSidebar {
             )
             .show(ui.ctx(), |ui| {
                 let background = Color32::from_rgba_unmultiplied(25, 25, 28, settings.alpha);
-                let stroke = Stroke::new(1.0, Color32::from_white_alpha(40));
+                let stroke = Stroke::new(SW, Color32::from_white_alpha(40));
 
                 let frame_response = Frame::new()
                     .fill(background)
                     .stroke(stroke)
-                    .corner_radius(12.0)
+                    .corner_radius(R12)
                     .inner_margin(10.0)
                     .show(ui, |ui| {
                         ui.set_width(settings.rail_width);
@@ -321,9 +322,9 @@ impl SmartSidebar {
                             selection.open_changed = true;
                         }
 
-                        ui.add_space(6.0);
+                        ui.add_space(S6);
                         ui.separator();
-                        ui.add_space(4.0);
+                        ui.add_space(S4);
 
                         self.show_item_grid(ui, settings, items, selection);
                     });
@@ -427,7 +428,7 @@ impl SmartSidebar {
                         rect.center(),
                         Align2::CENTER_CENTER,
                         "+",
-                        FontId::proportional(18.0),
+                        FontId::proportional(FXL),
                         Color32::from_white_alpha(if hovering { 180 } else { 45 }),
                     );
 
@@ -463,12 +464,12 @@ impl SmartSidebar {
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
 
         ui.painter()
-            .rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(50, 50, 60, 140));
+            .rect_filled(rect, R8, Color32::from_rgba_unmultiplied(50, 50, 60, 140));
 
         ui.painter().rect_stroke(
             rect,
             8.0,
-            Stroke::new(1.0, Color32::from_white_alpha(50)),
+            Stroke::new(SW, Color32::from_white_alpha(50)),
             StrokeKind::Inside,
         );
 

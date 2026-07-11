@@ -1,3 +1,4 @@
+use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
@@ -111,7 +112,7 @@ impl PanelShell {
                 let theme = panel.theme;
 
                 if panel.portrait {
-                    paint_portrait_handle(ui, full);
+                    paint_portrait_handle(ui, full, theme);
                 }
 
                 let footer_h = if has_footer { DEFAULT_FOOTER_H } else { 0.0 };
@@ -151,22 +152,22 @@ impl PanelShell {
         header_ui.painter().hline(
             rect.x_range(),
             rect.bottom() - 0.5,
-            Stroke::new(1.0, theme.border_soft),
+            Stroke::new(SW, theme.border_soft),
         );
 
         let icon_rect = Rect::from_min_size(
-            pos2(rect.left() + 16.0, rect.top() + 21.0),
-            vec2(34.0, 34.0),
+            pos2(rect.left() + S16, rect.top() + 21.0),
+            vec2(ICON_BOX, ICON_BOX),
         );
 
         header_ui
             .painter()
-            .rect_filled(icon_rect, 8.0, theme.primary_soft);
+            .rect_filled(icon_rect, R8, theme.primary_soft);
 
         header_ui.painter().rect_stroke(
             icon_rect,
-            8.0,
-            Stroke::new(1.0, theme.border),
+            R8,
+            Stroke::new(SW, theme.border),
             eframe::egui::StrokeKind::Inside,
         );
 
@@ -175,23 +176,23 @@ impl PanelShell {
             icon_rect.center(),
             self.icon,
             theme.text,
-            15.0,
+            HEADER_ICON,
         );
 
         header_ui.painter().text(
-            pos2(icon_rect.right() + 10.0, rect.top() + 30.0),
+            pos2(icon_rect.right() + S10, rect.top() + 30.0),
             Align2::LEFT_CENTER,
             &self.title,
-            FontId::proportional(15.0),
+            FontId::proportional(FHEADER),
             theme.text,
         );
 
         if !self.subtitle.is_empty() {
             header_ui.painter().text(
-                pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
+                pos2(icon_rect.right() + S10, rect.top() + 49.0),
                 Align2::LEFT_CENTER,
                 &self.subtitle,
-                FontId::proportional(12.0),
+                FontId::proportional(FS),
                 theme.text_muted,
             );
         }
@@ -273,7 +274,7 @@ impl PanelShell {
         footer_ui.painter().hline(
             rect.x_range(),
             rect.top() + 0.5,
-            Stroke::new(1.0, theme.border_soft),
+            Stroke::new(SW, theme.border_soft),
         );
 
         Frame::new()
@@ -385,12 +386,8 @@ impl ResponsivePanel {
     }
 }
 
-pub fn paint_portrait_handle(ui: &Ui, rect: Rect) {
+pub fn paint_portrait_handle(ui: &Ui, rect: Rect, theme: UiTheme) {
     let handle = Rect::from_center_size(pos2(rect.center().x, rect.top() + 10.0), vec2(42.0, 4.0));
 
-    ui.painter().rect_filled(
-        handle,
-        2.0,
-        Color32::from_rgba_premultiplied(255, 255, 255, 44),
-    );
+    ui.painter().rect_filled(handle, 2.0, theme.portrait_handle);
 }

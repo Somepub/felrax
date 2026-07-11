@@ -1,5 +1,6 @@
+use crate::ui::components::tokens::*;
 use crate::ui::{
-    components::{ComponentIcons, UiIcon},
+    components::{ComponentIcons, UiIcon, UiTheme},
     platform_margin::get_top_margin,
     state::{Panel, UiStateHandle},
 };
@@ -66,10 +67,12 @@ impl MenuToolbar {
         let ctx = ui.ctx().clone();
         let active_panel = self.ui_state.read().active_panel();
 
-        let bg = Color32::from_rgba_premultiplied(18, 18, 18, 200);
-        let border = Color32::from_rgba_premultiplied(54, 54, 54, 180);
-        let active_bg = Color32::from_rgba_premultiplied(212, 175, 55, 40);
-        let hover_bg = Color32::from_rgba_premultiplied(255, 255, 255, 15);
+        let theme = UiTheme::tactical_dark();
+
+        let bg = theme.toolbar_bg;
+        let border = theme.toolbar_border;
+        let active_bg = theme.toolbar_active_bg;
+        let hover_bg = theme.toolbar_hover_bg;
 
         let icon_size = 44.0;
         let gap = 4.0;
@@ -92,7 +95,7 @@ impl MenuToolbar {
                 ui.painter().rect_stroke(
                     outer,
                     CornerRadius::same(12),
-                    Stroke::new(1.0, border),
+                    Stroke::new(SW, border),
                     egui::StrokeKind::Inside,
                 );
 
@@ -127,11 +130,8 @@ impl MenuToolbar {
                         if badge {
                             let badge_center = rect.right_top() + vec2(-8.0, 8.0);
 
-                            ui.painter().circle_filled(
-                                badge_center,
-                                5.0,
-                                Color32::from_rgb(255, 90, 90),
-                            );
+                            ui.painter()
+                                .circle_filled(badge_center, 5.0, theme.toolbar_badge);
 
                             if self.active_streams < 10 {
                                 ui.painter().text(
@@ -166,9 +166,8 @@ impl MenuToolbar {
 }
 
 fn active_color() -> Color32 {
-    Color32::from_rgb(212, 175, 55)
+    UiTheme::tactical_dark().primary
 }
-
 fn muted_color() -> Color32 {
-    Color32::from_rgb(161, 161, 170)
+    UiTheme::tactical_dark().text_muted
 }

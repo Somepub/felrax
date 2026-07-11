@@ -1,5 +1,4 @@
-#![allow(dead_code)]
-
+use crate::ui::components::tokens::*;
 pub use decode::decode_loop_software;
 use eframe::egui::{
     Align, Area, Button, Color32, ColorImage, Context, Frame, Layout, Order, RichText,
@@ -389,7 +388,7 @@ impl StreamPanel {
                         ("Public", Color32::from_rgb(100, 150, 255))
                     };
 
-                    ui.label(RichText::new(label).size(10.0).color(color));
+                    ui.label(RichText::new(label).size(FMONO).color(color));
                 });
             });
 
@@ -410,7 +409,7 @@ impl StreamPanel {
         if let Some(error) = self.start_failed.get(&stream.stream_uid).cloned() {
             ui.label(
                 RichText::new(format!("Err: {error}"))
-                    .size(10.0)
+                    .size(FMONO)
                     .color(Color32::from_rgb(220, 80, 80)),
             );
 
@@ -453,7 +452,7 @@ impl StreamPanel {
         } else {
             ui.label(
                 RichText::new("Waiting for connection...")
-                    .size(10.0)
+                    .size(FMONO)
                     .color(Color32::GRAY),
             );
         }
@@ -482,11 +481,11 @@ fn show_tile_texture(ui: &mut Ui, tile: &StreamTile, active_label: &str) {
                 tile.display_fps,
                 format_duration(duration.as_secs()),
             ))
-            .size(10.0)
+            .size(FMONO)
             .color(color),
         );
     } else {
-        ui.label(RichText::new("Waiting...").size(10.0).color(Color32::GRAY));
+        ui.label(RichText::new("Waiting...").size(FMONO).color(Color32::GRAY));
     }
 }
 

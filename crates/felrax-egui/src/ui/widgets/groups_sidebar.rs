@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 use crate::ui::components::{ComponentIcons, UiIcon, UiTheme};
 use eframe::egui::{
     self, Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Sense, Stroke,
@@ -82,7 +83,7 @@ impl GroupsSidebar {
                 ui.painter().rect_stroke(
                     rect,
                     10.0,
-                    Stroke::new(1.0, Color32::from_rgba_premultiplied(255, 255, 255, 60)),
+                    Stroke::new(SW, Color32::from_rgba_premultiplied(255, 255, 255, 60)),
                     StrokeKind::Inside,
                 );
 
@@ -114,8 +115,8 @@ impl GroupsSidebar {
 
                 Frame::new()
                     .fill(Color32::from_rgba_premultiplied(18, 18, 18, 235))
-                    .stroke(Stroke::new(1.0, theme.border))
-                    .corner_radius(12.0)
+                    .stroke(Stroke::new(SW, theme.border))
+                    .corner_radius(R12)
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_min_width(180.0);
@@ -124,7 +125,7 @@ impl GroupsSidebar {
                             ui.ctx().data_mut(|data| data.insert_temp(open_id, false));
                         }
 
-                        ui.add_space(8.0);
+                        ui.add_space(S8);
 
                         self.show_groups(ui, theme, pinned_id);
                     });
@@ -181,7 +182,7 @@ impl GroupsSidebar {
                 }
             }
 
-            ui.add_space(6.0);
+            ui.add_space(S6);
         }
 
         drop_zone(ui, theme, pinned_id, &mut pinned);
@@ -208,11 +209,11 @@ fn close_button(ui: &mut Ui, theme: UiTheme) -> bool {
         theme.secondary
     };
 
-    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter().rect_filled(rect, R7, fill);
     ui.painter().rect_stroke(
         rect,
         7.0,
-        Stroke::new(1.0, theme.border),
+        Stroke::new(SW, theme.border),
         StrokeKind::Inside,
     );
 
@@ -220,7 +221,7 @@ fn close_button(ui: &mut Ui, theme: UiTheme) -> bool {
         rect.center(),
         Align2::CENTER_CENTER,
         "Close",
-        FontId::proportional(12.0),
+        FontId::proportional(FS),
         theme.text,
     );
 
@@ -244,8 +245,8 @@ fn sidebar_row(
         } else {
             theme.card
         })
-        .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(8.0)
+        .stroke(Stroke::new(SW, theme.border))
+        .corner_radius(R8)
         .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -262,7 +263,7 @@ fn sidebar_row(
                     name_rect.left_center(),
                     Align2::LEFT_CENTER,
                     name,
-                    FontId::proportional(12.0),
+                    FontId::proportional(FS),
                     text_color,
                 );
 
@@ -322,7 +323,7 @@ fn sidebar_row(
 }
 
 fn drop_zone(ui: &mut Ui, theme: UiTheme, pinned_id: Id, pinned: &mut Vec<String>) {
-    ui.add_space(6.0);
+    ui.add_space(S6);
 
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
     let hovering = response.dnd_hover_payload::<GroupDragPayload>().is_some();
@@ -351,7 +352,7 @@ fn drop_zone(ui: &mut Ui, theme: UiTheme, pinned_id: Id, pinned: &mut Vec<String
         rect.center(),
         Align2::CENTER_CENTER,
         if hovering { "Drop here" } else { "+ Add group" },
-        FontId::proportional(12.0),
+        FontId::proportional(FS),
         if hovering {
             theme.text
         } else {

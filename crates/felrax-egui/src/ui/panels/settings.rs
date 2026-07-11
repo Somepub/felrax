@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, InputWidth, PanelShell,
@@ -47,10 +48,10 @@ impl SettingsPanel {
                     self.show_body(ui, theme);
                 },
                 |ui, theme| {
-                    let (row_rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+                    let (row_rect, _) = ui
+                        .allocate_exact_size(vec2(ui.available_width(), BUTTON_H), Sense::hover());
 
-                    let reset_rect = Rect::from_min_size(row_rect.left_top(), vec2(82.0, 36.0));
+                    let reset_rect = Rect::from_min_size(row_rect.left_top(), vec2(82.0, BUTTON_H));
 
                     if ComponentButtons::secondary_button(
                         ui,
@@ -64,7 +65,7 @@ impl SettingsPanel {
 
                     let save_rect = Rect::from_min_size(
                         pos2(row_rect.right() - 88.0, row_rect.top()),
-                        vec2(88.0, 36.0),
+                        vec2(88.0, BUTTON_H),
                     );
 
                     if ComponentButtons::primary_button(
@@ -108,11 +109,11 @@ impl SettingsPanel {
                 },
             );
 
-            ui.add_space(14.0);
+            ui.add_space(S14);
 
-            ui.label(RichText::new("Callsign").size(12.0).color(theme.text_muted));
+            ui.label(RichText::new("Callsign").size(FS).color(theme.text_muted));
 
-            ui.add_space(6.0);
+            ui.add_space(S6);
 
             changed |= ComponentInputs::text_input(
                 ui,
@@ -122,7 +123,7 @@ impl SettingsPanel {
             );
         });
 
-        ui.add_space(18.0);
+        ui.add_space(S18);
 
         ComponentLayout::card(ui, theme, |ui| {
             ComponentLayout::section_header(
@@ -134,11 +135,11 @@ impl SettingsPanel {
                 },
             );
 
-            ui.add_space(14.0);
+            ui.add_space(S14);
 
             changed |= enabled_toggle(ui, theme, "Enabled", &mut profile.settings.location_enabled);
 
-            ui.add_space(16.0);
+            ui.add_space(S16);
 
             let enabled = profile.settings.location_enabled;
 
@@ -178,7 +179,7 @@ impl SettingsPanel {
                     changed = true;
                 }
 
-                ui.add_space(12.0);
+                ui.add_space(S12);
 
                 let before_rate = profile.settings.reporting_rate;
 
@@ -206,7 +207,7 @@ impl SettingsPanel {
                 }
 
                 if profile.settings.reporting_rate == ReportingRate::Manual {
-                    ui.add_space(12.0);
+                    ui.add_space(S12);
 
                     ComponentInputs::select_row(ui, theme, "Interval", |ui| {
                         let response = ui.add_sized(
@@ -227,7 +228,7 @@ impl SettingsPanel {
 
         #[cfg(target_os = "android")]
         {
-            ui.add_space(18.0);
+            ui.add_space(S18);
 
             ComponentLayout::card(ui, theme, |ui| {
                 ComponentLayout::section_header(
@@ -239,7 +240,7 @@ impl SettingsPanel {
                     },
                 );
 
-                ui.add_space(14.0);
+                ui.add_space(S14);
 
                 let before = profile.settings.screen_orientation;
 
@@ -308,36 +309,33 @@ impl SettingsPanel {
 fn enabled_toggle(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
 
-    let box_rect = Rect::from_min_size(pos2(rect.left(), rect.center().y - 10.0), vec2(20.0, 20.0));
+    let box_rect = Rect::from_min_size(
+        pos2(rect.left(), rect.center().y - 10.0),
+        vec2(ICON_CHIP, ICON_CHIP),
+    );
 
     let fill = if *value { theme.primary } else { theme.input };
 
     let stroke = if *value {
-        Stroke::new(1.0, theme.primary)
+        Stroke::new(SW, theme.primary)
     } else {
-        Stroke::new(1.0, theme.border)
+        Stroke::new(SW, theme.border)
     };
 
-    ui.painter().rect_filled(box_rect, 5.0, fill);
+    ui.painter().rect_filled(box_rect, R5, fill);
 
     ui.painter()
-        .rect_stroke(box_rect, 5.0, stroke, StrokeKind::Inside);
+        .rect_stroke(box_rect, R5, stroke, StrokeKind::Inside);
 
     if *value {
-        ComponentIcons::paint(
-            ui,
-            box_rect.center(),
-            UiIcon::Check,
-            theme.primary_text,
-            12.0,
-        );
+        ComponentIcons::paint(ui, box_rect.center(), UiIcon::Check, theme.primary_text, FS);
     }
 
     ui.painter().text(
-        pos2(box_rect.right() + 10.0, rect.center().y),
+        pos2(box_rect.right() + S10, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         theme.text,
     );
 

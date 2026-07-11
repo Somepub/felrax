@@ -1,3 +1,4 @@
+use super::tokens::*;
 use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
@@ -64,12 +65,12 @@ impl ComponentSelection {
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
 
         if style == SegmentStyle::Filled {
-            ui.painter().rect_filled(outer, 9.0, theme.input);
+            ui.painter().rect_filled(outer, R8, theme.input);
 
             ui.painter().rect_stroke(
                 outer,
-                9.0,
-                Stroke::new(1.0, theme.border),
+                R8,
+                Stroke::new(SW, theme.border),
                 eframe::egui::StrokeKind::Inside,
             );
         }
@@ -129,33 +130,27 @@ impl ComponentSelection {
         };
 
         let stroke = if active {
-            Stroke::new(1.0, theme.primary)
+            Stroke::new(SW, theme.primary)
         } else {
-            Stroke::new(1.0, theme.border)
+            Stroke::new(SW, theme.border)
         };
 
-        ui.painter().rect_filled(rect, 8.0, fill);
+        ui.painter().rect_filled(rect, R8, fill);
 
         ui.painter()
-            .rect_stroke(rect, 8.0, stroke, eframe::egui::StrokeKind::Inside);
+            .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
 
-        phosphor_icon(
-            ui,
-            pos2(rect.left() + 16.0, rect.center().y),
-            icon,
-            text,
-            12.0,
-        );
+        phosphor_icon(ui, pos2(rect.left() + S16, rect.center().y), icon, text, FS);
 
         let text_rect = Rect::from_min_max(
             pos2(rect.left() + 36.0, rect.top()),
-            pos2(rect.right() - 8.0, rect.bottom()),
+            pos2(rect.right() - S8, rect.bottom()),
         );
 
         if text_rect.width() > 0.0 {
             let galley = ui.painter().layout(
                 label.to_owned(),
-                FontId::proportional(12.0),
+                FontId::proportional(FS),
                 text,
                 text_rect.width(),
             );
@@ -198,18 +193,18 @@ impl ComponentSelection {
             theme.text_muted
         };
 
-        ui.painter().rect_filled(rect, 7.0, fill);
+        ui.painter().rect_filled(rect, R7, fill);
 
-        let text_pos = pos2(rect.center().x - 8.0, rect.center().y);
+        let text_pos = pos2(rect.center().x - S8, rect.center().y);
         let icon_pos = pos2(text_pos.x - 24.0, rect.center().y);
 
-        phosphor_icon(ui, icon_pos, icon, text, 14.0);
+        phosphor_icon(ui, icon_pos, icon, text, FM);
 
         ui.painter().text(
             text_pos,
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(14.0),
+            FontId::proportional(FM),
             text,
         );
 

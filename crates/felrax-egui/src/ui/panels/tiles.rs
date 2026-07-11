@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 use crate::{
     map::BaseTile,
     ui::{
@@ -386,7 +387,7 @@ where
         ui.ctx()
             .data_mut(|data| data.insert_temp(source_id, source));
 
-        ui.add_space(18.0);
+        ui.add_space(S18);
 
         let selected = match source {
             TileSource::Online => self.show_online(ui, theme, selected_tile),
@@ -419,7 +420,7 @@ where
             "Streamed over the network. Requires a connection.",
         );
 
-        ui.add_space(12.0);
+        ui.add_space(S12);
 
         let mut selected = None;
         let card_gap = 10.0;
@@ -466,7 +467,7 @@ where
             "Stored on this device. Local tile loading is TODO in core.",
         );
 
-        ui.add_space(12.0);
+        ui.add_space(S12);
 
         let local_tiles_id = Id::new("tiles_panel_local_tiles");
         let active_local_id = Id::new("tiles_panel_active_local");
@@ -487,7 +488,7 @@ where
 
         if local_tiles.is_empty() && !adding {
             local_empty_state(ui, theme);
-            ui.add_space(12.0);
+            ui.add_space(S12);
         }
 
         let mut remove_id = None;
@@ -506,7 +507,7 @@ where
                 remove_id = Some(tile.id.clone());
             }
 
-            ui.add_space(8.0);
+            ui.add_space(S8);
         }
 
         if let Some(id) = remove_id {
@@ -523,7 +524,7 @@ where
         }
 
         if adding {
-            ui.add_space(4.0);
+            ui.add_space(S4);
 
             if add_local_form(ui, theme, &mut local_tiles, local_tiles_id, active_local_id) {
                 adding = false;
@@ -557,9 +558,9 @@ fn online_tile_card(
     };
 
     let stroke = if active {
-        Stroke::new(1.0, theme.primary)
+        Stroke::new(SW, theme.primary)
     } else {
-        Stroke::new(1.0, theme.border)
+        Stroke::new(SW, theme.border)
     };
 
     ui.painter().rect_filled(rect, 12.0, fill);
@@ -613,7 +614,7 @@ fn online_tile_card(
         pos2(text_left, text_top),
         Align2::LEFT_TOP,
         tile.label,
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         theme.text,
     );
 
@@ -621,7 +622,7 @@ fn online_tile_card(
         pos2(text_left, text_top + 22.0),
         Align2::LEFT_TOP,
         tile.description,
-        FontId::proportional(12.0),
+        FontId::proportional(FS),
         theme.text_muted,
     );
 
@@ -629,7 +630,7 @@ fn online_tile_card(
         pos2(text_left, text_top + 48.0),
         Align2::LEFT_TOP,
         tile.attribution,
-        FontId::proportional(10.0),
+        FontId::proportional(FMONO),
         Color32::from_rgba_premultiplied(
             theme.text_muted.r(),
             theme.text_muted.g(),
@@ -644,8 +645,8 @@ fn online_tile_card(
 fn local_empty_state(ui: &mut Ui, theme: UiTheme) {
     Frame::new()
         .fill(Color32::from_rgba_premultiplied(34, 34, 34, 90))
-        .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(12.0)
+        .stroke(Stroke::new(SW, theme.border))
+        .corner_radius(R12)
         .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -656,22 +657,22 @@ fn local_empty_state(ui: &mut Ui, theme: UiTheme) {
 
                 phosphor_icon(ui, icon_rect.center(), UiIcon::Stack, theme.text, 20.0);
 
-                ui.add_space(8.0);
+                ui.add_space(S8);
 
                 ui.label(
                     RichText::new("No offline tiles yet")
-                        .size(14.0)
+                        .size(FM)
                         .strong()
                         .color(theme.text),
                 );
 
-                ui.add_space(4.0);
+                ui.add_space(S4);
 
                 ui.label(
                     RichText::new(
                         "Add an MBTiles, PMTiles, or XYZ tile directory to view maps offline.",
                     )
-                    .size(12.0)
+                    .size(FS)
                     .color(theme.text_muted),
                 );
             });
@@ -692,9 +693,9 @@ fn local_tile_row(ui: &mut Ui, theme: UiTheme, tile: &LocalTile, active: bool) -
     };
 
     let stroke = if active {
-        Stroke::new(1.0, theme.primary)
+        Stroke::new(SW, theme.primary)
     } else {
-        Stroke::new(1.0, theme.border)
+        Stroke::new(SW, theme.border)
     };
 
     ui.painter().rect_filled(rect, 12.0, fill);
@@ -736,7 +737,7 @@ fn local_tile_row(ui: &mut Ui, theme: UiTheme, tile: &LocalTile, active: bool) -
         pos2(text_left, rect.top() + 18.0),
         Align2::LEFT_CENTER,
         &tile.name,
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         theme.text,
     );
 
@@ -756,7 +757,7 @@ fn local_tile_row(ui: &mut Ui, theme: UiTheme, tile: &LocalTile, active: bool) -
         tag_rect.center(),
         Align2::CENTER_CENTER,
         tile.format.label(),
-        FontId::proportional(10.0),
+        FontId::proportional(FMONO),
         theme.text_muted,
     );
 
@@ -765,7 +766,7 @@ fn local_tile_row(ui: &mut Ui, theme: UiTheme, tile: &LocalTile, active: bool) -
             pos2(tag_rect.right() + 8.0, tag_rect.center().y),
             Align2::LEFT_CENTER,
             size_label(tile.size_mb),
-            FontId::proportional(10.0),
+            FontId::proportional(FMONO),
             theme.text_muted,
         );
     }
@@ -787,7 +788,7 @@ fn local_remove_clicked(ui: &mut Ui, theme: UiTheme, id: &str) -> bool {
         Color32::TRANSPARENT
     };
 
-    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter().rect_filled(rect, R7, fill);
 
     phosphor_icon(
         ui,
@@ -818,7 +819,7 @@ fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
     ui.painter().rect_stroke(
         rect,
         12.0,
-        Stroke::new(1.0, theme.border),
+        Stroke::new(SW, theme.border),
         StrokeKind::Inside,
     );
 
@@ -834,7 +835,7 @@ fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
         pos2(rect.center().x - 52.0, rect.center().y),
         Align2::LEFT_CENTER,
         "Add local tile source",
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         theme.text_muted,
     );
 
@@ -869,13 +870,13 @@ fn add_local_form(
 
     Frame::new()
         .fill(Color32::from_rgba_premultiplied(34, 34, 34, 120))
-        .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(12.0)
+        .stroke(Stroke::new(SW, theme.border))
+        .corner_radius(R12)
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ComponentLayout::section_title(ui, theme, "DISPLAY NAME");
 
-            ui.add_space(6.0);
+            ui.add_space(S6);
 
             if ComponentInputs::text_input(
                 ui,
@@ -887,11 +888,11 @@ fn add_local_form(
                     .data_mut(|data| data.insert_temp(name_id, name.clone()));
             }
 
-            ui.add_space(12.0);
+            ui.add_space(S12);
 
             ComponentLayout::section_title(ui, theme, "FILE OR DIRECTORY PATH");
 
-            ui.add_space(6.0);
+            ui.add_space(S6);
 
             if ComponentInputs::text_input(
                 ui,
@@ -903,11 +904,11 @@ fn add_local_form(
                     .data_mut(|data| data.insert_temp(path_id, path.clone()));
             }
 
-            ui.add_space(12.0);
+            ui.add_space(S12);
 
             ComponentLayout::section_title(ui, theme, "FORMAT");
 
-            ui.add_space(6.0);
+            ui.add_space(S6);
 
             ComponentInputs::combo(
                 ui,
@@ -925,7 +926,7 @@ fn add_local_form(
             ui.ctx()
                 .data_mut(|data| data.insert_temp(format_id, format));
 
-            ui.add_space(14.0);
+            ui.add_space(S14);
 
             ui.horizontal(|ui| {
                 let can_add = !name.trim().is_empty() && !path.trim().is_empty();
@@ -998,13 +999,13 @@ fn form_primary_button(
         theme.text_muted
     };
 
-    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_filled(rect, R8, fill);
 
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         text,
     );
 
@@ -1020,12 +1021,12 @@ fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
         theme.secondary
     };
 
-    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_filled(rect, R8, fill);
 
     ui.painter().rect_stroke(
         rect,
         8.0,
-        Stroke::new(1.0, theme.border),
+        Stroke::new(SW, theme.border),
         StrokeKind::Inside,
     );
 
@@ -1033,7 +1034,7 @@ fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         theme.text,
     );
 
@@ -1044,13 +1045,13 @@ fn footer(ui: &mut Ui, theme: UiTheme, active_label: &str) {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new("Active basemap:")
-                .size(12.0)
+                .size(FS)
                 .color(theme.text_muted),
         );
 
         ui.label(
             RichText::new(active_label)
-                .size(12.0)
+                .size(FS)
                 .strong()
                 .color(theme.text),
         );

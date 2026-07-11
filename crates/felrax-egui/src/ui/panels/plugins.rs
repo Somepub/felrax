@@ -1,3 +1,4 @@
+use crate::ui::components::tokens::*;
 use crate::{
     storage::AppStorage,
     ui::{
@@ -8,7 +9,7 @@ use crate::{
         state::UiStateHandle,
     },
 };
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align2, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use felrax_core::platform::extensions::{Extension, ExtensionManager};
 
 pub struct PluginsPanel {
@@ -43,7 +44,7 @@ impl PluginsPanel {
             .icon(UiIcon::Puzzle)
             .show(ui, |ui, theme| {
                 self.toolbar(ui, theme);
-                ui.add_space(12.0);
+                ui.add_space(S12);
 
                 if self.plugins.is_empty() {
                     ComponentDisplay::empty_state(
@@ -72,7 +73,7 @@ impl PluginsPanel {
                         }
                     }
 
-                    ui.add_space(8.0);
+                    ui.add_space(S8);
                 }
             });
 
@@ -101,7 +102,7 @@ impl PluginsPanel {
         ui.painter().hline(
             rect.x_range(),
             rect.bottom() + 0.5,
-            Stroke::new(1.0, theme.border_soft),
+            Stroke::new(SW, theme.border_soft),
         );
     }
 }
@@ -120,15 +121,15 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
     };
 
     let stroke = if enabled {
-        Stroke::new(1.0, theme.border_active)
+        Stroke::new(SW, theme.border_active)
     } else {
-        Stroke::new(1.0, theme.border)
+        Stroke::new(SW, theme.border)
     };
 
-    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_filled(rect, R8, fill);
 
     ui.painter()
-        .rect_stroke(rect, 8.0, stroke, StrokeKind::Inside);
+        .rect_stroke(rect, R8, stroke, StrokeKind::Inside);
 
     let power_rect = Rect::from_min_size(
         pos2(rect.left() + 12.0, rect.top() + 19.0),
@@ -169,7 +170,7 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
         pos2(text_left, rect.top() + 20.0),
         Align2::LEFT_CENTER,
         plugin.name.to_string(),
-        FontId::proportional(14.0),
+        FontId::proportional(FM),
         theme.text,
     );
 
@@ -179,7 +180,7 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
         Rect::from_min_size(pos2(text_left + 138.0, rect.top() + 12.0), vec2(58.0, 17.0));
 
     ui.painter()
-        .rect_filled(version_rect, 4.0, Color32::from_rgb(33, 33, 33));
+        .rect_filled(version_rect, 4.0, theme.version_badge_bg);
 
     ui.painter().text(
         version_rect.center(),
@@ -198,7 +199,7 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
         pos2(text_left, rect.top() + 43.0),
         Align2::LEFT_CENTER,
         plugin.name.to_string(),
-        FontId::proportional(12.0),
+        FontId::proportional(FS),
         theme.text_muted,
     );
 

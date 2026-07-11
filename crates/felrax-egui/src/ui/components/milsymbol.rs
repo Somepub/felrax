@@ -1,3 +1,4 @@
+use super::tokens::*;
 use crate::ui::components::{ComponentInputs, ComponentMedia, TextInputSpec, UiTheme};
 use eframe::egui::{
     self, Align2, Color32, ComboBox, FontId, Frame, Id, Layout, Margin, Rect, RichText, Sense,
@@ -416,8 +417,8 @@ impl MilSymbolBuilder {
 
         Frame::new()
             .fill(colors.card)
-            .stroke(Stroke::new(1.0, colors.border))
-            .corner_radius(10.0)
+            .stroke(Stroke::new(SW, colors.border))
+            .corner_radius(R10)
             .inner_margin(Margin::same(16))
             .show(ui, |ui| {
                 ui.set_min_width((outer_width - 32.0).max(0.0));
@@ -444,7 +445,7 @@ impl MilSymbolBuilder {
 
                             ui.label(
                                 RichText::new("Friend · Land unit")
-                                    .size(14.0)
+                                    .size(FM)
                                     .strong()
                                     .color(colors.text),
                             );
@@ -453,7 +454,7 @@ impl MilSymbolBuilder {
 
                             ui.label(
                                 RichText::new(shorten(label, 30))
-                                    .size(12.0)
+                                    .size(FS)
                                     .color(colors.muted),
                             );
 
@@ -461,7 +462,7 @@ impl MilSymbolBuilder {
 
                             ui.label(
                                 RichText::new("⌖ Drag to sidebar")
-                                    .size(12.0)
+                                    .size(FS)
                                     .color(colors.muted),
                             );
                         });
@@ -518,8 +519,8 @@ fn card(ui: &mut Ui, colors: BuilderColors, add_contents: impl FnOnce(&mut Ui)) 
 
     Frame::new()
         .fill(colors.card)
-        .stroke(Stroke::new(1.0, colors.border))
-        .corner_radius(10.0)
+        .stroke(Stroke::new(SW, colors.border))
+        .corner_radius(R10)
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_width((outer_width - 32.0).max(0.0));
@@ -532,7 +533,7 @@ fn card(ui: &mut Ui, colors: BuilderColors, add_contents: impl FnOnce(&mut Ui)) 
 fn section_title(ui: &mut Ui, title: &str, colors: BuilderColors) {
     ui.label(
         RichText::new(title)
-            .size(12.0)
+            .size(FS)
             .strong()
             .color(colors.section),
     );
@@ -544,7 +545,7 @@ fn field_row(ui: &mut Ui, label: &str, colors: BuilderColors, add_field: impl Fn
 
         ui.add_sized(
             [FIELD_LABEL_W, 22.0],
-            egui::Label::new(RichText::new(label).size(14.0).color(colors.muted)),
+            egui::Label::new(RichText::new(label).size(FM).color(colors.muted)),
         );
 
         ui.allocate_ui_with_layout(
@@ -576,12 +577,12 @@ fn styled_combo(
         style.visuals.widgets.hovered.bg_fill = colors.field_hover;
         style.visuals.widgets.active.bg_fill = colors.field_hover;
 
-        style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, colors.text);
-        style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, colors.text);
-        style.visuals.widgets.active.fg_stroke = Stroke::new(1.0, colors.text);
+        style.visuals.widgets.inactive.fg_stroke = Stroke::new(SW, colors.text);
+        style.visuals.widgets.hovered.fg_stroke = Stroke::new(SW, colors.text);
+        style.visuals.widgets.active.fg_stroke = Stroke::new(SW, colors.text);
 
-        style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(82, 82, 85));
-        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(96, 96, 99));
+        style.visuals.widgets.inactive.bg_stroke = Stroke::new(SW, Color32::from_rgb(82, 82, 85));
+        style.visuals.widgets.hovered.bg_stroke = Stroke::new(SW, Color32::from_rgb(96, 96, 99));
 
         ui.set_min_width(FIELD_W);
         ui.set_max_width(FIELD_W);
@@ -589,7 +590,7 @@ fn styled_combo(
         let shown = shorten(selected_text, 18);
 
         ComboBox::from_id_salt(id)
-            .selected_text(RichText::new(shown).color(colors.text).size(14.0))
+            .selected_text(RichText::new(shown).color(colors.text).size(FM))
             .width(FIELD_W)
             .show_ui(ui, add_contents);
     });
@@ -605,7 +606,7 @@ fn text_field(
     let mut changed = false;
 
     ui.vertical(|ui| {
-        ui.label(RichText::new(label).size(12.0).color(colors.muted));
+        ui.label(RichText::new(label).size(FS).color(colors.muted));
         ui.add_space(4.0);
 
         changed =
