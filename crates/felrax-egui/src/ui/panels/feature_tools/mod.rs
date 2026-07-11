@@ -73,6 +73,15 @@ impl FeatureToolsPanel {
 
     pub fn show(&mut self, ui: &mut Ui) {
         if !self.wants_show() {
+            let drawing_active = self.drawing.read().mode != DrawMode::None;
+            let marker_active = self.marker_meta.read().mode != MarkerMode::None;
+            let graphic_active = self.graphic_meta.read().mode != GraphicMode::None;
+
+            if drawing_active || marker_active || graphic_active {
+                self.cancel_drawing();
+                self.marker_meta.write().cancel();
+                self.cancel_graphic();
+            }
             return;
         }
 
@@ -104,11 +113,7 @@ impl FeatureToolsPanel {
     fn wants_show(&self) -> bool {
         let menu = self.menu_state.read();
 
-        menu.show_marker_selection
-            || menu.show_draw_selection
-            || self.marker_meta.read().mode != MarkerMode::None
-            || self.drawing.read().mode != DrawMode::None
-            || self.graphic_meta.read().mode != GraphicMode::None
+        menu.show_marker_selection || menu.show_draw_selection
     }
 
     fn default_tab(&self) -> FeatureType {
@@ -491,6 +496,9 @@ impl FeatureToolsPanel {
 
         menu.show_draw_selection = false;
         menu.show_marker_selection = false;
+        self.cancel_drawing();
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
     }
 
     fn close_all(&self) {
