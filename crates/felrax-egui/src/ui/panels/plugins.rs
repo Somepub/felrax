@@ -11,8 +11,6 @@ use crate::{
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use felrax_core::platform::extensions::{Extension, ExtensionManager};
 
-const PLUGINS_PANEL_W: f32 = 572.0;
-
 pub struct PluginsPanel {
     plugins: Vec<Extension>,
     menu_state: UiStateHandle,
@@ -43,9 +41,6 @@ impl PluginsPanel {
             .title("Plugins")
             .subtitle(subtitle)
             .icon(UiIcon::Puzzle)
-            .width(PLUGINS_PANEL_W)
-            .header_height(64.0)
-            .right_margin(12)
             .show(ui, |ui, theme| {
                 self.toolbar(ui, theme);
                 ui.add_space(12.0);

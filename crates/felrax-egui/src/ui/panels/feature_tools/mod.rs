@@ -6,7 +6,8 @@ use crate::{
     UiStateHandle,
     ui::components::{
         ChoiceChip, ComponentButtons, ComponentIcons, ComponentLayout, ComponentNavigation,
-        ComponentSelection, NavRailItem, ResponsivePanel, UiIcon, UiTheme, paint_portrait_handle,
+        ComponentSelection, DEFAULT_HEADER_H, NavRailItem, ResponsivePanel, UiIcon, UiTheme,
+        paint_portrait_handle,
     },
 };
 use eframe::egui::{
@@ -20,10 +21,7 @@ use felrax_core::{
     milgraphics::GraphicSidc,
 };
 
-pub const FEATURE_TOOLS_PANEL_W: f32 = 572.0;
 const NAV_W: f32 = 54.0;
-const HEADER_H: f32 = 76.0;
-const PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum FeatureType {
@@ -84,25 +82,21 @@ impl FeatureToolsPanel {
             .ctx()
             .data(|data| data.get_temp(tab_id).unwrap_or(default_tab));
 
-        ResponsivePanel::new("feature_tools_overlay")
-            .width(FEATURE_TOOLS_PANEL_W)
-            .portrait_height_fraction(PORTRAIT_HEIGHT_FRACTION)
-            .show(ui, |ui, panel| {
-                let full = panel.rect;
-                let theme = panel.theme;
+        ResponsivePanel::new("feature_tools_overlay").show(ui, |ui, panel| {
+            let full = panel.rect;
+            let theme = panel.theme;
 
-                if panel.portrait {
-                    paint_portrait_handle(ui, full);
-                }
+            if panel.portrait {
+                paint_portrait_handle(ui, full);
+            }
 
-                let rail_rect =
-                    Rect::from_min_max(full.min, pos2(full.left() + NAV_W, full.bottom()));
+            let rail_rect = Rect::from_min_max(full.min, pos2(full.left() + NAV_W, full.bottom()));
 
-                let main_rect = Rect::from_min_max(pos2(rail_rect.right(), full.top()), full.max);
+            let main_rect = Rect::from_min_max(pos2(rail_rect.right(), full.top()), full.max);
 
-                self.show_nav_rail(ui, rail_rect, theme, &mut tab);
-                self.show_main(ui, main_rect, theme, tab);
-            });
+            self.show_nav_rail(ui, rail_rect, theme, &mut tab);
+            self.show_main(ui, main_rect, theme, tab);
+        });
 
         ui.ctx().data_mut(|data| data.insert_temp(tab_id, tab));
     }
@@ -153,7 +147,8 @@ impl FeatureToolsPanel {
     }
 
     fn show_main(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: FeatureType) {
-        let header_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + HEADER_H));
+        let header_rect =
+            Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + DEFAULT_HEADER_H));
 
         let body_rect = Rect::from_min_max(pos2(rect.left(), header_rect.bottom()), rect.max);
 
