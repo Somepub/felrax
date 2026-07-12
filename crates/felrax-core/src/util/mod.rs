@@ -1,10 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
 pub mod bbox;
-#[cfg(target_os = "android")]
-pub mod jni;
-#[cfg(target_os = "android")]
-pub mod orientation;
 //pub mod polling;
 pub mod time;
 #[cfg(target_os = "android")]

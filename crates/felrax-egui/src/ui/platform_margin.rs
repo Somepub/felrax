@@ -1,10 +1,10 @@
-use eframe::egui::Frame;
+use eframe::egui::{Frame, Rect, pos2};
 
 pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]
     {
         use eframe::egui::Margin;
-        use felrax_core::util::orientation::is_landscape;
+        use felrax_core::platform::orientation::is_landscape;
 
         Frame::NONE.inner_margin(if is_landscape() {
             Margin {
@@ -43,7 +43,7 @@ pub fn get_top_margin() -> f32 {
 pub fn safe_insets() -> (f32, f32, f32, f32) {
     #[cfg(target_os = "android")]
     {
-        use felrax_core::util::orientation::is_landscape;
+        use felrax_core::platform::orientation::is_landscape;
         if is_landscape() {
             (32.0, 0.0, 0.0, 48.0)
         } else {
@@ -54,4 +54,16 @@ pub fn safe_insets() -> (f32, f32, f32, f32) {
     {
         (0.0, 0.0, 0.0, 0.0)
     }
+}
+
+/// Shrinks a screen rectangle to the platform's usable area.
+///
+/// Insets are ordered as top, bottom, left, right.
+pub fn safe_rect(rect: Rect) -> Rect {
+    let (top, bottom, left, right) = safe_insets();
+
+    Rect::from_min_max(
+        pos2(rect.left() + left, rect.top() + top),
+        pos2(rect.right() - right, rect.bottom() - bottom),
+    )
 }

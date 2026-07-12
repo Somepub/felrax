@@ -1,4 +1,4 @@
-use crate::util::jni::with_activity;
+use crate::platform::jni::with_activity;
 
 pub fn get_window_insets() -> (i32, i32, i32, i32) {
     with_activity(|env, activity| {

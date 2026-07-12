@@ -10,18 +10,16 @@ use felrax_core::{
     platform::{
         extensions::android as android_extensions,
         ime::{init_global, AndroidImeContext, AndroidImeEditableHandler},
-        init_platform, PlatformConfig,
+        init_platform, jni, PlatformConfig,
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_text_service,
-    util::jni::init_activity_jni,
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
-use jni::{objects::JObject, JavaVM};
 use log::LevelFilter;
 use std::sync::OnceLock;
 use wgpu::Backends;
@@ -56,7 +54,7 @@ pub fn android_main(app: AndroidApp) {
             ),
     );
 
-    init_activity_jni(&app);
+    jni::init(&app).expect("Failed to initialize Android JNI");
 
     android_extensions::init(&app).expect("Failed to initialize Android extension JNI");
 
@@ -91,15 +89,13 @@ pub fn android_main(app: AndroidApp) {
     let shared_map = runtime.map();
     let runtime_for_app = runtime.clone();
     let tile_cache_dir_for_app = tile_cache_dir.clone();
-    let app_for_builder = app.clone();
-
     InitBuilder::new_shared_map(shared_map)
         .with_native_options(native_options)
         .with_logging(false)
         .with_handlers(handlers)
         .with_app_name("Felrax")
         .with_app_builder(move |map_state, cc| {
-            init_ime_for_activity(&app_for_builder, cc.egui_ctx.clone());
+            init_ime_for_activity(cc.egui_ctx.clone());
 
             Box::new(FelraxUi::new(
                 map_state,
@@ -188,18 +184,11 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     ]
 }
 
-fn init_ime_for_activity(app: &AndroidApp, egui_ctx: eframe::egui::Context) {
-    let ime_context: Option<AndroidImeContext> = (|| {
-        let vm: JavaVM = unsafe {
-            JavaVM::from_raw(app.vm_as_ptr() as *mut *const jni::sys::JNIInvokeInterface_).ok()?
-        };
-
-        let mut env = vm.attach_current_thread().ok()?;
-
-        let activity_obj = unsafe { JObject::from_raw(app.activity_as_ptr() as *mut _) };
-
-        AndroidImeContext::new(&mut env, &activity_obj).ok()
-    })();
+fn init_ime_for_activity(egui_ctx: eframe::egui::Context) {
+    let ime_context = jni::with_activity(|env, activity| {
+        AndroidImeContext::new(env, &activity).map_err(|e| format!("AndroidImeContext::new: {e:#}"))
+    })
+    .ok();
 
     if let Some(ctx) = ime_context {
         init_global(ctx, EguiImeHandler::new(egui_ctx));

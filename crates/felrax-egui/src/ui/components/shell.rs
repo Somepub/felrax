@@ -1,14 +1,24 @@
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
+use crate::ui::platform_margin::safe_rect;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
     Stroke, Ui, UiBuilder, pos2, vec2,
 };
 
 pub const DEFAULT_PANEL_W: f32 = 572.0;
+#[cfg(not(target_os = "android"))]
 pub const DEFAULT_HEADER_H: f32 = 76.0;
-pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.45;
+#[cfg(target_os = "android")]
+pub const DEFAULT_HEADER_H: f32 = 62.0;
+#[cfg(not(target_os = "android"))]
+pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.55;
+#[cfg(target_os = "android")]
+pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.50;
+#[cfg(not(target_os = "android"))]
 pub const DEFAULT_FOOTER_H: f32 = 64.0;
+#[cfg(target_os = "android")]
+pub const DEFAULT_FOOTER_H: f32 = 56.0;
 pub const DEFAULT_RIGHT_MARGIN: i8 = 12;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -141,6 +151,11 @@ impl PanelShell {
     }
 
     fn paint_header(&self, ui: &mut Ui, rect: Rect, theme: UiTheme) -> bool {
+        #[cfg(target_os = "android")]
+        let (icon_box, icon_size, close_size) = (28.0, 13.0, 32.0);
+        #[cfg(not(target_os = "android"))]
+        let (icon_box, icon_size, close_size) = (ICON_BOX, HEADER_ICON, 36.0);
+
         let mut header_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
@@ -156,8 +171,8 @@ impl PanelShell {
         );
 
         let icon_rect = Rect::from_min_size(
-            pos2(rect.left() + S16, rect.top() + 21.0),
-            vec2(ICON_BOX, ICON_BOX),
+            pos2(rect.left() + S16, rect.center().y - icon_box / 2.0),
+            vec2(icon_box, icon_box),
         );
 
         header_ui
@@ -176,11 +191,17 @@ impl PanelShell {
             icon_rect.center(),
             self.icon,
             theme.text,
-            HEADER_ICON,
+            icon_size,
         );
 
+        let title_y = if self.subtitle.is_empty() {
+            rect.center().y
+        } else {
+            rect.center().y - 8.0
+        };
+
         header_ui.painter().text(
-            pos2(icon_rect.right() + S10, rect.top() + 30.0),
+            pos2(icon_rect.right() + S10, title_y),
             Align2::LEFT_CENTER,
             &self.title,
             FontId::proportional(FHEADER),
@@ -189,7 +210,7 @@ impl PanelShell {
 
         if !self.subtitle.is_empty() {
             header_ui.painter().text(
-                pos2(icon_rect.right() + S10, rect.top() + 49.0),
+                pos2(icon_rect.right() + S10, rect.center().y + 10.0),
                 Align2::LEFT_CENTER,
                 &self.subtitle,
                 FontId::proportional(FS),
@@ -202,8 +223,11 @@ impl PanelShell {
         }
 
         let close_rect = Rect::from_min_size(
-            pos2(rect.right() - 52.0, rect.top() + 22.0),
-            vec2(36.0, 36.0),
+            pos2(
+                rect.right() - close_size - S16,
+                rect.center().y - close_size / 2.0,
+            ),
+            vec2(close_size, close_size),
         );
 
         ComponentButtons::icon_button(
@@ -334,7 +358,10 @@ impl ResponsivePanel {
 
     pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, ResponsivePanelContext)) {
         let ctx = ui.ctx().clone();
-        let screen = ctx.content_rect();
+        // Areas are positioned against the context and do not inherit the
+        // CentralPanel frame margin. Apply platform safe-area insets here so
+        // every PanelShell stays clear of Android system bars.
+        let screen = safe_rect(ctx.content_rect());
         let portrait = screen.height() > screen.width();
         let theme = UiTheme::tactical_dark();
 
@@ -376,6 +403,9 @@ impl ResponsivePanel {
                 pos2(screen.right(), screen.bottom()),
             )
         } else {
+            #[cfg(target_os = "android")]
+            let width = screen.width() * 0.55;
+            #[cfg(not(target_os = "android"))]
             let width = self.width.min(screen.width());
 
             Rect::from_min_max(

@@ -1,97 +1,22 @@
 use android_activity::AndroidApp;
 use jni::{
-    JNIEnv, JavaVM,
-    objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue},
+    JNIEnv,
+    objects::{JObject, JObjectArray, JString, JValue},
 };
 use log::error;
-use std::sync::{Arc, OnceLock};
 
-use crate::platform::extensions::Extension;
-
-static JNI: OnceLock<AndroidExtensionJni> = OnceLock::new();
-
-struct AndroidExtensionJni {
-    vm: Arc<JavaVM>,
-    context: GlobalRef,
-}
+use crate::platform::{extensions::Extension, jni as platform_jni};
 
 type JniResult<T> = Result<T, String>;
 
 pub fn init(app: &AndroidApp) -> Result<(), String> {
-    if JNI.get().is_some() {
-        return Ok(());
-    }
-
-    let vm = unsafe {
-        Arc::new(
-            JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM)
-                .map_err(|e| format!("JavaVM::from_raw failed: {e:?}"))?,
-        )
-    };
-
-    let context = {
-        let mut env = vm
-            .attach_current_thread()
-            .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
-
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
-
-        env.new_global_ref(activity)
-            .map_err(|e| format!("new_global_ref(activity) failed: {e:?}"))?
-    };
-
-    JNI.set(AndroidExtensionJni { vm, context })
-        .map_err(|_| "Android extension JNI already initialized".to_string())?;
-
-    Ok(())
+    platform_jni::init(app)
 }
 
 fn with_env<R>(
     f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
 ) -> JniResult<R> {
-    let state = JNI
-        .get()
-        .ok_or_else(|| "Android extension JNI not initialized".to_string())?;
-
-    let mut env = state
-        .vm
-        .attach_current_thread()
-        .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
-
-    let context = env
-        .new_local_ref(state.context.as_obj())
-        .map_err(|e| format!("new_local_ref(context) failed: {e:?}"))?;
-
-    f(&mut env, context)
-}
-
-fn load_class_with_context_loader<'env>(
-    env: &mut JNIEnv<'env>,
-    context: &JObject<'env>,
-    dotted_name: &str,
-) -> JniResult<JClass<'env>> {
-    let loader = env
-        .call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-        .map_err(|e| format!("getClassLoader failed: {e:?}"))?
-        .l()
-        .map_err(|e| format!("getClassLoader returned invalid object: {e:?}"))?;
-
-    let name = env
-        .new_string(dotted_name)
-        .map_err(|e| format!("new_string({dotted_name}) failed: {e:?}"))?;
-
-    let class_object = env
-        .call_method(
-            &loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[JValue::Object(&JObject::from(name))],
-        )
-        .map_err(|e| format!("ClassLoader.loadClass({dotted_name}) failed: {e:?}"))?
-        .l()
-        .map_err(|e| format!("loadClass returned invalid object: {e:?}"))?;
-
-    Ok(JClass::from(class_object))
+    platform_jni::with_activity(f)
 }
 
 fn call_get_string(env: &mut JNIEnv<'_>, object: &JObject<'_>, getter: &str) -> JniResult<String> {
@@ -110,8 +35,7 @@ fn call_get_string(env: &mut JNIEnv<'_>, object: &JObject<'_>, getter: &str) -> 
 
 pub fn discover() -> Vec<Extension> {
     let result = with_env(|env, context| {
-        let class =
-            load_class_with_context_loader(env, &context, "ee.felrax.android.PluginDiscovery")?;
+        let class = platform_jni::find_app_class(env, "ee.felrax.android.PluginDiscovery")?;
 
         let array_object = env
             .call_static_method(
@@ -185,8 +109,7 @@ pub fn is_running(extension_id: &str) -> bool {
 
 fn call_bool_static(method: &str, signature: &str, package_name: &str, service_name: &str) -> bool {
     let result = with_env(|env, context| {
-        let class =
-            load_class_with_context_loader(env, &context, "ee.felrax.android.PluginDiscovery")?;
+        let class = platform_jni::find_app_class(env, "ee.felrax.android.PluginDiscovery")?;
 
         let package_name = env
             .new_string(package_name)
