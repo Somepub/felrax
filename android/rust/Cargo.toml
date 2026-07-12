@@ -6,11 +6,11 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-galileo = { workspace = true, features = ["wgpu","winit","fontconfig-dlopen", "rustybuzz"] }
-galileo-types = { workspace = true }
-galileo-egui = { workspace = true  }
-felrax-egui = {workspace = true}
-felrax-core = { workspace = true }
+galileo = { path = "../../galileo/galileo", features = ["wgpu","winit","fontconfig-dlopen", "rustybuzz"] }
+felrax-core = { path = "../../crates/felrax-core" }
+felrax-egui = { path = "../../crates/felrax-egui" }
+galileo-types = { path = "../../galileo/galileo-types" }
+galileo-egui = { path = "../../galileo/galileo-egui" }
 
 parking_lot = "0.12"
 eframe = { version = "=0.34.1", default-features = false, features = ["wgpu", "android-native-activity"]}

@@ -9,10 +9,10 @@ members = [
     "server",
     "desktop",
     "desktop/plugins/felrax-desktop-network-plugin",
+    "android/rust",
 ]
 
 exclude = [
-    "android",
     "galileo",
 ]
 
