@@ -2,6 +2,7 @@ use crate::{
     map::{BaseTile, switch_base_layer},
     storage::AppStorage,
     ui::{
+        components::ComponentIcons,
         get_main_frame,
         panels::{
             CameraFeedPanel, FeatureToolsPanel, GroupsPanel, PluginsPanel, SettingsPanel,
@@ -63,7 +64,7 @@ impl FelraxUi {
         log::info!("Starting Felrax UI");
 
         egui_extras::install_image_loaders(&cc.egui_ctx);
-        MenuToolbar::install_fonts(&cc.egui_ctx);
+        ComponentIcons::install_fonts(&cc.egui_ctx);
 
         let storage: AppStorage = cc
             .storage

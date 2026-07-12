@@ -147,6 +147,11 @@ impl GroupsPanel {
 
         passphrase_row(ui, theme, &mut new_pass, &mut show_pass);
 
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(new_pass_id, new_pass.clone());
+            data.insert_temp(show_pass_id, show_pass);
+        });
+
         ui.add_space(S6);
 
         let pass_valid = new_pass.chars().count() >= MIN_PASSPHRASE_LENGTH;
@@ -306,7 +311,7 @@ fn passphrase_row(
         theme,
         FieldRow::new("Passphrase").label_width(94.0).height(38.0),
         |ui| {
-            let input_w = (ui.available_width() - 42.0).max(80.0);
+            let input_w = (ui.available_width() - 78.0).max(80.0);
 
             let input_kind = if *show_pass {
                 InputKind::Text
@@ -326,28 +331,43 @@ fn passphrase_row(
                 passphrase,
             );
 
-            let button_rect = eframe::egui::Rect::from_min_size(
-                eframe::egui::pos2(ui.cursor().min.x + 6.0, ui.cursor().min.y),
-                eframe::egui::vec2(34.0, 34.0),
+            let btn_y = ui.cursor().min.y + 2.0;
+            let eye_rect = eframe::egui::Rect::from_min_size(
+                eframe::egui::pos2(ui.cursor().min.x + 4.0, btn_y),
+                eframe::egui::vec2(30.0, 30.0),
             );
-
-            let icon = if *show_pass {
-                UiIcon::EyeSlash
-            } else {
-                UiIcon::Eye
-            };
 
             if ComponentButtons::icon_button(
                 ui,
-                button_rect,
+                eye_rect,
                 theme,
-                icon,
-                eframe::egui::Id::new("groups_panel_passphrase_visibility"),
+                if *show_pass {
+                    UiIcon::EyeSlash
+                } else {
+                    UiIcon::Eye
+                },
+                eframe::egui::Id::new("groups_show_pass"),
             ) {
                 *show_pass = !*show_pass;
             }
 
-            ui.allocate_exact_size(eframe::egui::vec2(42.0, 34.0), eframe::egui::Sense::hover());
+            let reload_rect = eframe::egui::Rect::from_min_size(
+                eframe::egui::pos2(eye_rect.right() + 2.0, btn_y),
+                eframe::egui::vec2(30.0, 30.0),
+            );
+
+            if ComponentButtons::icon_button(
+                ui,
+                reload_rect,
+                theme,
+                UiIcon::Refresh,
+                eframe::egui::Id::new("groups_regen_pass"),
+            ) {
+                *passphrase = generate_passphrase(24);
+                changed = true;
+            }
+
+            ui.allocate_exact_size(eframe::egui::vec2(74.0, 34.0), eframe::egui::Sense::hover());
         },
     );
 

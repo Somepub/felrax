@@ -3,9 +3,9 @@
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::{
-    map::handler::{
-        drawing::create_draw_handler, marker::create_marker_handler,
-        milgraphic::create_graphic_handler, selection::create_selection_handler,
+    map::{
+        create_draw_handler, create_graphic_handler, create_marker_handler,
+        create_selection_handler,
     },
     platform::{
         extensions::android as android_extensions,

@@ -1,4 +1,6 @@
-use eframe::egui::{Color32, Context, Pos2, RichText, TextStyle, TextWrapMode, Ui, WidgetText};
+use eframe::egui::{
+    Color32, Context, FontDefinitions, Pos2, RichText, TextStyle, TextWrapMode, Ui, WidgetText,
+};
 use egui_phosphor_icons::{add_fonts, icons};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -73,7 +75,7 @@ pub struct ComponentIcons;
 
 impl ComponentIcons {
     pub fn install_fonts(ctx: &Context) {
-        let mut fonts = eframe::egui::FontDefinitions::default();
+        let mut fonts = FontDefinitions::default();
         add_fonts(&mut fonts);
         ctx.set_fonts(fonts);
     }

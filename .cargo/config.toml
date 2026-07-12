@@ -1,0 +1,8 @@
+[target.aarch64-linux-android]
+linker = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android26-clang.cmd"
+ar = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+
+[env]
+CC_aarch64_linux_android = { value = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android26-clang.cmd", force = true }
+CXX_aarch64_linux_android = { value = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android26-clang++.cmd", force = true }
+AR_aarch64_linux_android = { value = "C:/Users/godhaze/AppData/Local/Android/Sdk/ndk/30.0.14904198/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe", force = true }

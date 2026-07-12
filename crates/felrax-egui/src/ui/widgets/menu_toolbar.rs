@@ -59,10 +59,6 @@ impl MenuToolbar {
         }
     }
 
-    pub fn install_fonts(ctx: &eframe::egui::Context) {
-        ComponentIcons::install_fonts(ctx);
-    }
-
     pub fn show(&self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let active_panel = self.ui_state.read().active_panel();
