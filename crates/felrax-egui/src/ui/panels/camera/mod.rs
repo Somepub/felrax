@@ -234,13 +234,42 @@ impl CameraPanel {
         self.push_camera_settings();
         self.clamp_fps();
 
-        let response = PanelShell::new("camera_feed_panel")
+        let shell = PanelShell::new("camera_feed_panel")
             .title("Camera Feed")
             .subtitle(self.tab.subtitle())
-            .icon(UiIcon::Camera)
-            .show(ui, |ui, theme| {
-                self.show_body(ui, theme);
-            });
+            .icon(UiIcon::Camera);
+
+        let mut toggle_stream = false;
+        let response = if self.tab == CameraTab::Stream {
+            let streaming = self.streaming;
+            shell.show_with_footer(
+                ui,
+                |ui, theme| self.show_body(ui, theme),
+                |ui, theme| {
+                    let label = if streaming {
+                        "Stop Streaming"
+                    } else {
+                        "Start Streaming"
+                    };
+                    let color = if streaming {
+                        Color32::from_rgb(200, 60, 60)
+                    } else {
+                        Color32::from_rgb(60, 160, 60)
+                    };
+                    toggle_stream = stream_button(ui, theme, label, color);
+                },
+            )
+        } else {
+            shell.show(ui, |ui, theme| self.show_body(ui, theme))
+        };
+
+        if toggle_stream {
+            if self.streaming {
+                self.stop_streaming();
+            } else {
+                self.start_streaming();
+            }
+        }
 
         if response.close_clicked {
             self.menu_state.write().show_camera_feed = false;
@@ -351,10 +380,6 @@ impl CameraPanel {
             self.camera_source_controls(ui, theme);
         });
 
-        ui.add_space(S14);
-
-        self.stream_toggle_button(ui, theme);
-
         if self.streaming {
             self.preview_section(ui, theme);
         }
@@ -403,28 +428,6 @@ impl CameraPanel {
                     }
                 },
             );
-        }
-    }
-
-    fn stream_toggle_button(&mut self, ui: &mut Ui, theme: UiTheme) {
-        let label = if self.streaming {
-            "Stop Streaming"
-        } else {
-            "Start Streaming"
-        };
-
-        let color = if self.streaming {
-            Color32::from_rgb(200, 60, 60)
-        } else {
-            Color32::from_rgb(60, 160, 60)
-        };
-
-        if stream_button(ui, theme, label, color) {
-            if self.streaming {
-                self.stop_streaming();
-            } else {
-                self.start_streaming();
-            }
         }
     }
 

@@ -337,21 +337,13 @@ where
         }
 
         let mut selected_online_tile = None;
-        let active_label = online_tile_label(self.current).unwrap_or("Unknown");
-
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
             .subtitle("Choose an online or offline basemap")
             .icon(UiIcon::Stack)
-            .show_with_footer(
-                ui,
-                |ui, theme| {
-                    selected_online_tile = self.show_body(ui, theme);
-                },
-                |ui, theme| {
-                    footer(ui, theme, active_label);
-                },
-            );
+            .show(ui, |ui, theme| {
+                selected_online_tile = self.show_body(ui, theme);
+            });
 
         if response.close_clicked {
             self.menu_state.write().show_tiles_overlay = false;
@@ -1023,12 +1015,8 @@ fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
 
     ui.painter().rect_filled(rect, R8, fill);
 
-    ui.painter().rect_stroke(
-        rect,
-        8.0,
-        Stroke::new(SW, theme.border),
-        StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect_stroke(rect, 8.0, Stroke::new(SW, theme.border), StrokeKind::Inside);
 
     ui.painter().text(
         rect.center(),
@@ -1039,30 +1027,6 @@ fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
     );
 
     response.clicked()
-}
-
-fn footer(ui: &mut Ui, theme: UiTheme, active_label: &str) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Active basemap:")
-                .size(FS)
-                .color(theme.text_muted),
-        );
-
-        ui.label(
-            RichText::new(active_label)
-                .size(FS)
-                .strong()
-                .color(theme.text),
-        );
-    });
-}
-
-fn online_tile_label(tile: BaseTile) -> Option<&'static str> {
-    ONLINE_TILES
-        .iter()
-        .find(|entry| entry.tile == tile)
-        .map(|entry| entry.label)
 }
 
 fn size_label(size_mb: u64) -> String {

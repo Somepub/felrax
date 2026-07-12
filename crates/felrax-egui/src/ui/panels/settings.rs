@@ -7,7 +7,7 @@ use crate::ui::{
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    pos2, vec2, Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
 use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
 
@@ -15,7 +15,7 @@ use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
 use felrax_core::profile::ScreenOrientation;
 
 #[cfg(target_os = "android")]
-use felrax_core::util::orientation::set_orientation;
+use felrax_core::platform::orientation::set_orientation;
 
 pub struct SettingsPanel {
     menu_state: UiStateHandle,

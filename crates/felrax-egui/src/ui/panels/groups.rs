@@ -62,15 +62,9 @@ impl GroupsPanel {
             .title("Groups")
             .subtitle(subtitle)
             .icon(UiIcon::Users)
-            .show_with_footer(
-                ui,
-                |ui, theme| {
-                    self.show_body(ui, theme);
-                },
-                |ui, theme| {
-                    footer_hint(ui, theme);
-                },
-            );
+            .show(ui, |ui, theme| {
+                self.show_body(ui, theme);
+            });
 
         if response.close_clicked {
             self.menu_state.write().show_groups = false;
@@ -278,6 +272,9 @@ impl GroupsPanel {
                 changed = true;
             }
         }
+
+        ui.add_space(S18);
+        footer_hint(ui, theme);
 
         if changed {
             drop(profile);
