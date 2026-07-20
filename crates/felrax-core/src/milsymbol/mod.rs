@@ -352,6 +352,145 @@ impl From<&MilSymbolTextState> for TextFields {
     }
 }
 
+impl MilSymbolTextState {
+    pub fn to_map(&self) -> std::collections::HashMap<String, String> {
+        let mut fields = std::collections::HashMap::new();
+
+        macro_rules! insert {
+            ($($name:ident),* $(,)?) => {
+                $(if !self.$name.is_empty() {
+                    fields.insert(stringify!($name).to_string(), self.$name.clone());
+                })*
+            };
+        }
+
+        insert!(
+            quantity,
+            reinforced_reduced,
+            staff_comments,
+            additional_information,
+            evaluation_rating,
+            combat_effectiveness,
+            signature_equipment,
+            higher_formation,
+            hostile,
+            iff_sif,
+            sigint,
+            unique_designation,
+            type_,
+            dtg,
+            altitude_depth,
+            location,
+            speed,
+            special_headquarters,
+            platform_type,
+            equipment_teardown_time,
+            common_identifier,
+            auxiliary_equipment_indicator,
+            headquarters_element,
+            installation_composition,
+            guarded_unit,
+            special_designator,
+        );
+
+        fields
+    }
+
+    pub fn from_map(fields: &std::collections::HashMap<String, String>) -> Self {
+        let mut state = Self::default();
+
+        macro_rules! assign {
+            ($($name:ident),* $(,)?) => {
+                $(if let Some(value) = fields.get(stringify!($name)) {
+                    state.$name = value.clone();
+                })*
+            };
+        }
+
+        assign!(
+            quantity,
+            reinforced_reduced,
+            staff_comments,
+            additional_information,
+            evaluation_rating,
+            combat_effectiveness,
+            signature_equipment,
+            higher_formation,
+            hostile,
+            iff_sif,
+            sigint,
+            unique_designation,
+            type_,
+            dtg,
+            altitude_depth,
+            location,
+            speed,
+            special_headquarters,
+            platform_type,
+            equipment_teardown_time,
+            common_identifier,
+            auxiliary_equipment_indicator,
+            headquarters_element,
+            installation_composition,
+            guarded_unit,
+            special_designator,
+        );
+
+        state
+    }
+}
+
+impl TextFields {
+    pub fn from_map(fields: &std::collections::HashMap<String, String>) -> Self {
+        let get = |name: &str| fields.get(name).filter(|value| !value.is_empty()).cloned();
+
+        Self {
+            quantity: get("quantity"),
+            reinforced_reduced: get("reinforced_reduced"),
+            staff_comments: get("staff_comments"),
+            additional_information: get("additional_information"),
+            evaluation_rating: get("evaluation_rating"),
+            combat_effectiveness: get("combat_effectiveness"),
+            signature_equipment: get("signature_equipment"),
+            higher_formation: get("higher_formation"),
+            hostile: get("hostile"),
+            iff_sif: get("iff_sif"),
+            sigint: get("sigint"),
+            unique_designation: get("unique_designation"),
+            type_: get("type_"),
+            dtg: get("dtg"),
+            altitude_depth: get("altitude_depth"),
+            location: get("location"),
+            speed: get("speed"),
+            special_headquarters: get("special_headquarters"),
+            platform_type: get("platform_type"),
+            equipment_teardown_time: get("equipment_teardown_time"),
+            common_identifier: get("common_identifier"),
+            auxiliary_equipment_indicator: get("auxiliary_equipment_indicator"),
+            headquarters_element: get("headquarters_element"),
+            installation_composition: get("installation_composition"),
+            guarded_unit: get("guarded_unit"),
+            special_designator: get("special_designator"),
+        }
+    }
+}
+
+impl DStandard {
+    pub const fn wire_value(self) -> u32 {
+        match self {
+            Self::App6D => 0,
+            Self::MilStd2525D => 1,
+        }
+    }
+
+    pub const fn from_wire_value(value: u32) -> Self {
+        match value {
+            1 => Self::MilStd2525D,
+            _ => Self::App6D,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MilSymbolBuilderState {
     pub standard: DStandard,

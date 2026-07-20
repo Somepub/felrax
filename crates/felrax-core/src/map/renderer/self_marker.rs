@@ -1,9 +1,9 @@
 use crate::map::{
+    MapSymbolSize,
     renderer::{
         layers::{LayerRegistry, SelfMarkerLayer},
         symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
     },
-    screen_points_to_symbol_diameter_px,
 };
 use galileo::{
     Map as GalileoMap,
@@ -52,14 +52,7 @@ impl SelfMarkerRenderer {
             return false;
         }
 
-        #[cfg(not(target_os = "android"))]
-        let symbol_diameter_points = 9.0;
-
-        #[cfg(target_os = "android")]
-        let symbol_diameter_points = 6.5;
-
-        let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
-
+        let size_px = MapSymbolSize::GpsMarker.physical_pixels(map);
         let symbol = ArrowPointSymbol::new(size_px, self.heading_idx.clone());
 
         let layer = layers.ensure_self_marker_layer(map, symbol);
@@ -118,5 +111,38 @@ impl SelfMarkerRenderer {
         layer.write().update_feature(id);
 
         true
+    }
+
+    pub fn hit_test(&self, map: &GalileoMap, screen_pos: Point2<f64>) -> bool {
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(feature_id) = self.feature_id else {
+            return false;
+        };
+        let layer = layer.read();
+        let Some(feature) = layer.features().get(feature_id) else {
+            return false;
+        };
+        let Geom::Point(point) = feature.geom else {
+            return false;
+        };
+        let Some(screen_anchor) = map.view().map_to_screen(point) else {
+            return false;
+        };
+
+        let dx = screen_pos.x() - screen_anchor.x();
+        let dy = screen_pos.y() - screen_anchor.y();
+        let distance = (dx * dx + dy * dy).sqrt();
+        let hit_radius = MapSymbolSize::GpsMarker.points() as f64 * 1.5;
+
+        if distance <= hit_radius {
+            log::info!(
+                "Self-marker hit-test matched click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}"
+            );
+            true
+        } else {
+            false
+        }
     }
 }

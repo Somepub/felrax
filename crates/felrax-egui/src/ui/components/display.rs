@@ -76,11 +76,7 @@ impl ComponentDisplay {
 
             ui.add_space(6.0);
 
-            ui.label(
-                RichText::new(content.body)
-                    .size(FS)
-                    .color(theme.text_muted),
-            );
+            ui.label(RichText::new(content.body).size(FS).color(theme.text_muted));
         });
     }
 
@@ -110,11 +106,7 @@ impl ComponentDisplay {
 
                     ui.add_space(4.0);
 
-                    ui.label(
-                        RichText::new(content.body)
-                            .size(FS)
-                            .color(theme.text_muted),
-                    );
+                    ui.label(RichText::new(content.body).size(FS).color(theme.text_muted));
                 });
             });
     }

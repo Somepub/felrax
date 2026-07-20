@@ -71,6 +71,7 @@ impl FloatingWindowSpec {
 pub struct FloatingWindowResult {
     pub shown: bool,
     pub expanded: bool,
+    pub close_clicked: bool,
 }
 
 pub struct ComponentWindows;
@@ -81,8 +82,10 @@ impl ComponentWindows {
         spec: FloatingWindowSpec,
         add_contents: impl FnOnce(&mut Ui),
     ) -> FloatingWindowResult {
+        let mut open = true;
         let response = Window::new(RichText::new(spec.title).size(FM).strong())
             .id(spec.id)
+            .open(&mut open)
             .collapsible(spec.collapsible)
             .resizable(spec.resizable)
             .default_pos(spec.pos)
@@ -100,12 +103,14 @@ impl ComponentWindows {
             return FloatingWindowResult {
                 shown: false,
                 expanded: false,
+                close_clicked: !open,
             };
         };
 
         FloatingWindowResult {
             shown: true,
             expanded: response.inner.is_some(),
+            close_clicked: !open,
         }
     }
 }

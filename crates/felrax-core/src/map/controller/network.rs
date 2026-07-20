@@ -3,7 +3,7 @@ use crate::{
     felrax_message::{Envelope, command::Cmd, envelope::Body::Command},
     group,
     map::{
-        MapError,
+        MapError, MapObjectInfo,
         controller::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
@@ -72,7 +72,10 @@ impl NetworkReceiver for MapController {
                     feature.geom.as_ref()
                 );
 
-                self.receive_feature(map, feature, false)
+                let info = network_feature_info(feature.clone(), &env_clone, &self.profile);
+                let result = self.receive_feature(map, feature, false)?;
+                self.map_state.read().object_info.write().upsert(info);
+                Ok(result)
             }
 
             Some(Cmd::UpdateFeature(update)) => {
@@ -84,14 +87,29 @@ impl NetworkReceiver for MapController {
                     feature.geom.as_ref()
                 );
 
-                self.receive_feature(map, feature, false)
+                let info = network_feature_info(feature.clone(), &env_clone, &self.profile);
+                let result = self.receive_feature(map, feature, false)?;
+                self.map_state.read().object_info.write().upsert(info);
+                Ok(result)
             }
 
-            Some(Cmd::RemoveFeature(rem)) => self.remove_feature(map, rem.uid, false),
+            Some(Cmd::RemoveFeature(rem)) => {
+                let result = self.remove_feature(map, rem.uid.clone(), false)?;
+                self.map_state.read().object_info.write().remove(&rem.uid);
+                Ok(result)
+            }
 
             Some(Cmd::UpdatePli(update)) => {
                 let location = update.location.ok_or(EnvelopeError::InvalidCommand)?;
-                let pos = location.pos.ok_or(EnvelopeError::MissingPosition)?;
+                let pos = location
+                    .pos
+                    .as_ref()
+                    .ok_or(EnvelopeError::MissingPosition)?;
+
+                let own_uid = &self.profile.read().identity.uid;
+                if location.uid == *own_uid {
+                    return Ok(ControllerResult::unchanged());
+                }
 
                 log::debug!(
                     "receive_network UpdatePli uid={} callsign={} lat={} lon={}",
@@ -105,13 +123,23 @@ impl NetworkReceiver for MapController {
                     map,
                     &self.map_state,
                     RenderEvent::PliLocation(PliLocationUpdate {
-                        uid: location.uid,
-                        callsign: location.callsign,
+                        uid: location.uid.clone(),
+                        callsign: location.callsign.clone(),
                         lat: pos.lat,
                         lon: pos.lon,
                         ts: location.ts,
                     }),
                 )?;
+
+                let own_uid = self.profile.read().identity.uid.clone();
+                let info = MapObjectInfo::pli(
+                    location,
+                    envelope_timestamp(&env_clone),
+                    env_clone.sender_uid.clone(),
+                    vec![env_clone.group],
+                    env_clone.sender_uid == own_uid,
+                );
+                self.map_state.read().object_info.write().upsert(info);
 
                 Ok(ControllerResult {
                     map_changed: render.map_changed,
@@ -145,4 +173,26 @@ impl NetworkReceiver for MapController {
             }
         }
     }
+}
+
+fn network_feature_info(
+    feature: crate::felrax_message::Feature,
+    env: &Envelope,
+    profile: &crate::profile::ProfileHandle,
+) -> MapObjectInfo {
+    let own_uid = profile.read().identity.uid.clone();
+    MapObjectInfo::feature(
+        feature,
+        envelope_timestamp(env),
+        env.sender_uid.clone(),
+        vec![env.group],
+        env.sender_uid == own_uid,
+    )
+}
+
+fn envelope_timestamp(env: &Envelope) -> u64 {
+    env.ts
+        .as_ref()
+        .map(|timestamp| timestamp.seconds.max(0) as u64)
+        .unwrap_or_default()
 }

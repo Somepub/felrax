@@ -6,7 +6,7 @@ use eframe::egui::{
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{ChatInput, ChatMessage, MapStateHandle, lat_lon_to_web_mercator},
-    util::time::{format_device_last_report, format_msg_time},
+    time::{format_device_last_report, format_msg_time},
 };
 use galileo::Map;
 use galileo_types::cartesian::CartesianPoint2d as _;
@@ -80,6 +80,11 @@ impl Chat {
                 self.show_window_body(ui, &uid, &messages);
             },
         );
+
+        if result.close_clicked {
+            self.dispatcher.dispatch_chat(ChatInput::Close);
+            return;
+        }
 
         if result.expanded && is_unread {
             self.dispatcher

@@ -7,6 +7,8 @@ use eframe::egui::{
 };
 
 pub const DEFAULT_PANEL_W: f32 = 572.0;
+#[cfg(target_os = "android")]
+pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
 #[cfg(not(target_os = "android"))]
 pub const DEFAULT_HEADER_H: f32 = 76.0;
 #[cfg(target_os = "android")]
@@ -404,7 +406,7 @@ impl ResponsivePanel {
             )
         } else {
             #[cfg(target_os = "android")]
-            let width = screen.width() * 0.55;
+            let width = screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION;
             #[cfg(not(target_os = "android"))]
             let width = self.width.min(screen.width());
 

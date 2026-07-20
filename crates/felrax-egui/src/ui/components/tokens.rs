@@ -10,6 +10,7 @@ pub(crate) const S4: f32 = 4.0;
 pub(crate) const S6: f32 = 6.0;
 pub(crate) const S8: f32 = 8.0;
 pub(crate) const S10: f32 = 10.0;
+pub(crate) const S11: f32 = 11.0;
 pub(crate) const S12: f32 = 12.0;
 pub(crate) const S14: f32 = 14.0;
 pub(crate) const S16: f32 = 16.0;

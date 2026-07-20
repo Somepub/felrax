@@ -9,6 +9,7 @@ pub enum Panel {
     Plugins,
     Groups,
     Settings,
+    ObjectInfo,
 }
 
 #[derive(Clone, Debug)]
@@ -20,6 +21,7 @@ pub struct UiState {
     pub show_plugins_selection: bool,
     pub show_groups: bool,
     pub show_settings: bool,
+    pub show_object_info: bool,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -40,6 +42,7 @@ impl UiState {
             show_plugins_selection: false,
             show_groups: false,
             show_settings: false,
+            show_object_info: false,
         }
     }
 
@@ -56,6 +59,8 @@ impl UiState {
             Some(Panel::Groups)
         } else if self.show_settings {
             Some(Panel::Settings)
+        } else if self.show_object_info {
+            Some(Panel::ObjectInfo)
         } else {
             None
         }
@@ -95,6 +100,9 @@ impl UiState {
             Panel::Settings => {
                 self.show_settings = true;
             }
+            Panel::ObjectInfo => {
+                self.show_object_info = true;
+            }
         }
     }
 
@@ -119,6 +127,9 @@ impl UiState {
             Panel::Settings => {
                 self.show_settings = false;
             }
+            Panel::ObjectInfo => {
+                self.show_object_info = false;
+            }
         }
     }
 
@@ -130,5 +141,6 @@ impl UiState {
         self.show_plugins_selection = false;
         self.show_groups = false;
         self.show_settings = false;
+        self.show_object_info = false;
     }
 }

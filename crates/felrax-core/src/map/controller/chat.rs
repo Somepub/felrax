@@ -6,7 +6,7 @@ use crate::{
         controller::{ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver},
     },
-    util::time::now_ts,
+    time::now_ts,
 };
 use galileo::Map;
 

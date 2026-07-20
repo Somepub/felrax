@@ -1,10 +1,10 @@
-﻿use crate::dispatcher::DispatcherHandle;
+use crate::dispatcher::DispatcherHandle;
 use crate::envelope::EnvelopeBuilder;
 use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
     felrax_message::{Dot, MilSymbol, Rgba, Style, feature::Geom},
-    map::controller::FeatureInput,
+    map::{MapSymbolSize, controller::FeatureInput},
 };
 use egui::Color32;
 use galileo::{
@@ -120,14 +120,19 @@ impl UserEventHandler for MarkerHandler {
             return EventPropagation::Propagate;
         };
 
-        let (mode, sidc, style) = {
+        let (mode, sidc, style, milsymbol_builder) = {
             let meta = self.marker_meta.read();
 
             if meta.mode == MarkerMode::None {
                 return EventPropagation::Propagate;
             }
 
-            (meta.mode, meta.sidc.clone(), meta.style.clone())
+            (
+                meta.mode,
+                meta.sidc.clone(),
+                meta.style.clone(),
+                meta.milsymbol_builder.clone(),
+            )
         };
 
         let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
@@ -143,13 +148,19 @@ impl UserEventHandler for MarkerHandler {
                 EnvelopeBuilder::feature_build((lat, lon), geom, Some(dot_style(style.color)))
             }
 
-            MarkerMode::MilSymbol => EnvelopeBuilder::feature_build(
-                (lat, lon),
-                Geom::Milsymbol(MilSymbol {
-                    sidc: sidc.unwrap_or_default(),
-                }),
-                None,
-            ),
+            MarkerMode::MilSymbol => {
+                let builder = milsymbol_builder.unwrap_or_default();
+
+                EnvelopeBuilder::feature_build(
+                    (lat, lon),
+                    Geom::Milsymbol(MilSymbol {
+                        sidc: sidc.unwrap_or_default(),
+                        text_fields: builder.text.to_map(),
+                        standard: builder.standard.wire_value(),
+                    }),
+                    None,
+                )
+            }
 
             MarkerMode::Text => {
                 return EventPropagation::Stop;
@@ -171,7 +182,7 @@ fn dot_style(color: Color32) -> Style {
     Style {
         rgba: Some(color_to_rgba(color)),
         stroke: 2.0,
-        size: 10.0,
+        size: MapSymbolSize::FeatureDot.points(),
         fill: false,
         fill_rgba: None,
     }

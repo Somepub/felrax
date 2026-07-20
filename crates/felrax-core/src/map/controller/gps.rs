@@ -1,6 +1,7 @@
 use crate::{
+    felrax_message::{Pli, Point},
     map::{
-        MapError,
+        MapError, MapObjectInfo,
         controller::{ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver},
     },
@@ -27,7 +28,30 @@ impl GpsReceiver for MapController {
             *state.current_gps.write() = Some(gps.clone());
         }
 
-        self.broadcast_pli(&gps);
+        let self_info = {
+            let profile = self.profile.read();
+            let pli = Pli {
+                uid: profile.identity.uid.clone(),
+                callsign: profile.identity.callsign.clone(),
+                pos: Some(Point {
+                    lat: gps.latitude,
+                    lon: gps.longitude,
+                }),
+                ts: gps.timestamp,
+            };
+
+            MapObjectInfo::self_marker(
+                pli,
+                gps.timestamp,
+                profile.identity.uid.clone(),
+                profile.groups.active_send_groups(),
+            )
+        };
+        self.map_state.read().object_info.write().upsert(self_info);
+
+        if self.pli_report_due(gps.timestamp) {
+            self.broadcast_pli(&gps);
+        }
 
         let render =
             self.renderer

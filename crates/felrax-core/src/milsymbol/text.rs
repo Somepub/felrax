@@ -110,6 +110,7 @@ impl<'a> ModifierCtx<'a> {
             &tf.signature_equipment,
             &tf.hostile,
             &tf.iff_sif,
+            &tf.sigint,
         ]);
 
         let lx = geom_bbox.x1() - gap;

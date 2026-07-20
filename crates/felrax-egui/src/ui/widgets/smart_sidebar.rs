@@ -14,7 +14,7 @@ use felrax_core::{
     map::{
         FeatureInput, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba, web_mercator_to_lat_lon,
     },
-    milsymbol::{DStandard, MilSymbol, MilSymbolOptions},
+    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, MilSymbolTextState},
 };
 use galileo::Map;
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,10 @@ pub struct SmartSidebarItem {
     pub label: String,
     #[serde(default)]
     pub sidc: Option<String>,
+    #[serde(default)]
+    pub text_fields: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub standard: u32,
 }
 
 impl SmartSidebarItem {
@@ -111,6 +115,8 @@ impl SmartSidebarItem {
             } else {
                 Some(payload.sidc.clone())
             },
+            text_fields: payload.text_fields.clone(),
+            standard: payload.standard,
         }
     }
 }
@@ -372,6 +378,8 @@ impl SmartSidebar {
                     let payload = MilSymbolDragPayload {
                         sidc: item.sidc.clone().unwrap_or_default(),
                         label: item.label.clone(),
+                        text_fields: item.text_fields.clone(),
+                        standard: item.standard,
                     };
 
                     let response = ui.dnd_drag_source(
@@ -595,11 +603,17 @@ impl SmartSidebarWidget {
         let selection = SmartSidebar::new("smart_sidebar_main").show(ui, &mut settings, &mut items);
 
         if let Some(index) = selection.item_index {
-            if let Some(sidc) = items.get(index).and_then(|item| item.sidc.clone()) {
-                let mut meta = marker_meta.write();
+            if let Some(item) = items.get(index) {
+                if let Some(sidc) = item.sidc.clone() {
+                    let mut meta = marker_meta.write();
+                    let mut builder = meta.milsymbol_builder.clone().unwrap_or_default();
 
-                meta.mode = MarkerMode::MilSymbol;
-                meta.sidc = Some(sidc);
+                    meta.mode = MarkerMode::MilSymbol;
+                    meta.sidc = Some(sidc);
+                    builder.standard = DStandard::from_wire_value(item.standard);
+                    builder.text = MilSymbolTextState::from_map(&item.text_fields);
+                    meta.milsymbol_builder = Some(builder);
+                }
             }
         }
 
@@ -638,6 +652,8 @@ impl SmartSidebarWidget {
             (lat, lon),
             Geom::Milsymbol(FeatureMilSymbol {
                 sidc: payload.sidc.clone(),
+                text_fields: payload.text_fields.clone(),
+                standard: payload.standard,
             }),
             None,
         );
@@ -679,7 +695,7 @@ fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     let symbol = MilSymbol::with_options(sidc, options);
     let svg = symbol.as_svg();
 
-    let image = rasterize_symbol_rgba(&svg, render_size, render_size)
+    let image = rasterize_symbol_rgba(&svg, render_size, render_size, ui.ctx().pixels_per_point())
         .map(|rendered| {
             ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
         })

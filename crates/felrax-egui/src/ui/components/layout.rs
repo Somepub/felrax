@@ -30,12 +30,7 @@ impl ComponentLayout {
     }
 
     pub fn section_title(ui: &mut Ui, theme: UiTheme, title: &str) {
-        ui.label(
-            RichText::new(title)
-                .size(FS)
-                .strong()
-                .color(theme.section),
-        );
+        ui.label(RichText::new(title).size(FS).strong().color(theme.section));
     }
 
     pub fn section_header(ui: &mut Ui, theme: UiTheme, header: SectionHeader) {

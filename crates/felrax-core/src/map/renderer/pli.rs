@@ -1,10 +1,10 @@
 use crate::map::{
+    MapSymbolSize,
     pli::{PliLocationUpdate, PliRecord},
     renderer::{
         layers::{LayerRegistry, PliLayer},
         symbols::pli_point::PliArrowSymbol,
     },
-    screen_points_to_symbol_diameter_px,
 };
 use egui::ahash::{HashMap, HashMapExt as _};
 use galileo::{
@@ -54,9 +54,10 @@ impl PliRenderer {
             return false;
         }
 
-        let symbol_diameter_points = 7.0;
-        let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
-        let symbol = PliArrowSymbol::new(size_px);
+        let size_px = MapSymbolSize::PliMarker.physical_pixels(map);
+        let label_size_px = MapSymbolSize::PliLabel.physical_pixels(map);
+        let label_outline_px = MapSymbolSize::PliLabelOutline.physical_pixels(map);
+        let symbol = PliArrowSymbol::new(size_px, label_size_px, label_outline_px);
 
         let layer = layers.ensure_pli_layer(map, symbol);
 
@@ -176,12 +177,16 @@ impl PliRenderer {
         true
     }
 
-    pub fn hit_test(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Option<String> {
+    pub fn hit_test_all(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Vec<String> {
         let Some(layer) = &self.layer else {
-            return None;
+            log::info!("PLI hit-test skipped because the PLI layer is not initialized");
+            return Vec::new();
         };
 
         let layer = layer.read();
+        let hit_radius = MapSymbolSize::PliMarker.points() as f64 * 1.5;
+        let mut closest: Option<(&str, Point2, f64)> = None;
+        let mut hits = Vec::new();
 
         for (uid, feature_id) in &self.features {
             let Some(feature) = layer.features().get(*feature_id) else {
@@ -196,21 +201,37 @@ impl PliRenderer {
                 continue;
             };
 
-            #[cfg(target_os = "android")]
-            let hit_radius = 24.0_f64;
-
-            #[cfg(not(target_os = "android"))]
-            let hit_radius = 10.0_f64;
-
             let dx = screen_pos.x() - screen_anchor.x();
             let dy = screen_pos.y() - screen_anchor.y();
+            let distance = (dx * dx + dy * dy).sqrt();
 
-            if (dx * dx + dy * dy).sqrt() <= hit_radius {
-                return Some(uid.clone());
+            if distance <= hit_radius {
+                log::info!(
+                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}"
+                );
+                hits.push((uid.clone(), distance));
+            }
+
+            if closest
+                .as_ref()
+                .is_none_or(|(_, _, closest_distance)| distance < *closest_distance)
+            {
+                closest = Some((uid, screen_anchor, distance));
             }
         }
 
-        None
+        if hits.is_empty()
+            && let Some((uid, anchor, distance)) = closest
+        {
+            log::info!(
+                "PLI hit-test missed; nearest uid={uid}, click={screen_pos:?}, anchor={anchor:?}, distance={distance}, radius={hit_radius}"
+            );
+        } else if hits.is_empty() {
+            log::info!("PLI hit-test found no rendered PLI features");
+        }
+
+        hits.sort_by(|left, right| left.1.total_cmp(&right.1));
+        hits.into_iter().map(|(uid, _)| uid).collect()
     }
 
     pub fn invalidate_all(&self) -> bool {

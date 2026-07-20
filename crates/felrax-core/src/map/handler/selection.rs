@@ -7,75 +7,65 @@ use galileo::{
     control::{EventPropagation, UserEvent, UserEventHandler},
 };
 
-pub struct SelectionHandler<F>
-where
-    F: Fn(Vec<String>) + Send + Sync + 'static,
-{
+pub struct SelectionHandler {
     dispatcher: DispatcherHandle,
     renderer: RendererHandle,
-    on_feature_selected: F,
+    self_uid: String,
 }
 
-impl<F> SelectionHandler<F>
-where
-    F: Fn(Vec<String>) + Send + Sync + 'static,
-{
-    pub fn new(
-        dispatcher: DispatcherHandle,
-        renderer: RendererHandle,
-        on_feature_selected: F,
-    ) -> Self {
+impl SelectionHandler {
+    pub fn new(dispatcher: DispatcherHandle, renderer: RendererHandle, self_uid: String) -> Self {
         Self {
             dispatcher,
             renderer,
-            on_feature_selected,
+            self_uid,
         }
     }
 }
 
-impl<F> UserEventHandler for SelectionHandler<F>
-where
-    F: Fn(Vec<String>) + Send + Sync + 'static,
-{
+impl UserEventHandler for SelectionHandler {
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
         let UserEvent::Click(_, click) = event else {
             return EventPropagation::Propagate;
         };
 
-        let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
-            return EventPropagation::Stop;
-        };
+        log::info!(
+            "Map selection click received at screen position {:?}",
+            click.screen_pointer_position
+        );
 
-        let uid = {
+        let uids = {
             let renderer = self.renderer.read();
-            renderer.feature_at_position(map, position)
+            renderer.features_at_screen_position(map, click.screen_pointer_position, &self.self_uid)
         };
 
-        let Some(uid) = uid else {
+        if uids.is_empty() {
+            log::info!(
+                "Map selection found no PLI or feature at screen position {:?}",
+                click.screen_pointer_position
+            );
             self.dispatcher
                 .dispatch_interaction(InteractionInput::ClearSelection);
 
             return EventPropagation::Propagate;
-        };
+        }
 
-        let uids = vec![uid];
+        log::info!("Map selection dispatching selected uids={uids:?}");
 
         self.dispatcher
-            .dispatch_interaction(InteractionInput::Select { uids: uids.clone() });
-
-        (self.on_feature_selected)(uids);
+            .dispatch_interaction(InteractionInput::Select {
+                uids,
+                screen_position: click.screen_pointer_position,
+            });
 
         EventPropagation::Stop
     }
 }
 
-pub fn create_selection_handler<F>(
+pub fn create_selection_handler(
     dispatcher: DispatcherHandle,
     renderer: RendererHandle,
-    on_feature_selected: F,
-) -> SelectionHandler<F>
-where
-    F: Fn(Vec<String>) + Send + Sync + 'static,
-{
-    SelectionHandler::new(dispatcher, renderer, on_feature_selected)
+    self_uid: String,
+) -> SelectionHandler {
+    SelectionHandler::new(dispatcher, renderer, self_uid)
 }

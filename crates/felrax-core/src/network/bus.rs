@@ -3,7 +3,7 @@ use crate::{
     felrax_message::{Ack, Envelope, Version, envelope},
     group::UNSET,
     network::NetworkError,
-    util::time::now_ts,
+    time::now_ts,
 };
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use log::{debug, error};

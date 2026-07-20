@@ -210,12 +210,8 @@ fn close_button(ui: &mut Ui, theme: UiTheme) -> bool {
     };
 
     ui.painter().rect_filled(rect, R7, fill);
-    ui.painter().rect_stroke(
-        rect,
-        7.0,
-        Stroke::new(SW, theme.border),
-        StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect_stroke(rect, 7.0, Stroke::new(SW, theme.border), StrokeKind::Inside);
 
     ui.painter().text(
         rect.center(),

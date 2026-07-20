@@ -178,6 +178,7 @@ impl MapRenderer {
 
         for uid in tick.removed {
             changed |= self.pli.remove(&uid);
+            overlay.read().object_info.write().remove(&uid);
         }
 
         Ok(RenderResult {
@@ -235,19 +236,43 @@ impl MapRenderer {
         true
     }
 
-    pub fn feature_at_position(&self, map: &mut Map, position: Point2) -> Option<String> {
-        let tolerance = map.view().resolution() * 7.0;
+    pub fn features_at_screen_position(
+        &self,
+        map: &mut Map,
+        screen_position: Point2,
+        self_uid: &str,
+    ) -> Vec<String> {
+        let mut hits = Vec::new();
 
-        if let Some(uid) = self.pli.hit_test(map, position) {
-            return Some(uid);
+        if self.self_marker.hit_test(map, screen_position) {
+            log::info!("Selection hit-test matched self marker uid={self_uid}");
+            hits.push(self_uid.to_owned());
         }
+
+        for uid in self.pli.hit_test_all(map, screen_position) {
+            log::info!("Selection hit-test matched PLI uid={uid}");
+            if !hits.contains(&uid) {
+                hits.push(uid);
+            }
+        }
+
+        let Some(position) = map.view().screen_to_map(screen_position) else {
+            log::warn!(
+                "Selection hit-test could not convert screen position {screen_position:?} to map coordinates"
+            );
+            return hits;
+        };
+        let tolerance = map.view().resolution() * 7.0;
 
         if let Some(draw_layer) = self.layers.get_draw_layer() {
             let read = draw_layer.read();
 
             for (feature_id, _) in read.get_features_at(&position, tolerance) {
                 if let Some(uid) = self.feature_uid(feature_id) {
-                    return Some(uid);
+                    log::info!("Selection hit-test matched draw feature uid={uid}");
+                    if !hits.contains(&uid) {
+                        hits.push(uid);
+                    }
                 }
             }
         }
@@ -257,12 +282,21 @@ impl MapRenderer {
 
             for (feature_id, _) in read.get_features_at(&position, tolerance) {
                 if let Some(uid) = self.feature_uid(feature_id) {
-                    return Some(uid);
+                    log::info!("Selection hit-test matched marker feature uid={uid}");
+                    if !hits.contains(&uid) {
+                        hits.push(uid);
+                    }
                 }
             }
         }
 
-        None
+        if hits.is_empty() {
+            log::info!(
+                "Selection hit-test found no match at screen={screen_position:?}, map={position:?}, tolerance={tolerance}"
+            );
+        }
+
+        hits
     }
 
     fn feature_uid(&self, feature_id: FeatureId) -> Option<String> {

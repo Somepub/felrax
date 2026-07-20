@@ -69,7 +69,7 @@ impl Info {
             ui.label(
                 RichText::new(label)
                     .color(Color32::from_gray(160))
-                    .size(11.0),
+                    .size(S11),
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

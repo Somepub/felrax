@@ -21,13 +21,13 @@ pub enum LayerType {
 pub enum ShapeStyle {
     Point {
         color: Color,
-        size: f64,
+        diameter_points: f64,
     },
 
     Polygon {
         fill: Color,
         outline: Color,
-        stroke_width: f64,
+        stroke_width_points: f64,
     },
 
     ScreenCircle {
@@ -40,7 +40,7 @@ pub enum ShapeStyle {
     ScreenImage {
         image: Arc<DecodedImage>,
         anchor: Vector2<f32>,
-        size: Size<u32>,
+        size_px: Size<u32>,
     },
 
     WorldImage {
@@ -75,19 +75,22 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
         bundle: &mut RenderBundle,
     ) {
         match &feature.style {
-            ShapeStyle::Point { color, size } => {
-                let sym = CirclePointSymbol::new(*color, *size);
+            ShapeStyle::Point {
+                color,
+                diameter_points,
+            } => {
+                let sym = CirclePointSymbol::new(*color, *diameter_points);
                 sym.render(feature, geometry, min_resolution, bundle);
             }
 
             ShapeStyle::Polygon {
                 fill,
                 outline,
-                stroke_width,
+                stroke_width_points,
             } => {
                 let sym = SimplePolygonSymbol::new(*fill)
                     .with_stroke_color(*outline)
-                    .with_stroke_width(*stroke_width);
+                    .with_stroke_width(*stroke_width_points);
 
                 sym.render(feature, geometry, min_resolution, bundle);
             }
@@ -115,7 +118,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             ShapeStyle::ScreenImage {
                 image,
                 anchor,
-                size,
+                size_px,
             } => {
                 let Geom::Point(p) = geometry else {
                     return;
@@ -126,7 +129,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                     &MarkerStyle::Image {
                         image: image.clone(),
                         anchor: *anchor,
-                        size: Some(*size),
+                        size: Some(*size_px),
                     },
                 );
             }

@@ -3,6 +3,7 @@ use crate::{
     map::{
         chat::ChatHandle,
         handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
+        object_info::MapObjectInfoStore,
         pli::PliStateHandle,
     },
     platform::gps::GpsStateHandle,
@@ -48,6 +49,8 @@ pub struct MapState {
     pub active_streams: HashMap<String, StreamAnnounce>,
     pub pending_iroh_signals: Vec<WebRtcSignal>,
     pub selected_features: Arc<RwLock<Vec<String>>>,
+    pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
+    pub object_info: Arc<RwLock<MapObjectInfoStore>>,
 }
 
 impl MapState {
@@ -63,6 +66,8 @@ impl MapState {
             active_streams: HashMap::new(),
             pending_iroh_signals: Vec::new(),
             selected_features: Arc::new(RwLock::new(Vec::new())),
+            selection_screen_position: Arc::new(RwLock::new(None)),
+            object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
         }
     }
 }

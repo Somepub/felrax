@@ -1,7 +1,7 @@
 use crate::{
     felrax_message::Feature,
     map::{
-        MapError,
+        MapError, MapObjectInfo,
         chat::ChatMessage,
         controller::{
             ControllerResult, FeatureReceiver as _, MapController, camera::CameraInput,
@@ -9,7 +9,7 @@ use crate::{
         },
         renderer::{RenderEvent, RenderReceiver as _},
     },
-    util::time::now_ts,
+    time::now_ts,
 };
 use galileo::Map;
 use galileo_types::cartesian::Point2;
@@ -32,9 +32,14 @@ pub enum FeatureInput {
 
 #[derive(Debug, Clone)]
 pub enum InteractionInput {
-    Select { uids: Vec<String> },
+    Select {
+        uids: Vec<String>,
+        screen_position: Point2,
+    },
     ClearSelection,
-    SetDraftPoints { points: Vec<Point2> },
+    SetDraftPoints {
+        points: Vec<Point2>,
+    },
     ClearDraftPoints,
 }
 
@@ -67,9 +72,23 @@ impl MapController {
         map: &mut Map,
         feature: Feature,
     ) -> Result<ControllerResult, MapError> {
+        let info = {
+            let profile = self.profile.read();
+            MapObjectInfo::feature(
+                feature.clone(),
+                now_ts().seconds.max(0) as u64,
+                profile.identity.uid.clone(),
+                profile.groups.active_send_groups(),
+                true,
+            )
+        };
+
         self.broadcast_feature_added(feature.clone());
         match self.receive_feature(map, feature, true) {
-            Ok(result) => Ok(result),
+            Ok(result) => {
+                self.map_state.read().object_info.write().upsert(info);
+                Ok(result)
+            }
             Err(err) => {
                 error!("Failed to add feature: {}", err);
                 Err(err)
@@ -79,7 +98,9 @@ impl MapController {
 
     fn delete_feature(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
         self.broadcast_feature_removed(uid.clone());
-        self.remove_feature(map, uid, true)
+        let result = self.remove_feature(map, uid.clone(), true)?;
+        self.map_state.read().object_info.write().remove(&uid);
+        Ok(result)
     }
 
     fn handle_feature(
@@ -99,8 +120,16 @@ impl MapController {
         event: InteractionInput,
     ) -> Result<ControllerResult, MapError> {
         match event {
-            InteractionInput::Select { uids } => {
-                *self.map_state.read().selected_features.write() = uids;
+            InteractionInput::Select {
+                uids,
+                screen_position,
+            } => {
+                log::info!(
+                    "Applying map selection uids={uids:?}, screen_position={screen_position:?}"
+                );
+                let state = self.map_state.read();
+                *state.selected_features.write() = uids;
+                *state.selection_screen_position.write() = Some(screen_position);
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -109,7 +138,10 @@ impl MapController {
             }
 
             InteractionInput::ClearSelection => {
-                self.map_state.read().selected_features.write().clear();
+                log::info!("Clearing map selection");
+                let state = self.map_state.read();
+                state.selected_features.write().clear();
+                *state.selection_screen_position.write() = None;
 
                 Ok(ControllerResult {
                     map_changed: false,
