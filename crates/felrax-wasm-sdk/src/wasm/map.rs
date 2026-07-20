@@ -1,8 +1,8 @@
 use eframe::egui;
 use felrax_core::{
-    map::handler::{
-        drawing::create_draw_handler, marker::create_marker_handler,
-        milgraphic::create_graphic_handler, selection::create_selection_handler,
+    map::{
+        create_draw_handler, create_graphic_handler, create_marker_handler,
+        create_selection_handler,
     },
     platform::{PlatformConfig, init_platform_wasm},
     runtime::wasm::WasmRuntime,
@@ -55,6 +55,7 @@ pub fn start_map() -> Result<(), JsValue> {
     let core_state = handle.map_state();
     let renderer_handle = handle.renderer();
     let dispatcher_handle = handle.dispatcher();
+    let self_uid = handle.profile().read().identity.uid.clone();
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -86,13 +87,7 @@ pub fn start_map() -> Result<(), JsValue> {
     handlers.push(boxed_handler(create_selection_handler(
         dispatcher_handle.clone(),
         renderer_handle,
-        {
-            let core_state = core_state.clone();
-
-            move |uids| {
-                *core_state.read().selected_features.write() = uids;
-            }
-        },
+        self_uid,
     )));
 
     let mut runtime = Some(runtime);

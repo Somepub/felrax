@@ -26,7 +26,6 @@ use prost::Message;
 use std::ptr;
 use std::thread;
 use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -267,16 +266,10 @@ async fn main() -> Result<()> {
 
     start_sdk_thread(to_sdk_rx, from_sdk_tx);
 
-    let server_addr = "192.168.3.3:50051";
+    let server_addr = "192.168.3.11:50051";
     //let server_addr = "212.227.39.208:50051";
 
-    let ten_min_ago = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-        - 10 * 60 * 1000;
-
-    match grpc::fetch_messages(server_addr, ten_min_ago, 0).await {
+    match grpc::fetch_messages(server_addr, 0, 0).await {
         Ok(msgs) => {
             for env in msgs {
                 process_envelope(env, &to_sdk_tx);

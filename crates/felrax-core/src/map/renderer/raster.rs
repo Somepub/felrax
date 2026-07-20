@@ -8,19 +8,28 @@ pub struct RasterizedSymbol {
     pub height: u32,
 }
 
-pub fn rasterize_symbol_rgba(svg: &str, width: u32, height: u32) -> Option<RasterizedSymbol> {
-    use crate::util::usvg_fontdb;
+pub fn rasterize_symbol_rgba(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) -> Option<RasterizedSymbol> {
+    use crate::text::usvg_fontdb;
 
     let mut opts = resvg::usvg::Options::default();
     opts.fontdb = usvg_fontdb();
 
     let tree = resvg::usvg::Tree::from_str(svg, &opts).ok()?;
 
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    let scale = dpi_scale.max(1.0);
+    let physical_width = (width as f32 * scale) as u32;
+    let physical_height = (height as f32 * scale) as u32;
+
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(physical_width, physical_height)?;
 
     let svg_size = tree.size();
-    let sx = width as f32 / svg_size.width();
-    let sy = height as f32 / svg_size.height();
+    let sx = physical_width as f32 / svg_size.width();
+    let sy = physical_height as f32 / svg_size.height();
     let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
 
     resvg::render(&tree, transform, &mut pixmap.as_mut());
@@ -45,13 +54,18 @@ pub fn rasterize_symbol_rgba(svg: &str, width: u32, height: u32) -> Option<Raste
 
     Some(RasterizedSymbol {
         rgba,
-        width,
-        height,
+        width: physical_width,
+        height: physical_height,
     })
 }
 
-pub fn rasterize_symbol_svg(svg: &str, width: u32, height: u32) -> Option<Arc<DecodedImage>> {
-    let rendered = rasterize_symbol_rgba(svg, width, height)?;
+pub fn rasterize_symbol_svg(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) -> Option<Arc<DecodedImage>> {
+    let rendered = rasterize_symbol_rgba(svg, width, height, dpi_scale)?;
 
     let image =
         DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;

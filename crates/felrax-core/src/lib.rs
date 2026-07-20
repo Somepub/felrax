@@ -16,7 +16,7 @@ pub mod platform;
 pub mod profile;
 pub mod runtime;
 pub mod text;
-pub mod util;
+pub mod time;
 
 use crate::{map::MapError, network::NetworkError, platform::PlatformError};
 use thiserror::Error;

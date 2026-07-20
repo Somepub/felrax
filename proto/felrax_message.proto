@@ -148,6 +148,8 @@ message Pli {
 
 message MilSymbol {
   string sidc = 1;
+  map<string, string> text_fields = 2;
+  uint32 standard = 3;
 }
 
 message MilGraphic {

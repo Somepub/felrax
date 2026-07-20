@@ -8,16 +8,17 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
+        PlatformConfig,
         extensions::android as android_extensions,
-        ime::{init_global, AndroidImeContext, AndroidImeEditableHandler},
-        init_platform, jni, PlatformConfig,
+        ime::{AndroidImeContext, AndroidImeEditableHandler, init_global},
+        init_platform, jni,
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
-    text::init_text_service,
+    text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
-    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
+    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
 use galileo_egui::InitBuilder;
 use log::LevelFilter;
@@ -58,7 +59,7 @@ pub fn android_main(app: AndroidApp) {
 
     android_extensions::init(&app).expect("Failed to initialize Android extension JNI");
 
-    let _ = init_text_service();
+    let _ = init_fonts();
 
     let data_dir = app
         .internal_data_path()
@@ -149,6 +150,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
     let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
+    let self_uid = runtime.profile().read().identity.uid.clone();
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -173,13 +175,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
             renderer_handle.clone(),
-            {
-                let core_state = core_state.clone();
-
-                move |uids| {
-                    *core_state.read().selected_features.write() = uids;
-                }
-            },
+            self_uid,
         )),
     ]
 }

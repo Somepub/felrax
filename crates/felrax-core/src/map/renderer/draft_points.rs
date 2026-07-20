@@ -1,6 +1,9 @@
-use crate::map::renderer::{
-    layers::LayerRegistry,
-    shape::{ShapeFeature, ShapeStyle},
+use crate::map::{
+    MapSymbolSize,
+    renderer::{
+        layers::LayerRegistry,
+        shape::{ShapeFeature, ShapeStyle},
+    },
 };
 use galileo::{Map, layer::FeatureId};
 use galileo_types::{cartesian::Point2, geometry::Geom};
@@ -24,6 +27,8 @@ impl DraftPointRenderer {
         }
 
         let layer = layers.ensure_preview_layer(map);
+        let radius_px = MapSymbolSize::DraftPointRadius.physical_pixels(map);
+        let outline_px = MapSymbolSize::DraftPointOutline.physical_pixels(map);
 
         {
             let mut layer_write = layer.write();
@@ -33,8 +38,8 @@ impl DraftPointRenderer {
                     geom: Geom::Point(point),
                     style: ShapeStyle::ScreenCircle {
                         fill_rgba: [255, 210, 0, 230],
-                        radius_px: 5.0,
-                        outline: Some((2.0, [0, 0, 0, 255])),
+                        radius_px,
+                        outline: Some((outline_px, [0, 0, 0, 255])),
                         hide_on_overlay: false,
                     },
                 });

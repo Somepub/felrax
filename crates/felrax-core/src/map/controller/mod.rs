@@ -16,7 +16,7 @@ use crate::{
     network::publish,
     platform::gps::GpsLocation,
     profile::ProfileHandle,
-    util::time::now_ts,
+    time::now_ts,
 };
 pub use camera::{CameraInput, CameraReceiver};
 pub use chat::{ChatInput, ChatReceiver};
@@ -63,6 +63,7 @@ pub struct MapController {
     pub map_state: MapStateHandle,
     pub renderer: RendererHandle,
     pub profile: ProfileHandle,
+    last_pli_broadcast_at: Option<u64>,
 }
 
 impl MapController {
@@ -71,7 +72,27 @@ impl MapController {
             map_state: MapStateHandle::default(),
             renderer: RendererHandle::default(),
             profile,
+            last_pli_broadcast_at: None,
         }
+    }
+
+    fn pli_report_due(&mut self, timestamp: u64) -> bool {
+        let interval = {
+            let profile = self.profile.read();
+            profile
+                .settings
+                .reporting_rate
+                .interval_seconds(profile.settings.manual_interval_seconds) as u64
+        };
+
+        if let Some(last) = self.last_pli_broadcast_at {
+            if timestamp >= last && timestamp - last < interval {
+                return false;
+            }
+        }
+
+        self.last_pli_broadcast_at = Some(timestamp);
+        true
     }
 
     pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {

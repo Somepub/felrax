@@ -6,7 +6,7 @@ use felrax_core::{
     },
     platform::{PlatformConfig, init_platform},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
-    text::init_text_service,
+    text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
@@ -52,6 +52,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
     let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
+    let self_uid = runtime.profile().read().identity.uid.clone();
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -76,24 +77,18 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
             renderer_handle.clone(),
-            {
-                let core_state = core_state.clone();
-
-                move |uids| {
-                    *core_state.read().selected_features.write() = uids;
-                }
-            },
+            self_uid,
         )),
     ]
 }
 
 fn main() {
-    env_logger::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     #[cfg(feature = "hotreload")]
     dioxus_devtools::connect_subsecond();
 
-    let _ = init_text_service();
+    let _ = init_fonts();
 
     #[cfg(debug_assertions)]
     let cache_path = PathBuf::from(".tile_cache");

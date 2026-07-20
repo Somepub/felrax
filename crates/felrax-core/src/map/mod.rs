@@ -2,10 +2,12 @@ mod chat;
 mod controller;
 mod feature;
 mod handler;
+mod object_info;
 mod pli;
 mod query;
 mod renderer;
 mod state;
+mod symbol_size;
 
 use crate::{envelope::EnvelopeError, map::feature::FeatureError};
 pub use chat::{ChatHandle, ChatMessage, ChatState};
@@ -13,7 +15,6 @@ pub use controller::{
     CameraEvent, CameraInput, CameraReceiver, ChatInput, ControllerResult, FeatureInput,
     GpsReceiver, InputEvent, InputReceiver, InteractionInput, MapController, NetworkReceiver,
 };
-use galileo::Map;
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
@@ -23,9 +24,11 @@ pub use handler::{
     MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler, create_draw_handler,
     create_graphic_handler, create_marker_handler, create_selection_handler,
 };
+pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
 pub use query::{FeatureHit, FeatureQuery};
 pub use renderer::{RendererHandle, rasterize_symbol_rgba, rasterize_symbol_svg};
 pub use state::MapStateHandle;
+pub use symbol_size::MapSymbolSize;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -54,12 +57,4 @@ pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {
         .to_degrees();
 
     (lat, lon)
-}
-
-pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
-    desired_px * map.view().dpi_scale_factor().max(1.0)
-}
-
-pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
-    desired_points * map.view().dpi_scale_factor().max(1.0)
 }

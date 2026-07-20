@@ -2,9 +2,8 @@ use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
     map::{
-        MapError, lat_lon_to_web_mercator, rasterize_symbol_svg,
+        MapError, MapSymbolSize, lat_lon_to_web_mercator, rasterize_symbol_svg,
         renderer::{LayerType, ShapeFeature, ShapeStyle},
-        screen_points_to_symbol_diameter_px, screen_px_to_symbol_diameter,
     },
     milgraphics::{Cp, MilGraphic},
     milsymbol::{MilSymbol, MilSymbolOptions},
@@ -49,7 +48,7 @@ impl ShapeFeatureBuilder {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
-                let size = screen_px_to_symbol_diameter(map, style_msg.size.max(1.0));
+                let diameter_points = MapSymbolSize::FeatureDot.points();
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
@@ -60,7 +59,7 @@ impl ShapeFeatureBuilder {
                             rgba_msg.b as u8,
                             rgba_msg.a as u8,
                         ),
-                        size: size as f64,
+                        diameter_points: diameter_points as f64,
                     },
                 })
             }
@@ -107,11 +106,12 @@ impl ShapeFeatureBuilder {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
-                let size_px =
-                    screen_points_to_symbol_diameter_px(map, style_msg.size.max(1.0)) as f64;
+                let size_px = MapSymbolSize::FeatureMilSymbol.physical_pixels(map) as f64;
 
                 let opts = MilSymbolOptions {
                     size: size_px,
+                    standard: crate::milsymbol::DStandard::from_wire_value(ms.standard),
+                    text_fields: crate::milsymbol::TextFields::from_map(&ms.text_fields),
                     ..Default::default()
                 };
 
@@ -124,8 +124,13 @@ impl ShapeFeatureBuilder {
                     return Err(FeatureError::MissingSymbol.into());
                 }
 
-                let image = rasterize_symbol_svg(symbol.as_svg(), width, height)
-                    .ok_or(FeatureError::InvalidSymbol)?;
+                let image = rasterize_symbol_svg(
+                    symbol.as_svg(),
+                    width,
+                    height,
+                    MapSymbolSize::FeatureMilSymbol.raster_scale(map),
+                )
+                .ok_or(FeatureError::InvalidSymbol)?;
 
                 let (anchor_x, anchor_y) = symbol.anchor();
 
@@ -137,7 +142,7 @@ impl ShapeFeatureBuilder {
                             anchor_x as f32 / width as f32,
                             anchor_y as f32 / height as f32,
                         ),
-                        size: Size::new(width, height),
+                        size_px: Size::new(width, height),
                     },
                 })
             }
@@ -203,8 +208,13 @@ impl ShapeFeatureBuilder {
                     dpi,
                 );
 
-                let image = rasterize_symbol_svg(graphic_svg.as_svg(), px_w, px_h)
-                    .ok_or(FeatureError::InvalidSymbol)?;
+                let image = rasterize_symbol_svg(
+                    graphic_svg.as_svg(),
+                    px_w,
+                    px_h,
+                    map.view().dpi_scale_factor(),
+                )
+                .ok_or(FeatureError::InvalidSymbol)?;
 
                 let map_bl = Point2::new(bb.x1, -bb.y2);
                 let map_tl = Point2::new(bb.x1, -bb.y1);
@@ -266,7 +276,7 @@ fn polygon_style(
     ShapeStyle::Polygon {
         fill,
         outline,
-        stroke_width: style_msg.stroke.max(1.0) as f64,
+        stroke_width_points: MapSymbolSize::FeatureStroke.points() as f64,
     }
 }
 

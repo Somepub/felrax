@@ -519,7 +519,8 @@ impl<'a> SymbolBuilder<'a> {
         let fc = self.frame_col;
         let colored = svg
             .replace("stroke=\"black\"", &format!("stroke=\"{fc}\""))
-            .replace("fill=\"black\"", &format!("fill=\"{fc}\""));
+            .replace("fill=\"black\"", &format!("fill=\"{fc}\""))
+            .replace("font-family=\"Arial\"", "font-family=\"Noto Sans\"");
         self.push(Elem::raw_svg(colored));
         self
     }

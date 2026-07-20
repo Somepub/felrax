@@ -33,9 +33,7 @@ pub struct ProfileStore {
 
 enum ProfileStoreBackend {
     #[cfg(not(target_arch = "wasm32"))]
-    Native {
-        path: PathBuf,
-    },
+    Native { path: PathBuf },
 
     #[cfg(target_arch = "wasm32")]
     Web {

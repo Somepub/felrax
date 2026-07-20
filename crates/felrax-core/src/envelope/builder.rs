@@ -11,7 +11,7 @@ use crate::{
     group::UNSET,
     platform::gps::GpsLocation,
     profile::Identity,
-    util::time::now_ts,
+    time::now_ts,
 };
 use short_uuid::short;
 use uuid::Uuid;
@@ -211,8 +211,8 @@ impl EnvelopeBuilder {
         match geom {
             Geom::Dot(_) => Style {
                 rgba: Some(EnvelopeBuilder::default_outline_rgba()),
-                stroke: 2.0,
-                size: 10.0,
+                stroke: crate::map::MapSymbolSize::FeatureStroke.points(),
+                size: crate::map::MapSymbolSize::FeatureDot.points(),
                 fill: false,
                 fill_rgba: None,
             },
@@ -220,14 +220,14 @@ impl EnvelopeBuilder {
             Geom::Milsymbol(_) => Style {
                 rgba: None,
                 stroke: 0.0,
-                size: 19.0,
+                size: crate::map::MapSymbolSize::FeatureMilSymbol.points(),
                 fill: false,
                 fill_rgba: None,
             },
 
             Geom::Rectangle(_) | Geom::Circle(_) => Style {
                 rgba: Some(EnvelopeBuilder::default_outline_rgba()),
-                stroke: 2.0,
+                stroke: crate::map::MapSymbolSize::FeatureStroke.points(),
                 size: 1.0,
                 fill: false,
                 fill_rgba: Some(EnvelopeBuilder::default_fill_rgba()),
@@ -235,8 +235,8 @@ impl EnvelopeBuilder {
 
             _ => crate::felrax_message::Style {
                 rgba: Some(EnvelopeBuilder::default_outline_rgba()),
-                stroke: 2.0,
-                size: 10.0,
+                stroke: crate::map::MapSymbolSize::FeatureStroke.points(),
+                size: crate::map::MapSymbolSize::FeatureDot.points(),
                 fill: false,
                 fill_rgba: None,
             },
