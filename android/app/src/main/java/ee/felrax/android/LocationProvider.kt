@@ -25,12 +25,15 @@ object LocationProvider : LocationListener {
 
     private var usingGps = false
     private var lastGpsFixTime = 0L
+    private var gpsStartedTime = 0L
+    private var nextGpsRetryTime = 0L
 
     private var enabled = false
     private var intervalMs = 1000L
     private var mode = 0
 
-    private const val GPS_TIMEOUT_MS = 15_000L
+    private const val GPS_TIMEOUT_GRACE_MS = 15_000L
+    private const val GPS_RETRY_MS = 30_000L
     private const val CHECK_INTERVAL_MS = 5_000L
     private const val PERMISSION_CHECK_INTERVAL_MS = 500L
 
@@ -176,6 +179,8 @@ object LocationProvider : LocationListener {
         stopUpdates()
         usingGps = true
         lastGpsFixTime = 0L
+        gpsStartedTime = System.currentTimeMillis()
+        nextGpsRetryTime = 0L
         try {
             locationManager?.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
@@ -199,6 +204,9 @@ object LocationProvider : LocationListener {
     private fun startNetwork() {
         stopUpdates()
         usingGps = false
+        if (mode == 0) {
+            nextGpsRetryTime = System.currentTimeMillis() + GPS_RETRY_MS
+        }
         try {
             locationManager?.requestLocationUpdates(
                 LocationManager.NETWORK_PROVIDER,
@@ -227,12 +235,23 @@ object LocationProvider : LocationListener {
     }
 
     private fun checkGpsTimeout() {
-        if (usingGps && lastGpsFixTime > 0 && mode == 0) {
-            val now = System.currentTimeMillis()
-            if (now - lastGpsFixTime > GPS_TIMEOUT_MS) {
+        if (mode != 0) return
+
+        val now = System.currentTimeMillis()
+
+        if (usingGps) {
+            val lastActivity = if (lastGpsFixTime > 0) lastGpsFixTime else gpsStartedTime
+            val timeoutMs = intervalMs + GPS_TIMEOUT_GRACE_MS
+            if (lastActivity > 0 && now - lastActivity > timeoutMs) {
                 Log.i("ee.felrax.android", "GPS stale → switching to NETWORK")
                 startNetwork()
             }
+        } else if (
+            now >= nextGpsRetryTime &&
+            locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
+        ) {
+            Log.i("ee.felrax.android", "Retrying GPS provider")
+            startGps(fireLastKnown = false)
         }
     }
 
