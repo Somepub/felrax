@@ -10,6 +10,8 @@ use eframe::egui::{
     Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
+use felrax_core::platform::gps::GpsManager;
+use std::sync::Arc;
 
 #[cfg(target_os = "android")]
 use felrax_core::profile::ScreenOrientation;
@@ -20,13 +22,19 @@ use felrax_core::platform::orientation::set_orientation;
 pub struct SettingsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
+    gps: Option<Arc<GpsManager>>,
 }
 
 impl SettingsPanel {
-    pub fn new(menu_state: UiStateHandle, profile_store: ProfileStoreHandle) -> Self {
+    pub fn new(
+        menu_state: UiStateHandle,
+        profile_store: ProfileStoreHandle,
+        gps: Option<Arc<GpsManager>>,
+    ) -> Self {
         Self {
             menu_state,
             profile_store,
+            gps,
         }
     }
 
@@ -281,7 +289,12 @@ impl SettingsPanel {
         }
 
         if changed {
+            let location_settings = profile.settings.clone();
+
             drop(profile);
+
+            self.apply_location_settings(&location_settings);
+
             self.profile_store.save();
         }
     }
@@ -301,8 +314,30 @@ impl SettingsPanel {
             set_orientation(ScreenOrientation::Auto);
         }
 
+        let location_settings = profile.settings.clone();
+
         drop(profile);
+
+        self.apply_location_settings(&location_settings);
+
         self.profile_store.save();
+    }
+
+    fn apply_location_settings(&self, settings: &felrax_core::profile::Settings) {
+        let Some(gps) = &self.gps else {
+            return;
+        };
+        let interval_ms = settings
+            .reporting_rate
+            .interval_seconds(settings.manual_interval_seconds) as i64
+            * 1000;
+        let source = match settings.location_source {
+            LocationSource::Auto => 0,
+            LocationSource::GpsOnly => 1,
+            LocationSource::NetworkOnly => 2,
+        };
+
+        gps.apply_settings(settings.location_enabled, interval_ms, source);
     }
 }
 

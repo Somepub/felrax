@@ -112,7 +112,11 @@ impl FelraxUi {
 
         let plugins = PluginsPanel::new(menu_state.clone());
 
-        let settings = SettingsPanel::new(menu_state.clone(), platform.profile_store.clone());
+        let settings = SettingsPanel::new(
+            menu_state.clone(),
+            platform.profile_store.clone(),
+            platform.gps.clone(),
+        );
 
         let groups = GroupsPanel::new(menu_state.clone(), platform.profile_store.clone());
         let object_info = ObjectInfoPanel::new(menu_state.clone());

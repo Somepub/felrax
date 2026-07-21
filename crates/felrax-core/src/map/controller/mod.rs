@@ -77,13 +77,21 @@ impl MapController {
     }
 
     fn pli_report_due(&mut self, timestamp: u64) -> bool {
-        let interval = {
+        let (enabled, interval) = {
             let profile = self.profile.read();
-            profile
-                .settings
-                .reporting_rate
-                .interval_seconds(profile.settings.manual_interval_seconds) as u64
+            (
+                profile.settings.location_enabled,
+                profile
+                    .settings
+                    .reporting_rate
+                    .interval_seconds(profile.settings.manual_interval_seconds)
+                    as u64,
+            )
         };
+
+        if !enabled {
+            return false;
+        }
 
         if let Some(last) = self.last_pli_broadcast_at {
             if timestamp >= last && timestamp - last < interval {

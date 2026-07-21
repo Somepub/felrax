@@ -37,7 +37,7 @@ impl WasmGpsManager {
         }
     }
 
-    pub fn apply_settings(&self, enabled: bool, interval_ms: i64) {
+    pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
         let mut settings = self.settings.lock().unwrap();
 
         settings.enabled = enabled;

@@ -1,8 +1,9 @@
+use crate::platform::gps;
 use crate::{
     dispatcher::Dispatcher,
     map::MapController,
     network::bus::NetworkBus,
-    profile::{ProfileHandle, ProfileStoreHandle},
+    profile::{LocationSource, ProfileHandle, ProfileStoreHandle},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -43,6 +44,7 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
+    pub gps: Option<Arc<gps::GpsManager>>,
 }
 
 pub type PlatformContextHandle = Arc<PlatformContext>;
@@ -95,19 +97,22 @@ fn init_platform_with_store(
     let controller = MapController::new(profile.clone());
     let dispatcher = Dispatcher::new(controller);
 
-    let context = Arc::new(PlatformContext {
-        profile_store,
-        profile,
-        network: network.clone(),
-    });
-
-    let _ = PLATFORM_CONTEXT.set(context.clone());
-
-    if config.gps {
-        let gps = crate::platform::gps::GpsManager::new(dispatcher.handle());
+    let gps = if config.gps {
+        let gps = Arc::new(gps::GpsManager::new(dispatcher.handle()));
+        let settings = profile.read().settings.clone();
+        let interval_ms = settings
+            .reporting_rate
+            .interval_seconds(settings.manual_interval_seconds) as i64
+            * 1000;
+        let source = match settings.location_source {
+            LocationSource::Auto => 0,
+            LocationSource::GpsOnly => 1,
+            LocationSource::NetworkOnly => 2,
+        };
 
         #[cfg(target_arch = "wasm32")]
         {
+            gps.apply_settings(settings.location_enabled, interval_ms, source);
             if let Err(err) = gps.start_location_updates() {
                 log::warn!("Failed to start WASM GPS: {err}");
             }
@@ -115,16 +120,30 @@ fn init_platform_with_store(
 
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
+            gps.apply_settings(settings.location_enabled, interval_ms, source);
             gps.start_location_updates()?;
         }
 
         #[cfg(target_os = "android")]
         {
             gps.start_location_updates(app)?;
+            gps.apply_settings(settings.location_enabled, interval_ms, source);
         }
 
         info!("GPS location updates started");
-    }
+        Some(gps)
+    } else {
+        None
+    };
+
+    let context = Arc::new(PlatformContext {
+        profile_store,
+        profile,
+        network: network.clone(),
+        gps,
+    });
+
+    let _ = PLATFORM_CONTEXT.set(context.clone());
 
     if config.ipc {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
