@@ -20,8 +20,8 @@ class NetworkPluginService : Service() {
     private var busClient: FelraxBusClient? = null
     private var busConn: ServiceConnection? = null
     private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
-    private val serverAddr = "192.168.3.11"
-    //private val serverAddr = "212.227.39.208"
+    //private val serverAddr = "192.168.3.11"
+    private val serverAddr = "212.227.39.208"
 
     override fun onCreate() {
         super.onCreate()
