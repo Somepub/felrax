@@ -1,6 +1,6 @@
 use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{MilSymbolBuilder, UiIcon, UiTheme};
-use eframe::egui::{Ui, color_picker};
+use eframe::egui::{Sense, Ui, color_picker, vec2};
 use felrax_core::{map::MarkerMode, milgraphics::GraphicSidc};
 
 impl FeatureToolsPanel {
@@ -8,7 +8,7 @@ impl FeatureToolsPanel {
         let marker_mode = self.marker_meta.read().mode;
 
         self.section(ui, theme, "POINT TYPE", |this, ui| {
-            let chip_width = this.three_col_width(ui);
+            let chip_width = this.two_col_width(ui);
 
             ui.horizontal(|ui| {
                 if this.choice_chip(
@@ -32,21 +32,23 @@ impl FeatureToolsPanel {
                 ) {
                     this.select_text();
                 }
+            });
 
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
                 if this.choice_chip(
                     ui,
                     chip_width,
-                    "MilSym...",
-                    UiIcon::Shield,
+                    "MilSymbol",
+                    UiIcon::MilSymbolInfantry,
                     marker_mode == MarkerMode::MilSymbol,
                     theme,
                 ) {
                     this.select_mil_symbol();
                 }
+                ui.allocate_exact_size(vec2(chip_width, 48.0), Sense::hover());
             });
         });
-
-        self.marker_style_body(ui, theme);
 
         ui.add_space(22.0);
 
@@ -54,10 +56,20 @@ impl FeatureToolsPanel {
             this.graphic_grid(ui, GraphicSidc::ALL_POINTS, this.active_graphic(), theme);
         });
 
-        ui.add_space(22.0);
-
-        if marker_mode == MarkerMode::MilSymbol {
-            MilSymbolBuilder::new(self.marker_meta.clone()).show(ui);
+        let active_mode = self.marker_meta.read().mode;
+        if active_mode != MarkerMode::None {
+            ui.add_space(22.0);
+            let options_start = ui.cursor().min;
+            match active_mode {
+                MarkerMode::Dot | MarkerMode::Text => self.marker_style_body(ui, theme),
+                MarkerMode::MilSymbol => {
+                    self.section(ui, theme, "MILSYMBOL OPTIONS", |this, ui| {
+                        MilSymbolBuilder::new(this.marker_meta.clone()).show(ui);
+                    });
+                }
+                MarkerMode::None => {}
+            }
+            self.scroll_to_options_if_requested(ui, options_start);
         }
     }
 
@@ -67,8 +79,6 @@ impl FeatureToolsPanel {
         if !matches!(mode, MarkerMode::Dot | MarkerMode::Text) {
             return;
         }
-
-        ui.add_space(22.0);
 
         self.section(ui, theme, "MARKER STYLE", |this, ui| {
             let style = this.marker_meta.read().style.clone();

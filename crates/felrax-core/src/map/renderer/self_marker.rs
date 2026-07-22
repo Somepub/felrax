@@ -134,7 +134,7 @@ impl SelfMarkerRenderer {
         let dx = screen_pos.x() - screen_anchor.x();
         let dy = screen_pos.y() - screen_anchor.y();
         let distance = (dx * dx + dy * dy).sqrt();
-        let hit_radius = MapSymbolSize::GpsMarker.points() as f64 * 1.5;
+        let hit_radius = (MapSymbolSize::GpsMarker.points() as f64 * 2.0).max(18.0);
 
         if distance <= hit_radius {
             log::info!(

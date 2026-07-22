@@ -7,9 +7,10 @@ use crate::{
             RadialTarget, UiIcon, UiTheme, marker_radial_items,
         },
         get_main_frame,
+        map_focus::animate_to_object,
         panels::{
-            CameraFeedPanel, FeatureToolsPanel, GroupsPanel, ObjectInfoPanel, PluginsPanel,
-            SettingsPanel, TileSwitch,
+            CameraFeedPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel, ObjectInfoPanel,
+            PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
         widgets::{Chat, GroupsSidebar, Info, MenuToolbar, ScaleBar, SmartSidebarWidget},
@@ -20,12 +21,17 @@ use eframe::{
     CreationContext, Frame,
     egui::{
         Align2, Area, CentralPanel, Color32, FontId, Frame as EguiFrame, Id, Margin, Order, Rect,
-        ScrollArea, Sense, Stroke, Ui, Vec2, pos2, vec2,
+        ScrollArea, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
     },
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    map::{ChatInput, FeatureInput, InteractionInput, MapObjectPayload, MarkerStateHandle},
+    felrax_message::feature::Geom as FeatureGeom,
+    map::{
+        ChatInput, FeatureInput, InteractionInput, MapObjectInfo, MapObjectPayload, MapSymbolSize,
+        MarkerStateHandle, lat_lon_to_web_mercator,
+    },
+    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
     platform::extensions::ExtensionManager,
     platform::gps::GpsStateHandle,
     profile::Identity,
@@ -33,13 +39,20 @@ use felrax_core::{
 };
 use galileo::Map;
 use galileo_egui::{EguiMap, EguiMapState};
-use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2},
-    geo::{NewGeoPoint as _, impls::GeoPoint2d},
-};
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use log::{debug, error};
 use parking_lot::RwLock;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
+
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use crate::ui::components::ComponentMedia;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use eframe::egui::{TextureHandle, TextureOptions};
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use felrax_core::{
+    felrax_message::MilSymbol as FeatureMilSymbol,
+    map::{MarkerMode, rasterize_symbol_rgba},
+};
 
 pub const STORAGE_KEY: &str = "FELRAX";
 
@@ -58,6 +71,7 @@ pub struct FelraxUi {
     settings: SettingsPanel,
     groups: GroupsPanel,
     object_info: ObjectInfoPanel,
+    map_objects: MapObjectsPanel,
     chat: Chat,
     camera_feed: CameraFeedPanel,
     groups_sidebar: GroupsSidebar,
@@ -97,6 +111,17 @@ impl FelraxUi {
         let map_state_handle = runtime.map_state();
         let platform = runtime.context();
 
+        {
+            let state = map_state_handle.read();
+            state
+                .hidden_object_uids
+                .write()
+                .extend(storage.deleted_feature_uids.iter().cloned());
+        }
+        for uid in &storage.deleted_feature_uids {
+            dispatcher.dispatch_feature(FeatureInput::Remove { uid: uid.clone() });
+        }
+
         let (drawing, marker_meta, graphic_meta) = {
             let state = map_state_handle.read();
 
@@ -120,6 +145,7 @@ impl FelraxUi {
 
         let groups = GroupsPanel::new(menu_state.clone(), platform.profile_store.clone());
         let object_info = ObjectInfoPanel::new(menu_state.clone());
+        let map_objects = MapObjectsPanel::new(menu_state.clone());
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
 
@@ -147,6 +173,7 @@ impl FelraxUi {
             settings,
             groups,
             object_info,
+            map_objects,
             chat,
             camera_feed,
             groups_sidebar,
@@ -172,6 +199,8 @@ impl FelraxUi {
             .frame(get_main_frame())
             .show_inside(ui, |ui| {
                 self.show_map(ui);
+                self.paint_selection_highlights(ui);
+                self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.show_map_widgets(ui, current_gps, identity, marker_meta, dispatcher);
                 self.show_panels(ui);
             });
@@ -181,6 +210,240 @@ impl FelraxUi {
         self.map_rect = ui.available_rect_before_wrap();
         EguiMap::new(&mut self.map_state).show_ui(ui);
     }
+
+    fn paint_selection_highlights(&self, ui: &mut Ui) {
+        let selected = {
+            let state = self.runtime.map_state();
+            let state = state.read();
+            let selected = state.selected_features.read();
+            let objects = state.object_info.read();
+            selected
+                .iter()
+                .filter_map(|uid| objects.get(uid).cloned())
+                .collect::<Vec<_>>()
+        };
+
+        if selected.is_empty() {
+            return;
+        }
+
+        let map = self.map_state.map();
+        let accent = Color32::from_rgb(255, 198, 54);
+        let map_point_to_screen = |point: galileo_types::cartesian::Point2| {
+            map.view()
+                .map_to_screen(point)
+                .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
+        };
+        let lat_lon_to_screen =
+            |lat: f64, lon: f64| map_point_to_screen(lat_lon_to_web_mercator(lat, lon));
+
+        for info in selected {
+            match &info.payload {
+                MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
+                    if let Some(pos) = &pli.pos
+                        && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
+                    {
+                        paint_selected_frame(
+                            ui,
+                            Rect::from_center_size(center, vec2(44.0, 44.0)),
+                            accent,
+                        );
+                    }
+                }
+                MapObjectPayload::Feature(feature) => match feature.geom.as_ref() {
+                    Some(FeatureGeom::Circle(circle)) => {
+                        if let Some(pos) = &feature.pos {
+                            let center_map = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                            if let (Some(center), Some(edge)) = (
+                                map_point_to_screen(center_map),
+                                map_point_to_screen(
+                                    center_map
+                                        + galileo_types::cartesian::Vector2::new(
+                                            circle.radius_m,
+                                            0.0,
+                                        ),
+                                ),
+                            ) {
+                                let radius = center.distance(edge).max(6.0);
+                                ui.painter().circle_stroke(
+                                    center,
+                                    radius,
+                                    Stroke::new(6.0, Color32::BLACK),
+                                );
+                                ui.painter().circle_stroke(
+                                    center,
+                                    radius,
+                                    Stroke::new(2.5, accent),
+                                );
+                                paint_selected_tag(ui, pos2(center.x, center.y - radius), accent);
+                            }
+                        }
+                    }
+                    Some(FeatureGeom::Rectangle(rectangle)) => {
+                        if let Some(pos) = &feature.pos {
+                            let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                            let half_w = rectangle.width_m * 0.5;
+                            let half_h = rectangle.height_m * 0.5;
+                            let corners = [
+                                center + galileo_types::cartesian::Vector2::new(-half_w, -half_h),
+                                center + galileo_types::cartesian::Vector2::new(-half_w, half_h),
+                                center + galileo_types::cartesian::Vector2::new(half_w, half_h),
+                                center + galileo_types::cartesian::Vector2::new(half_w, -half_h),
+                            ];
+                            let points = corners
+                                .iter()
+                                .filter_map(|corner| map_point_to_screen(*corner))
+                                .collect::<Vec<_>>();
+                            paint_selected_polygon(ui, &points, accent);
+                        }
+                    }
+                    Some(FeatureGeom::Milgraphic(graphic)) => {
+                        let points = graphic
+                            .control_points
+                            .iter()
+                            .filter_map(|point| lat_lon_to_screen(point.lat, point.lon))
+                            .collect::<Vec<_>>();
+                        if points.len() >= 2 {
+                            ui.painter().add(Shape::line(
+                                points.clone(),
+                                Stroke::new(7.0, Color32::BLACK),
+                            ));
+                            ui.painter()
+                                .add(Shape::line(points.clone(), Stroke::new(3.0, accent)));
+                            let bounds = points.iter().fold(Rect::NOTHING, |rect, point| {
+                                rect.union(Rect::from_min_max(*point, *point))
+                            });
+                            paint_selected_frame(ui, bounds.expand(10.0), accent);
+                        }
+                    }
+                    Some(FeatureGeom::Dot(_)) => {
+                        if let Some(pos) = &feature.pos
+                            && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
+                        {
+                            ui.painter().circle_stroke(
+                                center,
+                                11.0,
+                                Stroke::new(5.0, Color32::BLACK),
+                            );
+                            ui.painter()
+                                .circle_stroke(center, 11.0, Stroke::new(2.5, accent));
+                            paint_selected_tag(ui, pos2(center.x, center.y - 11.0), accent);
+                        }
+                    }
+                    Some(FeatureGeom::Milsymbol(symbol)) => {
+                        if let Some((lat, lon)) = info.position()
+                            && let Some(center) = lat_lon_to_screen(lat, lon)
+                        {
+                            let options = MilSymbolOptions {
+                                size: MapSymbolSize::FeatureMilSymbol.physical_pixels(&map) as f64,
+                                standard: DStandard::from_wire_value(symbol.standard),
+                                text_fields: TextFields::from_map(&symbol.text_fields),
+                                ..Default::default()
+                            };
+                            let rendered = MilSymbol::with_options(&symbol.sidc, options);
+                            let dpi = map.view().dpi_scale_factor().max(1.0);
+                            let size = vec2(
+                                rendered.width().ceil() as f32 / dpi,
+                                rendered.height().ceil() as f32 / dpi,
+                            );
+                            let (anchor_x, anchor_y) = rendered.anchor();
+                            let anchor = vec2(
+                                anchor_x as f32 / rendered.width().max(1.0) as f32,
+                                anchor_y as f32 / rendered.height().max(1.0) as f32,
+                            );
+                            paint_selected_frame(
+                                ui,
+                                Rect::from_min_size(center - anchor * size, size).expand(5.0),
+                                accent,
+                            );
+                        }
+                    }
+                    Some(FeatureGeom::Text(_)) | None => {
+                        if let Some((lat, lon)) = info.position()
+                            && let Some(center) = lat_lon_to_screen(lat, lon)
+                        {
+                            paint_selected_frame(
+                                ui,
+                                Rect::from_center_size(center, vec2(40.0, 30.0)),
+                                accent,
+                            );
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+    fn paint_marker_cursor_preview(&self, ui: &mut Ui, marker_meta: &MarkerStateHandle) {
+        use crate::ui::components::DEFAULT_PANEL_W;
+
+        let meta = marker_meta.read().clone();
+        if meta.mode == MarkerMode::None {
+            return;
+        }
+
+        let Some(pointer) = ui.ctx().pointer_hover_pos() else {
+            return;
+        };
+        let mut visible_map = self.map_rect;
+        if self.menu_state.read().active_panel().is_some() {
+            visible_map.max.x = (visible_map.max.x - DEFAULT_PANEL_W).max(visible_map.min.x);
+        }
+        if !visible_map.contains(pointer) {
+            return;
+        }
+
+        match meta.mode {
+            MarkerMode::Dot => {
+                let color = meta.style.color;
+                let preview = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 125);
+                ui.painter().circle_filled(
+                    pointer,
+                    MapSymbolSize::FeatureDot.points() * 0.5,
+                    preview,
+                );
+            }
+            MarkerMode::Text => {
+                ui.painter().text(
+                    pointer,
+                    Align2::CENTER_CENTER,
+                    "T",
+                    FontId::proportional(16.0),
+                    Color32::from_white_alpha(125),
+                );
+            }
+            MarkerMode::MilSymbol => {
+                let builder = meta.milsymbol_builder.unwrap_or_default();
+                let symbol = FeatureMilSymbol {
+                    sidc: meta.sidc.unwrap_or_else(|| builder.to_sidc()),
+                    text_fields: builder.text.to_map(),
+                    standard: builder.standard.wire_value(),
+                };
+                let map = self.map_state.map();
+                if let Some(preview) = marker_cursor_texture(ui, &map, &symbol) {
+                    let rect = Rect::from_min_size(
+                        pointer
+                            - vec2(
+                                preview.anchor.x * preview.size.x,
+                                preview.anchor.y * preview.size.y,
+                            ),
+                        preview.size,
+                    );
+                    ui.painter().image(
+                        preview.texture.id(),
+                        rect,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        Color32::from_white_alpha(130),
+                    );
+                }
+            }
+            MarkerMode::None => {}
+        }
+    }
+
+    #[cfg(any(target_os = "android", feature = "android-preview"))]
+    fn paint_marker_cursor_preview(&self, _ui: &mut Ui, _marker_meta: &MarkerStateHandle) {}
 
     fn show_map_widgets(
         &mut self,
@@ -205,8 +468,9 @@ impl FelraxUi {
 
         {
             let mut map = self.map_state.map_mut();
+            let panel_open = self.menu_state.read().active_panel().is_some();
 
-            SmartSidebarWidget::show(ui, &marker_meta, dispatcher.clone(), &mut *map);
+            SmartSidebarWidget::show(ui, &marker_meta, dispatcher.clone(), &mut *map, panel_open);
         }
 
         self.groups_sidebar.show(ui);
@@ -288,13 +552,36 @@ impl FelraxUi {
             RadialTarget::Feature
         };
         let items = marker_radial_items(target);
-        let result = RadialMenu::new(("map_radial_menu", uid.as_str()), center, &items)
-            .style(style)
-            .show(ui);
+        let radial_id = Id::new(("map_radial_menu", uid.as_str()));
+        let menu_size = style.outer_radius * 2.0 + 8.0;
+        let menu_origin = center - Vec2::splat(menu_size * 0.5);
+
+        let result = Area::new(radial_id.with("foreground"))
+            .order(Order::Foreground)
+            .fixed_pos(menu_origin)
+            .movable(false)
+            .interactable(true)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(Vec2::splat(menu_size));
+                RadialMenu::new(radial_id, center, &items)
+                    .style(style)
+                    .show(ui)
+            })
+            .inner;
 
         let close = match result.clicked_action {
             Some(RadialAction::Info) => {
                 log::info!("Radial menu Info clicked for uid={uid}");
+                let coordinates = {
+                    let state = map_state.read();
+                    let info = state.object_info.read();
+                    info.get(&uid).and_then(object_coordinates)
+                };
+                if let Some((lat, lon)) = coordinates {
+                    let map_handle = self.runtime.map();
+                    let mut map = map_handle.write();
+                    animate_to_object(&mut map, lat, lon, None);
+                }
                 self.object_info.open(uid);
                 true
             }
@@ -315,8 +602,23 @@ impl FelraxUi {
                 }
                 true
             }
-            Some(RadialAction::Delete) if target == RadialTarget::Feature => {
-                log::info!("Radial menu Delete clicked for feature uid={uid}");
+            Some(RadialAction::Delete) if target != RadialTarget::SelfMarker => {
+                let local_only = {
+                    let state = map_state.read();
+                    state
+                        .object_info
+                        .read()
+                        .get(&uid)
+                        .is_some_and(|info| info.sender_uid != self_uid)
+                };
+
+                if local_only {
+                    self.storage.deleted_feature_uids.insert(uid.clone());
+                    log::info!("Radial menu locally deleting remote object uid={uid}");
+                } else {
+                    self.storage.deleted_feature_uids.remove(&uid);
+                    log::info!("Radial menu deleting owned feature uid={uid}");
+                }
                 dispatcher.dispatch_feature(FeatureInput::Remove { uid });
                 true
             }
@@ -661,34 +963,15 @@ impl FelraxUi {
                 let map_state = self.runtime.map_state();
                 let state = map_state.read();
                 let info = state.object_info.read();
-                info.get(&uid).and_then(|entry| match &entry.payload {
-                    MapObjectPayload::Feature(feature) => {
-                        feature.pos.as_ref().map(|pos| (pos.lat, pos.lon))
-                    }
-                    MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
-                        pli.pos.as_ref().map(|pos| (pos.lat, pos.lon))
-                    }
-                })
+                info.get(&uid).and_then(object_coordinates)
             };
             let mut radial_position = position;
 
-            if let Some((lat, lon)) = coordinates {
-                let map_handle = self.runtime.map();
-                let mut map = map_handle.write();
-                let dpi_scale = map.view().dpi_scale_factor().max(1.0) as f64;
-                let logical_resolution = map.view().resolution() / dpi_scale;
-
-                if logical_resolution > 30.0 {
-                    let target = map
-                        .view()
-                        .clone()
-                        .with_position(&GeoPoint2d::latlon(lat, lon))
-                        .with_resolution(12.0 * dpi_scale);
-                    let view_size = map.view().size();
-                    radial_position = Point2::new(view_size.half_width(), view_size.half_height());
-                    map.animate_to(target, Duration::from_millis(350));
-                    map.redraw();
-                }
+            if coordinates.is_some() {
+                let map = self.runtime.map();
+                let map = map.read();
+                let view_size = map.view().size();
+                radial_position = Point2::new(view_size.half_width(), view_size.half_height());
             }
 
             dispatcher.dispatch_interaction(InteractionInput::Select {
@@ -707,6 +990,8 @@ impl FelraxUi {
         self.plugins.show(ui, &mut self.storage);
         self.settings.show(ui);
         self.groups.show(ui);
+        self.map_objects
+            .show(ui, &self.runtime, &mut self.map_state);
         self.object_info.show(ui, &self.runtime);
 
         {
@@ -756,4 +1041,130 @@ fn clamp_axis(value: f32, min: f32, max: f32, margin: f32) -> f32 {
     } else {
         value.clamp(min + margin, max - margin)
     }
+}
+
+fn paint_selected_frame(ui: &Ui, rect: Rect, accent: Color32) {
+    ui.painter().rect_filled(
+        rect,
+        7.0,
+        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 18),
+    );
+    ui.painter().rect_stroke(
+        rect,
+        7.0,
+        Stroke::new(6.0, Color32::BLACK),
+        eframe::egui::StrokeKind::Outside,
+    );
+    ui.painter().rect_stroke(
+        rect,
+        7.0,
+        Stroke::new(2.5, accent),
+        eframe::egui::StrokeKind::Outside,
+    );
+    paint_selected_tag(ui, rect.center_top(), accent);
+}
+
+fn paint_selected_polygon(ui: &Ui, points: &[eframe::egui::Pos2], accent: Color32) {
+    if points.len() < 3 {
+        return;
+    }
+    ui.painter().add(Shape::closed_line(
+        points.to_vec(),
+        Stroke::new(7.0, Color32::BLACK),
+    ));
+    ui.painter().add(Shape::closed_line(
+        points.to_vec(),
+        Stroke::new(3.0, accent),
+    ));
+    if let Some(top) = points
+        .iter()
+        .min_by(|left, right| left.y.total_cmp(&right.y))
+    {
+        paint_selected_tag(ui, *top, accent);
+    }
+}
+
+fn paint_selected_tag(ui: &Ui, anchor: eframe::egui::Pos2, accent: Color32) {
+    let rect = Rect::from_center_size(anchor - vec2(0.0, 9.0), vec2(52.0, 16.0));
+    ui.painter().rect_filled(rect, 3.0, Color32::BLACK);
+    ui.painter().rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(1.0, accent),
+        eframe::egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "SELECTED",
+        FontId::proportional(8.0),
+        accent,
+    );
+}
+
+fn object_coordinates(info: &MapObjectInfo) -> Option<(f64, f64)> {
+    info.position()
+}
+
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+struct MarkerCursorTexture {
+    texture: TextureHandle,
+    size: Vec2,
+    anchor: eframe::egui::Pos2,
+}
+
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+fn marker_cursor_texture(
+    ui: &Ui,
+    map: &Map,
+    symbol: &FeatureMilSymbol,
+) -> Option<MarkerCursorTexture> {
+    let symbol_size = MapSymbolSize::FeatureMilSymbol.physical_pixels(map) as f64;
+    let options = MilSymbolOptions {
+        size: symbol_size,
+        standard: DStandard::from_wire_value(symbol.standard),
+        text_fields: TextFields::from_map(&symbol.text_fields),
+        ..Default::default()
+    };
+    let preview_symbol = MilSymbol::with_options(&symbol.sidc, options);
+    let width = preview_symbol.width().ceil().max(1.0) as u32;
+    let height = preview_symbol.height().ceil().max(1.0) as u32;
+    let (anchor_x, anchor_y) = preview_symbol.anchor();
+    let dpi = map.view().dpi_scale_factor().max(1.0);
+    let size = vec2(width as f32 / dpi, height as f32 / dpi);
+    let anchor = pos2(
+        anchor_x as f32 / width as f32,
+        anchor_y as f32 / height as f32,
+    );
+    let svg = preview_symbol.as_svg();
+    let cache_id = Id::new(("marker_cursor_preview", &svg));
+    if let Some(texture) = ui
+        .ctx()
+        .data(|data| data.get_temp::<TextureHandle>(cache_id))
+    {
+        return Some(MarkerCursorTexture {
+            texture,
+            size,
+            anchor,
+        });
+    }
+
+    let rendered = rasterize_symbol_rgba(
+        &svg,
+        width,
+        height,
+        MapSymbolSize::FeatureMilSymbol.raster_scale(map),
+    )?;
+    let image =
+        ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
+    let texture = ui
+        .ctx()
+        .load_texture("marker_cursor_preview", image, TextureOptions::LINEAR);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+    Some(MarkerCursorTexture {
+        texture,
+        size,
+        anchor,
+    })
 }

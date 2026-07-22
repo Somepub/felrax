@@ -1,7 +1,7 @@
 use super::RuntimeShared;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
-use log::{debug, error};
+use log::{error, trace};
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
@@ -34,7 +34,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) {
     let dispatcher = platform.dispatcher.handle();
 
     while let Some(env) = platform.context.network.try_recv_inbound() {
-        debug!(
+        trace!(
             "runtime draining network uid={} group={} body={:?}",
             env.uid,
             env.group,

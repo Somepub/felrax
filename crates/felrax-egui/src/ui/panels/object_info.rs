@@ -1,11 +1,7 @@
-#[cfg(target_os = "android")]
-use crate::ui::components::DEFAULT_LANDSCAPE_WIDTH_FRACTION;
-#[cfg(not(target_os = "android"))]
-use crate::ui::components::DEFAULT_PANEL_W;
 use crate::ui::{
     components::{
         ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentLayout,
-        DEFAULT_PORTRAIT_HEIGHT_FRACTION, PanelShell, SectionHeader, UiIcon, UiTheme,
+        PanelShell, SectionHeader, UiIcon, UiTheme,
     },
     state::{Panel, UiStateHandle},
 };
@@ -19,11 +15,6 @@ use felrax_core::{
     runtime::RuntimeHandle,
     time::{format_device_last_report, format_timestamp_utc},
 };
-use galileo_types::{
-    cartesian::Point2,
-    geo::{NewGeoPoint as _, impls::GeoPoint2d},
-};
-use std::time::Duration;
 
 pub struct ObjectInfoPanel {
     menu_state: UiStateHandle,
@@ -84,7 +75,7 @@ impl ObjectInfoPanel {
             .subtitle(subtitle)
             .icon(UiIcon::Info)
             .show(ui, |ui, theme| match info.as_ref() {
-                Some(info) => show_object_info(ui, info, &group_names, theme, runtime),
+                Some(info) => show_object_info(ui, info, &group_names, theme),
                 None => {
                     ui.label(format!("No metadata is available for object {uid}."));
                 }
@@ -102,7 +93,6 @@ fn show_object_info(
     info: &MapObjectInfo,
     group_names: &[(u32, String)],
     theme: UiTheme,
-    runtime: &RuntimeHandle,
 ) {
     let (updated_age, repaint_after) = format_device_last_report(info.updated_at);
     ui.ctx().request_repaint_after(repaint_after);
@@ -166,7 +156,7 @@ fn show_object_info(
     ui.add_space(16.0);
 
     match &info.payload {
-        MapObjectPayload::Feature(feature) => show_feature_card(ui, feature, theme, runtime),
+        MapObjectPayload::Feature(feature) => show_feature_card(ui, feature, theme),
         MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
             let (last_report, repaint_after) = format_device_last_report(pli.ts);
             ui.ctx().request_repaint_after(repaint_after);
@@ -195,7 +185,7 @@ fn show_object_info(
                     );
                     value_row(ui, theme, "Last report", &last_report, false);
                     ui.add_space(10.0);
-                    coordinate_actions(ui, theme, runtime, pos.lat, pos.lon, &info.object_id);
+                    coordinate_actions(ui, theme, pos.lat, pos.lon, &info.object_id);
                 } else {
                     value_row(ui, theme, "Coordinates", "—", false);
                 }
@@ -204,12 +194,7 @@ fn show_object_info(
     }
 }
 
-fn show_feature_card(
-    ui: &mut Ui,
-    feature: &felrax_core::felrax_message::Feature,
-    theme: UiTheme,
-    runtime: &RuntimeHandle,
-) {
+fn show_feature_card(ui: &mut Ui, feature: &felrax_core::felrax_message::Feature, theme: UiTheme) {
     ComponentLayout::card(ui, theme, |ui| {
         ComponentLayout::section_header(
             ui,
@@ -287,7 +272,7 @@ fn show_feature_card(
 
         if let Some((lat, lon)) = coordinates {
             ui.add_space(10.0);
-            coordinate_actions(ui, theme, runtime, lat, lon, &feature.uid);
+            coordinate_actions(ui, theme, lat, lon, &feature.uid);
         }
     });
 
@@ -504,96 +489,24 @@ fn badge(ui: &mut Ui, theme: UiTheme, text: &str, primary: bool) {
         });
 }
 
-fn coordinate_actions(
-    ui: &mut Ui,
-    theme: UiTheme,
-    runtime: &RuntimeHandle,
-    lat: f64,
-    lon: f64,
-    uid: &str,
-) {
-    let spacing = 8.0;
+fn coordinate_actions(ui: &mut Ui, theme: UiTheme, lat: f64, lon: f64, uid: &str) {
     let available_width = ui.available_width();
-    let copy_button = |ui: &mut Ui, width| {
-        let copy_id = Id::new(("copy_coordinates", uid));
-        let copied = copy_feedback_active(ui, copy_id);
-        let (copy_rect, _) = ui.allocate_exact_size(vec2(width, 38.0), Sense::hover());
-        if ComponentButtons::button(
-            ui,
-            copy_rect,
-            theme,
-            if copied { "Copied" } else { "Copy coordinates" },
-            copy_id,
-            ButtonVariant::Secondary,
-            ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
-            true,
-        ) {
-            ui.ctx().copy_text(format!("{lat:.7}, {lon:.7}"));
-            mark_copied(ui, copy_id);
-        }
-    };
-
-    let center_button = |ui: &mut Ui, width| {
-        let (center_rect, _) = ui.allocate_exact_size(vec2(width, 38.0), Sense::hover());
-        if ComponentButtons::button(
-            ui,
-            center_rect,
-            theme,
-            "Center on map",
-            Id::new(("center_object", uid)),
-            ButtonVariant::Primary,
-            ButtonContent::IconLeading(UiIcon::Crosshair),
-            true,
-        ) {
-            let map_handle = runtime.map();
-            let mut map = map_handle.write();
-            let centered = map
-                .view()
-                .clone()
-                .with_position(&GeoPoint2d::latlon(lat, lon));
-            let size = centered.size();
-            let view_center = Point2::new(size.half_width(), size.half_height());
-            let visible_center = visible_map_center(size.width(), size.height());
-            let target = match (
-                centered.screen_to_map(view_center),
-                centered.screen_to_map(visible_center),
-            ) {
-                (Some(from), Some(to)) => centered.translate(to - from),
-                _ => centered,
-            };
-            map.animate_to(target, Duration::from_millis(350));
-            map.redraw();
-        }
-    };
-
-    if available_width < 248.0 {
-        copy_button(ui, available_width);
-        ui.add_space(spacing);
-        center_button(ui, available_width);
-    } else {
-        let button_width = (available_width - spacing) * 0.5;
-        ui.horizontal(|ui| {
-            copy_button(ui, button_width);
-            ui.add_space(spacing);
-            center_button(ui, button_width);
-        });
+    let copy_id = Id::new(("copy_coordinates", uid));
+    let copied = copy_feedback_active(ui, copy_id);
+    let (copy_rect, _) = ui.allocate_exact_size(vec2(available_width, 38.0), Sense::hover());
+    if ComponentButtons::button(
+        ui,
+        copy_rect,
+        theme,
+        if copied { "Copied" } else { "Copy coordinates" },
+        copy_id,
+        ButtonVariant::Secondary,
+        ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
+        true,
+    ) {
+        ui.ctx().copy_text(format!("{lat:.7}, {lon:.7}"));
+        mark_copied(ui, copy_id);
     }
-}
-
-fn visible_map_center(width: f64, height: f64) -> Point2 {
-    if height > width {
-        return Point2::new(
-            width * 0.5,
-            height * (1.0 - DEFAULT_PORTRAIT_HEIGHT_FRACTION as f64) * 0.5,
-        );
-    }
-
-    #[cfg(target_os = "android")]
-    let visible_width = width * (1.0 - DEFAULT_LANDSCAPE_WIDTH_FRACTION as f64);
-    #[cfg(not(target_os = "android"))]
-    let visible_width = (width - (DEFAULT_PANEL_W as f64).min(width)).max(0.0);
-
-    Point2::new(visible_width * 0.5, height * 0.5)
 }
 
 fn copy_feedback_active(ui: &Ui, id: Id) -> bool {

@@ -117,10 +117,36 @@ fn main() {
 
     let mut native_options = eframe::NativeOptions::default();
 
+    #[cfg(feature = "android-preview")]
+    let (window_size, window_title, app_name) = (
+        [412.0, 915.0],
+        "Felrax — Android Preview",
+        "Felrax Android Preview",
+    );
+    #[cfg(not(feature = "android-preview"))]
+    let (window_size, window_title, app_name) = ([1200.0, 800.0], "Felrax", "Felrax");
+
+    #[cfg(feature = "android-preview")]
+    {
+        // Eframe otherwise restores Felrax's last desktop window geometry before applying the
+        // viewport builder. Preview geometry must always start from the requested phone size.
+        native_options.persist_window = false;
+        native_options.centered = true;
+    }
+
     native_options.viewport = native_options
         .viewport
-        .with_inner_size([1200.0, 800.0])
+        .with_inner_size(window_size)
+        .with_min_inner_size([320.0, 568.0])
+        .with_title(window_title)
         .with_icon(load_icon());
+
+    #[cfg(feature = "android-preview")]
+    log::info!(
+        "Android UI preview enabled: logical viewport={}x{}",
+        window_size[0],
+        window_size[1]
+    );
 
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
@@ -139,8 +165,14 @@ fn main() {
         .with_native_options(native_options)
         .with_logging(false)
         .with_handlers(handlers)
-        .with_app_name("Felrax")
+        .with_app_name(app_name)
         .with_app_builder(move |map_state, cc| {
+            #[cfg(feature = "android-preview")]
+            cc.egui_ctx
+                .send_viewport_cmd(eframe::egui::ViewportCommand::InnerSize(
+                    eframe::egui::vec2(window_size[0], window_size[1]),
+                ));
+
             Box::new(FelraxUi::new(
                 map_state,
                 runtime_for_app.clone(),

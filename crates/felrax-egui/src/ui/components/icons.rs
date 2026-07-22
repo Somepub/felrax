@@ -1,5 +1,6 @@
 use eframe::egui::{
-    Color32, Context, FontDefinitions, Pos2, RichText, TextStyle, TextWrapMode, Ui, WidgetText,
+    Color32, Context, FontDefinitions, Pos2, Rect, RichText, Stroke, StrokeKind, TextStyle,
+    TextWrapMode, Ui, WidgetText, vec2,
 };
 use egui_phosphor_icons::{add_fonts, icons};
 
@@ -22,6 +23,7 @@ pub enum UiIcon {
     Circle,
     Text,
     Shield,
+    MilSymbolInfantry,
     Target,
     Cbrn,
     Power,
@@ -40,6 +42,11 @@ pub enum UiIcon {
     Map,
     Compass,
     Crosshair,
+    Search,
+    Funnel,
+    CaretRight,
+    CaretDown,
+    Clock,
 }
 
 impl UiIcon {
@@ -60,7 +67,7 @@ impl UiIcon {
             Self::Line => icons::LINE_SEGMENT.regular(),
             Self::Circle => icons::CIRCLE.regular(),
             Self::Text => icons::TEXT_T.regular(),
-            Self::Shield => icons::SHIELD.regular(),
+            Self::Shield | Self::MilSymbolInfantry => icons::SHIELD.regular(),
             Self::Target => icons::TARGET.regular(),
             Self::Cbrn => icons::BIOHAZARD.regular(),
             Self::Power => icons::POWER.regular(),
@@ -79,6 +86,11 @@ impl UiIcon {
             Self::Map => icons::MAP_TRIFOLD.regular(),
             Self::Compass => icons::COMPASS.regular(),
             Self::Crosshair => icons::CROSSHAIR.regular(),
+            Self::Search => icons::MAGNIFYING_GLASS.regular(),
+            Self::Funnel => icons::FUNNEL.regular(),
+            Self::CaretRight => icons::CARET_RIGHT.regular(),
+            Self::CaretDown => icons::CARET_DOWN.regular(),
+            Self::Clock => icons::CLOCK.regular(),
         }
     }
 }
@@ -98,6 +110,18 @@ impl ComponentIcons {
 }
 
 pub fn phosphor_icon(ui: &mut Ui, center: Pos2, icon: UiIcon, color: Color32, size: f32) {
+    if icon == UiIcon::MilSymbolInfantry {
+        let frame = Rect::from_center_size(center, vec2(size * 1.3, size * 0.82));
+        let stroke = Stroke::new((size * 0.1).clamp(1.25, 1.8), color);
+        ui.painter()
+            .rect_stroke(frame, 1.0, stroke, StrokeKind::Inside);
+        ui.painter()
+            .line_segment([frame.left_top(), frame.right_bottom()], stroke);
+        ui.painter()
+            .line_segment([frame.right_top(), frame.left_bottom()], stroke);
+        return;
+    }
+
     let text = WidgetText::from(icon.rich_text().color(color).size(size));
 
     let galley = text.into_galley(

@@ -230,9 +230,7 @@ impl ShapeFeatureBuilder {
                 })
             }
 
-            proto_feature::Geom::Text(_) => {
-                todo!("text geom not supported")
-            }
+            proto_feature::Geom::Text(_) => Err(FeatureError::UnsupportedGeometry.into()),
         }
     }
 }

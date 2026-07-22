@@ -10,6 +10,7 @@ pub enum Panel {
     Groups,
     Settings,
     ObjectInfo,
+    MapObjects,
 }
 
 #[derive(Clone, Debug)]
@@ -22,6 +23,7 @@ pub struct UiState {
     pub show_groups: bool,
     pub show_settings: bool,
     pub show_object_info: bool,
+    pub show_map_objects: bool,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -43,6 +45,7 @@ impl UiState {
             show_groups: false,
             show_settings: false,
             show_object_info: false,
+            show_map_objects: false,
         }
     }
 
@@ -61,6 +64,8 @@ impl UiState {
             Some(Panel::Settings)
         } else if self.show_object_info {
             Some(Panel::ObjectInfo)
+        } else if self.show_map_objects {
+            Some(Panel::MapObjects)
         } else {
             None
         }
@@ -103,6 +108,9 @@ impl UiState {
             Panel::ObjectInfo => {
                 self.show_object_info = true;
             }
+            Panel::MapObjects => {
+                self.show_map_objects = true;
+            }
         }
     }
 
@@ -130,6 +138,9 @@ impl UiState {
             Panel::ObjectInfo => {
                 self.show_object_info = false;
             }
+            Panel::MapObjects => {
+                self.show_map_objects = false;
+            }
         }
     }
 
@@ -142,5 +153,6 @@ impl UiState {
         self.show_groups = false;
         self.show_settings = false;
         self.show_object_info = false;
+        self.show_map_objects = false;
     }
 }

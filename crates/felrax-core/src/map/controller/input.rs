@@ -1,7 +1,7 @@
 use crate::{
     felrax_message::Feature,
     map::{
-        MapError, MapObjectInfo,
+        MapError, MapObjectInfo, MapObjectPayload,
         chat::ChatMessage,
         controller::{
             ControllerResult, FeatureReceiver as _, MapController, camera::CameraInput,
@@ -12,9 +12,13 @@ use crate::{
     time::now_ts,
 };
 use galileo::Map;
-use galileo_types::cartesian::Point2;
+use galileo_types::{
+    cartesian::Point2,
+    geo::{NewGeoPoint as _, impls::GeoPoint2d},
+};
 use log::error;
 use short_uuid::short;
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
@@ -96,10 +100,70 @@ impl MapController {
         }
     }
 
-    fn delete_feature(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
-        self.broadcast_feature_removed(uid.clone());
-        let result = self.remove_feature(map, uid.clone(), true)?;
-        self.map_state.read().object_info.write().remove(&uid);
+    fn delete_object(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
+        let info = self.map_state.read().object_info.read().get(&uid).cloned();
+        let own_uid = self.profile.read().identity.uid.clone();
+
+        let result = match info.as_ref().map(|info| &info.payload) {
+            Some(MapObjectPayload::SelfMarker(_)) => {
+                log::warn!("Ignoring attempt to delete the self PLI uid={uid}");
+                return Ok(ControllerResult::unchanged());
+            }
+            Some(MapObjectPayload::Pli(_)) => {
+                self.map_state
+                    .read()
+                    .hidden_object_uids
+                    .write()
+                    .insert(uid.clone());
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?;
+                ControllerResult {
+                    map_changed: render.map_changed,
+                    ui_changed: true,
+                }
+            }
+            Some(MapObjectPayload::Feature(_)) => {
+                let owned = info.as_ref().is_some_and(|info| info.sender_uid == own_uid);
+                if owned {
+                    self.broadcast_feature_removed(uid.clone());
+                } else {
+                    self.map_state
+                        .read()
+                        .hidden_object_uids
+                        .write()
+                        .insert(uid.clone());
+                }
+                self.remove_feature(map, uid.clone(), true)?
+            }
+            None => {
+                // A persisted local deletion may be replayed before object metadata arrives. Try
+                // both renderer stores without publishing anything.
+                let feature = self.remove_feature(map, uid.clone(), true)?;
+                let pli = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?;
+                ControllerResult {
+                    map_changed: feature.map_changed || pli.map_changed,
+                    ui_changed: feature.ui_changed || pli.map_changed,
+                }
+            }
+        };
+
+        let state = self.map_state.read();
+        state.object_info.write().remove(&uid);
+        state
+            .selected_features
+            .write()
+            .retain(|selected| selected != &uid);
+        if state.selected_features.read().is_empty() {
+            *state.selection_screen_position.write() = None;
+        }
+
         Ok(result)
     }
 
@@ -110,7 +174,7 @@ impl MapController {
     ) -> Result<ControllerResult, MapError> {
         match event {
             FeatureInput::Add { feature } => self.add_feature(map, feature),
-            FeatureInput::Remove { uid } => self.delete_feature(map, uid),
+            FeatureInput::Remove { uid } => self.delete_object(map, uid),
         }
     }
 
@@ -128,11 +192,39 @@ impl MapController {
                     "Applying map selection uids={uids:?}, screen_position={screen_position:?}"
                 );
                 let state = self.map_state.read();
+                let center = if uids.len() == 1 {
+                    state
+                        .object_info
+                        .read()
+                        .get(&uids[0])
+                        .and_then(MapObjectInfo::position)
+                } else {
+                    None
+                };
                 *state.selected_features.write() = uids;
-                *state.selection_screen_position.write() = Some(screen_position);
+                let menu_position = if center.is_some() {
+                    let size = map.view().size();
+                    Point2::new(size.half_width(), size.half_height())
+                } else {
+                    screen_position
+                };
+                *state.selection_screen_position.write() = Some(menu_position);
+
+                let map_changed = if let Some((lat, lon)) = center {
+                    map.animate_to(
+                        map.view()
+                            .clone()
+                            .with_position(&GeoPoint2d::latlon(lat, lon)),
+                        Duration::from_millis(300),
+                    );
+                    map.redraw();
+                    true
+                } else {
+                    false
+                };
 
                 Ok(ControllerResult {
-                    map_changed: false,
+                    map_changed,
                     ui_changed: true,
                 })
             }

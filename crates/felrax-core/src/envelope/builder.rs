@@ -3,10 +3,7 @@ use crate::{
         Ack, AddFeature, ChatMessage, ChatMessageSent, Command, Envelope, Event, Feature,
         FeatureAdded, FeatureRemoved, Pli, PliUpdated, Point, RemoveFeature, Rgba, StreamAnnounce,
         StreamUpdated, Style, UpdatePli, Version, WebRtcSignal, WebRtcSignalPublished,
-        command::Cmd,
-        envelope::Body,
-        event::Ev,
-        feature::Geom,
+        command::Cmd, envelope::Body, event::Ev, feature::Geom,
     },
     group::UNSET,
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
@@ -20,11 +17,7 @@ use uuid::Uuid;
 pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
-    fn envelope(
-        sender_uid: impl Into<String>,
-        group: u32,
-        body: Body,
-    ) -> Envelope {
+    fn envelope(sender_uid: impl Into<String>, group: u32, body: Body) -> Envelope {
         Envelope {
             version: Version::Version1.into(),
             uid: Uuid::new_v4().to_string(),
@@ -36,35 +29,19 @@ impl EnvelopeBuilder {
     }
 
     pub fn event(identity: &Identity, group: u32, event: Event) -> Envelope {
-        Self::envelope(
-            identity.uid.clone(),
-            group,
-            Body::Event(event),
-        )
+        Self::envelope(identity.uid.clone(), group, Body::Event(event))
     }
 
     pub fn command(identity: &Identity, group: u32, command: Command) -> Envelope {
-        Self::envelope(
-            identity.uid.clone(),
-            group,
-            Body::Command(command),
-        )
+        Self::envelope(identity.uid.clone(), group, Body::Command(command))
     }
 
     fn event_ev(identity: &Identity, group: u32, ev: Ev) -> Envelope {
-        Self::event(
-            identity,
-            group,
-            Event { ev: Some(ev) },
-        )
+        Self::event(identity, group, Event { ev: Some(ev) })
     }
 
     fn command_cmd(identity: &Identity, group: u32, cmd: Cmd) -> Envelope {
-        Self::command(
-            identity,
-            group,
-            Command { cmd: Some(cmd) },
-        )
+        Self::command(identity, group, Command { cmd: Some(cmd) })
     }
 
     pub fn ack(uid: impl Into<String>, ok: bool) -> Envelope {
@@ -78,11 +55,7 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn feature_build(
-        pos: (f64, f64),
-        geom: Geom,
-        style: Option<Style>,
-    ) -> Feature {
+    pub fn feature_build(pos: (f64, f64), geom: Geom, style: Option<Style>) -> Feature {
         Feature {
             uid: short!().to_string(),
             pos: Some(Point {
@@ -94,11 +67,7 @@ impl EnvelopeBuilder {
         }
     }
 
-    pub fn feature_added(
-        identity: &Identity,
-        group: u32,
-        feature: Feature,
-    ) -> Envelope {
+    pub fn feature_added(identity: &Identity, group: u32, feature: Feature) -> Envelope {
         Self::event_ev(
             identity,
             group,
@@ -108,25 +77,15 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn feature_removed(
-        identity: &Identity,
-        group: u32,
-        uid: impl Into<String>,
-    ) -> Envelope {
+    pub fn feature_removed(identity: &Identity, group: u32, uid: impl Into<String>) -> Envelope {
         Self::event_ev(
             identity,
             group,
-            Ev::FeatureRemoved(FeatureRemoved {
-                uid: uid.into(),
-            }),
+            Ev::FeatureRemoved(FeatureRemoved { uid: uid.into() }),
         )
     }
 
-    pub fn add_feature_command(
-        identity: &Identity,
-        group: u32,
-        feature: Feature,
-    ) -> Envelope {
+    pub fn add_feature_command(identity: &Identity, group: u32, feature: Feature) -> Envelope {
         Self::command_cmd(
             identity,
             group,
@@ -144,9 +103,7 @@ impl EnvelopeBuilder {
         Self::command_cmd(
             identity,
             group,
-            Cmd::RemoveFeature(RemoveFeature {
-                uid: uid.into(),
-            }),
+            Cmd::RemoveFeature(RemoveFeature { uid: uid.into() }),
         )
     }
 
@@ -162,11 +119,7 @@ impl EnvelopeBuilder {
         }
     }
 
-    pub fn pli_command(
-        identity: &Identity,
-        group: u32,
-        location: &GpsLocation,
-    ) -> Envelope {
+    pub fn pli_command(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
         Self::command_cmd(
             identity,
             group,
@@ -176,11 +129,7 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn pli(
-        identity: &Identity,
-        group: u32,
-        location: &GpsLocation,
-    ) -> Envelope {
+    pub fn pli(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
         Self::event_ev(
             identity,
             group,
@@ -190,11 +139,7 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn chat_message(
-        identity: &Identity,
-        group: u32,
-        message: ChatMessage,
-    ) -> Envelope {
+    pub fn chat_message(identity: &Identity, group: u32, message: ChatMessage) -> Envelope {
         Self::event_ev(
             identity,
             group,
@@ -204,11 +149,7 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn stream_announce(
-        identity: &Identity,
-        group: u32,
-        announce: StreamAnnounce,
-    ) -> Envelope {
+    pub fn stream_announce(identity: &Identity, group: u32, announce: StreamAnnounce) -> Envelope {
         Self::event_ev(
             identity,
             group,
@@ -218,11 +159,7 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn webrtc_signal(
-        identity: &Identity,
-        group: u32,
-        signal: WebRtcSignal,
-    ) -> Envelope {
+    pub fn webrtc_signal(identity: &Identity, group: u32, signal: WebRtcSignal) -> Envelope {
         Self::event_ev(
             identity,
             group,

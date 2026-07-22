@@ -23,6 +23,7 @@ use felrax_core::{
 };
 
 const NAV_W: f32 = 54.0;
+const TOOL_CHIP_H: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum FeatureType {
@@ -54,6 +55,7 @@ pub struct FeatureToolsPanel {
     drawing: DrawingStateHandle,
     graphic_meta: GraphicMetaHandle,
     marker_meta: MarkerStateHandle,
+    options_scroll_requested: bool,
 }
 
 impl FeatureToolsPanel {
@@ -68,6 +70,7 @@ impl FeatureToolsPanel {
             drawing,
             graphic_meta,
             marker_meta,
+            options_scroll_requested: false,
         }
     }
 
@@ -147,6 +150,9 @@ impl FeatureToolsPanel {
 
     fn show_nav_rail(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: &mut FeatureType) {
         if ComponentNavigation::icon_rail(ui, rect, theme, tab, &NAV_ITEMS) {
+            self.cancel_drawing();
+            self.marker_meta.write().cancel();
+            self.cancel_graphic();
             self.set_tab_flags(*tab);
         }
     }
@@ -155,10 +161,56 @@ impl FeatureToolsPanel {
         let header_rect =
             Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + DEFAULT_HEADER_H));
 
-        let body_rect = Rect::from_min_max(pos2(rect.left(), header_rect.bottom()), rect.max);
+        let active_status = self.active_placement_status();
+        let status_height = if active_status.is_some() { 30.0 } else { 0.0 };
+        let status_rect = Rect::from_min_max(
+            pos2(rect.left(), header_rect.bottom()),
+            pos2(rect.right(), header_rect.bottom() + status_height),
+        );
+        let body_rect = Rect::from_min_max(pos2(rect.left(), status_rect.bottom()), rect.max);
 
         self.show_header(ui, header_rect, theme, tab);
+        if let Some(status) = active_status {
+            self.show_active_status(ui, status_rect, theme, &status);
+        }
         self.show_body(ui, body_rect, theme, tab);
+    }
+
+    fn show_active_status(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, status: &str) {
+        let alert = egui::Color32::from_rgb(245, 72, 82);
+        ui.painter().rect_filled(
+            rect,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(78, 16, 22, 238),
+        );
+        ui.painter()
+            .hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(SW, alert));
+        let cancel_rect =
+            Rect::from_center_size(pos2(rect.right() - 35.0, rect.center().y), vec2(58.0, 21.0));
+        ui.painter()
+            .with_clip_rect(Rect::from_min_max(
+                rect.min,
+                pos2(cancel_rect.left() - 4.0, rect.bottom()),
+            ))
+            .text(
+                pos2(rect.left() + 14.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                status,
+                FontId::proportional(9.0),
+                alert,
+            );
+        if ComponentButtons::button(
+            ui,
+            cancel_rect,
+            theme,
+            "Cancel",
+            Id::new("feature_tools_cancel_placement"),
+            crate::ui::components::ButtonVariant::Secondary,
+            crate::ui::components::ButtonContent::Text,
+            true,
+        ) {
+            self.cancel_active_placement();
+        }
     }
 
     fn show_header(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: FeatureType) {
@@ -261,8 +313,6 @@ impl FeatureToolsPanel {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
 
-                        self.placement_hint(ui, theme, tab);
-
                         match tab {
                             FeatureType::Points => self.points_body(ui, theme),
                             FeatureType::Lines => self.lines_body(ui, theme),
@@ -279,7 +329,7 @@ impl FeatureToolsPanel {
                     MarkerMode::Dot => "Dot",
                     MarkerMode::Text => "Text",
                     MarkerMode::MilSymbol => "MilSymbol",
-                    MarkerMode::None => "MilSymbol",
+                    MarkerMode::None => "Markers",
                 };
 
                 format!("Marker · {marker}")
@@ -289,7 +339,7 @@ impl FeatureToolsPanel {
         }
     }
 
-    fn placement_hint(&self, ui: &mut Ui, theme: UiTheme, tab: FeatureType) {
+    fn active_placement_status(&self) -> Option<String> {
         let graphic_status = {
             let graphic = self.graphic_meta.read();
 
@@ -305,19 +355,14 @@ impl FeatureToolsPanel {
         };
 
         if let Some((label, pending, min_points)) = graphic_status {
-            if min_points <= 1 {
-                hint_line(ui, theme, &format!("{label}: click map to place"));
+            return Some(if min_points <= 1 {
+                format!("ADDING {} — MAP PLACEMENT ACTIVE", label.to_uppercase())
             } else {
-                hint_line(
-                    ui,
-                    theme,
-                    &format!("{label}: {pending}/{min_points} points placed"),
-                );
-            }
-
-            ui.add_space(S16);
-            ui.ctx().request_repaint();
-            return;
+                format!(
+                    "ADDING {} — {pending}/{min_points} POINTS",
+                    label.to_uppercase()
+                )
+            });
         }
 
         let drawing = self.drawing.read();
@@ -330,20 +375,15 @@ impl FeatureToolsPanel {
 
             let placed = usize::from(drawing.first_point.is_some());
 
-            hint_line(
-                ui,
-                theme,
-                &format!("{}: {placed}/{needed} points placed", drawing.mode.as_str()),
-            );
-
-            ui.add_space(S16);
-            ui.ctx().request_repaint();
-            return;
+            return Some(format!(
+                "ADDING {} — {placed}/{needed} POINTS",
+                drawing.mode.as_str().to_uppercase()
+            ));
         }
 
         let marker_mode = self.marker_meta.read().mode;
 
-        if marker_mode != MarkerMode::None && tab == FeatureType::Points {
+        if marker_mode != MarkerMode::None {
             let label = match marker_mode {
                 MarkerMode::Dot => "Dot",
                 MarkerMode::Text => "Text",
@@ -351,9 +391,13 @@ impl FeatureToolsPanel {
                 MarkerMode::None => "",
             };
 
-            hint_line(ui, theme, &format!("{label}: click map to place"));
-            ui.add_space(S16);
+            return Some(format!(
+                "ADDING {} — MAP PLACEMENT ACTIVE",
+                label.to_uppercase()
+            ));
         }
+
+        None
     }
 
     fn active_graphic(&self) -> Option<GraphicSidc> {
@@ -367,23 +411,23 @@ impl FeatureToolsPanel {
     }
 
     fn graphic_grid(
-        &self,
+        &mut self,
         ui: &mut Ui,
         graphics: &[GraphicSidc],
         active_graphic: Option<GraphicSidc>,
         theme: UiTheme,
     ) {
-        let chip_width = self.three_col_width(ui);
+        let chip_width = self.two_col_width(ui);
         let mut index = 0;
 
         while index < graphics.len() {
             ui.horizontal(|ui| {
-                for column in 0..3 {
+                for column in 0..2 {
                     if let Some(graphic) = graphics.get(index + column).copied() {
                         if self.choice_chip(
                             ui,
                             chip_width,
-                            short_graphic_label(graphic.label()),
+                            graphic.label(),
                             graphic_icon(graphic),
                             active_graphic == Some(graphic),
                             theme,
@@ -391,12 +435,12 @@ impl FeatureToolsPanel {
                             self.start_graphic(graphic);
                         }
                     } else {
-                        ui.allocate_exact_size(vec2(chip_width, 38.0), Sense::hover());
+                        ui.allocate_exact_size(vec2(chip_width, TOOL_CHIP_H), Sense::hover());
                     }
                 }
             });
 
-            index += 3;
+            index += 2;
 
             if index < graphics.len() {
                 ui.add_space(S10);
@@ -431,7 +475,7 @@ impl FeatureToolsPanel {
             ("feature_tools_chip", label, active),
             ChoiceChip {
                 width,
-                height: 38.0,
+                height: TOOL_CHIP_H,
             },
             label,
             icon,
@@ -439,37 +483,61 @@ impl FeatureToolsPanel {
         )
     }
 
-    fn three_col_width(&self, ui: &Ui) -> f32 {
+    fn two_col_width(&self, ui: &Ui) -> f32 {
         let gap = ui.spacing().item_spacing.x;
 
-        ((ui.available_width() - gap * 2.0) / 3.0).floor().max(1.0)
+        ((ui.available_width() - gap) / 2.0).floor().max(1.0)
     }
 
-    fn select_dot(&self) {
+    fn select_dot(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::Dot {
+            self.marker_meta.write().cancel();
+            return;
+        }
         self.cancel_drawing();
         self.cancel_graphic();
         self.marker_meta.write().select_dot();
+        self.options_scroll_requested = true;
     }
 
-    fn select_text(&self) {
+    fn select_text(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::Text {
+            self.marker_meta.write().cancel();
+            return;
+        }
         self.cancel_drawing();
         self.cancel_graphic();
         self.marker_meta.write().select_text();
+        self.options_scroll_requested = true;
     }
 
-    fn select_mil_symbol(&self) {
+    fn select_mil_symbol(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::MilSymbol {
+            self.marker_meta.write().cancel();
+            return;
+        }
         self.cancel_drawing();
         self.cancel_graphic();
         self.marker_meta.write().select_mil_symbol();
+        self.options_scroll_requested = true;
     }
 
-    fn start_drawing(&self, mode: DrawMode) {
+    fn start_drawing(&mut self, mode: DrawMode) {
+        if self.drawing.read().mode == mode {
+            self.cancel_drawing();
+            return;
+        }
         self.marker_meta.write().cancel();
         self.cancel_graphic();
         self.drawing.write().start(mode);
+        self.options_scroll_requested = true;
     }
 
-    fn start_graphic(&self, graphic: GraphicSidc) {
+    fn start_graphic(&mut self, graphic: GraphicSidc) {
+        if self.active_graphic() == Some(graphic) {
+            self.cancel_graphic();
+            return;
+        }
         self.marker_meta.write().cancel();
         self.cancel_drawing();
 
@@ -478,6 +546,15 @@ impl FeatureToolsPanel {
         meta.reset();
         meta.state.graphic = graphic;
         meta.mode = GraphicMode::Placing;
+    }
+
+    fn scroll_to_options_if_requested(&mut self, ui: &mut Ui, options_start: eframe::egui::Pos2) {
+        if std::mem::take(&mut self.options_scroll_requested) {
+            ui.scroll_to_rect(
+                Rect::from_min_size(options_start, vec2(ui.available_width(), 1.0)),
+                Some(Align::Min),
+            );
+        }
     }
 
     fn cancel_drawing(&self) {
@@ -489,6 +566,13 @@ impl FeatureToolsPanel {
 
         meta.mode = GraphicMode::None;
         meta.reset();
+    }
+
+    fn cancel_active_placement(&mut self) {
+        self.cancel_drawing();
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
+        self.options_scroll_requested = false;
     }
 
     fn dismiss(&self) {
@@ -507,12 +591,6 @@ impl FeatureToolsPanel {
         self.marker_meta.write().cancel();
         self.cancel_graphic();
     }
-}
-
-fn hint_line(ui: &mut Ui, theme: UiTheme, text: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(text).size(FS).color(theme.text_muted));
-    });
 }
 
 fn style_row(ui: &mut Ui, theme: UiTheme, label: &str, add_contents: impl FnOnce(&mut Ui)) {
@@ -535,27 +613,5 @@ fn graphic_icon(graphic: GraphicSidc) -> UiIcon {
         GraphicSidc::CbrnPoint => UiIcon::Cbrn,
         _ if graphic.is_area() => UiIcon::Rect,
         _ => UiIcon::Line,
-    }
-}
-
-fn short_graphic_label(label: &str) -> &str {
-    match label {
-        "Point of Interest" => "Point of ...",
-        "CBRN Point" => "CBRN P...",
-        "Phase Line" => "Phase...",
-        "Line of Contact" => "Line...",
-        "Final Coord Line" => "Final...",
-        "Limit of Advance" => "Limit...",
-        "Line of Departure" => "Depart...",
-        "Axis of Advance" => "Axis...",
-        "Direction of Attack" => "Attack...",
-        "Assembly Area" => "Assembly",
-        "Engagement Area" => "Engage...",
-        "Fortified Area" => "Fortified",
-        "Extraction Zone" => "Extract...",
-        "Landing Zone" => "Landing",
-        "Pickup Zone" => "Pickup",
-        "Obstacle Zone" => "Obstacle",
-        other => other,
     }
 }

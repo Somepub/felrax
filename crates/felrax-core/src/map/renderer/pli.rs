@@ -184,7 +184,8 @@ impl PliRenderer {
         };
 
         let layer = layer.read();
-        let hit_radius = MapSymbolSize::PliMarker.points() as f64 * 1.5;
+        let marker_size = MapSymbolSize::PliMarker.points() as f64;
+        let hit_radius = (marker_size * 2.0).max(18.0);
         let mut closest: Option<(&str, Point2, f64)> = None;
         let mut hits = Vec::new();
 
@@ -205,11 +206,23 @@ impl PliRenderer {
             let dy = screen_pos.y() - screen_anchor.y();
             let distance = (dx * dx + dy * dy).sqrt();
 
-            if distance <= hit_radius {
+            let label_size = MapSymbolSize::PliLabel.points() as f64;
+            let label_width = feature.callsign.chars().count() as f64 * label_size * 0.68 + 10.0;
+            let label_height = label_size * 1.5;
+            let label_offset = marker_size * 2.0 + (marker_size * 0.15).clamp(2.0, 10.0);
+            let label_distance = distance_to_rect(
+                screen_pos,
+                screen_anchor.x() - label_width * 0.5 - 8.0,
+                screen_anchor.y() - label_offset - 8.0,
+                screen_anchor.x() + label_width * 0.5 + 8.0,
+                screen_anchor.y() - label_offset + label_height + 8.0,
+            );
+
+            if distance <= hit_radius || label_distance <= 0.0 {
                 log::info!(
-                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}"
+                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}, label_distance={label_distance}"
                 );
-                hits.push((uid.clone(), distance));
+                hits.push((uid.clone(), distance.min(label_distance)));
             }
 
             if closest
@@ -247,6 +260,24 @@ impl PliRenderer {
 
         true
     }
+}
+
+fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64) -> f64 {
+    let dx = if point.x() < left {
+        left - point.x()
+    } else if point.x() > right {
+        point.x() - right
+    } else {
+        0.0
+    };
+    let dy = if point.y() < top {
+        top - point.y()
+    } else if point.y() > bottom {
+        point.y() - bottom
+    } else {
+        0.0
+    };
+    (dx * dx + dy * dy).sqrt()
 }
 
 fn project_location(lat: f64, lon: f64) -> Geom<Point2> {

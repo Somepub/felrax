@@ -26,7 +26,7 @@ pub use handler::{
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
 pub use query::{FeatureHit, FeatureQuery};
-pub use renderer::{RendererHandle, rasterize_symbol_rgba, rasterize_symbol_svg};
+pub use renderer::{MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_svg};
 pub use state::MapStateHandle;
 pub use symbol_size::MapSymbolSize;
 use thiserror::Error;

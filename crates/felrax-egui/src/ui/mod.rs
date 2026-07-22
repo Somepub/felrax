@@ -1,5 +1,6 @@
 mod app;
 mod components;
+mod map_focus;
 mod panels;
 mod platform_margin;
 mod state;
