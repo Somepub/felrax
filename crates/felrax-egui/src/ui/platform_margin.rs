@@ -23,18 +23,30 @@ pub fn get_main_frame() -> Frame {
         })
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), feature = "android-preview"))]
+    {
+        use eframe::egui::Margin;
+
+        Frame::NONE.inner_margin(Margin {
+            top: 32,
+            bottom: 58,
+            left: 0,
+            right: 0,
+        })
+    }
+
+    #[cfg(all(not(target_os = "android"), not(feature = "android-preview")))]
     {
         Frame::NONE
     }
 }
 
 pub fn get_top_margin() -> f32 {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", feature = "android-preview"))]
     {
         48.0
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
     {
         16.0
     }
@@ -50,7 +62,11 @@ pub fn safe_insets() -> (f32, f32, f32, f32) {
             (32.0, 58.0, 0.0, 0.0)
         }
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), feature = "android-preview"))]
+    {
+        (32.0, 58.0, 0.0, 0.0)
+    }
+    #[cfg(all(not(target_os = "android"), not(feature = "android-preview")))]
     {
         (0.0, 0.0, 0.0, 0.0)
     }

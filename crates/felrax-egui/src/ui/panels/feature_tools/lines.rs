@@ -1,6 +1,6 @@
 use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{UiIcon, UiTheme};
-use eframe::egui::{Sense, Slider, Ui, color_picker, vec2};
+use eframe::egui::{Slider, Ui, color_picker};
 use felrax_core::{map::DrawMode, milgraphics::GraphicSidc};
 
 impl FeatureToolsPanel {
@@ -8,7 +8,7 @@ impl FeatureToolsPanel {
         let draw_mode = self.drawing.read().mode;
 
         self.section(ui, theme, "DRAWINGS", |this, ui| {
-            let chip_width = this.three_col_width(ui);
+            let chip_width = this.two_col_width(ui);
 
             ui.horizontal(|ui| {
                 if this.choice_chip(
@@ -32,18 +32,21 @@ impl FeatureToolsPanel {
                 ) {
                     this.start_drawing(DrawMode::Circle);
                 }
-
-                ui.allocate_exact_size(vec2(chip_width, 38.0), Sense::hover());
             });
         });
-
-        self.drawing_style_body(ui, theme);
 
         ui.add_space(22.0);
 
         self.section(ui, theme, "TACTICAL LINES", |this, ui| {
             this.graphic_grid(ui, GraphicSidc::ALL_LINES, this.active_graphic(), theme);
         });
+
+        if self.drawing.read().mode != DrawMode::None {
+            ui.add_space(22.0);
+            let options_start = ui.cursor().min;
+            self.drawing_style_body(ui, theme);
+            self.scroll_to_options_if_requested(ui, options_start);
+        }
     }
 
     fn drawing_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {
@@ -52,8 +55,6 @@ impl FeatureToolsPanel {
         if !matches!(mode, DrawMode::Rectangle | DrawMode::Circle) {
             return;
         }
-
-        ui.add_space(22.0);
 
         self.section(ui, theme, "DRAWING STYLE", |this, ui| {
             let style = this.drawing.read().style;

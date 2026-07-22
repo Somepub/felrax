@@ -107,7 +107,11 @@ fn host_read_loop(
         let frame = match read_frame(&mut reader) {
             Ok(f) => f,
             Err(e) => {
-                warn!("host read_loop {}: {}", client_id, e);
+                if is_expected_disconnect(&e) {
+                    debug!("host read_loop {}: client disconnected", client_id);
+                } else {
+                    warn!("host read_loop {}: {}", client_id, e);
+                }
                 break;
             }
         };
@@ -126,6 +130,16 @@ fn host_read_loop(
         }
     }
     debug!("host read_loop {} exited", client_id);
+}
+
+fn is_expected_disconnect(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::NotConnected
+    ) || matches!(error.raw_os_error(), Some(109 | 232 | 233))
 }
 
 fn host_write_loop(

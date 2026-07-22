@@ -113,7 +113,12 @@ impl Read for PipeReader {
                 if unsafe { GetOverlappedResult(self.handle.0, &mut ov, &mut n, 1) } != 0 {
                     Ok(n as usize)
                 } else {
-                    Err(io::Error::last_os_error())
+                    let error = unsafe { GetLastError() };
+                    if error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED {
+                        Ok(0)
+                    } else {
+                        Err(io::Error::from_raw_os_error(error as i32))
+                    }
                 }
             }
             ERROR_BROKEN_PIPE => Ok(0),

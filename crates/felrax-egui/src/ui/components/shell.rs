@@ -7,19 +7,19 @@ use eframe::egui::{
 };
 
 pub const DEFAULT_PANEL_W: f32 = 572.0;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "android-preview"))]
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 pub const DEFAULT_HEADER_H: f32 = 76.0;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "android-preview"))]
 pub const DEFAULT_HEADER_H: f32 = 62.0;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.55;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "android-preview"))]
 pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.50;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 pub const DEFAULT_FOOTER_H: f32 = 64.0;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "android-preview"))]
 pub const DEFAULT_FOOTER_H: f32 = 56.0;
 pub const DEFAULT_RIGHT_MARGIN: i8 = 12;
 
@@ -96,7 +96,26 @@ impl PanelShell {
     }
 
     pub fn show(self, ui: &mut Ui, add_body: impl FnOnce(&mut Ui, UiTheme)) -> PanelResponse {
-        self.show_inner(ui, add_body, None::<fn(&mut Ui, UiTheme)>)
+        self.show_inner(
+            ui,
+            add_body,
+            None::<fn(&mut Ui, UiTheme)>,
+            None::<fn(&mut Ui, UiTheme)>,
+        )
+    }
+
+    pub fn show_with_header_actions(
+        self,
+        ui: &mut Ui,
+        add_header_actions: impl FnOnce(&mut Ui, UiTheme),
+        add_body: impl FnOnce(&mut Ui, UiTheme),
+    ) -> PanelResponse {
+        self.show_inner(
+            ui,
+            add_body,
+            None::<fn(&mut Ui, UiTheme)>,
+            Some(add_header_actions),
+        )
     }
 
     pub fn show_with_footer(
@@ -105,13 +124,20 @@ impl PanelShell {
         add_body: impl FnOnce(&mut Ui, UiTheme),
         add_footer: impl FnOnce(&mut Ui, UiTheme),
     ) -> PanelResponse {
-        self.show_inner(ui, add_body, Some(add_footer))
+        self.show_inner(ui, add_body, Some(add_footer), None::<fn(&mut Ui, UiTheme)>)
     }
 
-    fn show_inner<F, G>(self, ui: &mut Ui, add_body: F, add_footer: Option<G>) -> PanelResponse
+    fn show_inner<F, G, H>(
+        self,
+        ui: &mut Ui,
+        add_body: F,
+        add_footer: Option<G>,
+        add_header_actions: Option<H>,
+    ) -> PanelResponse
     where
         F: FnOnce(&mut Ui, UiTheme),
         G: FnOnce(&mut Ui, UiTheme),
+        H: FnOnce(&mut Ui, UiTheme),
     {
         let mut response = PanelResponse::default();
         let has_footer = add_footer.is_some();
@@ -142,6 +168,24 @@ impl PanelShell {
 
                 response.close_clicked = self.paint_header(ui, header_rect, theme);
 
+                if let Some(add_header_actions) = add_header_actions {
+                    let right = if self.close_button {
+                        header_rect.right() - 58.0
+                    } else {
+                        header_rect.right() - 12.0
+                    };
+                    let actions_rect = Rect::from_min_max(
+                        pos2(right - 96.0, header_rect.top()),
+                        pos2(right, header_rect.bottom()),
+                    );
+                    let mut actions_ui = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(actions_rect)
+                            .layout(Layout::right_to_left(Align::Center)),
+                    );
+                    add_header_actions(&mut actions_ui, theme);
+                }
+
                 self.show_body(ui, body_rect, theme, add_body);
 
                 if let Some(add_footer) = add_footer {
@@ -153,9 +197,9 @@ impl PanelShell {
     }
 
     fn paint_header(&self, ui: &mut Ui, rect: Rect, theme: UiTheme) -> bool {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
         let (icon_box, icon_size, close_size) = (28.0, 13.0, 32.0);
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         let (icon_box, icon_size, close_size) = (ICON_BOX, HEADER_ICON, 36.0);
 
         let mut header_ui = ui.new_child(
@@ -405,9 +449,9 @@ impl ResponsivePanel {
                 pos2(screen.right(), screen.bottom()),
             )
         } else {
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", feature = "android-preview"))]
             let width = screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION;
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", feature = "android-preview")))]
             let width = self.width.min(screen.width());
 
             Rect::from_min_max(

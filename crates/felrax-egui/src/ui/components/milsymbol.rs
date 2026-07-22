@@ -369,7 +369,9 @@ impl MilSymbolBuilder {
     ) -> bool {
         let mut changed = false;
         let open_id = Id::new("ms_text_amplifiers_open");
-        let mut open = ui.ctx().data(|data| data.get_temp(open_id).unwrap_or(true));
+        let mut open = ui
+            .ctx()
+            .data(|data| data.get_temp(open_id).unwrap_or(false));
 
         card(ui, colors, |ui| {
             let header_height = 24.0;
@@ -714,7 +716,7 @@ fn section_title(ui: &mut Ui, title: &str, colors: BuilderColors) {
 }
 
 fn field_row(ui: &mut Ui, label: &str, colors: BuilderColors, add_field: impl FnOnce(&mut Ui)) {
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", feature = "android-preview")) {
         ui.vertical(|ui| {
             ui.label(RichText::new(label).size(FM).color(colors.muted));
             ui.add_space(4.0);
@@ -761,7 +763,7 @@ fn styled_combo(
     colors: BuilderColors,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    let popup_height = if cfg!(target_os = "android") {
+    let popup_height = if cfg!(any(target_os = "android", feature = "android-preview")) {
         (ui.ctx().content_rect().height() * 0.5).clamp(140.0, 280.0)
     } else {
         320.0
@@ -970,7 +972,7 @@ fn text_field_pair(
 ) -> bool {
     let mut changed = false;
 
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", feature = "android-preview")) {
         changed |= text_field(ui, left_id, left_label, left_value, colors);
         ui.add_space(10.0);
         changed |= text_field(ui, right_id, right_label, right_value, colors);

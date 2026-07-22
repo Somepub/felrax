@@ -1,6 +1,5 @@
-use galileo_types::cartesian::Point2;
-
 use crate::{felrax_message::Feature, map::pli::PliLocationUpdate, platform::gps::GpsLocation};
+use galileo_types::cartesian::Point2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureSource {
@@ -18,6 +17,9 @@ pub enum RenderEvent {
         source: FeatureSource,
     },
     RemoveFeature {
+        uid: String,
+    },
+    RemovePli {
         uid: String,
     },
     SetPliUnread {

@@ -8,7 +8,7 @@ use crate::{
     },
     platform::gps::GpsStateHandle,
 };
-use egui::ahash::{HashMap, HashMapExt as _};
+use egui::ahash::{HashMap, HashMapExt as _, HashSet};
 use galileo_types::cartesian::Point2;
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -51,6 +51,7 @@ pub struct MapState {
     pub selected_features: Arc<RwLock<Vec<String>>>,
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
+    pub hidden_object_uids: Arc<RwLock<HashSet<String>>>,
 }
 
 impl MapState {
@@ -68,6 +69,7 @@ impl MapState {
             selected_features: Arc::new(RwLock::new(Vec::new())),
             selection_screen_position: Arc::new(RwLock::new(None)),
             object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
+            hidden_object_uids: Arc::new(RwLock::new(HashSet::default())),
         }
     }
 }

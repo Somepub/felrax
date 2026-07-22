@@ -29,7 +29,7 @@ pub use radial_menu::{
     RadialMenuStyle, RadialTarget, Segment, SegmentStyle, marker_radial_items,
 };
 pub use rows::{ActionRow, ComponentRows, FieldRow};
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "android-preview"))]
 pub use shell::DEFAULT_LANDSCAPE_WIDTH_FRACTION;
 pub use shell::{
     DEFAULT_FOOTER_H, DEFAULT_HEADER_H, DEFAULT_PANEL_W, DEFAULT_PORTRAIT_HEIGHT_FRACTION,

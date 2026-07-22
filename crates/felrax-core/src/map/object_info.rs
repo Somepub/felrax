@@ -1,4 +1,4 @@
-use crate::felrax_message::{Feature, Pli};
+use crate::felrax_message::{Feature, Pli, feature::Geom};
 use egui::ahash::HashMap;
 use prost::Message as _;
 
@@ -22,6 +22,39 @@ pub struct MapObjectInfo {
 }
 
 impl MapObjectInfo {
+    pub fn position(&self) -> Option<(f64, f64)> {
+        match &self.payload {
+            MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
+                pli.pos.as_ref().map(|pos| (pos.lat, pos.lon))
+            }
+            MapObjectPayload::Feature(feature) => {
+                if let Some(pos) = &feature.pos {
+                    return Some((pos.lat, pos.lon));
+                }
+
+                let Some(Geom::Milgraphic(graphic)) = &feature.geom else {
+                    return None;
+                };
+                let count = graphic.control_points.len() as f64;
+                (count > 0.0).then(|| {
+                    let lat = graphic
+                        .control_points
+                        .iter()
+                        .map(|point| point.lat)
+                        .sum::<f64>()
+                        / count;
+                    let lon = graphic
+                        .control_points
+                        .iter()
+                        .map(|point| point.lon)
+                        .sum::<f64>()
+                        / count;
+                    (lat, lon)
+                })
+            }
+        }
+    }
+
     pub fn feature(
         feature: Feature,
         timestamp: u64,
@@ -116,6 +149,10 @@ impl MapObjectInfoStore {
 
     pub fn remove(&mut self, uid: &str) -> Option<MapObjectInfo> {
         self.entries.remove(uid)
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &MapObjectInfo> {
+        self.entries.values()
     }
 }
 

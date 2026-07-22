@@ -28,7 +28,7 @@ impl NetworkReceiver for MapController {
         map: &mut Map,
         env: Envelope,
     ) -> Result<ControllerResult, MapError> {
-        log::debug!(
+        log::trace!(
             "receive_network uid={} group={} body={:?}",
             env.uid,
             env.group,
@@ -66,6 +66,17 @@ impl NetworkReceiver for MapController {
             Some(Cmd::AddFeature(add)) => {
                 let feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
 
+                if self
+                    .map_state
+                    .read()
+                    .hidden_object_uids
+                    .read()
+                    .contains(&feature.uid)
+                {
+                    log::debug!("Ignoring locally hidden feature uid={}", feature.uid);
+                    return Ok(ControllerResult::unchanged());
+                }
+
                 log::debug!(
                     "receive_network AddFeature uid={} geom={:?}",
                     feature.uid,
@@ -80,6 +91,20 @@ impl NetworkReceiver for MapController {
 
             Some(Cmd::UpdateFeature(update)) => {
                 let feature = update.feature.ok_or(EnvelopeError::MissingFeature)?;
+
+                if self
+                    .map_state
+                    .read()
+                    .hidden_object_uids
+                    .read()
+                    .contains(&feature.uid)
+                {
+                    log::debug!(
+                        "Ignoring update for locally hidden feature uid={}",
+                        feature.uid
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
 
                 log::debug!(
                     "receive_network UpdateFeature uid={} geom={:?}",
@@ -108,6 +133,17 @@ impl NetworkReceiver for MapController {
 
                 let own_uid = &self.profile.read().identity.uid;
                 if location.uid == *own_uid {
+                    return Ok(ControllerResult::unchanged());
+                }
+
+                if self
+                    .map_state
+                    .read()
+                    .hidden_object_uids
+                    .read()
+                    .contains(&location.uid)
+                {
+                    log::debug!("Ignoring locally hidden PLI uid={}", location.uid);
                     return Ok(ControllerResult::unchanged());
                 }
 
@@ -153,7 +189,15 @@ impl NetworkReceiver for MapController {
                 self.receive_chat(map, message, &env_clone)
             }
 
-            Some(Cmd::SendPicture(_)) => todo!(),
+            Some(Cmd::SendPicture(_)) => {
+                // Picture transport is not rendered yet. Historical replay can legitimately
+                // contain these messages, so ignoring one must not terminate the runtime thread.
+                log::warn!(
+                    "Ignoring unsupported SendPicture message uid={}",
+                    env_clone.uid
+                );
+                Ok(ControllerResult::unchanged())
+            }
 
             Some(Cmd::UpdateStream(cmd)) => {
                 let stream = cmd.stream.ok_or(EnvelopeError::InvalidCommand)?;

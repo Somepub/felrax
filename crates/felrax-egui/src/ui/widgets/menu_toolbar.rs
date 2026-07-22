@@ -4,7 +4,9 @@ use crate::ui::{
     platform_margin::get_top_margin,
     state::{Panel, UiStateHandle},
 };
-use eframe::egui::{self, Align2, Area, Color32, CornerRadius, Id, Sense, Stroke, Ui, vec2};
+use eframe::egui::{
+    self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Sense, Stroke, Ui, vec2,
+};
 
 #[derive(Clone, Copy, Debug)]
 struct ToolbarItem {
@@ -26,8 +28,13 @@ const TOOLBAR: &[ToolbarItem] = &[
     },
     ToolbarItem {
         panel: Panel::Tiles,
-        icon: UiIcon::Stack,
+        icon: UiIcon::Map,
         label: "Map Tiles",
+    },
+    ToolbarItem {
+        panel: Panel::MapObjects,
+        icon: UiIcon::Stack,
+        label: "Map Objects",
     },
     ToolbarItem {
         panel: Panel::Plugins,
@@ -70,13 +77,16 @@ impl MenuToolbar {
         let active_bg = theme.toolbar_active_bg;
         let hover_bg = theme.toolbar_hover_bg;
 
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         let icon_size = 44.0;
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let icon_size = 32.0;
         let gap = 4.0;
         let pad = 6.0;
         let count = TOOLBAR.len() as f32;
 
-        let total_w = pad + (icon_size * (count + 1.0)) + (gap * count);
-        let total_h = pad + icon_size;
+        let total_w = pad * 2.0 + icon_size * count + gap * (count - 1.0);
+        let total_h = pad * 2.0 + icon_size;
 
         let mut clicked_panel = None;
 
@@ -84,75 +94,79 @@ impl MenuToolbar {
             .order(egui::Order::Foreground)
             .anchor(Align2::LEFT_TOP, [12.0, get_top_margin()])
             .show(&ctx, |ui| {
-                let outer = egui::Rect::from_min_size(ui.cursor().min, vec2(total_w, total_h));
+                ui.spacing_mut().item_spacing.x = 0.0;
 
-                ui.painter().rect_filled(outer, CornerRadius::same(12), bg);
+                Frame::new()
+                    .fill(bg)
+                    .stroke(Stroke::new(SW, border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(pad as i8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (index, item) in TOOLBAR.iter().enumerate() {
+                                let active = active_panel == Some(item.panel);
+                                let badge = item.panel == Panel::Camera && self.active_streams > 0;
 
-                ui.painter().rect_stroke(
-                    outer,
-                    CornerRadius::same(12),
-                    Stroke::new(SW, border),
-                    egui::StrokeKind::Inside,
-                );
-
-                ui.horizontal(|ui| {
-                    ui.add_space(pad);
-
-                    for (index, item) in TOOLBAR.iter().enumerate() {
-                        let active = active_panel == Some(item.panel);
-                        let badge = item.panel == Panel::Camera && self.active_streams > 0;
-
-                        let (rect, response) =
-                            ui.allocate_exact_size(vec2(icon_size, icon_size), Sense::click());
-
-                        let fill = if active {
-                            active_bg
-                        } else if response.hovered() {
-                            hover_bg
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-
-                        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-
-                        let icon_color = if active {
-                            active_color()
-                        } else {
-                            muted_color()
-                        };
-
-                        ComponentIcons::paint(ui, rect.center(), item.icon, icon_color, 20.0);
-
-                        if badge {
-                            let badge_center = rect.right_top() + vec2(-8.0, 8.0);
-
-                            ui.painter()
-                                .circle_filled(badge_center, 5.0, theme.toolbar_badge);
-
-                            if self.active_streams < 10 {
-                                ui.painter().text(
-                                    badge_center,
-                                    Align2::CENTER_CENTER,
-                                    self.active_streams.to_string(),
-                                    eframe::egui::FontId::proportional(8.0),
-                                    Color32::WHITE,
+                                let (rect, response) = ui.allocate_exact_size(
+                                    vec2(icon_size, icon_size),
+                                    Sense::click(),
                                 );
+
+                                let fill = if active {
+                                    active_bg
+                                } else if response.hovered() {
+                                    hover_bg
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+
+                                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+
+                                let icon_color = if active {
+                                    active_color()
+                                } else {
+                                    muted_color()
+                                };
+
+                                ComponentIcons::paint(
+                                    ui,
+                                    rect.center(),
+                                    item.icon,
+                                    icon_color,
+                                    20.0,
+                                );
+
+                                if badge {
+                                    let badge_center = rect.right_top() + vec2(-8.0, 8.0);
+                                    ui.painter().circle_filled(
+                                        badge_center,
+                                        5.0,
+                                        theme.toolbar_badge,
+                                    );
+
+                                    if self.active_streams < 10 {
+                                        ui.painter().text(
+                                            badge_center,
+                                            Align2::CENTER_CENTER,
+                                            self.active_streams.to_string(),
+                                            eframe::egui::FontId::proportional(8.0),
+                                            Color32::WHITE,
+                                        );
+                                    }
+                                }
+
+                                if response.clicked() {
+                                    clicked_panel = Some(item.panel);
+                                }
+
+                                response.on_hover_text(item.label);
+
+                                if index + 1 < TOOLBAR.len() {
+                                    ui.add_space(gap);
+                                }
                             }
-                        }
-
-                        if response.clicked() {
-                            clicked_panel = Some(item.panel);
-                        }
-
-                        response.on_hover_text(item.label);
-
-                        if index + 1 < TOOLBAR.len() {
-                            ui.add_space(gap);
-                        }
-                    }
-
-                    ui.add_space(pad);
-                });
+                        });
+                    });
             });
 
         if let Some(panel) = clicked_panel {

@@ -21,7 +21,10 @@ use crate::{
 pub use draft_points::DraftPointRenderer;
 pub use events::{FeatureSource, RenderEvent, RenderResult};
 use galileo::{Map, layer::FeatureId};
-use galileo_types::cartesian::Point2;
+use galileo_types::{
+    cartesian::{CartesianPoint2d as _, Point2},
+    geometry::Geom,
+};
 pub use layers::LayerRegistry;
 use log::debug;
 use parking_lot::RwLock;
@@ -51,6 +54,13 @@ pub struct MapRenderer {
 
 pub type RendererHandle = Arc<RwLock<MapRenderer>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapObjectLayer {
+    Pli,
+    Markers,
+    Drawings,
+}
+
 impl Default for MapRenderer {
     fn default() -> Self {
         Self::new()
@@ -66,6 +76,80 @@ impl MapRenderer {
             registry: FeatureRegistry::new(),
             draft_points: DraftPointRenderer::default(),
         }
+    }
+
+    pub fn set_object_layer_visible(
+        &mut self,
+        map: &mut Map,
+        object_layer: MapObjectLayer,
+        visible: bool,
+    ) -> bool {
+        let layer_indices = self.object_layer_indices(map, object_layer);
+
+        let mut changed = false;
+        for index in layer_indices {
+            if map.layers().is_visible(index) != visible {
+                if visible {
+                    map.layers_mut().show(index);
+                } else {
+                    map.layers_mut().hide(index);
+                }
+                changed = true;
+            }
+        }
+
+        if changed {
+            map.redraw();
+        }
+        changed
+    }
+
+    fn object_layer_visible(&self, map: &Map, object_layer: MapObjectLayer) -> bool {
+        self.object_layer_indices(map, object_layer)
+            .into_iter()
+            .all(|index| map.layers().is_visible(index))
+    }
+
+    fn object_layer_indices(&self, map: &Map, object_layer: MapObjectLayer) -> Vec<usize> {
+        map.layers()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, layer)| {
+                let matches = match object_layer {
+                    MapObjectLayer::Pli => {
+                        self.layers.get_pli_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::PliLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        }) || self.layers.get_self_marker_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::SelfMarkerLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        })
+                    }
+                    MapObjectLayer::Markers => {
+                        self.layers.get_marker_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::MarkerLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        })
+                    }
+                    MapObjectLayer::Drawings => {
+                        self.layers.get_draw_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::DrawLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        })
+                    }
+                };
+
+                matches.then_some(index)
+            })
+            .collect()
     }
 
     fn init_layers(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
@@ -198,6 +282,19 @@ impl MapRenderer {
         })
     }
 
+    fn remove_pli(
+        &mut self,
+        overlay: &MapStateHandle,
+        uid: String,
+    ) -> Result<RenderResult, MapError> {
+        let state_changed = overlay.read().pli.write().remove(&uid);
+        let render_changed = self.pli.remove(&uid);
+
+        Ok(RenderResult {
+            map_changed: state_changed || render_changed,
+        })
+    }
+
     pub fn add_shape(
         &mut self,
         map: &mut Map,
@@ -230,6 +327,7 @@ impl MapRenderer {
         let mut layer = layer.write();
 
         layer.features_mut().remove(id);
+        layer.update_feature(id);
 
         map.redraw();
 
@@ -244,15 +342,17 @@ impl MapRenderer {
     ) -> Vec<String> {
         let mut hits = Vec::new();
 
-        if self.self_marker.hit_test(map, screen_position) {
-            log::info!("Selection hit-test matched self marker uid={self_uid}");
-            hits.push(self_uid.to_owned());
-        }
+        if self.object_layer_visible(map, MapObjectLayer::Pli) {
+            if self.self_marker.hit_test(map, screen_position) {
+                log::info!("Selection hit-test matched self marker uid={self_uid}");
+                hits.push(self_uid.to_owned());
+            }
 
-        for uid in self.pli.hit_test_all(map, screen_position) {
-            log::info!("Selection hit-test matched PLI uid={uid}");
-            if !hits.contains(&uid) {
-                hits.push(uid);
+            for uid in self.pli.hit_test_all(map, screen_position) {
+                log::info!("Selection hit-test matched PLI uid={uid}");
+                if !hits.contains(&uid) {
+                    hits.push(uid);
+                }
             }
         }
 
@@ -262,12 +362,14 @@ impl MapRenderer {
             );
             return hits;
         };
-        let tolerance = map.view().resolution() * 7.0;
+        let geometry_tolerance = map.view().resolution() * 12.0;
 
-        if let Some(draw_layer) = self.layers.get_draw_layer() {
+        if self.object_layer_visible(map, MapObjectLayer::Drawings)
+            && let Some(draw_layer) = self.layers.get_draw_layer()
+        {
             let read = draw_layer.read();
 
-            for (feature_id, _) in read.get_features_at(&position, tolerance) {
+            for (feature_id, _) in read.get_features_at(&position, geometry_tolerance) {
                 if let Some(uid) = self.feature_uid(feature_id) {
                     log::info!("Selection hit-test matched draw feature uid={uid}");
                     if !hits.contains(&uid) {
@@ -275,24 +377,85 @@ impl MapRenderer {
                     }
                 }
             }
+
+            for (feature_id, feature) in read.features().iter() {
+                let ShapeStyle::WorldImage { corners, .. } = &feature.style else {
+                    continue;
+                };
+                let screen_corners = corners
+                    .iter()
+                    .filter_map(|corner| map.view().map_to_screen(*corner))
+                    .collect::<Vec<_>>();
+                if screen_corners.len() == 4
+                    && distance_to_screen_polygon(screen_position, &screen_corners) <= 10.0
+                    && let Some(uid) = self.feature_uid(feature_id)
+                    && !hits.contains(&uid)
+                {
+                    log::info!("Selection hit-test matched rendered milgraphic uid={uid}");
+                    hits.push(uid);
+                }
+            }
         }
 
-        if let Some(marker_layer) = self.layers.get_marker_layer() {
+        if self.object_layer_visible(map, MapObjectLayer::Markers)
+            && let Some(marker_layer) = self.layers.get_marker_layer()
+        {
             let read = marker_layer.read();
 
-            for (feature_id, _) in read.get_features_at(&position, tolerance) {
-                if let Some(uid) = self.feature_uid(feature_id) {
-                    log::info!("Selection hit-test matched marker feature uid={uid}");
-                    if !hits.contains(&uid) {
-                        hits.push(uid);
+            let dpi = map.view().dpi_scale_factor().max(1.0) as f64;
+            let mut marker_hits = Vec::new();
+            for (feature_id, feature) in read.features().iter() {
+                let Geom::Point(point) = feature.geom else {
+                    continue;
+                };
+                let Some(anchor) = map.view().map_to_screen(point) else {
+                    continue;
+                };
+                let distance = match &feature.style {
+                    ShapeStyle::Point {
+                        diameter_points, ..
+                    } => {
+                        let radius = diameter_points * 0.5 + 10.0;
+                        screen_distance(screen_position, anchor) - radius
                     }
+                    ShapeStyle::ScreenImage {
+                        anchor: image_anchor,
+                        size_px,
+                        ..
+                    } => {
+                        let width = size_px.width() as f64 / dpi;
+                        let height = size_px.height() as f64 / dpi;
+                        let left = anchor.x() - image_anchor.dx() as f64 * width;
+                        let top = anchor.y() - image_anchor.dy() as f64 * height;
+                        distance_to_screen_rect(
+                            screen_position,
+                            left - 8.0,
+                            top - 8.0,
+                            left + width + 8.0,
+                            top + height + 8.0,
+                        )
+                    }
+                    _ => screen_distance(screen_position, anchor) - 12.0,
+                };
+
+                if distance <= 0.0
+                    && let Some(uid) = self.feature_uid(feature_id)
+                {
+                    marker_hits.push((uid, distance));
+                }
+            }
+            marker_hits.sort_by(|left, right| left.1.total_cmp(&right.1));
+            for (uid, _) in marker_hits {
+                log::info!("Selection hit-test matched rendered marker uid={uid}");
+                if !hits.contains(&uid) {
+                    hits.push(uid);
                 }
             }
         }
 
         if hits.is_empty() {
             log::info!(
-                "Selection hit-test found no match at screen={screen_position:?}, map={position:?}, tolerance={tolerance}"
+                "Selection hit-test found no match at screen={screen_position:?}, map={position:?}, tolerance={geometry_tolerance}"
             );
         }
 
@@ -308,6 +471,62 @@ impl MapRenderer {
             }
         })
     }
+}
+
+fn screen_distance(left: Point2, right: Point2) -> f64 {
+    let dx = left.x() - right.x();
+    let dy = left.y() - right.y();
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn distance_to_screen_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64) -> f64 {
+    let dx = if point.x() < left {
+        left - point.x()
+    } else if point.x() > right {
+        point.x() - right
+    } else {
+        0.0
+    };
+    let dy = if point.y() < top {
+        top - point.y()
+    } else if point.y() > bottom {
+        point.y() - bottom
+    } else {
+        0.0
+    };
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn distance_to_screen_polygon(point: Point2, polygon: &[Point2]) -> f64 {
+    let mut inside = false;
+    let mut nearest = f64::INFINITY;
+    for index in 0..polygon.len() {
+        let current = polygon[index];
+        let previous = polygon[(index + polygon.len() - 1) % polygon.len()];
+        if (current.y() > point.y()) != (previous.y() > point.y())
+            && point.x()
+                < (previous.x() - current.x()) * (point.y() - current.y())
+                    / (previous.y() - current.y())
+                    + current.x()
+        {
+            inside = !inside;
+        }
+        nearest = nearest.min(distance_to_screen_segment(point, previous, current));
+    }
+    if inside { 0.0 } else { nearest }
+}
+
+fn distance_to_screen_segment(point: Point2, start: Point2, end: Point2) -> f64 {
+    let dx = end.x() - start.x();
+    let dy = end.y() - start.y();
+    let length_sq = dx * dx + dy * dy;
+    if length_sq <= f64::EPSILON {
+        return screen_distance(point, start);
+    }
+    let t =
+        (((point.x() - start.x()) * dx + (point.y() - start.y()) * dy) / length_sq).clamp(0.0, 1.0);
+    let projection = Point2::new(start.x() + t * dx, start.y() + t * dy);
+    screen_distance(point, projection)
 }
 
 impl RenderReceiver for MapRenderer {
@@ -327,6 +546,8 @@ impl RenderReceiver for MapRenderer {
             }
 
             RenderEvent::RemoveFeature { uid } => self.remove_feature(map, uid),
+
+            RenderEvent::RemovePli { uid } => self.remove_pli(map_state, uid),
 
             RenderEvent::PliLocation(update) => self.render_pli_location(map_state, update),
 

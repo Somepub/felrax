@@ -9,8 +9,8 @@ use crate::ui::{
 use eframe::egui::{
     Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
 use felrax_core::platform::gps::GpsManager;
+use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
 use std::sync::Arc;
 
 #[cfg(target_os = "android")]

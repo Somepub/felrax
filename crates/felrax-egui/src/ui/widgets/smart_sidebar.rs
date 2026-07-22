@@ -1,7 +1,7 @@
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{ComponentMedia, MilSymbolDragPayload},
-    platform_margin::safe_insets,
+    platform_margin::{get_top_margin, safe_insets},
 };
 use eframe::egui::{
     Align2, Area, Button, Color32, FontId, Frame, Id, Image, ImageSource, Order, Rect, Sense,
@@ -34,8 +34,8 @@ impl Default for SidebarEdge {
 impl SidebarEdge {
     fn align(self) -> Align2 {
         match self {
-            Self::Left => Align2::LEFT_CENTER,
-            Self::Right => Align2::RIGHT_CENTER,
+            Self::Left => Align2::LEFT_TOP,
+            Self::Right => Align2::RIGHT_TOP,
         }
     }
 
@@ -131,11 +131,20 @@ pub struct SmartSidebarSelection {
 
 pub struct SmartSidebar {
     id: Id,
+    right_occlusion: f32,
 }
 
 impl SmartSidebar {
     pub fn new(id: impl std::hash::Hash) -> Self {
-        Self { id: Id::new(id) }
+        Self {
+            id: Id::new(id),
+            right_occlusion: 0.0,
+        }
+    }
+
+    pub fn right_occlusion(mut self, right_occlusion: f32) -> Self {
+        self.right_occlusion = right_occlusion;
+        self
     }
 
     pub fn show(
@@ -228,7 +237,10 @@ impl SmartSidebar {
             .order(Order::Foreground)
             .anchor(
                 settings.edge.align(),
-                [settings.edge.direction() * edge_inset, 0.0],
+                [
+                    settings.edge.direction() * edge_inset,
+                    get_top_margin() + 62.0,
+                ],
             )
             .show(ui.ctx(), |ui| {
                 let (rect, response) =
@@ -304,7 +316,7 @@ impl SmartSidebar {
                 settings.edge.align(),
                 [
                     settings.edge.direction() * (settings.rail_inset + edge_inset),
-                    0.0,
+                    get_top_margin() + 62.0,
                 ],
             )
             .show(ui.ctx(), |ui| {
@@ -575,7 +587,7 @@ impl SmartSidebar {
 
         match edge {
             SidebarEdge::Left => left,
-            SidebarEdge::Right => right,
+            SidebarEdge::Right => right + self.right_occlusion,
         }
     }
 }
@@ -588,6 +600,7 @@ impl SmartSidebarWidget {
         marker_meta: &MarkerStateHandle,
         dispatcher: DispatcherHandle,
         map: &mut Map,
+        panel_open: bool,
     ) {
         let items_id = Id::new("smart_sidebar_items");
         let settings_id = Id::new("smart_sidebar_settings");
@@ -600,7 +613,27 @@ impl SmartSidebarWidget {
             .ctx()
             .data_mut(|data| data.get_persisted(settings_id).unwrap_or_default());
 
-        let selection = SmartSidebar::new("smart_sidebar_main").show(ui, &mut settings, &mut items);
+        let right_occlusion = if panel_open {
+            let content = ui.ctx().content_rect();
+            if content.height() > content.width() {
+                0.0
+            } else {
+                #[cfg(any(target_os = "android", feature = "android-preview"))]
+                {
+                    content.width() * crate::ui::components::DEFAULT_LANDSCAPE_WIDTH_FRACTION + 12.0
+                }
+                #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+                {
+                    crate::ui::components::DEFAULT_PANEL_W + 12.0
+                }
+            }
+        } else {
+            0.0
+        };
+
+        let selection = SmartSidebar::new("smart_sidebar_main")
+            .right_occlusion(right_occlusion)
+            .show(ui, &mut settings, &mut items);
 
         if let Some(index) = selection.item_index {
             if let Some(item) = items.get(index) {

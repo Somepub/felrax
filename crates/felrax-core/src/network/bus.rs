@@ -94,7 +94,7 @@ impl NetworkBus {
             }
         };
 
-        debug!("Received envelope: {} {:?}", env.uid, env.body.as_ref());
+        log::trace!("Received envelope: {} {:?}", env.uid, env.body.as_ref());
 
         match env.body {
             Some(envelope::Body::Command(_)) => {}

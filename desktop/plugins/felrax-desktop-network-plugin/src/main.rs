@@ -24,6 +24,10 @@ use log::debug;
 use log::{error, info, warn};
 use prost::Message;
 use std::ptr;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::thread;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -171,6 +175,7 @@ impl Sdk {
 fn start_sdk_thread(
     cmd_rx: crossbeam_channel::Receiver<Envelope>,
     to_grpc_tx: mpsc::UnboundedSender<Envelope>,
+    connected_tx: mpsc::UnboundedSender<()>,
 ) {
     use std::collections::VecDeque;
 
@@ -195,6 +200,7 @@ fn start_sdk_thread(
                         Ok(s) => {
                             info!("sdk connected");
                             sdk = Some(s);
+                            let _ = connected_tx.send(());
                             backoff = Duration::from_millis(200);
                             reconnect_attempts = 0;
                         }
@@ -263,35 +269,94 @@ async fn main() -> Result<()> {
 
     let (to_sdk_tx, to_sdk_rx) = unbounded::<Envelope>();
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
+    let (sdk_connected_tx, mut sdk_connected_rx) = mpsc::unbounded_channel::<()>();
+    let (grpc_connected_tx, mut grpc_connected_rx) = mpsc::unbounded_channel::<u64>();
 
-    start_sdk_thread(to_sdk_rx, from_sdk_tx);
+    start_sdk_thread(to_sdk_rx, from_sdk_tx, sdk_connected_tx);
 
     //let server_addr = "192.168.3.11:50051";
     let server_addr = "212.227.39.208:50051";
 
-    match grpc::fetch_messages(server_addr, 0, 0).await {
-        Ok(msgs) => {
-            for env in msgs {
-                process_envelope(env, &to_sdk_tx);
-            }
-        }
-        Err(e) => warn!("fetch not available (old server?): {:#}", e),
-    }
-
-    let grpc = grpc::GrpcClient::start(server_addr, {
-        let to_sdk_tx = to_sdk_tx.clone();
-        move |env| process_envelope(env, &to_sdk_tx)
-    })
+    let grpc = grpc::GrpcClient::start(
+        server_addr,
+        {
+            let to_sdk_tx = to_sdk_tx.clone();
+            move |env| process_envelope(env, &to_sdk_tx)
+        },
+        move |generation| {
+            let _ = grpc_connected_tx.send(generation);
+        },
+    )
     .await
     .context("failed to start grpc client")?;
 
     info!("plugin running");
 
-    while let Some(evt) = from_sdk_rx.recv().await {
-        debug!("Received sdk event: {:?}", evt);
-        grpc.send(evt);
-    }
+    let mut sdk_generation = 0_u64;
+    let mut grpc_generation = 0_u64;
+    let mut fetched_pair = None;
+    let replay_epoch = Arc::new(AtomicU64::new(0));
 
-    warn!("sdk event channel closed");
+    loop {
+        let mut connection_changed = false;
+        tokio::select! {
+            connected = sdk_connected_rx.recv() => {
+                let Some(()) = connected else {
+                    warn!("sdk connection notification channel closed");
+                    break;
+                };
+                sdk_generation = sdk_generation.saturating_add(1);
+                connection_changed = true;
+            }
+            connected = grpc_connected_rx.recv() => {
+                let Some(generation) = connected else {
+                    warn!("grpc connection notification channel closed");
+                    break;
+                };
+                grpc_generation = generation;
+                connection_changed = true;
+            }
+            event = from_sdk_rx.recv() => {
+                let Some(evt) = event else {
+                    warn!("sdk event channel closed");
+                    break;
+                };
+                debug!("Received sdk event: {:?}", evt);
+                grpc.send(evt);
+            }
+        }
+
+        let connection_pair = (sdk_generation, grpc_generation);
+        if connection_changed
+            && sdk_generation > 0
+            && grpc_generation > 0
+            && fetched_pair != Some(connection_pair)
+        {
+            let replay_id = replay_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            info!(
+                "connections ready; refetching full history (sdk={}, grpc={})",
+                sdk_generation, grpc_generation
+            );
+            match grpc::fetch_messages(server_addr, 0, 0).await {
+                Ok(messages) => {
+                    fetched_pair = Some(connection_pair);
+                    let replay_epoch = replay_epoch.clone();
+                    let to_sdk_tx = to_sdk_tx.clone();
+                    tokio::spawn(async move {
+                        for env in messages {
+                            if replay_epoch.load(Ordering::SeqCst) != replay_id {
+                                info!("superseded history replay stopped");
+                                return;
+                            }
+                            process_envelope(env, &to_sdk_tx);
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        info!("history replay completed");
+                    });
+                }
+                Err(e) => warn!("history refetch failed: {:#}", e),
+            }
+        }
+    }
     Ok(())
 }

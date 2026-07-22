@@ -143,7 +143,22 @@ impl ComponentSelection {
         ui.painter()
             .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
 
-        phosphor_icon(ui, pos2(rect.left() + S16, rect.center().y), icon, text, FS);
+        let icon_color = if icon == UiIcon::MilSymbolInfantry {
+            if active {
+                theme.primary_text
+            } else {
+                theme.text
+            }
+        } else {
+            text
+        };
+        phosphor_icon(
+            ui,
+            pos2(rect.left() + S16, rect.center().y),
+            icon,
+            icon_color,
+            FS,
+        );
 
         let text_rect = Rect::from_min_max(
             pos2(rect.left() + 36.0, rect.top()),
@@ -267,11 +282,12 @@ pub struct RadialMenuStyle {
 
 impl Default for RadialMenuStyle {
     fn default() -> Self {
-        let (inner_radius, outer_radius, icon_size) = if cfg!(target_os = "android") {
-            (42.0, 86.0, 22.0)
-        } else {
-            (48.0, 98.0, 22.0)
-        };
+        let (inner_radius, outer_radius, icon_size) =
+            if cfg!(any(target_os = "android", feature = "android-preview")) {
+                (42.0, 86.0, 22.0)
+            } else {
+                (48.0, 98.0, 22.0)
+            };
 
         Self {
             inner_radius,
@@ -445,7 +461,7 @@ pub fn marker_radial_items(target: RadialTarget) -> [RadialItem; 6] {
         RadialItem::Action {
             icon: UiIcon::Trash,
             action: RadialAction::Delete,
-            enabled: target == RadialTarget::Feature,
+            enabled: target != RadialTarget::SelfMarker,
         },
         RadialItem::Empty,
         RadialItem::Empty,

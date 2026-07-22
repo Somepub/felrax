@@ -11,48 +11,45 @@ import ee.felrax.sdk.FelraxBusClient
 import felrax_message.FelraxMessage
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NetworkPluginService : Service() {
 
     private val TAG = "felrax-network"
 
     private lateinit var client: GrpcClient
+    @Volatile
     private var busClient: FelraxBusClient? = null
     private var busConn: ServiceConnection? = null
     private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
+    private val pendingHistory = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
+    private val historyReplayExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor()
+    private val historyReplayScheduled = AtomicBoolean(false)
+    private var busGeneration = 0L
+    private var grpcGeneration = 0L
+    private var fetchedBusGeneration = -1L
+    private var fetchedGrpcGeneration = -1L
     //private val serverAddr = "192.168.3.11"
     private val serverAddr = "212.227.39.208"
 
     override fun onCreate() {
         super.onCreate()
 
-        client = GrpcClient(serverAddr, 50051) { envelope ->
-            Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
-
-            val cmdEnv = toHostCommand(envelope)
-            if (cmdEnv != null) {
-                Log.i(TAG, "Forwarding COMMAND uid=${cmdEnv.uid}")
-                val bc = busClient
-                if (bc != null) {
-                    try {
-                        bc.send(cmdEnv)
-                    } catch (t: android.os.DeadObjectException) {
-                        // Binder died between the null-check and the send — requeue
-                        Log.w(TAG, "Dead binder on send, requeueing uid=${cmdEnv.uid}")
-                        busClient = null
-                        pendingCommands.addLast(cmdEnv)
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "Send failed, requeueing uid=${cmdEnv.uid}", t)
-                        pendingCommands.addLast(cmdEnv)
-                    }
-                } else {
-                    Log.w(TAG, "Bus not connected, queueing uid=${cmdEnv.uid}")
-                    pendingCommands.addLast(cmdEnv)
+        client = GrpcClient(
+            serverAddr,
+            50051,
+            listener = { envelope -> forwardToHost(envelope) },
+            onStreamConnected = { generation ->
+                synchronized(this) {
+                    grpcGeneration = generation
+                    maybeFetchHistory()
                 }
-            } else {
-                Log.w(TAG, "Ignoring unsupported envelope")
             }
-        }
+        )
 
         client.start()
 
@@ -65,6 +62,9 @@ class NetworkPluginService : Service() {
                 busClient = newClient
 
                 Log.i(TAG, "Connected to host bus")
+                synchronized(this) {
+                    busGeneration += 1
+                }
 
                 while (true) {
                     val env = pendingCommands.pollFirst() ?: break
@@ -79,32 +79,16 @@ class NetworkPluginService : Service() {
                     }
                 }
 
-                val tenMinAgo = System.currentTimeMillis() - 10 * 60 * 1000
-                client.fetch(
-                    types = listOf("pli", "chat_message", "stream_announce"),
-                    sinceUnixMs = tenMinAgo,
-                    limit = 0,
-                    onEnvelope = { env ->
-                        val cmdEnv = toHostCommand(env)
-                        if (cmdEnv != null) {
-                            try {
-                                newClient.send(cmdEnv)
-                            } catch (t: Throwable) {
-                                Log.e(TAG, "Failed to send fetched env", t)
-                            }
-                        }
-                    },
-                    onError = { t ->
-                        Log.e(TAG, "Fetch failed, continuing with live stream", t)
-                    }
-                )
+                synchronized(this) {
+                    maybeFetchHistory()
+                }
 
                 newClient.addEventListener { envelope ->
                     Log.d(TAG, "Sending bus env to grpc: ${envelope.uid}")
                     client.sendEnvelope(envelope)
                 }
             },
-            onDisconnected = {              // ← NEW
+            onDisconnected = {
                 Log.w(TAG, "Bus disconnected, nulling client")
                 busClient = null
             },
@@ -112,6 +96,92 @@ class NetworkPluginService : Service() {
                 Log.e(TAG, "connect error", t)
             }
         )
+    }
+
+    private fun forwardToHost(envelope: FelraxMessage.Envelope) {
+        Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
+
+        val cmdEnv = toHostCommand(envelope)
+        if (cmdEnv != null) {
+            Log.i(TAG, "Forwarding COMMAND uid=${cmdEnv.uid}")
+            val bc = busClient
+            if (bc != null) {
+                try {
+                    bc.send(cmdEnv)
+                } catch (t: android.os.DeadObjectException) {
+                    Log.w(TAG, "Dead binder on send, requeueing uid=${cmdEnv.uid}")
+                    busClient = null
+                    pendingCommands.addLast(cmdEnv)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Send failed, requeueing uid=${cmdEnv.uid}", t)
+                    pendingCommands.addLast(cmdEnv)
+                }
+            } else {
+                Log.w(TAG, "Bus not connected, queueing uid=${cmdEnv.uid}")
+                pendingCommands.addLast(cmdEnv)
+            }
+        } else {
+            Log.w(TAG, "Ignoring unsupported envelope")
+        }
+    }
+
+    private fun maybeFetchHistory() {
+        if (busClient == null || grpcGeneration == 0L) return
+        if (
+            fetchedBusGeneration == busGeneration &&
+            fetchedGrpcGeneration == grpcGeneration
+        ) return
+
+        fetchedBusGeneration = busGeneration
+        fetchedGrpcGeneration = grpcGeneration
+        val fetchBusGeneration = busGeneration
+        val fetchGrpcGeneration = grpcGeneration
+        pendingHistory.clear()
+        Log.i(
+            TAG,
+            "Connections ready; fetching full history " +
+                "(bus=$busGeneration, grpc=$grpcGeneration)"
+        )
+        client.fetch(
+            sinceUnixMs = 0L,
+            limit = 0,
+            onEnvelope = { env ->
+                val stillCurrent = synchronized(this) {
+                    busGeneration == fetchBusGeneration &&
+                        grpcGeneration == fetchGrpcGeneration
+                }
+                if (stillCurrent) enqueueHistorical(env)
+            },
+            onError = { t ->
+                Log.e(TAG, "Full history fetch failed; live stream remains active", t)
+            }
+        )
+    }
+
+    private fun enqueueHistorical(envelope: FelraxMessage.Envelope) {
+        pendingHistory.addLast(envelope)
+        if (historyReplayScheduled.compareAndSet(false, true)) {
+            historyReplayExecutor.execute { replayNextHistorical() }
+        }
+    }
+
+    private fun replayNextHistorical() {
+        val envelope = pendingHistory.pollFirst()
+        if (envelope != null) forwardToHost(envelope)
+
+        if (pendingHistory.isNotEmpty()) {
+            historyReplayExecutor.schedule(
+                { replayNextHistorical() },
+                HISTORY_REPLAY_DELAY_MS,
+                TimeUnit.MILLISECONDS
+            )
+            return
+        }
+
+        historyReplayScheduled.set(false)
+        if (pendingHistory.isNotEmpty() && historyReplayScheduled.compareAndSet(false, true)) {
+            historyReplayExecutor.execute { replayNextHistorical() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -126,6 +196,8 @@ class NetworkPluginService : Service() {
 
         busConn = null
         busClient = null
+        pendingHistory.clear()
+        historyReplayExecutor.shutdownNow()
 
         client.stop()
 
@@ -238,6 +310,10 @@ class NetworkPluginService : Service() {
             .setGroup(env.group)
             .setCommand(command)
             .build()
+    }
+
+    private companion object {
+        const val HISTORY_REPLAY_DELAY_MS = 10L
     }
 
 }
