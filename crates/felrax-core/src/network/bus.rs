@@ -94,10 +94,15 @@ impl NetworkBus {
             }
         };
 
-        log::trace!("Received envelope: {} {:?}", env.uid, env.body.as_ref());
+        debug!(
+            "Received envelope uid={} group={} body={}",
+            env.uid,
+            env.group,
+            body_kind(&env)
+        );
 
-        match env.body {
-            Some(envelope::Body::Command(_)) => {}
+        match env.body.as_ref() {
+            Some(envelope::Body::Command(_) | envelope::Body::Encrypted(_)) => {}
 
             _ => {
                 error!("Invalid envelope body: {:?}", env.body);
@@ -125,7 +130,12 @@ impl NetworkBus {
 // Outgoing
 impl NetworkBus {
     pub fn send_envelope(&self, env: Envelope) {
-        debug!("Sending envelope: {} {:?}", env.uid, env.body.as_ref());
+        debug!(
+            "Sending envelope uid={} group={} body={}",
+            env.uid,
+            env.group,
+            body_kind(&env)
+        );
 
         match self.encode_envelope(&env) {
             Ok(bytes) => {
@@ -142,5 +152,52 @@ impl NetworkBus {
 
     pub fn try_recv_outbound_bytes(&self) -> Option<Vec<u8>> {
         self.inner.rx_outbound.try_recv().ok()
+    }
+}
+
+fn body_kind(env: &Envelope) -> &'static str {
+    match env.body.as_ref() {
+        Some(envelope::Body::Command(_)) => "command",
+        Some(envelope::Body::Event(_)) => "event",
+        Some(envelope::Body::Ack(_)) => "ack",
+        Some(envelope::Body::Encrypted(_)) => "encrypted",
+        None => "none",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::felrax_message::{EncryptedPayload, Version};
+    use prost_types::Timestamp;
+
+    #[test]
+    fn encrypted_plugin_envelope_reaches_inbound_queue() {
+        let bus = NetworkBus::new();
+        let envelope = Envelope {
+            version: Version::Version1 as i32,
+            uid: "encrypted-test".to_owned(),
+            ts: Some(Timestamp {
+                seconds: 1,
+                nanos: 0,
+            }),
+            sender_uid: "peer".to_owned(),
+            group: 42,
+            body: Some(envelope::Body::Encrypted(EncryptedPayload {
+                nonce: vec![1; 24],
+                ciphertext: vec![2; 32],
+                snapshot_key: vec![3; 32],
+                snapshot_visible: true,
+                expires_at: 0,
+            })),
+        };
+
+        let ack =
+            Envelope::decode(bus.receive_bytes(&envelope.encode_to_vec()).as_slice()).unwrap();
+        assert!(matches!(
+            ack.body,
+            Some(envelope::Body::Ack(Ack { ok: true, .. }))
+        ));
+        assert_eq!(bus.try_recv_inbound().unwrap(), envelope);
     }
 }
