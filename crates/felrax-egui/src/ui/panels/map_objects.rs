@@ -1,6 +1,6 @@
 use crate::ui::{
     components::{ComponentIcons, ComponentMedia, PanelShell, UiIcon, UiTheme},
-    map_focus::animate_to_object,
+    map_focus::animate_to_map_object,
     state::{Panel, UiStateHandle},
 };
 use eframe::egui::{
@@ -9,12 +9,17 @@ use eframe::egui::{
 };
 use felrax_core::{
     felrax_message::{MilSymbol as FeatureMilSymbol, feature::Geom},
-    map::{MapObjectInfo, MapObjectLayer, MapObjectPayload, rasterize_symbol_rgba},
+    map::{
+        MapObjectInfo, MapObjectLayer, MapObjectPayload, lat_lon_to_web_mercator,
+        rasterize_symbol_rgba,
+    },
+    milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
     runtime::RuntimeHandle,
     time::format_device_last_report,
 };
 use galileo_egui::EguiMapState;
+use galileo_types::cartesian::CartesianPoint2d as _;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -635,16 +640,13 @@ fn object_row(
         10.0,
     );
 
-    if visible
-        && response.clicked()
-        && let Some((lat, lon)) = object_position(info)
-    {
+    if visible && response.clicked() && object_position(info).is_some() {
         let mut map = map_state.map_mut();
-        animate_to_object(&mut map, lat, lon, Some(12.0));
+        animate_to_map_object(&mut map, info, Some(16.0));
     }
 }
 
-fn paint_object_preview(
+pub(crate) fn paint_object_preview(
     ui: &mut Ui,
     theme: UiTheme,
     rect: Rect,
@@ -666,25 +668,71 @@ fn paint_object_preview(
     let canvas = rect.shrink(5.0);
 
     match &info.payload {
-        MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_) => {
-            ComponentIcons::paint(ui, rect.center(), UiIcon::Compass, foreground, 14.0);
+        MapObjectPayload::SelfMarker(pli) => {
+            let radius = (canvas.width().min(canvas.height()) * 0.20).clamp(6.0, 28.0);
+            let center = rect.center();
+            let points = vec![
+                center + vec2(0.0, -radius * 1.55),
+                center + vec2(radius * 1.05, radius * 1.35),
+                center + vec2(0.0, radius * 1.05),
+                center + vec2(-radius * 1.05, radius * 1.35),
+            ];
+            ui.painter().add(Shape::convex_polygon(
+                points,
+                Color32::from_rgb(0, 170, 255),
+                Stroke::new(1.5, Color32::WHITE),
+            ));
+            if canvas.height() >= 72.0 && !pli.callsign.is_empty() {
+                ui.painter().text(
+                    pos2(rect.center().x, rect.center().y + radius * 1.55 + 14.0),
+                    Align2::CENTER_CENTER,
+                    &pli.callsign,
+                    FontId::proportional(11.0),
+                    theme.text,
+                );
+            }
+        }
+        MapObjectPayload::Pli(pli) => {
+            let radius = (canvas.width().min(canvas.height()) * 0.22).clamp(7.0, 34.0);
+            let points = (0..6)
+                .map(|index| {
+                    let angle = index as f32 * std::f32::consts::TAU / 6.0;
+                    rect.center() + vec2(angle.cos(), angle.sin()) * radius
+                })
+                .collect::<Vec<_>>();
+            ui.painter().add(Shape::convex_polygon(
+                points,
+                Color32::from_rgb(37, 204, 247),
+                Stroke::new(1.5, Color32::WHITE),
+            ));
+            if canvas.height() >= 72.0 && !pli.callsign.is_empty() {
+                ui.painter().text(
+                    pos2(rect.center().x, rect.center().y + radius + 14.0),
+                    Align2::CENTER_CENTER,
+                    &pli.callsign,
+                    FontId::proportional(11.0),
+                    theme.text,
+                );
+            }
         }
         MapObjectPayload::Feature(feature) => {
             let outline = feature_color(feature, foreground, false);
             let fill = feature_color(feature, foreground, true);
             match feature.geom.as_ref() {
                 Some(Geom::Dot(_)) => {
-                    ui.painter().circle_filled(rect.center(), 5.0, outline);
+                    let radius = (canvas.width().min(canvas.height()) * 0.16).clamp(5.0, 22.0);
+                    ui.painter().circle_filled(rect.center(), radius, outline);
                     ui.painter().circle_stroke(
                         rect.center(),
-                        6.5,
-                        Stroke::new(1.0, outline.gamma_multiply(0.65)),
+                        radius + 1.5,
+                        Stroke::new(1.2, outline.gamma_multiply(0.65)),
                     );
                 }
                 Some(Geom::Circle(_)) => {
-                    ui.painter().circle_filled(rect.center(), 7.0, fill);
+                    let radius = (canvas.width().min(canvas.height()) * 0.32).clamp(7.0, 48.0);
+                    ui.painter().circle_filled(rect.center(), radius, fill);
                     ui.painter()
-                        .circle_stroke(rect.center(), 7.0, Stroke::new(1.6, outline));
+                        .circle_stroke(rect.center(), radius, Stroke::new(1.8, outline));
                 }
                 Some(Geom::Rectangle(rectangle)) => {
                     let ratio = if rectangle.height_m > 0.0 {
@@ -712,15 +760,22 @@ fn paint_object_preview(
                         rect.center(),
                         Align2::CENTER_CENTER,
                         preview,
-                        FontId::proportional(15.0),
+                        FontId::proportional(
+                            (canvas.width().min(canvas.height()) * 0.42).clamp(15.0, 52.0),
+                        ),
                         outline,
                     );
                 }
                 Some(Geom::Milsymbol(symbol)) => {
                     if let Some(texture) = milsymbol_texture(ui, symbol) {
+                        let texture_size = texture.size_vec2();
+                        let scale =
+                            (canvas.width() / texture_size.x).min(canvas.height() / texture_size.y);
+                        let preview_rect =
+                            Rect::from_center_size(canvas.center(), texture_size * scale);
                         ui.painter().image(
                             texture.id(),
-                            canvas,
+                            preview_rect,
                             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
                             if visible {
                                 Color32::WHITE
@@ -733,7 +788,21 @@ fn paint_object_preview(
                     }
                 }
                 Some(Geom::Milgraphic(graphic)) => {
-                    paint_milgraphic_preview(ui, canvas, graphic, outline);
+                    if let Some(texture) = milgraphic_texture(ui, graphic, outline) {
+                        let texture_size = texture.size_vec2();
+                        let scale =
+                            (canvas.width() / texture_size.x).min(canvas.height() / texture_size.y);
+                        let preview_rect =
+                            Rect::from_center_size(canvas.center(), texture_size * scale);
+                        ui.painter().image(
+                            texture.id(),
+                            preview_rect,
+                            Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        paint_milgraphic_preview(ui, canvas, graphic, outline);
+                    }
                 }
                 None => {
                     ComponentIcons::paint(ui, rect.center(), UiIcon::Cube, foreground, 14.0);
@@ -766,26 +835,25 @@ fn feature_color(
     })
 }
 
-fn milsymbol_texture(ui: &Ui, symbol: &FeatureMilSymbol) -> Option<TextureHandle> {
-    let cache_id = Id::new(("overlay_milsymbol_preview", &symbol.sidc, symbol.standard));
-    if let Some(texture) = ui
-        .ctx()
-        .data(|data| data.get_temp::<TextureHandle>(cache_id))
-    {
-        return Some(texture);
-    }
-
-    let render_size = 96;
+pub(crate) fn milsymbol_texture(ui: &Ui, symbol: &FeatureMilSymbol) -> Option<TextureHandle> {
     let options = MilSymbolOptions {
-        size: render_size as f64,
+        size: 72.0,
         standard: DStandard::from_wire_value(symbol.standard),
         text_fields: TextFields::from_map(&symbol.text_fields),
         ..Default::default()
     };
     let preview_symbol = MilSymbol::with_options(&symbol.sidc, options);
     let svg = preview_symbol.as_svg();
-    let rendered =
-        rasterize_symbol_rgba(&svg, render_size, render_size, ui.ctx().pixels_per_point())?;
+    let cache_id = Id::new(("overlay_milsymbol_preview", &svg));
+    if let Some(texture) = ui
+        .ctx()
+        .data(|data| data.get_temp::<TextureHandle>(cache_id))
+    {
+        return Some(texture);
+    }
+    let width = preview_symbol.width().ceil().max(1.0) as u32;
+    let height = preview_symbol.height().ceil().max(1.0) as u32;
+    let rendered = rasterize_symbol_rgba(&svg, width, height, ui.ctx().pixels_per_point())?;
     let image =
         ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
     let texture = ui.ctx().load_texture(
@@ -838,6 +906,67 @@ fn paint_milgraphic_preview(
     };
     ui.painter()
         .add(Shape::line(preview, Stroke::new(1.8, color)));
+}
+
+fn milgraphic_texture(
+    ui: &Ui,
+    graphic: &felrax_core::felrax_message::MilGraphic,
+    color: Color32,
+) -> Option<TextureHandle> {
+    let control_points = graphic
+        .control_points
+        .iter()
+        .map(|point| {
+            let projected = lat_lon_to_web_mercator(point.lat, point.lon);
+            Cp::new(projected.x(), -projected.y())
+        })
+        .collect::<Vec<_>>();
+    if control_points.is_empty() {
+        return None;
+    }
+
+    let options = MilGraphicOptions {
+        stroke: format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()),
+        fill: format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()),
+        ..Default::default()
+    };
+    let rendered_graphic = RenderMilGraphic::with_options(&graphic.sidc, control_points, options);
+    let bounds = rendered_graphic.bbox();
+    let width = bounds.width().abs();
+    let height = bounds.height().abs();
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+
+    let max_side = 192.0;
+    let scale = (max_side / width).min(max_side / height);
+    let raster_width = (width * scale).round().clamp(8.0, max_side) as u32;
+    let raster_height = (height * scale).round().clamp(8.0, max_side) as u32;
+    let svg = rendered_graphic.as_svg();
+    let cache_id = Id::new(("overlay_milgraphic_preview", svg));
+    if let Some(texture) = ui
+        .ctx()
+        .data(|data| data.get_temp::<TextureHandle>(cache_id))
+    {
+        return Some(texture);
+    }
+
+    let rendered = rasterize_symbol_rgba(
+        svg,
+        raster_width,
+        raster_height,
+        ui.ctx().pixels_per_point(),
+    )?;
+    let image =
+        ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
+    let texture = ui.ctx().load_texture(
+        format!("overlay_milgraphic_preview:{}", graphic.sidc),
+        image,
+        TextureOptions::LINEAR,
+    );
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+    Some(texture)
 }
 
 fn paint_layer_text(

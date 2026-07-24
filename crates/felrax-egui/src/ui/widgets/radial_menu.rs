@@ -1,240 +1,17 @@
-use super::tokens::*;
-use super::{ComponentIcons, UiIcon, UiTheme, phosphor_icon};
+use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
 use eframe::egui::{
-    Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
+    Align2, Area, Color32, FontId, Id, Key, Order, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
+    Vec2, pos2, vec2,
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
-
-#[derive(Clone, Copy, Debug)]
-pub struct Segment<T> {
-    pub value: T,
-    pub icon: UiIcon,
-    pub label: &'static str,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SegmentStyle {
-    Filled,
-    Ghost,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ChoiceChip {
-    pub width: f32,
-    pub height: f32,
-}
-
-impl Default for ChoiceChip {
-    fn default() -> Self {
-        Self {
-            width: 92.0,
-            height: 38.0,
-        }
-    }
-}
-
-pub struct ComponentSelection;
-
-impl ComponentSelection {
-    pub fn segmented_control<T>(
-        ui: &mut Ui,
-        theme: UiTheme,
-        id: impl std::hash::Hash,
-        value: &mut T,
-        segments: &[Segment<T>],
-    ) -> bool
-    where
-        T: Copy + PartialEq + std::hash::Hash,
-    {
-        Self::segmented_control_with_style(ui, theme, id, value, segments, SegmentStyle::Filled)
-    }
-
-    pub fn segmented_control_with_style<T>(
-        ui: &mut Ui,
-        theme: UiTheme,
-        id: impl std::hash::Hash,
-        value: &mut T,
-        segments: &[Segment<T>],
-        style: SegmentStyle,
-    ) -> bool
-    where
-        T: Copy + PartialEq + std::hash::Hash,
-    {
-        if segments.is_empty() {
-            return false;
-        }
-
-        let base_id = Id::new(id);
-        let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-
-        if style == SegmentStyle::Filled {
-            ui.painter().rect_filled(outer, R8, theme.input);
-
-            ui.painter().rect_stroke(
-                outer,
-                R8,
-                Stroke::new(SW, theme.border),
-                eframe::egui::StrokeKind::Inside,
-            );
-        }
-
-        let inner = outer.shrink(4.0);
-        let gap = 4.0;
-        let count = segments.len() as f32;
-        let item_w = (inner.width() - gap * (count - 1.0)) / count;
-
-        let mut changed = false;
-
-        for (index, segment) in segments.iter().enumerate() {
-            let x = inner.left() + index as f32 * (item_w + gap);
-            let rect = Rect::from_min_size(pos2(x, inner.top()), vec2(item_w, inner.height()));
-
-            if Self::segment_button(
-                ui,
-                theme,
-                rect,
-                base_id.with(segment.value),
-                segment.icon,
-                segment.label,
-                *value == segment.value,
-            ) {
-                *value = segment.value;
-                changed = true;
-            }
-        }
-
-        changed
-    }
-
-    pub fn choice_chip(
-        ui: &mut Ui,
-        theme: UiTheme,
-        id: impl std::hash::Hash,
-        chip: ChoiceChip,
-        label: &str,
-        icon: UiIcon,
-        active: bool,
-    ) -> bool {
-        let (rect, _) = ui.allocate_exact_size(vec2(chip.width, chip.height), Sense::hover());
-        let response = ui.interact(rect, Id::new(id), Sense::click());
-
-        let fill = if active {
-            theme.primary
-        } else if response.hovered() {
-            theme.secondary_hover
-        } else {
-            theme.secondary
-        };
-
-        let text = if active {
-            theme.primary_text
-        } else {
-            theme.text
-        };
-
-        let stroke = if active {
-            Stroke::new(SW, theme.primary)
-        } else {
-            Stroke::new(SW, theme.border)
-        };
-
-        ui.painter().rect_filled(rect, R8, fill);
-
-        ui.painter()
-            .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
-
-        let icon_color = if icon == UiIcon::MilSymbolInfantry {
-            if active {
-                theme.primary_text
-            } else {
-                theme.text
-            }
-        } else {
-            text
-        };
-        phosphor_icon(
-            ui,
-            pos2(rect.left() + S16, rect.center().y),
-            icon,
-            icon_color,
-            FS,
-        );
-
-        let text_rect = Rect::from_min_max(
-            pos2(rect.left() + 36.0, rect.top()),
-            pos2(rect.right() - S8, rect.bottom()),
-        );
-
-        if text_rect.width() > 0.0 {
-            let galley = ui.painter().layout(
-                label.to_owned(),
-                FontId::proportional(FS),
-                text,
-                text_rect.width(),
-            );
-
-            let text_pos = pos2(
-                text_rect.left(),
-                text_rect.center().y - galley.size().y * 0.5,
-            );
-
-            ui.painter()
-                .with_clip_rect(text_rect)
-                .galley(text_pos, galley, text);
-        }
-
-        response.clicked()
-    }
-
-    fn segment_button(
-        ui: &mut Ui,
-        theme: UiTheme,
-        rect: Rect,
-        id: Id,
-        icon: UiIcon,
-        label: &str,
-        active: bool,
-    ) -> bool {
-        let response = ui.interact(rect, id, Sense::click());
-
-        let fill = if active {
-            theme.primary
-        } else if response.hovered() {
-            theme.secondary_hover
-        } else {
-            Color32::TRANSPARENT
-        };
-
-        let text = if active {
-            theme.primary_text
-        } else {
-            theme.text_muted
-        };
-
-        ui.painter().rect_filled(rect, R7, fill);
-
-        let text_pos = pos2(rect.center().x - S8, rect.center().y);
-        let icon_pos = pos2(text_pos.x - 24.0, rect.center().y);
-
-        phosphor_icon(ui, icon_pos, icon, text, FM);
-
-        ui.painter().text(
-            text_pos,
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(FM),
-            text,
-        );
-
-        response.clicked()
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadialAction {
     Info,
     Chat,
     Delete,
+    AddItems,
+    SidebarShortcut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,8 +34,186 @@ pub enum RadialItem {
 #[derive(Debug)]
 pub struct RadialMenuResult {
     pub response: Response,
-    pub hovered_index: Option<usize>,
     pub clicked_action: Option<RadialAction>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapRadialMode {
+    AddObject,
+    SelectObject,
+}
+
+#[derive(Debug, Default)]
+pub struct MapRadialResponse {
+    pub clicked_action: Option<RadialAction>,
+    pub menu_clicked: bool,
+    pub close: bool,
+}
+
+pub struct MapRadialMenu<'a> {
+    id: Id,
+    mode: MapRadialMode,
+    map_rect: Rect,
+    center: Pos2,
+    items: &'a [RadialItem],
+    coordinates: Option<(f64, f64)>,
+}
+
+impl<'a> MapRadialMenu<'a> {
+    pub fn new(
+        id: impl std::hash::Hash,
+        mode: MapRadialMode,
+        map_rect: Rect,
+        center: Pos2,
+        items: &'a [RadialItem],
+        coordinates: Option<(f64, f64)>,
+    ) -> Self {
+        Self {
+            id: Id::new(id),
+            mode,
+            map_rect,
+            center,
+            items,
+            coordinates,
+        }
+    }
+
+    pub fn show(self, ui: &mut Ui) -> MapRadialResponse {
+        let theme = UiTheme::tactical_dark();
+        let backdrop_clicked = Area::new(self.id.with("backdrop"))
+            .order(Order::Middle)
+            .fixed_pos(self.map_rect.min)
+            .movable(false)
+            .interactable(true)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(self.map_rect.size());
+                let rect = Rect::from_min_size(ui.min_rect().min, self.map_rect.size());
+                ui.painter().rect_filled(rect, 0.0, theme.radial.backdrop);
+                ui.interact(rect, self.id.with("backdrop_click"), Sense::click())
+                    .clicked()
+            })
+            .inner;
+
+        let mut style = RadialMenuStyle::default();
+        style.center_fill = Color32::TRANSPARENT;
+        style.center_stroke = Stroke::NONE;
+        let menu_size = style.outer_radius * 2.0 + 8.0;
+        let menu_origin = self.center - Vec2::splat(menu_size * 0.5);
+        let result = Area::new(self.id.with("foreground"))
+            .order(Order::Foreground)
+            .fixed_pos(menu_origin)
+            .movable(false)
+            .interactable(true)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(Vec2::splat(menu_size));
+                let result = RadialMenu::new(self.id.with("radial"), self.center, self.items)
+                    .style(style)
+                    .show(ui);
+                if self.mode == MapRadialMode::AddObject {
+                    let theme = UiTheme::tactical_dark();
+                    ui.painter().circle_filled(
+                        self.center,
+                        MAP_RADIAL_DOT_RADIUS,
+                        theme.map.placement,
+                    );
+                    ui.painter().circle_stroke(
+                        self.center,
+                        MAP_RADIAL_RING_RADIUS,
+                        Stroke::new(MAP_RADIAL_RING_W, theme.text),
+                    );
+                }
+                result
+            })
+            .inner;
+
+        if let Some((latitude, longitude)) = self.coordinates {
+            MapCoordinateBadge::new(
+                self.id.with("coordinates"),
+                self.center + vec2(0.0, style.outer_radius + 17.0),
+                latitude,
+                longitude,
+            )
+            .show(ui);
+        }
+
+        MapRadialResponse {
+            clicked_action: result.clicked_action,
+            menu_clicked: result.response.clicked(),
+            close: backdrop_clicked || ui.input(|input| input.key_pressed(Key::Escape)),
+        }
+    }
+}
+
+pub struct SelectObjectRadialMenu<'a>(MapRadialMenu<'a>);
+
+impl<'a> SelectObjectRadialMenu<'a> {
+    pub fn new(
+        id: impl std::hash::Hash,
+        map_rect: Rect,
+        center: Pos2,
+        items: &'a [RadialItem],
+        coordinates: Option<(f64, f64)>,
+    ) -> Self {
+        Self(MapRadialMenu::new(
+            id,
+            MapRadialMode::SelectObject,
+            map_rect,
+            center,
+            items,
+            coordinates,
+        ))
+    }
+
+    pub fn show(self, ui: &mut Ui) -> MapRadialResponse {
+        self.0.show(ui)
+    }
+}
+
+struct MapCoordinateBadge {
+    id: Id,
+    center: Pos2,
+    latitude: f64,
+    longitude: f64,
+}
+
+impl MapCoordinateBadge {
+    fn new(id: Id, center: Pos2, latitude: f64, longitude: f64) -> Self {
+        Self {
+            id,
+            center,
+            latitude,
+            longitude,
+        }
+    }
+
+    fn show(self, ui: &mut Ui) {
+        let theme = UiTheme::tactical_dark();
+        let size = vec2(190.0, 24.0);
+        Area::new(self.id)
+            .order(Order::Foreground)
+            .fixed_pos(self.center - size * 0.5)
+            .show(ui.ctx(), |ui| {
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                ui.painter().rect_filled(rect, R6, theme.radial.badge_bg);
+                ui.painter().rect_stroke(
+                    rect,
+                    R6,
+                    Stroke::new(SW, theme.radial.badge_border),
+                    eframe::egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{:.6}, {:.6}", self.latitude, self.longitude),
+                    FontId::monospace(FMONO),
+                    theme.radial.badge_text,
+                );
+                if response.clicked() {
+                    ui.ctx()
+                        .copy_text(format!("{:.6}, {:.6}", self.latitude, self.longitude));
+                }
+            });
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -282,9 +237,10 @@ pub struct RadialMenuStyle {
 
 impl Default for RadialMenuStyle {
     fn default() -> Self {
+        let theme = UiTheme::tactical_dark();
         let (inner_radius, outer_radius, icon_size) =
             if cfg!(any(target_os = "android", feature = "android-preview")) {
-                (42.0, 86.0, 22.0)
+                (34.0, 72.0, 18.0)
             } else {
                 (48.0, 98.0, 22.0)
             };
@@ -294,17 +250,17 @@ impl Default for RadialMenuStyle {
             outer_radius,
             sector_gap: 0.035,
             arc_segments: 16,
-            normal_fill: Color32::from_rgba_unmultiplied(15, 15, 15, 225),
-            hovered_fill: Color32::from_rgb(235, 205, 45),
-            disabled_fill: Color32::from_rgba_unmultiplied(15, 15, 15, 110),
-            normal_stroke: Stroke::new(1.0, Color32::from_gray(80)),
-            hovered_stroke: Stroke::new(2.0, Color32::WHITE),
-            normal_icon_color: Color32::WHITE,
-            hovered_icon_color: Color32::BLACK,
-            disabled_icon_color: Color32::from_gray(100),
+            normal_fill: theme.radial.fill,
+            hovered_fill: theme.radial.hover,
+            disabled_fill: theme.radial.disabled,
+            normal_stroke: Stroke::new(SW, theme.radial.stroke),
+            hovered_stroke: Stroke::new(S2, theme.radial.hover_stroke),
+            normal_icon_color: theme.radial.icon,
+            hovered_icon_color: theme.radial.hover_icon,
+            disabled_icon_color: theme.radial.disabled_icon,
             icon_size,
-            center_fill: Color32::from_rgba_unmultiplied(10, 10, 10, 175),
-            center_stroke: Stroke::new(1.5, Color32::from_gray(100)),
+            center_fill: theme.radial.center,
+            center_stroke: Stroke::new(MAP_RADIAL_RING_W, theme.radial.center_stroke),
         }
     }
 }
@@ -373,7 +329,6 @@ impl<'a> RadialMenu<'a> {
 
         RadialMenuResult {
             response,
-            hovered_index,
             clicked_action: clicked_action.flatten(),
         }
     }
@@ -382,6 +337,23 @@ impl<'a> RadialMenu<'a> {
         if self.items.is_empty() {
             return;
         }
+
+        let theme = UiTheme::tactical_dark();
+        ui.painter().circle_stroke(
+            self.center,
+            self.style.outer_radius + 8.0,
+            Stroke::new(S12, theme.radial.outer_glow),
+        );
+        ui.painter().circle_stroke(
+            self.center,
+            self.style.outer_radius + 3.0,
+            Stroke::new(S2, theme.radial.inner_glow),
+        );
+        ui.painter().circle_stroke(
+            self.center,
+            self.style.outer_radius,
+            Stroke::new(SW, theme.radial.edge),
+        );
 
         let sector_angle = TAU / self.items.len() as f32;
         let start_offset = -FRAC_PI_2 - sector_angle * 0.5;

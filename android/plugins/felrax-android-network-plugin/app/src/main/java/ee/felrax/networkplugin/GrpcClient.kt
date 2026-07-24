@@ -175,8 +175,20 @@ class GrpcClient(
         val nowSeconds = System.currentTimeMillis() / 1000L
         val latestPli = mutableMapOf<String, Pair<Long, Int>>()
         val latestFeature = mutableMapOf<String, Pair<Int, Boolean>>()
+        val latestEncrypted =
+            mutableMapOf<com.google.protobuf.ByteString, Pair<Int, Boolean>>()
 
         messages.forEachIndexed { index, env ->
+            if (env.hasEncrypted()) {
+                val encrypted = env.encrypted
+                if (!encrypted.snapshotKey.isEmpty &&
+                    (encrypted.expiresAt == 0L || nowSeconds <= encrypted.expiresAt)
+                ) {
+                    latestEncrypted[encrypted.snapshotKey] =
+                        Pair(index, encrypted.snapshotVisible)
+                }
+                return@forEachIndexed
+            }
             val pli = pliFrom(env)
             if (pli != null && nowSeconds - pli.ts <= MAX_FETCHED_PLI_AGE_SECONDS) {
                 val current = latestPli[pli.uid]
@@ -190,6 +202,16 @@ class GrpcClient(
         }
 
         return messages.filterIndexed { index, env ->
+            if (env.hasEncrypted()) {
+                val encrypted = env.encrypted
+                if (encrypted.snapshotKey.isEmpty) {
+                    return@filterIndexed true
+                }
+                return@filterIndexed (
+                    (encrypted.expiresAt == 0L || nowSeconds <= encrypted.expiresAt) &&
+                        latestEncrypted[encrypted.snapshotKey] == Pair(index, true)
+                    )
+            }
             val pli = pliFrom(env)
             if (pli != null) {
                 nowSeconds - pli.ts <= MAX_FETCHED_PLI_AGE_SECONDS &&

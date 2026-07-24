@@ -171,7 +171,7 @@ impl MapRenderer {
         let changed = self.self_marker.update_position(
             gps.latitude,
             gps.longitude,
-            gps.heading_deg.unwrap_or(0.0),
+            gps.heading_deg.unwrap_or(0.0).to_radians(),
         );
 
         Ok(RenderResult {

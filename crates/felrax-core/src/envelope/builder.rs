@@ -1,9 +1,10 @@
 use crate::{
     felrax_message::{
         Ack, AddFeature, ChatMessage, ChatMessageSent, Command, Envelope, Event, Feature,
-        FeatureAdded, FeatureRemoved, Pli, PliUpdated, Point, RemoveFeature, Rgba, StreamAnnounce,
-        StreamUpdated, Style, UpdatePli, Version, WebRtcSignal, WebRtcSignalPublished,
-        command::Cmd, envelope::Body, event::Ev, feature::Geom,
+        FeatureAdded, FeatureRemoved, Pli, PliUpdated, Point, PublishWebRtcSignal, RemoveFeature,
+        Rgba, SendChatMessage, StreamAnnounce, StreamUpdated, Style, UpdatePli, UpdateStream,
+        Version, WebRtcSignal, WebRtcSignalPublished, command::Cmd, envelope::Body, event::Ev,
+        feature::Geom,
     },
     group::UNSET,
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
@@ -149,6 +150,16 @@ impl EnvelopeBuilder {
         )
     }
 
+    pub fn chat_message_command(identity: &Identity, group: u32, message: ChatMessage) -> Envelope {
+        Self::command_cmd(
+            identity,
+            group,
+            Cmd::SendChatMessage(SendChatMessage {
+                message: Some(message),
+            }),
+        )
+    }
+
     pub fn stream_announce(identity: &Identity, group: u32, announce: StreamAnnounce) -> Envelope {
         Self::event_ev(
             identity,
@@ -159,11 +170,39 @@ impl EnvelopeBuilder {
         )
     }
 
+    pub fn stream_announce_command(
+        identity: &Identity,
+        group: u32,
+        stream: StreamAnnounce,
+    ) -> Envelope {
+        Self::command_cmd(
+            identity,
+            group,
+            Cmd::UpdateStream(UpdateStream {
+                stream: Some(stream),
+            }),
+        )
+    }
+
     pub fn webrtc_signal(identity: &Identity, group: u32, signal: WebRtcSignal) -> Envelope {
         Self::event_ev(
             identity,
             group,
             Ev::WebrtcSignalPublished(WebRtcSignalPublished {
+                signal: Some(signal),
+            }),
+        )
+    }
+
+    pub fn webrtc_signal_command(
+        identity: &Identity,
+        group: u32,
+        signal: WebRtcSignal,
+    ) -> Envelope {
+        Self::command_cmd(
+            identity,
+            group,
+            Cmd::PublishWebrtcSignal(PublishWebRtcSignal {
                 signal: Some(signal),
             }),
         )

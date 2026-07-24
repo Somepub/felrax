@@ -1,0 +1,115 @@
+use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem};
+use crate::ui::components::UiIcon;
+use eframe::egui::{Id, Pos2, Rect, Ui};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AddMapDrawing {
+    Rectangle,
+    Circle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum AddMapAction {
+    AddObject,
+    QuickMarker {
+        rgba: [u8; 4],
+    },
+    QuickText {
+        rgba: [u8; 4],
+    },
+    QuickMilSymbol,
+    DrawingPreset {
+        drawing: AddMapDrawing,
+        rgba: [u8; 4],
+        fill: bool,
+        stroke_width: f32,
+    },
+    MilGraphicPreset {
+        sidc: String,
+        label: String,
+        min_points: usize,
+    },
+    MilSymbolPreset {
+        sidc: String,
+        label: String,
+        text_fields: std::collections::HashMap<String, String>,
+        standard: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddObjectRadialChoice {
+    AddItems,
+    SidebarShortcut,
+}
+
+#[derive(Debug, Default)]
+pub struct AddObjectRadialResponse {
+    pub choice: Option<AddObjectRadialChoice>,
+    pub close: bool,
+}
+
+pub struct AddObjectRadialMenu {
+    id: Id,
+    map_rect: Rect,
+    center: Pos2,
+    latitude: f64,
+    longitude: f64,
+}
+
+impl AddObjectRadialMenu {
+    pub fn new(
+        id: impl std::hash::Hash,
+        map_rect: Rect,
+        center: Pos2,
+        latitude: f64,
+        longitude: f64,
+    ) -> Self {
+        Self {
+            id: Id::new(id),
+            map_rect,
+            center,
+            latitude,
+            longitude,
+        }
+    }
+
+    pub fn show(self, ui: &mut Ui) -> AddObjectRadialResponse {
+        let items = [
+            RadialItem::Action {
+                icon: UiIcon::Plus,
+                action: RadialAction::AddItems,
+                enabled: true,
+            },
+            RadialItem::Empty,
+            RadialItem::Empty,
+            RadialItem::Action {
+                icon: UiIcon::Star,
+                action: RadialAction::SidebarShortcut,
+                enabled: true,
+            },
+            RadialItem::Empty,
+            RadialItem::Empty,
+        ];
+
+        let result = MapRadialMenu::new(
+            self.id,
+            MapRadialMode::AddObject,
+            self.map_rect,
+            self.center,
+            &items,
+            Some((self.latitude, self.longitude)),
+        )
+        .show(ui);
+
+        AddObjectRadialResponse {
+            choice: match result.clicked_action {
+                Some(RadialAction::AddItems) => Some(AddObjectRadialChoice::AddItems),
+                Some(RadialAction::SidebarShortcut) => Some(AddObjectRadialChoice::SidebarShortcut),
+                _ => None,
+            },
+            close: result.close,
+        }
+    }
+}

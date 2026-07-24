@@ -1,8 +1,8 @@
-use crate::platform::get_platform_context;
+use crate::platform::try_get_platform_context;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString, JValue},
-    sys::jbyteArray,
+    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray},
 };
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -19,7 +19,10 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let ctx = get_platform_context();
+    let Some(ctx) = try_get_platform_context() else {
+        log::warn!("PluginNative_sendMessage called before platform initialization");
+        return std::ptr::null_mut();
+    };
 
     let bus = &ctx.network;
     let out = bus.receive_bytes(&in_bytes);
@@ -27,6 +30,18 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
     match env.byte_array_from_slice(&out) {
         Ok(arr) => arr.into_raw(),
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    if try_get_platform_context().is_some() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
     }
 }
 
@@ -40,7 +55,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
     payload: JString,
 ) {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let ctx = get_platform_context();
+        let Some(ctx) = try_get_platform_context() else {
+            return;
+        };
 
         let bus = &ctx.network;
         let from: String = env
@@ -111,7 +128,9 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pollEvent(
     _bus_handle: i64,
 ) -> jbyteArray {
     let res = catch_unwind(AssertUnwindSafe(|| {
-        let ctx = get_platform_context();
+        let Some(ctx) = try_get_platform_context() else {
+            return std::ptr::null_mut();
+        };
 
         let Some(out) = ctx.network.try_recv_outbound_bytes() else {
             return std::ptr::null_mut();

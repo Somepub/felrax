@@ -1,0 +1,336 @@
+use crate::ui::{
+    app::{AddMapFlow, FelraxUi},
+    map_render::marker_preview::marker_cursor_texture,
+};
+use crate::ui::{
+    components::{UiTheme, tokens::*},
+    map_focus::animate_to_object,
+    panels::{FeatureToolsPickerResult, add_map_action_color, paint_add_map_action_preview},
+    state::Panel,
+    widgets::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu},
+};
+use eframe::egui::{Color32, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use felrax_core::{
+    dispatcher::DispatcherHandle,
+    envelope::EnvelopeBuilder,
+    felrax_message::{
+        MilGraphic as FeatureMilGraphic, MilSymbol as FeatureMilSymbol, Point as FeaturePoint,
+        Rgba, Style, feature::Geom as FeatureGeom,
+    },
+    map::{
+        DrawMode, FeatureInput, GraphicMode, InteractionInput, MapClickContext, MapSymbolSize,
+        MarkerStateHandle, lat_lon_to_web_mercator,
+    },
+    milgraphics::GraphicSidc,
+};
+use galileo_types::cartesian::CartesianPoint2d as _;
+
+impl FelraxUi {
+    pub(crate) fn show_add_map_radial(
+        &mut self,
+        ui: &mut Ui,
+        dispatcher: &DispatcherHandle,
+        marker_meta: &MarkerStateHandle,
+    ) {
+        let Some(context) = self.add_map_context else {
+            return;
+        };
+        if self.add_map_flow == AddMapFlow::FeaturePicker {
+            let action = self.feature_tools.picker_preview_action();
+            self.paint_add_picker_preview(ui, context, action.as_ref());
+            match self.feature_tools.take_picker_result() {
+                Some(FeatureToolsPickerResult::Saved(action)) => {
+                    self.execute_add_map_action(action, context, dispatcher, marker_meta);
+                    self.add_map_context = None;
+                    self.add_map_flow = AddMapFlow::Radial;
+                }
+                Some(FeatureToolsPickerResult::Cancelled) => {
+                    self.add_map_flow = AddMapFlow::Radial;
+                }
+                None => {}
+            }
+            return;
+        }
+        if self.add_map_flow == AddMapFlow::SidebarPicker {
+            return;
+        }
+
+        let desired = {
+            let map = self.map_state.map();
+            map.view()
+                .map_to_screen(lat_lon_to_web_mercator(context.latitude, context.longitude))
+                .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
+                .unwrap_or_else(|| {
+                    pos2(
+                        self.map_rect.left() + context.screen_position.x() as f32,
+                        self.map_rect.top() + context.screen_position.y() as f32,
+                    )
+                })
+        };
+        let center = pos2(
+            desired
+                .x
+                .clamp(self.map_rect.left() + 128.0, self.map_rect.right() - 128.0),
+            desired
+                .y
+                .clamp(self.map_rect.top() + 128.0, self.map_rect.bottom() - 128.0),
+        );
+        let response = AddObjectRadialMenu::new(
+            "add_map_radial",
+            self.map_rect,
+            center,
+            context.latitude,
+            context.longitude,
+        )
+        .show(ui);
+
+        match response.choice {
+            Some(AddObjectRadialChoice::AddItems) => {
+                self.feature_tools.start_add_map_picker();
+                self.menu_state.write().open_panel(Panel::Marker);
+                let map_handle = self.runtime.map();
+                let mut map = map_handle.write();
+                animate_to_object(&mut map, context.latitude, context.longitude, None);
+                self.add_map_flow = AddMapFlow::FeaturePicker;
+            }
+            Some(AddObjectRadialChoice::SidebarShortcut) => {
+                self.menu_state.write().close_all();
+                self.add_map_flow = AddMapFlow::SidebarPicker;
+            }
+            None => {}
+        }
+        if response.close {
+            self.add_map_context = None;
+        }
+    }
+
+    fn paint_add_picker_preview(
+        &self,
+        ui: &mut Ui,
+        context: MapClickContext,
+        action: Option<&AddMapAction>,
+    ) {
+        let Some(center) = ({
+            let map = self.map_state.map();
+            map.view()
+                .map_to_screen(lat_lon_to_web_mercator(context.latitude, context.longitude))
+                .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
+        }) else {
+            return;
+        };
+        if !self.map_rect.contains(center) {
+            return;
+        }
+
+        let theme = UiTheme::tactical_dark();
+        let color = action.map_or(theme.map.placement, |action| {
+            add_map_action_color(action, theme.map.placement)
+        });
+        if let Some(action) = action {
+            match action {
+                AddMapAction::QuickMarker { .. } => {
+                    ui.painter().circle_filled(
+                        center,
+                        MapSymbolSize::FeatureDot.points() * 0.5,
+                        color,
+                    );
+                }
+                AddMapAction::MilSymbolPreset {
+                    sidc,
+                    text_fields,
+                    standard,
+                    ..
+                } => {
+                    let symbol = FeatureMilSymbol {
+                        sidc: sidc.clone(),
+                        text_fields: text_fields.clone(),
+                        standard: *standard,
+                    };
+                    let map = self.map_state.map();
+                    if let Some(preview) = marker_cursor_texture(ui, &map, &symbol) {
+                        let rect = Rect::from_min_size(
+                            center
+                                - vec2(
+                                    preview.anchor.x * preview.size.x,
+                                    preview.anchor.y * preview.size.y,
+                                ),
+                            preview.size,
+                        );
+                        ui.painter().image(
+                            preview.texture.id(),
+                            rect,
+                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            theme.text,
+                        );
+                    }
+                }
+                _ => {
+                    let size = MapSymbolSize::FeatureMilSymbol.points() * 1.5;
+                    paint_add_map_action_preview(
+                        ui,
+                        Rect::from_center_size(center, Vec2::splat(size)),
+                        action,
+                        color,
+                    );
+                }
+            }
+        }
+        ui.painter()
+            .circle_filled(center, MAP_PLACEMENT_DOT_RADIUS, color);
+        ui.painter().circle_stroke(
+            center,
+            MAP_PLACEMENT_RING_RADIUS,
+            Stroke::new(SW, theme.text),
+        );
+    }
+
+    pub(crate) fn execute_add_map_action(
+        &mut self,
+        action: AddMapAction,
+        context: MapClickContext,
+        dispatcher: &DispatcherHandle,
+        marker_meta: &MarkerStateHandle,
+    ) {
+        match action {
+            AddMapAction::AddObject => {
+                self.menu_state.write().open_panel(Panel::Marker);
+            }
+            AddMapAction::QuickMarker { rgba } => {
+                let feature = EnvelopeBuilder::feature_build(
+                    (context.latitude, context.longitude),
+                    FeatureGeom::Dot(Default::default()),
+                    Some(quick_feature_style(rgba, false, 2.0)),
+                );
+                dispatcher.dispatch_feature(FeatureInput::Add { feature });
+            }
+            AddMapAction::QuickText { rgba } => {
+                let mut meta = marker_meta.write();
+                meta.select_text();
+                meta.style.color =
+                    Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                drop(meta);
+                self.menu_state.write().open_panel(Panel::Marker);
+            }
+            AddMapAction::QuickMilSymbol => {
+                let mut meta = marker_meta.write();
+                meta.select_mil_symbol();
+                let builder = meta.milsymbol_builder.clone().unwrap_or_default();
+                let sidc = meta.sidc.clone().unwrap_or_else(|| builder.to_sidc());
+                let feature = EnvelopeBuilder::feature_build(
+                    (context.latitude, context.longitude),
+                    FeatureGeom::Milsymbol(FeatureMilSymbol {
+                        sidc,
+                        text_fields: builder.text.to_map(),
+                        standard: builder.standard.wire_value(),
+                    }),
+                    None,
+                );
+                meta.cancel();
+                drop(meta);
+                dispatcher.dispatch_feature(FeatureInput::Add { feature });
+            }
+            AddMapAction::DrawingPreset {
+                drawing,
+                rgba,
+                fill,
+                stroke_width,
+            } => {
+                let drawing_handle = self.runtime.map_state().read().draw_meta.clone();
+                let mut state = drawing_handle.write();
+                state.style.color =
+                    Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                state.style.fill = fill;
+                state.style.stroke_width = stroke_width;
+                state.start(match drawing {
+                    AddMapDrawing::Rectangle => DrawMode::Rectangle,
+                    AddMapDrawing::Circle => DrawMode::Circle,
+                });
+                let first_point = lat_lon_to_web_mercator(context.latitude, context.longitude);
+                state.first_point = Some(first_point);
+                drop(state);
+                dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
+                    points: vec![first_point],
+                });
+            }
+            AddMapAction::MilGraphicPreset {
+                sidc,
+                label,
+                min_points,
+            } => {
+                if min_points <= 1 {
+                    let feature = felrax_core::felrax_message::Feature {
+                        uid: short_uuid::short!().to_string(),
+                        pos: Some(FeaturePoint {
+                            lat: context.latitude,
+                            lon: context.longitude,
+                        }),
+                        geom: Some(FeatureGeom::Milgraphic(FeatureMilGraphic {
+                            sidc,
+                            control_points: vec![FeaturePoint {
+                                lat: context.latitude,
+                                lon: context.longitude,
+                            }],
+                        })),
+                        ..Default::default()
+                    };
+                    dispatcher.dispatch_feature(FeatureInput::Add { feature });
+                } else if let Some(graphic) = graphic_sidc_from_code(&sidc) {
+                    let graphic_handle = self.runtime.map_state().read().graphic_meta.clone();
+                    let first_point = lat_lon_to_web_mercator(context.latitude, context.longitude);
+                    let mut meta = graphic_handle.write();
+                    meta.reset();
+                    meta.state.graphic = graphic;
+                    meta.state.label = label;
+                    meta.pending.push(first_point);
+                    meta.mode = GraphicMode::Placing;
+                    drop(meta);
+                    dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
+                        points: vec![first_point],
+                    });
+                }
+            }
+            AddMapAction::MilSymbolPreset {
+                sidc,
+                text_fields,
+                standard,
+                ..
+            } => {
+                let feature = EnvelopeBuilder::feature_build(
+                    (context.latitude, context.longitude),
+                    FeatureGeom::Milsymbol(FeatureMilSymbol {
+                        sidc,
+                        text_fields,
+                        standard,
+                    }),
+                    None,
+                );
+                dispatcher.dispatch_feature(FeatureInput::Add { feature });
+            }
+        }
+    }
+}
+
+fn quick_feature_style(rgba: [u8; 4], fill: bool, stroke_width: f32) -> Style {
+    let color = Rgba {
+        r: rgba[0].into(),
+        g: rgba[1].into(),
+        b: rgba[2].into(),
+        a: rgba[3].into(),
+    };
+    Style {
+        rgba: Some(color.clone()),
+        stroke: stroke_width,
+        size: MapSymbolSize::FeatureDot.points(),
+        fill,
+        fill_rgba: fill.then_some(Rgba { a: 40, ..color }),
+    }
+}
+
+fn graphic_sidc_from_code(sidc: &str) -> Option<GraphicSidc> {
+    GraphicSidc::ALL_POINTS
+        .iter()
+        .chain(GraphicSidc::ALL_LINES)
+        .chain(GraphicSidc::ALL_AREAS)
+        .copied()
+        .find(|graphic| graphic.sidc() == sidc)
+}

@@ -10,13 +10,46 @@ pub fn format_device_last_report(unix_secs: u64) -> (String, Duration) {
         .unwrap_or_default()
         .as_secs();
     let elapsed = now.saturating_sub(unix_secs);
-    if elapsed < 60 {
+    format_elapsed_age(elapsed)
+}
+
+fn format_elapsed_age(elapsed: u64) -> (String, Duration) {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const YEAR: u64 = 365 * DAY;
+
+    if elapsed < MINUTE {
         let quantized = (elapsed / 5) * 5;
         let until_next = Duration::from_secs(5 - (elapsed % 5));
         (format!("{}s ago", quantized), until_next)
+    } else if elapsed < HOUR {
+        compact_age(elapsed, MINUTE, "m")
+    } else if elapsed < DAY {
+        compact_age(elapsed, HOUR, "h")
+    } else if elapsed < YEAR {
+        compact_age(elapsed, DAY, "d")
     } else {
-        let until_next = Duration::from_secs(60 - (elapsed % 60));
-        (format!("{}m ago", elapsed / 60), until_next)
+        compact_age(elapsed, YEAR, "y")
+    }
+}
+
+fn compact_age(elapsed: u64, unit_secs: u64, suffix: &str) -> (String, Duration) {
+    let until_next = Duration::from_secs(unit_secs - (elapsed % unit_secs));
+    (format!("{}{suffix} ago", elapsed / unit_secs), until_next)
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::format_elapsed_age;
+
+    #[test]
+    fn formats_elapsed_age_in_compact_human_units() {
+        assert_eq!(format_elapsed_age(59).0, "55s ago");
+        assert_eq!(format_elapsed_age(60).0, "1m ago");
+        assert_eq!(format_elapsed_age(3_600).0, "1h ago");
+        assert_eq!(format_elapsed_age(86_400).0, "1d ago");
+        assert_eq!(format_elapsed_age(31_536_000).0, "1y ago");
     }
 }
 

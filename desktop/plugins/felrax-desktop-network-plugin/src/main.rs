@@ -122,7 +122,10 @@ impl Sdk {
     }
 
     pub fn to_host_command(env: Envelope) -> Option<Envelope> {
-        if matches!(env.body, Some(envelope::Body::Command(_))) {
+        if matches!(
+            env.body,
+            Some(envelope::Body::Command(_) | envelope::Body::Encrypted(_))
+        ) {
             return Some(env);
         }
 

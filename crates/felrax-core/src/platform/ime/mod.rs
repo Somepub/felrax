@@ -23,7 +23,12 @@ use std::sync::{Arc, OnceLock, Weak};
 static GLOBAL_IME: OnceLock<parking_lot::Mutex<ImeManager>> = OnceLock::new();
 
 pub fn init_global(ctx: AndroidImeContext, handler: impl AndroidImeEditableHandler) {
-    let _ = GLOBAL_IME.set(parking_lot::Mutex::new(ImeManager::new(ctx, handler)));
+    let manager = ImeManager::new(ctx, handler);
+    if let Some(current) = GLOBAL_IME.get() {
+        *current.lock() = manager;
+    } else {
+        let _ = GLOBAL_IME.set(parking_lot::Mutex::new(manager));
+    }
 }
 
 pub fn with_ime<R>(f: impl FnOnce(&mut ImeManager) -> R) -> Option<R> {

@@ -15,7 +15,7 @@ pub enum MapSymbolSize {
 
 impl MapSymbolSize {
     pub const fn points(self) -> f32 {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
         {
             match self {
                 Self::GpsMarker => 24.0,
@@ -23,14 +23,14 @@ impl MapSymbolSize {
                 Self::PliLabel => 24.0,
                 Self::PliLabelOutline => 4.8,
                 Self::FeatureDot => 0.5,
-                Self::FeatureMilSymbol => 16.0,
+                Self::FeatureMilSymbol => 20.0,
                 Self::FeatureStroke => 2.0,
                 Self::DraftPointRadius => 5.0,
                 Self::DraftPointOutline => 2.0,
             }
         }
 
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         {
             match self {
                 Self::GpsMarker => 10.0,
@@ -38,7 +38,7 @@ impl MapSymbolSize {
                 Self::PliLabel => 12.0,
                 Self::PliLabelOutline => 1.5,
                 Self::FeatureDot => 8.0,
-                Self::FeatureMilSymbol => 22.0,
+                Self::FeatureMilSymbol => 26.0,
                 Self::FeatureStroke => 2.0,
                 Self::DraftPointRadius => 5.0,
                 Self::DraftPointOutline => 2.0,

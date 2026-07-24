@@ -1,5 +1,6 @@
 use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{UiIcon, UiTheme};
+use crate::ui::widgets::{AddMapAction, AddMapDrawing};
 use eframe::egui::{Slider, Ui, color_picker};
 use felrax_core::{map::DrawMode, milgraphics::GraphicSidc};
 
@@ -18,6 +19,12 @@ impl FeatureToolsPanel {
                     UiIcon::Rect,
                     draw_mode == DrawMode::Rectangle,
                     theme,
+                    AddMapAction::DrawingPreset {
+                        drawing: AddMapDrawing::Rectangle,
+                        rgba: this.drawing.read().style.color.to_array(),
+                        fill: this.drawing.read().style.fill,
+                        stroke_width: this.drawing.read().style.stroke_width,
+                    },
                 ) {
                     this.start_drawing(DrawMode::Rectangle);
                 }
@@ -29,6 +36,12 @@ impl FeatureToolsPanel {
                     UiIcon::Circle,
                     draw_mode == DrawMode::Circle,
                     theme,
+                    AddMapAction::DrawingPreset {
+                        drawing: AddMapDrawing::Circle,
+                        rgba: this.drawing.read().style.color.to_array(),
+                        fill: this.drawing.read().style.fill,
+                        stroke_width: this.drawing.read().style.stroke_width,
+                    },
                 ) {
                     this.start_drawing(DrawMode::Circle);
                 }

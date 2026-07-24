@@ -34,6 +34,19 @@ impl ObjectInfoPanel {
         self.menu_state.write().open_panel(Panel::ObjectInfo);
     }
 
+    pub fn close(&mut self) {
+        self.active_uid = None;
+        self.menu_state.write().close_panel(Panel::ObjectInfo);
+    }
+
+    pub fn active_uid(&self) -> Option<&str> {
+        self.menu_state
+            .read()
+            .is_open(Panel::ObjectInfo)
+            .then(|| self.active_uid.as_deref())
+            .flatten()
+    }
+
     pub fn show(&mut self, ui: &mut Ui, runtime: &RuntimeHandle) {
         if !self.menu_state.read().is_open(Panel::ObjectInfo) {
             return;
@@ -147,7 +160,7 @@ fn show_object_info(
         value_row(
             ui,
             theme,
-            "Protobuf payload",
+            "Envelope bytes",
             &format_bytes(info.encoded_size),
             true,
         );
@@ -192,6 +205,23 @@ fn show_object_info(
             });
         }
     }
+
+    ui.add_space(16.0);
+    ComponentLayout::card(ui, theme, |ui| {
+        ComponentLayout::section_header(
+            ui,
+            theme,
+            SectionHeader {
+                icon: UiIcon::Map,
+                title: "PREVIEW",
+            },
+        );
+        ui.add_space(10.0);
+        let width = ui.available_width();
+        let height = (width * 0.36).clamp(92.0, 140.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        super::map_objects::paint_object_preview(ui, theme, rect, info, true);
+    });
 }
 
 fn show_feature_card(ui: &mut Ui, feature: &felrax_core::felrax_message::Feature, theme: UiTheme) {
@@ -244,8 +274,7 @@ fn show_feature_card(ui: &mut Ui, feature: &felrax_core::felrax_message::Feature
             }
             Some(Geom::Milsymbol(symbol)) => {
                 value_row(ui, theme, "Geometry", "Military symbol", false);
-                copy_row(ui, theme, "SIDC", &symbol.sidc, true);
-                value_row(ui, theme, "Standard", &symbol.standard.to_string(), true);
+                copy_row(ui, theme, "SIDC", &symbol.sidc.to_ascii_uppercase(), true);
             }
             Some(Geom::Milgraphic(graphic)) => {
                 value_row(ui, theme, "Geometry", "Military graphic", false);
@@ -586,10 +615,10 @@ fn yes_no(value: bool) -> &'static str {
 
 fn format_bytes(bytes: usize) -> String {
     if bytes < 1024 {
-        format!("{bytes} B")
+        format!("{bytes}B")
     } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
+        format!("{:.1}KB", bytes as f64 / 1024.0)
     } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+        format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }

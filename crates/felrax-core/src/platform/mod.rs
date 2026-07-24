@@ -7,6 +7,9 @@ mod runtime;
 pub mod jni;
 
 #[cfg(target_os = "android")]
+pub mod invite_io;
+
+#[cfg(target_os = "android")]
 pub mod orientation;
 
 #[cfg(target_os = "android")]
@@ -20,6 +23,7 @@ pub use runtime::init_platform;
 
 pub use runtime::{
     PlatformConfig, PlatformContext, PlatformContextHandle, PlatformRuntime, get_platform_context,
+    try_get_platform_context,
 };
 use thiserror::Error;
 

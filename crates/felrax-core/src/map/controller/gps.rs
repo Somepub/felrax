@@ -28,6 +28,12 @@ impl GpsReceiver for MapController {
             *state.current_gps.write() = Some(gps.clone());
         }
 
+        let envelope_size = if self.pli_report_due(gps.timestamp) {
+            self.broadcast_pli(&gps)
+        } else {
+            0
+        };
+
         let self_info = {
             let profile = self.profile.read();
             let pli = Pli {
@@ -39,19 +45,21 @@ impl GpsReceiver for MapController {
                 }),
                 ts: gps.timestamp,
             };
-
+            let groups = profile
+                .groups
+                .active_location_groups()
+                .into_iter()
+                .map(|group| group.id)
+                .collect::<Vec<_>>();
             MapObjectInfo::self_marker(
                 pli,
                 gps.timestamp,
                 profile.identity.uid.clone(),
-                profile.groups.active_send_groups(),
+                groups,
+                envelope_size,
             )
         };
         self.map_state.read().object_info.write().upsert(self_info);
-
-        if self.pli_report_due(gps.timestamp) {
-            self.broadcast_pli(&gps);
-        }
 
         let render =
             self.renderer

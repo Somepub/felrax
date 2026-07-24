@@ -51,9 +51,19 @@ fn build_map_snapshot(messages: Vec<Envelope>) -> Vec<Envelope> {
         .as_secs();
     let mut latest_pli = HashMap::<String, (u64, usize)>::new();
     let mut latest_feature = HashMap::<String, (usize, bool)>::new();
+    let mut latest_encrypted = HashMap::<Vec<u8>, (usize, bool)>::new();
 
     for (index, env) in messages.iter().enumerate() {
-        if let Some((uid, ts)) = pli_identity(env)
+        if let Some(envelope::Body::Encrypted(payload)) = env.body.as_ref() {
+            if !payload.snapshot_key.is_empty()
+                && (payload.expires_at == 0 || now <= payload.expires_at)
+            {
+                latest_encrypted.insert(
+                    payload.snapshot_key.clone(),
+                    (index, payload.snapshot_visible),
+                );
+            }
+        } else if let Some((uid, ts)) = pli_identity(env)
             && now.saturating_sub(ts) <= MAX_FETCHED_PLI_AGE_SECS
         {
             let entry = latest_pli.entry(uid.to_owned()).or_insert((ts, index));
@@ -69,7 +79,14 @@ fn build_map_snapshot(messages: Vec<Envelope>) -> Vec<Envelope> {
         .into_iter()
         .enumerate()
         .filter_map(|(index, env)| {
-            let keep = if let Some((uid, ts)) = pli_identity(&env) {
+            let keep = if let Some(envelope::Body::Encrypted(payload)) = env.body.as_ref() {
+                if payload.snapshot_key.is_empty() {
+                    true
+                } else {
+                    (payload.expires_at == 0 || now <= payload.expires_at)
+                        && latest_encrypted.get(&payload.snapshot_key) == Some(&(index, true))
+                }
+            } else if let Some((uid, ts)) = pli_identity(&env) {
                 now.saturating_sub(ts) <= MAX_FETCHED_PLI_AGE_SECS
                     && latest_pli.get(uid) == Some(&(ts, index))
             } else if let Some((uid, _)) = feature_mutation(&env) {

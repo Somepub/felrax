@@ -1,22 +1,18 @@
 use crate::ui::components::tokens::*;
 use crate::ui::{
-    components::{ComponentMedia, MilSymbolDragPayload},
-    platform_margin::{get_top_margin, safe_insets},
+    components::{ComponentIcons, ComponentMedia, MilSymbolDragPayload, UiIcon, UiTheme},
+    platform_margin::safe_insets,
+    widget_margin::MapWidget,
+    widgets::AddMapAction,
 };
 use eframe::egui::{
     Align2, Area, Button, Color32, FontId, Frame, Id, Image, ImageSource, Order, Rect, Sense,
     Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
 };
 use felrax_core::{
-    dispatcher::DispatcherHandle,
-    envelope::EnvelopeBuilder,
-    felrax_message::{MilSymbol as FeatureMilSymbol, feature::Geom},
-    map::{
-        FeatureInput, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba, web_mercator_to_lat_lon,
-    },
+    map::{MarkerMode, MarkerStateHandle, rasterize_symbol_rgba},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, MilSymbolTextState},
 };
-use galileo::Map;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +99,8 @@ pub struct SmartSidebarItem {
     pub text_fields: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub standard: u32,
+    #[serde(default)]
+    pub action: Option<AddMapAction>,
 }
 
 impl SmartSidebarItem {
@@ -117,7 +115,49 @@ impl SmartSidebarItem {
             },
             text_fields: payload.text_fields.clone(),
             standard: payload.standard,
+            action: Some(AddMapAction::MilSymbolPreset {
+                sidc: payload.sidc.clone(),
+                label: payload.label.clone(),
+                text_fields: payload.text_fields.clone(),
+                standard: payload.standard,
+            }),
         }
+    }
+
+    fn from_action(index: usize, action: &AddMapAction) -> Self {
+        let (label, sidc, text_fields, standard) = match action {
+            AddMapAction::MilSymbolPreset {
+                sidc,
+                label,
+                text_fields,
+                standard,
+            } => (
+                label.clone(),
+                Some(sidc.clone()),
+                text_fields.clone(),
+                *standard,
+            ),
+            _ => (action_label(action).to_owned(), None, Default::default(), 0),
+        };
+        Self {
+            id: format!("feature_{index}"),
+            label,
+            sidc,
+            text_fields,
+            standard,
+            action: Some(action.clone()),
+        }
+    }
+
+    fn action(&self) -> Option<AddMapAction> {
+        self.action.clone().or_else(|| {
+            self.sidc.clone().map(|sidc| AddMapAction::MilSymbolPreset {
+                sidc,
+                label: self.label.clone(),
+                text_fields: self.text_fields.clone(),
+                standard: self.standard,
+            })
+        })
     }
 }
 
@@ -127,6 +167,7 @@ pub struct SmartSidebarSelection {
     pub item_index: Option<usize>,
     pub open_changed: bool,
     pub item_added: bool,
+    pub cancelled: bool,
 }
 
 pub struct SmartSidebar {
@@ -150,8 +191,9 @@ impl SmartSidebar {
     pub fn show(
         &self,
         ui: &mut Ui,
-        settings: &mut SmartSidebarSettings,
+        settings: &SmartSidebarSettings,
         items: &mut Vec<SmartSidebarItem>,
+        selection_mode: bool,
     ) -> SmartSidebarSelection {
         ui.ctx().data_mut(|data| {
             data.insert_temp(Id::new("smart_sidebar_thumb_budget"), 0usize);
@@ -161,22 +203,29 @@ impl SmartSidebar {
         let mut open = ui
             .ctx()
             .data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+        if selection_mode {
+            open = true;
+            ui.ctx().data_mut(|data| data.insert_temp(open_id, true));
+        }
 
         let mut selection = SmartSidebarSelection {
             clicked: false,
             item_index: None,
             open_changed: false,
             item_added: false,
+            cancelled: false,
         };
 
-        self.handle_edge_swipe(ui, settings, open_id, &mut open, &mut selection);
-        self.show_handle(ui, settings, open_id, &mut open, &mut selection);
+        if !selection_mode {
+            self.handle_edge_swipe(ui, settings, open_id, &mut open, &mut selection);
+            self.show_handle(ui, settings, open_id, &mut open, &mut selection);
+        }
 
         if !open {
             return selection;
         }
 
-        self.show_rail(ui, settings, items, open_id, &mut selection);
+        self.show_rail(ui, settings, items, open_id, &mut selection, selection_mode);
 
         selection
     }
@@ -239,7 +288,7 @@ impl SmartSidebar {
                 settings.edge.align(),
                 [
                     settings.edge.direction() * edge_inset,
-                    get_top_margin() + 62.0,
+                    sidebar_top_offset(ui.ctx()),
                 ],
             )
             .show(ui.ctx(), |ui| {
@@ -307,6 +356,7 @@ impl SmartSidebar {
         items: &mut Vec<SmartSidebarItem>,
         open_id: Id,
         selection: &mut SmartSidebarSelection,
+        selection_mode: bool,
     ) {
         let edge_inset = self.edge_inset(settings.edge);
 
@@ -316,7 +366,7 @@ impl SmartSidebar {
                 settings.edge.align(),
                 [
                     settings.edge.direction() * (settings.rail_inset + edge_inset),
-                    get_top_margin() + 62.0,
+                    sidebar_top_offset(ui.ctx()),
                 ],
             )
             .show(ui.ctx(), |ui| {
@@ -332,22 +382,33 @@ impl SmartSidebar {
                         ui.set_width(settings.rail_width);
 
                         if ui
-                            .add_sized([settings.rail_width, 24.0], Button::new("Close"))
+                            .add_sized(
+                                [settings.rail_width, 24.0],
+                                Button::new(if selection_mode { "Cancel" } else { "Close" }),
+                            )
                             .clicked()
                         {
                             ui.ctx().data_mut(|data| data.insert_temp(open_id, false));
                             selection.clicked = true;
                             selection.open_changed = true;
+                            selection.cancelled = selection_mode;
                         }
 
                         ui.add_space(S6);
                         ui.separator();
                         ui.add_space(S4);
 
-                        self.show_item_grid(ui, settings, items, selection);
+                        self.show_item_grid(ui, settings, items, selection, selection_mode);
                     });
 
-                if !selection.item_added {
+                if !selection_mode && !selection.item_added {
+                    if let Some(action) = frame_response
+                        .response
+                        .dnd_release_payload::<AddMapAction>()
+                    {
+                        items.push(SmartSidebarItem::from_action(items.len(), &action));
+                        selection.item_added = true;
+                    }
                     if let Some(payload) = frame_response
                         .response
                         .dnd_release_payload::<MilSymbolDragPayload>()
@@ -365,13 +426,18 @@ impl SmartSidebar {
         settings: &SmartSidebarSettings,
         items: &mut Vec<SmartSidebarItem>,
         selection: &mut SmartSidebarSelection,
+        selection_mode: bool,
     ) {
         let gap = settings.gap;
         let columns = settings.columns.max(1);
         let cell_width = settings.rail_width;
         let cell_height = 38.0_f32;
 
-        let min_cells = items.len() + 1;
+        let min_cells = if selection_mode {
+            items.len().max(1)
+        } else {
+            items.len() + 1
+        };
         let total_cells = {
             let rows = ((min_cells + columns - 1) / columns).max(2);
             rows * columns
@@ -387,21 +453,51 @@ impl SmartSidebar {
                 if cell_index < items.len() {
                     let item = &items[cell_index];
 
-                    let payload = MilSymbolDragPayload {
-                        sidc: item.sidc.clone().unwrap_or_default(),
-                        label: item.label.clone(),
-                        text_fields: item.text_fields.clone(),
-                        standard: item.standard,
-                    };
+                    if selection_mode {
+                        let response = self.paint_item_cell(
+                            ui,
+                            Some(item),
+                            cell_width,
+                            cell_height,
+                            Sense::click(),
+                        );
+                        if response.clicked() {
+                            selection.clicked = true;
+                            selection.item_index = Some(cell_index);
+                        }
+                        continue;
+                    }
 
+                    let Some(payload) = item.action() else {
+                        self.paint_item_cell(
+                            ui,
+                            Some(item),
+                            cell_width,
+                            cell_height,
+                            Sense::hover(),
+                        );
+                        continue;
+                    };
                     let response = ui.dnd_drag_source(
                         self.id.with(("grid_item", cell_index)),
                         payload,
                         |ui| {
-                            self.paint_item_cell(ui, Some(item), cell_width, cell_height);
+                            self.paint_item_cell(
+                                ui,
+                                Some(item),
+                                cell_width,
+                                cell_height,
+                                Sense::hover(),
+                            );
                         },
                     );
 
+                    if let Some(action) = response.response.dnd_release_payload::<AddMapAction>() {
+                        replacement = Some((
+                            cell_index,
+                            SmartSidebarItem::from_action(cell_index, &action),
+                        ));
+                    }
                     if let Some(payload) = response
                         .response
                         .dnd_release_payload::<MilSymbolDragPayload>()
@@ -422,7 +518,8 @@ impl SmartSidebar {
 
                     let hovering = response
                         .dnd_hover_payload::<MilSymbolDragPayload>()
-                        .is_some();
+                        .is_some()
+                        || response.dnd_hover_payload::<AddMapAction>().is_some();
 
                     let fill_alpha = if hovering { 80 } else { 0 };
                     ui.painter().rect_filled(
@@ -447,12 +544,15 @@ impl SmartSidebar {
                     ui.painter().text(
                         rect.center(),
                         Align2::CENTER_CENTER,
-                        "+",
+                        if selection_mode { "No favorites" } else { "+" },
                         FontId::proportional(FXL),
                         Color32::from_white_alpha(if hovering { 180 } else { 45 }),
                     );
 
-                    if new_item.is_none() {
+                    if !selection_mode && new_item.is_none() {
+                        if let Some(action) = response.dnd_release_payload::<AddMapAction>() {
+                            new_item = Some(SmartSidebarItem::from_action(items.len(), &action));
+                        }
                         if let Some(payload) =
                             response.dnd_release_payload::<MilSymbolDragPayload>()
                         {
@@ -480,8 +580,9 @@ impl SmartSidebar {
         item: Option<&SmartSidebarItem>,
         width: f32,
         height: f32,
-    ) {
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        sense: Sense,
+    ) -> eframe::egui::Response {
+        let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
 
         ui.painter()
             .rect_filled(rect, R8, Color32::from_rgba_unmultiplied(50, 50, 60, 140));
@@ -494,7 +595,7 @@ impl SmartSidebar {
         );
 
         let Some(item) = item else {
-            return;
+            return response;
         };
 
         if let Some(sidc) = item.sidc.as_deref() {
@@ -509,11 +610,16 @@ impl SmartSidebar {
                     ))),
                 );
 
-                return;
+                return response;
             }
 
             ui.put(rect.shrink(8.0), Spinner::new());
-            return;
+            return response;
+        }
+
+        if let Some(action) = item.action.as_ref() {
+            paint_sidebar_action_preview(ui, rect.shrink(5.0), action);
+            return response;
         }
 
         let text = if item.label.is_empty() {
@@ -529,6 +635,7 @@ impl SmartSidebar {
             FontId::proportional(11.0),
             Color32::from_white_alpha(220),
         );
+        response
     }
 
     fn accumulate_drag(
@@ -592,26 +699,53 @@ impl SmartSidebar {
     }
 }
 
-pub struct SmartSidebarWidget;
+fn sidebar_top_offset(ctx: &eframe::egui::Context) -> f32 {
+    let (top, _, _, _) = safe_insets();
+    top + MapWidget::SmartSidebar.margins(ctx).top
+}
+
+#[derive(Default)]
+pub struct SmartSidebarWidget {
+    items: Vec<SmartSidebarItem>,
+    settings: SmartSidebarSettings,
+    loaded: bool,
+}
+
+pub enum SmartSidebarWidgetResult {
+    Selected(AddMapAction),
+    MapDrop {
+        action: AddMapAction,
+        screen_position: galileo_types::cartesian::Point2,
+    },
+    Cancelled,
+}
 
 impl SmartSidebarWidget {
+    fn load_persisted_state(&mut self, ui: &Ui) {
+        if self.loaded {
+            return;
+        }
+
+        self.items = ui.ctx().data_mut(|data| {
+            data.get_persisted(Id::new("smart_sidebar_items"))
+                .unwrap_or_default()
+        });
+        self.settings = ui.ctx().data_mut(|data| {
+            data.get_persisted(Id::new("smart_sidebar_settings"))
+                .unwrap_or_default()
+        });
+        self.loaded = true;
+    }
+
     pub fn show(
+        &mut self,
         ui: &mut Ui,
         marker_meta: &MarkerStateHandle,
-        dispatcher: DispatcherHandle,
-        map: &mut Map,
         panel_open: bool,
-    ) {
-        let items_id = Id::new("smart_sidebar_items");
-        let settings_id = Id::new("smart_sidebar_settings");
-
-        let mut items: Vec<SmartSidebarItem> = ui
-            .ctx()
-            .data_mut(|data| data.get_persisted(items_id).unwrap_or_default());
-
-        let mut settings: SmartSidebarSettings = ui
-            .ctx()
-            .data_mut(|data| data.get_persisted(settings_id).unwrap_or_default());
+        selection_mode: bool,
+    ) -> Option<SmartSidebarWidgetResult> {
+        self.load_persisted_state(ui);
+        let margins = MapWidget::SmartSidebar.margins(ui.ctx());
 
         let right_occlusion = if panel_open {
             let content = ui.ctx().content_rect();
@@ -620,11 +754,12 @@ impl SmartSidebarWidget {
             } else {
                 #[cfg(any(target_os = "android", feature = "android-preview"))]
                 {
-                    content.width() * crate::ui::components::DEFAULT_LANDSCAPE_WIDTH_FRACTION + 12.0
+                    content.width() * crate::ui::components::DEFAULT_LANDSCAPE_WIDTH_FRACTION
+                        + margins.landscape_panel_gap
                 }
                 #[cfg(not(any(target_os = "android", feature = "android-preview")))]
                 {
-                    crate::ui::components::DEFAULT_PANEL_W + 12.0
+                    crate::ui::components::DEFAULT_PANEL_W + margins.landscape_panel_gap
                 }
             }
         } else {
@@ -633,41 +768,74 @@ impl SmartSidebarWidget {
 
         let selection = SmartSidebar::new("smart_sidebar_main")
             .right_occlusion(right_occlusion)
-            .show(ui, &mut settings, &mut items);
+            .show(ui, &self.settings, &mut self.items, selection_mode);
 
+        let mut result = selection
+            .cancelled
+            .then_some(SmartSidebarWidgetResult::Cancelled);
         if let Some(index) = selection.item_index {
-            if let Some(item) = items.get(index) {
-                if let Some(sidc) = item.sidc.clone() {
-                    let mut meta = marker_meta.write();
-                    let mut builder = meta.milsymbol_builder.clone().unwrap_or_default();
+            if let Some(item) = self.items.get(index) {
+                if let Some(action) = item.action() {
+                    if selection_mode {
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(Id::new("smart_sidebar_main").with("open"), false)
+                        });
+                        result = Some(SmartSidebarWidgetResult::Selected(action));
+                    } else if let AddMapAction::MilSymbolPreset {
+                        sidc,
+                        text_fields,
+                        standard,
+                        ..
+                    } = action
+                    {
+                        let mut meta = marker_meta.write();
+                        let mut builder = meta.milsymbol_builder.clone().unwrap_or_default();
 
-                    meta.mode = MarkerMode::MilSymbol;
-                    meta.sidc = Some(sidc);
-                    builder.standard = DStandard::from_wire_value(item.standard);
-                    builder.text = MilSymbolTextState::from_map(&item.text_fields);
-                    meta.milsymbol_builder = Some(builder);
+                        meta.mode = MarkerMode::MilSymbol;
+                        meta.sidc = Some(sidc);
+                        builder.standard = DStandard::from_wire_value(standard);
+                        builder.text = MilSymbolTextState::from_map(&text_fields);
+                        meta.milsymbol_builder = Some(builder);
+                    }
                 }
             }
         }
 
-        Self::accept_map_drop(ui, dispatcher, map);
+        if !selection_mode && let Some((action, screen_position)) = Self::accept_map_drop(ui) {
+            result = Some(SmartSidebarWidgetResult::MapDrop {
+                action,
+                screen_position,
+            });
+        }
 
-        ui.ctx().data_mut(|data| {
-            data.insert_persisted(items_id, items);
-            data.insert_persisted(settings_id, settings);
-        });
+        if selection.item_added {
+            ui.ctx().data_mut(|data| {
+                data.insert_persisted(Id::new("smart_sidebar_items"), self.items.clone());
+            });
+        }
+
+        result
     }
 
-    fn accept_map_drop(ui: &mut Ui, dispatcher: DispatcherHandle, map: &mut Map) {
+    fn accept_map_drop(ui: &mut Ui) -> Option<(AddMapAction, galileo_types::cartesian::Point2)> {
         let map_rect = ui.max_rect();
         let response = ui.interact(map_rect, Id::new("smart_sidebar_map_drop"), Sense::hover());
 
-        let Some(payload) = response.dnd_release_payload::<MilSymbolDragPayload>() else {
-            return;
+        let action = if let Some(action) = response.dnd_release_payload::<AddMapAction>() {
+            (*action).clone()
+        } else if let Some(payload) = response.dnd_release_payload::<MilSymbolDragPayload>() {
+            AddMapAction::MilSymbolPreset {
+                sidc: payload.sidc.clone(),
+                label: payload.label.clone(),
+                text_fields: payload.text_fields.clone(),
+                standard: payload.standard,
+            }
+        } else {
+            return None;
         };
 
         let Some(pointer_pos) = ui.input(|input| input.pointer.interact_pos()) else {
-            return;
+            return None;
         };
 
         let screen_point = galileo_types::cartesian::Point2::new(
@@ -675,25 +843,94 @@ impl SmartSidebarWidget {
             (pointer_pos.y - map_rect.top()) as f64,
         );
 
-        let Some(map_position) = map.view().screen_to_map(screen_point) else {
-            return;
-        };
+        Some((action, screen_point))
+    }
+}
 
-        let (lat, lon) = web_mercator_to_lat_lon(map_position);
+fn action_label(action: &AddMapAction) -> &str {
+    match action {
+        AddMapAction::AddObject => "Add object",
+        AddMapAction::QuickMarker { .. } => "Dot",
+        AddMapAction::QuickText { .. } => "Text",
+        AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::DrawingPreset { drawing, .. } => match drawing {
+            crate::ui::widgets::AddMapDrawing::Rectangle => "Rectangle",
+            crate::ui::widgets::AddMapDrawing::Circle => "Circle",
+        },
+        AddMapAction::MilGraphicPreset { label, .. } => label,
+    }
+}
 
-        let feature = EnvelopeBuilder::feature_build(
-            (lat, lon),
-            Geom::Milsymbol(FeatureMilSymbol {
-                sidc: payload.sidc.clone(),
-                text_fields: payload.text_fields.clone(),
-                standard: payload.standard,
-            }),
-            None,
-        );
-
-        dispatcher.dispatch_feature(FeatureInput::Add { feature });
-
-        map.redraw();
+fn paint_sidebar_action_preview(ui: &mut Ui, rect: Rect, action: &AddMapAction) {
+    let theme = UiTheme::tactical_dark();
+    let color = match action {
+        AddMapAction::QuickMarker { rgba }
+        | AddMapAction::QuickText { rgba }
+        | AddMapAction::DrawingPreset { rgba, .. } => {
+            Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
+        }
+        AddMapAction::MilGraphicPreset { .. } => theme.map.drawing,
+        _ => theme.text,
+    };
+    match action {
+        AddMapAction::QuickMarker { .. } => {
+            ui.painter().circle_filled(rect.center(), 5.0, color);
+        }
+        AddMapAction::QuickText { .. } => {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "T",
+                FontId::proportional(20.0),
+                color,
+            );
+        }
+        AddMapAction::DrawingPreset { drawing, fill, .. } => match drawing {
+            crate::ui::widgets::AddMapDrawing::Rectangle => {
+                if *fill {
+                    ui.painter()
+                        .rect_filled(rect.shrink(2.0), 1.0, color.gamma_multiply(0.25));
+                }
+                ui.painter().rect_stroke(
+                    rect.shrink(2.0),
+                    1.0,
+                    Stroke::new(1.5, color),
+                    StrokeKind::Inside,
+                );
+            }
+            crate::ui::widgets::AddMapDrawing::Circle => {
+                let radius = rect.height().min(rect.width()) * 0.38;
+                if *fill {
+                    ui.painter()
+                        .circle_filled(rect.center(), radius, color.gamma_multiply(0.25));
+                }
+                ui.painter()
+                    .circle_stroke(rect.center(), radius, Stroke::new(1.5, color));
+            }
+        },
+        AddMapAction::MilGraphicPreset { min_points, .. } => {
+            if *min_points <= 1 {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Target, color, 20.0);
+            } else if *min_points >= 3 {
+                ui.painter().rect_stroke(
+                    rect.shrink(3.0),
+                    1.0,
+                    Stroke::new(1.5, color),
+                    StrokeKind::Inside,
+                );
+            } else {
+                ui.painter().line_segment(
+                    [rect.left_center(), rect.right_center()],
+                    Stroke::new(2.0, color),
+                );
+            }
+        }
+        AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::MilSymbolInfantry, color, 21.0);
+        }
+        AddMapAction::AddObject => {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::Plus, color, 20.0);
+        }
     }
 }
 

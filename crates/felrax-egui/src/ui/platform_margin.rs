@@ -41,17 +41,6 @@ pub fn get_main_frame() -> Frame {
     }
 }
 
-pub fn get_top_margin() -> f32 {
-    #[cfg(any(target_os = "android", feature = "android-preview"))]
-    {
-        48.0
-    }
-    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-    {
-        16.0
-    }
-}
-
 pub fn safe_insets() -> (f32, f32, f32, f32) {
     #[cfg(target_os = "android")]
     {
@@ -72,9 +61,6 @@ pub fn safe_insets() -> (f32, f32, f32, f32) {
     }
 }
 
-/// Shrinks a screen rectangle to the platform's usable area.
-///
-/// Insets are ordered as top, bottom, left, right.
 pub fn safe_rect(rect: Rect) -> Rect {
     let (top, bottom, left, right) = safe_insets();
 

@@ -1,8 +1,9 @@
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{ComponentIcons, UiIcon, UiTheme},
-    platform_margin::get_top_margin,
+    platform_margin::safe_insets,
     state::{Panel, UiStateHandle},
+    widget_margin::MapWidget,
 };
 use eframe::egui::{
     self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Sense, Stroke, Ui, vec2,
@@ -71,6 +72,8 @@ impl MenuToolbar {
         let active_panel = self.ui_state.read().active_panel();
 
         let theme = UiTheme::tactical_dark();
+        let margins = MapWidget::MenuToolbar.margins(&ctx);
+        let (safe_top, _, safe_left, _) = safe_insets();
 
         let bg = theme.toolbar_bg;
         let border = theme.toolbar_border;
@@ -79,20 +82,21 @@ impl MenuToolbar {
 
         #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         let icon_size = 44.0;
+
         #[cfg(any(target_os = "android", feature = "android-preview"))]
         let icon_size = 32.0;
+
         let gap = 4.0;
         let pad = 6.0;
-        let count = TOOLBAR.len() as f32;
-
-        let total_w = pad * 2.0 + icon_size * count + gap * (count - 1.0);
-        let total_h = pad * 2.0 + icon_size;
 
         let mut clicked_panel = None;
 
         Area::new(Id::new("menu_toolbar"))
             .order(egui::Order::Foreground)
-            .anchor(Align2::LEFT_TOP, [12.0, get_top_margin()])
+            .anchor(
+                Align2::LEFT_TOP,
+                [safe_left + margins.left, safe_top + margins.top],
+            )
             .show(&ctx, |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
 

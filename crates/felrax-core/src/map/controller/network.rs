@@ -1,6 +1,6 @@
 use crate::{
-    envelope::EnvelopeError,
-    felrax_message::{Envelope, command::Cmd, envelope::Body::Command},
+    envelope::{EnvelopeError, decrypt_group_envelope},
+    felrax_message::{Envelope, command::Cmd, envelope::Body},
     group,
     map::{
         MapError, MapObjectInfo,
@@ -13,6 +13,7 @@ use crate::{
     },
 };
 use galileo::Map;
+use prost::Message as _;
 
 pub trait NetworkReceiver {
     fn receive_network(
@@ -26,7 +27,7 @@ impl NetworkReceiver for MapController {
     fn receive_network(
         &mut self,
         map: &mut Map,
-        env: Envelope,
+        mut env: Envelope,
     ) -> Result<ControllerResult, MapError> {
         log::trace!(
             "receive_network uid={} group={} body={:?}",
@@ -34,28 +35,53 @@ impl NetworkReceiver for MapController {
             env.group,
             env.body.as_ref()
         );
+        let transport_size = env.encoded_len();
 
-        let env_clone = env.clone();
-
-        if env.group != group::UNSET {
-            let profile = self.profile.read();
-            let receive_groups = profile.groups.active_receive_groups();
-            let receives = receive_groups.iter().any(|g| *g == env.group);
-
-            if !receives {
-                log::debug!(
-                    "receive_network dropped uid={} group={} active_receive_groups={:?}",
-                    env.uid,
-                    env.group,
-                    receive_groups
+        if env.group == group::UNSET {
+            if matches!(env.body, Some(Body::Encrypted(_))) {
+                log::warn!(
+                    "Dropping encrypted envelope with unset group uid={}",
+                    env.uid
                 );
-
                 return Ok(ControllerResult::unchanged());
+            }
+        } else {
+            let profile = self.profile.read();
+            let Some(receive_group) = profile.groups.receive_group(env.group) else {
+                log::debug!(
+                    "receive_network dropped uid={} unknown or disabled group={}",
+                    env.uid,
+                    env.group
+                );
+                return Ok(ControllerResult::unchanged());
+            };
+            if !matches!(env.body, Some(Body::Encrypted(_))) {
+                log::warn!(
+                    "Dropping plaintext network envelope uid={} group={}",
+                    env.uid,
+                    env.group
+                );
+                return Ok(ControllerResult::unchanged());
+            }
+            let passphrase = receive_group.passphrase.clone();
+            drop(profile);
+            match decrypt_group_envelope(&env, &passphrase) {
+                Ok(decrypted) => env = decrypted,
+                Err(error) => {
+                    log::warn!(
+                        "Dropping envelope uid={} group={} after decryption failure: {}",
+                        env.uid,
+                        env.group,
+                        error
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
             }
         }
 
+        let env_clone = env.clone();
         let cmd = match env.body {
-            Some(Command(cmd)) => cmd,
+            Some(Body::Command(cmd)) => cmd,
 
             _ => {
                 return Err(EnvelopeError::InvalidBody.into());
@@ -83,7 +109,12 @@ impl NetworkReceiver for MapController {
                     feature.geom.as_ref()
                 );
 
-                let info = network_feature_info(feature.clone(), &env_clone, &self.profile);
+                let info = network_feature_info(
+                    feature.clone(),
+                    &env_clone,
+                    &self.profile,
+                    transport_size,
+                );
                 let result = self.receive_feature(map, feature, false)?;
                 self.map_state.read().object_info.write().upsert(info);
                 Ok(result)
@@ -112,7 +143,12 @@ impl NetworkReceiver for MapController {
                     feature.geom.as_ref()
                 );
 
-                let info = network_feature_info(feature.clone(), &env_clone, &self.profile);
+                let info = network_feature_info(
+                    feature.clone(),
+                    &env_clone,
+                    &self.profile,
+                    transport_size,
+                );
                 let result = self.receive_feature(map, feature, false)?;
                 self.map_state.read().object_info.write().upsert(info);
                 Ok(result)
@@ -174,6 +210,7 @@ impl NetworkReceiver for MapController {
                     env_clone.sender_uid.clone(),
                     vec![env_clone.group],
                     env_clone.sender_uid == own_uid,
+                    transport_size,
                 );
                 self.map_state.read().object_info.write().upsert(info);
 
@@ -223,6 +260,7 @@ fn network_feature_info(
     feature: crate::felrax_message::Feature,
     env: &Envelope,
     profile: &crate::profile::ProfileHandle,
+    transport_size: usize,
 ) -> MapObjectInfo {
     let own_uid = profile.read().identity.uid.clone();
     MapObjectInfo::feature(
@@ -231,6 +269,7 @@ fn network_feature_info(
         env.sender_uid.clone(),
         vec![env.group],
         env.sender_uid == own_uid,
+        transport_size,
     )
 }
 

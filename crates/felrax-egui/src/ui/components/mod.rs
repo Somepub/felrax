@@ -9,8 +9,8 @@ mod layout;
 mod media;
 mod milsymbol;
 mod navigation;
-mod radial_menu;
 mod rows;
+mod selection;
 mod shell;
 mod theme;
 pub(crate) mod tokens;
@@ -24,11 +24,8 @@ pub use layout::{ComponentLayout, SectionHeader};
 pub use media::{ComponentMedia, TextureFit};
 pub use milsymbol::{MilSymbolBuilder, MilSymbolDragPayload};
 pub use navigation::{ComponentNavigation, NavRailItem};
-pub use radial_menu::{
-    ChoiceChip, ComponentSelection, RadialAction, RadialItem, RadialMenu, RadialMenuResult,
-    RadialMenuStyle, RadialTarget, Segment, SegmentStyle, marker_radial_items,
-};
 pub use rows::{ActionRow, ComponentRows, FieldRow};
+pub use selection::{ChoiceChip, ComponentSelection, Segment, SegmentStyle};
 #[cfg(any(target_os = "android", feature = "android-preview"))]
 pub use shell::DEFAULT_LANDSCAPE_WIDTH_FRACTION;
 pub use shell::{
