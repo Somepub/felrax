@@ -26,6 +26,12 @@ impl Chat {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        let map_state = self.map_state.read();
+        let is_open = map_state.chat.read().active_uid.is_some();
+        is_open
+    }
+
     pub fn show(&mut self, ui: &mut Ui, map: &mut Map) {
         let (uid, window_pos, header_text, messages, is_unread) = {
             let map_state = self.map_state.read();

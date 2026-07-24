@@ -131,16 +131,6 @@ impl MilSymbolBuilder {
             section_title(ui, "SYMBOL DEFINITION", colors);
             ui.add_space(14.0);
 
-            changed |= text_field(
-                ui,
-                "ms_main_icon_search",
-                "Search icon",
-                &mut state.main_icon_search,
-                colors,
-            );
-
-            ui.add_space(10.0);
-
             changed |= self.show_standard(ui, state, colors);
             changed |= self.show_symbol_fields(ui, state, colors);
             changed |= self.show_main_icon_picker(ui, state, colors);
@@ -270,13 +260,9 @@ impl MilSymbolBuilder {
 
         field_row(ui, "Main icon", colors, |ui| {
             styled_combo(ui, "ms_main_icon", &selected_text, colors, |ui| {
-                let search = state.main_icon_search.to_ascii_lowercase();
                 let rows = main_icons(state.standard)
                     .iter()
                     .filter(|row| row.symbol_set == state.symbol_set)
-                    .filter(|row| {
-                        search.is_empty() || row.path.to_ascii_lowercase().contains(&search)
-                    })
                     .collect::<Vec<_>>();
 
                 if rows.is_empty() {
@@ -605,43 +591,70 @@ impl MilSymbolBuilder {
                     standard: standard.wire_value(),
                 };
 
-                ui.dnd_drag_source(Id::new("milsym_preview_drag"), payload, |ui| {
-                    ui.horizontal(|ui| {
-                        let (box_rect, _) =
-                            ui.allocate_exact_size(vec2(PREVIEW_BOX, PREVIEW_BOX), Sense::hover());
+                ui.horizontal(|ui| {
+                    let (box_rect, _) =
+                        ui.allocate_exact_size(vec2(PREVIEW_BOX, PREVIEW_BOX), Sense::hover());
 
-                        ui.painter().rect_filled(box_rect, 8.0, colors.preview_blue);
+                    ui.painter().rect_filled(box_rect, 8.0, colors.preview_blue);
 
-                        self.paint_preview_symbol(ui, box_rect, sidc, text_state, standard);
+                    self.paint_preview_symbol(ui, box_rect, sidc, text_state, standard);
 
-                        ui.add_space(18.0);
+                    ui.add_space(18.0);
 
-                        ui.vertical(|ui| {
-                            ui.add_space(15.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(15.0);
 
-                            ui.label(
-                                RichText::new("Friend · Land unit")
-                                    .size(FM)
-                                    .strong()
-                                    .color(colors.text),
+                        ui.label(
+                            RichText::new("Friend · Land unit")
+                                .size(FM)
+                                .strong()
+                                .color(colors.text),
+                        );
+
+                        ui.add_space(4.0);
+
+                        ui.label(
+                            RichText::new(shorten(label, 30))
+                                .size(FS)
+                                .color(colors.muted),
+                        );
+
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Drag grip to Smart Sidebar")
+                                .size(FS)
+                                .color(colors.muted),
+                        );
+                    });
+
+                    ui.add_space(6.0);
+                    let drag_id = Id::new("milsym_preview_grip_drag");
+                    ui.dnd_drag_source(drag_id, payload, |ui| {
+                        if ui.ctx().is_being_dragged(drag_id) {
+                            let (preview_rect, _) = ui.allocate_exact_size(
+                                vec2(PREVIEW_BOX, PREVIEW_BOX),
+                                Sense::hover(),
                             );
-
-                            ui.add_space(4.0);
-
-                            ui.label(
-                                RichText::new(shorten(label, 30))
-                                    .size(FS)
-                                    .color(colors.muted),
+                            ui.painter()
+                                .rect_filled(preview_rect, 10.0, colors.preview_blue);
+                            ui.painter().rect_stroke(
+                                preview_rect,
+                                10.0,
+                                Stroke::new(1.5, colors.preview_blue),
+                                egui::StrokeKind::Inside,
                             );
-
-                            ui.add_space(6.0);
-
-                            ui.label(
-                                RichText::new("⌖ Drag to sidebar")
-                                    .size(FS)
-                                    .color(colors.muted),
+                            self.paint_preview_symbol(
+                                ui,
+                                preview_rect.shrink(8.0),
+                                sidc,
+                                text_state,
+                                standard,
                             );
-                        });
+                        } else {
+                            let (grip_rect, _) =
+                                ui.allocate_exact_size(vec2(22.0, PREVIEW_BOX), Sense::hover());
+                            paint_milsymbol_drag_grip(ui, grip_rect, colors.text);
+                        }
                     });
                 });
             });
@@ -692,6 +705,18 @@ impl MilSymbolBuilder {
             box_rect,
             vec2(PREVIEW_SYMBOL_MAX, PREVIEW_SYMBOL_MAX),
         );
+    }
+}
+
+fn paint_milsymbol_drag_grip(ui: &Ui, rect: Rect, color: Color32) {
+    for row in 0..3 {
+        for column in 0..2 {
+            let center = pos2(
+                rect.center().x + (column as f32 - 0.5) * 5.5,
+                rect.center().y + (row as f32 - 1.0) * 5.5,
+            );
+            ui.painter().circle_filled(center, 1.35, color);
+        }
     }
 }
 

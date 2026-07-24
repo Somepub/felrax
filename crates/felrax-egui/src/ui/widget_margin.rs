@@ -1,0 +1,143 @@
+use eframe::egui::Context;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapWidget {
+    Info,
+    Scale,
+    SmartSidebar,
+    MenuToolbar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapWidgetLayout {
+    Desktop,
+    AndroidPortrait,
+    AndroidLandscape,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MapWidgetMargins {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+    pub portrait_panel_gap: f32,
+    pub landscape_panel_gap: f32,
+}
+
+impl MapWidget {
+    pub fn margins(self, ctx: &Context) -> MapWidgetMargins {
+        margins(self, MapWidgetLayout::current(ctx))
+    }
+}
+
+impl MapWidgetLayout {
+    pub fn current(ctx: &Context) -> Self {
+        if cfg!(any(target_os = "android", feature = "android-preview")) {
+            let content = ctx.content_rect();
+            if content.height() > content.width() {
+                Self::AndroidPortrait
+            } else {
+                Self::AndroidLandscape
+            }
+        } else {
+            Self::Desktop
+        }
+    }
+}
+
+const DESKTOP_INFO: MapWidgetMargins = MapWidgetMargins {
+    top: 0.0,
+    right: 12.0,
+    bottom: 18.0,
+    left: 0.0,
+    portrait_panel_gap: 3.0,
+    landscape_panel_gap: 10.0,
+};
+
+const DESKTOP_SCALE: MapWidgetMargins = MapWidgetMargins {
+    top: 0.0,
+    right: 0.0,
+    bottom: 18.0,
+    left: 12.0,
+    portrait_panel_gap: 3.0,
+    landscape_panel_gap: 0.0,
+};
+
+const DESKTOP_SMART_SIDEBAR: MapWidgetMargins = MapWidgetMargins {
+    top: 78.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 0.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 12.0,
+};
+
+const DESKTOP_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
+    top: 16.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 12.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_INFO: MapWidgetMargins = MapWidgetMargins {
+    top: 0.0,
+    right: 4.0,
+    bottom: 10.0,
+    left: 0.0,
+    portrait_panel_gap: 3.0,
+    landscape_panel_gap: 4.0,
+};
+
+const ANDROID_SCALE: MapWidgetMargins = MapWidgetMargins {
+    top: 0.0,
+    right: 0.0,
+    bottom: 10.0,
+    left: 8.0,
+    portrait_panel_gap: 3.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_SMART_SIDEBAR: MapWidgetMargins = MapWidgetMargins {
+    top: 8.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 0.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 12.0,
+};
+
+const ANDROID_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
+    top: 16.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 12.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins {
+    match (layout, widget) {
+        (MapWidgetLayout::Desktop, MapWidget::Info) => DESKTOP_INFO,
+        (MapWidgetLayout::Desktop, MapWidget::Scale) => DESKTOP_SCALE,
+        (MapWidgetLayout::Desktop, MapWidget::SmartSidebar) => DESKTOP_SMART_SIDEBAR,
+        (MapWidgetLayout::Desktop, MapWidget::MenuToolbar) => DESKTOP_MENU_TOOLBAR,
+        (MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape, MapWidget::Info) => {
+            ANDROID_INFO
+        }
+        (
+            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
+            MapWidget::Scale,
+        ) => ANDROID_SCALE,
+        (
+            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
+            MapWidget::SmartSidebar,
+        ) => ANDROID_SMART_SIDEBAR,
+        (
+            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
+            MapWidget::MenuToolbar,
+        ) => ANDROID_MENU_TOOLBAR,
+    }
+}

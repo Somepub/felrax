@@ -7,6 +7,8 @@ use crate::{
     map::{MapSymbolSize, controller::FeatureInput},
 };
 use egui::Color32;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use galileo::control::MouseButton;
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
@@ -116,9 +118,13 @@ impl MarkerHandler {
 
 impl UserEventHandler for MarkerHandler {
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
-        let UserEvent::Click(_, click) = event else {
+        let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        if *_button != MouseButton::Left {
+            return EventPropagation::Propagate;
+        }
 
         let (mode, sidc, style, milsymbol_builder) = {
             let meta = self.marker_meta.read();

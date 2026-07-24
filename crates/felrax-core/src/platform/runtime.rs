@@ -57,10 +57,11 @@ pub struct PlatformRuntime {
 static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
 
 pub fn get_platform_context() -> PlatformContextHandle {
-    PLATFORM_CONTEXT
-        .get()
-        .expect("Platform not initialized")
-        .clone()
+    try_get_platform_context().expect("Platform not initialized")
+}
+
+pub fn try_get_platform_context() -> Option<PlatformContextHandle> {
+    PLATFORM_CONTEXT.get().cloned()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

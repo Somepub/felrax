@@ -1,0 +1,149 @@
+use crate::ui::app::FelraxUi;
+use crate::ui::widgets::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
+use eframe::egui::{Id, Ui, pos2, vec2};
+use felrax_core::{
+    dispatcher::DispatcherHandle,
+    map::{ChatInput, FeatureInput, InteractionInput, MapObjectInfo, lat_lon_to_web_mercator},
+};
+use galileo_types::cartesian::CartesianPoint2d as _;
+
+impl FelraxUi {
+    pub(crate) fn show_radial_menu(&mut self, ui: &mut Ui, dispatcher: &DispatcherHandle) {
+        let map_state = self.runtime.map_state();
+        let self_uid = self.runtime.profile().read().identity.uid.clone();
+        let selection = {
+            let state = map_state.read();
+            let uids = state.selected_features.read().clone();
+            let position = *state.selection_screen_position.read();
+            let coordinates = *state.selection_coordinates.read();
+            position.map(|position| (uids, position, coordinates))
+        };
+        let Some((uids, position, coordinates)) = selection else {
+            if let Some(uid) = self.radial_menu_uid.take() {
+                log::info!("Radial menu closed for uid={uid}");
+            }
+            return;
+        };
+
+        let info_is_stale = self.object_info.active_uid().is_some_and(|active_uid| {
+            uids.len() != 1 || uids.first().is_none_or(|uid| uid != active_uid)
+        });
+        if info_is_stale {
+            self.object_info.close();
+        }
+
+        if uids.len() > 1 {
+            self.radial_menu_uid = None;
+            self.show_object_chooser(ui, dispatcher, &uids, position, coordinates, &self_uid);
+            return;
+        }
+
+        let Some(uid) = uids.first().cloned() else {
+            self.radial_menu_uid = None;
+            return;
+        };
+        let (is_pli, is_self, object_position) = {
+            let state = map_state.read();
+            let is_pli = state.pli.read().get(&uid).is_some();
+            let is_self = uid == self_uid;
+            let object_position = state
+                .object_info
+                .read()
+                .get(&uid)
+                .and_then(MapObjectInfo::focus_position);
+            (is_pli, is_self, object_position)
+        };
+
+        if self.radial_menu_uid.as_deref() != Some(uid.as_str()) {
+            log::info!(
+                "Radial menu opened for uid={uid}, kind={}, screen_position={position:?}",
+                if is_self {
+                    "self marker"
+                } else if is_pli {
+                    "PLI"
+                } else {
+                    "feature"
+                }
+            );
+            self.radial_menu_uid = Some(uid.clone());
+        }
+
+        let desired = object_position
+            .and_then(|(lat, lon)| {
+                let map = self.map_state.map();
+                map.view()
+                    .map_to_screen(lat_lon_to_web_mercator(lat, lon))
+                    .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
+            })
+            .unwrap_or_else(|| {
+                pos2(
+                    self.map_rect.left() + position.x() as f32,
+                    self.map_rect.top() + position.y() as f32,
+                )
+            });
+        let target = if is_self {
+            RadialTarget::SelfMarker
+        } else if is_pli {
+            RadialTarget::Pli
+        } else {
+            RadialTarget::Feature
+        };
+        let items = marker_radial_items(target);
+        let radial_id = Id::new(("map_radial_menu", uid.as_str()));
+        let result =
+            SelectObjectRadialMenu::new(radial_id, self.map_rect, desired, &items, coordinates)
+                .show(ui);
+
+        let close = match result.clicked_action {
+            Some(RadialAction::Info) => {
+                log::info!("Radial menu Info clicked for uid={uid}");
+                self.object_info.open(uid);
+                true
+            }
+            Some(RadialAction::Chat) if is_pli => {
+                let chat_is_open = {
+                    let map_state = self.runtime.map_state();
+                    let state = map_state.read();
+                    let chat = state.chat.read();
+                    chat.active_uid.as_deref() == Some(uid.as_str())
+                };
+
+                if chat_is_open {
+                    log::info!("Radial menu closing Chat for PLI uid={uid}");
+                    dispatcher.dispatch_chat(ChatInput::Close);
+                } else {
+                    log::info!("Radial menu opening Chat for PLI uid={uid}");
+                    dispatcher.dispatch_chat(ChatInput::Open { uid });
+                }
+                true
+            }
+            Some(RadialAction::Delete) if target != RadialTarget::SelfMarker => {
+                let local_only = {
+                    let state = map_state.read();
+                    state
+                        .object_info
+                        .read()
+                        .get(&uid)
+                        .is_some_and(|info| info.sender_uid != self_uid)
+                };
+
+                if local_only {
+                    self.storage.deleted_feature_uids.insert(uid.clone());
+                    log::info!("Radial menu locally deleting remote object uid={uid}");
+                } else {
+                    self.storage.deleted_feature_uids.remove(&uid);
+                    log::info!("Radial menu deleting owned feature uid={uid}");
+                }
+                dispatcher.dispatch_feature(FeatureInput::Remove { uid });
+                true
+            }
+            Some(_) => false,
+            None => result.menu_clicked,
+        };
+
+        if close || result.close {
+            log::info!("Radial menu requested selection clear");
+            dispatcher.dispatch_interaction(InteractionInput::ClearSelection);
+        }
+    }
+}

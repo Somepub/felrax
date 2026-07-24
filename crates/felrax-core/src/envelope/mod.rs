@@ -1,6 +1,8 @@
 pub mod builder;
+mod crypto;
 
 pub use builder::EnvelopeBuilder;
+pub use crypto::{decrypt_group_envelope, encrypt_group_envelope};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -49,4 +51,16 @@ pub enum EnvelopeError {
 
     #[error("Envelope encode failed: {0}")]
     Encode(String),
+
+    #[error("Envelope encryption failed")]
+    Encrypt,
+
+    #[error("Envelope decryption failed")]
+    Decrypt,
+
+    #[error("Encrypted envelope metadata does not match its payload")]
+    MetadataMismatch,
+
+    #[error("Invalid encrypted envelope nonce")]
+    InvalidNonce,
 }

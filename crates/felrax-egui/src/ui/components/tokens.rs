@@ -4,6 +4,8 @@ pub(crate) const R7: f32 = 7.0;
 pub(crate) const R4: f32 = 4.0;
 pub(crate) const R6: f32 = 6.0;
 pub(crate) const R12: f32 = 12.0;
+pub(crate) const R11: f32 = 11.0;
+pub(crate) const R14: f32 = 14.0;
 pub(crate) const R5: f32 = 5.0;
 
 pub(crate) const S4: f32 = 4.0;
@@ -39,9 +41,33 @@ pub(crate) const FL: f32 = 16.0;
 pub(crate) const FMONO: f32 = 10.0;
 pub(crate) const FMS: f32 = 12.5;
 pub(crate) const FHEADER: f32 = 15.0;
+pub(crate) const F9: f32 = 9.0;
+pub(crate) const F13: f32 = 13.0;
 pub(crate) const HEADER_ICON: f32 = 15.0;
 pub(crate) const SHIELD_ICON: f32 = 15.0;
 pub(crate) const S36: f32 = 36.0;
 pub(crate) const FXL: f32 = 18.0;
 pub(crate) const SW: f32 = 1.0;
 pub(crate) const S2: f32 = 2.0;
+
+// Map overlays and object chooser.
+pub(crate) const MAP_SELECTION_HALO_W: f32 = 5.0;
+pub(crate) const MAP_SELECTION_STROKE_W: f32 = 2.0;
+pub(crate) const MAP_POINT_SELECTION_HALO_W: f32 = 6.0;
+pub(crate) const MAP_POINT_SELECTION_STROKE_W: f32 = 2.5;
+pub(crate) const MAP_TEXT_SELECTION_SIZE: (f32, f32) = (40.0, 30.0);
+pub(crate) const MAP_PLACEMENT_DOT_RADIUS: f32 = 3.5;
+pub(crate) const MAP_PLACEMENT_RING_RADIUS: f32 = 5.0;
+pub(crate) const MAP_RADIAL_DOT_RADIUS: f32 = 4.0;
+pub(crate) const MAP_RADIAL_RING_RADIUS: f32 = 6.0;
+pub(crate) const MAP_RADIAL_RING_W: f32 = 1.5;
+pub(crate) const MAP_PREVIEW_ALPHA: u8 = 125;
+
+pub(crate) const MAP_CHOOSER_MIN_W: f32 = 260.0;
+pub(crate) const MAP_CHOOSER_MAX_W: f32 = 390.0;
+pub(crate) const MAP_CHOOSER_HEADER_H: f32 = 61.0;
+pub(crate) const MAP_CHOOSER_ROW_H: f32 = 64.0;
+pub(crate) const MAP_CHOOSER_ADD_ROW_H: f32 = 56.0;
+pub(crate) const MAP_CHOOSER_PREVIEW_SIZE: f32 = 42.0;
+pub(crate) const MAP_CHOOSER_PREVIEW_BORDER_W: f32 = 1.5;
+pub(crate) const MAP_CHOOSER_BADGE_SIZE: (f32, f32) = (38.0, 17.0);

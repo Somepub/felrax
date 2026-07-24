@@ -1,0 +1,287 @@
+use crate::ui::app::FelraxUi;
+use crate::ui::components::{UiTheme, tokens::*};
+use eframe::egui::{Rect, Shape, Stroke, Ui, vec2};
+use felrax_core::{
+    felrax_message::feature::Geom as FeatureGeom,
+    map::{MapObjectPayload, MapSymbolSize, lat_lon_to_web_mercator},
+    milgraphics::{Cp, MilGraphic as RenderMilGraphic},
+    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
+};
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
+
+impl FelraxUi {
+    pub(crate) fn paint_selection_highlights(&self, ui: &mut Ui) {
+        let info_uid = self.object_info.active_uid().map(str::to_owned);
+        let (selected, self_heading_rad) = {
+            let state = self.runtime.map_state();
+            let state = state.read();
+            let objects = state.object_info.read();
+            let mut uids = state.selected_features.read().clone();
+            if let Some(uid) = info_uid
+                && !uids.contains(&uid)
+            {
+                uids.push(uid);
+            }
+            let selected = uids
+                .into_iter()
+                .filter_map(|uid| objects.get(&uid).cloned())
+                .collect::<Vec<_>>();
+            let heading = state
+                .current_gps
+                .read()
+                .as_ref()
+                .and_then(|gps| gps.heading_deg)
+                .unwrap_or(0.0)
+                .to_radians();
+            (selected, heading)
+        };
+        if selected.is_empty() {
+            return;
+        }
+
+        let map = self.map_state.map();
+        let theme = UiTheme::tactical_dark();
+        let accent = theme.map.selection;
+        let map_point_to_screen = |point: galileo_types::cartesian::Point2| {
+            map.view()
+                .map_to_screen(point)
+                .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
+        };
+        let lat_lon_to_screen =
+            |lat: f64, lon: f64| map_point_to_screen(lat_lon_to_web_mercator(lat, lon));
+
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let marker_outline_scale = 1.0 / map.view().dpi_scale_factor().max(1.0);
+
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        let marker_outline_scale = 1.0;
+
+        for info in selected {
+            match &info.payload {
+                MapObjectPayload::SelfMarker(pli) => {
+                    if let Some(pos) = &pli.pos
+                        && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
+                    {
+                        let size = MapSymbolSize::GpsMarker.points() * marker_outline_scale;
+                        let step = std::f64::consts::TAU / 256.0;
+                        let angle = (self_heading_rad.rem_euclid(std::f64::consts::TAU) / step)
+                            .round()
+                            * step;
+                        let (sin, cos) = (angle as f32).sin_cos();
+                        let points = [
+                            vec2(0.0, -size * 1.55),
+                            vec2(size * 1.05, size * 1.35),
+                            vec2(0.0, size * 1.05),
+                            vec2(-size * 1.05, size * 1.35),
+                        ]
+                        .map(|point| {
+                            let rotated =
+                                vec2(point.x * cos - point.y * sin, point.x * sin + point.y * cos);
+                            // Galileo uses clip-space Y (up); egui uses screen-space Y (down).
+                            center + vec2(rotated.x, -rotated.y)
+                        });
+                        paint_selected_marker_polygon(ui, &points, theme);
+                    }
+                }
+                MapObjectPayload::Pli(pli) => {
+                    if let Some(pos) = &pli.pos
+                        && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
+                    {
+                        let size = MapSymbolSize::PliMarker.points() * marker_outline_scale;
+                        let points = (0..6)
+                            .map(|index| {
+                                let angle = index as f32 * std::f32::consts::TAU / 6.0;
+                                center + vec2(angle.cos(), angle.sin()) * size
+                            })
+                            .collect::<Vec<_>>();
+                        paint_selected_marker_polygon(ui, &points, theme);
+                    }
+                }
+                MapObjectPayload::Feature(feature) => match feature.geom.as_ref() {
+                    Some(FeatureGeom::Circle(circle)) => {
+                        if let Some(pos) = &feature.pos {
+                            let center_map = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                            if let (Some(center), Some(edge)) = (
+                                map_point_to_screen(center_map),
+                                map_point_to_screen(
+                                    center_map
+                                        + galileo_types::cartesian::Vector2::new(
+                                            circle.radius_m,
+                                            0.0,
+                                        ),
+                                ),
+                            ) {
+                                let radius = center.distance(edge).max(0.5);
+                                ui.painter().circle_stroke(
+                                    center,
+                                    radius,
+                                    Stroke::new(
+                                        MAP_POINT_SELECTION_HALO_W,
+                                        theme.map.selection_halo,
+                                    ),
+                                );
+                                ui.painter().circle_stroke(
+                                    center,
+                                    radius,
+                                    Stroke::new(MAP_POINT_SELECTION_STROKE_W, accent),
+                                );
+                            }
+                        }
+                    }
+                    Some(FeatureGeom::Rectangle(rectangle)) => {
+                        if let Some(pos) = &feature.pos {
+                            let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                            let half_w = rectangle.width_m * 0.5;
+                            let half_h = rectangle.height_m * 0.5;
+                            let corners = [
+                                center + galileo_types::cartesian::Vector2::new(-half_w, -half_h),
+                                center + galileo_types::cartesian::Vector2::new(-half_w, half_h),
+                                center + galileo_types::cartesian::Vector2::new(half_w, half_h),
+                                center + galileo_types::cartesian::Vector2::new(half_w, -half_h),
+                            ];
+                            let points = corners
+                                .iter()
+                                .filter_map(|corner| map_point_to_screen(*corner))
+                                .collect::<Vec<_>>();
+                            paint_selected_polygon(ui, &points, theme);
+                        }
+                    }
+                    Some(FeatureGeom::Milgraphic(graphic)) => {
+                        let control_points = graphic
+                            .control_points
+                            .iter()
+                            .map(|point| {
+                                let projected = lat_lon_to_web_mercator(point.lat, point.lon);
+                                Cp::new(projected.x(), -projected.y())
+                            })
+                            .collect::<Vec<_>>();
+                        if !control_points.is_empty() {
+                            let bounds =
+                                RenderMilGraphic::new(&graphic.sidc, control_points).bbox();
+                            let corners = [
+                                Point2::new(bounds.x1, -bounds.y2),
+                                Point2::new(bounds.x1, -bounds.y1),
+                                Point2::new(bounds.x2, -bounds.y1),
+                                Point2::new(bounds.x2, -bounds.y2),
+                            ];
+                            let points = corners
+                                .iter()
+                                .filter_map(|corner| map_point_to_screen(*corner))
+                                .collect::<Vec<_>>();
+                            paint_selected_polygon(ui, &points, theme);
+                        }
+                    }
+                    Some(FeatureGeom::Dot(_)) => {
+                        if let Some(pos) = &feature.pos
+                            && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
+                        {
+                            let radius = MapSymbolSize::FeatureDot.points() * 0.5;
+                            ui.painter().circle_stroke(
+                                center,
+                                radius,
+                                Stroke::new(MAP_SELECTION_HALO_W, theme.map.selection_halo),
+                            );
+                            ui.painter().circle_stroke(
+                                center,
+                                radius,
+                                Stroke::new(MAP_POINT_SELECTION_STROKE_W, accent),
+                            );
+                        }
+                    }
+                    Some(FeatureGeom::Milsymbol(symbol)) => {
+                        if let Some((lat, lon)) = info.position()
+                            && let Some(center) = lat_lon_to_screen(lat, lon)
+                        {
+                            let options = MilSymbolOptions {
+                                size: MapSymbolSize::FeatureMilSymbol.physical_pixels(&map) as f64,
+                                standard: DStandard::from_wire_value(symbol.standard),
+                                text_fields: TextFields::from_map(&symbol.text_fields),
+                                ..Default::default()
+                            };
+                            let rendered = MilSymbol::with_options(&symbol.sidc, options);
+                            let dpi = map.view().dpi_scale_factor().max(1.0);
+                            let size = vec2(
+                                rendered.width().ceil() as f32 / dpi,
+                                rendered.height().ceil() as f32 / dpi,
+                            );
+                            let (anchor_x, anchor_y) = rendered.anchor();
+                            let anchor = vec2(
+                                anchor_x as f32 / rendered.width().max(1.0) as f32,
+                                anchor_y as f32 / rendered.height().max(1.0) as f32,
+                            );
+                            paint_selected_frame(
+                                ui,
+                                Rect::from_min_size(center - anchor * size, size),
+                                theme,
+                            );
+                        }
+                    }
+                    Some(FeatureGeom::Text(_)) | None => {
+                        if let Some((lat, lon)) = info.position()
+                            && let Some(center) = lat_lon_to_screen(lat, lon)
+                        {
+                            paint_selected_frame(
+                                ui,
+                                Rect::from_center_size(
+                                    center,
+                                    vec2(MAP_TEXT_SELECTION_SIZE.0, MAP_TEXT_SELECTION_SIZE.1),
+                                ),
+                                theme,
+                            );
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+fn paint_selected_frame(ui: &Ui, rect: Rect, theme: UiTheme) {
+    ui.painter().rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(MAP_SELECTION_HALO_W, theme.map.selection_halo),
+        eframe::egui::StrokeKind::Inside,
+    );
+    ui.painter().rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(MAP_SELECTION_STROKE_W, theme.map.selection),
+        eframe::egui::StrokeKind::Inside,
+    );
+}
+
+fn paint_selected_polygon(ui: &Ui, points: &[eframe::egui::Pos2], theme: UiTheme) {
+    if points.len() < 3 {
+        return;
+    }
+    ui.painter().add(Shape::closed_line(
+        points.to_vec(),
+        Stroke::new(MAP_SELECTION_HALO_W, theme.map.selection_halo),
+    ));
+    ui.painter().add(Shape::closed_line(
+        points.to_vec(),
+        Stroke::new(MAP_SELECTION_STROKE_W, theme.map.selection),
+    ));
+}
+
+fn paint_selected_marker_polygon(ui: &Ui, points: &[eframe::egui::Pos2], theme: UiTheme) {
+    if points.len() < 3 {
+        return;
+    }
+
+    #[cfg(any(target_os = "android", feature = "android-preview"))]
+    let (halo_width, accent_width) = (2.0, 1.0);
+
+    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+    let (halo_width, accent_width) = (5.0, 2.0);
+
+    ui.painter().add(Shape::closed_line(
+        points.to_vec(),
+        Stroke::new(halo_width, theme.map.selection_halo),
+    ));
+    ui.painter().add(Shape::closed_line(
+        points.to_vec(),
+        Stroke::new(accent_width, theme.map.selection),
+    ));
+}

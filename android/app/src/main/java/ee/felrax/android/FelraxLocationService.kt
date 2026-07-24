@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.ActivityManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -22,6 +24,7 @@ class FelraxLocationService : Service() {
         const val NOTIF_CHANNEL_ID = "felrax_location"
         const val NOTIF_ID = 20001
         const val TAG = "felrax_service"
+        const val ACTION_EXIT = "ee.felrax.android.action.EXIT"
     }
 
     override fun onCreate() {
@@ -30,6 +33,11 @@ class FelraxLocationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_EXIT) {
+            exitFelrax()
+            return START_NOT_STICKY
+        }
+
         try {
             val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -94,6 +102,13 @@ class FelraxLocationService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val exitIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, FelraxLocationService::class.java).setAction(ACTION_EXIT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher_foreground)
             .setContentTitle("Felrax")
@@ -102,7 +117,60 @@ class FelraxLocationService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
+            .addAction(0, "Exit", exitIntent)
             .build()
+    }
+
+    private fun exitFelrax() {
+        Log.i(TAG, "Explicit exit requested")
+
+        try {
+            PluginDiscovery.shutdown(applicationContext)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Plugin shutdown failed: ${t.message}", t)
+        }
+
+        try {
+            stopService(Intent(this, FelraxTaskWatchService::class.java))
+        } catch (t: Throwable) {
+            Log.w(TAG, "Task watchdog stop failed: ${t.message}", t)
+        }
+
+        try {
+            packageManager.setComponentEnabledSetting(
+                ComponentName(this, ee.felrax.android.ipc.FelraxBusService::class.java),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bus service disable failed: ${t.message}", t)
+        }
+
+        try {
+            stopService(Intent(this, ee.felrax.android.ipc.FelraxBusService::class.java))
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bus service stop failed: ${t.message}", t)
+        }
+
+        try {
+            val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            activityManager.appTasks.forEach { it.finishAndRemoveTask() }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Task removal failed: ${t.message}", t)
+        }
+
+        try {
+            LocationProvider.stop()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        } finally {
+            // A full exit intentionally resets Rust process-wide state. Delay
+            // briefly so Android can remove the task and notification first.
+            Thread {
+                Thread.sleep(150L)
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }.start()
+        }
     }
 
     private fun ensureNotificationChannel() {

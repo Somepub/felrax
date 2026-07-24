@@ -5,6 +5,10 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+default = ["dev-group"]
+dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
+
 [dependencies]
 galileo = { path = "../../galileo/galileo", features = ["wgpu","winit","fontconfig-dlopen", "rustybuzz"] }
 felrax-core = { path = "../../crates/felrax-core" }

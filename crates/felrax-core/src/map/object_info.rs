@@ -1,6 +1,7 @@
 use crate::felrax_message::{Feature, Pli, feature::Geom};
+use crate::map::{lat_lon_to_web_mercator, web_mercator_to_lat_lon};
 use egui::ahash::HashMap;
-use prost::Message as _;
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 
 #[derive(Debug, Clone)]
 pub enum MapObjectPayload {
@@ -55,12 +56,71 @@ impl MapObjectInfo {
         }
     }
 
+    /// Projected geometry bounds for objects whose size is expressed on the map.
+    /// Point markers intentionally return `None` so callers can retain point zoom rules.
+    pub fn projected_bounds(&self) -> Option<(Point2, Point2)> {
+        let MapObjectPayload::Feature(feature) = &self.payload else {
+            return None;
+        };
+
+        match feature.geom.as_ref()? {
+            Geom::Rectangle(rectangle) => {
+                let pos = feature.pos.as_ref()?;
+                let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                let half_width = rectangle.width_m.abs() * 0.5;
+                let half_height = rectangle.height_m.abs() * 0.5;
+                Some((
+                    Point2::new(center.x() - half_width, center.y() - half_height),
+                    Point2::new(center.x() + half_width, center.y() + half_height),
+                ))
+            }
+            Geom::Circle(circle) => {
+                let pos = feature.pos.as_ref()?;
+                let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                let radius = circle.radius_m.abs();
+                Some((
+                    Point2::new(center.x() - radius, center.y() - radius),
+                    Point2::new(center.x() + radius, center.y() + radius),
+                ))
+            }
+            Geom::Milgraphic(graphic) => {
+                let mut points = graphic
+                    .control_points
+                    .iter()
+                    .map(|point| lat_lon_to_web_mercator(point.lat, point.lon));
+                let first = points.next()?;
+                let (mut min_x, mut max_x) = (first.x(), first.x());
+                let (mut min_y, mut max_y) = (first.y(), first.y());
+                for point in points {
+                    min_x = min_x.min(point.x());
+                    max_x = max_x.max(point.x());
+                    min_y = min_y.min(point.y());
+                    max_y = max_y.max(point.y());
+                }
+                Some((Point2::new(min_x, min_y), Point2::new(max_x, max_y)))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn focus_position(&self) -> Option<(f64, f64)> {
+        self.projected_bounds()
+            .map(|(min, max)| {
+                web_mercator_to_lat_lon(Point2::new(
+                    (min.x() + max.x()) * 0.5,
+                    (min.y() + max.y()) * 0.5,
+                ))
+            })
+            .or_else(|| self.position())
+    }
+
     pub fn feature(
         feature: Feature,
         timestamp: u64,
         sender_uid: String,
         groups: Vec<u32>,
         internal: bool,
+        envelope_size: usize,
     ) -> Self {
         Self {
             object_id: feature.uid.clone(),
@@ -69,7 +129,7 @@ impl MapObjectInfo {
             sender_uid,
             groups,
             internal,
-            encoded_size: feature.encoded_len(),
+            encoded_size: envelope_size,
             payload: MapObjectPayload::Feature(feature),
         }
     }
@@ -80,12 +140,35 @@ impl MapObjectInfo {
         sender_uid: String,
         groups: Vec<u32>,
         internal: bool,
+        envelope_size: usize,
     ) -> Self {
-        Self::pli_with_kind(pli, timestamp, sender_uid, groups, internal, false)
+        Self::pli_with_kind(
+            pli,
+            timestamp,
+            sender_uid,
+            groups,
+            internal,
+            false,
+            envelope_size,
+        )
     }
 
-    pub fn self_marker(pli: Pli, timestamp: u64, sender_uid: String, groups: Vec<u32>) -> Self {
-        Self::pli_with_kind(pli, timestamp, sender_uid, groups, true, true)
+    pub fn self_marker(
+        pli: Pli,
+        timestamp: u64,
+        sender_uid: String,
+        groups: Vec<u32>,
+        envelope_size: usize,
+    ) -> Self {
+        Self::pli_with_kind(
+            pli,
+            timestamp,
+            sender_uid,
+            groups,
+            true,
+            true,
+            envelope_size,
+        )
     }
 
     fn pli_with_kind(
@@ -95,6 +178,7 @@ impl MapObjectInfo {
         groups: Vec<u32>,
         internal: bool,
         self_marker: bool,
+        envelope_size: usize,
     ) -> Self {
         let payload = if self_marker {
             MapObjectPayload::SelfMarker(pli.clone())
@@ -109,7 +193,7 @@ impl MapObjectInfo {
             sender_uid,
             groups,
             internal,
-            encoded_size: pli.encoded_len(),
+            encoded_size: envelope_size,
             payload,
         }
     }
@@ -121,6 +205,19 @@ pub struct MapObjectInfoStore {
 }
 
 impl MapObjectInfoStore {
+    pub fn add_groups(&mut self, uid: &str, groups: &[u32], envelope_size: usize) {
+        let Some(info) = self.entries.get_mut(uid) else {
+            return;
+        };
+        for group in groups {
+            if !info.groups.contains(group) {
+                info.groups.push(*group);
+            }
+        }
+        info.groups.sort_unstable();
+        info.encoded_size = envelope_size;
+    }
+
     pub fn get(&self, uid: &str) -> Option<&MapObjectInfo> {
         self.entries.get(uid)
     }
@@ -175,6 +272,7 @@ mod tests {
             "sender".to_owned(),
             vec![3, 1],
             false,
+            123,
         ));
         store.upsert(MapObjectInfo::feature(
             updated,
@@ -182,11 +280,13 @@ mod tests {
             "sender".to_owned(),
             vec![2, 1],
             false,
+            456,
         ));
 
         let info = store.get("object").unwrap();
         assert_eq!(info.created_at, 10);
         assert_eq!(info.updated_at, 20);
         assert_eq!(info.groups, vec![1, 2, 3]);
+        assert_eq!(info.encoded_size, 456);
     }
 }

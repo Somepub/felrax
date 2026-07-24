@@ -8,12 +8,13 @@ use crate::{
             chat::ChatInput,
         },
         renderer::{RenderEvent, RenderReceiver as _},
+        web_mercator_to_lat_lon,
     },
     time::now_ts,
 };
 use galileo::Map;
 use galileo_types::{
-    cartesian::Point2,
+    cartesian::{CartesianPoint2d as _, Point2},
     geo::{NewGeoPoint as _, impls::GeoPoint2d},
 };
 use log::error;
@@ -31,6 +32,7 @@ pub enum InputEvent {
 #[derive(Debug, Clone)]
 pub enum FeatureInput {
     Add { feature: Feature },
+    Share { uid: String, groups: Vec<u32> },
     Remove { uid: String },
 }
 
@@ -39,8 +41,13 @@ pub enum InteractionInput {
     Select {
         uids: Vec<String>,
         screen_position: Point2,
+        coordinates: Option<(f64, f64)>,
+    },
+    OpenAddMenu {
+        context: crate::map::MapClickContext,
     },
     ClearSelection,
+    ClearSelectionFromMap,
     SetDraftPoints {
         points: Vec<Point2>,
     },
@@ -76,21 +83,39 @@ impl MapController {
         map: &mut Map,
         feature: Feature,
     ) -> Result<ControllerResult, MapError> {
-        let info = {
+        let (auto_groups, identity) = {
             let profile = self.profile.read();
-            MapObjectInfo::feature(
-                feature.clone(),
-                now_ts().seconds.max(0) as u64,
-                profile.identity.uid.clone(),
-                profile.groups.active_send_groups(),
-                true,
+            (
+                profile
+                    .groups
+                    .auto_send_group()
+                    .map(|group| vec![group.id])
+                    .unwrap_or_default(),
+                profile.identity.clone(),
             )
         };
 
-        self.broadcast_feature_added(feature.clone());
+        let envelope_size = self.broadcast_feature_added_to(feature.clone(), &auto_groups);
+        let info = MapObjectInfo::feature(
+            feature.clone(),
+            now_ts().seconds.max(0) as u64,
+            identity.uid,
+            auto_groups.clone(),
+            true,
+            envelope_size,
+        );
+        let pending_share = auto_groups.is_empty().then(|| feature.clone());
+
         match self.receive_feature(map, feature, true) {
             Ok(result) => {
                 self.map_state.read().object_info.write().upsert(info);
+                if let Some(feature) = pending_share {
+                    self.map_state
+                        .read()
+                        .pending_feature_shares
+                        .write()
+                        .push_back(feature);
+                }
                 Ok(result)
             }
             Err(err) => {
@@ -98,6 +123,42 @@ impl MapController {
                 Err(err)
             }
         }
+    }
+
+    fn share_feature(&mut self, uid: &str, groups: Vec<u32>) -> Result<ControllerResult, MapError> {
+        let feature =
+            self.map_state
+                .read()
+                .object_info
+                .read()
+                .get(uid)
+                .and_then(|info| match &info.payload {
+                    MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                    _ => None,
+                });
+        let Some(feature) = feature else {
+            return Ok(ControllerResult::unchanged());
+        };
+        let valid_groups = {
+            let profile = self.profile.read();
+            groups
+                .into_iter()
+                .filter(|group| profile.groups.share_group(*group).is_some())
+                .collect::<Vec<_>>()
+        };
+        if valid_groups.is_empty() {
+            return Ok(ControllerResult::unchanged());
+        }
+        let envelope_size = self.broadcast_feature_added_to(feature, &valid_groups);
+        self.map_state
+            .read()
+            .object_info
+            .write()
+            .add_groups(uid, &valid_groups, envelope_size);
+        Ok(ControllerResult {
+            map_changed: false,
+            ui_changed: true,
+        })
     }
 
     fn delete_object(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
@@ -128,7 +189,11 @@ impl MapController {
             Some(MapObjectPayload::Feature(_)) => {
                 let owned = info.as_ref().is_some_and(|info| info.sender_uid == own_uid);
                 if owned {
-                    self.broadcast_feature_removed(uid.clone());
+                    let groups = info
+                        .as_ref()
+                        .map(|info| info.groups.as_slice())
+                        .unwrap_or_default();
+                    self.broadcast_feature_removed_to(uid.clone(), groups);
                 } else {
                     self.map_state
                         .read()
@@ -139,8 +204,6 @@ impl MapController {
                 self.remove_feature(map, uid.clone(), true)?
             }
             None => {
-                // A persisted local deletion may be replayed before object metadata arrives. Try
-                // both renderer stores without publishing anything.
                 let feature = self.remove_feature(map, uid.clone(), true)?;
                 let pli = self.renderer.write().render(
                     map,
@@ -174,6 +237,7 @@ impl MapController {
     ) -> Result<ControllerResult, MapError> {
         match event {
             FeatureInput::Add { feature } => self.add_feature(map, feature),
+            FeatureInput::Share { uid, groups } => self.share_feature(&uid, groups),
             FeatureInput::Remove { uid } => self.delete_object(map, uid),
         }
     }
@@ -187,37 +251,30 @@ impl MapController {
             InteractionInput::Select {
                 uids,
                 screen_position,
+                coordinates,
             } => {
                 log::info!(
                     "Applying map selection uids={uids:?}, screen_position={screen_position:?}"
                 );
                 let state = self.map_state.read();
-                let center = if uids.len() == 1 {
-                    state
-                        .object_info
-                        .read()
-                        .get(&uids[0])
-                        .and_then(MapObjectInfo::position)
+                let focus = if uids.len() == 1 {
+                    state.object_info.read().get(&uids[0]).cloned()
                 } else {
                     None
                 };
+                let center = focus.as_ref().and_then(MapObjectInfo::focus_position);
                 *state.selected_features.write() = uids;
                 let menu_position = if center.is_some() {
                     let size = map.view().size();
-                    Point2::new(size.half_width(), size.half_height())
+                    visible_map_center(size.width(), size.height())
                 } else {
                     screen_position
                 };
                 *state.selection_screen_position.write() = Some(menu_position);
+                *state.selection_coordinates.write() = coordinates;
 
-                let map_changed = if let Some((lat, lon)) = center {
-                    map.animate_to(
-                        map.view()
-                            .clone()
-                            .with_position(&GeoPoint2d::latlon(lat, lon)),
-                        Duration::from_millis(300),
-                    );
-                    map.redraw();
+                let map_changed = if let Some(info) = focus {
+                    focus_map_object(map, &info, 16.0);
                     true
                 } else {
                     false
@@ -229,12 +286,29 @@ impl MapController {
                 })
             }
 
-            InteractionInput::ClearSelection => {
+            clear
+            @ (InteractionInput::ClearSelection | InteractionInput::ClearSelectionFromMap) => {
                 log::info!("Clearing map selection");
+                let state = self.map_state.read();
+                if matches!(clear, InteractionInput::ClearSelectionFromMap) {
+                    state.mark_empty_map_clicked();
+                }
+                state.selected_features.write().clear();
+                *state.selection_screen_position.write() = None;
+                *state.selection_coordinates.write() = None;
+
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+
+            InteractionInput::OpenAddMenu { context } => {
                 let state = self.map_state.read();
                 state.selected_features.write().clear();
                 *state.selection_screen_position.write() = None;
-
+                *state.selection_coordinates.write() = None;
+                *state.add_menu_request.write() = Some(context);
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,
@@ -458,4 +532,61 @@ impl MapController {
             }
         }
     }
+}
+
+fn visible_map_center(width: f64, height: f64) -> Point2 {
+    let visible_size = visible_map_size(width, height);
+    Point2::new(visible_size.x() * 0.5, visible_size.y() * 0.5)
+}
+
+fn visible_map_size(width: f64, height: f64) -> Point2 {
+    if height > width {
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let panel_height_fraction = 0.50;
+
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        let panel_height_fraction = 0.55;
+
+        return Point2::new(width, height * (1.0 - panel_height_fraction));
+    }
+
+    #[cfg(any(target_os = "android", feature = "android-preview"))]
+    let visible_width = width * (1.0 - 0.55);
+
+    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+    let visible_width = (width - 572.0_f64.min(width)).max(0.0);
+
+    Point2::new(visible_width, height)
+}
+
+fn focus_map_object(map: &mut Map, info: &MapObjectInfo, max_zoom: f64) {
+    let dpi = map.view().dpi_scale_factor().max(1.0) as f64;
+    let threshold_resolution = crate::map::web_mercator_resolution_for_zoom(max_zoom, dpi);
+    let (lat, lon, desired_resolution) = if let Some((min, max)) = info.projected_bounds() {
+        let center = Point2::new((min.x() + max.x()) * 0.5, (min.y() + max.y()) * 0.5);
+        let (lat, lon) = web_mercator_to_lat_lon(center);
+        let size = map.view().size();
+        let visible = visible_map_size(size.width(), size.height());
+        let fit_resolution = ((max.x() - min.x()).abs() / (visible.x() * 0.78).max(1.0))
+            .max((max.y() - min.y()).abs() / (visible.y() * 0.78).max(1.0))
+            * dpi;
+        (lat, lon, fit_resolution.max(threshold_resolution))
+    } else {
+        let Some((lat, lon)) = info.position() else {
+            return;
+        };
+        (lat, lon, threshold_resolution)
+    };
+
+    let mut target = map
+        .view()
+        .clone()
+        .with_position(&GeoPoint2d::latlon(lat, lon))
+        .with_resolution(map.view().resolution().min(desired_resolution));
+    let size = target.size();
+    let view_center = Point2::new(size.half_width(), size.half_height());
+    let visible_center = visible_map_center(size.width(), size.height());
+    target = target.translate_by_pixels(view_center, visible_center);
+    map.animate_to(target, Duration::from_millis(300));
+    map.redraw();
 }

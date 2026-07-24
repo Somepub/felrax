@@ -1,6 +1,42 @@
 use eframe::egui::Color32;
 
 #[derive(Clone, Copy, Debug)]
+pub struct MapOverlayTheme {
+    pub selection: Color32,
+    pub selection_halo: Color32,
+    pub placement: Color32,
+    pub self_marker: Color32,
+    pub pli: Color32,
+    pub marker: Color32,
+    pub drawing: Color32,
+    pub scrim: Color32,
+    pub shadow: Color32,
+    pub preview_text: Color32,
+    pub preview_image: Color32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RadialTheme {
+    pub fill: Color32,
+    pub hover: Color32,
+    pub disabled: Color32,
+    pub stroke: Color32,
+    pub hover_stroke: Color32,
+    pub icon: Color32,
+    pub hover_icon: Color32,
+    pub disabled_icon: Color32,
+    pub center: Color32,
+    pub center_stroke: Color32,
+    pub outer_glow: Color32,
+    pub inner_glow: Color32,
+    pub edge: Color32,
+    pub badge_bg: Color32,
+    pub badge_border: Color32,
+    pub badge_text: Color32,
+    pub backdrop: Color32,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct UiTheme {
     pub bg: Color32,
     pub header: Color32,
@@ -56,11 +92,16 @@ pub struct UiTheme {
     pub toggle_none_bg: Color32,
     pub version_badge_bg: Color32,
     pub info_overlay_bg: Color32,
+    pub info_label: Color32,
+    pub info_value: Color32,
     pub create_btn_bg: Color32,
     pub create_btn_text: Color32,
     pub encrypted_icon: Color32,
     pub sidebar_drop_bg: Color32,
     pub sidebar_drop_border: Color32,
+    pub map: MapOverlayTheme,
+    pub scale_bar_text: Color32,
+    pub radial: RadialTheme,
 }
 
 impl UiTheme {
@@ -120,11 +161,46 @@ impl UiTheme {
             toggle_none_bg: Color32::from_rgb(80, 86, 78),
             version_badge_bg: Color32::from_rgb(33, 33, 33),
             info_overlay_bg: Color32::from_rgba_unmultiplied(0, 0, 0, 160),
+            info_label: Color32::from_gray(160),
+            info_value: Color32::WHITE,
             create_btn_bg: Color32::from_rgb(18, 92, 54),
             create_btn_text: Color32::from_rgb(102, 245, 156),
             encrypted_icon: Color32::from_rgb(88, 220, 133),
             sidebar_drop_bg: Color32::from_rgba_premultiplied(70, 70, 100, 80),
             sidebar_drop_border: Color32::from_rgba_premultiplied(255, 255, 255, 60),
+            map: MapOverlayTheme {
+                selection: Color32::from_rgb(255, 198, 54),
+                selection_halo: Color32::BLACK,
+                placement: Color32::from_rgb(245, 166, 35),
+                self_marker: Color32::from_rgb(235, 236, 238),
+                pli: Color32::from_rgb(56, 189, 248),
+                marker: Color32::from_rgb(250, 204, 21),
+                drawing: Color32::from_rgb(192, 132, 252),
+                scrim: Color32::from_black_alpha(130),
+                shadow: Color32::from_black_alpha(150),
+                preview_text: Color32::from_white_alpha(125),
+                preview_image: Color32::from_white_alpha(130),
+            },
+            scale_bar_text: Color32::WHITE,
+            radial: RadialTheme {
+                fill: Color32::from_rgba_unmultiplied(15, 15, 15, 225),
+                hover: Color32::from_rgb(235, 205, 45),
+                disabled: Color32::from_rgba_unmultiplied(15, 15, 15, 110),
+                stroke: Color32::from_gray(80),
+                hover_stroke: Color32::WHITE,
+                icon: Color32::WHITE,
+                hover_icon: Color32::BLACK,
+                disabled_icon: Color32::from_gray(100),
+                center: Color32::from_rgba_unmultiplied(10, 10, 10, 175),
+                center_stroke: Color32::from_gray(100),
+                outer_glow: Color32::from_rgba_unmultiplied(228, 168, 64, 14),
+                inner_glow: Color32::from_rgba_unmultiplied(228, 168, 64, 34),
+                edge: Color32::from_white_alpha(24),
+                badge_bg: Color32::from_black_alpha(220),
+                badge_border: Color32::from_gray(85),
+                badge_text: Color32::WHITE,
+                backdrop: Color32::from_black_alpha(38),
+            },
         }
     }
 }

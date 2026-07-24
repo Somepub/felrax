@@ -2,18 +2,17 @@ use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
-        ComponentRows, EmptyStateContent, FieldRow, InputKind, InputWidth, PanelShell,
-        TextInputSpec, UiIcon, UiTheme,
+        EmptyStateContent, InputKind, InputWidth, PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
+    platform_invites,
     state::UiStateHandle,
-    widgets::GroupDragPayload,
 };
 use eframe::egui::{
-    Align, Align2, Color32, FontId, Id, Key, Label, Layout, Modifiers, RichText, Sense, Stroke, Ui,
-    pos2, vec2,
+    Align, Align2, Color32, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect, RichText,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
 use felrax_core::profile::ProfileStoreHandle;
-use web_time::{SystemTime, UNIX_EPOCH};
+use serde::{Deserialize, Serialize};
 
 const MIN_PASSPHRASE_LENGTH: usize = 16;
 
@@ -23,12 +22,42 @@ enum GroupRowAction {
     SetReceive(bool),
     SetSend(bool),
     SetEnabled(bool),
+    SetAutoSend(bool),
+    SetLocationSend(bool),
     ShowQr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum JoinMode {
+    Qr,
+    File,
+}
+
+#[derive(Serialize, Deserialize)]
+struct QrInvite {
+    v: u8,
+    name: String,
+    key: String,
+    pin: String,
+    id: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FileInvite {
+    v: u8,
+    name: String,
+    passphrase: String,
+    pin: String,
 }
 
 pub struct GroupsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
+    qr_group_id: Option<u32>,
+    join_mode: Option<JoinMode>,
+    join_payload: String,
+    join_pin: String,
+    join_error: Option<String>,
 }
 
 impl GroupsPanel {
@@ -36,10 +65,15 @@ impl GroupsPanel {
         Self {
             menu_state,
             profile_store,
+            qr_group_id: None,
+            join_mode: None,
+            join_payload: String::new(),
+            join_pin: String::new(),
+            join_error: None,
         }
     }
 
-    pub fn show(&self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui) {
         if !self.menu_state.read().show_groups {
             return;
         }
@@ -62,6 +96,7 @@ impl GroupsPanel {
             .title("Groups")
             .subtitle(subtitle)
             .icon(UiIcon::Users)
+            .labeled_close_button(true)
             .show(ui, |ui, theme| {
                 self.show_body(ui, theme);
             });
@@ -71,12 +106,77 @@ impl GroupsPanel {
         }
     }
 
-    fn show_body(&self, ui: &mut Ui, theme: UiTheme) {
+    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) {
         let mut changed = false;
 
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
         let groups = &mut profile.groups;
+
+        if let Some(group_id) = self.qr_group_id {
+            if let Some(group) = groups
+                .entries
+                .values_mut()
+                .find(|group| group.id == group_id)
+            {
+                let (back, credentials_changed) = show_qr_view(ui, theme, group);
+                if credentials_changed {
+                    self.qr_group_id = Some(group.id);
+                    changed = true;
+                }
+                if back {
+                    self.qr_group_id = None;
+                }
+                if changed {
+                    drop(profile);
+                    self.profile_store.save();
+                }
+                return;
+            }
+            self.qr_group_id = None;
+        }
+
+        if let Some(mode) = self.join_mode {
+            let result = show_join_view(
+                ui,
+                theme,
+                mode,
+                &mut self.join_payload,
+                &mut self.join_pin,
+                &mut self.join_error,
+            );
+            match result {
+                JoinResult::Back => {
+                    self.join_mode = None;
+                    self.join_error = None;
+                }
+                JoinResult::Join {
+                    name,
+                    passphrase,
+                    pin,
+                } => {
+                    let group_id = groups.add(name, passphrase);
+                    if let Some(group) = groups
+                        .entries
+                        .values_mut()
+                        .find(|group| group.id == group_id)
+                    {
+                        group.pin = pin;
+                    }
+                    self.join_mode = None;
+                    self.join_payload.clear();
+                    self.join_pin.clear();
+                    self.join_error = None;
+                    changed = true;
+                }
+                JoinResult::None => {}
+            }
+            if changed {
+                drop(profile);
+                self.profile_store.save();
+            }
+            return;
+        }
 
         let new_name_id = Id::new("groups_panel_new_name");
         let new_pass_id = Id::new("groups_panel_new_pass");
@@ -176,7 +276,7 @@ impl GroupsPanel {
                 input.key_pressed(Key::Enter) && input.modifiers == Modifiers::NONE && can_add
             })
         {
-            groups.add(&trimmed);
+            groups.add(&trimmed, &new_pass);
 
             new_name.clear();
             new_pass = generate_passphrase(24);
@@ -194,18 +294,45 @@ impl GroupsPanel {
             changed = true;
         }
 
+        ui.add_space(S8);
+        ui.horizontal(|ui| {
+            let has_camera = platform_invites::camera_available();
+            let width = if has_camera {
+                ((ui.available_width() - S6) * 0.5).max(80.0)
+            } else {
+                ui.available_width()
+            };
+            if has_camera && secondary_action_button(ui, theme, width, UiIcon::QrCode, "Scan QR") {
+                match platform_invites::start_qr_scan() {
+                    Ok(()) => {
+                        self.join_mode = Some(JoinMode::Qr);
+                        self.join_payload.clear();
+                        self.join_pin.clear();
+                        self.join_error = None;
+                    }
+                    Err(error) => self.join_error = Some(error),
+                }
+            }
+            if secondary_action_button(ui, theme, width, UiIcon::Upload, "Import file") {
+                self.join_mode = Some(JoinMode::File);
+                self.join_payload.clear();
+                self.join_pin.clear();
+                self.join_error = None;
+                match platform_invites::open_encfx_file() {
+                    Ok(Some(contents)) => self.join_payload = contents,
+                    Ok(None) => {}
+                    Err(error) => self.join_error = Some(error),
+                }
+            }
+        });
+
         ui.add_space(S18);
         ui.separator();
         ui.add_space(S16);
 
         let mut names: Vec<String> = groups.entries.keys().cloned().collect();
 
-        names.sort_by(|a, b| {
-            let a_public = a.eq_ignore_ascii_case(felrax_core::group::PUBLIC_NAME);
-            let b_public = b.eq_ignore_ascii_case(felrax_core::group::PUBLIC_NAME);
-
-            b_public.cmp(&a_public).then(a.cmp(b))
-        });
+        names.sort_by_key(|name| name.to_lowercase());
 
         if names.is_empty() {
             ComponentDisplay::empty_state(
@@ -219,9 +346,10 @@ impl GroupsPanel {
             );
         } else {
             let mut to_delete = None;
+            let group_count = groups.entries.len();
 
             for name in names {
-                let is_public = name.eq_ignore_ascii_case(felrax_core::group::PUBLIC_NAME);
+                let is_public = false;
 
                 let Some(group) = groups.entries.get(&name) else {
                     continue;
@@ -235,6 +363,9 @@ impl GroupsPanel {
                     group.receive,
                     group.send,
                     group.enabled,
+                    group.auto_send,
+                    group.location_send,
+                    group_count,
                 ) {
                     match action {
                         GroupRowAction::Delete => {
@@ -251,16 +382,37 @@ impl GroupsPanel {
                         GroupRowAction::SetSend(value) => {
                             if let Some(group) = groups.entries.get_mut(&name) {
                                 group.send = value;
+                                if !value && group_count > 1 {
+                                    group.auto_send = false;
+                                }
                                 changed = true;
                             }
                         }
                         GroupRowAction::SetEnabled(value) => {
                             if let Some(group) = groups.entries.get_mut(&name) {
                                 group.enabled = value;
+                                if !value && group_count > 1 {
+                                    group.auto_send = false;
+                                }
                                 changed = true;
                             }
                         }
-                        GroupRowAction::ShowQr => {}
+                        GroupRowAction::SetAutoSend(value) => {
+                            let group_id = groups.entries.get(&name).map(|group| group.id);
+                            if let Some(group_id) = group_id {
+                                groups.set_auto_send(group_id, value);
+                                changed = true;
+                            }
+                        }
+                        GroupRowAction::SetLocationSend(value) => {
+                            if let Some(group) = groups.entries.get_mut(&name) {
+                                group.location_send = value;
+                                changed = true;
+                            }
+                        }
+                        GroupRowAction::ShowQr => {
+                            self.qr_group_id = groups.entries.get(&name).map(|group| group.id);
+                        }
                     }
                 }
 
@@ -273,9 +425,6 @@ impl GroupsPanel {
             }
         }
 
-        ui.add_space(S18);
-        footer_hint(ui, theme);
-
         if changed {
             drop(profile);
             self.profile_store.save();
@@ -287,7 +436,7 @@ fn passphrase_label(ui: &mut Ui, theme: UiTheme) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
 
-        ComponentIcons::paint(ui, rect.center(), UiIcon::Shield, theme.text_muted, 12.0);
+        ComponentIcons::paint(ui, rect.center(), UiIcon::Key, theme.text_muted, 12.0);
 
         ui.add_space(S4);
 
@@ -303,70 +452,75 @@ fn passphrase_row(
 ) -> bool {
     let mut changed = false;
 
-    ComponentRows::field_row(
-        ui,
-        theme,
-        FieldRow::new("Passphrase").label_width(94.0).height(38.0),
-        |ui| {
-            let input_w = (ui.available_width() - 78.0).max(80.0);
+    ui.horizontal(|ui| {
+        let reload_width = 38.0;
+        let input_width = (ui.available_width() - reload_width - S6).max(120.0);
+        let input_kind = if *show_pass {
+            InputKind::Text
+        } else {
+            InputKind::Password
+        };
+        let input_min = ui.cursor().min;
 
-            let input_kind = if *show_pass {
-                InputKind::Text
+        changed |= ComponentInputs::text_field(
+            ui,
+            theme,
+            TextInputSpec {
+                ime_key: "groups_panel_passphrase_input",
+                width: InputWidth::Exact(input_width),
+                kind: input_kind,
+                hint: "At least 16 characters",
+            },
+            passphrase,
+        );
+
+        let eye_rect = Rect::from_min_size(
+            pos2(input_min.x + input_width - 35.0, input_min.y + 3.0),
+            vec2(30.0, 30.0),
+        );
+        if ComponentButtons::icon_button(
+            ui,
+            eye_rect,
+            theme,
+            if *show_pass {
+                UiIcon::EyeSlash
             } else {
-                InputKind::Password
-            };
+                UiIcon::Eye
+            },
+            Id::new("groups_show_pass"),
+        ) {
+            *show_pass = !*show_pass;
+        }
 
-            changed |= ComponentInputs::text_field(
-                ui,
-                theme,
-                TextInputSpec {
-                    ime_key: "groups_panel_passphrase_input",
-                    width: InputWidth::Exact(input_w),
-                    kind: input_kind,
-                    hint: "At least 16 characters",
-                },
-                passphrase,
-            );
-
-            let btn_y = ui.cursor().min.y + 2.0;
-            let eye_rect = eframe::egui::Rect::from_min_size(
-                eframe::egui::pos2(ui.cursor().min.x + 4.0, btn_y),
-                eframe::egui::vec2(30.0, 30.0),
-            );
-
-            if ComponentButtons::icon_button(
-                ui,
-                eye_rect,
-                theme,
-                if *show_pass {
-                    UiIcon::EyeSlash
-                } else {
-                    UiIcon::Eye
-                },
-                eframe::egui::Id::new("groups_show_pass"),
-            ) {
-                *show_pass = !*show_pass;
-            }
-
-            let reload_rect = eframe::egui::Rect::from_min_size(
-                eframe::egui::pos2(eye_rect.right() + 2.0, btn_y),
-                eframe::egui::vec2(30.0, 30.0),
-            );
-
-            if ComponentButtons::icon_button(
-                ui,
-                reload_rect,
-                theme,
-                UiIcon::Refresh,
-                eframe::egui::Id::new("groups_regen_pass"),
-            ) {
-                *passphrase = generate_passphrase(24);
-                changed = true;
-            }
-
-            ui.allocate_exact_size(eframe::egui::vec2(74.0, 34.0), eframe::egui::Sense::hover());
-        },
-    );
+        let (reload_rect, reload_response) =
+            ui.allocate_exact_size(vec2(reload_width, 38.0), Sense::click());
+        ui.painter().rect_filled(
+            reload_rect,
+            R7,
+            if reload_response.hovered() {
+                theme.secondary_hover
+            } else {
+                theme.secondary
+            },
+        );
+        ui.painter().rect_stroke(
+            reload_rect,
+            R7,
+            Stroke::new(SW, theme.border),
+            StrokeKind::Inside,
+        );
+        ComponentIcons::paint(
+            ui,
+            reload_rect.center(),
+            UiIcon::Refresh,
+            theme.text_muted,
+            15.0,
+        );
+        if reload_response.clicked() {
+            *passphrase = generate_passphrase(24);
+            changed = true;
+        }
+    });
 
     changed
 }
@@ -415,139 +569,175 @@ fn group_row(
     ui: &mut Ui,
     theme: UiTheme,
     name: &str,
-    is_public: bool,
+    _is_public: bool,
     receive: bool,
     send: bool,
     enabled: bool,
+    auto_send: bool,
+    location_send: bool,
+    group_count: usize,
 ) -> Option<GroupRowAction> {
-    let row_id = Id::new("groups_panel_row").with(name);
-
-    let payload = GroupDragPayload {
-        name: name.to_owned(),
-    };
-
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 102.0), Sense::hover());
     let fill = if enabled {
         theme.group_row_active
     } else {
         theme.card
     };
-
-    let stroke = if enabled {
-        Stroke::new(SW, theme.group_row_active_border)
+    let stroke_color = if enabled {
+        theme.group_row_active_border
     } else {
-        Stroke::new(SW, theme.border)
+        theme.border
     };
+    ui.painter().rect_filled(rect, R10, fill);
+    ui.painter()
+        .rect_stroke(rect, R10, Stroke::new(SW, stroke_color), StrokeKind::Inside);
 
     let mut action = None;
 
-    ComponentRows::custom_row(ui, fill, stroke, 52.0, |ui| {
-        ui.horizontal(|ui| {
-            ui.dnd_drag_source(row_id.with("drag"), payload, |ui| {
-                draw_grip(ui, theme);
-            });
+    let top = Rect::from_min_max(
+        rect.min + vec2(S10, S8),
+        pos2(rect.right() - S8, rect.top() + 46.0),
+    );
+    let button_size = vec2(36.0, 36.0);
+    let gap = S4;
+    let controls_width = button_size.x * 5.0 + gap * 4.0;
+    let controls_left = top.right() - controls_width;
+    let name_rect = Rect::from_min_max(
+        top.min,
+        pos2((controls_left - S8).max(top.left()), top.bottom()),
+    );
+    ui.painter().text(
+        name_rect.left_center(),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(FM),
+        if enabled {
+            theme.text
+        } else {
+            theme.text_muted
+        },
+    );
 
-            let controls_w = if is_public { 128.0 } else { 158.0 };
-            let name_w = (ui.available_width() - controls_w).max(80.0);
+    let mut x = controls_left;
+    let rx_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
+    x += button_size.x + gap;
+    let tx_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
+    x += button_size.x + gap;
+    let power_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
+    x += button_size.x + gap;
+    let qr_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
+    x += button_size.x + gap;
+    let delete_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
 
-            ui.allocate_ui_with_layout(vec2(name_w, 38.0), Layout::top_down(Align::Min), |ui| {
-                ui.add_sized(
-                    [name_w, 18.0],
-                    Label::new(RichText::new(name).size(FM).strong().color(if enabled {
-                        theme.text
-                    } else {
-                        theme.text_muted
-                    }))
-                    .truncate(),
-                );
+    if rect_toggle_badge(
+        ui,
+        theme,
+        Id::new(("group_rx", name)),
+        rx_rect,
+        "RX",
+        receive,
+        Color32::from_rgb(25, 82, 74),
+        Color32::from_rgb(103, 232, 199),
+    ) {
+        action = Some(GroupRowAction::SetReceive(!receive));
+    }
+    if rect_toggle_badge(
+        ui,
+        theme,
+        Id::new(("group_tx", name)),
+        tx_rect,
+        "TX",
+        send,
+        theme.toggle_tx_bg,
+        theme.toggle_tx_text,
+    ) {
+        action = Some(GroupRowAction::SetSend(!send));
+    }
+    if rect_icon_button(
+        ui,
+        theme,
+        Id::new(("group_power", name)),
+        power_rect,
+        UiIcon::Power,
+        enabled,
+        "Enable channel",
+    ) {
+        action = Some(GroupRowAction::SetEnabled(!enabled));
+    }
+    if rect_icon_button(
+        ui,
+        theme,
+        Id::new(("group_qr", name)),
+        qr_rect,
+        UiIcon::Share,
+        false,
+        "Share channel",
+    ) {
+        action = Some(GroupRowAction::ShowQr);
+    }
+    if rect_icon_button(
+        ui,
+        theme,
+        Id::new(("group_delete", name)),
+        delete_rect,
+        UiIcon::Trash,
+        false,
+        "Remove channel",
+    ) {
+        action = Some(GroupRowAction::Delete);
+    }
 
-                ui.horizontal(|ui| {
-                    paint_icon_inline(ui, UiIcon::Shield, theme.encrypted_icon);
-
-                    ui.label(
-                        RichText::new("Encrypted")
-                            .size(11.0)
-                            .color(theme.text_muted),
-                    );
-                });
-            });
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !is_public
-                    && small_square_button(ui, theme, UiIcon::Close, false, "Remove group")
-                {
-                    action = Some(GroupRowAction::Delete);
-                }
-
-                if small_square_button(ui, theme, UiIcon::Circle, false, "Show join QR code") {
-                    action = Some(GroupRowAction::ShowQr);
-                }
-
-                if small_square_button(
-                    ui,
-                    theme,
-                    UiIcon::Power,
-                    enabled,
-                    if enabled { "Enabled" } else { "Disabled" },
-                ) {
-                    action = Some(GroupRowAction::SetEnabled(!enabled));
-                }
-
-                if toggle_badge(
-                    ui,
-                    theme,
-                    "TX",
-                    send,
-                    theme.toggle_tx_bg,
-                    theme.toggle_tx_text,
-                ) {
-                    action = Some(GroupRowAction::SetSend(!send));
-                }
-
-                if toggle_badge(
-                    ui,
-                    theme,
-                    "RX",
-                    receive,
-                    theme.toggle_none_bg,
-                    theme.primary,
-                ) {
-                    action = Some(GroupRowAction::SetReceive(!receive));
-                }
-            });
-        });
-    });
+    let bottom = Rect::from_min_max(
+        pos2(rect.left() + S8, rect.top() + 56.0),
+        rect.right_bottom() - vec2(S8, S8),
+    );
+    let half = (bottom.width() - S8) * 0.5;
+    let auto_rect = Rect::from_min_size(bottom.min, vec2(half, bottom.height()));
+    let location_rect = Rect::from_min_size(
+        pos2(auto_rect.right() + S8, bottom.top()),
+        vec2(half, bottom.height()),
+    );
+    if rect_wide_toggle(
+        ui,
+        theme,
+        Id::new(("group_auto", name)),
+        auto_rect,
+        UiIcon::Refresh,
+        "Auto send",
+        auto_send,
+        group_count == 1,
+    ) {
+        action = Some(GroupRowAction::SetAutoSend(!auto_send));
+    }
+    if rect_wide_toggle(
+        ui,
+        theme,
+        Id::new(("group_location", name)),
+        location_rect,
+        UiIcon::MapPin,
+        "Location",
+        location_send,
+        false,
+    ) {
+        action = Some(GroupRowAction::SetLocationSend(!location_send));
+    }
 
     action
 }
 
-fn draw_grip(ui: &mut Ui, theme: UiTheme) {
-    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 28.0), Sense::hover());
-
-    let xs = [rect.center().x - 3.0, rect.center().x + 3.0];
-    let ys = [
-        rect.center().y - 6.0,
-        rect.center().y,
-        rect.center().y + 6.0,
-    ];
-
-    for x in xs {
-        for y in ys {
-            ui.painter()
-                .circle_filled(pos2(x, y), 1.35, theme.text_muted);
-        }
-    }
-}
-
-fn toggle_badge(
+#[allow(clippy::too_many_arguments)]
+fn rect_toggle_badge(
     ui: &mut Ui,
     theme: UiTheme,
+    id: Id,
+    rect: Rect,
     label: &str,
     active: bool,
     active_fill: Color32,
     active_text: Color32,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 24.0), Sense::click());
-
+    let response = ui.interact(rect, id, Sense::click());
     let fill = if active {
         active_fill
     } else if response.hovered() {
@@ -575,15 +765,16 @@ fn toggle_badge(
     response.clicked()
 }
 
-fn small_square_button(
+fn rect_icon_button(
     ui: &mut Ui,
     theme: UiTheme,
+    id: Id,
+    rect: Rect,
     icon: UiIcon,
     active: bool,
     hover: &str,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-
+    let response = ui.interact(rect, id, Sense::click());
     let fill = if active {
         theme.create_btn_bg
     } else if response.hovered() {
@@ -598,48 +789,709 @@ fn small_square_button(
         theme.text_muted
     };
 
-    ui.painter().rect_filled(rect, 6.0, fill);
+    ui.painter().rect_filled(rect, R7, fill);
 
-    ComponentIcons::paint(ui, rect.center(), icon, color, 13.0);
+    ComponentIcons::paint(ui, rect.center(), icon, color, 16.0);
 
     response.on_hover_text(hover).clicked()
 }
 
-fn paint_icon_inline(ui: &mut Ui, icon: UiIcon, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-
-    ComponentIcons::paint(ui, rect.center(), icon, color, 11.0);
+#[allow(clippy::too_many_arguments)]
+fn rect_wide_toggle(
+    ui: &mut Ui,
+    theme: UiTheme,
+    id: Id,
+    rect: Rect,
+    icon: UiIcon,
+    label: &str,
+    active: bool,
+    locked: bool,
+) -> bool {
+    let response = ui.interact(
+        rect,
+        id,
+        if locked {
+            Sense::hover()
+        } else {
+            Sense::click()
+        },
+    );
+    let color = if active {
+        theme.toggle_tx_text
+    } else {
+        theme.text_muted
+    };
+    ui.painter().rect_filled(
+        rect,
+        R8,
+        if active {
+            theme.toggle_tx_bg
+        } else if response.hovered() {
+            theme.secondary_hover
+        } else {
+            theme.input
+        },
+    );
+    let content_center = rect.center();
+    ComponentIcons::paint(
+        ui,
+        pos2(content_center.x - 42.0, content_center.y),
+        icon,
+        color,
+        16.0,
+    );
+    ui.painter().text(
+        pos2(content_center.x - 27.0, content_center.y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(FM),
+        color,
+    );
+    if locked {
+        response.on_hover_text("Auto send is always enabled when this is the only channel.");
+        false
+    } else {
+        response.clicked()
+    }
 }
 
-fn footer_hint(ui: &mut Ui, theme: UiTheme) {
-    ui.horizontal(|ui| {
-        draw_grip(ui, theme);
+fn secondary_action_button(
+    ui: &mut Ui,
+    theme: UiTheme,
+    width: f32,
+    icon: UiIcon,
+    label: &str,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
+    ui.painter().rect_filled(
+        rect,
+        R7,
+        if response.hovered() {
+            theme.secondary_hover
+        } else {
+            theme.card
+        },
+    );
+    ui.painter()
+        .rect_stroke(rect, R7, Stroke::new(SW, theme.border), StrokeKind::Inside);
+    ComponentIcons::paint(
+        ui,
+        pos2(rect.center().x - 43.0, rect.center().y),
+        icon,
+        theme.text_muted,
+        14.0,
+    );
+    ui.painter().text(
+        pos2(rect.center().x - 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(FS),
+        theme.text,
+    );
+    response.clicked()
+}
 
+fn generate_passphrase(length: usize) -> String {
+    felrax_core::group::Group::generate_passphrase(length)
+}
+
+fn back_to_groups_link(ui: &mut Ui, theme: UiTheme, _salt: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(118.0, 24.0), Sense::click());
+    ComponentIcons::paint(
+        ui,
+        pos2(rect.left() + 7.0, rect.center().y),
+        UiIcon::ArrowLeft,
+        if response.hovered() {
+            theme.text
+        } else {
+            theme.text_muted
+        },
+        12.0,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 18.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Back to groups",
+        FontId::proportional(FS),
+        if response.hovered() {
+            theme.text
+        } else {
+            theme.text_muted
+        },
+    );
+    response.clicked()
+}
+
+fn show_qr_view(
+    ui: &mut Ui,
+    theme: UiTheme,
+    group: &mut felrax_core::group::Group,
+) -> (bool, bool) {
+    if back_to_groups_link(ui, theme, "share") {
+        return (true, false);
+    }
+
+    let pass_edit_id = Id::new(("group_share_passphrase", &group.name));
+    let pin_edit_id = Id::new(("group_share_pin", &group.name));
+    let export_status_id = Id::new(("group_share_export_status", &group.name));
+    let mut pass_edit = ui.ctx().data_mut(|data| {
+        data.get_temp::<String>(pass_edit_id)
+            .unwrap_or_else(|| group.passphrase.clone())
+    });
+    let mut pin_edit = ui.ctx().data_mut(|data| {
+        data.get_temp::<String>(pin_edit_id)
+            .unwrap_or_else(|| group.verification_pin())
+    });
+    let mut export_status = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<(String, bool)>(export_status_id));
+    if let Some(result) = platform_invites::poll_file_export() {
+        export_status = Some(match result {
+            Ok(path) => (format!("Exported to {path}"), false),
+            Err(error) => (error, true),
+        });
+    }
+    let mut credentials_changed = false;
+
+    ui.add_space(S12);
+    ui.vertical_centered(|ui| {
         ui.label(
-            RichText::new("Drag a group into the sidebar to pin it")
+            RichText::new(&group.name)
+                .size(FL)
+                .strong()
+                .color(theme.text),
+        );
+        ui.label(
+            RichText::new("Share to let others join this channel")
                 .size(FS)
+                .color(theme.text_muted),
+        );
+    });
+    ui.add_space(S16);
+
+    let card_width = ui.available_width().min(320.0);
+    ui.vertical_centered(|ui| {
+        ui.set_width(card_width);
+        Frame::new()
+            .fill(theme.card)
+            .stroke(Stroke::new(SW, theme.border))
+            .corner_radius(R12)
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                qr_section_title(ui, theme, UiIcon::QrCode, "JOIN VIA QR CODE", theme.primary);
+                ui.add_space(S12);
+
+                let invite = serde_json::to_string(&QrInvite {
+                    v: 1,
+                    name: group.name.clone(),
+                    key: group.passphrase.clone(),
+                    pin: group.verification_pin(),
+                    id: group.id,
+                })
+                .unwrap_or_default();
+                ui.vertical_centered(|ui| {
+                    if let Ok(code) = qrcode::QrCode::new(invite.as_bytes()) {
+                        let outer_side = ui.available_width().min(236.0);
+                        let (outer, _) =
+                            ui.allocate_exact_size(vec2(outer_side, outer_side), Sense::hover());
+                        ui.painter()
+                            .rect_filled(outer, R12, Color32::from_rgb(224, 231, 238));
+                        let rect = outer.shrink(12.0);
+                        ui.painter()
+                            .rect_filled(rect, R5, Color32::from_rgb(245, 248, 251));
+                        let width = code.width();
+                        let quiet = 2usize;
+                        let module = rect.width() / (width + quiet * 2) as f32;
+                        for y in 0..width {
+                            for x in 0..width {
+                                if code[(x, y)] == qrcode::Color::Dark {
+                                    let min = rect.min
+                                        + vec2(
+                                            (x + quiet) as f32 * module,
+                                            (y + quiet) as f32 * module,
+                                        );
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_size(min, vec2(module + 0.25, module + 0.25)),
+                                        0.0,
+                                        Color32::from_rgb(12, 17, 22),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                });
+
+                ui.add_space(S16);
+                Frame::new()
+                    .fill(theme.input)
+                    .stroke(Stroke::new(SW, theme.border))
+                    .corner_radius(9.0)
+                    .inner_margin(Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        qr_section_title(
+                            ui,
+                            theme,
+                            UiIcon::Hash,
+                            "VERIFICATION PIN",
+                            theme.text_muted,
+                        );
+                        ui.add_space(S8);
+                        ui.horizontal(|ui| {
+                            ui.add_space(((ui.available_width() - 72.0) * 0.5).max(0.0));
+                            let response = ui.add_sized(
+                                [72.0, 28.0],
+                                TextEdit::singleline(&mut pin_edit)
+                                    .id(pin_edit_id)
+                                    .font(eframe::egui::TextStyle::Monospace)
+                                    .horizontal_align(Align::Center)
+                                    .char_limit(4),
+                            );
+                            pin_edit.retain(|ch| ch.is_ascii_digit());
+                            if response.changed() && pin_edit.len() == 4 {
+                                group.pin.clone_from(&pin_edit);
+                                credentials_changed = true;
+                            }
+                        });
+                        ui.add_space(S6);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new(
+                                    "The scanning device will prompt for this PIN to confirm the connection.",
+                                )
+                                .size(10.0)
+                                .color(theme.text_muted.gamma_multiply(0.72)),
+                            );
+                        });
+                    });
+            });
+
+        ui.add_space(S16);
+        Frame::new()
+            .fill(theme.card)
+            .stroke(Stroke::new(SW, theme.border))
+            .corner_radius(R12)
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                qr_section_title(
+                    ui,
+                    theme,
+                    UiIcon::Download,
+                    "JOIN VIA FILE",
+                    theme.toggle_tx_text,
+                );
+                ui.add_space(S10);
+                ui.label(
+                    RichText::new(
+                        "Export an .encfx file containing the channel name and passphrase. Share it securely — anyone with the file can join.",
+                    )
+                    .size(FS)
+                    .color(theme.text_muted),
+                );
+                ui.add_space(S12);
+
+                Frame::new()
+                    .fill(theme.input)
+                    .stroke(Stroke::new(SW, theme.border))
+                    .corner_radius(R8)
+                    .inner_margin(Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
+                        qr_section_title(
+                            ui,
+                            theme,
+                            UiIcon::Key,
+                            "PASSPHRASE IN FILE",
+                            theme.text_muted,
+                        );
+                        ui.add_space(5.0);
+                        ui.horizontal(|ui| {
+                            let field_width = (ui.available_width() - 34.0).max(120.0);
+                            let response = ui.add_sized(
+                                [field_width, 28.0],
+                                TextEdit::singleline(&mut pass_edit)
+                                    .id(pass_edit_id)
+                                    .font(eframe::egui::TextStyle::Monospace),
+                            );
+                            let _ = response;
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        eframe::egui::Button::new(
+                                            UiIcon::Copy.rich_text().size(13.0),
+                                        )
+                                        .small(),
+                                    )
+                                    .on_hover_text("Copy passphrase")
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(pass_edit.clone());
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(S12);
+
+                let file_invite = serde_json::to_string_pretty(&FileInvite {
+                    v: 1,
+                    name: group.name.clone(),
+                    passphrase: pass_edit.clone(),
+                    pin: group.verification_pin(),
+                })
+                .unwrap_or_default();
+                if export_button(ui, theme, &format!("Export {}.encfx", group.name)) {
+                    let file_name = format!("{}.encfx", group.name);
+                    export_status =
+                        match platform_invites::save_encfx_file(&file_name, &file_invite) {
+                            Ok(true) => Some(("File exported.".to_owned(), false)),
+                            Ok(false) => None,
+                            Err(error) => {
+                                log::warn!("{error}");
+                                Some((error, true))
+                            }
+                        };
+                }
+                if let Some((message, is_error)) = &export_status {
+                    ui.add_space(S6);
+                    ui.label(
+                        RichText::new(message)
+                            .size(11.0)
+                            .color(if *is_error {
+                                theme.danger
+                            } else {
+                                theme.text_muted
+                            }),
+                    );
+                }
+            });
+    });
+
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(pass_edit_id, pass_edit);
+        data.insert_temp(pin_edit_id, pin_edit);
+        if let Some(status) = export_status {
+            data.insert_temp(export_status_id, status);
+        } else {
+            data.remove::<(String, bool)>(export_status_id);
+        }
+    });
+    (false, credentials_changed)
+}
+
+fn qr_section_title(ui: &mut Ui, theme: UiTheme, icon: UiIcon, label: &str, color: Color32) {
+    ui.horizontal(|ui| {
+        let (icon_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+        ComponentIcons::paint(ui, icon_rect.center(), icon, color, 13.0);
+        ui.add_space(S4);
+        ui.label(
+            RichText::new(label)
+                .size(11.0)
+                .strong()
                 .color(theme.text_muted),
         );
     });
 }
 
-fn generate_passphrase(length: usize) -> String {
-    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos() as u64)
-        .unwrap_or(0xA5A5_1234_9876_FEDC);
+fn export_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let fill = if response.hovered() {
+        Color32::from_rgb(30, 112, 148)
+    } else {
+        Color32::from_rgb(24, 88, 122)
+    };
+    ui.painter().rect_filled(rect, R8, fill);
+    ui.painter().rect_stroke(
+        rect,
+        R8,
+        Stroke::new(SW, theme.toggle_tx_text.gamma_multiply(0.55)),
+        StrokeKind::Inside,
+    );
+    let center = rect.center();
+    ComponentIcons::paint(
+        ui,
+        pos2(center.x - 70.0, center.y),
+        UiIcon::Download,
+        theme.toggle_tx_text,
+        15.0,
+    );
+    ui.painter().text(
+        pos2(center.x - 54.0, center.y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(FM),
+        theme.toggle_tx_text,
+    );
+    response.clicked()
+}
 
-    let mut out = String::with_capacity(length);
+enum JoinResult {
+    None,
+    Back,
+    Join {
+        name: String,
+        passphrase: String,
+        pin: String,
+    },
+}
 
-    for _ in 0..length {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-
-        let idx = (seed as usize) % alphabet.len();
-        out.push(alphabet[idx] as char);
+fn show_join_view(
+    ui: &mut Ui,
+    theme: UiTheme,
+    mode: JoinMode,
+    payload: &mut String,
+    pin_input: &mut String,
+    error: &mut Option<String>,
+) -> JoinResult {
+    match mode {
+        JoinMode::Qr => {
+            if let Some(result) = platform_invites::poll_qr_scan() {
+                match result {
+                    Ok(contents) => {
+                        *payload = contents;
+                        pin_input.clear();
+                        *error = None;
+                    }
+                    Err(message) => *error = Some(message),
+                }
+            }
+        }
+        JoinMode::File => {
+            if let Some(result) = platform_invites::poll_file_import() {
+                match result {
+                    Ok(contents) => {
+                        *payload = contents;
+                        pin_input.clear();
+                        *error = None;
+                    }
+                    Err(message) => *error = Some(message),
+                }
+            }
+        }
     }
 
-    out
+    if mode == JoinMode::File {
+        let dropped = ui.input(|input| input.raw.dropped_files.clone());
+        for file in dropped {
+            if let Some(bytes) = file.bytes {
+                if let Ok(contents) = std::str::from_utf8(&bytes) {
+                    *payload = contents.to_owned();
+                    pin_input.clear();
+                    *error = None;
+                    break;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(path) = file.path
+                && let Ok(contents) = std::fs::read_to_string(path)
+            {
+                *payload = contents;
+                pin_input.clear();
+                *error = None;
+                break;
+            }
+        }
+    }
+
+    if back_to_groups_link(
+        ui,
+        theme,
+        match mode {
+            JoinMode::Qr => "join_qr",
+            JoinMode::File => "join_file",
+        },
+    ) {
+        return JoinResult::Back;
+    }
+    ui.add_space(S12);
+    ComponentLayout::section_title(
+        ui,
+        theme,
+        match mode {
+            JoinMode::Qr => "SCAN QR",
+            JoinMode::File => "IMPORT .ENCFX",
+        },
+    );
+    ui.add_space(S8);
+
+    let credentials: Option<(String, String, String, Option<u32>)> = match mode {
+        JoinMode::Qr => serde_json::from_str::<QrInvite>(payload)
+            .ok()
+            .map(|invite| (invite.name, invite.key, invite.pin, Some(invite.id))),
+        JoinMode::File => {
+            let selected = serde_json::from_str::<FileInvite>(payload).is_ok();
+            if join_source_card(
+                ui,
+                theme,
+                UiIcon::Upload,
+                if selected {
+                    "File selected"
+                } else {
+                    "Drop an .encfx file here"
+                },
+                if selected {
+                    "Ready for PIN verification"
+                } else {
+                    "The encrypted channel credentials are read locally"
+                },
+                selected,
+            ) {
+                match platform_invites::open_encfx_file() {
+                    Ok(Some(contents)) => {
+                        *payload = contents;
+                        pin_input.clear();
+                        *error = None;
+                    }
+                    Ok(None) => {}
+                    Err(message) => *error = Some(message),
+                }
+            }
+            serde_json::from_str::<FileInvite>(payload)
+                .ok()
+                .map(|invite| (invite.name, invite.passphrase, invite.pin, None))
+        }
+    };
+
+    if mode == JoinMode::Qr {
+        if join_source_card(
+            ui,
+            theme,
+            UiIcon::QrCode,
+            if credentials.is_some() {
+                "QR code scanned"
+            } else {
+                "Waiting for QR code"
+            },
+            if credentials.is_some() {
+                "Ready for PIN verification"
+            } else {
+                "Scan the channel code to continue"
+            },
+            credentials.is_some(),
+        ) && credentials.is_none()
+        {
+            if let Err(message) = platform_invites::start_qr_scan() {
+                *error = Some(message);
+            }
+        }
+    }
+
+    if let Some(error) = error {
+        ui.add_space(S8);
+        ui.label(RichText::new(error.as_str()).size(FS).color(theme.danger));
+    }
+
+    let Some((name, passphrase, expected_pin, expected_id)) = credentials else {
+        return JoinResult::None;
+    };
+
+    if passphrase.chars().count() < MIN_PASSPHRASE_LENGTH {
+        *error = Some(format!(
+            "Passphrase must be at least {MIN_PASSPHRASE_LENGTH} characters."
+        ));
+        return JoinResult::None;
+    }
+    let actual_id = felrax_core::group::Group::group_id(&name, &passphrase);
+    if expected_id.is_some_and(|expected_id| actual_id != expected_id) {
+        *error = Some("Passphrase does not match this group invite.".to_owned());
+        return JoinResult::None;
+    }
+
+    ui.add_space(S14);
+    ComponentLayout::section_title(ui, theme, "ENTER VERIFICATION PIN");
+    ui.add_space(S8);
+    let response = ui.add_sized(
+        [96.0, 34.0],
+        TextEdit::singleline(pin_input)
+            .id(Id::new(("group_join_pin", mode)))
+            .font(eframe::egui::TextStyle::Monospace)
+            .horizontal_align(Align::Center)
+            .char_limit(4)
+            .hint_text("0000"),
+    );
+    pin_input.retain(|ch| ch.is_ascii_digit());
+
+    if response.changed() {
+        *error = None;
+    }
+    if pin_input.len() != 4 {
+        return JoinResult::None;
+    }
+    if pin_input != &expected_pin {
+        *error = Some("Incorrect verification PIN. Try again.".to_owned());
+        return JoinResult::None;
+    }
+
+    JoinResult::Join {
+        name,
+        passphrase,
+        pin: expected_pin,
+    }
+}
+
+fn join_source_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    icon: UiIcon,
+    title: &str,
+    subtitle: &str,
+    ready: bool,
+) -> bool {
+    ui.add_space(S10);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
+    ui.painter().rect_filled(
+        rect,
+        9.0,
+        if ready {
+            theme.group_row_active
+        } else {
+            theme.card
+        },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        9.0,
+        Stroke::new(
+            SW,
+            if ready {
+                theme.group_row_active_border
+            } else {
+                theme.border
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    let icon_rect = Rect::from_center_size(rect.left_center() + vec2(31.0, 0.0), vec2(32.0, 32.0));
+    ui.painter().rect_filled(
+        icon_rect,
+        R8,
+        if ready {
+            theme.primary.gamma_multiply(0.16)
+        } else {
+            theme.secondary
+        },
+    );
+    ComponentIcons::paint(
+        ui,
+        icon_rect.center(),
+        if ready { UiIcon::Check } else { icon },
+        if ready {
+            theme.primary
+        } else {
+            theme.text_muted
+        },
+        16.0,
+    );
+    ui.painter().text(
+        pos2(icon_rect.right() + S10, rect.center().y - 8.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(FM),
+        theme.text,
+    );
+    ui.painter().text(
+        pos2(icon_rect.right() + S10, rect.center().y + 10.0),
+        Align2::LEFT_CENTER,
+        subtitle,
+        FontId::proportional(FS),
+        theme.text_muted,
+    );
+    response.clicked()
 }

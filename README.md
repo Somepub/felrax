@@ -42,13 +42,13 @@ If something missing - add it
 
 ``` rustup target add aarch64-linux-android ```
 
-``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/26.1.10909125/ ``` (for example I have ~/Android/Sdk/ndk/android-ndk-r27d)
+``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/30.0.14904198/ ```
 
-``` cd android/rust ```
+``` cd android ```
 
-``` cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs/ build --release ```
+``` .\build-rust.ps1 -Release ```
 
-If you want it to work on Android emulator add ``` -t x86_64 ```
+For an Android emulator use ``` .\build-rust.ps1 -Release -Abi x86_64 ```
 
 After that you can run the application from the Android Studio.
 

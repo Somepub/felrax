@@ -210,7 +210,7 @@ class NetworkPluginService : Service() {
     }
 
     fun toHostCommand(env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
-        if (env.hasCommand()) {
+        if (env.hasCommand() || env.hasEncrypted()) {
             return env
         }
 

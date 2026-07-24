@@ -1,7 +1,12 @@
 use crate::{
     dispatcher::DispatcherHandle,
-    map::{controller::InteractionInput, renderer::RendererHandle},
+    map::{
+        MapClickContext, controller::InteractionInput, renderer::RendererHandle,
+        web_mercator_to_lat_lon,
+    },
 };
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use galileo::control::MouseButton;
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
@@ -25,9 +30,34 @@ impl SelectionHandler {
 
 impl UserEventHandler for SelectionHandler {
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
-        let UserEvent::Click(_, click) = event else {
+        let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
+
+        let coordinates = map
+            .view()
+            .screen_to_map(click.screen_pointer_position)
+            .map(web_mercator_to_lat_lon);
+
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        if *_button == MouseButton::Right {
+            if let Some((latitude, longitude)) = coordinates {
+                self.dispatcher
+                    .dispatch_interaction(InteractionInput::OpenAddMenu {
+                        context: MapClickContext {
+                            screen_position: click.screen_pointer_position,
+                            latitude,
+                            longitude,
+                        },
+                    });
+                return EventPropagation::Stop;
+            }
+        }
+
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        if *_button != MouseButton::Left {
+            return EventPropagation::Propagate;
+        }
 
         log::info!(
             "Map selection click received at screen position {:?}",
@@ -44,8 +74,21 @@ impl UserEventHandler for SelectionHandler {
                 "Map selection found no PLI or feature at screen position {:?}",
                 click.screen_pointer_position
             );
+            #[cfg(any(target_os = "android", feature = "android-preview"))]
+            if let Some((latitude, longitude)) = coordinates {
+                self.dispatcher
+                    .dispatch_interaction(InteractionInput::OpenAddMenu {
+                        context: MapClickContext {
+                            screen_position: click.screen_pointer_position,
+                            latitude,
+                            longitude,
+                        },
+                    });
+                return EventPropagation::Stop;
+            }
+
             self.dispatcher
-                .dispatch_interaction(InteractionInput::ClearSelection);
+                .dispatch_interaction(InteractionInput::ClearSelectionFromMap);
 
             return EventPropagation::Propagate;
         }
@@ -56,6 +99,7 @@ impl UserEventHandler for SelectionHandler {
             .dispatch_interaction(InteractionInput::Select {
                 uids,
                 screen_position: click.screen_pointer_position,
+                coordinates,
             });
 
         EventPropagation::Stop

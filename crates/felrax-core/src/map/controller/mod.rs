@@ -6,7 +6,7 @@ mod input;
 mod network;
 
 use crate::{
-    envelope::EnvelopeBuilder,
+    envelope::{EnvelopeBuilder, encrypt_group_envelope},
     felrax_message::{ChatMessage, Envelope, Feature, StreamAnnounce, StreamTransport},
     map::{
         MapError,
@@ -25,6 +25,7 @@ use galileo::Map;
 pub use gps::GpsReceiver;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput};
 pub use network::NetworkReceiver;
+use prost::Message as _;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -80,7 +81,8 @@ impl MapController {
         let (enabled, interval) = {
             let profile = self.profile.read();
             (
-                profile.settings.location_enabled,
+                profile.settings.location_enabled
+                    && !profile.groups.active_location_groups().is_empty(),
                 profile
                     .settings
                     .reporting_rate
@@ -116,27 +118,39 @@ impl MapController {
     }
 
     pub fn broadcast_feature_added(&self, feature: Feature) {
-        self.broadcast(|group| {
-            EnvelopeBuilder::add_feature_command(
-                &self.profile.read().identity,
-                group,
-                feature.clone(),
-            )
-        });
+        let groups = self.profile.read().groups.active_send_groups();
+        self.broadcast_feature_added_to(feature, &groups);
+    }
+
+    pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[u32]) -> usize {
+        self.broadcast_to(groups, |identity, group| {
+            EnvelopeBuilder::add_feature_command(identity, group, feature.clone())
+        })
     }
 
     pub fn broadcast_feature_removed(&self, uid: String) {
-        self.broadcast(|group| {
-            EnvelopeBuilder::remove_feature_command(
-                &self.profile.read().identity,
-                group,
-                uid.clone(),
-            )
+        let groups = self.profile.read().groups.active_send_groups();
+        self.broadcast_feature_removed_to(uid, &groups);
+    }
+
+    pub fn broadcast_feature_removed_to(&self, uid: String, groups: &[u32]) {
+        self.broadcast_to(groups, |identity, group| {
+            EnvelopeBuilder::remove_feature_command(identity, group, uid.clone())
         });
     }
 
-    pub fn broadcast_pli(&self, gps: &GpsLocation) {
-        self.broadcast(|group| EnvelopeBuilder::pli(&self.profile.read().identity, group, &gps));
+    pub fn broadcast_pli(&self, gps: &GpsLocation) -> usize {
+        let groups = self
+            .profile
+            .read()
+            .groups
+            .active_location_groups()
+            .into_iter()
+            .map(|group| group.id)
+            .collect::<Vec<_>>();
+        self.broadcast_to(&groups, |identity, group| {
+            EnvelopeBuilder::pli_command(identity, group, gps)
+        })
     }
 
     pub fn broadcast_stream_announce(
@@ -145,7 +159,8 @@ impl MapController {
         transport: StreamTransport,
         is_active: bool,
     ) {
-        self.broadcast(|group| {
+        let groups = self.profile.read().groups.active_send_groups();
+        self.broadcast_to(&groups, |identity, group| {
             let stream = StreamAnnounce {
                 stream_uid: uid.to_string(),
                 active: is_active,
@@ -164,14 +179,15 @@ impl MapController {
                 sender_ip: String::new(),
             };
 
-            EnvelopeBuilder::stream_announce(&self.profile.read().identity, group, stream)
+            EnvelopeBuilder::stream_announce_command(identity, group, stream)
         });
     }
 
     pub fn broadcast_chat_message(&self, to_uid: String, text: String, message_uid: String) {
-        self.broadcast(|group| {
-            EnvelopeBuilder::chat_message(
-                &self.profile.read().identity,
+        let groups = self.profile.read().groups.active_send_groups();
+        self.broadcast_to(&groups, |identity, group| {
+            EnvelopeBuilder::chat_message_command(
+                identity,
                 group,
                 ChatMessage {
                     uid: message_uid.clone(),
@@ -183,13 +199,35 @@ impl MapController {
         });
     }
 
-    pub fn broadcast<F>(&self, mut build: F)
+    pub fn broadcast_to<F>(&self, groups: &[u32], mut build: F) -> usize
     where
-        F: FnMut(u32) -> Envelope,
+        F: FnMut(&crate::profile::Identity, u32) -> Envelope,
     {
         let profile = self.profile.read();
-        for group in profile.groups.active_send_groups() {
-            publish(build(group));
+        let destinations = groups
+            .iter()
+            .filter_map(|group_id| {
+                profile
+                    .groups
+                    .send_group(*group_id)
+                    .map(|group| (group.id, group.passphrase.clone()))
+            })
+            .collect::<Vec<_>>();
+        let identity = profile.identity.clone();
+        drop(profile);
+
+        let mut envelope_size = 0;
+        for (group, passphrase) in destinations {
+            match encrypt_group_envelope(build(&identity, group), &passphrase) {
+                Ok(envelope) => {
+                    envelope_size = envelope.encoded_len();
+                    publish(envelope);
+                }
+                Err(error) => {
+                    log::error!("Failed to encrypt envelope for group {group}: {error}");
+                }
+            }
         }
+        envelope_size
     }
 }

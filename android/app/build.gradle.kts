@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.internal.os.OperatingSystem
 import java.util.Properties
 
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,7 +10,7 @@ plugins {
 android {
     namespace = "ee.felrax.android"
     compileSdk = 36
-    ndkVersion = "26.1.10909125"
+    ndkVersion = "30.0.14904198"
 
     buildFeatures {
         aidl = true
@@ -68,11 +67,9 @@ android {
 // the NDK has not been installed through the SDK Manager.
 // ---------------------------------------------------------------------------
 fun findNdkDir(): File? {
-    // 1. Explicit env var (CI / custom installs)
     System.getenv("ANDROID_NDK_HOME")?.let { return file(it).takeIf { f -> f.isDirectory } }
     System.getenv("ANDROID_NDK_ROOT")?.let { return file(it).takeIf { f -> f.isDirectory } }
 
-    // 2. Read sdk.dir from local.properties
     val localProps = Properties()
     val localPropsFile = rootProject.file("local.properties")
     if (localPropsFile.exists()) localProps.load(localPropsFile.inputStream())
@@ -82,13 +79,11 @@ fun findNdkDir(): File? {
         ?.takeIf { it.isDirectory }
         ?: return null
 
-    val ndkVer = "26.1.10909125"   // must match ndkVersion above
+    val ndkVer = "30.0.14904198"
 
-    // 3. SDK-managed NDK: <sdk>/ndk/<version>
     val managed = file("$sdkDir/ndk/$ndkVer")
     if (managed.isDirectory) return managed
 
-    // 4. Legacy ndk-bundle location
     val bundle = file("$sdkDir/ndk-bundle")
     if (bundle.isDirectory) return bundle
 
@@ -97,10 +92,21 @@ fun findNdkDir(): File? {
 
 tasks.named("preBuild") {
     doFirst {
+        val allowedNativeLibraries = setOf("libfelrax_android.so", "libc++_shared.so")
+        val jniRoot = file("src/main/jniLibs")
+        if (jniRoot.isDirectory) {
+            jniRoot.walkTopDown()
+                .filter { it.isFile && it.extension == "so" && it.name !in allowedNativeLibraries }
+                .forEach {
+                    println("Removing unexpected JNI artifact: ${it.relativeTo(jniRoot)}")
+                    check(it.delete()) { "Unable to remove unexpected JNI artifact: $it" }
+                }
+        }
+
         val ndkDir = findNdkDir()
         if (ndkDir == null) {
             println("WARNING: Could not locate NDK — skipping libc++_shared.so copy.")
-            println("         Install NDK 26.1.10909125 via SDK Manager, or set ANDROID_NDK_HOME.")
+            println("         Install NDK 30.0.14904198 via SDK Manager, or set ANDROID_NDK_HOME.")
             return@doFirst
         }
 
@@ -118,6 +124,9 @@ tasks.named("preBuild") {
         )
 
         abis.forEach { (abi, triple) ->
+            if (!file("src/main/jniLibs/$abi/libfelrax_android.so").isFile) {
+                return@forEach
+            }
             val src = file(
                 "$ndkDir/toolchains/llvm/prebuilt/$hostTag/sysroot/usr/lib/$triple/libc++_shared.so"
             )
@@ -137,15 +146,11 @@ dependencies {
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
-
-    // Direct gRPC for camera streaming — bypasses Binder IPC entirely
     implementation("io.grpc:grpc-okhttp:1.78.0")
     implementation("io.grpc:grpc-protobuf-lite:1.78.0")
     implementation("io.grpc:grpc-stub:1.78.0")
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-
-    // FFmpeg for hardware-accelerated video stream decoding (LGPL, commercial-safe)
-    // Downloaded automatically by the downloadFfmpeg task — see below
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

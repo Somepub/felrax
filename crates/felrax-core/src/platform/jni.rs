@@ -3,6 +3,7 @@ use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JClass, JObject, JValue},
 };
+use parking_lot::RwLock;
 use std::sync::{Arc, OnceLock};
 
 pub type JniResult<T> = Result<T, String>;
@@ -13,17 +14,15 @@ struct AndroidJni {
     class_loader: GlobalRef,
 }
 
-static JNI: OnceLock<AndroidJni> = OnceLock::new();
+static JNI: OnceLock<RwLock<AndroidJni>> = OnceLock::new();
 
 /// Initializes the process-wide Android JNI context.
 ///
-/// Calling this more than once is harmless. It must be called from
-/// `android_main` before platform services are used.
+/// Calling this again replaces the Activity reference while preserving the
+/// process-wide JVM. Android can destroy and recreate the NativeActivity while
+/// a foreground service keeps this process alive, so retaining the first
+/// Activity would leave every later JNI UI call targeting a dead Activity.
 pub fn init(app: &AndroidApp) -> JniResult<()> {
-    if JNI.get().is_some() {
-        return Ok(());
-    }
-
     let vm = unsafe {
         Arc::new(
             JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM)
@@ -52,20 +51,27 @@ pub fn init(app: &AndroidApp) -> JniResult<()> {
         .map_err(|e| format!("new_global_ref(class loader) failed: {e:?}"))?;
     drop(env);
 
-    JNI.set(AndroidJni {
+    let state = AndroidJni {
         vm,
         activity,
         class_loader,
-    })
-    .map_err(|_| "Android JNI context already initialized".to_owned())
+    };
+
+    if let Some(current) = JNI.get() {
+        *current.write() = state;
+        Ok(())
+    } else {
+        JNI.set(RwLock::new(state))
+            .map_err(|_| "Android JNI context already initialized".to_owned())
+    }
 }
 
 pub fn with_env<R>(f: impl for<'a> FnOnce(&mut JNIEnv<'a>) -> JniResult<R>) -> JniResult<R> {
     let state = JNI
         .get()
         .ok_or_else(|| "Android JNI context not initialized".to_owned())?;
-    let mut env = state
-        .vm
+    let vm = state.read().vm.clone();
+    let mut env = vm
         .attach_current_thread()
         .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
     let result = f(&mut env);
@@ -77,9 +83,14 @@ pub fn with_activity<R>(
     f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
 ) -> JniResult<R> {
     with_env(|env| {
-        let state = JNI.get().expect("checked by with_env");
+        let activity = JNI
+            .get()
+            .expect("checked by with_env")
+            .read()
+            .activity
+            .clone();
         let activity = env
-            .new_local_ref(state.activity.as_obj())
+            .new_local_ref(activity.as_obj())
             .map_err(|e| format!("new_local_ref(activity) failed: {e:?}"))?;
         f(env, activity)
     })
@@ -91,12 +102,13 @@ pub fn find_app_class<'a>(env: &mut JNIEnv<'a>, dotted_name: &str) -> JniResult<
     let state = JNI
         .get()
         .ok_or_else(|| "Android JNI context not initialized".to_owned())?;
+    let class_loader = state.read().class_loader.clone();
     let name = env
         .new_string(dotted_name)
         .map_err(|e| format!("new_string({dotted_name}) failed: {e:?}"))?;
     let class = env
         .call_method(
-            &state.class_loader,
+            &class_loader,
             "loadClass",
             "(Ljava/lang/String;)Ljava/lang/Class;",
             &[JValue::Object(&JObject::from(name))],

@@ -23,7 +23,16 @@ message Envelope {
     Command command = 10;
     Event event = 11;
     Ack ack = 12;
+    EncryptedPayload encrypted = 13;
   }
+}
+
+message EncryptedPayload {
+  bytes nonce = 1;
+  bytes ciphertext = 2;
+  bytes snapshot_key = 3;
+  bool snapshot_visible = 4;
+  uint64 expires_at = 5;
 }
 
 message Ack {

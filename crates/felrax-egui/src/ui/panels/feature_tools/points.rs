@@ -1,5 +1,6 @@
 use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{MilSymbolBuilder, UiIcon, UiTheme};
+use crate::ui::widgets::AddMapAction;
 use eframe::egui::{Sense, Ui, color_picker, vec2};
 use felrax_core::{map::MarkerMode, milgraphics::GraphicSidc};
 
@@ -18,6 +19,9 @@ impl FeatureToolsPanel {
                     UiIcon::Circle,
                     marker_mode == MarkerMode::Dot,
                     theme,
+                    AddMapAction::QuickMarker {
+                        rgba: this.marker_meta.read().style.color.to_array(),
+                    },
                 ) {
                     this.select_dot();
                 }
@@ -29,6 +33,9 @@ impl FeatureToolsPanel {
                     UiIcon::Text,
                     marker_mode == MarkerMode::Text,
                     theme,
+                    AddMapAction::QuickText {
+                        rgba: this.marker_meta.read().style.color.to_array(),
+                    },
                 ) {
                     this.select_text();
                 }
@@ -43,6 +50,7 @@ impl FeatureToolsPanel {
                     UiIcon::MilSymbolInfantry,
                     marker_mode == MarkerMode::MilSymbol,
                     theme,
+                    AddMapAction::QuickMilSymbol,
                 ) {
                     this.select_mil_symbol();
                 }

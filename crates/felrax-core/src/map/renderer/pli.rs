@@ -185,6 +185,9 @@ impl PliRenderer {
 
         let layer = layer.read();
         let marker_size = MapSymbolSize::PliMarker.points() as f64;
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let hit_radius = (marker_size * 0.75).max(16.0);
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         let hit_radius = (marker_size * 2.0).max(18.0);
         let mut closest: Option<(&str, Point2, f64)> = None;
         let mut hits = Vec::new();
@@ -210,12 +213,16 @@ impl PliRenderer {
             let label_width = feature.callsign.chars().count() as f64 * label_size * 0.68 + 10.0;
             let label_height = label_size * 1.5;
             let label_offset = marker_size * 2.0 + (marker_size * 0.15).clamp(2.0, 10.0);
+            #[cfg(any(target_os = "android", feature = "android-preview"))]
+            let label_hit_padding = 2.0;
+            #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+            let label_hit_padding = 8.0;
             let label_distance = distance_to_rect(
                 screen_pos,
-                screen_anchor.x() - label_width * 0.5 - 8.0,
-                screen_anchor.y() - label_offset - 8.0,
-                screen_anchor.x() + label_width * 0.5 + 8.0,
-                screen_anchor.y() - label_offset + label_height + 8.0,
+                screen_anchor.x() - label_width * 0.5 - label_hit_padding,
+                screen_anchor.y() - label_offset - label_hit_padding,
+                screen_anchor.x() + label_width * 0.5 + label_hit_padding,
+                screen_anchor.y() - label_offset + label_height + label_hit_padding,
             );
 
             if distance <= hit_radius || label_distance <= 0.0 {

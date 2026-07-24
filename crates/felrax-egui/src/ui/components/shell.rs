@@ -37,6 +37,7 @@ pub struct PanelShell {
     header_h: f32,
     portrait_height_fraction: f32,
     close_button: bool,
+    labeled_close_button: bool,
     right_margin: i8,
 }
 
@@ -51,6 +52,7 @@ impl PanelShell {
             header_h: DEFAULT_HEADER_H,
             portrait_height_fraction: DEFAULT_PORTRAIT_HEIGHT_FRACTION,
             close_button: true,
+            labeled_close_button: false,
             right_margin: DEFAULT_RIGHT_MARGIN,
         }
     }
@@ -87,6 +89,11 @@ impl PanelShell {
 
     pub fn close_button(mut self, value: bool) -> Self {
         self.close_button = value;
+        self
+    }
+
+    pub fn labeled_close_button(mut self, value: bool) -> Self {
+        self.labeled_close_button = value;
         self
     }
 
@@ -268,21 +275,37 @@ impl PanelShell {
             return false;
         }
 
+        let close_width = if self.labeled_close_button {
+            74.0
+        } else {
+            close_size
+        };
         let close_rect = Rect::from_min_size(
             pos2(
-                rect.right() - close_size - S16,
+                rect.right() - close_width - S16,
                 rect.center().y - close_size / 2.0,
             ),
-            vec2(close_size, close_size),
+            vec2(close_width, close_size),
         );
 
-        ComponentButtons::icon_button(
-            &mut header_ui,
-            close_rect,
-            theme,
-            UiIcon::Close,
-            self.id.with("close"),
-        )
+        if self.labeled_close_button {
+            ComponentButtons::toolbar_button(
+                &mut header_ui,
+                close_rect,
+                theme,
+                UiIcon::Close,
+                "Close",
+                self.id.with("close"),
+            )
+        } else {
+            ComponentButtons::icon_button(
+                &mut header_ui,
+                close_rect,
+                theme,
+                UiIcon::Close,
+                self.id.with("close"),
+            )
+        }
     }
 
     fn show_body(

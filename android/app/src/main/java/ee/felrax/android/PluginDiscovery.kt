@@ -51,8 +51,10 @@ object PluginDiscovery {
     }
 
     @JvmStatic
+    @Synchronized
     fun start(ctx: Context, packageName: String, serviceName: String): Boolean {
         val key = "$packageName/$serviceName"
+        val appCtx = ctx.applicationContext
 
         if (connections.containsKey(key)) {
             Log.w(TAG, "Plugin already started: $key")
@@ -73,7 +75,7 @@ object PluginDiscovery {
         }
 
         return try {
-            val ok = ctx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+            val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
             if (ok) {
                 connections[key] = conn
                 Log.d(TAG, "bindService OK: $key")
@@ -88,20 +90,39 @@ object PluginDiscovery {
     }
 
     @JvmStatic
+    @Synchronized
     fun stop(ctx: Context, packageName: String, serviceName: String): Boolean {
         val key = "$packageName/$serviceName"
+        val appCtx = ctx.applicationContext
         val conn = connections.remove(key) ?: run {
             Log.w(TAG, "Plugin not running: $key")
             return false
         }
 
         return try {
-            ctx.unbindService(conn)
+            appCtx.unbindService(conn)
             Log.d(TAG, "Plugin unbound: $key")
             true
         } catch (t: Throwable) {
             Log.e(TAG, "unbindService failed: $key", t)
             false
+        }
+    }
+
+    /** Unbind every plugin during an explicit full application exit. */
+    @JvmStatic
+    @Synchronized
+    fun shutdown(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        val active = connections.toMap()
+        connections.clear()
+        active.forEach { (key, conn) ->
+            try {
+                appCtx.unbindService(conn)
+                Log.d(TAG, "Plugin unbound during shutdown: $key")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Plugin shutdown unbind failed: $key", t)
+            }
         }
     }
 }

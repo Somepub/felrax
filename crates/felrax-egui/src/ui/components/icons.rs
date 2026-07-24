@@ -47,6 +47,15 @@ pub enum UiIcon {
     CaretRight,
     CaretDown,
     Clock,
+    Star,
+    Send,
+    QrCode,
+    Download,
+    Upload,
+    Hash,
+    Key,
+    Share,
+    ArrowLeft,
 }
 
 impl UiIcon {
@@ -91,6 +100,15 @@ impl UiIcon {
             Self::CaretRight => icons::CARET_RIGHT.regular(),
             Self::CaretDown => icons::CARET_DOWN.regular(),
             Self::Clock => icons::CLOCK.regular(),
+            Self::Star => icons::STAR.regular(),
+            Self::Send => icons::PAPER_PLANE_TILT.regular(),
+            Self::QrCode => icons::QR_CODE.regular(),
+            Self::Download => icons::DOWNLOAD_SIMPLE.regular(),
+            Self::Upload => icons::UPLOAD_SIMPLE.regular(),
+            Self::Hash => icons::HASH.regular(),
+            Self::Key => icons::KEY.regular(),
+            Self::Share => icons::SHARE_NETWORK.regular(),
+            Self::ArrowLeft => icons::ARROW_LEFT.regular(),
         }
     }
 }

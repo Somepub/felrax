@@ -1,5 +1,5 @@
 use crate::{
-    felrax_message::{StreamAnnounce, WebRtcSignal},
+    felrax_message::{Feature, StreamAnnounce, WebRtcSignal},
     map::{
         chat::ChatHandle,
         handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
@@ -11,7 +11,11 @@ use crate::{
 use egui::ahash::{HashMap, HashMapExt as _, HashSet};
 use galileo_types::cartesian::Point2;
 use parking_lot::RwLock;
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Debug, Clone)]
 pub struct DrawingInProgress {
@@ -38,6 +42,13 @@ pub type DrawingInProgressHandle = Arc<RwLock<DrawingInProgress>>;
 
 pub type MapStateHandle = Arc<RwLock<MapState>>;
 
+#[derive(Debug, Clone, Copy)]
+pub struct MapClickContext {
+    pub screen_position: Point2,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
 pub struct MapState {
     pub pli: PliStateHandle,
     pub chat: ChatHandle,
@@ -50,8 +61,12 @@ pub struct MapState {
     pub pending_iroh_signals: Vec<WebRtcSignal>,
     pub selected_features: Arc<RwLock<Vec<String>>>,
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
+    pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
+    pub add_menu_request: Arc<RwLock<Option<MapClickContext>>>,
+    pub empty_map_clicked: Arc<AtomicBool>,
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
     pub hidden_object_uids: Arc<RwLock<HashSet<String>>>,
+    pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
 }
 
 impl MapState {
@@ -68,9 +83,23 @@ impl MapState {
             pending_iroh_signals: Vec::new(),
             selected_features: Arc::new(RwLock::new(Vec::new())),
             selection_screen_position: Arc::new(RwLock::new(None)),
+            selection_coordinates: Arc::new(RwLock::new(None)),
+            add_menu_request: Arc::new(RwLock::new(None)),
+            empty_map_clicked: Arc::new(AtomicBool::new(false)),
             object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
             hidden_object_uids: Arc::new(RwLock::new(HashSet::default())),
+            pending_feature_shares: Arc::new(RwLock::new(VecDeque::new())),
         }
+    }
+}
+
+impl MapState {
+    pub fn mark_empty_map_clicked(&self) {
+        self.empty_map_clicked.store(true, Ordering::Release);
+    }
+
+    pub fn take_empty_map_clicked(&self) -> bool {
+        self.empty_map_clicked.swap(false, Ordering::AcqRel)
     }
 }
 

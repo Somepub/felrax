@@ -47,11 +47,13 @@ impl ProfileStore {
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let path = dir.as_ref().join("profile.json");
 
-        let profile = if let Ok(data) = fs::read_to_string(&path) {
+        let mut profile = if let Ok(data) = fs::read_to_string(&path) {
             serde_json::from_str::<LocalProfile>(&data).unwrap_or_default()
         } else {
             LocalProfile::default()
         };
+        profile.groups.remove_insecure_legacy_entries();
+        profile.groups.ensure_dev_group();
 
         let store = Self {
             backend: ProfileStoreBackend::Native { path },
@@ -67,7 +69,9 @@ impl ProfileStore {
     pub fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
         let key = key.into();
 
-        let profile = read_wasm_profile(&key, storage).unwrap_or_default();
+        let mut profile = read_wasm_profile(&key, storage).unwrap_or_default();
+        profile.groups.remove_insecure_legacy_entries();
+        profile.groups.ensure_dev_group();
 
         let store = Self {
             backend: ProfileStoreBackend::Web { key, storage },

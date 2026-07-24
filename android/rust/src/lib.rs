@@ -8,24 +8,27 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        PlatformConfig,
         extensions::android as android_extensions,
-        ime::{AndroidImeContext, AndroidImeEditableHandler, init_global},
-        init_platform, jni,
+        ime::{init_global, AndroidImeContext, AndroidImeEditableHandler},
+        init_platform, jni, PlatformConfig,
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
-    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
+    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
 use log::LevelFilter;
-use std::sync::OnceLock;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    OnceLock,
+};
 use wgpu::Backends;
 
 static ANDROID_RUNTIME: OnceLock<RuntimeHandle> = OnceLock::new();
+static ANDROID_UI_STARTED: AtomicBool = AtomicBool::new(false);
 
 pub struct EguiImeHandler {
     egui_ctx: eframe::egui::Context,
@@ -56,6 +59,22 @@ pub fn android_main(app: AndroidApp) {
     );
 
     jni::init(&app).expect("Failed to initialize Android JNI");
+
+    // winit only permits one Android event loop per process. A foreground
+    // service can keep the process alive after the NativeActivity task is
+    // removed, so recover through the isolated Kotlin relauncher instead of
+    // attempting a second event loop and panicking with RecreationAttempt.
+    if ANDROID_UI_STARTED.swap(true, Ordering::AcqRel) {
+        log::warn!("Native UI recreation requested in retained process; restarting cleanly");
+        if let Err(err) = jni::with_activity(|env, activity| {
+            env.call_method(activity, "recoverNativeRecreation", "()V", &[])
+                .map_err(|e| format!("FelraxActivity.recoverNativeRecreation failed: {e:?}"))?;
+            Ok(())
+        }) {
+            log::error!("Unable to schedule native recreation recovery: {err}");
+        }
+        return;
+    }
 
     android_extensions::init(&app).expect("Failed to initialize Android extension JNI");
 
