@@ -128,16 +128,6 @@ impl Groups {
         })
     }
 
-    /// Resolves a secure group for an explicit, user-confirmed one-off share.
-    ///
-    /// Unlike automatic publishing, an explicit share is allowed while the
-    /// group's TX or general activity toggle is off.
-    pub fn share_group(&self, group_id: GroupId) -> Option<&Group> {
-        self.entries
-            .values()
-            .find(|group| group.id == group_id && !group.passphrase.is_empty())
-    }
-
     pub fn receive_group(&self, group_id: GroupId) -> Option<&Group> {
         self.entries.values().find(|group| {
             group.id == group_id && group.enabled && group.receive && !group.passphrase.is_empty()
@@ -211,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_share_does_not_require_tx_or_enabled_toggles() {
+    fn sending_requires_tx_and_an_enabled_channel() {
         let mut groups = Groups::default();
         let alpha = groups.add("Alpha", "correct horse battery staple");
         let group = groups.entries.get_mut("Alpha").unwrap();
@@ -219,7 +209,10 @@ mod tests {
         group.send = false;
 
         assert!(groups.send_group(alpha).is_none());
-        assert_eq!(groups.share_group(alpha).map(|group| group.id), Some(alpha));
+        groups.entries.get_mut("Alpha").unwrap().enabled = true;
+        assert!(groups.send_group(alpha).is_none());
+        groups.entries.get_mut("Alpha").unwrap().send = true;
+        assert_eq!(groups.send_group(alpha).map(|group| group.id), Some(alpha));
     }
 
     #[cfg(feature = "dev-group")]

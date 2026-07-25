@@ -53,3 +53,9 @@ nokhwa = { version = "0.10.11", features = ["output-wgpu"] }
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
 rfd = "0.17.2"
 rqrr = "0.10.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+async-trait = "0.1"
+bytes = "1"
+pmtiles2 = "0.3.2"
+rusqlite = { version = "0.38", features = ["bundled"] }

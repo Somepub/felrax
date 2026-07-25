@@ -63,6 +63,15 @@ impl GroupSendWidget {
             groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             groups
         };
+        let sent_groups = {
+            let state = map_state.read();
+            state
+                .object_info
+                .read()
+                .get(&feature.uid)
+                .map(|info| info.groups.iter().copied().collect::<HashSet<_>>())
+                .unwrap_or_default()
+        };
         let object_label = feature_label(feature);
         let uid = feature.uid.clone();
         let mut close = false;
@@ -111,13 +120,32 @@ impl GroupSendWidget {
                                         open_groups = true;
                                         close = true;
                                     }
+                                    ui.add_space(S8);
+                                    if action_button(
+                                        ui,
+                                        theme,
+                                        "Keep internal",
+                                        UiIcon::CloudOff,
+                                        true,
+                                        false,
+                                    )
+                                    .on_hover_text("Keep this object only on this device")
+                                    .clicked()
+                                    {
+                                        close = true;
+                                    }
                                     ui.add_space(S12);
                                 });
                             } else {
                                 for group in &groups {
-                                    let can_send = !group.passphrase.is_empty();
+                                    let disabled_reason = group_disabled_reason(
+                                        group,
+                                        sent_groups.contains(&group.id),
+                                    );
+                                    let can_send = disabled_reason.is_none();
                                     let active = self.selected.contains(&group.id);
-                                    let response = group_row(ui, theme, group, active, can_send);
+                                    let response =
+                                        group_row(ui, theme, group, active, disabled_reason);
                                     if can_send && response.clicked() {
                                         if !self.selected.insert(group.id) {
                                             self.selected.remove(&group.id);
@@ -151,7 +179,13 @@ impl GroupSendWidget {
                                 }
                                 let all = groups
                                     .iter()
-                                    .filter(|group| !group.passphrase.is_empty())
+                                    .filter(|group| {
+                                        group_disabled_reason(
+                                            group,
+                                            sent_groups.contains(&group.id),
+                                        )
+                                        .is_none()
+                                    })
                                     .map(|group| group.id)
                                     .collect::<Vec<_>>();
                                 ui.add_space(S8);
@@ -166,6 +200,20 @@ impl GroupSendWidget {
                                 .clicked()
                                 {
                                     send = Some(all);
+                                }
+                                ui.add_space(S8);
+                                if action_button(
+                                    ui,
+                                    theme,
+                                    "Keep internal",
+                                    UiIcon::CloudOff,
+                                    true,
+                                    false,
+                                )
+                                .on_hover_text("Keep this object only on this device")
+                                .clicked()
+                                {
+                                    close = true;
                                 }
                                 ui.add_space(S10);
                             }
@@ -196,8 +244,9 @@ fn group_row(
     theme: UiTheme,
     group: &Group,
     active: bool,
-    can_send: bool,
+    disabled_reason: Option<&'static str>,
 ) -> eframe::egui::Response {
+    let can_send = disabled_reason.is_none();
     let sense = if can_send {
         Sense::click()
     } else {
@@ -235,6 +284,8 @@ fn group_row(
             1.5,
             if active {
                 theme.primary
+            } else if !can_send {
+                theme.text_muted.gamma_multiply(0.35)
             } else {
                 theme.border_active
             },
@@ -268,16 +319,17 @@ fn group_row(
         rect.right_center() - vec2(18.0, 0.0),
         vec2(26.0, 19.0),
     );
+    let badges_active = can_send && group.enabled;
     paint_badge(
         ui,
         tx_rect,
         "TX",
-        if group.send {
+        if group.send && badges_active {
             theme.toggle_tx_bg
         } else {
             theme.toggle_none_bg.gamma_multiply(0.35)
         },
-        if group.send {
+        if group.send && badges_active {
             theme.toggle_tx_text
         } else {
             theme.text_muted.gamma_multiply(0.45)
@@ -285,13 +337,41 @@ fn group_row(
     );
     if group.receive {
         let rx_rect = tx_rect.translate(vec2(-32.0, 0.0));
-        paint_badge(ui, rx_rect, "RX", theme.toggle_rx_bg, theme.toggle_rx_text);
+        paint_badge(
+            ui,
+            rx_rect,
+            "RX",
+            if badges_active {
+                theme.toggle_rx_bg
+            } else {
+                theme.toggle_none_bg.gamma_multiply(0.35)
+            },
+            if badges_active {
+                theme.toggle_rx_text
+            } else {
+                theme.text_muted.gamma_multiply(0.45)
+            },
+        );
     }
 
     if can_send {
         response
     } else {
-        response.on_hover_text("This group has no passphrase")
+        response.on_hover_text(disabled_reason.unwrap_or("This group is unavailable"))
+    }
+}
+
+fn group_disabled_reason(group: &Group, already_sent: bool) -> Option<&'static str> {
+    if already_sent {
+        Some("Already sent to this group")
+    } else if !group.enabled {
+        Some("This channel is disabled")
+    } else if !group.send {
+        Some("TX is disabled for this group")
+    } else if group.passphrase.is_empty() {
+        Some("This group has no passphrase")
+    } else {
+        None
     }
 }
 
@@ -401,15 +481,20 @@ fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
                 .rect_filled(icon_rect, R8, theme.primary.gamma_multiply(0.14));
             ComponentIcons::paint(ui, icon_rect.center(), UiIcon::Send, theme.primary, 16.0);
             ui.add_space(S10);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("Send to group")
-                        .size(FM)
-                        .strong()
-                        .color(theme.text),
-                );
-                ui.label(RichText::new(object_label).size(FS).color(theme.text_muted));
-            });
+            ui.allocate_ui_with_layout(
+                vec2((ui.available_width() - 38.0).max(100.0), 36.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.add_space(1.0);
+                    ui.label(
+                        RichText::new("Send to group")
+                            .size(FM)
+                            .strong()
+                            .color(theme.text),
+                    );
+                    ui.label(RichText::new(object_label).size(FS).color(theme.text_muted));
+                },
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(S8);
                 if ui

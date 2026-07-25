@@ -6,15 +6,19 @@ use crate::ui::{
     },
     platform_invites,
     state::UiStateHandle,
+    widgets::{Confirmation, ConfirmationResult},
 };
 use eframe::egui::{
-    Align, Align2, Color32, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect, RichText,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    Align, Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense,
+    Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+};
+use felrax_core::group::invite::{
+    InviteCredentials, InviteError, InviteKind, decrypt_invite, encrypt_invite, invite_kind,
 };
 use felrax_core::profile::ProfileStoreHandle;
-use serde::{Deserialize, Serialize};
 
 const MIN_PASSPHRASE_LENGTH: usize = 16;
+const QR_INVITE_VALID_SECS: u64 = 10 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GroupRowAction {
@@ -33,31 +37,16 @@ enum JoinMode {
     File,
 }
 
-#[derive(Serialize, Deserialize)]
-struct QrInvite {
-    v: u8,
-    name: String,
-    key: String,
-    pin: String,
-    id: u32,
-}
-
-#[derive(Serialize, Deserialize)]
-struct FileInvite {
-    v: u8,
-    name: String,
-    passphrase: String,
-    pin: String,
-}
-
 pub struct GroupsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
     qr_group_id: Option<u32>,
     join_mode: Option<JoinMode>,
     join_payload: String,
+    join_password: String,
     join_pin: String,
     join_error: Option<String>,
+    pending_delete: Option<String>,
 }
 
 impl GroupsPanel {
@@ -68,8 +57,10 @@ impl GroupsPanel {
             qr_group_id: None,
             join_mode: None,
             join_payload: String::new(),
+            join_password: String::new(),
             join_pin: String::new(),
             join_error: None,
+            pending_delete: None,
         }
     }
 
@@ -142,6 +133,7 @@ impl GroupsPanel {
                 theme,
                 mode,
                 &mut self.join_payload,
+                &mut self.join_password,
                 &mut self.join_pin,
                 &mut self.join_error,
             );
@@ -165,6 +157,7 @@ impl GroupsPanel {
                     }
                     self.join_mode = None;
                     self.join_payload.clear();
+                    self.join_password.clear();
                     self.join_pin.clear();
                     self.join_error = None;
                     changed = true;
@@ -307,6 +300,7 @@ impl GroupsPanel {
                     Ok(()) => {
                         self.join_mode = Some(JoinMode::Qr);
                         self.join_payload.clear();
+                        self.join_password.clear();
                         self.join_pin.clear();
                         self.join_error = None;
                     }
@@ -316,6 +310,7 @@ impl GroupsPanel {
             if secondary_action_button(ui, theme, width, UiIcon::Upload, "Import file") {
                 self.join_mode = Some(JoinMode::File);
                 self.join_payload.clear();
+                self.join_password.clear();
                 self.join_pin.clear();
                 self.join_error = None;
                 match platform_invites::open_encfx_file() {
@@ -370,7 +365,7 @@ impl GroupsPanel {
                     match action {
                         GroupRowAction::Delete => {
                             if !is_public {
-                                to_delete = Some(name.clone());
+                                self.pending_delete = Some(name.clone());
                             }
                         }
                         GroupRowAction::SetReceive(value) => {
@@ -419,6 +414,24 @@ impl GroupsPanel {
                 ui.add_space(S8);
             }
 
+            if let Some(name) = self.pending_delete.clone() {
+                match (Confirmation {
+                    id: "delete_group_confirmation",
+                    title: "Delete group?",
+                    message: "This removes the group credentials from this device. Objects already sent to the group are not deleted.",
+                    confirm_label: "Delete group",
+                    destructive: true,
+                })
+                .show(ui.ctx())
+                {
+                    Some(ConfirmationResult::Confirmed) => {
+                        to_delete = Some(name);
+                        self.pending_delete = None;
+                    }
+                    Some(ConfirmationResult::Cancelled) => self.pending_delete = None,
+                    None => {}
+                }
+            }
             if let Some(name) = to_delete {
                 groups.remove(&name);
                 changed = true;
@@ -931,16 +944,34 @@ fn show_qr_view(
         return (true, false);
     }
 
+    let mut credentials_changed = false;
+    if group.pin.len() != 8
+        || !group
+            .pin
+            .chars()
+            .all(|character| character.is_ascii_digit())
+    {
+        group.pin = felrax_core::group::Group::generate_pin();
+        credentials_changed = true;
+    }
+
     let pass_edit_id = Id::new(("group_share_passphrase", &group.name));
     let pin_edit_id = Id::new(("group_share_pin", &group.name));
+    let qr_expiry_id = Id::new(("group_share_qr_expiry", &group.name));
+    let qr_cache_id = Id::new(("group_share_qr_ciphertext", &group.name));
     let export_status_id = Id::new(("group_share_export_status", &group.name));
     let mut pass_edit = ui.ctx().data_mut(|data| {
         data.get_temp::<String>(pass_edit_id)
-            .unwrap_or_else(|| group.passphrase.clone())
+            .unwrap_or_else(|| generate_passphrase(24))
     });
     let mut pin_edit = ui.ctx().data_mut(|data| {
         data.get_temp::<String>(pin_edit_id)
             .unwrap_or_else(|| group.verification_pin())
+    });
+    let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+    let mut qr_expires_at = ui.ctx().data_mut(|data| {
+        data.get_temp::<u64>(qr_expiry_id)
+            .unwrap_or(now + QR_INVITE_VALID_SECS)
     });
     let mut export_status = ui
         .ctx()
@@ -951,8 +982,6 @@ fn show_qr_view(
             Err(error) => (error, true),
         });
     }
-    let mut credentials_changed = false;
-
     ui.add_space(S12);
     ui.vertical_centered(|ui| {
         ui.label(
@@ -981,14 +1010,35 @@ fn show_qr_view(
                 qr_section_title(ui, theme, UiIcon::QrCode, "JOIN VIA QR CODE", theme.primary);
                 ui.add_space(S12);
 
-                let invite = serde_json::to_string(&QrInvite {
-                    v: 1,
+                let credentials = InviteCredentials {
                     name: group.name.clone(),
-                    key: group.passphrase.clone(),
-                    pin: group.verification_pin(),
-                    id: group.id,
-                })
-                .unwrap_or_default();
+                    passphrase: group.passphrase.clone(),
+                    group_id: group.id,
+                    expires_at: qr_expires_at,
+                };
+                let fingerprint = format!(
+                    "{}:{}:{}",
+                    group.id,
+                    group.verification_pin(),
+                    qr_expires_at
+                );
+                let invite = ui.ctx().data_mut(|data| {
+                    if let Some((cached_fingerprint, encoded)) =
+                        data.get_temp::<(String, String)>(qr_cache_id)
+                        && cached_fingerprint == fingerprint
+                    {
+                        return encoded;
+                    }
+                    let encoded = encrypt_invite(
+                        &credentials,
+                        "",
+                        &group.verification_pin(),
+                        InviteKind::Qr,
+                    )
+                    .unwrap_or_default();
+                    data.insert_temp(qr_cache_id, (fingerprint.clone(), encoded.clone()));
+                    encoded
+                });
                 ui.vertical_centered(|ui| {
                     if let Ok(code) = qrcode::QrCode::new(invite.as_bytes()) {
                         let outer_side = ui.available_width().min(236.0);
@@ -1022,47 +1072,57 @@ fn show_qr_view(
                 });
 
                 ui.add_space(S16);
-                Frame::new()
-                    .fill(theme.input)
-                    .stroke(Stroke::new(SW, theme.border))
-                    .corner_radius(9.0)
-                    .inner_margin(Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        qr_section_title(
-                            ui,
-                            theme,
-                            UiIcon::Hash,
-                            "VERIFICATION PIN",
-                            theme.text_muted,
-                        );
-                        ui.add_space(S8);
-                        ui.horizontal(|ui| {
-                            ui.add_space(((ui.available_width() - 72.0) * 0.5).max(0.0));
-                            let response = ui.add_sized(
-                                [72.0, 28.0],
-                                TextEdit::singleline(&mut pin_edit)
-                                    .id(pin_edit_id)
-                                    .font(eframe::egui::TextStyle::Monospace)
-                                    .horizontal_align(Align::Center)
-                                    .char_limit(4),
-                            );
-                            pin_edit.retain(|ch| ch.is_ascii_digit());
-                            if response.changed() && pin_edit.len() == 4 {
-                                group.pin.clone_from(&pin_edit);
-                                credentials_changed = true;
-                            }
-                        });
-                        ui.add_space(S6);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new(
-                                    "The scanning device will prompt for this PIN to confirm the connection.",
-                                )
-                                .size(10.0)
-                                .color(theme.text_muted.gamma_multiply(0.72)),
-                            );
-                        });
-                    });
+                ui.horizontal(|ui| {
+                    qr_section_title(
+                        ui,
+                        theme,
+                        UiIcon::Hash,
+                        "VERIFICATION PIN",
+                        theme.text_muted,
+                    );
+                    ui.add_space(S6);
+                    let response = ui.add_sized(
+                        [96.0, 28.0],
+                        TextEdit::singleline(&mut pin_edit)
+                            .id(pin_edit_id)
+                            .font(eframe::egui::TextStyle::Monospace)
+                            .horizontal_align(Align::Center)
+                            .char_limit(8),
+                    );
+                    pin_edit.retain(|ch| ch.is_ascii_digit());
+                    if response.changed() && pin_edit.len() == 8 {
+                        group.pin.clone_from(&pin_edit);
+                        qr_expires_at = now + QR_INVITE_VALID_SECS;
+                        credentials_changed = true;
+                    }
+                    if ui
+                        .add_sized(
+                            [28.0, 28.0],
+                            eframe::egui::Button::new(UiIcon::Refresh.rich_text().size(13.0)),
+                        )
+                        .on_hover_text("Generate a new PIN and QR code")
+                        .clicked()
+                    {
+                        pin_edit = felrax_core::group::Group::generate_pin();
+                        group.pin.clone_from(&pin_edit);
+                        qr_expires_at = now + QR_INVITE_VALID_SECS;
+                        credentials_changed = true;
+                    }
+                });
+                let remaining = qr_expires_at.saturating_sub(now);
+                ui.add_space(5.0);
+                ui.label(
+                    RichText::new(format!(
+                        "QR expires in {}:{:02}",
+                        remaining / 60,
+                        remaining % 60
+                    ))
+                    .size(10.0)
+                    .color(theme.text_muted),
+                );
+                if remaining > 0 {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                }
             });
 
         ui.add_space(S16);
@@ -1082,72 +1142,91 @@ fn show_qr_view(
                 ui.add_space(S10);
                 ui.label(
                     RichText::new(
-                        "Export an .encfx file containing the channel name and passphrase. Share it securely — anyone with the file can join.",
+                        "Export an encrypted .encfx file. The recipient needs both this export password and the verification PIN.",
                     )
                     .size(FS)
                     .color(theme.text_muted),
                 );
                 ui.add_space(S12);
 
-                Frame::new()
-                    .fill(theme.input)
-                    .stroke(Stroke::new(SW, theme.border))
-                    .corner_radius(R8)
-                    .inner_margin(Margin::symmetric(12, 9))
-                    .show(ui, |ui| {
-                        qr_section_title(
-                            ui,
-                            theme,
-                            UiIcon::Key,
-                            "PASSPHRASE IN FILE",
-                            theme.text_muted,
-                        );
-                        ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            let field_width = (ui.available_width() - 34.0).max(120.0);
-                            let response = ui.add_sized(
-                                [field_width, 28.0],
-                                TextEdit::singleline(&mut pass_edit)
-                                    .id(pass_edit_id)
-                                    .font(eframe::egui::TextStyle::Monospace),
-                            );
-                            let _ = response;
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        eframe::egui::Button::new(
-                                            UiIcon::Copy.rich_text().size(13.0),
-                                        )
-                                        .small(),
-                                    )
-                                    .on_hover_text("Copy passphrase")
-                                    .clicked()
-                                {
-                                    ui.ctx().copy_text(pass_edit.clone());
-                                }
-                            });
-                        });
-                    });
+                qr_section_title(
+                    ui,
+                    theme,
+                    UiIcon::Key,
+                    "FILE ENCRYPTION PASSWORD",
+                    theme.text_muted,
+                );
+                ui.add_space(S6);
+                ui.horizontal(|ui| {
+                    let field_width = (ui.available_width() - 36.0).max(100.0);
+                    ui.add_sized(
+                        [field_width, 34.0],
+                        TextEdit::singleline(&mut pass_edit)
+                            .id(pass_edit_id)
+                            .font(eframe::egui::TextStyle::Monospace),
+                    );
+                    if ui
+                        .add_sized(
+                            [30.0, 34.0],
+                            eframe::egui::Button::new(UiIcon::Refresh.rich_text().size(14.0)),
+                        )
+                        .on_hover_text("Generate a strong passphrase")
+                        .clicked()
+                    {
+                        pass_edit = generate_passphrase(24);
+                    }
+                });
+                let file_pass_valid = pass_edit.chars().count() >= MIN_PASSPHRASE_LENGTH;
+                ui.add_space(5.0);
+                ui.label(
+                    RichText::new(if file_pass_valid {
+                            "This password encrypts the file and is not stored inside it.".to_owned()
+                    } else {
+                        format!(
+                            "Use at least {MIN_PASSPHRASE_LENGTH} characters ({}/{MIN_PASSPHRASE_LENGTH}).",
+                            pass_edit.chars().count()
+                        )
+                    })
+                    .size(10.0)
+                    .color(if file_pass_valid {
+                        theme.text_muted
+                    } else {
+                        theme.danger
+                    }),
+                );
                 ui.add_space(S12);
 
-                let file_invite = serde_json::to_string_pretty(&FileInvite {
-                    v: 1,
-                    name: group.name.clone(),
-                    passphrase: pass_edit.clone(),
-                    pin: group.verification_pin(),
-                })
-                .unwrap_or_default();
-                if export_button(ui, theme, &format!("Export {}.encfx", group.name)) {
+                if export_button(
+                    ui,
+                    theme,
+                    &format!("Export {}.encfx", group.name),
+                    file_pass_valid,
+                ) {
                     let file_name = format!("{}.encfx", group.name);
-                    export_status =
-                        match platform_invites::save_encfx_file(&file_name, &file_invite) {
+                    let credentials = InviteCredentials {
+                        name: group.name.clone(),
+                        passphrase: group.passphrase.clone(),
+                        group_id: group.id,
+                        expires_at: 0,
+                    };
+                    export_status = match encrypt_invite(
+                        &credentials,
+                        &pass_edit,
+                        &group.verification_pin(),
+                        InviteKind::File,
+                    ) {
+                        Ok(file_invite) => {
+                            match platform_invites::save_encfx_file(&file_name, &file_invite) {
                             Ok(true) => Some(("File exported.".to_owned(), false)),
                             Ok(false) => None,
                             Err(error) => {
                                 log::warn!("{error}");
                                 Some((error, true))
                             }
-                        };
+                            }
+                        }
+                        Err(error) => Some((error.to_string(), true)),
+                    };
                 }
                 if let Some((message, is_error)) = &export_status {
                     ui.add_space(S6);
@@ -1167,6 +1246,7 @@ fn show_qr_view(
     ui.ctx().data_mut(|data| {
         data.insert_temp(pass_edit_id, pass_edit);
         data.insert_temp(pin_edit_id, pin_edit);
+        data.insert_temp(qr_expiry_id, qr_expires_at);
         if let Some(status) = export_status {
             data.insert_temp(export_status_id, status);
         } else {
@@ -1190,9 +1270,18 @@ fn qr_section_title(ui: &mut Ui, theme: UiTheme, icon: UiIcon, label: &str, colo
     });
 }
 
-fn export_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-    let fill = if response.hovered() {
+fn export_button(ui: &mut Ui, theme: UiTheme, label: &str, enabled: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), 40.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if !enabled {
+        theme.secondary
+    } else if response.hovered() {
         Color32::from_rgb(30, 112, 148)
     } else {
         Color32::from_rgb(24, 88, 122)
@@ -1219,7 +1308,7 @@ fn export_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
         FontId::proportional(FM),
         theme.toggle_tx_text,
     );
-    response.clicked()
+    enabled && response.clicked()
 }
 
 enum JoinResult {
@@ -1237,6 +1326,7 @@ fn show_join_view(
     theme: UiTheme,
     mode: JoinMode,
     payload: &mut String,
+    password_input: &mut String,
     pin_input: &mut String,
     error: &mut Option<String>,
 ) -> JoinResult {
@@ -1246,6 +1336,7 @@ fn show_join_view(
                 match result {
                     Ok(contents) => {
                         *payload = contents;
+                        password_input.clear();
                         pin_input.clear();
                         *error = None;
                     }
@@ -1258,6 +1349,7 @@ fn show_join_view(
                 match result {
                     Ok(contents) => {
                         *payload = contents;
+                        password_input.clear();
                         pin_input.clear();
                         *error = None;
                     }
@@ -1273,6 +1365,7 @@ fn show_join_view(
             if let Some(bytes) = file.bytes {
                 if let Ok(contents) = std::str::from_utf8(&bytes) {
                     *payload = contents.to_owned();
+                    password_input.clear();
                     pin_input.clear();
                     *error = None;
                     break;
@@ -1283,6 +1376,7 @@ fn show_join_view(
                 && let Ok(contents) = std::fs::read_to_string(path)
             {
                 *payload = contents;
+                password_input.clear();
                 pin_input.clear();
                 *error = None;
                 break;
@@ -1311,31 +1405,56 @@ fn show_join_view(
     );
     ui.add_space(S8);
 
-    let credentials: Option<(String, String, String, Option<u32>)> = match mode {
-        JoinMode::Qr => serde_json::from_str::<QrInvite>(payload)
-            .ok()
-            .map(|invite| (invite.name, invite.key, invite.pin, Some(invite.id))),
+    let expected_kind = match mode {
+        JoinMode::Qr => InviteKind::Qr,
+        JoinMode::File => InviteKind::File,
+    };
+    let selected = invite_kind(payload).is_ok_and(|kind| kind == expected_kind);
+
+    match mode {
+        JoinMode::Qr => {
+            if join_source_card(
+                ui,
+                theme,
+                UiIcon::QrCode,
+                if selected {
+                    "Encrypted QR scanned"
+                } else {
+                    "Waiting for encrypted QR"
+                },
+                if selected {
+                    "Enter the PIN to decrypt it"
+                } else {
+                    "Scan the channel code to continue"
+                },
+                selected,
+            ) && !selected
+                && let Err(message) = platform_invites::start_qr_scan()
+            {
+                *error = Some(message);
+            }
+        }
         JoinMode::File => {
-            let selected = serde_json::from_str::<FileInvite>(payload).is_ok();
             if join_source_card(
                 ui,
                 theme,
                 UiIcon::Upload,
                 if selected {
-                    "File selected"
+                    "Encrypted file selected"
                 } else {
                     "Drop an .encfx file here"
                 },
                 if selected {
-                    "Ready for PIN verification"
+                    "Enter its export password and PIN"
                 } else {
-                    "The encrypted channel credentials are read locally"
+                    "Credentials remain encrypted until verification"
                 },
                 selected,
             ) {
                 match platform_invites::open_encfx_file() {
                     Ok(Some(contents)) => {
                         *payload = contents;
+                        password_input.clear();
                         pin_input.clear();
                         *error = None;
                     }
@@ -1343,86 +1462,119 @@ fn show_join_view(
                     Err(message) => *error = Some(message),
                 }
             }
-            serde_json::from_str::<FileInvite>(payload)
-                .ok()
-                .map(|invite| (invite.name, invite.passphrase, invite.pin, None))
-        }
-    };
-
-    if mode == JoinMode::Qr {
-        if join_source_card(
-            ui,
-            theme,
-            UiIcon::QrCode,
-            if credentials.is_some() {
-                "QR code scanned"
-            } else {
-                "Waiting for QR code"
-            },
-            if credentials.is_some() {
-                "Ready for PIN verification"
-            } else {
-                "Scan the channel code to continue"
-            },
-            credentials.is_some(),
-        ) && credentials.is_none()
-        {
-            if let Err(message) = platform_invites::start_qr_scan() {
-                *error = Some(message);
-            }
         }
     }
 
-    if let Some(error) = error {
+    if !payload.is_empty() && !selected {
+        *error = Some("This is not a valid encrypted Felrax invite.".to_owned());
+    }
+    if !selected {
+        if let Some(error) = error {
+            ui.add_space(S8);
+            ui.label(RichText::new(error.as_str()).size(FS).color(theme.danger));
+        }
+        return JoinResult::None;
+    }
+
+    let mut password_changed = false;
+    if mode == JoinMode::File {
+        ui.add_space(S14);
+        ComponentLayout::section_title(ui, theme, "EXPORT PASSWORD");
         ui.add_space(S8);
-        ui.label(RichText::new(error.as_str()).size(FS).color(theme.danger));
-    }
-
-    let Some((name, passphrase, expected_pin, expected_id)) = credentials else {
-        return JoinResult::None;
-    };
-
-    if passphrase.chars().count() < MIN_PASSPHRASE_LENGTH {
-        *error = Some(format!(
-            "Passphrase must be at least {MIN_PASSPHRASE_LENGTH} characters."
-        ));
-        return JoinResult::None;
-    }
-    let actual_id = felrax_core::group::Group::group_id(&name, &passphrase);
-    if expected_id.is_some_and(|expected_id| actual_id != expected_id) {
-        *error = Some("Passphrase does not match this group invite.".to_owned());
-        return JoinResult::None;
+        password_changed = ui
+            .add_sized(
+                [ui.available_width(), 36.0],
+                TextEdit::singleline(password_input)
+                    .id(Id::new("group_join_file_password"))
+                    .password(true)
+                    .hint_text("At least 16 characters"),
+            )
+            .changed();
+        if password_input.chars().count() < MIN_PASSPHRASE_LENGTH {
+            ui.add_space(S4);
+            ui.label(
+                RichText::new(format!(
+                    "Enter the {MIN_PASSPHRASE_LENGTH}+ character password used during export."
+                ))
+                .size(10.0)
+                .color(theme.text_muted),
+            );
+        }
     }
 
     ui.add_space(S14);
-    ComponentLayout::section_title(ui, theme, "ENTER VERIFICATION PIN");
+    ComponentLayout::section_title(ui, theme, "VERIFICATION PIN");
     ui.add_space(S8);
-    let response = ui.add_sized(
+    let pin_response = ui.add_sized(
         [96.0, 34.0],
         TextEdit::singleline(pin_input)
             .id(Id::new(("group_join_pin", mode)))
             .font(eframe::egui::TextStyle::Monospace)
             .horizontal_align(Align::Center)
-            .char_limit(4)
-            .hint_text("0000"),
+            .char_limit(8)
+            .hint_text("00000000"),
     );
     pin_input.retain(|ch| ch.is_ascii_digit());
 
-    if response.changed() {
+    let pin_changed = pin_response.changed();
+    if pin_changed || password_changed {
         *error = None;
     }
-    if pin_input.len() != 4 {
+    let password_ready =
+        mode == JoinMode::Qr || password_input.chars().count() >= MIN_PASSPHRASE_LENGTH;
+    if pin_input.len() != 8 || !password_ready {
+        if let Some(error) = error {
+            ui.add_space(S8);
+            ui.label(RichText::new(error.as_str()).size(FS).color(theme.danger));
+        }
         return JoinResult::None;
     }
-    if pin_input != &expected_pin {
-        *error = Some("Incorrect verification PIN. Try again.".to_owned());
+
+    let should_attempt =
+        pin_changed || password_changed || ui.input(|input| input.key_pressed(Key::Enter));
+    if !should_attempt {
+        if let Some(error) = error {
+            ui.add_space(S8);
+            ui.label(RichText::new(error.as_str()).size(FS).color(theme.danger));
+        }
+        return JoinResult::None;
+    }
+
+    let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+    let decrypt_password = if mode == JoinMode::File {
+        password_input.as_str()
+    } else {
+        ""
+    };
+    let credentials = match decrypt_invite(payload, decrypt_password, pin_input, expected_kind, now)
+    {
+        Ok(credentials) => credentials,
+        Err(invite_error) => {
+            *error = Some(match invite_error {
+                InviteError::Expired => {
+                    "This QR invite has expired. Ask for a refreshed code.".to_owned()
+                }
+                InviteError::Decrypt => "Incorrect password or verification PIN.".to_owned(),
+                _ => "This encrypted invite is invalid or has been modified.".to_owned(),
+            });
+            return JoinResult::None;
+        }
+    };
+
+    if credentials.passphrase.chars().count() < MIN_PASSPHRASE_LENGTH {
+        *error = Some("The decrypted group credentials are invalid.".to_owned());
+        return JoinResult::None;
+    }
+    let actual_id = felrax_core::group::Group::group_id(&credentials.name, &credentials.passphrase);
+    if actual_id != credentials.group_id {
+        *error = Some("The encrypted invite has invalid group credentials.".to_owned());
         return JoinResult::None;
     }
 
     JoinResult::Join {
-        name,
-        passphrase,
-        pin: expected_pin,
+        name: credentials.name,
+        passphrase: credentials.passphrase,
+        pin: pin_input.clone(),
     }
 }
 

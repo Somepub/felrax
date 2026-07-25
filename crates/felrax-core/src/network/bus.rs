@@ -5,7 +5,7 @@ use crate::{
     network::NetworkError,
     time::now_ts,
 };
-use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use log::{debug, error};
 use parking_lot::RwLock;
 use prost::Message;
@@ -27,7 +27,10 @@ struct Inner {
 impl NetworkBus {
     pub fn new() -> Self {
         let (tx_inbound, rx_inbound) = unbounded::<Envelope>();
-        let (tx_outbound, rx_outbound) = bounded::<Vec<u8>>(64);
+        // IPC consumers may pause while Android is backgrounded or a desktop plugin
+        // reconnects. Keep the outbound spool lossless so a temporary pause cannot
+        // fill a small channel and silently stop PLI/location delivery.
+        let (tx_outbound, rx_outbound) = unbounded::<Vec<u8>>();
 
         Self {
             inner: Arc::new(Inner {
@@ -139,7 +142,7 @@ impl NetworkBus {
 
         match self.encode_envelope(&env) {
             Ok(bytes) => {
-                if let Err(err) = self.inner.tx_outbound.try_send(bytes) {
+                if let Err(err) = self.inner.tx_outbound.send(bytes) {
                     error!("Failed to queue outbound envelope {}: {}", env.uid, err);
                 }
             }
@@ -199,5 +202,33 @@ mod tests {
             Some(envelope::Body::Ack(Ack { ok: true, .. }))
         ));
         assert_eq!(bus.try_recv_inbound().unwrap(), envelope);
+    }
+
+    #[test]
+    fn outbound_queue_does_not_drop_after_sixty_four_messages() {
+        let bus = NetworkBus::new();
+        for index in 0..256 {
+            bus.send_envelope(Envelope {
+                version: Version::Version1 as i32,
+                uid: format!("outbound-{index}"),
+                ts: None,
+                sender_uid: "self".to_owned(),
+                group: 42,
+                body: Some(envelope::Body::Encrypted(EncryptedPayload {
+                    nonce: vec![1; 24],
+                    ciphertext: vec![2; 32],
+                    snapshot_key: vec![3; 32],
+                    snapshot_visible: true,
+                    expires_at: 0,
+                })),
+            });
+        }
+
+        assert_eq!(
+            (0..256)
+                .filter_map(|_| bus.try_recv_outbound_bytes())
+                .count(),
+            256
+        );
     }
 }

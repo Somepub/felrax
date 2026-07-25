@@ -2,6 +2,10 @@ use super::RuntimeShared;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
 use log::{error, trace};
+use std::time::Duration;
+use web_time::Instant;
+
+const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
@@ -10,13 +14,34 @@ pub(crate) fn process_runtime_once(
 ) {
     drain_network_into_dispatcher(platform);
 
-    if !platform.dispatcher.has_queued() {
+    let maintenance_due = {
+        let last = *shared.last_pli_maintenance.read();
+        if last.elapsed() >= PLI_MAINTENANCE_INTERVAL {
+            *shared.last_pli_maintenance.write() = Instant::now();
+            true
+        } else {
+            false
+        }
+    };
+    let has_queued = platform.dispatcher.has_queued();
+    if !has_queued && !maintenance_due {
         return;
     }
 
     let mut map_guard = map.write();
 
-    match platform.dispatcher.process_queued(&mut *map_guard) {
+    let result = (|| {
+        let mut result = crate::map::ControllerResult::unchanged();
+        if has_queued {
+            result.merge(platform.dispatcher.process_queued(&mut *map_guard)?);
+        }
+        if maintenance_due {
+            result.merge(platform.dispatcher.tick_pli(&mut *map_guard)?);
+        }
+        Ok::<_, crate::map::MapError>(result)
+    })();
+
+    match result {
         Ok(result) => {
             if result.map_changed || result.ui_changed {
                 map_guard.redraw();

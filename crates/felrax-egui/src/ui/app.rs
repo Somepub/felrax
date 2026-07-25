@@ -1,5 +1,5 @@
 use crate::{
-    map::{BaseTile, switch_base_layer},
+    map::{BaseTile, switch_base_layer, switch_local_base_layer},
     storage::AppStorage,
     ui::{
         components::ComponentIcons,
@@ -44,6 +44,7 @@ pub struct FelraxUi {
     pub(super) menu_state: UiStateHandle,
     pub(super) tile_cache_dir: PathBuf,
     pub(super) base_tile: BaseTile,
+    pub(super) active_local_tile: Option<String>,
     pub(super) map_rect: Rect,
     pub(super) radial_menu_uid: Option<String>,
     pub(super) add_map_context: Option<MapClickContext>,
@@ -165,6 +166,7 @@ impl FelraxUi {
             menu_state,
             tile_cache_dir,
             base_tile: BaseTile::Osm,
+            active_local_tile: None,
             map_rect: Rect::NOTHING,
             radial_menu_uid: None,
             add_map_context: None,
@@ -215,6 +217,7 @@ impl FelraxUi {
             .show_inside(ui, |ui| {
                 self.show_map(ui);
                 self.restore_saved_camera();
+                self.paint_internal_feature_markers(ui);
                 self.paint_selection_highlights(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.show_map_widgets(ui, current_gps, identity, marker_meta, dispatcher);
@@ -331,26 +334,37 @@ impl FelraxUi {
 
         let menu_state = self.menu_state.clone();
         let current = self.base_tile;
+        let current_local = self.active_local_tile.clone();
         let tile_cache_dir = self.tile_cache_dir.clone();
 
         let base_tile = &mut self.base_tile;
-        let map_state = &mut self.map_state;
+        let active_local_tile = std::cell::RefCell::new(&mut self.active_local_tile);
+        let map_state = std::cell::RefCell::new(&mut self.map_state);
 
         TileSwitch {
             menu_state,
             current,
+            current_local: current_local.as_deref(),
             on_change: |tile| match switch_base_layer(
-                map_state,
+                &mut *map_state.borrow_mut(),
                 tile,
                 Some(tile_cache_dir.as_path()),
             ) {
                 Ok(tile) => {
                     *base_tile = tile;
+                    **active_local_tile.borrow_mut() = None;
                     debug!("Base layer switched to {tile}");
                 }
                 Err(err) => {
                     error!("Failed to switch base layer: {err}");
                 }
+            },
+            on_local_change: |source| {
+                switch_local_base_layer(&mut *map_state.borrow_mut(), source)
+                    .map_err(|error| error.to_string())
+                    .map(|()| {
+                        **active_local_tile.borrow_mut() = Some(source.id.clone());
+                    })
             },
         }
         .show(ui);

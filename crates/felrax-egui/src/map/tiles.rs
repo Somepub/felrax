@@ -1,11 +1,31 @@
 use crate::UiError;
+#[cfg(not(target_arch = "wasm32"))]
+use bytes::Bytes;
 use galileo::Messenger;
 use galileo::layer::RasterTileLayer;
-use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
+use galileo::layer::raster_tile_layer::{RasterTileLayerBuilder, RasterTileLoader};
+#[cfg(not(target_arch = "wasm32"))]
+use galileo::platform::PlatformService;
 use galileo::tile_schema::TileIndex;
 use log::debug;
-use std::fmt;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::{fmt, path::Path};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalTileFormat {
+    Mbtiles,
+    Pmtiles,
+    Directory,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalTileSource {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub format: LocalTileFormat,
+    pub size_mb: u64,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BaseTile {
@@ -398,6 +418,281 @@ pub fn switch_base_layer(
     debug!("Switching base end");
 
     Ok(tile)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn switch_local_base_layer(
+    map_state: &mut galileo_egui::EguiMapState,
+    source: &LocalTileSource,
+) -> Result<(), UiError> {
+    let loader = LocalRasterLoader::open(source).map_err(|error| {
+        galileo::error::GalileoError::Configuration(format!("Unable to open local tiles: {error}"))
+    })?;
+    let mut layer = RasterTileLayerBuilder::new_with_loader(loader)
+        .with_messenger(map_state.messenger())
+        .build()?;
+    layer.set_fade_in_duration(web_time::Duration::ZERO);
+
+    let mut map = map_state.map_mut();
+    let layers = map.layers_mut();
+    if !layers.is_empty() {
+        layers.remove(0);
+    }
+    layers.insert(0, layer);
+    map.redraw();
+    drop(map);
+    map_state.request_redraw();
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn switch_local_base_layer(
+    _map_state: &mut galileo_egui::EguiMapState,
+    _source: &LocalTileSource,
+) -> Result<(), UiError> {
+    Err(galileo::error::GalileoError::Configuration(
+        "Local tiles are unavailable in the web build".to_owned(),
+    )
+    .into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum LocalRasterLoader {
+    Mbtiles(MbtilesLoader),
+    Pmtiles(PmtilesLoader),
+    Directory(DirectoryLoader),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LocalRasterLoader {
+    fn open(source: &LocalTileSource) -> Result<Self, String> {
+        match source.format {
+            LocalTileFormat::Mbtiles => MbtilesLoader::open(&source.path).map(Self::Mbtiles),
+            LocalTileFormat::Pmtiles => PmtilesLoader::open(&source.path).map(Self::Pmtiles),
+            LocalTileFormat::Directory => Ok(Self::Directory(DirectoryLoader {
+                root: source.path.clone(),
+            })),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[async_trait::async_trait]
+impl RasterTileLoader for LocalRasterLoader {
+    async fn load(
+        &self,
+        index: TileIndex,
+    ) -> Result<galileo::decoded_image::DecodedImage, galileo::error::GalileoError> {
+        let bytes = match self {
+            Self::Mbtiles(loader) => loader.tile(index)?,
+            Self::Pmtiles(loader) => loader.tile(index)?,
+            Self::Directory(loader) => loader.tile(index)?,
+        };
+        galileo::platform::instance()
+            .decode_image(Bytes::from(bytes))
+            .await
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct MbtilesLoader {
+    connection: std::sync::Mutex<rusqlite::Connection>,
+    xyz_rows: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl MbtilesLoader {
+    fn open(path: &str) -> Result<Self, String> {
+        let connection = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|error| error.to_string())?;
+        let scheme = connection
+            .query_row(
+                "SELECT value FROM metadata WHERE name = 'scheme' LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap_or_else(|_| "tms".to_owned());
+        Ok(Self {
+            connection: std::sync::Mutex::new(connection),
+            xyz_rows: scheme.eq_ignore_ascii_case("xyz"),
+        })
+    }
+
+    fn tile(&self, index: TileIndex) -> Result<Vec<u8>, galileo::error::GalileoError> {
+        let y = if self.xyz_rows {
+            index.y as u64
+        } else {
+            (1_u64 << index.z)
+                .saturating_sub(1)
+                .saturating_sub(index.y as u64)
+        };
+        self.connection
+            .lock()
+            .map_err(|_| galileo::error::GalileoError::IO)?
+            .query_row(
+                "SELECT tile_data FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3 LIMIT 1",
+                rusqlite::params![index.z as i64, index.x as i64, y as i64],
+                |row| row.get(0),
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => galileo::error::GalileoError::NotFound,
+                _ => galileo::error::GalileoError::Generic(format!("MBTiles read failed: {error}")),
+            })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PmtilesLoader {
+    archive: std::sync::Mutex<pmtiles2::PMTiles<std::fs::File>>,
+    compression: pmtiles2::Compression,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PmtilesLoader {
+    fn open(path: &str) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+        let archive = pmtiles2::PMTiles::from_reader(file).map_err(|error| error.to_string())?;
+        if !matches!(
+            archive.tile_type,
+            pmtiles2::TileType::Png
+                | pmtiles2::TileType::Jpeg
+                | pmtiles2::TileType::WebP
+                | pmtiles2::TileType::AVIF
+        ) {
+            return Err(format!(
+                "PMTiles contains {:?} vector tiles; a raster archive is required",
+                archive.tile_type
+            ));
+        }
+        let compression = archive.tile_compression;
+        Ok(Self {
+            archive: std::sync::Mutex::new(archive),
+            compression,
+        })
+    }
+
+    fn tile(&self, index: TileIndex) -> Result<Vec<u8>, galileo::error::GalileoError> {
+        let bytes = self
+            .archive
+            .lock()
+            .map_err(|_| galileo::error::GalileoError::IO)?
+            .get_tile(index.x as u64, index.y as u64, index.z as u8)
+            .map_err(|error| {
+                galileo::error::GalileoError::Generic(format!("PMTiles read failed: {error}"))
+            })?
+            .ok_or(galileo::error::GalileoError::NotFound)?;
+        pmtiles2::util::decompress_all(self.compression, &bytes).map_err(|error| {
+            galileo::error::GalileoError::Generic(format!("PMTiles decompression failed: {error}"))
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct DirectoryLoader {
+    root: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DirectoryLoader {
+    fn tile(&self, index: TileIndex) -> Result<Vec<u8>, galileo::error::GalileoError> {
+        #[cfg(target_os = "android")]
+        if self.root.starts_with("content://") {
+            return felrax_core::platform::invite_io::read_xyz_tile(
+                &self.root,
+                index.z as u32,
+                index.x as u32,
+                index.y as u32,
+            )
+            .map_err(galileo::error::GalileoError::FsIo)?
+            .ok_or(galileo::error::GalileoError::NotFound);
+        }
+
+        for extension in ["png", "jpg", "jpeg", "webp"] {
+            let path = Path::new(&self.root)
+                .join(index.z.to_string())
+                .join(index.x.to_string())
+                .join(format!("{}.{}", index.y, extension));
+            match std::fs::read(path) {
+                Ok(bytes) => return Ok(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(galileo::error::GalileoError::NotFound)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod local_tests {
+    use super::*;
+
+    fn temp_path(extension: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("felrax-{}.{}", uuid::Uuid::new_v4(), extension))
+    }
+
+    #[test]
+    fn mbtiles_reads_tms_rows() {
+        let path = temp_path("mbtiles");
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE metadata (name TEXT, value TEXT);
+                 CREATE TABLE tiles (
+                    zoom_level INTEGER,
+                    tile_column INTEGER,
+                    tile_row INTEGER,
+                    tile_data BLOB
+                 );",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO tiles VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![2_i64, 1_i64, 2_i64, vec![1_u8, 2, 3]],
+            )
+            .unwrap();
+        drop(connection);
+
+        let loader = MbtilesLoader::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(loader.tile(TileIndex::new(1, 1, 2)).unwrap(), vec![1, 2, 3]);
+        drop(loader);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn pmtiles_reads_and_decompresses_raster_tiles() {
+        let path = temp_path("pmtiles");
+        let mut archive =
+            pmtiles2::PMTiles::new(pmtiles2::TileType::Png, pmtiles2::Compression::None);
+        archive
+            .add_tile(pmtiles2::util::tile_id(2, 1, 1), vec![4_u8, 5, 6])
+            .unwrap();
+        let mut output = std::fs::File::create(&path).unwrap();
+        archive.to_writer(&mut output).unwrap();
+        drop(output);
+
+        let loader = PmtilesLoader::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(loader.tile(TileIndex::new(1, 1, 2)).unwrap(), vec![4, 5, 6]);
+        drop(loader);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn xyz_directory_reads_common_raster_extensions() {
+        let root = std::env::temp_dir().join(format!("felrax-xyz-{}", uuid::Uuid::new_v4()));
+        let tile_dir = root.join("3").join("4");
+        std::fs::create_dir_all(&tile_dir).unwrap();
+        std::fs::write(tile_dir.join("5.jpg"), [7_u8, 8, 9]).unwrap();
+
+        let loader = DirectoryLoader {
+            root: root.to_string_lossy().into_owned(),
+        };
+        assert_eq!(loader.tile(TileIndex::new(4, 5, 3)).unwrap(), vec![7, 8, 9]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 const fn xyz(template: &'static str) -> TileEndpoint {

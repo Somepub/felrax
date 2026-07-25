@@ -64,6 +64,7 @@ impl WasmRuntime {
             snapshot: snapshot.clone(),
             running: running.clone(),
             started_at: Instant::now(),
+            last_pli_maintenance: RwLock::new(Instant::now()),
         };
 
         let handle = RuntimeHandle {

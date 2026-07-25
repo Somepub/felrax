@@ -113,6 +113,17 @@ impl MapController {
         Ok(())
     }
 
+    pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        let render = self
+            .renderer
+            .write()
+            .render(map, &self.map_state, RenderEvent::TickPli)?;
+        Ok(ControllerResult {
+            map_changed: render.map_changed,
+            ui_changed: render.map_changed,
+        })
+    }
+
     pub fn get_map_state(&self) -> &MapStateHandle {
         &self.map_state
     }

@@ -12,6 +12,8 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
+import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -23,6 +25,8 @@ class FelraxActivity : NativeActivity() {
         const val REQ_NOTIFICATIONS = 1002
         const val REQ_OPEN_ENCFX = 1003
         const val REQ_SAVE_ENCFX = 1004
+        const val REQ_OPEN_LOCAL_TILE = 1005
+        const val REQ_OPEN_XYZ_DIRECTORY = 1006
     }
 
     private var notificationPermissionRequested = false
@@ -31,6 +35,8 @@ class FelraxActivity : NativeActivity() {
     @Volatile private var encfxImportResult: String? = null
     @Volatile private var encfxExportResult: String? = null
     private var pendingEncfxContents: String? = null
+    private var pendingLocalTileExtensions: Set<String> = emptySet()
+    @Volatile private var localTileSelectionResult: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Explicit Exit disables the exported bus so an external plugin cannot
@@ -117,6 +123,47 @@ class FelraxActivity : NativeActivity() {
     fun pollEncfxExportResult(): String? =
         encfxExportResult.also { encfxExportResult = null }
 
+    fun openLocalTileFile(extensionsCsv: String) {
+        val extensions = extensionsCsv.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        pendingLocalTileExtensions = extensions.toSet()
+        runOnUiThread {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "application/vnd.sqlite3", "application/vnd.pmtiles"))
+                },
+                REQ_OPEN_LOCAL_TILE,
+            )
+        }
+    }
+
+    fun openXyzTileDirectory() {
+        runOnUiThread {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                ),
+                REQ_OPEN_XYZ_DIRECTORY,
+            )
+        }
+    }
+
+    @Synchronized
+    fun pollLocalTileSelectionResult(): String? =
+        localTileSelectionResult.also { localTileSelectionResult = null }
+
+    fun readXyzTile(treeUri: String, z: Int, x: Int, y: Int): ByteArray? {
+        val root = DocumentFile.fromTreeUri(this, Uri.parse(treeUri)) ?: return null
+        val zDir = root.findFile(z.toString())?.takeIf { it.isDirectory } ?: return null
+        val xDir = zDir.findFile(x.toString())?.takeIf { it.isDirectory } ?: return null
+        for (extension in arrayOf("png", "jpg", "jpeg", "webp")) {
+            val tile = xDir.findFile("$y.$extension") ?: continue
+            return contentResolver.openInputStream(tile.uri)?.use { it.readBytes() }
+        }
+        return null
+    }
+
     @Deprecated("NativeActivity requires the legacy activity-result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -147,6 +194,53 @@ class FelraxActivity : NativeActivity() {
                     "saved"
                 } catch (error: Throwable) {
                     "error:${error.message ?: "Unable to export the .encfx file."}"
+                }
+            }
+            REQ_OPEN_LOCAL_TILE -> {
+                val uri = data?.data
+                if (resultCode != RESULT_OK || uri == null) {
+                    localTileSelectionResult = "error:Tile file selection was cancelled."
+                    return
+                }
+                localTileSelectionResult = try {
+                    val displayName = contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: "offline-tiles"
+                    val extension = displayName.substringAfterLast('.', "").lowercase()
+                    if (extension !in pendingLocalTileExtensions) {
+                        error("Select a ${pendingLocalTileExtensions.joinToString(" or .", prefix = ".")} file.")
+                    }
+                    val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val directory = java.io.File(filesDir, "local_tiles").apply { mkdirs() }
+                    val destination = java.io.File(directory, "${System.currentTimeMillis()}-$safeName")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        destination.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Unable to read the selected tile archive.")
+                    destination.absolutePath
+                } catch (error: Throwable) {
+                    "error:${error.message ?: "Unable to import the selected tile archive."}"
+                }
+            }
+            REQ_OPEN_XYZ_DIRECTORY -> {
+                val uri = data?.data
+                if (resultCode != RESULT_OK || uri == null) {
+                    localTileSelectionResult = "error:Tile directory selection was cancelled."
+                    return
+                }
+                localTileSelectionResult = try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION),
+                    )
+                    uri.toString()
+                } catch (error: Throwable) {
+                    "error:${error.message ?: "Unable to retain access to the tile directory."}"
                 }
             }
         }

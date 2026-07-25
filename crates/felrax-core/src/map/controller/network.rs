@@ -8,7 +8,7 @@ use crate::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
         },
-        pli::PliLocationUpdate,
+        pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
 };
@@ -166,6 +166,16 @@ impl NetworkReceiver for MapController {
                     .pos
                     .as_ref()
                     .ok_or(EnvelopeError::MissingPosition)?;
+
+                let now = crate::time::now_ts().seconds.max(0) as u64;
+                if PliFreshness::at(location.ts, now) == PliFreshness::Expired {
+                    log::debug!(
+                        "Ignoring expired PLI uid={} age={}s",
+                        location.uid,
+                        now.saturating_sub(location.ts)
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
 
                 let own_uid = &self.profile.read().identity.uid;
                 if location.uid == *own_uid {

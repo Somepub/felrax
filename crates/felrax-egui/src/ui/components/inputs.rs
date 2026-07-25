@@ -257,6 +257,7 @@ impl ComponentInputs {
         with_ime(|ime| {
             use eframe::egui::text::{CCursor, CCursorRange};
 
+            ui.style_mut().spacing.interact_size.y = Self::height(spec.kind);
             let output = Self::text_edit(theme, spec, value)
                 .id(id)
                 .desired_width(width)

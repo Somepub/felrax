@@ -7,6 +7,7 @@ mod map_render;
 mod panels;
 mod platform_invites;
 mod platform_margin;
+mod platform_tiles;
 mod state;
 mod toast;
 mod widget_margin;

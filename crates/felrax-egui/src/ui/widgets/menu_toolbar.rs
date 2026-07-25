@@ -34,7 +34,7 @@ const TOOLBAR: &[ToolbarItem] = &[
     },
     ToolbarItem {
         panel: Panel::MapObjects,
-        icon: UiIcon::Stack,
+        icon: UiIcon::Map,
         label: "Map Objects",
     },
     ToolbarItem {

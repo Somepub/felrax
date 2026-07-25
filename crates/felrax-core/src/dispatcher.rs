@@ -138,6 +138,10 @@ impl Dispatcher {
         Ok(result)
     }
 
+    pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        self.controller.tick_pli(map)
+    }
+
     pub fn process(
         &mut self,
         map: &mut Map,
