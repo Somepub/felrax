@@ -10,6 +10,7 @@ pub enum RadialAction {
     Info,
     Chat,
     Delete,
+    Send,
     AddItems,
     SidebarShortcut,
 }
@@ -418,7 +419,7 @@ impl<'a> RadialMenu<'a> {
     }
 }
 
-pub fn marker_radial_items(target: RadialTarget) -> [RadialItem; 6] {
+pub fn marker_radial_items(target: RadialTarget, can_send: bool) -> [RadialItem; 6] {
     [
         RadialItem::Action {
             icon: UiIcon::Info,
@@ -435,7 +436,11 @@ pub fn marker_radial_items(target: RadialTarget) -> [RadialItem; 6] {
             action: RadialAction::Delete,
             enabled: target != RadialTarget::SelfMarker,
         },
-        RadialItem::Empty,
+        RadialItem::Action {
+            icon: UiIcon::Send,
+            action: RadialAction::Send,
+            enabled: target == RadialTarget::Feature && can_send,
+        },
         RadialItem::Empty,
         RadialItem::Empty,
     ]

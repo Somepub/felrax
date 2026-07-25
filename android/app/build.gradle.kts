@@ -146,6 +146,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("io.grpc:grpc-okhttp:1.78.0")
     implementation("io.grpc:grpc-protobuf-lite:1.78.0")
     implementation("io.grpc:grpc-stub:1.78.0")

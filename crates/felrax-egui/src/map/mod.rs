@@ -1,3 +1,5 @@
 mod tiles;
 
-pub use tiles::{BaseTile, switch_base_layer};
+pub use tiles::{
+    BaseTile, LocalTileFormat, LocalTileSource, switch_base_layer, switch_local_base_layer,
+};

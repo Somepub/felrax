@@ -42,17 +42,38 @@ impl FelraxUi {
             self.radial_menu_uid = None;
             return;
         };
-        let (is_pli, is_self, object_position) = {
+        let (is_pli, is_self, object_info) = {
             let state = map_state.read();
             let is_pli = state.pli.read().get(&uid).is_some();
             let is_self = uid == self_uid;
-            let object_position = state
-                .object_info
-                .read()
-                .get(&uid)
-                .and_then(MapObjectInfo::focus_position);
-            (is_pli, is_self, object_position)
+            let object_info = state.object_info.read().get(&uid).cloned();
+            (is_pli, is_self, object_info)
         };
+        let object_position = object_info.as_ref().and_then(MapObjectInfo::focus_position);
+        let sendable_groups = {
+            let profile = self.runtime.profile();
+            let profile = profile.read();
+            profile
+                .groups
+                .entries
+                .values()
+                .filter(|group| group.enabled && group.send && !group.passphrase.is_empty())
+                .map(|group| group.id)
+                .collect::<Vec<_>>()
+        };
+        let feature_to_send = object_info.as_ref().and_then(|info| {
+            if info.sender_uid != self_uid
+                || !sendable_groups
+                    .iter()
+                    .any(|group| !info.groups.contains(group))
+            {
+                return None;
+            }
+            match &info.payload {
+                felrax_core::map::MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                _ => None,
+            }
+        });
 
         if self.radial_menu_uid.as_deref() != Some(uid.as_str()) {
             log::info!(
@@ -88,7 +109,7 @@ impl FelraxUi {
         } else {
             RadialTarget::Feature
         };
-        let items = marker_radial_items(target);
+        let items = marker_radial_items(target, feature_to_send.is_some());
         let radial_id = Id::new(("map_radial_menu", uid.as_str()));
         let result =
             SelectObjectRadialMenu::new(radial_id, self.map_rect, desired, &items, coordinates)
@@ -135,6 +156,18 @@ impl FelraxUi {
                     log::info!("Radial menu deleting owned feature uid={uid}");
                 }
                 dispatcher.dispatch_feature(FeatureInput::Remove { uid });
+                true
+            }
+            Some(RadialAction::Send) if feature_to_send.is_some() => {
+                let feature = feature_to_send.expect("checked above");
+                let pending = map_state.read().pending_feature_shares.clone();
+                if !pending
+                    .read()
+                    .iter()
+                    .any(|queued| queued.uid == feature.uid)
+                {
+                    pending.write().push_back(feature);
+                }
                 true
             }
             Some(_) => false,

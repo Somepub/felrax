@@ -56,6 +56,7 @@ pub enum UiIcon {
     Key,
     Share,
     ArrowLeft,
+    CloudOff,
 }
 
 impl UiIcon {
@@ -109,6 +110,7 @@ impl UiIcon {
             Self::Key => icons::KEY.regular(),
             Self::Share => icons::SHARE_NETWORK.regular(),
             Self::ArrowLeft => icons::ARROW_LEFT.regular(),
+            Self::CloudOff => icons::CLOUD_SLASH.regular(),
         }
     }
 }

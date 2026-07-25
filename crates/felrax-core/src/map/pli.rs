@@ -1,11 +1,26 @@
+use parking_lot::RwLock;
 use std::{collections::HashMap, sync::Arc};
-
 use web_time::{SystemTime, UNIX_EPOCH};
 
-use parking_lot::RwLock;
+pub const PLI_STALE_AFTER_SECS: u64 = 30 * 60;
+pub const PLI_REMOVE_AFTER_SECS: u64 = 60 * 60;
 
-const STALE_AFTER_SECS: u64 = 60;
-const REMOVE_AFTER_SECS: u64 = 180;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PliFreshness {
+    Fresh,
+    Stale,
+    Expired,
+}
+
+impl PliFreshness {
+    pub fn at(timestamp: u64, now: u64) -> Self {
+        match now.saturating_sub(timestamp) {
+            age if age > PLI_REMOVE_AFTER_SECS => Self::Expired,
+            age if age >= PLI_STALE_AFTER_SECS => Self::Stale,
+            _ => Self::Fresh,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct PliLocationUpdate {
@@ -81,6 +96,15 @@ impl PliState {
     }
 
     pub fn upsert_location(&mut self, update: &PliLocationUpdate) -> PliRecord {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.upsert_location_at(update, now)
+    }
+
+    fn upsert_location_at(&mut self, update: &PliLocationUpdate, now: u64) -> PliRecord {
+        let stale = PliFreshness::at(update.ts, now) != PliFreshness::Fresh;
         let entry = self
             .entries
             .entry(update.uid.clone())
@@ -90,7 +114,7 @@ impl PliState {
                 lat: update.lat,
                 lon: update.lon,
                 ts: update.ts,
-                stale: false,
+                stale,
                 unread: false,
             });
 
@@ -98,7 +122,7 @@ impl PliState {
         entry.lat = update.lat;
         entry.lon = update.lon;
         entry.ts = update.ts;
-        entry.stale = false;
+        entry.stale = stale;
         entry.clone()
     }
 
@@ -119,16 +143,19 @@ impl PliState {
     pub fn tick(&mut self) -> PliTickResult {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
+        self.tick_at(now)
+    }
 
+    fn tick_at(&mut self, now: u64) -> PliTickResult {
         let mut result = PliTickResult::empty();
 
         let mut remove = Vec::new();
 
         for (uid, entry) in self.entries.iter_mut() {
-            let age = now.saturating_sub(entry.ts);
-            let stale = age >= STALE_AFTER_SECS;
+            let freshness = PliFreshness::at(entry.ts, now);
+            let stale = freshness == PliFreshness::Stale;
 
             if stale != entry.stale {
                 entry.stale = stale;
@@ -136,7 +163,7 @@ impl PliState {
                 result.stale_changed.push((uid.clone(), stale));
             }
 
-            if age >= REMOVE_AFTER_SECS {
+            if freshness == PliFreshness::Expired {
                 remove.push(uid.clone());
             }
         }
@@ -152,5 +179,55 @@ impl PliState {
 
     pub fn all(&self) -> impl Iterator<Item = &PliRecord> {
         self.entries.values()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update(ts: u64) -> PliLocationUpdate {
+        PliLocationUpdate {
+            uid: "peer".to_owned(),
+            callsign: "Peer".to_owned(),
+            lat: 59.0,
+            lon: 24.0,
+            ts,
+        }
+    }
+
+    #[test]
+    fn freshness_transitions_at_thirty_minutes_and_one_hour() {
+        let now = 10_000;
+        assert_eq!(
+            PliFreshness::at(now - PLI_STALE_AFTER_SECS + 1, now),
+            PliFreshness::Fresh
+        );
+        assert_eq!(
+            PliFreshness::at(now - PLI_STALE_AFTER_SECS, now),
+            PliFreshness::Stale
+        );
+        assert_eq!(
+            PliFreshness::at(now - PLI_REMOVE_AFTER_SECS, now),
+            PliFreshness::Stale
+        );
+        assert_eq!(
+            PliFreshness::at(now - PLI_REMOVE_AFTER_SECS - 1, now),
+            PliFreshness::Expired
+        );
+    }
+
+    #[test]
+    fn tick_marks_stale_then_removes_expired_pli() {
+        let mut state = PliState::new();
+        state.upsert_location_at(&update(10_000), 10_000);
+
+        let stale = state.tick_at(10_000 + PLI_STALE_AFTER_SECS);
+        assert_eq!(stale.stale_changed, vec![("peer".to_owned(), true)]);
+        assert!(stale.removed.is_empty());
+
+        let expired = state.tick_at(10_000 + PLI_REMOVE_AFTER_SECS + 1);
+        assert_eq!(expired.removed, vec!["peer".to_owned()]);
+        assert!(state.get("peer").is_none());
     }
 }

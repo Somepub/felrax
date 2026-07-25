@@ -1,9 +1,12 @@
 use super::EnvelopeError;
-use crate::felrax_message::{
-    EncryptedPayload, Envelope,
-    command::Cmd,
-    envelope::{self, Body},
-    event::Ev,
+use crate::{
+    felrax_message::{
+        EncryptedPayload, Envelope,
+        command::Cmd,
+        envelope::{self, Body},
+        event::Ev,
+    },
+    map::PLI_REMOVE_AFTER_SECS,
 };
 use argon2::Argon2;
 use blake2::{Blake2s256, Digest as _};
@@ -82,7 +85,12 @@ fn snapshot_metadata(envelope: &Envelope, key: &[u8; KEY_LEN]) -> SnapshotMetada
                 let Some(pli) = update.location.as_ref() else {
                     return SnapshotMetadata::default();
                 };
-                (b'P', pli.uid.as_str(), true, pli.ts.saturating_add(60 * 60))
+                (
+                    b'P',
+                    pli.uid.as_str(),
+                    true,
+                    pli.ts.saturating_add(PLI_REMOVE_AFTER_SECS),
+                )
             }
             _ => return SnapshotMetadata::default(),
         },
@@ -104,7 +112,12 @@ fn snapshot_metadata(envelope: &Envelope, key: &[u8; KEY_LEN]) -> SnapshotMetada
                 let Some(pli) = update.location.as_ref() else {
                     return SnapshotMetadata::default();
                 };
-                (b'P', pli.uid.as_str(), true, pli.ts.saturating_add(60 * 60))
+                (
+                    b'P',
+                    pli.uid.as_str(),
+                    true,
+                    pli.ts.saturating_add(PLI_REMOVE_AFTER_SECS),
+                )
             }
             _ => return SnapshotMetadata::default(),
         },

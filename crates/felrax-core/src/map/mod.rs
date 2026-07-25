@@ -25,6 +25,7 @@ pub use handler::{
     create_graphic_handler, create_marker_handler, create_selection_handler,
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
+pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
 pub use query::{FeatureHit, FeatureQuery};
 pub use renderer::{MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_svg};
 pub use state::{MapClickContext, MapStateHandle};

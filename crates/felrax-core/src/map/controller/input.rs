@@ -143,7 +143,7 @@ impl MapController {
             let profile = self.profile.read();
             groups
                 .into_iter()
-                .filter(|group| profile.groups.share_group(*group).is_some())
+                .filter(|group| profile.groups.send_group(*group).is_some())
                 .collect::<Vec<_>>()
         };
         if valid_groups.is_empty() {

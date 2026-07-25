@@ -2,6 +2,8 @@ use blake2::{Blake2s256, Digest as _};
 use rand::Rng as _;
 use serde::{Deserialize, Serialize};
 
+pub mod invite;
+
 pub type GroupId = u32;
 
 pub const UNSET: GroupId = 0;
@@ -57,14 +59,14 @@ impl Group {
     }
 
     pub fn generate_pin() -> String {
-        format!("{:04}", rand::rng().random_range(1_000..10_000))
+        format!("{:08}", rand::rng().random_range(10_000_000..100_000_000))
     }
 
     pub fn verification_pin(&self) -> String {
-        if self.pin.len() == 4 && self.pin.chars().all(|ch| ch.is_ascii_digit()) {
+        if self.pin.len() == 8 && self.pin.chars().all(|ch| ch.is_ascii_digit()) {
             self.pin.clone()
         } else {
-            format!("{:04}", 1_000 + self.id % 9_000)
+            format!("{:08}", 10_000_000 + self.id % 90_000_000)
         }
     }
 }

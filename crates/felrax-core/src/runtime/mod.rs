@@ -102,4 +102,5 @@ pub(crate) struct RuntimeShared {
     pub(crate) snapshot: Arc<RwLock<RuntimeSnapshot>>,
     pub(crate) running: Arc<AtomicBool>,
     pub(crate) started_at: Instant,
+    pub(crate) last_pli_maintenance: RwLock<Instant>,
 }

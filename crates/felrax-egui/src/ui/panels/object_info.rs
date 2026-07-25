@@ -140,6 +140,29 @@ fn show_object_info(
         detail_row(ui, theme, "Internal / mine", |ui| {
             badge(ui, theme, yes_no(info.internal), info.internal);
         });
+        if info.internal
+            && info.groups.is_empty()
+            && matches!(info.payload, MapObjectPayload::Feature(_))
+        {
+            detail_row(ui, theme, "Delivery", |ui| {
+                ui.horizontal(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    ComponentIcons::paint(
+                        ui,
+                        icon_rect.center(),
+                        UiIcon::CloudOff,
+                        theme.danger,
+                        15.0,
+                    );
+                    ui.label(
+                        RichText::new("Internal · Not sent to any group")
+                            .size(12.0)
+                            .strong()
+                            .color(theme.danger),
+                    );
+                });
+            });
+        }
         detail_row(ui, theme, "Groups", |ui| {
             group_chips(ui, theme, &info.groups, group_names);
         });
