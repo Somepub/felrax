@@ -3,6 +3,7 @@ use eframe::egui::Context;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapWidget {
     Info,
+    Loading,
     Scale,
     SmartSidebar,
     MenuToolbar,
@@ -64,6 +65,15 @@ const DESKTOP_SCALE: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
+const DESKTOP_LOADING: MapWidgetMargins = MapWidgetMargins {
+    top: 78.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 12.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
 const DESKTOP_SMART_SIDEBAR: MapWidgetMargins = MapWidgetMargins {
     top: 78.0,
     right: 0.0,
@@ -100,6 +110,15 @@ const ANDROID_SCALE: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
+const ANDROID_LOADING: MapWidgetMargins = MapWidgetMargins {
+    top: 66.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 12.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
 const ANDROID_SMART_SIDEBAR: MapWidgetMargins = MapWidgetMargins {
     top: 8.0,
     right: 0.0,
@@ -121,12 +140,17 @@ const ANDROID_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
 const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins {
     match (layout, widget) {
         (MapWidgetLayout::Desktop, MapWidget::Info) => DESKTOP_INFO,
+        (MapWidgetLayout::Desktop, MapWidget::Loading) => DESKTOP_LOADING,
         (MapWidgetLayout::Desktop, MapWidget::Scale) => DESKTOP_SCALE,
         (MapWidgetLayout::Desktop, MapWidget::SmartSidebar) => DESKTOP_SMART_SIDEBAR,
         (MapWidgetLayout::Desktop, MapWidget::MenuToolbar) => DESKTOP_MENU_TOOLBAR,
         (MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape, MapWidget::Info) => {
             ANDROID_INFO
         }
+        (
+            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
+            MapWidget::Loading,
+        ) => ANDROID_LOADING,
         (
             MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
             MapWidget::Scale,

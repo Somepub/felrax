@@ -321,12 +321,7 @@ async fn main() -> Result<()> {
                 "connections ready; syncing paged history (sdk={}, grpc={})",
                 sdk_generation, grpc_generation
             );
-            let progress_tx = to_sdk_tx.clone();
-            match grpc::sync_history(server_addr, replay_cache.clone(), move |scanned| {
-                process_envelope(replay_status(true, scanned), &progress_tx);
-            })
-            .await
-            {
+            match grpc::sync_history(server_addr, replay_cache.clone()).await {
                 Ok(sync) => {
                     fetched_pair = Some(connection_pair);
                     grpc::save_replay_cache(&sync.cache);

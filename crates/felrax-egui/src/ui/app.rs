@@ -62,6 +62,7 @@ pub struct FelraxUi {
     pub(super) map_objects: MapObjectsPanel,
     pub(super) smart_sidebar: SmartSidebarWidget,
     pub(super) group_send: GroupSendWidget,
+    pub(super) loading_indicator: LoadingIndicator,
     pub(super) chat: Chat,
     pub(super) camera_feed: CameraFeedPanel,
 }
@@ -183,6 +184,7 @@ impl FelraxUi {
             map_objects,
             smart_sidebar: SmartSidebarWidget::default(),
             group_send: GroupSendWidget::default(),
+            loading_indicator: LoadingIndicator::default(),
             chat,
             camera_feed,
         }
@@ -249,13 +251,9 @@ impl FelraxUi {
         let panel_open = self.menu_state.read().active_panel().is_some();
         Info::new(current_gps, identity).show(ui, panel_open);
 
-        let snapshot = self.runtime.snapshot();
         let replay = self.runtime.context().network.replay_status();
-        if snapshot.local_restore_remaining > 0 {
-            LoadingIndicator::show(ui, "Loading saved map…");
-        } else if replay.active {
-            LoadingIndicator::show(ui, "Syncing map history…");
-        }
+        self.loading_indicator
+            .show(ui, replay.active.then_some("Syncing map history…"));
 
         {
             let map = self.map_state.map();

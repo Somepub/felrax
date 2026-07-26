@@ -1,4 +1,4 @@
-use super::EnvelopeError;
+use super::{EnvelopeError, random_message_id};
 use crate::{
     crypto::{KEY_LEN, XNONCE_LEN, derive_argon2id_key, open_xchacha, seal_xchacha},
     felrax_message::{
@@ -13,7 +13,6 @@ use std::{
     collections::HashMap,
     sync::{LazyLock, RwLock},
 };
-use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 #[derive(Hash, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
@@ -32,7 +31,7 @@ pub fn encrypt_group_envelope(
     passphrase: &str,
 ) -> Result<Envelope, EnvelopeError> {
     let key = derive_key(passphrase, group)?;
-    let transport_uid = Uuid::new_v4().as_bytes().to_vec();
+    let transport_uid = random_message_id();
     let snapshot = snapshot_metadata(&content, &key);
     let aad = envelope_aad(
         version,
@@ -239,7 +238,7 @@ mod tests {
         .unwrap();
 
         assert!(matches!(encrypted.body, Some(envelope::Body::Encrypted(_))));
-        assert_eq!(encrypted.transport_uid.len(), 16);
+        assert_eq!(encrypted.transport_uid.len(), 22);
         let Some(envelope::Body::Encrypted(payload)) = encrypted.body.as_ref() else {
             unreachable!();
         };
@@ -277,7 +276,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(encrypted.transport_uid.len(), 16);
+        assert_eq!(encrypted.transport_uid.len(), 22);
         assert!(encrypted.encoded_len() < 320, "{}", encrypted.encoded_len());
     }
 }

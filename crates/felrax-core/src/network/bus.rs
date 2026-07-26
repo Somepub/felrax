@@ -1,5 +1,5 @@
 use crate::{
-    envelope::EnvelopeError,
+    envelope::{EnvelopeError, random_message_id},
     felrax_message::{Ack, Envelope, ReplayStatus, Version, envelope},
     group::{UNSET, encode_group_id},
     network::NetworkError,
@@ -67,7 +67,7 @@ impl NetworkBus {
     fn encode_ack(&self, uid: &[u8], ok: bool) -> Vec<u8> {
         let env = Envelope {
             version: Version::Version1 as i32,
-            transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
+            transport_uid: random_message_id(),
             group_id: encode_group_id(UNSET),
             body: Some(envelope::Body::Ack(Ack {
                 uid: uid.to_vec(),
@@ -92,12 +92,19 @@ impl NetworkBus {
             }
         };
 
-        debug!(
-            "Received envelope uid={:?} group={:?} body={}",
-            env.transport_uid,
-            env.group_id,
-            body_kind(&env)
-        );
+        if let Some(envelope::Body::ReplayStatus(status)) = env.body.as_ref() {
+            debug!(
+                "Received local history status active={} scanned={}",
+                status.active, status.scanned
+            );
+        } else {
+            debug!(
+                "Received envelope uid={:?} group={:?} body={}",
+                env.transport_uid,
+                env.group_id,
+                body_kind(&env)
+            );
+        }
 
         match env.body.as_ref() {
             Some(envelope::Body::Encrypted(_)) => {}

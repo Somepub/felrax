@@ -84,11 +84,7 @@ pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Enve
     ordered
 }
 
-pub async fn sync_history(
-    addr: &str,
-    cached: Option<ReplayCache>,
-    mut on_progress: impl FnMut(usize),
-) -> Result<HistorySync> {
+pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<HistorySync> {
     let url = format!("http://{}", addr);
     let channel = Channel::from_shared(url)
         .context("invalid grpc url")?
@@ -109,7 +105,6 @@ pub async fn sync_history(
 
             loop {
                 scanned += page.items.len();
-                on_progress(scanned);
                 apply_forward_page(&mut snapshot, &mut replay, &page.items);
                 after = page.items.last().map(|item| item.cursor).unwrap_or(after);
                 if !page.has_more {
@@ -147,7 +142,6 @@ pub async fn sync_history(
             high_watermark = page.high_watermark;
         }
         scanned += page.items.len();
-        on_progress(scanned);
         for item in &page.items {
             let Some(envelope) = item.envelope.as_ref() else {
                 continue;

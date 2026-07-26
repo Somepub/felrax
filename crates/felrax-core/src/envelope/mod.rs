@@ -3,12 +3,20 @@ mod crypto;
 mod replay;
 mod signature;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use builder::EnvelopeBuilder;
 pub(crate) use crypto::{clear_group_key_cache, forget_group_key};
 pub use crypto::{decrypt_group_envelope, encrypt_group_envelope};
 pub use replay::ReplayGuard;
 pub use signature::{sign_encrypted_content, verify_encrypted_content_signature};
 use thiserror::Error;
+use uuid::Uuid;
+
+pub(crate) fn random_message_id() -> Vec<u8> {
+    URL_SAFE_NO_PAD
+        .encode(Uuid::new_v4().as_bytes())
+        .into_bytes()
+}
 
 #[derive(Debug, Error)]
 pub enum EnvelopeError {
@@ -74,4 +82,21 @@ pub enum EnvelopeError {
 
     #[error("Invalid or missing envelope signature")]
     InvalidSignature,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::random_message_id;
+
+    #[test]
+    fn compact_message_ids_are_safe_for_legacy_string_decoders() {
+        let id = random_message_id();
+
+        assert_eq!(id.len(), 22);
+        assert!(std::str::from_utf8(&id).is_ok());
+        assert!(
+            id.iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        );
+    }
 }
