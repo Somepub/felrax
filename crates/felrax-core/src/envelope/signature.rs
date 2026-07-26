@@ -1,8 +1,5 @@
 use super::EnvelopeError;
-use crate::{
-    felrax_message::EncryptedEnvelopeContent,
-    profile::{Identity, uid_for_public_key},
-};
+use crate::{felrax_message::EncryptedEnvelopeContent, profile::Identity};
 use ed25519_dalek::{Signature, Signer as _, Verifier as _, VerifyingKey};
 use prost::Message as _;
 use zeroize::Zeroizing;
@@ -16,7 +13,6 @@ pub fn sign_encrypted_content(
     identity: &Identity,
 ) {
     let signing_key = identity.signing_key();
-    content.sender_uid.clone_from(&identity.uid);
     content.signer_public_key = signing_key.verifying_key().to_bytes().to_vec();
     content.signature.clear();
     let encoded = signature_bytes(content, version, group_id);
@@ -38,10 +34,6 @@ pub fn verify_encrypted_content_signature(
         .as_slice()
         .try_into()
         .map_err(|_| EnvelopeError::InvalidSignature)?;
-
-    if content.sender_uid != uid_for_public_key(&public_key) {
-        return Err(EnvelopeError::InvalidSignature);
-    }
 
     let encoded = signature_bytes(content, version, group_id);
     VerifyingKey::from_bytes(&public_key)
@@ -103,7 +95,7 @@ mod tests {
             )
             .is_err()
         );
-        content.sender_uid = "forged".to_owned();
+        content.sequence += 1;
         assert!(
             verify_encrypted_content_signature(&content, Version::Version1.into(), &group_id)
                 .is_err()

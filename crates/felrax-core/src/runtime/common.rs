@@ -86,7 +86,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             break;
         };
         trace!(
-            "runtime draining network uid={} group={:?} body={:?}",
+            "runtime draining network uid={:?} group={:?} body={:?}",
             env.transport_uid,
             env.group_id,
             env.body.as_ref()

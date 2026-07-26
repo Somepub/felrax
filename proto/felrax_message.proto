@@ -14,7 +14,7 @@ enum Version {
 
 message Envelope {
   Version version = 1;
-  string transport_uid = 2;
+  bytes transport_uid = 2;
   bytes group_id = 3;
 
   oneof body {
@@ -26,9 +26,7 @@ message Envelope {
 }
 
 message EncryptedEnvelopeContent {
-  string message_uid = 1;
-  google.protobuf.Timestamp sent_at = 2;
-  string sender_uid = 3;
+  uint64 sent_at = 2;
   bytes signer_public_key = 4;
   uint64 sequence = 5;
   Command command = 6;
@@ -44,7 +42,7 @@ message EncryptedPayload {
 }
 
 message Ack {
-  string uid = 1;
+  bytes uid = 1;
   bool ok = 2;
 }
 
@@ -129,7 +127,14 @@ message Text {
 }
 
 message UpdatePli {
-  Pli location = 1;
+  PliUpdate location = 1;
+}
+
+message PliUpdate {
+  string callsign = 1;
+  sint32 latitude_e7 = 2;
+  sint32 longitude_e7 = 3;
+  uint64 ts = 4;
 }
 
 message Pli {
@@ -223,8 +228,6 @@ enum PictureFormat {
 }
 
 message FetchRequest {
-  // Fetch cursors are opaque storage positions. The server does not inspect
-  // envelope contents or assign semantic meaning to them.
   uint64 after_cursor = 1;
   uint64 before_cursor = 2;
   uint32 limit = 3;

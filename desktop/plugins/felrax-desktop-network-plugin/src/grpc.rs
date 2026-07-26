@@ -293,7 +293,7 @@ mod tests {
     fn snapshot_envelope(index: usize, keys: usize) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
-            transport_uid: format!("history-{index}"),
+            transport_uid: format!("history-{index}").into_bytes(),
             group_id: vec![7; 16],
             body: Some(envelope::Body::Encrypted(EncryptedPayload {
                 nonce: vec![0; 24],

@@ -64,13 +64,13 @@ impl NetworkBus {
         Ok(out)
     }
 
-    fn encode_ack(&self, uid: &str, ok: bool) -> Vec<u8> {
+    fn encode_ack(&self, uid: &[u8], ok: bool) -> Vec<u8> {
         let env = Envelope {
             version: Version::Version1 as i32,
-            transport_uid: uid.to_string(),
+            transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
             group_id: encode_group_id(UNSET),
             body: Some(envelope::Body::Ack(Ack {
-                uid: uid.to_string(),
+                uid: uid.to_vec(),
                 ok,
             })),
         };
@@ -88,12 +88,12 @@ impl NetworkBus {
             Err(err) => {
                 error!("Failed to decode envelope: {}", err);
 
-                return self.encode_ack("", false);
+                return self.encode_ack(&[], false);
             }
         };
 
         debug!(
-            "Received envelope uid={} group={:?} body={}",
+            "Received envelope uid={:?} group={:?} body={}",
             env.transport_uid,
             env.group_id,
             body_kind(&env)
@@ -139,7 +139,7 @@ impl NetworkBus {
 impl NetworkBus {
     pub fn send_envelope(&self, env: Envelope) {
         debug!(
-            "Sending envelope uid={} group={:?} body={}",
+            "Sending envelope uid={:?} group={:?} body={}",
             env.transport_uid,
             env.group_id,
             body_kind(&env)
@@ -149,14 +149,14 @@ impl NetworkBus {
             Ok(bytes) => {
                 if let Err(err) = self.inner.tx_outbound.send(bytes) {
                     error!(
-                        "Failed to queue outbound envelope {}: {}",
+                        "Failed to queue outbound envelope {:?}: {}",
                         env.transport_uid, err
                     );
                 }
             }
 
             Err(err) => {
-                error!("Failed to encode envelope {}: {}", env.transport_uid, err);
+                error!("Failed to encode envelope {:?}: {}", env.transport_uid, err);
             }
         }
     }
@@ -185,7 +185,7 @@ mod tests {
         let bus = NetworkBus::new();
         let envelope = Envelope {
             version: Version::Version1 as i32,
-            transport_uid: "encrypted-test".to_owned(),
+            transport_uid: b"encrypted-test".to_vec(),
             group_id: encode_group_id(42),
             body: Some(envelope::Body::Encrypted(EncryptedPayload {
                 nonce: vec![1; 24],
@@ -210,7 +210,7 @@ mod tests {
         let bus = NetworkBus::new();
         let envelope = Envelope {
             version: Version::Version1 as i32,
-            transport_uid: "replay-status-test".to_owned(),
+            transport_uid: b"replay-status-test".to_vec(),
             group_id: encode_group_id(UNSET),
             body: Some(envelope::Body::ReplayStatus(ReplayStatus {
                 active: true,
@@ -235,7 +235,7 @@ mod tests {
         for index in 0..256 {
             bus.send_envelope(Envelope {
                 version: Version::Version1 as i32,
-                transport_uid: format!("outbound-{index}"),
+                transport_uid: format!("outbound-{index}").into_bytes(),
                 group_id: encode_group_id(42),
                 body: Some(envelope::Body::Encrypted(EncryptedPayload {
                     nonce: vec![1; 24],

@@ -32,7 +32,7 @@ pub fn encrypt_group_envelope(
     passphrase: &str,
 ) -> Result<Envelope, EnvelopeError> {
     let key = derive_key(passphrase, group)?;
-    let transport_uid = Uuid::new_v4().to_string();
+    let transport_uid = Uuid::new_v4().as_bytes().to_vec();
     let snapshot = snapshot_metadata(&content, &key);
     let aad = envelope_aad(
         version,
@@ -74,22 +74,22 @@ fn snapshot_metadata(content: &EncryptedEnvelopeContent, key: &[u8; KEY_LEN]) ->
                 let Some(feature) = add.feature.as_ref() else {
                     return SnapshotMetadata::default();
                 };
-                (b'F', feature.uid.as_str(), true, 0)
+                (b'F', feature.uid.as_bytes(), true, 0)
             }
             Some(Cmd::UpdateFeature(update)) => {
                 let Some(feature) = update.feature.as_ref() else {
                     return SnapshotMetadata::default();
                 };
-                (b'F', feature.uid.as_str(), true, 0)
+                (b'F', feature.uid.as_bytes(), true, 0)
             }
-            Some(Cmd::RemoveFeature(remove)) => (b'F', remove.uid.as_str(), false, 0),
+            Some(Cmd::RemoveFeature(remove)) => (b'F', remove.uid.as_bytes(), false, 0),
             Some(Cmd::UpdatePli(update)) => {
                 let Some(pli) = update.location.as_ref() else {
                     return SnapshotMetadata::default();
                 };
                 (
                     b'P',
-                    pli.uid.as_str(),
+                    content.signer_public_key.as_slice(),
                     true,
                     pli.ts.saturating_add(PLI_REMOVE_AFTER_SECS),
                 )
@@ -101,9 +101,10 @@ fn snapshot_metadata(content: &EncryptedEnvelopeContent, key: &[u8; KEY_LEN]) ->
     let mut digest = Blake2s256::new();
     digest.update(key);
     digest.update([kind]);
-    digest.update(uid.as_bytes());
+    digest.update(uid);
+    let digest = digest.finalize();
     SnapshotMetadata {
-        key: digest.finalize().to_vec(),
+        key: digest[..16].to_vec(),
         visible,
         expires_at,
     }
@@ -138,8 +139,7 @@ pub fn decrypt_group_envelope(
     let content = EncryptedEnvelopeContent::decode(plaintext.as_slice())
         .map_err(|err| EnvelopeError::Decode(err.to_string()))?;
 
-    if content.sender_uid.is_empty()
-        || content.signer_public_key.is_empty()
+    if content.signer_public_key.is_empty()
         || content.signature.is_empty()
         || content.sequence == 0
         || content.command.is_none()
@@ -153,7 +153,7 @@ pub fn decrypt_group_envelope(
 fn envelope_aad(
     version: i32,
     group: &[u8],
-    transport_uid: &str,
+    transport_uid: &[u8],
     snapshot_key: &[u8],
     snapshot_visible: bool,
     expires_at: u64,
@@ -162,7 +162,7 @@ fn envelope_aad(
         Vec::with_capacity(4 + group.len() + transport_uid.len() + snapshot_key.len() + 9);
     aad.extend_from_slice(&version.to_be_bytes());
     aad.extend_from_slice(group);
-    aad.extend_from_slice(transport_uid.as_bytes());
+    aad.extend_from_slice(transport_uid);
     aad.extend_from_slice(snapshot_key);
     aad.push(u8::from(snapshot_visible));
     aad.extend_from_slice(&expires_at.to_be_bytes());
@@ -213,6 +213,7 @@ mod tests {
     use crate::{
         envelope::EnvelopeBuilder,
         felrax_message::{Command, Version, command::Cmd},
+        platform::gps::GpsLocation,
         profile::Identity,
     };
 
@@ -238,7 +239,11 @@ mod tests {
         .unwrap();
 
         assert!(matches!(encrypted.body, Some(envelope::Body::Encrypted(_))));
-        assert_ne!(encrypted.transport_uid, original.message_uid);
+        assert_eq!(encrypted.transport_uid.len(), 16);
+        let Some(envelope::Body::Encrypted(payload)) = encrypted.body.as_ref() else {
+            unreachable!();
+        };
+        assert_eq!(payload.snapshot_key.len(), 16);
         assert_eq!(
             decrypt_group_envelope(&encrypted, "correct horse battery staple").unwrap(),
             original
@@ -246,7 +251,33 @@ mod tests {
         assert!(decrypt_group_envelope(&encrypted, "wrong passphrase").is_err());
 
         let mut rerouted = encrypted;
-        rerouted.transport_uid.push('x');
+        rerouted.transport_uid.push(b'x');
         assert!(decrypt_group_envelope(&rerouted, "correct horse battery staple").is_err());
+    }
+
+    #[test]
+    fn encrypted_pli_uses_compact_wire_metadata() {
+        let identity = Identity::generate();
+        let content = EnvelopeBuilder::pli_command(
+            &identity,
+            42,
+            1,
+            &GpsLocation {
+                latitude: 59.437,
+                longitude: 24.7536,
+                timestamp: 1_785_000_000,
+                ..GpsLocation::default()
+            },
+        );
+        let encrypted = encrypt_group_envelope(
+            content,
+            Version::Version1.into(),
+            42,
+            "correct horse battery staple",
+        )
+        .unwrap();
+
+        assert_eq!(encrypted.transport_uid.len(), 16);
+        assert!(encrypted.encoded_len() < 320, "{}", encrypted.encoded_len());
     }
 }

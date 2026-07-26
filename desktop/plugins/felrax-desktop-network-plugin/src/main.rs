@@ -36,7 +36,7 @@ fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>)
         }
         _ => {
             warn!(
-                "dropping unsupported inbound envelope uid={}; network traffic must be a command or encrypted payload",
+                "dropping unsupported inbound envelope uid={:?}; network traffic must be a command or encrypted payload",
                 env.transport_uid
             );
         }
@@ -46,7 +46,7 @@ fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>)
 fn replay_status(active: bool, scanned: usize) -> Envelope {
     Envelope {
         version: Version::Version1 as i32,
-        transport_uid: format!("local-replay-status-{}", uuid::Uuid::new_v4()),
+        transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
         group_id: vec![0; 16],
         body: Some(envelope::Body::ReplayStatus(ReplayStatus {
             active,

@@ -1,10 +1,10 @@
 use crate::{
     envelope::sign_encrypted_content,
     felrax_message::{
-        Ack, AddFeature, ChatMessage, Command, EncryptedEnvelopeContent, Envelope, Feature, Pli,
-        Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage, StreamAnnounce, Style,
-        UpdatePli, UpdateStream, Version, WebRtcSignal, command::Cmd, envelope::Body,
-        feature::Geom,
+        Ack, AddFeature, ChatMessage, Command, EncryptedEnvelopeContent, Envelope, Feature,
+        PliUpdate, Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage,
+        StreamAnnounce, Style, UpdatePli, UpdateStream, Version, WebRtcSignal, command::Cmd,
+        envelope::Body, feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
@@ -18,15 +18,9 @@ use uuid::Uuid;
 pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
-    fn encrypted_content(
-        sender_uid: impl Into<String>,
-        sequence: u64,
-        command: Command,
-    ) -> EncryptedEnvelopeContent {
+    fn encrypted_content(sequence: u64, command: Command) -> EncryptedEnvelopeContent {
         EncryptedEnvelopeContent {
-            message_uid: Uuid::new_v4().to_string(),
-            sent_at: Some(now_ts()),
-            sender_uid: sender_uid.into(),
+            sent_at: now_ts().seconds.max(0) as u64,
             signer_public_key: Vec::new(),
             sequence,
             command: Some(command),
@@ -40,7 +34,7 @@ impl EnvelopeBuilder {
         sequence: u64,
         command: Command,
     ) -> EncryptedEnvelopeContent {
-        let mut content = Self::encrypted_content(identity.uid.clone(), sequence, command);
+        let mut content = Self::encrypted_content(sequence, command);
         sign_encrypted_content(
             &mut content,
             Version::Version1.into(),
@@ -59,10 +53,10 @@ impl EnvelopeBuilder {
         Self::command(identity, group, sequence, Command { cmd: Some(cmd) })
     }
 
-    pub fn ack(uid: impl Into<String>, ok: bool) -> Envelope {
+    pub fn ack(uid: impl Into<Vec<u8>>, ok: bool) -> Envelope {
         Envelope {
             version: Version::Version1.into(),
-            transport_uid: Uuid::new_v4().to_string(),
+            transport_uid: Uuid::new_v4().as_bytes().to_vec(),
             group_id: encode_group_id(UNSET),
             body: Some(Body::Ack(Ack {
                 uid: uid.into(),
@@ -113,14 +107,11 @@ impl EnvelopeBuilder {
         )
     }
 
-    fn pli_location(identity: &Identity, location: &GpsLocation) -> Pli {
-        Pli {
-            uid: identity.uid.clone(),
+    fn pli_location(identity: &Identity, location: &GpsLocation) -> PliUpdate {
+        PliUpdate {
             callsign: identity.callsign.clone(),
-            pos: Some(Point {
-                lat: location.latitude,
-                lon: location.longitude,
-            }),
+            latitude_e7: coordinate_e7(location.latitude),
+            longitude_e7: coordinate_e7(location.longitude),
             ts: location.timestamp,
         }
     }
@@ -242,4 +233,10 @@ impl EnvelopeBuilder {
             },
         }
     }
+}
+
+fn coordinate_e7(value: f64) -> i32 {
+    (value * 10_000_000.0)
+        .round()
+        .clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }

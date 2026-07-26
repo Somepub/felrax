@@ -1,6 +1,7 @@
 use ed25519_dalek::SigningKey;
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -8,6 +9,7 @@ pub struct Identity {
     pub uid: String,
     pub callsign: String,
     pub(crate) signing_secret: [u8; 32],
+    #[serde(default = "initial_sequence_reservation")]
     pub(crate) sequence_reservation: u64,
 }
 
@@ -24,12 +26,39 @@ impl Identity {
             callsign: generate_callsign(&uid),
             uid,
             signing_secret,
-            sequence_reservation: 1,
+            sequence_reservation: initial_sequence_reservation(),
         }
     }
 
     pub(crate) fn signing_key(&self) -> SigningKey {
         SigningKey::from_bytes(&self.signing_secret)
+    }
+}
+
+fn initial_sequence_reservation() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .saturating_mul(1_000)
+        .min(u64::MAX as u128) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_sequence_reservation_migrates_above_zero() {
+        let identity = Identity::generate();
+        let json = serde_json::json!({
+            "uid": identity.uid,
+            "callsign": identity.callsign,
+            "signing_secret": identity.signing_secret,
+        });
+
+        let migrated: Identity = serde_json::from_value(json).unwrap();
+        assert!(migrated.sequence_reservation > 0);
     }
 }
 
