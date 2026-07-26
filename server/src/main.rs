@@ -195,7 +195,7 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
         let env = request.into_inner();
         self.store_and_broadcast(env, None).await;
         Ok(Response::new(Ack {
-            uid: String::new(),
+            uid: Vec::new(),
             ok: true,
         }))
     }
@@ -233,7 +233,7 @@ mod tests {
     fn envelope(index: usize) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
-            transport_uid: format!("message-{index}"),
+            transport_uid: format!("message-{index}").into_bytes(),
             group_id: vec![1; 16],
             body: None,
         }

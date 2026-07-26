@@ -1,5 +1,5 @@
 use crate::{
-    felrax_message::{ChatMessage as ProtoChatMessage, EncryptedEnvelopeContent},
+    felrax_message::ChatMessage as ProtoChatMessage,
     map::{
         MapError,
         chat::ChatMessage,
@@ -34,7 +34,7 @@ pub trait ChatReceiver {
         &mut self,
         map: &mut Map,
         msg: ProtoChatMessage,
-        content: &EncryptedEnvelopeContent,
+        sender_uid: &str,
     ) -> Result<ControllerResult, MapError>;
 }
 
@@ -43,7 +43,7 @@ impl ChatReceiver for MapController {
         &mut self,
         map: &mut Map,
         msg: ProtoChatMessage,
-        content: &EncryptedEnvelopeContent,
+        sender_uid: &str,
     ) -> Result<ControllerResult, MapError> {
         if msg.recipient_uid != self.profile.read().identity.uid {
             return Ok(ControllerResult::unchanged());
@@ -56,7 +56,7 @@ impl ChatReceiver for MapController {
             .unwrap_or_else(|| now_ts().seconds as u64);
 
         let pushed = self.map_state.read().chat.write().push_message(
-            content.sender_uid.clone(),
+            sender_uid.to_owned(),
             ChatMessage {
                 uid: msg.uid,
                 text: msg.message,
@@ -73,7 +73,7 @@ impl ChatReceiver for MapController {
             map,
             &self.map_state,
             RenderEvent::SetPliUnread {
-                uid: content.sender_uid.clone(),
+                uid: sender_uid.to_owned(),
                 unread: true,
             },
         )?;

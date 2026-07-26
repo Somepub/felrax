@@ -12,6 +12,7 @@ import felrax_message.FelraxMessage
 import com.google.protobuf.ByteString
 import java.io.File
 import java.io.FileOutputStream
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -27,6 +28,7 @@ class NetworkPluginService : Service() {
     private var busClient: FelraxBusClient? = null
     private var busConn: ServiceConnection? = null
     private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
+    private val secureRandom = SecureRandom()
     private val pendingHistory = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
     private val pendingLive = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
     private val historyReplayExecutor: ScheduledExecutorService =
@@ -140,7 +142,9 @@ class NetworkPluginService : Service() {
     private fun replayStatusEnvelope(active: Boolean): FelraxMessage.Envelope =
         FelraxMessage.Envelope.newBuilder()
             .setVersion(FelraxMessage.Version.VERSION_1)
-            .setTransportUid("local-replay-status-${System.nanoTime()}")
+            .setTransportUid(
+                ByteString.copyFrom(ByteArray(16).also(secureRandom::nextBytes))
+            )
             .setGroupId(ByteString.copyFrom(ByteArray(16)))
             .setReplayStatus(
                 FelraxMessage.ReplayStatus.newBuilder()
