@@ -1,5 +1,5 @@
 use crate::{
-    envelope::sign_encrypted_content,
+    envelope::{random_message_id, sign_encrypted_content},
     felrax_message::{
         Ack, AddFeature, ChatMessage, Command, EncryptedEnvelopeContent, Envelope, Feature,
         PliUpdate, Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage,
@@ -13,7 +13,6 @@ use crate::{
     time::now_ts,
 };
 use short_uuid::short;
-use uuid::Uuid;
 
 pub struct EnvelopeBuilder;
 
@@ -56,7 +55,7 @@ impl EnvelopeBuilder {
     pub fn ack(uid: impl Into<Vec<u8>>, ok: bool) -> Envelope {
         Envelope {
             version: Version::Version1.into(),
-            transport_uid: Uuid::new_v4().as_bytes().to_vec(),
+            transport_uid: random_message_id(),
             group_id: encode_group_id(UNSET),
             body: Some(Body::Ack(Ack {
                 uid: uid.into(),

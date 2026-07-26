@@ -239,7 +239,6 @@ class NetworkPluginService : Service() {
         targetHighWatermark: Long
     ) {
         if (!historySyncCurrent(syncToken, fetchBusGeneration, fetchGrpcGeneration)) return
-        sendReplayStatus(true)
         applyForwardPage(page, snapshot, changes)
         if (page.hasMore) {
             val after = page.itemsList.lastOrNull()?.cursor ?: return
@@ -282,7 +281,6 @@ class NetworkPluginService : Service() {
     ) {
         val consume: (FelraxMessage.FetchPage) -> Unit = { page ->
             if (historySyncCurrent(syncToken, fetchBusGeneration, fetchGrpcGeneration)) {
-                sendReplayStatus(true)
                 val stableStoreId = if (storeId.isEmpty()) page.storeId else storeId
                 val stableHighWatermark =
                     if (targetHighWatermark == 0L) page.highWatermark else targetHighWatermark
