@@ -6,13 +6,17 @@ use std::time::Duration;
 use web_time::Instant;
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
+const NETWORK_DRAIN_BUDGET: usize = 200;
+const DISPATCH_BUDGET: usize = 200;
+const LOCAL_RESTORE_BUDGET: usize = 200;
+const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(8);
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
     map: &SharedMap,
     shared: &RuntimeShared,
 ) {
-    drain_network_into_dispatcher(platform);
+    let network_remaining = drain_network_into_dispatcher(platform);
 
     let maintenance_due = {
         let last = *shared.last_pli_maintenance.read();
@@ -24,7 +28,8 @@ pub(crate) fn process_runtime_once(
         }
     };
     let has_queued = platform.dispatcher.has_queued();
-    if !has_queued && !maintenance_due {
+    let has_local_restore = platform.dispatcher.has_local_restore();
+    if !has_queued && !has_local_restore && !maintenance_due {
         return;
     }
 
@@ -32,8 +37,19 @@ pub(crate) fn process_runtime_once(
 
     let result = (|| {
         let mut result = crate::map::ControllerResult::unchanged();
+        if has_local_restore {
+            result.merge(platform.dispatcher.restore_local_page(
+                &mut *map_guard,
+                LOCAL_RESTORE_BUDGET,
+                MAP_LOCK_WORK_BUDGET,
+            )?);
+        }
         if has_queued {
-            result.merge(platform.dispatcher.process_queued(&mut *map_guard)?);
+            result.merge(platform.dispatcher.process_queued(
+                &mut *map_guard,
+                DISPATCH_BUDGET,
+                MAP_LOCK_WORK_BUDGET,
+            )?);
         }
         if maintenance_due {
             result.merge(platform.dispatcher.tick_pli(&mut *map_guard)?);
@@ -45,7 +61,7 @@ pub(crate) fn process_runtime_once(
         Ok(result) => {
             if result.map_changed || result.ui_changed {
                 map_guard.redraw();
-                update_snapshot(shared);
+                update_snapshot(shared, platform.dispatcher.local_restore_remaining());
             }
         }
 
@@ -53,26 +69,38 @@ pub(crate) fn process_runtime_once(
             error!("Runtime dispatcher error: {err}");
         }
     }
+
+    if network_remaining
+        || platform.dispatcher.has_queued()
+        || platform.dispatcher.has_local_restore()
+    {
+        let _ = shared.wake_tx.try_send(());
+    }
 }
 
-fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) {
+fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let dispatcher = platform.dispatcher.handle();
 
-    while let Some(env) = platform.context.network.try_recv_inbound() {
+    for _ in 0..NETWORK_DRAIN_BUDGET {
+        let Some(env) = platform.context.network.try_recv_inbound() else {
+            break;
+        };
         trace!(
-            "runtime draining network uid={} group={} body={:?}",
-            env.uid,
-            env.group,
+            "runtime draining network uid={} group={:?} body={:?}",
+            env.transport_uid,
+            env.group_id,
             env.body.as_ref()
         );
 
         dispatcher.dispatch(DispatcherEvent::Network(env));
     }
+    platform.context.network.has_inbound()
 }
 
-fn update_snapshot(shared: &RuntimeShared) {
+fn update_snapshot(shared: &RuntimeShared, local_restore_remaining: usize) {
     let mut snapshot = shared.snapshot.write();
 
     snapshot.tick = snapshot.tick.saturating_add(1);
     snapshot.last_tick_ms = shared.started_at.elapsed().as_millis();
+    snapshot.local_restore_remaining = local_restore_remaining;
 }

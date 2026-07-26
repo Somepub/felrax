@@ -9,7 +9,9 @@ const DEV_GROUP_NAME: &str = "Dev Group";
 #[cfg(feature = "dev-group")]
 const DEV_GROUP_PASSPHRASE: &str = "felrax-shared-development-group-v1";
 #[cfg(feature = "dev-group")]
-const DEV_GROUP_PIN: &str = "1337";
+const DEV_GROUP_PIN: &str = "13371337";
+#[cfg(feature = "dev-group")]
+const DEV_GROUP_ID: GroupId = 0x9f6c_4d2b_8a71_45e3_b2c0_1950_3736_23ab;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Groups {
@@ -31,9 +33,8 @@ impl Groups {
     pub fn ensure_dev_group(&mut self) {
         #[cfg(feature = "dev-group")]
         {
-            let expected_id = Group::group_id(DEV_GROUP_NAME, DEV_GROUP_PASSPHRASE);
             if let Some(group) = self.entries.get_mut(DEV_GROUP_NAME)
-                && group.id == expected_id
+                && group.id == DEV_GROUP_ID
                 && group.passphrase == DEV_GROUP_PASSPHRASE
             {
                 group.pin = DEV_GROUP_PIN.to_owned();
@@ -41,7 +42,7 @@ impl Groups {
             }
 
             self.entries.remove(DEV_GROUP_NAME);
-            let id = self.add(DEV_GROUP_NAME, DEV_GROUP_PASSPHRASE);
+            let id = self.add_with_id(DEV_GROUP_ID, DEV_GROUP_NAME, DEV_GROUP_PASSPHRASE);
             if let Some(group) = self.entries.get_mut(DEV_GROUP_NAME) {
                 debug_assert_eq!(group.id, id);
                 group.pin = DEV_GROUP_PIN.to_owned();
@@ -54,13 +55,29 @@ impl Groups {
     }
 
     pub fn add(&mut self, name: impl Into<String>, passphrase: impl Into<String>) -> GroupId {
+        let mut id = crate::group::random_group_id();
+        while self.is_in_group(id) {
+            id = crate::group::random_group_id();
+        }
+        self.add_with_id(id, name, passphrase)
+    }
+
+    pub fn add_with_id(
+        &mut self,
+        id: GroupId,
+        name: impl Into<String>,
+        passphrase: impl Into<String>,
+    ) -> GroupId {
         let had_one_group = self.entries.len() == 1;
         let name = name.into();
         let passphrase = passphrase.into();
-        let mut group = Group::new(&name, &passphrase);
+        let mut group = Group::new_with_id(id, &name, &passphrase);
         group.auto_send = self.entries.is_empty();
         let id = group.id;
 
+        if let Some(previous) = self.entries.get(&name) {
+            crate::envelope::forget_group_key(previous.id);
+        }
         self.entries.insert(name, group);
         if had_one_group {
             for group in self.entries.values_mut() {
@@ -71,7 +88,9 @@ impl Groups {
     }
 
     pub fn remove(&mut self, name: &str) {
-        self.entries.remove(name);
+        if let Some(group) = self.entries.remove(name) {
+            crate::envelope::forget_group_key(group.id);
+        }
         if self.entries.len() == 1 {
             if let Some(group) = self.entries.values_mut().next() {
                 group.auto_send = true;
@@ -79,7 +98,7 @@ impl Groups {
         }
     }
 
-    pub fn active_send_groups(&self) -> Vec<u32> {
+    pub fn active_send_groups(&self) -> Vec<GroupId> {
         self.entries
             .values()
             .filter(|g| g.enabled && g.send)
@@ -87,7 +106,7 @@ impl Groups {
             .collect()
     }
 
-    pub fn active_receive_groups(&self) -> Vec<u32> {
+    pub fn active_receive_groups(&self) -> Vec<GroupId> {
         self.entries
             .values()
             .filter(|g| g.enabled && g.receive)
@@ -132,30 +151,6 @@ impl Groups {
         self.entries.values().find(|group| {
             group.id == group_id && group.enabled && group.receive && !group.passphrase.is_empty()
         })
-    }
-
-    pub fn remove_insecure_legacy_entries(&mut self) {
-        self.entries
-            .retain(|_, group| group.passphrase.chars().count() >= 16);
-        for group in self.entries.values_mut() {
-            if group.pin.len() != 4 || !group.pin.chars().all(|ch| ch.is_ascii_digit()) {
-                group.pin = format!("{:04}", 1_000 + group.id % 9_000);
-            }
-        }
-        if self.entries.len() == 1 {
-            if let Some(group) = self.entries.values_mut().next() {
-                group.auto_send = true;
-            }
-            return;
-        }
-        let mut found_auto_send = false;
-        for group in self.entries.values_mut() {
-            if group.auto_send && !found_auto_send {
-                found_auto_send = true;
-            } else {
-                group.auto_send = false;
-            }
-        }
     }
 }
 
@@ -217,7 +212,7 @@ mod tests {
 
     #[cfg(feature = "dev-group")]
     #[test]
-    fn dev_group_is_deterministic_and_preserves_runtime_toggles() {
+    fn dev_group_uses_fixed_shared_id_and_preserves_runtime_toggles() {
         let mut first = Groups::default();
         let mut second = Groups::default();
         first.ensure_dev_group();

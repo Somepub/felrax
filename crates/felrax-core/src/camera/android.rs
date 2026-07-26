@@ -1,3 +1,4 @@
+use crate::group::GroupId;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -40,6 +41,21 @@ static SETTINGS: Mutex<IrohSettings> = Mutex::new(IrohSettings {
 
 #[cfg(target_os = "android")]
 static STATE: Mutex<Option<SenderState>> = Mutex::new(None);
+static STREAM_GROUPS: Mutex<Vec<GroupId>> = Mutex::new(Vec::new());
+
+pub fn set_stream_groups(groups: &[GroupId]) {
+    if let Ok(mut active) = STREAM_GROUPS.lock() {
+        active.clear();
+        active.extend_from_slice(groups);
+    }
+}
+
+pub fn stream_groups() -> Vec<GroupId> {
+    STREAM_GROUPS
+        .lock()
+        .map(|groups| groups.clone())
+        .unwrap_or_default()
+}
 
 #[cfg(target_os = "android")]
 struct SenderState {

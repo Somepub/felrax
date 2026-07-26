@@ -79,6 +79,7 @@ impl RuntimeHost {
         let shared = RuntimeShared {
             command_rx,
             wake_rx,
+            wake_tx: wake_tx.clone(),
             snapshot: snapshot.clone(),
             running: running.clone(),
             started_at: Instant::now(),
@@ -87,6 +88,9 @@ impl RuntimeHost {
 
         let map_for_thread = map.clone();
         let thread_name = options.thread_name.clone();
+        if platform.dispatcher.has_local_restore() {
+            let _ = wake_tx.try_send(());
+        }
 
         thread::Builder::new()
             .name(options.thread_name)

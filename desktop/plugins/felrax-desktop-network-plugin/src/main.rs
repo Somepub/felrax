@@ -9,14 +9,9 @@ pub mod felrax_sdk {
     include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
 }
 
-use crate::felrax_message::command::Cmd;
-use crate::felrax_message::event::Ev;
-use crate::felrax_message::{
-    AddFeature, Command, Envelope, PublishWebRtcSignal, RemoveFeature, SendChatMessage,
-    SendPicture, UpdateFeature, UpdatePli, UpdateStream, envelope,
-};
+use crate::felrax_message::{Envelope, ReplayStatus, Version, envelope};
 use anyhow::{Context, Result, anyhow};
-use crossbeam_channel::unbounded;
+use crossbeam_channel::bounded;
 use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
 };
@@ -25,28 +20,38 @@ use log::{error, info, warn};
 use prost::Message;
 use std::ptr;
 use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use uuid::Uuid;
 
 fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
-    match env.body {
-        Some(envelope::Body::Command(_)) => {
+    match env.body.as_ref() {
+        Some(envelope::Body::Encrypted(_) | envelope::Body::ReplayStatus(_)) => {
             if to_sdk.send(env).is_err() {
                 error!("sdk receiver dropped");
             }
         }
         _ => {
-            if let Some(cmd) = Sdk::to_host_command(env) {
-                if to_sdk.send(cmd).is_err() {
-                    error!("sdk receiver dropped");
-                }
-            }
+            warn!(
+                "dropping unsupported inbound envelope uid={}; network traffic must be a command or encrypted payload",
+                env.transport_uid
+            );
         }
+    }
+}
+
+fn replay_status(active: bool, scanned: usize) -> Envelope {
+    Envelope {
+        version: Version::Version1 as i32,
+        transport_uid: format!("local-replay-status-{}", uuid::Uuid::new_v4()),
+        group_id: vec![0; 16],
+        body: Some(envelope::Body::ReplayStatus(ReplayStatus {
+            active,
+            scanned: scanned as u64,
+        })),
     }
 }
 
@@ -119,59 +124,6 @@ impl Sdk {
             FELRAX_NO_MSG => Ok(None),
             other => Err(anyhow!("sdk poll failed with code {}", other)),
         }
-    }
-
-    pub fn to_host_command(env: Envelope) -> Option<Envelope> {
-        if matches!(
-            env.body,
-            Some(envelope::Body::Command(_) | envelope::Body::Encrypted(_))
-        ) {
-            return Some(env);
-        }
-
-        let event = match env.body {
-            Some(envelope::Body::Event(event)) => event,
-            _ => return None,
-        };
-
-        let cmd = match event.ev? {
-            Ev::FeatureAdded(msg) => Cmd::AddFeature(AddFeature {
-                feature: msg.feature,
-            }),
-
-            Ev::FeatureUpdated(msg) => Cmd::UpdateFeature(UpdateFeature {
-                feature: msg.feature,
-            }),
-
-            Ev::FeatureRemoved(msg) => Cmd::RemoveFeature(RemoveFeature { uid: msg.uid }),
-
-            Ev::PliUpdated(msg) => Cmd::UpdatePli(UpdatePli {
-                location: msg.location,
-            }),
-
-            Ev::ChatMessageSent(msg) => Cmd::SendChatMessage(SendChatMessage {
-                message: msg.message,
-            }),
-
-            Ev::StreamUpdated(msg) => Cmd::UpdateStream(UpdateStream { stream: msg.stream }),
-
-            Ev::WebrtcSignalPublished(msg) => {
-                Cmd::PublishWebrtcSignal(PublishWebRtcSignal { signal: msg.signal })
-            }
-
-            Ev::PictureSent(msg) => Cmd::SendPicture(SendPicture {
-                picture: msg.picture,
-            }),
-        };
-
-        Some(Envelope {
-            version: env.version,
-            uid: Uuid::new_v4().to_string(),
-            ts: env.ts,
-            sender_uid: env.sender_uid,
-            group: env.group,
-            body: Some(envelope::Body::Command(Command { cmd: Some(cmd) })),
-        })
     }
 }
 
@@ -270,10 +222,12 @@ async fn main() -> Result<()> {
 
     info!("desktop_network_plugin starting");
 
-    let (to_sdk_tx, to_sdk_rx) = unbounded::<Envelope>();
+    let (to_sdk_tx, to_sdk_rx) = bounded::<Envelope>(2_000);
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
     let (sdk_connected_tx, mut sdk_connected_rx) = mpsc::unbounded_channel::<()>();
     let (grpc_connected_tx, mut grpc_connected_rx) = mpsc::unbounded_channel::<u64>();
+    let history_syncing = Arc::new(AtomicBool::new(false));
+    let pending_live = Arc::new(Mutex::new(std::collections::VecDeque::<Envelope>::new()));
 
     start_sdk_thread(to_sdk_rx, from_sdk_tx, sdk_connected_tx);
 
@@ -284,10 +238,22 @@ async fn main() -> Result<()> {
         server_addr,
         {
             let to_sdk_tx = to_sdk_tx.clone();
-            move |env| process_envelope(env, &to_sdk_tx)
+            let history_syncing = history_syncing.clone();
+            let pending_live = pending_live.clone();
+            move |env| {
+                if history_syncing.load(Ordering::SeqCst) {
+                    pending_live.lock().unwrap().push_back(env);
+                } else {
+                    process_envelope(env, &to_sdk_tx);
+                }
+            }
         },
-        move |generation| {
-            let _ = grpc_connected_tx.send(generation);
+        {
+            let history_syncing = history_syncing.clone();
+            move |generation| {
+                history_syncing.store(true, Ordering::SeqCst);
+                let _ = grpc_connected_tx.send(generation);
+            }
         },
     )
     .await
@@ -299,6 +265,8 @@ async fn main() -> Result<()> {
     let mut grpc_generation = 0_u64;
     let mut fetched_pair = None;
     let replay_epoch = Arc::new(AtomicU64::new(0));
+    let mut replay_cache = grpc::load_replay_cache();
+    let mut cache_replayed_sdk_generation = 0_u64;
 
     loop {
         let mut connection_changed = false;
@@ -325,7 +293,7 @@ async fn main() -> Result<()> {
                     break;
                 };
                 debug!("Received sdk event: {:?}", evt);
-                grpc.send(evt);
+                grpc.send(evt).await;
             }
         }
 
@@ -336,30 +304,82 @@ async fn main() -> Result<()> {
             && fetched_pair != Some(connection_pair)
         {
             let replay_id = replay_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            process_envelope(replay_status(true, 0), &to_sdk_tx);
+            if cache_replayed_sdk_generation != sdk_generation {
+                if let Some(cache) = replay_cache.as_ref() {
+                    replay_history(
+                        grpc::ordered_replay(cache.snapshot.clone()),
+                        replay_id,
+                        replay_epoch.clone(),
+                        to_sdk_tx.clone(),
+                    )
+                    .await;
+                }
+                cache_replayed_sdk_generation = sdk_generation;
+            }
             info!(
-                "connections ready; refetching full history (sdk={}, grpc={})",
+                "connections ready; syncing paged history (sdk={}, grpc={})",
                 sdk_generation, grpc_generation
             );
-            match grpc::fetch_messages(server_addr, 0, 0).await {
-                Ok(messages) => {
+            let progress_tx = to_sdk_tx.clone();
+            match grpc::sync_history(server_addr, replay_cache.clone(), move |scanned| {
+                process_envelope(replay_status(true, scanned), &progress_tx);
+            })
+            .await
+            {
+                Ok(sync) => {
                     fetched_pair = Some(connection_pair);
-                    let replay_epoch = replay_epoch.clone();
-                    let to_sdk_tx = to_sdk_tx.clone();
-                    tokio::spawn(async move {
-                        for env in messages {
-                            if replay_epoch.load(Ordering::SeqCst) != replay_id {
-                                info!("superseded history replay stopped");
-                                return;
-                            }
-                            process_envelope(env, &to_sdk_tx);
-                            tokio::time::sleep(Duration::from_millis(10)).await;
-                        }
-                        info!("history replay completed");
-                    });
+                    grpc::save_replay_cache(&sync.cache);
+                    replay_cache = Some(sync.cache);
+                    info!("history sync scanned {} messages", sync.scanned);
+                    replay_history(
+                        sync.replay,
+                        replay_id,
+                        replay_epoch.clone(),
+                        to_sdk_tx.clone(),
+                    )
+                    .await;
+                    finish_history_sync(&history_syncing, &pending_live, &to_sdk_tx);
+                    process_envelope(replay_status(false, sync.scanned), &to_sdk_tx);
                 }
-                Err(e) => warn!("history refetch failed: {:#}", e),
+                Err(e) => {
+                    warn!("history refetch failed: {:#}", e);
+                    finish_history_sync(&history_syncing, &pending_live, &to_sdk_tx);
+                    process_envelope(replay_status(false, 0), &to_sdk_tx);
+                }
             }
         }
     }
     Ok(())
+}
+
+fn finish_history_sync(
+    history_syncing: &AtomicBool,
+    pending_live: &Mutex<std::collections::VecDeque<Envelope>>,
+    to_sdk_tx: &crossbeam_channel::Sender<Envelope>,
+) {
+    history_syncing.store(false, Ordering::SeqCst);
+    let mut pending = pending_live.lock().unwrap();
+    while let Some(envelope) = pending.pop_front() {
+        process_envelope(envelope, to_sdk_tx);
+    }
+}
+
+async fn replay_history(
+    messages: Vec<Envelope>,
+    replay_id: u64,
+    replay_epoch: Arc<AtomicU64>,
+    to_sdk_tx: crossbeam_channel::Sender<Envelope>,
+) {
+    for page in messages.chunks(100) {
+        if replay_epoch.load(Ordering::SeqCst) != replay_id {
+            info!("superseded history replay stopped");
+            return;
+        }
+        for envelope in page {
+            process_envelope(envelope.clone(), &to_sdk_tx);
+        }
+        tokio::task::yield_now().await;
+    }
+    info!("history replay completed");
 }

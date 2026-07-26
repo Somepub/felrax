@@ -19,7 +19,6 @@ class GrpcClient(
     private val listener: (FelraxMessage.Envelope) -> Unit,
     private val onStreamConnected: (Long) -> Unit = {}
 ) {
-    private data class FeatureMutation(val uid: String, val visible: Boolean)
 
     private val TAG = "felrax-network"
     private var executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -64,7 +63,7 @@ class GrpcClient(
         val generation = streamGeneration.incrementAndGet()
         val responseObserver = object : StreamObserver<FelraxMessage.Envelope> {
             override fun onNext(value: FelraxMessage.Envelope) {
-                Log.i(TAG, "GrpcClient: onNext uid=${value.uid}")
+                Log.i(TAG, "GrpcClient: onNext uid=${value.transportUid}")
                 try {
                     listener(value)
                 } catch (t: Throwable) {
@@ -99,10 +98,12 @@ class GrpcClient(
         }
     }
 
-    fun fetch(
-        sinceUnixMs: Long,
+    fun fetchPage(
+        afterCursor: Long,
+        beforeCursor: Long,
         limit: Int,
-        onEnvelope: (FelraxMessage.Envelope) -> Unit,
+        newestFirst: Boolean,
+        onPage: (FelraxMessage.FetchPage) -> Unit,
         onError: (Throwable) -> Unit
     ) {
         ensureExecutor()
@@ -113,33 +114,25 @@ class GrpcClient(
                     return@execute
                 }
                 val request = FelraxMessage.FetchRequest.newBuilder()
-                    .setSinceUnixMs(sinceUnixMs)
+                    .setAfterCursor(afterCursor)
+                    .setBeforeCursor(beforeCursor)
                     .setLimit(limit)
+                    .setNewestFirst(newestFirst)
                     .build()
 
-                val fetched = mutableListOf<FelraxMessage.Envelope>()
-                stub.fetch(request, object : StreamObserver<FelraxMessage.Envelope> {
-                    override fun onNext(value: FelraxMessage.Envelope) {
-                        fetched.add(value)
+                stub.fetch(request, object : StreamObserver<FelraxMessage.FetchPage> {
+                    override fun onNext(value: FelraxMessage.FetchPage) {
+                        try {
+                            onPage(value)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "fetch page callback threw", t)
+                        }
                     }
                     override fun onError(t: Throwable) {
                         Log.e(TAG, "fetch onError", t)
                         onError(t)
                     }
-                    override fun onCompleted() {
-                        val filtered = buildMapSnapshot(fetched)
-                        Log.i(
-                            TAG,
-                            "fetch completed: received=${fetched.size}, replaying=${filtered.size}"
-                        )
-                        filtered.forEach { value ->
-                            try {
-                                onEnvelope(value)
-                            } catch (t: Throwable) {
-                                Log.w(TAG, "fetch onEnvelope threw", t)
-                            }
-                        }
-                    }
+                    override fun onCompleted() = Unit
                 })
             } catch (t: Throwable) {
                 Log.e(TAG, "fetch failed", t)
@@ -166,92 +159,6 @@ class GrpcClient(
                 requestObserver = null
                 scheduleReconnect()
             }
-        }
-    }
-
-    private fun buildMapSnapshot(
-        messages: List<FelraxMessage.Envelope>
-    ): List<FelraxMessage.Envelope> {
-        val nowSeconds = System.currentTimeMillis() / 1000L
-        val latestPli = mutableMapOf<String, Pair<Long, Int>>()
-        val latestFeature = mutableMapOf<String, Pair<Int, Boolean>>()
-        val latestEncrypted =
-            mutableMapOf<com.google.protobuf.ByteString, Pair<Int, Boolean>>()
-
-        messages.forEachIndexed { index, env ->
-            if (env.hasEncrypted()) {
-                val encrypted = env.encrypted
-                if (!encrypted.snapshotKey.isEmpty &&
-                    (encrypted.expiresAt == 0L || nowSeconds <= encrypted.expiresAt)
-                ) {
-                    latestEncrypted[encrypted.snapshotKey] =
-                        Pair(index, encrypted.snapshotVisible)
-                }
-                return@forEachIndexed
-            }
-            val pli = pliFrom(env)
-            if (pli != null && nowSeconds - pli.ts <= MAX_FETCHED_PLI_AGE_SECONDS) {
-                val current = latestPli[pli.uid]
-                if (current == null || pli.ts >= current.first) {
-                    latestPli[pli.uid] = Pair(pli.ts, index)
-                }
-            } else {
-                val mutation = featureMutation(env) ?: return@forEachIndexed
-                latestFeature[mutation.uid] = Pair(index, mutation.visible)
-            }
-        }
-
-        return messages.filterIndexed { index, env ->
-            if (env.hasEncrypted()) {
-                val encrypted = env.encrypted
-                if (encrypted.snapshotKey.isEmpty) {
-                    return@filterIndexed true
-                }
-                return@filterIndexed (
-                    (encrypted.expiresAt == 0L || nowSeconds <= encrypted.expiresAt) &&
-                        latestEncrypted[encrypted.snapshotKey] == Pair(index, true)
-                    )
-            }
-            val pli = pliFrom(env)
-            if (pli != null) {
-                nowSeconds - pli.ts <= MAX_FETCHED_PLI_AGE_SECONDS &&
-                    latestPli[pli.uid] == Pair(pli.ts, index)
-            } else {
-                val mutation = featureMutation(env) ?: return@filterIndexed false
-                latestFeature[mutation.uid] == Pair(index, true)
-            }
-        }
-    }
-
-    private fun featureMutation(env: FelraxMessage.Envelope): FeatureMutation? {
-        return when {
-            env.hasCommand() && env.command.hasAddFeature() &&
-                env.command.addFeature.hasFeature() ->
-                FeatureMutation(env.command.addFeature.feature.uid, true)
-            env.hasCommand() && env.command.hasUpdateFeature() &&
-                env.command.updateFeature.hasFeature() ->
-                FeatureMutation(env.command.updateFeature.feature.uid, true)
-            env.hasCommand() && env.command.hasRemoveFeature() ->
-                FeatureMutation(env.command.removeFeature.uid, false)
-            env.hasEvent() && env.event.hasFeatureAdded() &&
-                env.event.featureAdded.hasFeature() ->
-                FeatureMutation(env.event.featureAdded.feature.uid, true)
-            env.hasEvent() && env.event.hasFeatureUpdated() &&
-                env.event.featureUpdated.hasFeature() ->
-                FeatureMutation(env.event.featureUpdated.feature.uid, true)
-            env.hasEvent() && env.event.hasFeatureRemoved() ->
-                FeatureMutation(env.event.featureRemoved.uid, false)
-            else -> null
-        }
-    }
-
-    private fun pliFrom(env: FelraxMessage.Envelope): FelraxMessage.Pli? {
-        return when {
-            env.hasCommand() && env.command.hasUpdatePli() &&
-                env.command.updatePli.hasLocation() -> env.command.updatePli.location
-            env.hasEvent() && env.event.hasPliUpdated() &&
-                env.event.pliUpdated.hasLocation() -> env.event.pliUpdated.location
-            else -> null
         }
     }
 
@@ -306,6 +213,5 @@ class GrpcClient(
     }
 
     private companion object {
-        const val MAX_FETCHED_PLI_AGE_SECONDS = 60L * 60L
     }
 }

@@ -8,6 +8,7 @@ use crate::ui::{
 use eframe::egui::{
     Color32, FontFamily, FontId, Frame, Id, Label, Margin, RichText, Sense, Stroke, Ui, Vec2, vec2,
 };
+use felrax_core::group::GroupId;
 use felrax_core::{
     felrax_message::{Rgba, Style, feature::Geom},
     group::UNSET,
@@ -104,7 +105,7 @@ impl ObjectInfoPanel {
 fn show_object_info(
     ui: &mut Ui,
     info: &MapObjectInfo,
-    group_names: &[(u32, String)],
+    group_names: &[(GroupId, String)],
     theme: UiTheme,
 ) {
     let (updated_age, repaint_after) = format_device_last_report(info.updated_at);
@@ -482,7 +483,7 @@ fn copy_row(ui: &mut Ui, theme: UiTheme, label: &str, value: &str, mono: bool) {
     });
 }
 
-fn group_chips(ui: &mut Ui, theme: UiTheme, groups: &[u32], names: &[(u32, String)]) {
+fn group_chips(ui: &mut Ui, theme: UiTheme, groups: &[GroupId], names: &[(GroupId, String)]) {
     if groups.is_empty() {
         ui.label(RichText::new("None").size(13.0).color(theme.text));
         return;
@@ -620,7 +621,7 @@ fn object_type(payload: &MapObjectPayload) -> &'static str {
     }
 }
 
-fn group_name(id: u32, names: &[(u32, String)]) -> String {
+fn group_name(id: GroupId, names: &[(GroupId, String)]) -> String {
     if id == UNSET {
         return "Unset / direct".to_owned();
     }

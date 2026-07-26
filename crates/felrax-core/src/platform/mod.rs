@@ -2,6 +2,7 @@ pub mod extensions;
 pub mod gps;
 pub mod ipc;
 mod runtime;
+pub mod secure_storage;
 
 #[cfg(target_os = "android")]
 pub mod jni;

@@ -1,5 +1,6 @@
 use crate::{
     felrax_message::Feature,
+    group::GroupId,
     map::{
         MapError, MapObjectInfo, MapObjectPayload,
         chat::ChatMessage,
@@ -32,7 +33,7 @@ pub enum InputEvent {
 #[derive(Debug, Clone)]
 pub enum FeatureInput {
     Add { feature: Feature },
-    Share { uid: String, groups: Vec<u32> },
+    Share { uid: String, groups: Vec<GroupId> },
     Remove { uid: String },
 }
 
@@ -99,16 +100,18 @@ impl MapController {
         let info = MapObjectInfo::feature(
             feature.clone(),
             now_ts().seconds.max(0) as u64,
-            identity.uid,
+            identity.uid.clone(),
             auto_groups.clone(),
             true,
             envelope_size,
         );
         let pending_share = auto_groups.is_empty().then(|| feature.clone());
+        let feature_uid = feature.uid.clone();
 
         match self.receive_feature(map, feature, true) {
             Ok(result) => {
                 self.map_state.read().object_info.write().upsert(info);
+                self.persist_object(&feature_uid);
                 if let Some(feature) = pending_share {
                     self.map_state
                         .read()
@@ -125,7 +128,11 @@ impl MapController {
         }
     }
 
-    fn share_feature(&mut self, uid: &str, groups: Vec<u32>) -> Result<ControllerResult, MapError> {
+    fn share_feature(
+        &mut self,
+        uid: &str,
+        groups: Vec<GroupId>,
+    ) -> Result<ControllerResult, MapError> {
         let feature =
             self.map_state
                 .read()
@@ -155,6 +162,7 @@ impl MapController {
             .object_info
             .write()
             .add_groups(uid, &valid_groups, envelope_size);
+        self.persist_object(uid);
         Ok(ControllerResult {
             map_changed: false,
             ui_changed: true,
@@ -162,6 +170,7 @@ impl MapController {
     }
 
     fn delete_object(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
+        self.discard_pending_local(&uid);
         let info = self.map_state.read().object_info.read().get(&uid).cloned();
         let own_uid = self.profile.read().identity.uid.clone();
 
@@ -226,6 +235,8 @@ impl MapController {
         if state.selected_features.read().is_empty() {
             *state.selection_screen_position.write() = None;
         }
+        drop(state);
+        self.remove_persisted_object(&uid);
 
         Ok(result)
     }
@@ -446,6 +457,7 @@ impl MapController {
     ) -> Result<ControllerResult, MapError> {
         match event {
             CameraInput::StartStreaming {
+                groups,
                 transport,
                 width,
                 height,
@@ -456,8 +468,19 @@ impl MapController {
                 #[cfg(not(target_os = "android"))]
                 camera_device,
             } => {
-                let profile = self.profile.read();
-                let device_uid = profile.identity.uid.clone();
+                let (device_uid, groups) = {
+                    let profile = self.profile.read();
+                    let groups = groups
+                        .into_iter()
+                        .filter(|group_id| profile.groups.send_group(*group_id).is_some())
+                        .collect::<Vec<_>>();
+                    (profile.identity.uid.clone(), groups)
+                };
+                if groups.is_empty() {
+                    log::warn!("Refusing to start camera stream without a TX-capable channel");
+                    return Ok(ControllerResult::unchanged());
+                }
+                self.camera_stream_groups = groups;
 
                 #[cfg(target_os = "android")]
                 {
@@ -474,6 +497,7 @@ impl MapController {
                         front,
                         iframe as i32,
                     );
+                    crate::camera::android::set_stream_groups(&self.camera_stream_groups);
 
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
@@ -483,14 +507,24 @@ impl MapController {
 
                     crate::camera::android::start_capture(&device_uid, mode_str);
 
-                    self.broadcast_stream_announce(&device_uid, transport, true);
+                    self.broadcast_stream_announce_to(
+                        &device_uid,
+                        transport,
+                        true,
+                        &self.camera_stream_groups,
+                    );
                 }
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
                     crate::camera::desktop::start_capture(camera_device, width, height, fps);
 
-                    self.broadcast_stream_announce(&device_uid, transport, true);
+                    self.broadcast_stream_announce_to(
+                        &device_uid,
+                        transport,
+                        true,
+                        &self.camera_stream_groups,
+                    );
                 }
 
                 Ok(ControllerResult {
@@ -500,8 +534,8 @@ impl MapController {
             }
 
             CameraInput::StopStreaming { transport } => {
-                let profile = self.profile.read();
-                let device_uid = profile.identity.uid.clone();
+                let device_uid = self.profile.read().identity.uid.clone();
+                let groups = std::mem::take(&mut self.camera_stream_groups);
 
                 #[cfg(target_os = "android")]
                 {
@@ -514,15 +548,16 @@ impl MapController {
                     };
 
                     crate::camera::android::stop_capture(mode_str);
+                    crate::camera::android::set_stream_groups(&[]);
 
-                    self.broadcast_stream_announce(&device_uid, transport, false);
+                    self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
                 }
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
                     crate::camera::desktop::stop_capture();
 
-                    self.broadcast_stream_announce(&device_uid, transport, false);
+                    self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
                 }
 
                 Ok(ControllerResult {

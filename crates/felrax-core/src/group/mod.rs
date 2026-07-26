@@ -1,14 +1,17 @@
-use blake2::{Blake2s256, Digest as _};
+use std::num::NonZeroU128;
+
 use rand::Rng as _;
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub mod invite;
 
-pub type GroupId = u32;
+pub type GroupId = u128;
 
 pub const UNSET: GroupId = 0;
+pub const GROUP_ID_LEN: usize = 16;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Group {
     pub id: GroupId,
     pub name: String,
@@ -27,8 +30,12 @@ pub struct Group {
 
 impl Group {
     pub fn new(name: &str, passphrase: &str) -> Self {
+        Self::new_with_id(random_group_id(), name, passphrase)
+    }
+
+    pub fn new_with_id(id: GroupId, name: &str, passphrase: &str) -> Self {
         Self {
-            id: Group::group_id(name, passphrase),
+            id: if id == UNSET { random_group_id() } else { id },
             name: name.to_string(),
             passphrase: passphrase.to_string(),
             pin: Group::generate_pin(),
@@ -38,16 +45,6 @@ impl Group {
             auto_send: false,
             location_send: false,
         }
-    }
-
-    pub fn group_id(name: &str, passphrase: &str) -> GroupId {
-        let mut material = Vec::with_capacity(name.len() + passphrase.len() + 1);
-        material.extend_from_slice(name.trim().as_bytes());
-        material.push(0);
-        material.extend_from_slice(passphrase.as_bytes());
-        let digest = Blake2s256::digest(&material);
-        let id = u32::from_le_bytes(digest[..4].try_into().expect("digest prefix length"));
-        if id == UNSET { 1 } else { id }
     }
 
     pub fn generate_passphrase(length: usize) -> String {
@@ -71,23 +68,41 @@ impl Group {
     }
 }
 
+pub fn random_group_id() -> GroupId {
+    rand::random::<NonZeroU128>().get()
+}
+
+pub fn encode_group_id(id: GroupId) -> Vec<u8> {
+    id.to_be_bytes().to_vec()
+}
+
+pub fn decode_group_id(bytes: &[u8]) -> Option<GroupId> {
+    let bytes: [u8; GROUP_ID_LEN] = bytes.try_into().ok()?;
+    Some(GroupId::from_be_bytes(bytes))
+}
+
+pub fn display_group_id(id: GroupId) -> String {
+    format!("{id:032x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn same_credentials_have_same_id() {
-        assert_eq!(
-            Group::group_id("Alpha", "correct horse battery staple"),
-            Group::group_id("Alpha", "correct horse battery staple")
-        );
+    fn group_ids_are_random_and_nonzero() {
+        let first = Group::new("Alpha", "correct horse battery staple");
+        let second = Group::new("Alpha", "correct horse battery staple");
+        assert_ne!(first.id, UNSET);
+        assert_ne!(second.id, UNSET);
+        assert_ne!(first.id, second.id);
     }
 
     #[test]
-    fn passphrase_changes_id() {
-        assert_ne!(
-            Group::group_id("Alpha", "correct horse battery staple"),
-            Group::group_id("Alpha", "another sufficiently long passphrase")
+    fn imported_group_preserves_authenticated_id() {
+        assert_eq!(
+            Group::new_with_id(42, "Alpha", "correct horse battery staple").id,
+            42
         );
     }
 }

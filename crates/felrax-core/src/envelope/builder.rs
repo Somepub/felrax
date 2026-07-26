@@ -1,12 +1,12 @@
 use crate::{
+    envelope::sign_encrypted_content,
     felrax_message::{
-        Ack, AddFeature, ChatMessage, ChatMessageSent, Command, Envelope, Event, Feature,
-        FeatureAdded, FeatureRemoved, Pli, PliUpdated, Point, PublishWebRtcSignal, RemoveFeature,
-        Rgba, SendChatMessage, StreamAnnounce, StreamUpdated, Style, UpdatePli, UpdateStream,
-        Version, WebRtcSignal, WebRtcSignalPublished, command::Cmd, envelope::Body, event::Ev,
+        Ack, AddFeature, ChatMessage, Command, EncryptedEnvelopeContent, Envelope, Feature, Pli,
+        Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage, StreamAnnounce, Style,
+        UpdatePli, UpdateStream, Version, WebRtcSignal, command::Cmd, envelope::Body,
         feature::Geom,
     },
-    group::UNSET,
+    group::{GroupId, UNSET, encode_group_id},
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
     platform::gps::GpsLocation,
     profile::Identity,
@@ -18,42 +18,57 @@ use uuid::Uuid;
 pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
-    fn envelope(sender_uid: impl Into<String>, group: u32, body: Body) -> Envelope {
-        Envelope {
-            version: Version::Version1.into(),
-            uid: Uuid::new_v4().to_string(),
-            ts: Some(now_ts()),
+    fn encrypted_content(
+        sender_uid: impl Into<String>,
+        sequence: u64,
+        command: Command,
+    ) -> EncryptedEnvelopeContent {
+        EncryptedEnvelopeContent {
+            message_uid: Uuid::new_v4().to_string(),
+            sent_at: Some(now_ts()),
             sender_uid: sender_uid.into(),
-            group,
-            body: Some(body),
+            signer_public_key: Vec::new(),
+            sequence,
+            command: Some(command),
+            signature: Vec::new(),
         }
     }
 
-    pub fn event(identity: &Identity, group: u32, event: Event) -> Envelope {
-        Self::envelope(identity.uid.clone(), group, Body::Event(event))
+    pub fn command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        command: Command,
+    ) -> EncryptedEnvelopeContent {
+        let mut content = Self::encrypted_content(identity.uid.clone(), sequence, command);
+        sign_encrypted_content(
+            &mut content,
+            Version::Version1.into(),
+            &encode_group_id(group),
+            identity,
+        );
+        content
     }
 
-    pub fn command(identity: &Identity, group: u32, command: Command) -> Envelope {
-        Self::envelope(identity.uid.clone(), group, Body::Command(command))
-    }
-
-    fn event_ev(identity: &Identity, group: u32, ev: Ev) -> Envelope {
-        Self::event(identity, group, Event { ev: Some(ev) })
-    }
-
-    fn command_cmd(identity: &Identity, group: u32, cmd: Cmd) -> Envelope {
-        Self::command(identity, group, Command { cmd: Some(cmd) })
+    fn command_cmd(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        cmd: Cmd,
+    ) -> EncryptedEnvelopeContent {
+        Self::command(identity, group, sequence, Command { cmd: Some(cmd) })
     }
 
     pub fn ack(uid: impl Into<String>, ok: bool) -> Envelope {
-        Self::envelope(
-            "host",
-            UNSET,
-            Body::Ack(Ack {
+        Envelope {
+            version: Version::Version1.into(),
+            transport_uid: Uuid::new_v4().to_string(),
+            group_id: encode_group_id(UNSET),
+            body: Some(Body::Ack(Ack {
                 uid: uid.into(),
                 ok,
-            }),
-        )
+            })),
+        }
     }
 
     pub fn feature_build(pos: (f64, f64), geom: Geom, style: Option<Style>) -> Feature {
@@ -68,28 +83,16 @@ impl EnvelopeBuilder {
         }
     }
 
-    pub fn feature_added(identity: &Identity, group: u32, feature: Feature) -> Envelope {
-        Self::event_ev(
-            identity,
-            group,
-            Ev::FeatureAdded(FeatureAdded {
-                feature: Some(feature),
-            }),
-        )
-    }
-
-    pub fn feature_removed(identity: &Identity, group: u32, uid: impl Into<String>) -> Envelope {
-        Self::event_ev(
-            identity,
-            group,
-            Ev::FeatureRemoved(FeatureRemoved { uid: uid.into() }),
-        )
-    }
-
-    pub fn add_feature_command(identity: &Identity, group: u32, feature: Feature) -> Envelope {
+    pub fn add_feature_command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        feature: Feature,
+    ) -> EncryptedEnvelopeContent {
         Self::command_cmd(
             identity,
             group,
+            sequence,
             Cmd::AddFeature(AddFeature {
                 feature: Some(feature),
             }),
@@ -98,12 +101,14 @@ impl EnvelopeBuilder {
 
     pub fn remove_feature_command(
         identity: &Identity,
-        group: u32,
+        group: GroupId,
+        sequence: u64,
         uid: impl Into<String>,
-    ) -> Envelope {
+    ) -> EncryptedEnvelopeContent {
         Self::command_cmd(
             identity,
             group,
+            sequence,
             Cmd::RemoveFeature(RemoveFeature { uid: uid.into() }),
         )
     }
@@ -120,88 +125,64 @@ impl EnvelopeBuilder {
         }
     }
 
-    pub fn pli_command(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
+    pub fn pli_command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        location: &GpsLocation,
+    ) -> EncryptedEnvelopeContent {
         Self::command_cmd(
             identity,
             group,
+            sequence,
             Cmd::UpdatePli(UpdatePli {
                 location: Some(Self::pli_location(identity, location)),
             }),
         )
     }
 
-    pub fn pli(identity: &Identity, group: u32, location: &GpsLocation) -> Envelope {
-        Self::event_ev(
-            identity,
-            group,
-            Ev::PliUpdated(PliUpdated {
-                location: Some(Self::pli_location(identity, location)),
-            }),
-        )
-    }
-
-    pub fn chat_message(identity: &Identity, group: u32, message: ChatMessage) -> Envelope {
-        Self::event_ev(
-            identity,
-            group,
-            Ev::ChatMessageSent(ChatMessageSent {
-                message: Some(message),
-            }),
-        )
-    }
-
-    pub fn chat_message_command(identity: &Identity, group: u32, message: ChatMessage) -> Envelope {
+    pub fn chat_message_command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        message: ChatMessage,
+    ) -> EncryptedEnvelopeContent {
         Self::command_cmd(
             identity,
             group,
+            sequence,
             Cmd::SendChatMessage(SendChatMessage {
                 message: Some(message),
             }),
         )
     }
 
-    pub fn stream_announce(identity: &Identity, group: u32, announce: StreamAnnounce) -> Envelope {
-        Self::event_ev(
-            identity,
-            group,
-            Ev::StreamUpdated(StreamUpdated {
-                stream: Some(announce),
-            }),
-        )
-    }
-
     pub fn stream_announce_command(
         identity: &Identity,
-        group: u32,
+        group: GroupId,
+        sequence: u64,
         stream: StreamAnnounce,
-    ) -> Envelope {
+    ) -> EncryptedEnvelopeContent {
         Self::command_cmd(
             identity,
             group,
+            sequence,
             Cmd::UpdateStream(UpdateStream {
                 stream: Some(stream),
             }),
         )
     }
 
-    pub fn webrtc_signal(identity: &Identity, group: u32, signal: WebRtcSignal) -> Envelope {
-        Self::event_ev(
-            identity,
-            group,
-            Ev::WebrtcSignalPublished(WebRtcSignalPublished {
-                signal: Some(signal),
-            }),
-        )
-    }
-
     pub fn webrtc_signal_command(
         identity: &Identity,
-        group: u32,
+        group: GroupId,
+        sequence: u64,
         signal: WebRtcSignal,
-    ) -> Envelope {
+    ) -> EncryptedEnvelopeContent {
         Self::command_cmd(
             identity,
             group,
+            sequence,
             Cmd::PublishWebrtcSignal(PublishWebRtcSignal {
                 signal: Some(signal),
             }),

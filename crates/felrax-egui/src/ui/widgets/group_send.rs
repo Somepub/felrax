@@ -9,7 +9,7 @@ use eframe::egui::{
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, feature::Geom},
-    group::Group,
+    group::{Group, GroupId},
     map::{FeatureInput, MapStateHandle},
     profile::ProfileStoreHandle,
 };
@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 pub struct GroupSendWidget {
     current: Option<Feature>,
-    selected: HashSet<u32>,
+    selected: HashSet<GroupId>,
 }
 
 impl Default for GroupSendWidget {

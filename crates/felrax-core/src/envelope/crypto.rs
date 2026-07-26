@@ -1,53 +1,55 @@
 use super::EnvelopeError;
 use crate::{
+    crypto::{KEY_LEN, XNONCE_LEN, derive_argon2id_key, open_xchacha, seal_xchacha},
     felrax_message::{
-        EncryptedPayload, Envelope,
-        command::Cmd,
-        envelope::{self, Body},
-        event::Ev,
+        EncryptedEnvelopeContent, EncryptedPayload, Envelope, command::Cmd, envelope,
     },
+    group::{GroupId, decode_group_id, encode_group_id},
     map::PLI_REMOVE_AFTER_SECS,
 };
-use argon2::Argon2;
 use blake2::{Blake2s256, Digest as _};
-use chacha20poly1305::{
-    XChaCha20Poly1305, XNonce,
-    aead::{Aead as _, KeyInit as _},
-};
 use prost::Message as _;
-use rand::RngCore as _;
 use std::{
     collections::HashMap,
     sync::{LazyLock, RwLock},
 };
+use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-const NONCE_LEN: usize = 24;
-const KEY_LEN: usize = 32;
-static KEY_CACHE: LazyLock<RwLock<HashMap<(u32, String), [u8; KEY_LEN]>>> =
+#[derive(Hash, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+struct GroupKeyCacheId {
+    group: GroupId,
+    passphrase_fingerprint: [u8; 32],
+}
+
+static KEY_CACHE: LazyLock<RwLock<HashMap<GroupKeyCacheId, Zeroizing<[u8; KEY_LEN]>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 pub fn encrypt_group_envelope(
-    envelope: Envelope,
+    content: EncryptedEnvelopeContent,
+    version: i32,
+    group: GroupId,
     passphrase: &str,
 ) -> Result<Envelope, EnvelopeError> {
-    let key = derive_key(passphrase, envelope.group)?;
-    let cipher = XChaCha20Poly1305::new((&key).into());
-    let mut nonce = [0u8; NONCE_LEN];
-    rand::rng().fill_bytes(&mut nonce);
-    let ciphertext = cipher
-        .encrypt(
-            XNonce::from_slice(&nonce),
-            envelope.encode_to_vec().as_ref(),
-        )
-        .map_err(|_| EnvelopeError::Encrypt)?;
-    let snapshot = snapshot_metadata(&envelope, &key);
+    let key = derive_key(passphrase, group)?;
+    let transport_uid = Uuid::new_v4().to_string();
+    let snapshot = snapshot_metadata(&content, &key);
+    let aad = envelope_aad(
+        version,
+        &encode_group_id(group),
+        &transport_uid,
+        &snapshot.key,
+        snapshot.visible,
+        snapshot.expires_at,
+    );
+    let plaintext = Zeroizing::new(content.encode_to_vec());
+    let (nonce, ciphertext) =
+        seal_xchacha(&key, &plaintext, &aad).map_err(|_| EnvelopeError::Encrypt)?;
 
     Ok(Envelope {
-        version: envelope.version,
-        uid: envelope.uid,
-        ts: envelope.ts,
-        sender_uid: envelope.sender_uid,
-        group: envelope.group,
+        version,
+        transport_uid,
+        group_id: encode_group_id(group),
         body: Some(envelope::Body::Encrypted(EncryptedPayload {
             nonce: nonce.to_vec(),
             ciphertext,
@@ -65,9 +67,9 @@ struct SnapshotMetadata {
     expires_at: u64,
 }
 
-fn snapshot_metadata(envelope: &Envelope, key: &[u8; KEY_LEN]) -> SnapshotMetadata {
-    let (kind, uid, visible, expires_at) = match envelope.body.as_ref() {
-        Some(Body::Command(command)) => match command.cmd.as_ref() {
+fn snapshot_metadata(content: &EncryptedEnvelopeContent, key: &[u8; KEY_LEN]) -> SnapshotMetadata {
+    let (kind, uid, visible, expires_at) = match content.command.as_ref() {
+        Some(command) => match command.cmd.as_ref() {
             Some(Cmd::AddFeature(add)) => {
                 let Some(feature) = add.feature.as_ref() else {
                     return SnapshotMetadata::default();
@@ -82,33 +84,6 @@ fn snapshot_metadata(envelope: &Envelope, key: &[u8; KEY_LEN]) -> SnapshotMetada
             }
             Some(Cmd::RemoveFeature(remove)) => (b'F', remove.uid.as_str(), false, 0),
             Some(Cmd::UpdatePli(update)) => {
-                let Some(pli) = update.location.as_ref() else {
-                    return SnapshotMetadata::default();
-                };
-                (
-                    b'P',
-                    pli.uid.as_str(),
-                    true,
-                    pli.ts.saturating_add(PLI_REMOVE_AFTER_SECS),
-                )
-            }
-            _ => return SnapshotMetadata::default(),
-        },
-        Some(Body::Event(event)) => match event.ev.as_ref() {
-            Some(Ev::FeatureAdded(add)) => {
-                let Some(feature) = add.feature.as_ref() else {
-                    return SnapshotMetadata::default();
-                };
-                (b'F', feature.uid.as_str(), true, 0)
-            }
-            Some(Ev::FeatureUpdated(update)) => {
-                let Some(feature) = update.feature.as_ref() else {
-                    return SnapshotMetadata::default();
-                };
-                (b'F', feature.uid.as_str(), true, 0)
-            }
-            Some(Ev::FeatureRemoved(remove)) => (b'F', remove.uid.as_str(), false, 0),
-            Some(Ev::PliUpdated(update)) => {
                 let Some(pli) = update.location.as_ref() else {
                     return SnapshotMetadata::default();
                 };
@@ -137,55 +112,99 @@ fn snapshot_metadata(envelope: &Envelope, key: &[u8; KEY_LEN]) -> SnapshotMetada
 pub fn decrypt_group_envelope(
     outer: &Envelope,
     passphrase: &str,
-) -> Result<Envelope, EnvelopeError> {
+) -> Result<EncryptedEnvelopeContent, EnvelopeError> {
     let Some(envelope::Body::Encrypted(payload)) = outer.body.as_ref() else {
         return Err(EnvelopeError::InvalidBody);
     };
-    let nonce: [u8; NONCE_LEN] = payload
+    let nonce: [u8; XNONCE_LEN] = payload
         .nonce
         .as_slice()
         .try_into()
         .map_err(|_| EnvelopeError::InvalidNonce)?;
-    let key = derive_key(passphrase, outer.group)?;
-    let cipher = XChaCha20Poly1305::new((&key).into());
-    let plaintext = cipher
-        .decrypt(XNonce::from_slice(&nonce), payload.ciphertext.as_ref())
-        .map_err(|_| EnvelopeError::Decrypt)?;
-    let inner = Envelope::decode(plaintext.as_slice())
+    let group = decode_group_id(&outer.group_id).ok_or(EnvelopeError::InvalidGroup)?;
+    let key = derive_key(passphrase, group)?;
+    let aad = envelope_aad(
+        outer.version,
+        &outer.group_id,
+        &outer.transport_uid,
+        &payload.snapshot_key,
+        payload.snapshot_visible,
+        payload.expires_at,
+    );
+    let plaintext = Zeroizing::new(
+        open_xchacha(&key, &nonce, &payload.ciphertext, &aad)
+            .map_err(|_| EnvelopeError::Decrypt)?,
+    );
+    let content = EncryptedEnvelopeContent::decode(plaintext.as_slice())
         .map_err(|err| EnvelopeError::Decode(err.to_string()))?;
 
-    if inner.version != outer.version
-        || inner.uid != outer.uid
-        || inner.ts != outer.ts
-        || inner.sender_uid != outer.sender_uid
-        || inner.group != outer.group
-        || matches!(inner.body, Some(envelope::Body::Encrypted(_)))
+    if content.sender_uid.is_empty()
+        || content.signer_public_key.is_empty()
+        || content.signature.is_empty()
+        || content.sequence == 0
+        || content.command.is_none()
     {
         return Err(EnvelopeError::MetadataMismatch);
     }
 
-    Ok(inner)
+    Ok(content)
 }
 
-fn derive_key(passphrase: &str, group: u32) -> Result<[u8; KEY_LEN], EnvelopeError> {
-    let cache_key = (group, passphrase.to_owned());
+fn envelope_aad(
+    version: i32,
+    group: &[u8],
+    transport_uid: &str,
+    snapshot_key: &[u8],
+    snapshot_visible: bool,
+    expires_at: u64,
+) -> Vec<u8> {
+    let mut aad =
+        Vec::with_capacity(4 + group.len() + transport_uid.len() + snapshot_key.len() + 9);
+    aad.extend_from_slice(&version.to_be_bytes());
+    aad.extend_from_slice(group);
+    aad.extend_from_slice(transport_uid.as_bytes());
+    aad.extend_from_slice(snapshot_key);
+    aad.push(u8::from(snapshot_visible));
+    aad.extend_from_slice(&expires_at.to_be_bytes());
+    aad
+}
+
+fn derive_key(passphrase: &str, group: GroupId) -> Result<Zeroizing<[u8; KEY_LEN]>, EnvelopeError> {
+    let passphrase_fingerprint: [u8; 32] = Blake2s256::digest(passphrase.as_bytes()).into();
+    let cache_key = GroupKeyCacheId {
+        group,
+        passphrase_fingerprint,
+    };
     if let Ok(cache) = KEY_CACHE.read()
         && let Some(key) = cache.get(&cache_key)
     {
-        return Ok(*key);
+        return Ok(Zeroizing::new(**key));
     }
 
+    let mut salt_material = Blake2s256::new();
+    salt_material.update(b"felrax-group-v1");
+    salt_material.update(group.to_be_bytes());
+    let digest = salt_material.finalize();
     let mut salt = [0u8; 16];
-    salt[..12].copy_from_slice(b"felrax-group");
-    salt[12..].copy_from_slice(&group.to_le_bytes());
-    let mut key = [0u8; KEY_LEN];
-    Argon2::default()
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+    salt.copy_from_slice(&digest[..16]);
+    let key = derive_argon2id_key(passphrase.as_bytes(), &salt, 19 * 1024, 2, 1)
         .map_err(|_| EnvelopeError::Encrypt)?;
     if let Ok(mut cache) = KEY_CACHE.write() {
-        cache.insert(cache_key, key);
+        cache.insert(cache_key, Zeroizing::new(*key));
     }
     Ok(key)
+}
+
+pub(crate) fn forget_group_key(group: GroupId) {
+    if let Ok(mut cache) = KEY_CACHE.write() {
+        cache.retain(|cache_id, _| cache_id.group != group);
+    }
+}
+
+pub(crate) fn clear_group_key_cache() {
+    if let Ok(mut cache) = KEY_CACHE.write() {
+        cache.clear();
+    }
 }
 
 #[cfg(test)]
@@ -193,7 +212,7 @@ mod tests {
     use super::*;
     use crate::{
         envelope::EnvelopeBuilder,
-        felrax_message::{Command, command::Cmd},
+        felrax_message::{Command, Version, command::Cmd},
         profile::Identity,
     };
 
@@ -203,20 +222,31 @@ mod tests {
         let original = EnvelopeBuilder::command(
             &identity,
             42,
+            1,
             Command {
                 cmd: Some(Cmd::RemoveFeature(crate::felrax_message::RemoveFeature {
                     uid: "feature-1".into(),
                 })),
             },
         );
-        let encrypted =
-            encrypt_group_envelope(original.clone(), "correct horse battery staple").unwrap();
+        let encrypted = encrypt_group_envelope(
+            original.clone(),
+            Version::Version1.into(),
+            42,
+            "correct horse battery staple",
+        )
+        .unwrap();
 
         assert!(matches!(encrypted.body, Some(envelope::Body::Encrypted(_))));
+        assert_ne!(encrypted.transport_uid, original.message_uid);
         assert_eq!(
             decrypt_group_envelope(&encrypted, "correct horse battery staple").unwrap(),
             original
         );
         assert!(decrypt_group_envelope(&encrypted, "wrong passphrase").is_err());
+
+        let mut rerouted = encrypted;
+        rerouted.transport_uid.push('x');
+        assert!(decrypt_group_envelope(&rerouted, "correct horse battery staple").is_err());
     }
 }

@@ -1,20 +1,35 @@
-use rand::Rng;
+use ed25519_dalek::SigningKey;
+use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Identity {
     pub uid: String,
     pub callsign: String,
+    pub(crate) signing_secret: [u8; 32],
+    pub(crate) sequence_reservation: u64,
 }
 
 impl Identity {
     pub fn generate() -> Self {
-        let uid = generate_uid();
+        let signing_secret = generate_signing_secret();
+        let uid = uid_for_public_key(
+            &SigningKey::from_bytes(&signing_secret)
+                .verifying_key()
+                .to_bytes(),
+        );
 
         Self {
             callsign: generate_callsign(&uid),
             uid,
+            signing_secret,
+            sequence_reservation: 1,
         }
+    }
+
+    pub(crate) fn signing_key(&self) -> SigningKey {
+        SigningKey::from_bytes(&self.signing_secret)
     }
 }
 
@@ -30,10 +45,15 @@ fn generate_callsign(uid: &str) -> String {
     format!("{prefix}{suffix}")
 }
 
-fn generate_uid() -> String {
-    let mut rng = rand::rng();
+fn generate_signing_secret() -> [u8; 32] {
+    let mut secret = [0u8; 32];
+    rand::rng().fill_bytes(&mut secret);
+    secret
+}
 
-    let bytes: [u8; 8] = rng.random();
-
-    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+pub(crate) fn uid_for_public_key(public_key: &[u8; 32]) -> String {
+    public_key
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

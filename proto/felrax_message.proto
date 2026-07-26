@@ -14,17 +14,25 @@ enum Version {
 
 message Envelope {
   Version version = 1;
-  string uid = 2;
-  google.protobuf.Timestamp ts = 3;
-  string sender_uid = 4;
-  uint32 group = 5;
+  string transport_uid = 2;
+  bytes group_id = 3;
 
   oneof body {
-    Command command = 10;
-    Event event = 11;
-    Ack ack = 12;
-    EncryptedPayload encrypted = 13;
+    EncryptedPayload encrypted = 10;
+    Ack ack = 11;
+    // Local plugin-to-host state. Never persisted or published to the network.
+    ReplayStatus replay_status = 12;
   }
+}
+
+message EncryptedEnvelopeContent {
+  string message_uid = 1;
+  google.protobuf.Timestamp sent_at = 2;
+  string sender_uid = 3;
+  bytes signer_public_key = 4;
+  uint64 sequence = 5;
+  Command command = 6;
+  bytes signature = 7;
 }
 
 message EncryptedPayload {
@@ -40,6 +48,11 @@ message Ack {
   bool ok = 2;
 }
 
+message ReplayStatus {
+  bool active = 1;
+  uint64 scanned = 2;
+}
+
 message Command {
   oneof cmd {
     AddFeature add_feature = 1;
@@ -50,19 +63,6 @@ message Command {
     SendPicture send_picture = 6;
     UpdateStream update_stream = 7;
     PublishWebRtcSignal publish_webrtc_signal = 8;
-  }
-}
-
-message Event {
-  oneof ev {
-    FeatureAdded feature_added = 1;
-    FeatureUpdated feature_updated = 2;
-    FeatureRemoved feature_removed = 3;
-    PliUpdated pli_updated = 4;
-    ChatMessageSent chat_message_sent = 5;
-    PictureSent picture_sent = 6;
-    StreamUpdated stream_updated = 7;
-    WebRtcSignalPublished webrtc_signal_published = 8;
   }
 }
 
@@ -90,18 +90,6 @@ message UpdateFeature {
 }
 
 message RemoveFeature {
-  string uid = 1;
-}
-
-message FeatureAdded {
-  Feature feature = 1;
-}
-
-message FeatureUpdated {
-  Feature feature = 1;
-}
-
-message FeatureRemoved {
   string uid = 1;
 }
 
@@ -144,10 +132,6 @@ message UpdatePli {
   Pli location = 1;
 }
 
-message PliUpdated {
-  Pli location = 1;
-}
-
 message Pli {
   string uid = 1;
   string callsign = 2;
@@ -170,15 +154,7 @@ message SendChatMessage {
   ChatMessage message = 1;
 }
 
-message ChatMessageSent {
-  ChatMessage message = 1;
-}
-
 message UpdateStream {
-  StreamAnnounce stream = 1;
-}
-
-message StreamUpdated {
   StreamAnnounce stream = 1;
 }
 
@@ -186,15 +162,7 @@ message PublishWebRtcSignal {
   WebRtcSignal signal = 1;
 }
 
-message WebRtcSignalPublished {
-  WebRtcSignal signal = 1;
-}
-
 message SendPicture {
-  Picture picture = 1;
-}
-
-message PictureSent {
   Picture picture = 1;
 }
 
@@ -255,12 +223,55 @@ enum PictureFormat {
 }
 
 message FetchRequest {
-  uint64 since_unix_ms = 1;
-  uint32 limit = 2;
+  // Fetch cursors are opaque storage positions. The server does not inspect
+  // envelope contents or assign semantic meaning to them.
+  uint64 after_cursor = 1;
+  uint64 before_cursor = 2;
+  uint32 limit = 3;
+  bool newest_first = 4;
+}
+
+message StoredEnvelope {
+  uint64 cursor = 1;
+  Envelope envelope = 2;
+}
+
+message FetchPage {
+  string store_id = 1;
+  uint64 high_watermark = 2;
+  repeated StoredEnvelope items = 3;
+  bool has_more = 4;
+}
+
+message ReplayCache {
+  string store_id = 1;
+  uint64 cursor = 2;
+  repeated Envelope snapshot = 3;
+}
+
+message LocalMapObject {
+  string object_id = 1;
+  uint64 created_at = 2;
+  uint64 updated_at = 3;
+  string sender_uid = 4;
+  repeated bytes group_id = 5;
+  bool internal = 6;
+  uint64 encoded_size = 7;
+
+  oneof payload {
+    Feature feature = 10;
+    Pli pli = 11;
+  }
+}
+
+message LocalMapBatch {
+  uint32 version = 1;
+  repeated LocalMapObject upserts = 2;
+  repeated string removed_ids = 3;
 }
 
 service FelraxBus {
   rpc Stream(stream Envelope) returns (stream Envelope);
   rpc Send(Envelope) returns (Ack);
-  rpc Fetch(FetchRequest) returns (stream Envelope);
+  rpc Fetch(FetchRequest) returns (FetchPage);
 }

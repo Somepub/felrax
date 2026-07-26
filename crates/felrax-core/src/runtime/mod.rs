@@ -36,6 +36,7 @@ pub enum RuntimeCommand {
 pub struct RuntimeSnapshot {
     pub tick: u64,
     pub last_tick_ms: u128,
+    pub local_restore_remaining: usize,
 }
 
 #[derive(Clone)]
@@ -99,6 +100,7 @@ impl RuntimeHandle {
 pub(crate) struct RuntimeShared {
     pub(crate) command_rx: crossbeam_channel::Receiver<RuntimeCommand>,
     pub(crate) wake_rx: crossbeam_channel::Receiver<()>,
+    pub(crate) wake_tx: crossbeam_channel::Sender<()>,
     pub(crate) snapshot: Arc<RwLock<RuntimeSnapshot>>,
     pub(crate) running: Arc<AtomicBool>,
     pub(crate) started_at: Instant,

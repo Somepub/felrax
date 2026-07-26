@@ -13,10 +13,14 @@ use eframe::egui::{
     Ui, vec2,
 };
 use felrax_core::{
-    dispatcher::DispatcherHandle, felrax_message::StreamTransport, map::CameraInput,
+    dispatcher::DispatcherHandle,
+    felrax_message::StreamTransport,
+    group::{Group, GroupId},
+    map::CameraInput,
     profile::ProfileStoreHandle,
 };
 use receive::{RgbaFrame, StreamPanel};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -151,6 +155,7 @@ pub struct CameraPanel {
     quality: QualityPreset,
     tab: CameraTab,
     route_mode: RouteMode,
+    selected_groups: HashSet<GroupId>,
 
     streaming: bool,
     preview_open: bool,
@@ -187,6 +192,7 @@ impl CameraPanel {
             quality: QualityPreset::Speed,
             tab: CameraTab::Stream,
             route_mode: RouteMode::Public,
+            selected_groups: HashSet::new(),
 
             streaming: false,
             preview_open: true,
@@ -242,6 +248,7 @@ impl CameraPanel {
         let mut toggle_stream = false;
         let response = if self.tab == CameraTab::Stream {
             let streaming = self.streaming;
+            let can_start = streaming || !self.selected_groups.is_empty();
             shell.show_with_footer(
                 ui,
                 |ui, theme| self.show_body(ui, theme),
@@ -256,7 +263,15 @@ impl CameraPanel {
                     } else {
                         Color32::from_rgb(60, 160, 60)
                     };
-                    toggle_stream = stream_button(ui, theme, label, color);
+                    toggle_stream = stream_button(ui, theme, label, color, can_start);
+                    if !streaming && !can_start {
+                        ui.add_space(S4);
+                        ui.label(
+                            RichText::new("Select at least one TX channel to start streaming.")
+                                .size(FS)
+                                .color(theme.text_muted),
+                        );
+                    }
                 },
             )
         } else {
@@ -322,6 +337,10 @@ impl CameraPanel {
 
             ui.add_space(S14);
 
+            self.group_selection(ui, theme);
+
+            ui.add_space(S14);
+
             ComponentLayout::section_title(ui, theme, "FPS");
             ui.add_space(S4);
 
@@ -382,6 +401,64 @@ impl CameraPanel {
 
         if self.streaming {
             self.preview_section(ui, theme);
+        }
+    }
+
+    fn group_selection(&mut self, ui: &mut Ui, theme: UiTheme) {
+        ComponentLayout::section_title(ui, theme, "Send to channels");
+        ui.add_space(S4);
+
+        let mut groups = {
+            let profile = self.profile_store.profile();
+            let profile = profile.read();
+            profile.groups.entries.values().cloned().collect::<Vec<_>>()
+        };
+        groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+        let valid = groups
+            .iter()
+            .filter(|group| camera_group_available(group))
+            .map(|group| group.id)
+            .collect::<HashSet<_>>();
+        if !self.streaming {
+            self.selected_groups.retain(|id| valid.contains(id));
+        }
+
+        if groups.is_empty() {
+            ui.label(
+                RichText::new("No secure channels. Create one in Groups first.")
+                    .size(FS)
+                    .color(theme.text_muted),
+            );
+            return;
+        }
+
+        for group in groups {
+            let available = camera_group_available(&group);
+            let selected = self.selected_groups.contains(&group.id);
+            let enabled = available && !self.streaming;
+            let mut checked = selected;
+            let response = ui.add_enabled(
+                enabled,
+                eframe::egui::Checkbox::new(&mut checked, &group.name),
+            );
+
+            if enabled && checked != selected {
+                if checked {
+                    self.selected_groups.insert(group.id);
+                } else {
+                    self.selected_groups.remove(&group.id);
+                }
+            }
+            if !available {
+                response.on_hover_text(if !group.enabled {
+                    "This channel is disabled"
+                } else if !group.send {
+                    "TX is disabled for this channel"
+                } else {
+                    "This channel has no passphrase"
+                });
+            }
         }
     }
 
@@ -478,6 +555,9 @@ impl CameraPanel {
     }
 
     fn start_streaming(&mut self) {
+        if self.selected_groups.is_empty() {
+            return;
+        }
         self.streaming = true;
 
         if self.preview_open {
@@ -486,6 +566,7 @@ impl CameraPanel {
 
         self.dispatcher
             .dispatch_camera(CameraInput::StartStreaming {
+                groups: self.selected_groups.iter().copied().collect(),
                 transport: self.route_mode.transport(),
                 width: self.width as u32,
                 height: self.height as u32,
@@ -570,10 +651,21 @@ impl CameraPanel {
     }
 }
 
-fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+fn camera_group_available(group: &Group) -> bool {
+    group.enabled && group.send && !group.passphrase.is_empty()
+}
 
-    let fill = if response.hovered() {
+fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32, enabled: bool) -> bool {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), sense);
+
+    let fill = if !enabled {
+        color.gamma_multiply(0.3)
+    } else if response.hovered() {
         Color32::from_rgb(
             (color.r() as f32 * 0.85) as u8,
             (color.g() as f32 * 0.85) as u8,
@@ -593,5 +685,5 @@ fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32) -> b
         Color32::WHITE,
     );
 
-    response.clicked()
+    enabled && response.clicked()
 }

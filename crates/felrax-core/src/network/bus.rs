@@ -1,11 +1,10 @@
 use crate::{
     envelope::EnvelopeError,
-    felrax_message::{Ack, Envelope, Version, envelope},
-    group::UNSET,
+    felrax_message::{Ack, Envelope, ReplayStatus, Version, envelope},
+    group::{UNSET, encode_group_id},
     network::NetworkError,
-    time::now_ts,
 };
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use log::{debug, error};
 use parking_lot::RwLock;
 use prost::Message;
@@ -22,15 +21,13 @@ struct Inner {
     tx_outbound: Sender<Vec<u8>>,
     rx_outbound: Receiver<Vec<u8>>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
+    replay_status: RwLock<ReplayStatus>,
 }
 
 impl NetworkBus {
     pub fn new() -> Self {
-        let (tx_inbound, rx_inbound) = unbounded::<Envelope>();
-        // IPC consumers may pause while Android is backgrounded or a desktop plugin
-        // reconnects. Keep the outbound spool lossless so a temporary pause cannot
-        // fill a small channel and silently stop PLI/location delivery.
-        let (tx_outbound, rx_outbound) = unbounded::<Vec<u8>>();
+        let (tx_inbound, rx_inbound) = bounded::<Envelope>(4_096);
+        let (tx_outbound, rx_outbound) = bounded::<Vec<u8>>(65_536);
 
         Self {
             inner: Arc::new(Inner {
@@ -39,6 +36,7 @@ impl NetworkBus {
                 tx_outbound,
                 rx_outbound,
                 on_wake: RwLock::new(None),
+                replay_status: RwLock::new(ReplayStatus::default()),
             }),
         }
     }
@@ -69,11 +67,8 @@ impl NetworkBus {
     fn encode_ack(&self, uid: &str, ok: bool) -> Vec<u8> {
         let env = Envelope {
             version: Version::Version1 as i32,
-            uid: uid.to_string(),
-            ts: Some(now_ts()),
-            sender_uid: "host".to_string(),
-            group: UNSET,
-
+            transport_uid: uid.to_string(),
+            group_id: encode_group_id(UNSET),
             body: Some(envelope::Body::Ack(Ack {
                 uid: uid.to_string(),
                 ok,
@@ -98,35 +93,45 @@ impl NetworkBus {
         };
 
         debug!(
-            "Received envelope uid={} group={} body={}",
-            env.uid,
-            env.group,
+            "Received envelope uid={} group={:?} body={}",
+            env.transport_uid,
+            env.group_id,
             body_kind(&env)
         );
 
         match env.body.as_ref() {
-            Some(envelope::Body::Command(_) | envelope::Body::Encrypted(_)) => {}
-
+            Some(envelope::Body::Encrypted(_)) => {}
+            Some(envelope::Body::ReplayStatus(status)) => {
+                *self.inner.replay_status.write() = status.clone();
+            }
             _ => {
                 error!("Invalid envelope body: {:?}", env.body);
 
-                return self.encode_ack(&env.uid, false);
+                return self.encode_ack(&env.transport_uid, false);
             }
         }
 
         if self.inner.tx_inbound.send(env.clone()).is_err() {
             error!("Failed to queue inbound envelope");
 
-            return self.encode_ack(&env.uid, false);
+            return self.encode_ack(&env.transport_uid, false);
         }
 
         self.wake();
 
-        self.encode_ack(&env.uid, true)
+        self.encode_ack(&env.transport_uid, true)
     }
 
     pub fn try_recv_inbound(&self) -> Option<Envelope> {
         self.inner.rx_inbound.try_recv().ok()
+    }
+
+    pub fn has_inbound(&self) -> bool {
+        !self.inner.rx_inbound.is_empty()
+    }
+
+    pub fn replay_status(&self) -> ReplayStatus {
+        self.inner.replay_status.read().clone()
     }
 }
 
@@ -134,21 +139,24 @@ impl NetworkBus {
 impl NetworkBus {
     pub fn send_envelope(&self, env: Envelope) {
         debug!(
-            "Sending envelope uid={} group={} body={}",
-            env.uid,
-            env.group,
+            "Sending envelope uid={} group={:?} body={}",
+            env.transport_uid,
+            env.group_id,
             body_kind(&env)
         );
 
         match self.encode_envelope(&env) {
             Ok(bytes) => {
                 if let Err(err) = self.inner.tx_outbound.send(bytes) {
-                    error!("Failed to queue outbound envelope {}: {}", env.uid, err);
+                    error!(
+                        "Failed to queue outbound envelope {}: {}",
+                        env.transport_uid, err
+                    );
                 }
             }
 
             Err(err) => {
-                error!("Failed to encode envelope {}: {}", env.uid, err);
+                error!("Failed to encode envelope {}: {}", env.transport_uid, err);
             }
         }
     }
@@ -160,10 +168,9 @@ impl NetworkBus {
 
 fn body_kind(env: &Envelope) -> &'static str {
     match env.body.as_ref() {
-        Some(envelope::Body::Command(_)) => "command",
-        Some(envelope::Body::Event(_)) => "event",
         Some(envelope::Body::Ack(_)) => "ack",
         Some(envelope::Body::Encrypted(_)) => "encrypted",
+        Some(envelope::Body::ReplayStatus(_)) => "replay_status",
         None => "none",
     }
 }
@@ -172,20 +179,14 @@ fn body_kind(env: &Envelope) -> &'static str {
 mod tests {
     use super::*;
     use crate::felrax_message::{EncryptedPayload, Version};
-    use prost_types::Timestamp;
 
     #[test]
     fn encrypted_plugin_envelope_reaches_inbound_queue() {
         let bus = NetworkBus::new();
         let envelope = Envelope {
             version: Version::Version1 as i32,
-            uid: "encrypted-test".to_owned(),
-            ts: Some(Timestamp {
-                seconds: 1,
-                nanos: 0,
-            }),
-            sender_uid: "peer".to_owned(),
-            group: 42,
+            transport_uid: "encrypted-test".to_owned(),
+            group_id: encode_group_id(42),
             body: Some(envelope::Body::Encrypted(EncryptedPayload {
                 nonce: vec![1; 24],
                 ciphertext: vec![2; 32],
@@ -205,15 +206,37 @@ mod tests {
     }
 
     #[test]
+    fn replay_status_updates_loading_state_and_wakes_runtime() {
+        let bus = NetworkBus::new();
+        let envelope = Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: "replay-status-test".to_owned(),
+            group_id: encode_group_id(UNSET),
+            body: Some(envelope::Body::ReplayStatus(ReplayStatus {
+                active: true,
+                scanned: 1_000,
+            })),
+        };
+
+        let ack =
+            Envelope::decode(bus.receive_bytes(&envelope.encode_to_vec()).as_slice()).unwrap();
+        assert!(matches!(
+            ack.body,
+            Some(envelope::Body::Ack(Ack { ok: true, .. }))
+        ));
+        assert!(bus.replay_status().active);
+        assert_eq!(bus.replay_status().scanned, 1_000);
+        assert_eq!(bus.try_recv_inbound().unwrap(), envelope);
+    }
+
+    #[test]
     fn outbound_queue_does_not_drop_after_sixty_four_messages() {
         let bus = NetworkBus::new();
         for index in 0..256 {
             bus.send_envelope(Envelope {
                 version: Version::Version1 as i32,
-                uid: format!("outbound-{index}"),
-                ts: None,
-                sender_uid: "self".to_owned(),
-                group: 42,
+                transport_uid: format!("outbound-{index}"),
+                group_id: encode_group_id(42),
                 body: Some(envelope::Body::Encrypted(EncryptedPayload {
                     nonce: vec![1; 24],
                     ciphertext: vec![2; 32],
