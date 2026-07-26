@@ -10,8 +10,8 @@ use crate::{
         },
         state::{UiState, UiStateHandle},
         widgets::{
-            Chat, GroupSendWidget, Info, MenuToolbar, ScaleBar, SmartSidebarWidget,
-            SmartSidebarWidgetResult,
+            Chat, GroupSendWidget, Info, LoadingIndicator, MenuToolbar, ScaleBar,
+            SmartSidebarWidget, SmartSidebarWidgetResult,
         },
     },
     util::polling,
@@ -248,6 +248,14 @@ impl FelraxUi {
 
         let panel_open = self.menu_state.read().active_panel().is_some();
         Info::new(current_gps, identity).show(ui, panel_open);
+
+        let snapshot = self.runtime.snapshot();
+        let replay = self.runtime.context().network.replay_status();
+        if snapshot.local_restore_remaining > 0 {
+            LoadingIndicator::show(ui, "Loading saved map…");
+        } else if replay.active {
+            LoadingIndicator::show(ui, "Syncing map history…");
+        }
 
         {
             let map = self.map_state.map();

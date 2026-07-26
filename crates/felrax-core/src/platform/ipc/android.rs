@@ -50,7 +50,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
     mut env: JNIEnv,
     _class: JClass,
     signal_type: i32,
-    from_uid: JString,
+    _from_uid: JString,
     to_uid: JString,
     payload: JString,
 ) {
@@ -59,11 +59,6 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             return;
         };
 
-        let bus = &ctx.network;
-        let from: String = env
-            .get_string(&from_uid)
-            .map(|s| s.into())
-            .unwrap_or_default();
         let to: String = env
             .get_string(&to_uid)
             .map(|s| s.into())
@@ -73,13 +68,12 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             .map(|s| s.into())
             .unwrap_or_default();
 
-        use crate::felrax_message::{
-            Command, Envelope, PublishWebRtcSignal, Version, WebRtcSignal, WebRtcSignalType,
-            command, envelope,
+        use crate::{
+            envelope::{EnvelopeBuilder, encrypt_group_envelope},
+            felrax_message::{Version, WebRtcSignal, WebRtcSignalType},
         };
-        use prost::Message;
-        use prost_types::Timestamp;
         use std::time::{SystemTime, UNIX_EPOCH};
+        use zeroize::Zeroizing;
 
         let d = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -91,29 +85,39 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             _ => WebRtcSignalType::Leave,
         };
 
-        let env_msg = Envelope {
-            version: Version::Version1 as i32,
-            uid: uuid::Uuid::new_v4().to_string(),
-            ts: Some(Timestamp {
-                seconds: d.as_secs() as i64,
-                nanos: 0,
-            }),
-            sender_uid: from.clone(),
-            group: 0,
-            body: Some(envelope::Body::Command(Command {
-                cmd: Some(command::Cmd::PublishWebrtcSignal(PublishWebRtcSignal {
-                    signal: Some(WebRtcSignal {
-                        from_uid: from,
-                        to_uid: to,
-                        r#type: sig_type as i32,
-                        payload: pay,
-                        ts_ms: d.as_millis() as i64,
-                    }),
-                })),
-            })),
+        let (identity, destinations) = {
+            let profile = ctx.profile.read();
+            let identity = profile.identity.clone();
+            let destinations = crate::camera::android::stream_groups()
+                .into_iter()
+                .filter_map(|group_id| {
+                    profile
+                        .groups
+                        .send_group(group_id)
+                        .map(|group| (group.id, Zeroizing::new(group.passphrase.clone())))
+                })
+                .collect::<Vec<_>>();
+            (identity, destinations)
+        };
+        let signal = WebRtcSignal {
+            from_uid: identity.uid.clone(),
+            to_uid: to,
+            r#type: sig_type as i32,
+            payload: pay,
+            ts_ms: d.as_millis() as i64,
         };
 
-        bus.send_envelope(env_msg);
+        for (group, passphrase) in destinations {
+            let sequence = ctx.profile_store.next_sequence();
+            let content =
+                EnvelopeBuilder::webrtc_signal_command(&identity, group, sequence, signal.clone());
+            match encrypt_group_envelope(content, Version::Version1.into(), group, &passphrase) {
+                Ok(envelope) => ctx.network.send_envelope(envelope),
+                Err(error) => {
+                    log::error!("Failed to encrypt WebRTC signal for group {group}: {error}");
+                }
+            }
+        }
     }));
 
     if result.is_err() {

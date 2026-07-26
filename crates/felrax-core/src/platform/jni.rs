@@ -16,12 +16,6 @@ struct AndroidJni {
 
 static JNI: OnceLock<RwLock<AndroidJni>> = OnceLock::new();
 
-/// Initializes the process-wide Android JNI context.
-///
-/// Calling this again replaces the Activity reference while preserving the
-/// process-wide JVM. Android can destroy and recreate the NativeActivity while
-/// a foreground service keeps this process alive, so retaining the first
-/// Activity would leave every later JNI UI call targeting a dead Activity.
 pub fn init(app: &AndroidApp) -> JniResult<()> {
     let vm = unsafe {
         Arc::new(

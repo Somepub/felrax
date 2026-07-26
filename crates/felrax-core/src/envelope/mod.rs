@@ -1,8 +1,13 @@
 pub mod builder;
 mod crypto;
+mod replay;
+mod signature;
 
 pub use builder::EnvelopeBuilder;
+pub(crate) use crypto::{clear_group_key_cache, forget_group_key};
 pub use crypto::{decrypt_group_envelope, encrypt_group_envelope};
+pub use replay::ReplayGuard;
+pub use signature::{sign_encrypted_content, verify_encrypted_content_signature};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -63,4 +68,10 @@ pub enum EnvelopeError {
 
     #[error("Invalid encrypted envelope nonce")]
     InvalidNonce,
+
+    #[error("Invalid envelope group identifier")]
+    InvalidGroup,
+
+    #[error("Invalid or missing envelope signature")]
+    InvalidSignature,
 }

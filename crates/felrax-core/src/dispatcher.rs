@@ -84,7 +84,7 @@ pub struct Dispatcher {
 
 impl Dispatcher {
     pub fn new(controller: MapController) -> Self {
-        let (tx, rx) = crossbeam_channel::unbounded();
+        let (tx, rx) = crossbeam_channel::bounded(8_192);
 
         let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
 
@@ -127,12 +127,41 @@ impl Dispatcher {
         !self.rx.is_empty()
     }
 
-    pub fn process_queued(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
-        let mut result = ControllerResult::unchanged();
+    pub fn has_local_restore(&self) -> bool {
+        self.controller.has_local_restore()
+    }
 
-        while let Ok(event) = self.rx.try_recv() {
+    pub fn local_restore_remaining(&self) -> usize {
+        self.controller.local_restore_remaining()
+    }
+
+    pub fn restore_local_page(
+        &mut self,
+        map: &mut Map,
+        limit: usize,
+        max_duration: std::time::Duration,
+    ) -> Result<ControllerResult, MapError> {
+        self.controller.restore_local_page(map, limit, max_duration)
+    }
+
+    pub fn process_queued(
+        &mut self,
+        map: &mut Map,
+        limit: usize,
+        max_duration: std::time::Duration,
+    ) -> Result<ControllerResult, MapError> {
+        let mut result = ControllerResult::unchanged();
+        let started = web_time::Instant::now();
+
+        for _ in 0..limit {
+            let Ok(event) = self.rx.try_recv() else {
+                break;
+            };
             let current = self.process(map, event)?;
             result.merge(current);
+            if started.elapsed() >= max_duration {
+                break;
+            }
         }
 
         Ok(result)

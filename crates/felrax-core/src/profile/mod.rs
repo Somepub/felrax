@@ -5,6 +5,7 @@ mod storage;
 
 pub use groups::Groups;
 pub use identity::Identity;
+pub(crate) use identity::uid_for_public_key;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{LocationSource, ReportingRate, ScreenOrientation, Settings};

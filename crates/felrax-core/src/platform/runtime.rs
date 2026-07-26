@@ -95,7 +95,7 @@ fn init_platform_with_store(
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
 
-    let controller = MapController::new(profile.clone());
+    let controller = MapController::new(profile_store.clone());
     let dispatcher = Dispatcher::new(controller);
 
     let gps = if config.gps {

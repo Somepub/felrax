@@ -12,10 +12,12 @@ use eframe::egui::{
     Align, Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense,
     Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
+use felrax_core::group::GroupId;
 use felrax_core::group::invite::{
     InviteCredentials, InviteError, InviteKind, decrypt_invite, encrypt_invite, invite_kind,
 };
 use felrax_core::profile::ProfileStoreHandle;
+use zeroize::{Zeroize, Zeroizing};
 
 const MIN_PASSPHRASE_LENGTH: usize = 16;
 const QR_INVITE_VALID_SECS: u64 = 10 * 60;
@@ -40,13 +42,20 @@ enum JoinMode {
 pub struct GroupsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
-    qr_group_id: Option<u32>,
+    qr_group_id: Option<GroupId>,
     join_mode: Option<JoinMode>,
     join_payload: String,
     join_password: String,
     join_pin: String,
     join_error: Option<String>,
     pending_delete: Option<String>,
+}
+
+impl Drop for GroupsPanel {
+    fn drop(&mut self) {
+        self.join_password.zeroize();
+        self.join_pin.zeroize();
+    }
 }
 
 impl GroupsPanel {
@@ -146,8 +155,9 @@ impl GroupsPanel {
                     name,
                     passphrase,
                     pin,
+                    group_id,
                 } => {
-                    let group_id = groups.add(name, passphrase);
+                    let group_id = groups.add_with_id(group_id, name, passphrase);
                     if let Some(group) = groups
                         .entries
                         .values_mut()
@@ -157,8 +167,8 @@ impl GroupsPanel {
                     }
                     self.join_mode = None;
                     self.join_payload.clear();
-                    self.join_password.clear();
-                    self.join_pin.clear();
+                    self.join_password.zeroize();
+                    self.join_pin.zeroize();
                     self.join_error = None;
                     changed = true;
                 }
@@ -179,11 +189,11 @@ impl GroupsPanel {
             .ctx()
             .data(|data| data.get_temp(new_name_id).unwrap_or_default());
 
-        let mut new_pass: String = ui.ctx().data_mut(|data| {
+        let mut new_pass: Zeroizing<String> = ui.ctx().data_mut(|data| {
             if let Some(pass) = data.get_temp(new_pass_id) {
                 pass
             } else {
-                let pass = generate_passphrase(24);
+                let pass = Zeroizing::new(generate_passphrase(24));
                 data.insert_temp(new_pass_id, pass.clone());
                 pass
             }
@@ -269,10 +279,10 @@ impl GroupsPanel {
                 input.key_pressed(Key::Enter) && input.modifiers == Modifiers::NONE && can_add
             })
         {
-            groups.add(&trimmed, &new_pass);
+            groups.add(&trimmed, &*new_pass);
 
             new_name.clear();
-            new_pass = generate_passphrase(24);
+            new_pass = Zeroizing::new(generate_passphrase(24));
             show_pass = false;
 
             ui.ctx()
@@ -300,8 +310,8 @@ impl GroupsPanel {
                     Ok(()) => {
                         self.join_mode = Some(JoinMode::Qr);
                         self.join_payload.clear();
-                        self.join_password.clear();
-                        self.join_pin.clear();
+                        self.join_password.zeroize();
+                        self.join_pin.zeroize();
                         self.join_error = None;
                     }
                     Err(error) => self.join_error = Some(error),
@@ -310,8 +320,8 @@ impl GroupsPanel {
             if secondary_action_button(ui, theme, width, UiIcon::Upload, "Import file") {
                 self.join_mode = Some(JoinMode::File);
                 self.join_payload.clear();
-                self.join_password.clear();
-                self.join_pin.clear();
+                self.join_password.zeroize();
+                self.join_pin.zeroize();
                 self.join_error = None;
                 match platform_invites::open_encfx_file() {
                     Ok(Some(contents)) => self.join_payload = contents,
@@ -961,12 +971,12 @@ fn show_qr_view(
     let qr_cache_id = Id::new(("group_share_qr_ciphertext", &group.name));
     let export_status_id = Id::new(("group_share_export_status", &group.name));
     let mut pass_edit = ui.ctx().data_mut(|data| {
-        data.get_temp::<String>(pass_edit_id)
-            .unwrap_or_else(|| generate_passphrase(24))
+        data.get_temp::<Zeroizing<String>>(pass_edit_id)
+            .unwrap_or_else(|| Zeroizing::new(generate_passphrase(24)))
     });
     let mut pin_edit = ui.ctx().data_mut(|data| {
-        data.get_temp::<String>(pin_edit_id)
-            .unwrap_or_else(|| group.verification_pin())
+        data.get_temp::<Zeroizing<String>>(pin_edit_id)
+            .unwrap_or_else(|| Zeroizing::new(group.verification_pin()))
     });
     let now = felrax_core::time::now_ts().seconds.max(0) as u64;
     let mut qr_expires_at = ui.ctx().data_mut(|data| {
@@ -1016,12 +1026,7 @@ fn show_qr_view(
                     group_id: group.id,
                     expires_at: qr_expires_at,
                 };
-                let fingerprint = format!(
-                    "{}:{}:{}",
-                    group.id,
-                    group.verification_pin(),
-                    qr_expires_at
-                );
+                let fingerprint = format!("{}:{}", group.id, qr_expires_at);
                 let invite = ui.ctx().data_mut(|data| {
                     if let Some((cached_fingerprint, encoded)) =
                         data.get_temp::<(String, String)>(qr_cache_id)
@@ -1083,7 +1088,7 @@ fn show_qr_view(
                     ui.add_space(S6);
                     let response = ui.add_sized(
                         [96.0, 28.0],
-                        TextEdit::singleline(&mut pin_edit)
+                        TextEdit::singleline(&mut *pin_edit)
                             .id(pin_edit_id)
                             .font(eframe::egui::TextStyle::Monospace)
                             .horizontal_align(Align::Center)
@@ -1093,6 +1098,8 @@ fn show_qr_view(
                     if response.changed() && pin_edit.len() == 8 {
                         group.pin.clone_from(&pin_edit);
                         qr_expires_at = now + QR_INVITE_VALID_SECS;
+                        ui.ctx()
+                            .data_mut(|data| data.remove::<(String, String)>(qr_cache_id));
                         credentials_changed = true;
                     }
                     if ui
@@ -1103,9 +1110,11 @@ fn show_qr_view(
                         .on_hover_text("Generate a new PIN and QR code")
                         .clicked()
                     {
-                        pin_edit = felrax_core::group::Group::generate_pin();
+                        pin_edit = Zeroizing::new(felrax_core::group::Group::generate_pin());
                         group.pin.clone_from(&pin_edit);
                         qr_expires_at = now + QR_INVITE_VALID_SECS;
+                        ui.ctx()
+                            .data_mut(|data| data.remove::<(String, String)>(qr_cache_id));
                         credentials_changed = true;
                     }
                 });
@@ -1161,7 +1170,7 @@ fn show_qr_view(
                     let field_width = (ui.available_width() - 36.0).max(100.0);
                     ui.add_sized(
                         [field_width, 34.0],
-                        TextEdit::singleline(&mut pass_edit)
+                        TextEdit::singleline(&mut *pass_edit)
                             .id(pass_edit_id)
                             .font(eframe::egui::TextStyle::Monospace),
                     );
@@ -1173,7 +1182,7 @@ fn show_qr_view(
                         .on_hover_text("Generate a strong passphrase")
                         .clicked()
                     {
-                        pass_edit = generate_passphrase(24);
+                        pass_edit = Zeroizing::new(generate_passphrase(24));
                     }
                 });
                 let file_pass_valid = pass_edit.chars().count() >= MIN_PASSPHRASE_LENGTH;
@@ -1318,6 +1327,7 @@ enum JoinResult {
         name: String,
         passphrase: String,
         pin: String,
+        group_id: GroupId,
     },
 }
 
@@ -1336,8 +1346,8 @@ fn show_join_view(
                 match result {
                     Ok(contents) => {
                         *payload = contents;
-                        password_input.clear();
-                        pin_input.clear();
+                        password_input.zeroize();
+                        pin_input.zeroize();
                         *error = None;
                     }
                     Err(message) => *error = Some(message),
@@ -1349,8 +1359,8 @@ fn show_join_view(
                 match result {
                     Ok(contents) => {
                         *payload = contents;
-                        password_input.clear();
-                        pin_input.clear();
+                        password_input.zeroize();
+                        pin_input.zeroize();
                         *error = None;
                     }
                     Err(message) => *error = Some(message),
@@ -1365,8 +1375,8 @@ fn show_join_view(
             if let Some(bytes) = file.bytes {
                 if let Ok(contents) = std::str::from_utf8(&bytes) {
                     *payload = contents.to_owned();
-                    password_input.clear();
-                    pin_input.clear();
+                    password_input.zeroize();
+                    pin_input.zeroize();
                     *error = None;
                     break;
                 }
@@ -1376,8 +1386,8 @@ fn show_join_view(
                 && let Ok(contents) = std::fs::read_to_string(path)
             {
                 *payload = contents;
-                password_input.clear();
-                pin_input.clear();
+                password_input.zeroize();
+                pin_input.zeroize();
                 *error = None;
                 break;
             }
@@ -1454,8 +1464,8 @@ fn show_join_view(
                 match platform_invites::open_encfx_file() {
                     Ok(Some(contents)) => {
                         *payload = contents;
-                        password_input.clear();
-                        pin_input.clear();
+                        password_input.zeroize();
+                        pin_input.zeroize();
                         *error = None;
                     }
                     Ok(None) => {}
@@ -1565,9 +1575,8 @@ fn show_join_view(
         *error = Some("The decrypted group credentials are invalid.".to_owned());
         return JoinResult::None;
     }
-    let actual_id = felrax_core::group::Group::group_id(&credentials.name, &credentials.passphrase);
-    if actual_id != credentials.group_id {
-        *error = Some("The encrypted invite has invalid group credentials.".to_owned());
+    if credentials.group_id == felrax_core::group::UNSET {
+        *error = Some("The encrypted invite has an invalid group identifier.".to_owned());
         return JoinResult::None;
     }
 
@@ -1575,6 +1584,7 @@ fn show_join_view(
         name: credentials.name,
         passphrase: credentials.passphrase,
         pin: pin_input.clone(),
+        group_id: credentials.group_id,
     }
 }
 

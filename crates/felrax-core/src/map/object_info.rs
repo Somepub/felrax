@@ -1,4 +1,5 @@
 use crate::felrax_message::{Feature, Pli, feature::Geom};
+use crate::group::GroupId;
 use crate::map::{lat_lon_to_web_mercator, web_mercator_to_lat_lon};
 use egui::ahash::HashMap;
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
@@ -16,7 +17,7 @@ pub struct MapObjectInfo {
     pub created_at: u64,
     pub updated_at: u64,
     pub sender_uid: String,
-    pub groups: Vec<u32>,
+    pub groups: Vec<GroupId>,
     pub internal: bool,
     pub encoded_size: usize,
     pub payload: MapObjectPayload,
@@ -118,7 +119,7 @@ impl MapObjectInfo {
         feature: Feature,
         timestamp: u64,
         sender_uid: String,
-        groups: Vec<u32>,
+        groups: Vec<GroupId>,
         internal: bool,
         envelope_size: usize,
     ) -> Self {
@@ -138,7 +139,7 @@ impl MapObjectInfo {
         pli: Pli,
         timestamp: u64,
         sender_uid: String,
-        groups: Vec<u32>,
+        groups: Vec<GroupId>,
         internal: bool,
         envelope_size: usize,
     ) -> Self {
@@ -157,7 +158,7 @@ impl MapObjectInfo {
         pli: Pli,
         timestamp: u64,
         sender_uid: String,
-        groups: Vec<u32>,
+        groups: Vec<GroupId>,
         envelope_size: usize,
     ) -> Self {
         Self::pli_with_kind(
@@ -175,7 +176,7 @@ impl MapObjectInfo {
         pli: Pli,
         timestamp: u64,
         sender_uid: String,
-        groups: Vec<u32>,
+        groups: Vec<GroupId>,
         internal: bool,
         self_marker: bool,
         envelope_size: usize,
@@ -205,7 +206,7 @@ pub struct MapObjectInfoStore {
 }
 
 impl MapObjectInfoStore {
-    pub fn add_groups(&mut self, uid: &str, groups: &[u32], envelope_size: usize) {
+    pub fn add_groups(&mut self, uid: &str, groups: &[GroupId], envelope_size: usize) {
         let Some(info) = self.entries.get_mut(uid) else {
             return;
         };

@@ -1,21 +1,94 @@
-use crate::felrax_message::Envelope;
-use crate::felrax_message::FetchRequest;
 use crate::felrax_message::felrax_bus_client::FelraxBusClient;
-use crate::felrax_message::{command, envelope, event};
+use crate::felrax_message::{Envelope, FetchRequest, ReplayCache, envelope};
 
 use anyhow::{Context, Result};
 use log::{error, info, warn};
-use std::collections::HashMap;
+use prost::Message as _;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
-use tokio_stream::wrappers::UnboundedReceiverStream;
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
 
-const MAX_FETCHED_PLI_AGE_SECS: u64 = 60 * 60;
+const FETCH_PAGE_SIZE: u32 = 1_000;
+const REPLAY_PAGE_SIZE: usize = 100;
 
-pub async fn fetch_messages(addr: &str, since_unix_ms: u64, limit: u32) -> Result<Vec<Envelope>> {
+pub struct HistorySync {
+    pub replay: Vec<Envelope>,
+    pub cache: ReplayCache,
+    pub scanned: usize,
+}
+
+pub fn load_replay_cache() -> Option<ReplayCache> {
+    let path = replay_cache_path()?;
+    let bytes = std::fs::read(path).ok()?;
+    ReplayCache::decode(bytes.as_slice()).ok()
+}
+
+pub fn save_replay_cache(cache: &ReplayCache) {
+    let Some(path) = replay_cache_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        warn!("failed to create replay cache directory: {error}");
+        return;
+    }
+    let temp = path.with_extension("tmp");
+    if let Err(error) = std::fs::write(&temp, cache.encode_to_vec()) {
+        warn!("failed to write replay cache: {error}");
+        return;
+    }
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Err(error) = std::fs::rename(&temp, &path) {
+        warn!("failed to install replay cache: {error}");
+    }
+}
+
+pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
+    let mut plis = Vec::new();
+    let mut objects = Vec::new();
+    for envelope in envelopes {
+        if envelope
+            .body
+            .as_ref()
+            .and_then(|body| match body {
+                envelope::Body::Encrypted(payload) => Some(payload.expires_at != 0),
+                _ => None,
+            })
+            .unwrap_or(false)
+        {
+            plis.push(envelope);
+        } else {
+            objects.push(envelope);
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(plis.len() + objects.len());
+    let mut pli = plis.into_iter();
+    let mut object = objects.into_iter();
+    loop {
+        let before = ordered.len();
+        ordered.extend(pli.by_ref().take(REPLAY_PAGE_SIZE));
+        ordered.extend(object.by_ref().take(REPLAY_PAGE_SIZE));
+        if ordered.len() == before {
+            break;
+        }
+    }
+    ordered
+}
+
+pub async fn sync_history(
+    addr: &str,
+    cached: Option<ReplayCache>,
+    mut on_progress: impl FnMut(usize),
+) -> Result<HistorySync> {
     let url = format!("http://{}", addr);
     let channel = Channel::from_shared(url)
         .context("invalid grpc url")?
@@ -24,116 +97,249 @@ pub async fn fetch_messages(addr: &str, since_unix_ms: u64, limit: u32) -> Resul
         .context("failed to connect for fetch")?;
     let mut client = FelraxBusClient::new(channel);
 
-    let req = tonic::Request::new(FetchRequest {
-        since_unix_ms,
-        limit,
-    });
+    if let Some(cache) = cached {
+        let first = fetch_page(&mut client, cache.cursor, 0, false).await?;
+        if first.store_id == cache.store_id {
+            let mut snapshot = snapshot_map(cache.snapshot);
+            let mut replay = HashMap::<Vec<u8>, Envelope>::new();
+            let mut scanned = 0;
+            let mut after = cache.cursor;
+            let high_watermark = first.high_watermark;
+            let mut page = first;
 
-    let mut stream = client.fetch(req).await?.into_inner();
-    let mut results = Vec::new();
-    while let Some(env) = stream.message().await? {
-        results.push(env);
+            loop {
+                scanned += page.items.len();
+                on_progress(scanned);
+                apply_forward_page(&mut snapshot, &mut replay, &page.items);
+                after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+                if !page.has_more {
+                    break;
+                }
+                page =
+                    fetch_page(&mut client, after, high_watermark.saturating_add(1), false).await?;
+            }
+
+            let cache = ReplayCache {
+                store_id: page.store_id,
+                cursor: high_watermark,
+                snapshot: snapshot.into_values().collect(),
+            };
+            return Ok(HistorySync {
+                replay: ordered_replay(replay.into_values()),
+                cache,
+                scanned,
+            });
+        }
+        info!("server store changed; rebuilding replay cache");
     }
-    let fetched_count = results.len();
-    let results = build_map_snapshot(results);
-    info!(
-        "fetched {} historical messages; replaying {} current map objects",
-        fetched_count,
-        results.len()
-    );
-    Ok(results)
-}
 
-fn build_map_snapshot(messages: Vec<Envelope>) -> Vec<Envelope> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let mut latest_pli = HashMap::<String, (u64, usize)>::new();
-    let mut latest_feature = HashMap::<String, (usize, bool)>::new();
-    let mut latest_encrypted = HashMap::<Vec<u8>, (usize, bool)>::new();
+    let mut before = 0;
+    let mut seen = HashSet::<Vec<u8>>::new();
+    let mut snapshot = HashMap::<Vec<u8>, Envelope>::new();
+    let mut scanned = 0;
+    let mut store_id = String::new();
+    let mut high_watermark = 0;
 
-    for (index, env) in messages.iter().enumerate() {
-        if let Some(envelope::Body::Encrypted(payload)) = env.body.as_ref() {
-            if !payload.snapshot_key.is_empty()
-                && (payload.expires_at == 0 || now <= payload.expires_at)
-            {
-                latest_encrypted.insert(
-                    payload.snapshot_key.clone(),
-                    (index, payload.snapshot_visible),
-                );
+    loop {
+        let page = fetch_page(&mut client, 0, before, true).await?;
+        if store_id.is_empty() {
+            store_id = page.store_id.clone();
+            high_watermark = page.high_watermark;
+        }
+        scanned += page.items.len();
+        on_progress(scanned);
+        for item in &page.items {
+            let Some(envelope) = item.envelope.as_ref() else {
+                continue;
+            };
+            let Some(payload) = encrypted_payload(envelope) else {
+                continue;
+            };
+            if payload.snapshot_key.is_empty() || !seen.insert(payload.snapshot_key.clone()) {
+                continue;
             }
-        } else if let Some((uid, ts)) = pli_identity(env)
-            && now.saturating_sub(ts) <= MAX_FETCHED_PLI_AGE_SECS
-        {
-            let entry = latest_pli.entry(uid.to_owned()).or_insert((ts, index));
-            if ts >= entry.0 {
-                *entry = (ts, index);
+            if payload.snapshot_visible && !expired(payload.expires_at) {
+                snapshot.insert(payload.snapshot_key.clone(), envelope.clone());
             }
-        } else if let Some((uid, visible)) = feature_mutation(env) {
-            latest_feature.insert(uid.to_owned(), (index, visible));
+        }
+        before = page.items.last().map(|item| item.cursor).unwrap_or(before);
+        if !page.has_more {
+            break;
         }
     }
 
-    messages
+    let replay = ordered_replay(snapshot.values().cloned());
+    let cache = ReplayCache {
+        store_id,
+        cursor: high_watermark,
+        snapshot: snapshot.into_values().collect(),
+    };
+    info!(
+        "scanned {} historical messages; replaying {} current map objects",
+        scanned,
+        replay.len()
+    );
+    Ok(HistorySync {
+        replay,
+        cache,
+        scanned,
+    })
+}
+
+async fn fetch_page(
+    client: &mut FelraxBusClient<Channel>,
+    after_cursor: u64,
+    before_cursor: u64,
+    newest_first: bool,
+) -> Result<crate::felrax_message::FetchPage> {
+    Ok(client
+        .fetch(tonic::Request::new(FetchRequest {
+            after_cursor,
+            before_cursor,
+            limit: FETCH_PAGE_SIZE,
+            newest_first,
+        }))
+        .await?
+        .into_inner())
+}
+
+fn snapshot_map(envelopes: Vec<Envelope>) -> HashMap<Vec<u8>, Envelope> {
+    envelopes
         .into_iter()
-        .enumerate()
-        .filter_map(|(index, env)| {
-            let keep = if let Some(envelope::Body::Encrypted(payload)) = env.body.as_ref() {
-                if payload.snapshot_key.is_empty() {
-                    true
-                } else {
-                    (payload.expires_at == 0 || now <= payload.expires_at)
-                        && latest_encrypted.get(&payload.snapshot_key) == Some(&(index, true))
-                }
-            } else if let Some((uid, ts)) = pli_identity(&env) {
-                now.saturating_sub(ts) <= MAX_FETCHED_PLI_AGE_SECS
-                    && latest_pli.get(uid) == Some(&(ts, index))
-            } else if let Some((uid, _)) = feature_mutation(&env) {
-                latest_feature.get(uid) == Some(&(index, true))
-            } else {
-                false
-            };
-            keep.then_some(env)
+        .filter_map(|envelope| {
+            let key = encrypted_payload(&envelope)?.snapshot_key.clone();
+            (!key.is_empty()).then_some((key, envelope))
         })
         .collect()
 }
 
-fn feature_mutation(env: &Envelope) -> Option<(&str, bool)> {
-    match env.body.as_ref()? {
-        envelope::Body::Command(command_body) => match command_body.cmd.as_ref()? {
-            command::Cmd::AddFeature(add) => Some((&add.feature.as_ref()?.uid, true)),
-            command::Cmd::UpdateFeature(update) => Some((&update.feature.as_ref()?.uid, true)),
-            command::Cmd::RemoveFeature(remove) => Some((&remove.uid, false)),
-            _ => None,
-        },
-        envelope::Body::Event(event_body) => match event_body.ev.as_ref()? {
-            event::Ev::FeatureAdded(add) => Some((&add.feature.as_ref()?.uid, true)),
-            event::Ev::FeatureUpdated(update) => Some((&update.feature.as_ref()?.uid, true)),
-            event::Ev::FeatureRemoved(remove) => Some((&remove.uid, false)),
-            _ => None,
-        },
+fn apply_forward_page(
+    snapshot: &mut HashMap<Vec<u8>, Envelope>,
+    replay: &mut HashMap<Vec<u8>, Envelope>,
+    items: &[crate::felrax_message::StoredEnvelope],
+) {
+    for item in items {
+        let Some(envelope) = item.envelope.as_ref() else {
+            continue;
+        };
+        let Some(payload) = encrypted_payload(envelope) else {
+            continue;
+        };
+        if payload.snapshot_key.is_empty() {
+            continue;
+        }
+        let key = payload.snapshot_key.clone();
+        replay.insert(key.clone(), envelope.clone());
+        if payload.snapshot_visible && !expired(payload.expires_at) {
+            snapshot.insert(key, envelope.clone());
+        } else {
+            snapshot.remove(&key);
+        }
+    }
+}
+
+fn encrypted_payload(envelope: &Envelope) -> Option<&crate::felrax_message::EncryptedPayload> {
+    match envelope.body.as_ref()? {
+        envelope::Body::Encrypted(payload) => Some(payload),
         _ => None,
     }
 }
 
-fn pli_identity(env: &Envelope) -> Option<(&str, u64)> {
-    let pli = match env.body.as_ref()? {
-        envelope::Body::Command(command_body) => match command_body.cmd.as_ref()? {
-            command::Cmd::UpdatePli(update) => update.location.as_ref()?,
-            _ => return None,
-        },
-        envelope::Body::Event(event_body) => match event_body.ev.as_ref()? {
-            event::Ev::PliUpdated(update) => update.location.as_ref()?,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    Some((&pli.uid, pli.ts))
+fn expired(expires_at: u64) -> bool {
+    expires_at != 0
+        && std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            > expires_at
+}
+
+fn replay_cache_path() -> Option<PathBuf> {
+    if let Some(directory) = std::env::var_os("FELRAX_PLUGIN_CACHE_DIR") {
+        return Some(PathBuf::from(directory).join("map-replay.pb"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|path| {
+                path.join("Felrax")
+                    .join("network-plugin")
+                    .join("map-replay.pb")
+            });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|path| path.join(".local").join("share"))
+            })
+            .map(|path| {
+                path.join("felrax")
+                    .join("network-plugin")
+                    .join("map-replay.pb")
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::felrax_message::{EncryptedPayload, Version};
+
+    fn snapshot_envelope(index: usize, keys: usize) -> Envelope {
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: format!("history-{index}"),
+            group_id: vec![7; 16],
+            body: Some(envelope::Body::Encrypted(EncryptedPayload {
+                nonce: vec![0; 24],
+                ciphertext: vec![0; 32],
+                snapshot_key: (index % keys).to_le_bytes().to_vec(),
+                snapshot_visible: true,
+                expires_at: if index % 2 == 0 { u64::MAX } else { 0 },
+            })),
+        }
+    }
+
+    #[test]
+    fn replay_order_prioritizes_pli_in_pages_of_one_hundred() {
+        let ordered = ordered_replay((0..450).map(|index| snapshot_envelope(index, 450)));
+        assert_eq!(ordered.len(), 450);
+        assert!(
+            ordered[..100]
+                .iter()
+                .all(|envelope| encrypted_payload(envelope).unwrap().expires_at != 0)
+        );
+        assert!(
+            ordered[100..200]
+                .iter()
+                .all(|envelope| encrypted_payload(envelope).unwrap().expires_at == 0)
+        );
+    }
+
+    #[test]
+    #[ignore = "explicit million-message stress test"]
+    fn million_messages_compact_to_live_key_count() {
+        let mut seen = HashSet::new();
+        let mut snapshot = HashMap::new();
+        for index in (0..1_000_000).rev() {
+            let envelope = snapshot_envelope(index, 10_000);
+            let payload = encrypted_payload(&envelope).unwrap();
+            if seen.insert(payload.snapshot_key.clone()) {
+                snapshot.insert(payload.snapshot_key.clone(), envelope);
+            }
+        }
+        assert_eq!(seen.len(), 10_000);
+        assert_eq!(snapshot.len(), 10_000);
+    }
 }
 
 pub struct GrpcClient {
-    tx: mpsc::UnboundedSender<Envelope>,
+    tx: mpsc::Sender<Envelope>,
 }
 
 impl GrpcClient {
@@ -142,7 +348,7 @@ impl GrpcClient {
         F: Fn(Envelope) + Send + Sync + 'static,
         G: Fn(u64) + Send + Sync + 'static,
     {
-        let (tx, mut rx) = mpsc::unbounded_channel::<Envelope>();
+        let (tx, mut rx) = mpsc::channel::<Envelope>(4_096);
         let on_event = Arc::new(on_event);
         let on_connected = Arc::new(on_connected);
         let addr = addr.to_owned();
@@ -170,8 +376,8 @@ impl GrpcClient {
                         };
 
                     let mut client = FelraxBusClient::new(channel);
-                    let (stream_tx, stream_rx) = mpsc::unbounded_channel::<Envelope>();
-                    let outbound = UnboundedReceiverStream::new(stream_rx);
+                    let (stream_tx, stream_rx) = mpsc::channel::<Envelope>(128);
+                    let outbound = ReceiverStream::new(stream_rx);
                     let mut response = match client.stream(tonic::Request::new(outbound)).await {
                         Ok(response) => response.into_inner(),
                         Err(e) => {
@@ -188,7 +394,7 @@ impl GrpcClient {
                     reconnect_delay = Duration::from_millis(250);
 
                     if let Some(env) = pending.take()
-                        && let Err(e) = stream_tx.send(env)
+                        && let Err(e) = stream_tx.send(env).await
                     {
                         pending = Some(e.0);
                         continue;
@@ -201,7 +407,7 @@ impl GrpcClient {
                                     info!("grpc outbound channel closed");
                                     return;
                                 };
-                                if let Err(e) = stream_tx.send(env) {
+                                if let Err(e) = stream_tx.send(env).await {
                                     pending = Some(e.0);
                                     break;
                                 }
@@ -256,7 +462,7 @@ impl GrpcClient {
             .unwrap_or_else(|| anyhow::anyhow!("grpc connection timeout")))
     }
 
-    pub fn send(&self, env: Envelope) {
-        let _ = self.tx.send(env);
+    pub async fn send(&self, env: Envelope) {
+        let _ = self.tx.send(env).await;
     }
 }

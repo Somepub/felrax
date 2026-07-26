@@ -1,0 +1,314 @@
+use crate::{
+    felrax_message::{LocalMapBatch, LocalMapObject, local_map_object},
+    group::{decode_group_id, encode_group_id},
+    map::{MapObjectInfo, MapObjectPayload},
+};
+use parking_lot::RwLock;
+use prost::Message as _;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+const CACHE_VERSION: u32 = 1;
+const COMPACT_MIN_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Default)]
+struct CacheState {
+    entries: HashMap<String, MapObjectInfo>,
+    dirty: HashSet<String>,
+    removed: HashSet<String>,
+}
+
+pub struct LocalMapStore {
+    state: Arc<RwLock<CacheState>>,
+    wake: crossbeam_channel::Sender<()>,
+}
+
+impl LocalMapStore {
+    pub fn open(directory: Option<PathBuf>) -> Self {
+        let state = Arc::new(RwLock::new(CacheState::default()));
+        let (wake, receiver) = crossbeam_channel::bounded(1);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(directory) = directory {
+            let path = directory.join("map-objects.encfx");
+            state.write().entries = load_records(&path);
+            spawn_writer(path, state.clone(), receiver);
+            return Self { state, wake };
+        }
+
+        drop(receiver);
+        Self { state, wake }
+    }
+
+    pub fn objects(&self) -> Vec<MapObjectInfo> {
+        self.state.read().entries.values().cloned().collect()
+    }
+
+    pub fn upsert(&self, info: MapObjectInfo) {
+        if matches!(info.payload, MapObjectPayload::SelfMarker(_)) {
+            return;
+        }
+        let uid = info.object_id.clone();
+        let mut state = self.state.write();
+        state.entries.insert(uid.clone(), info);
+        state.removed.remove(&uid);
+        state.dirty.insert(uid);
+        drop(state);
+        let _ = self.wake.try_send(());
+    }
+
+    pub fn remove(&self, uid: &str) {
+        let mut state = self.state.write();
+        if state.entries.remove(uid).is_none() {
+            return;
+        }
+        state.dirty.remove(uid);
+        state.removed.insert(uid.to_owned());
+        drop(state);
+        let _ = self.wake.try_send(());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_writer(
+    path: PathBuf,
+    state: Arc<RwLock<CacheState>>,
+    receiver: crossbeam_channel::Receiver<()>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("felrax-map-cache".to_owned())
+        .spawn(move || {
+            while receiver.recv().is_ok() {
+                while receiver.recv_timeout(Duration::from_millis(150)).is_ok() {}
+                if let Err(error) = flush_changes(&path, &state) {
+                    log::warn!("Unable to persist local map objects: {error}");
+                }
+            }
+            let _ = flush_changes(&path, &state);
+        });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> {
+    let (batch, current) = {
+        let mut state = state.write();
+        if state.dirty.is_empty() && state.removed.is_empty() {
+            return Ok(());
+        }
+        let dirty = state.dirty.drain().collect::<Vec<_>>();
+        let upserts = dirty
+            .into_iter()
+            .filter_map(|uid| state.entries.get(&uid).and_then(encode_object))
+            .collect();
+        let removed_ids = state.removed.drain().collect();
+        let current = state
+            .entries
+            .values()
+            .filter_map(encode_object)
+            .collect::<Vec<_>>();
+        (
+            LocalMapBatch {
+                version: CACHE_VERSION,
+                upserts,
+                removed_ids,
+            },
+            current,
+        )
+    };
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    if let Err(error) = append_record(path, &batch) {
+        let mut state = state.write();
+        for object in &batch.upserts {
+            state.dirty.insert(object.object_id.clone());
+        }
+        for uid in &batch.removed_ids {
+            state.removed.insert(uid.clone());
+        }
+        return Err(error);
+    }
+
+    let length = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let estimated_current = current
+        .iter()
+        .map(LocalMapObject::encoded_len)
+        .sum::<usize>() as u64;
+    if length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3)) {
+        compact(path, current)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn append_record(path: &Path, batch: &LocalMapBatch) -> Result<(), String> {
+    use std::io::Write as _;
+    let protected = crate::platform::secure_storage::protect(&batch.encode_to_vec())
+        .map_err(|error| format!("unable to protect local map batch before writing: {error}"))?;
+    let length: u32 = protected
+        .len()
+        .try_into()
+        .map_err(|_| "local map batch is too large".to_owned())?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    file.write_all(&length.to_le_bytes())
+        .and_then(|_| file.write_all(&protected))
+        .and_then(|_| file.sync_data())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn compact(path: &Path, current: Vec<LocalMapObject>) -> Result<(), String> {
+    let temporary = path.with_extension("tmp");
+    let backup = path.with_extension("bak");
+    let batch = LocalMapBatch {
+        version: CACHE_VERSION,
+        upserts: current,
+        removed_ids: Vec::new(),
+    };
+    if temporary.exists() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    append_record(&temporary, &batch)?;
+    if path.exists() {
+        if backup.exists() {
+            let _ = std::fs::remove_file(&backup);
+        }
+        std::fs::rename(path, &backup).map_err(|error| error.to_string())?;
+    }
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        if backup.exists() {
+            let _ = std::fs::rename(&backup, path);
+        }
+        return Err(error.to_string());
+    }
+    if backup.exists() {
+        let _ = std::fs::remove_file(backup);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_records(path: &Path) -> HashMap<String, MapObjectInfo> {
+    use std::io::Read as _;
+    let backup = path.with_extension("bak");
+    let Ok(mut file) = std::fs::File::open(path).or_else(|_| std::fs::File::open(backup)) else {
+        return HashMap::new();
+    };
+    let mut entries = HashMap::new();
+    loop {
+        let mut length = [0_u8; 4];
+        match file.read_exact(&mut length) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => {
+                log::warn!("Unable to read local map cache: {error}");
+                break;
+            }
+        }
+        let length = u32::from_le_bytes(length) as usize;
+        if length == 0 || length > MAX_RECORD_BYTES {
+            log::warn!("Ignoring invalid local map cache record length {length}");
+            break;
+        }
+        let mut protected = vec![0_u8; length];
+        if file.read_exact(&mut protected).is_err() {
+            break;
+        }
+        let batch = crate::platform::secure_storage::unprotect(&protected)
+            .ok()
+            .and_then(|bytes| LocalMapBatch::decode(bytes.as_slice()).ok());
+        let Some(batch) = batch.filter(|batch| batch.version == CACHE_VERSION) else {
+            continue;
+        };
+        for uid in batch.removed_ids {
+            entries.remove(&uid);
+        }
+        for object in batch.upserts {
+            if let Some(info) = decode_object(object) {
+                entries.insert(info.object_id.clone(), info);
+            }
+        }
+    }
+    entries
+}
+
+fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
+    let payload = match &info.payload {
+        MapObjectPayload::Feature(feature) => local_map_object::Payload::Feature(feature.clone()),
+        MapObjectPayload::Pli(pli) => local_map_object::Payload::Pli(pli.clone()),
+        MapObjectPayload::SelfMarker(_) => return None,
+    };
+    Some(LocalMapObject {
+        object_id: info.object_id.clone(),
+        created_at: info.created_at,
+        updated_at: info.updated_at,
+        sender_uid: info.sender_uid.clone(),
+        group_id: info.groups.iter().map(|id| encode_group_id(*id)).collect(),
+        internal: info.internal,
+        encoded_size: info.encoded_size as u64,
+        payload: Some(payload),
+    })
+}
+
+fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
+    let groups = object
+        .group_id
+        .iter()
+        .filter_map(|id| decode_group_id(id))
+        .collect();
+    let payload = match object.payload? {
+        local_map_object::Payload::Feature(feature) => MapObjectPayload::Feature(feature),
+        local_map_object::Payload::Pli(pli) => MapObjectPayload::Pli(pli),
+    };
+    Some(MapObjectInfo {
+        object_id: object.object_id,
+        created_at: object.created_at,
+        updated_at: object.updated_at,
+        sender_uid: object.sender_uid,
+        groups,
+        internal: object.internal,
+        encoded_size: object.encoded_size as usize,
+        payload,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::felrax_message::{Dot, Feature, Point, feature};
+
+    #[test]
+    fn local_object_round_trip_preserves_internal_feature_metadata() {
+        let info = MapObjectInfo::feature(
+            Feature {
+                uid: "local-feature".to_owned(),
+                pos: Some(Point {
+                    lat: 59.4,
+                    lon: 24.7,
+                }),
+                geom: Some(feature::Geom::Dot(Dot {})),
+                ..Default::default()
+            },
+            10,
+            "self".to_owned(),
+            vec![42],
+            true,
+            321,
+        );
+        let decoded = decode_object(encode_object(&info).unwrap()).unwrap();
+        assert_eq!(decoded.object_id, info.object_id);
+        assert_eq!(decoded.groups, vec![42]);
+        assert!(decoded.internal);
+        assert_eq!(decoded.encoded_size, 321);
+    }
+}

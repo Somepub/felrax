@@ -6,16 +6,19 @@ mod input;
 mod network;
 
 use crate::{
-    envelope::{EnvelopeBuilder, encrypt_group_envelope},
-    felrax_message::{ChatMessage, Envelope, Feature, StreamAnnounce, StreamTransport},
+    envelope::{EnvelopeBuilder, ReplayGuard, encrypt_group_envelope},
+    felrax_message::{
+        ChatMessage, EncryptedEnvelopeContent, Feature, StreamAnnounce, StreamTransport,
+    },
     map::{
-        MapError,
+        LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
+        pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
     network::publish,
     platform::gps::GpsLocation,
-    profile::ProfileHandle,
+    profile::{ProfileHandle, ProfileStoreHandle},
     time::now_ts,
 };
 pub use camera::{CameraInput, CameraReceiver};
@@ -26,6 +29,8 @@ pub use gps::GpsReceiver;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput};
 pub use network::NetworkReceiver;
 use prost::Message as _;
+use std::collections::VecDeque;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -56,24 +61,43 @@ impl ControllerResult {
 
 #[derive(Debug, Clone)]
 pub enum CameraEvent {
-    StreamAnnounce(crate::felrax_message::StreamAnnounce),
-    WebRtcSignal(crate::felrax_message::WebRtcSignal),
+    StreamAnnounce {
+        group_id: crate::group::GroupId,
+        stream: crate::felrax_message::StreamAnnounce,
+    },
+    WebRtcSignal {
+        group_id: crate::group::GroupId,
+        signal: crate::felrax_message::WebRtcSignal,
+    },
 }
 
 pub struct MapController {
     pub map_state: MapStateHandle,
     pub renderer: RendererHandle,
     pub profile: ProfileHandle,
+    profile_store: ProfileStoreHandle,
+    replay_guard: ReplayGuard,
     last_pli_broadcast_at: Option<u64>,
+    camera_stream_groups: Vec<crate::group::GroupId>,
+    local_map_store: LocalMapStore,
+    local_restore: VecDeque<MapObjectInfo>,
 }
 
 impl MapController {
-    pub fn new(profile: ProfileHandle) -> Self {
+    pub fn new(profile_store: ProfileStoreHandle) -> Self {
+        let profile = profile_store.profile();
+        let local_map_store = LocalMapStore::open(profile_store.data_dir());
+        let local_restore = prepare_local_restore(&local_map_store, &profile.read().identity.uid);
         Self {
             map_state: MapStateHandle::default(),
             renderer: RendererHandle::default(),
             profile,
+            profile_store,
+            replay_guard: ReplayGuard::default(),
             last_pli_broadcast_at: None,
+            camera_stream_groups: Vec::new(),
+            local_map_store,
+            local_restore,
         }
     }
 
@@ -113,6 +137,87 @@ impl MapController {
         Ok(())
     }
 
+    pub fn has_local_restore(&self) -> bool {
+        !self.local_restore.is_empty()
+    }
+
+    pub fn local_restore_remaining(&self) -> usize {
+        self.local_restore.len()
+    }
+
+    pub fn restore_local_page(
+        &mut self,
+        map: &mut Map,
+        limit: usize,
+        max_duration: std::time::Duration,
+    ) -> Result<ControllerResult, MapError> {
+        let mut restored = 0;
+        let started = web_time::Instant::now();
+        for _ in 0..limit {
+            let Some(info) = self.local_restore.pop_front() else {
+                break;
+            };
+            self.restore_local_object(map, info)?;
+            restored += 1;
+            if started.elapsed() >= max_duration {
+                break;
+            }
+        }
+        Ok(ControllerResult {
+            map_changed: restored > 0,
+            ui_changed: restored > 0,
+        })
+    }
+
+    fn restore_local_object(&mut self, map: &mut Map, info: MapObjectInfo) -> Result<(), MapError> {
+        match &info.payload {
+            MapObjectPayload::Feature(feature) => {
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::AddFeature {
+                        feature: feature.clone(),
+                        source: crate::map::renderer::FeatureSource::Remote,
+                    },
+                )?;
+            }
+            MapObjectPayload::Pli(pli) => {
+                let Some(position) = pli.pos.as_ref() else {
+                    self.local_map_store.remove(&info.object_id);
+                    return Ok(());
+                };
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::PliLocation(PliLocationUpdate {
+                        uid: pli.uid.clone(),
+                        callsign: pli.callsign.clone(),
+                        lat: position.lat,
+                        lon: position.lon,
+                        ts: pli.ts,
+                    }),
+                )?;
+            }
+            MapObjectPayload::SelfMarker(_) => return Ok(()),
+        }
+        self.map_state.read().object_info.write().upsert(info);
+        Ok(())
+    }
+
+    fn persist_object(&self, uid: &str) {
+        if let Some(info) = self.map_state.read().object_info.read().get(uid).cloned() {
+            self.local_map_store.upsert(info);
+        }
+    }
+
+    fn remove_persisted_object(&self, uid: &str) {
+        self.local_map_store.remove(uid);
+    }
+
+    fn discard_pending_local(&mut self, uid: &str) {
+        self.local_restore.retain(|info| info.object_id != uid);
+    }
+
     pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
         let render = self
             .renderer
@@ -133,9 +238,13 @@ impl MapController {
         self.broadcast_feature_added_to(feature, &groups);
     }
 
-    pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[u32]) -> usize {
-        self.broadcast_to(groups, |identity, group| {
-            EnvelopeBuilder::add_feature_command(identity, group, feature.clone())
+    pub fn broadcast_feature_added_to(
+        &self,
+        feature: Feature,
+        groups: &[crate::group::GroupId],
+    ) -> usize {
+        self.broadcast_to(groups, |identity, group, sequence| {
+            EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
     }
 
@@ -144,9 +253,9 @@ impl MapController {
         self.broadcast_feature_removed_to(uid, &groups);
     }
 
-    pub fn broadcast_feature_removed_to(&self, uid: String, groups: &[u32]) {
-        self.broadcast_to(groups, |identity, group| {
-            EnvelopeBuilder::remove_feature_command(identity, group, uid.clone())
+    pub fn broadcast_feature_removed_to(&self, uid: String, groups: &[crate::group::GroupId]) {
+        self.broadcast_to(groups, |identity, group, sequence| {
+            EnvelopeBuilder::remove_feature_command(identity, group, sequence, uid.clone())
         });
     }
 
@@ -159,19 +268,19 @@ impl MapController {
             .into_iter()
             .map(|group| group.id)
             .collect::<Vec<_>>();
-        self.broadcast_to(&groups, |identity, group| {
-            EnvelopeBuilder::pli_command(identity, group, gps)
+        self.broadcast_to(&groups, |identity, group, sequence| {
+            EnvelopeBuilder::pli_command(identity, group, sequence, gps)
         })
     }
 
-    pub fn broadcast_stream_announce(
+    pub fn broadcast_stream_announce_to(
         &self,
         uid: &str,
         transport: StreamTransport,
         is_active: bool,
+        groups: &[crate::group::GroupId],
     ) {
-        let groups = self.profile.read().groups.active_send_groups();
-        self.broadcast_to(&groups, |identity, group| {
+        self.broadcast_to(&groups, |identity, group, sequence| {
             let stream = StreamAnnounce {
                 stream_uid: uid.to_string(),
                 active: is_active,
@@ -190,16 +299,17 @@ impl MapController {
                 sender_ip: String::new(),
             };
 
-            EnvelopeBuilder::stream_announce_command(identity, group, stream)
+            EnvelopeBuilder::stream_announce_command(identity, group, sequence, stream)
         });
     }
 
     pub fn broadcast_chat_message(&self, to_uid: String, text: String, message_uid: String) {
         let groups = self.profile.read().groups.active_send_groups();
-        self.broadcast_to(&groups, |identity, group| {
+        self.broadcast_to(&groups, |identity, group, sequence| {
             EnvelopeBuilder::chat_message_command(
                 identity,
                 group,
+                sequence,
                 ChatMessage {
                     uid: message_uid.clone(),
                     recipient_uid: to_uid.clone(),
@@ -210,9 +320,9 @@ impl MapController {
         });
     }
 
-    pub fn broadcast_to<F>(&self, groups: &[u32], mut build: F) -> usize
+    pub fn broadcast_to<F>(&self, groups: &[crate::group::GroupId], mut build: F) -> usize
     where
-        F: FnMut(&crate::profile::Identity, u32) -> Envelope,
+        F: FnMut(&crate::profile::Identity, crate::group::GroupId, u64) -> EncryptedEnvelopeContent,
     {
         let profile = self.profile.read();
         let destinations = groups
@@ -221,7 +331,7 @@ impl MapController {
                 profile
                     .groups
                     .send_group(*group_id)
-                    .map(|group| (group.id, group.passphrase.clone()))
+                    .map(|group| (group.id, Zeroizing::new(group.passphrase.clone())))
             })
             .collect::<Vec<_>>();
         let identity = profile.identity.clone();
@@ -229,7 +339,13 @@ impl MapController {
 
         let mut envelope_size = 0;
         for (group, passphrase) in destinations {
-            match encrypt_group_envelope(build(&identity, group), &passphrase) {
+            let sequence = self.profile_store.next_sequence();
+            match encrypt_group_envelope(
+                build(&identity, group, sequence),
+                crate::felrax_message::Version::Version1.into(),
+                group,
+                &passphrase,
+            ) {
                 Ok(envelope) => {
                     envelope_size = envelope.encoded_len();
                     publish(envelope);
@@ -241,4 +357,36 @@ impl MapController {
         }
         envelope_size
     }
+}
+
+fn prepare_local_restore(store: &LocalMapStore, own_uid: &str) -> VecDeque<MapObjectInfo> {
+    const RESTORE_PAGE_SIZE: usize = 100;
+    let now = now_ts().seconds.max(0) as u64;
+    let mut plis = Vec::new();
+    let mut features = Vec::new();
+    for info in store.objects() {
+        match &info.payload {
+            MapObjectPayload::Pli(pli)
+                if pli.uid != own_uid && PliFreshness::at(pli.ts, now) != PliFreshness::Expired =>
+            {
+                plis.push(info);
+            }
+            MapObjectPayload::Feature(_) => features.push(info),
+            MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_) => {
+                store.remove(&info.object_id);
+            }
+        }
+    }
+    let mut ordered = VecDeque::with_capacity(plis.len() + features.len());
+    let mut pli = plis.into_iter();
+    let mut feature = features.into_iter();
+    loop {
+        let before = ordered.len();
+        ordered.extend(pli.by_ref().take(RESTORE_PAGE_SIZE));
+        ordered.extend(feature.by_ref().take(RESTORE_PAGE_SIZE));
+        if ordered.len() == before {
+            break;
+        }
+    }
+    ordered
 }

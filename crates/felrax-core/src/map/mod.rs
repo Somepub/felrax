@@ -3,6 +3,7 @@ mod controller;
 mod feature;
 mod handler;
 mod object_info;
+mod persistence;
 mod pli;
 mod query;
 mod renderer;
@@ -25,6 +26,7 @@ pub use handler::{
     create_graphic_handler, create_marker_handler, create_selection_handler,
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
+pub(crate) use persistence::LocalMapStore;
 pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
 pub use query::{FeatureHit, FeatureQuery};
 pub use renderer::{MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_svg};
@@ -59,6 +61,26 @@ pub fn web_mercator_zoom_for_resolution(resolution: f64, dpi_scale: f64) -> f64 
         .clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
 }
 
+pub fn lat_lon_to_web_mercator(lat: f64, lon: f64) -> Point2 {
+    Crs::EPSG3857
+        .get_projection::<GeoPoint2d, Point2>()
+        .and_then(|projection| projection.project(&GeoPoint2d::latlon(lat, lon)))
+        .expect("failed to project lat/lon to EPSG:3857")
+}
+
+pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {
+    const WEB_MERCATOR_EARTH_RADIUS_M: f64 = 6_378_137.0;
+
+    let x = point.x();
+    let y = point.y();
+
+    let lon = (x / WEB_MERCATOR_EARTH_RADIUS_M).to_degrees();
+    let lat = (2.0 * (y / WEB_MERCATOR_EARTH_RADIUS_M).exp().atan() - std::f64::consts::FRAC_PI_2)
+        .to_degrees();
+
+    (lat, lon)
+}
+
 #[cfg(test)]
 mod zoom_resolution_tests {
     use super::*;
@@ -83,24 +105,4 @@ mod zoom_resolution_tests {
             MIN_MAP_ZOOM
         );
     }
-}
-
-pub fn lat_lon_to_web_mercator(lat: f64, lon: f64) -> Point2 {
-    Crs::EPSG3857
-        .get_projection::<GeoPoint2d, Point2>()
-        .and_then(|projection| projection.project(&GeoPoint2d::latlon(lat, lon)))
-        .expect("failed to project lat/lon to EPSG:3857")
-}
-
-pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {
-    const WEB_MERCATOR_EARTH_RADIUS_M: f64 = 6_378_137.0;
-
-    let x = point.x();
-    let y = point.y();
-
-    let lon = (x / WEB_MERCATOR_EARTH_RADIUS_M).to_degrees();
-    let lat = (2.0 * (y / WEB_MERCATOR_EARTH_RADIUS_M).exp().atan() - std::f64::consts::FRAC_PI_2)
-        .to_degrees();
-
-    (lat, lon)
 }

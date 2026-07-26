@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Log
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
@@ -18,15 +20,64 @@ import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class FelraxActivity : NativeActivity() {
     private companion object {
+        const val PROFILE_KEY_ALIAS = "felrax.profile.v1"
+        const val PROFILE_NONCE_BYTES = 12
         const val REQ_LOCATION = 1001
         const val REQ_NOTIFICATIONS = 1002
         const val REQ_OPEN_ENCFX = 1003
         const val REQ_SAVE_ENCFX = 1004
         const val REQ_OPEN_LOCAL_TILE = 1005
         const val REQ_OPEN_XYZ_DIRECTORY = 1006
+    }
+
+    fun protectProfile(plaintext: ByteArray): ByteArray {
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, profileProtectionKey())
+            val ciphertext = cipher.doFinal(plaintext)
+            cipher.iv + ciphertext
+        } finally {
+            plaintext.fill(0)
+        }
+    }
+
+    fun unprotectProfile(protected: ByteArray): ByteArray {
+        require(protected.size > PROFILE_NONCE_BYTES + 16) { "Protected profile is truncated" }
+        val nonce = protected.copyOfRange(0, PROFILE_NONCE_BYTES)
+        val ciphertext = protected.copyOfRange(PROFILE_NONCE_BYTES, protected.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            profileProtectionKey(),
+            GCMParameterSpec(128, nonce),
+        )
+        return cipher.doFinal(ciphertext)
+    }
+
+    private fun profileProtectionKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(PROFILE_KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(
+                    PROFILE_KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+            generateKey()
+        }
     }
 
     private var notificationPermissionRequested = false

@@ -61,6 +61,7 @@ impl WasmRuntime {
         let shared = RuntimeShared {
             command_rx,
             wake_rx,
+            wake_tx: wake_tx.clone(),
             snapshot: snapshot.clone(),
             running: running.clone(),
             started_at: Instant::now(),

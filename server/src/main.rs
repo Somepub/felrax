@@ -4,7 +4,6 @@ use prost::Message;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, mpsc};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -20,51 +19,87 @@ type SubscriberId = u64;
 type ResponseStream = Pin<Box<dyn Stream<Item = Result<Envelope, Status>> + Send>>;
 
 struct StoredMessage {
-    ts: u64,
+    cursor: u64,
     data: bytes::Bytes,
 }
 
 struct MessageStore {
+    store_id: String,
     messages: Vec<StoredMessage>,
 }
 
 impl MessageStore {
     fn new() -> Self {
         Self {
+            store_id: uuid::Uuid::new_v4().to_string(),
             messages: Vec::new(),
         }
     }
 
-    fn add(&mut self, ts_unix_ms: u64, data: bytes::Bytes) {
-        self.messages.push(StoredMessage {
-            ts: ts_unix_ms,
-            data,
-        });
+    fn add(&mut self, data: bytes::Bytes) {
+        let cursor = self.messages.len() as u64 + 1;
+        self.messages.push(StoredMessage { cursor, data });
     }
 
-    fn fetch(&self, since_unix_ms: u64, limit: u32) -> Vec<Envelope> {
-        let limit = if limit == 0 {
-            usize::MAX
+    fn fetch(&self, request: FetchRequest) -> FetchPage {
+        const DEFAULT_PAGE_SIZE: usize = 1_000;
+        const MAX_PAGE_SIZE: usize = 5_000;
+
+        let limit = if request.limit == 0 {
+            DEFAULT_PAGE_SIZE
         } else {
-            limit as usize
+            request.limit as usize
+        }
+        .min(MAX_PAGE_SIZE);
+        let high_watermark = self.messages.len() as u64;
+        let lower = request.after_cursor.min(high_watermark);
+        let upper = if request.before_cursor == 0 {
+            high_watermark.saturating_add(1)
+        } else {
+            request.before_cursor.min(high_watermark.saturating_add(1))
         };
-        let mut results = Vec::new();
 
-        for msg in self.messages.iter().rev() {
-            if msg.ts < since_unix_ms {
-                continue;
-            }
-
-            if let Ok(env) = Envelope::decode(&msg.data[..]) {
-                results.push(env);
-                if results.len() >= limit {
-                    break;
+        let mut selected = Vec::with_capacity(limit);
+        if lower < upper {
+            if request.newest_first {
+                let start = upper.saturating_sub(1) as usize;
+                let end = lower as usize;
+                for message in self.messages[end..start].iter().rev().take(limit) {
+                    if let Ok(envelope) = Envelope::decode(&message.data[..]) {
+                        selected.push(StoredEnvelope {
+                            cursor: message.cursor,
+                            envelope: Some(envelope),
+                        });
+                    }
+                }
+            } else {
+                let start = lower as usize;
+                let end = upper.saturating_sub(1) as usize;
+                for message in self.messages[start..end].iter().take(limit) {
+                    if let Ok(envelope) = Envelope::decode(&message.data[..]) {
+                        selected.push(StoredEnvelope {
+                            cursor: message.cursor,
+                            envelope: Some(envelope),
+                        });
+                    }
                 }
             }
         }
 
-        results.reverse();
-        results
+        let has_more = selected.last().is_some_and(|item| {
+            if request.newest_first {
+                item.cursor > lower.saturating_add(1)
+            } else {
+                item.cursor.saturating_add(1) < upper
+            }
+        });
+
+        FetchPage {
+            store_id: self.store_id.clone(),
+            high_watermark,
+            items: selected,
+            has_more,
+        }
     }
 }
 
@@ -114,12 +149,11 @@ impl AppState {
     }
 
     async fn store_and_broadcast(&self, env: Envelope, exclude_id: Option<SubscriberId>) {
-        let ts_unix_ms = envelope_timestamp_ms(&env);
         let data = env.encode_to_vec().into();
 
         {
             let mut store = self.store.lock().await;
-            store.add(ts_unix_ms, data);
+            store.add(data);
         }
 
         let mut broadcast = self.broadcast.lock().await;
@@ -128,21 +162,9 @@ impl AppState {
     }
 }
 
-fn envelope_timestamp_ms(env: &Envelope) -> u64 {
-    if let Some(ts) = &env.ts {
-        (ts.seconds as u64 * 1000) + (ts.nanos as u64 / 1_000_000)
-    } else {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64
-    }
-}
-
 #[tonic::async_trait]
 impl felrax_bus_server::FelraxBus for Arc<AppState> {
     type StreamStream = ResponseStream;
-    type FetchStream = ResponseStream;
 
     async fn stream(
         &self,
@@ -178,16 +200,11 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
         }))
     }
 
-    async fn fetch(
-        &self,
-        request: Request<FetchRequest>,
-    ) -> Result<Response<Self::FetchStream>, Status> {
-        let req = request.into_inner();
-        info!("fetch request: {:?}", req);
+    async fn fetch(&self, request: Request<FetchRequest>) -> Result<Response<FetchPage>, Status> {
+        let request = request.into_inner();
+        info!("fetch request: {:?}", request);
         let store = self.store.lock().await;
-        let results = store.fetch(req.since_unix_ms, req.limit);
-        let stream = tokio_stream::iter(results.into_iter().map(Ok));
-        Ok(Response::new(Box::pin(stream)))
+        Ok(Response::new(store.fetch(request)))
     }
 }
 
@@ -207,4 +224,74 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn envelope(index: usize) -> Envelope {
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: format!("message-{index}"),
+            group_id: vec![1; 16],
+            body: None,
+        }
+    }
+
+    #[test]
+    fn paged_fetch_has_stable_cursor_order_without_materializing_history() {
+        let mut store = MessageStore::new();
+        for index in 0..2_500 {
+            store.add(envelope(index).encode_to_vec().into());
+        }
+
+        let first = store.fetch(FetchRequest {
+            after_cursor: 0,
+            before_cursor: 0,
+            limit: 1_000,
+            newest_first: true,
+        });
+        assert_eq!(first.items.len(), 1_000);
+        assert_eq!(first.items.first().unwrap().cursor, 2_500);
+        assert_eq!(first.items.last().unwrap().cursor, 1_501);
+        assert!(first.has_more);
+
+        let second = store.fetch(FetchRequest {
+            after_cursor: 0,
+            before_cursor: 1_501,
+            limit: 1_000,
+            newest_first: true,
+        });
+        assert_eq!(second.items.first().unwrap().cursor, 1_500);
+        assert_eq!(second.items.last().unwrap().cursor, 501);
+        assert!(second.has_more);
+    }
+
+    #[test]
+    #[ignore = "explicit million-message stress test"]
+    fn million_message_history_pages_with_bounded_response_size() {
+        let mut store = MessageStore::new();
+        for index in 0..1_000_000 {
+            store.add(envelope(index).encode_to_vec().into());
+        }
+
+        let mut before = 0;
+        let mut fetched = 0;
+        loop {
+            let page = store.fetch(FetchRequest {
+                after_cursor: 0,
+                before_cursor: before,
+                limit: 1_000,
+                newest_first: true,
+            });
+            assert!(page.items.len() <= 1_000);
+            fetched += page.items.len();
+            before = page.items.last().map(|item| item.cursor).unwrap_or(before);
+            if !page.has_more {
+                break;
+            }
+        }
+        assert_eq!(fetched, 1_000_000);
+    }
 }
