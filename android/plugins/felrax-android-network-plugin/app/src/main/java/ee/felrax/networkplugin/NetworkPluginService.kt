@@ -3,6 +3,8 @@ package com.felrax.networkplugin
 import android.app.Service
 import android.content.Intent
 import android.content.ServiceConnection
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Binder
 import android.os.IBinder
 import android.util.Log
@@ -28,6 +30,8 @@ class NetworkPluginService : Service() {
     @Volatile
     private var busClient: FelraxBusClient? = null
     private var busConn: ServiceConnection? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkCallbackInitialized = AtomicBoolean(false)
     private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
     private val secureRandom = SecureRandom()
     private val pendingHistory = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
@@ -71,6 +75,7 @@ class NetworkPluginService : Service() {
         )
 
         client.start()
+        registerNetworkReconnect()
 
         busConn = FelraxBusClient.connect(
             context = this,
@@ -141,6 +146,23 @@ class NetworkPluginService : Service() {
             }
         } else {
             Log.w(TAG, "Ignoring unsupported envelope")
+        }
+    }
+
+    private fun registerNetworkReconnect() {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (networkCallbackInitialized.getAndSet(true)) {
+                    client.reconnectNow("Android network changed or recovered")
+                }
+            }
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to monitor network changes; gRPC keepalive remains active", t)
         }
     }
 
@@ -551,6 +573,15 @@ class NetworkPluginService : Service() {
     }
 
     override fun onDestroy() {
+        networkCallback?.let { callback ->
+            try {
+                getSystemService(ConnectivityManager::class.java)
+                    .unregisterNetworkCallback(callback)
+            } catch (_: Throwable) {
+            }
+        }
+        networkCallback = null
+
         try {
             busConn?.let { unbindService(it) }
         } catch (_: Throwable) {

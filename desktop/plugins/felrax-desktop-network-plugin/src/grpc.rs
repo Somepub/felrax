@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::transport::Channel;
+use tonic::transport::{Channel, Endpoint};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
 const REPLAY_PAGE_SIZE: usize = 100;
@@ -86,8 +86,7 @@ pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Enve
 
 pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<HistorySync> {
     let url = format!("http://{}", addr);
-    let channel = Channel::from_shared(url)
-        .context("invalid grpc url")?
+    let channel = configured_endpoint(url)?
         .connect()
         .await
         .context("failed to connect for fetch")?;
@@ -436,11 +435,7 @@ impl GrpcClient {
         let mut last_error = None;
 
         while start.elapsed() < timeout {
-            match Channel::from_shared(url.clone())
-                .context("invalid grpc url")?
-                .connect()
-                .await
-            {
+            match configured_endpoint(url.clone())?.connect().await {
                 Ok(channel) => {
                     return Ok(channel);
                 }
@@ -459,4 +454,13 @@ impl GrpcClient {
     pub async fn send(&self, env: Envelope) {
         let _ = self.tx.send(env).await;
     }
+}
+
+fn configured_endpoint(url: String) -> Result<Endpoint> {
+    Ok(Channel::from_shared(url)
+        .context("invalid grpc url")?
+        .tcp_keepalive(Some(Duration::from_secs(30)))
+        .http2_keep_alive_interval(Duration::from_secs(30))
+        .keep_alive_timeout(Duration::from_secs(10))
+        .keep_alive_while_idle(true))
 }

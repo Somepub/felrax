@@ -55,6 +55,9 @@ class GrpcClient(
         channel = ManagedChannelBuilder.forAddress(host, port)
             .usePlaintext()
             .executor(executor)
+            .keepAliveTime(KEEPALIVE_TIME_SECONDS, TimeUnit.SECONDS)
+            .keepAliveTimeout(KEEPALIVE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .keepAliveWithoutCalls(true)
             .build()
         asyncStub = FelraxBusGrpc.newStub(channel).withWaitForReady()
     }
@@ -206,6 +209,32 @@ class GrpcClient(
         }, 1000, TimeUnit.MILLISECONDS)
     }
 
+    fun reconnectNow(reason: String) {
+        if (stopped) return
+        ensureExecutor()
+        executor.execute {
+            if (stopped) return@execute
+
+            Log.i(TAG, "Resetting gRPC transport: $reason")
+            val disconnectedGeneration = streamGeneration.get()
+            streamGeneration.incrementAndGet()
+            requestObserver = null
+            reconnectScheduled.set(false)
+            if (disconnectedGeneration != 0L) {
+                onStreamDisconnected(disconnectedGeneration)
+            }
+            try {
+                channel?.shutdownNow()
+            } catch (_: Throwable) {
+            }
+            channel = null
+            asyncStub = null
+
+            ensureChannel()
+            openStream()
+        }
+    }
+
     fun stop() {
         stopped = true
         reconnectScheduled.set(false)
@@ -219,5 +248,7 @@ class GrpcClient(
 
     private companion object {
         const val FETCH_DEADLINE_SECONDS = 20L
+        const val KEEPALIVE_TIME_SECONDS = 30L
+        const val KEEPALIVE_TIMEOUT_SECONDS = 10L
     }
 }
