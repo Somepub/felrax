@@ -1,0 +1,286 @@
+use super::*;
+
+pub(super) fn detail_row(
+    ui: &mut Ui,
+    theme: UiTheme,
+    label: &str,
+    add_value: impl FnOnce(&mut Ui),
+) {
+    let compact = ui.available_width() < 360.0;
+    Frame::new()
+        .inner_margin(Margin::symmetric(4, 3))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if compact {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(label).size(11.0).color(theme.text_muted));
+                    ui.add_space(1.0);
+                    ui.set_width(ui.available_width());
+                    add_value(ui);
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    let label_width = (ui.available_width() * 0.31).clamp(92.0, 136.0);
+                    ui.add_sized(
+                        [label_width, 22.0],
+                        Label::new(RichText::new(label).size(12.0).color(theme.text_muted)),
+                    );
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        add_value(ui);
+                    });
+                });
+            }
+        });
+}
+
+pub(super) fn value_row(ui: &mut Ui, theme: UiTheme, label: &str, value: &str, mono: bool) {
+    detail_row(ui, theme, label, |ui| {
+        let mut text = RichText::new(value).size(12.0).color(theme.text);
+        if mono {
+            text = text.font(FontId::new(11.0, FontFamily::Monospace));
+        }
+        ui.add(Label::new(text).wrap());
+    });
+}
+
+pub(super) fn copy_row(ui: &mut Ui, theme: UiTheme, label: &str, value: &str, mono: bool) {
+    copy_row_display(ui, theme, label, value, value, mono);
+}
+
+pub(super) fn copy_row_display(
+    ui: &mut Ui,
+    theme: UiTheme,
+    label: &str,
+    display_value: &str,
+    copy_value: &str,
+    mono: bool,
+) {
+    detail_row(ui, theme, label, |ui| {
+        ui.horizontal(|ui| {
+            let copy_id = Id::new(("copy_info_value", label, copy_value));
+            let copied = copy_feedback_active(ui, copy_id);
+            let feedback_width = if copied { 48.0 } else { 0.0 };
+            let value_width = (ui.available_width() - feedback_width - 34.0).max(40.0);
+            let mut text = RichText::new(display_value).size(12.0).color(theme.text);
+            if mono {
+                text = text.font(FontId::new(11.0, FontFamily::Monospace));
+            }
+            ui.vertical(|ui| {
+                ui.set_min_width(value_width);
+                ui.set_max_width(value_width);
+                ui.add(Label::new(text).wrap());
+            });
+            if copied {
+                ui.label(
+                    RichText::new("Copied")
+                        .size(10.0)
+                        .strong()
+                        .color(theme.accent_green),
+                );
+            }
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+            if ComponentButtons::icon_button(
+                ui,
+                rect,
+                theme,
+                if copied { UiIcon::Check } else { UiIcon::Copy },
+                copy_id,
+            ) {
+                ui.ctx().copy_text(copy_value.to_owned());
+                mark_copied(ui, copy_id);
+            }
+        });
+    });
+}
+
+pub(super) fn group_chips(
+    ui: &mut Ui,
+    theme: UiTheme,
+    groups: &[GroupId],
+    names: &[(GroupId, String)],
+) {
+    if groups.is_empty() {
+        ui.label(RichText::new("None").size(13.0).color(theme.text));
+        return;
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        for id in groups {
+            let name = group_name(*id, names);
+            Frame::new()
+                .fill(theme.secondary)
+                .stroke(Stroke::new(1.0, theme.border))
+                .corner_radius(5.0)
+                .inner_margin(Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(name).size(11.0).color(theme.text));
+                });
+        }
+    });
+}
+
+pub(super) fn badge(ui: &mut Ui, theme: UiTheme, text: &str, primary: bool) {
+    Frame::new()
+        .fill(if primary {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        })
+        .stroke(Stroke::new(
+            1.0,
+            if primary {
+                theme.border_active
+            } else {
+                theme.border
+            },
+        ))
+        .corner_radius(4.0)
+        .inner_margin(Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(text.to_uppercase())
+                    .size(10.0)
+                    .strong()
+                    .color(if primary {
+                        theme.text
+                    } else {
+                        theme.text_muted
+                    }),
+            );
+        });
+}
+
+pub(super) fn coordinate_actions(ui: &mut Ui, theme: UiTheme, lat: f64, lon: f64, uid: &str) {
+    let available_width = ui.available_width();
+    let copy_id = Id::new(("copy_coordinates", uid));
+    let copied = copy_feedback_active(ui, copy_id);
+    let (copy_rect, _) = ui.allocate_exact_size(vec2(available_width, 38.0), Sense::hover());
+    if ComponentButtons::button(
+        ui,
+        copy_rect,
+        theme,
+        if copied { "Copied" } else { "Copy coordinates" },
+        copy_id,
+        ButtonVariant::Secondary,
+        ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
+        true,
+    ) {
+        ui.ctx().copy_text(format!("{lat:.7}, {lon:.7}"));
+        mark_copied(ui, copy_id);
+    }
+}
+
+pub(super) fn copy_feedback_active(ui: &Ui, id: Id) -> bool {
+    let now = ui.input(|input| input.time);
+    let until = ui.ctx().data(|data| data.get_temp::<f64>(id));
+    let active = until.is_some_and(|until| until > now);
+    if active {
+        ui.ctx().request_repaint();
+    }
+    active
+}
+
+pub(super) fn mark_copied(ui: &Ui, id: Id) {
+    let until = ui.input(|input| input.time) + 1.5;
+    ui.ctx().data_mut(|data| data.insert_temp(id, until));
+    ui.ctx().request_repaint();
+}
+
+pub(super) fn color_row(ui: &mut Ui, theme: UiTheme, label: &str, rgba: Option<&Rgba>) {
+    detail_row(ui, theme, label, |ui| {
+        if let Some(rgba) = rgba {
+            ui.horizontal(|ui| {
+                let color = Color32::from_rgba_unmultiplied(
+                    rgba.r as u8,
+                    rgba.g as u8,
+                    rgba.b as u8,
+                    rgba.a as u8,
+                );
+                let (swatch, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                ui.painter().rect_filled(swatch, 3.0, color);
+                let value_width = (ui.available_width() - 6.0).max(40.0);
+                ui.vertical(|ui| {
+                    ui.set_min_width(value_width);
+                    ui.set_max_width(value_width);
+                    ui.add(
+                        Label::new(
+                            RichText::new(format!(
+                                "#{:02X}{:02X}{:02X}{:02X} ({}, {}, {}, {})",
+                                rgba.r, rgba.g, rgba.b, rgba.a, rgba.r, rgba.g, rgba.b, rgba.a
+                            ))
+                            .font(FontId::new(12.0, FontFamily::Monospace))
+                            .color(theme.text),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+        } else {
+            ui.label(RichText::new("—").color(theme.text_muted));
+        }
+    });
+}
+
+pub(super) fn object_type(payload: &MapObjectPayload) -> &'static str {
+    match payload {
+        MapObjectPayload::Feature(_) => "Feature",
+        MapObjectPayload::Pli(_) => "PLI",
+        MapObjectPayload::SelfMarker(_) => "Self marker",
+    }
+}
+
+pub(super) fn resolve_sender_callsign(
+    info: &MapObjectInfo,
+    objects: &MapObjectInfoStore,
+    own_uid: &str,
+    own_callsign: &str,
+) -> String {
+    if info.sender_uid == own_uid || info.internal {
+        return own_callsign.to_owned();
+    }
+    if let MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) = &info.payload
+        && !pli.callsign.is_empty()
+    {
+        return pli.callsign.clone();
+    }
+
+    objects
+        .all()
+        .find_map(|candidate| match &candidate.payload {
+            MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli)
+                if (candidate.sender_uid == info.sender_uid || pli.uid == info.sender_uid)
+                    && !pli.callsign.is_empty() =>
+            {
+                Some(pli.callsign.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| "Unknown sender".to_owned())
+}
+
+pub(super) fn group_name(id: GroupId, names: &[(GroupId, String)]) -> String {
+    if id == UNSET {
+        return "Unset / direct".to_owned();
+    }
+
+    names
+        .iter()
+        .find(|(group_id, _)| *group_id == id)
+        .map(|(_, name)| name.clone())
+        .unwrap_or_else(|| "Unknown".to_owned())
+}
+
+pub(super) fn yes_no(value: bool) -> &'static str {
+    if value { "Yes" } else { "No" }
+}
+
+pub(super) fn format_bytes(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes}B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1}KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}

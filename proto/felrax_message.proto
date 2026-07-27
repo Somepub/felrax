@@ -20,7 +20,6 @@ message Envelope {
   oneof body {
     EncryptedPayload encrypted = 10;
     Ack ack = 11;
-    // Local plugin-to-host state. Never persisted or published to the network.
     ReplayStatus replay_status = 12;
   }
 }

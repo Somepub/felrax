@@ -1,7 +1,7 @@
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{ComponentIcons, UiIcon, UiTheme},
-    platform_margin::safe_insets,
+    platform::margin::safe_insets,
     state::{Panel, UiStateHandle},
     widget_margin::MapWidget,
 };

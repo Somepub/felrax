@@ -95,7 +95,7 @@ const DESKTOP_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
 const ANDROID_INFO: MapWidgetMargins = MapWidgetMargins {
     top: 0.0,
     right: 4.0,
-    bottom: 10.0,
+    bottom: 15.0,
     left: 0.0,
     portrait_panel_gap: 8.0,
     landscape_panel_gap: 4.0,
@@ -104,7 +104,7 @@ const ANDROID_INFO: MapWidgetMargins = MapWidgetMargins {
 const ANDROID_SCALE: MapWidgetMargins = MapWidgetMargins {
     top: 0.0,
     right: 0.0,
-    bottom: 10.0,
+    bottom: 15.0,
     left: 8.0,
     portrait_panel_gap: 8.0,
     landscape_panel_gap: 0.0,

@@ -75,6 +75,7 @@ impl NetworkReceiver for MapController {
             );
             return Ok(ControllerResult::unchanged());
         };
+
         let group_name = receive_group.name.clone();
         if !matches!(env.body, Some(Body::Encrypted(_))) {
             log::warn!(
@@ -84,6 +85,7 @@ impl NetworkReceiver for MapController {
             );
             return Ok(ControllerResult::unchanged());
         }
+
         let passphrase = Zeroizing::new(receive_group.passphrase.clone());
         drop(profile);
         let content = match decrypt_group_envelope(&env, &passphrase) {
@@ -112,6 +114,7 @@ impl NetworkReceiver for MapController {
                 return Ok(ControllerResult::unchanged());
             }
         };
+
         let sender_uid = uid_for_public_key(&signer);
         let self_sender = self.profile.read().identity.owns_public_key(&signer);
         if !self.replay_guard.accept(group_id, signer, content.sequence) {
@@ -126,7 +129,6 @@ impl NetworkReceiver for MapController {
 
         let content_clone = content.clone();
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
-
         match cmd.cmd {
             Some(Cmd::AddFeature(add)) => {
                 let feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;

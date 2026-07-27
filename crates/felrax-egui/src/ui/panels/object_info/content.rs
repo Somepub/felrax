@@ -1,0 +1,312 @@
+use super::*;
+
+pub(super) fn show_object_info(
+    ui: &mut Ui,
+    info: &MapObjectInfo,
+    sender_callsign: &str,
+    group_names: &[(GroupId, String)],
+    theme: UiTheme,
+) {
+    let (updated_age, repaint_after) = format_device_last_report(info.updated_at);
+    ui.ctx().request_repaint_after(repaint_after);
+
+    summary_strip(ui, info, sender_callsign, theme, &updated_age);
+    ui.add_space(10.0);
+
+    ComponentLayout::card(ui, theme, |ui| {
+        ComponentLayout::section_header(
+            ui,
+            theme,
+            SectionHeader {
+                icon: UiIcon::Identification,
+                title: "IDENTITY",
+            },
+        );
+        ui.add_space(5.0);
+
+        copy_row_display(
+            ui,
+            theme,
+            "Object ID",
+            &short_object_id(&info.object_id),
+            &info.object_id,
+            true,
+        );
+        value_row(ui, theme, "Type", object_type(&info.payload), false);
+        value_row(ui, theme, "Sender", sender_callsign, false);
+        detail_row(ui, theme, "Mine", |ui| {
+            badge(ui, theme, yes_no(info.internal), info.internal);
+        });
+        if info.internal
+            && info.groups.is_empty()
+            && matches!(info.payload, MapObjectPayload::Feature(_))
+        {
+            detail_row(ui, theme, "Delivery", |ui| {
+                ui.horizontal(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    ComponentIcons::paint(
+                        ui,
+                        icon_rect.center(),
+                        UiIcon::CloudOff,
+                        theme.danger,
+                        15.0,
+                    );
+                    ui.label(
+                        RichText::new("Mine · Not sent to any group")
+                            .size(12.0)
+                            .strong()
+                            .color(theme.danger),
+                    );
+                });
+            });
+        }
+        detail_row(ui, theme, "Groups", |ui| {
+            group_chips(ui, theme, &info.groups, group_names);
+        });
+        value_row(
+            ui,
+            theme,
+            "Created",
+            &format_timestamp_local(info.created_at),
+            true,
+        );
+        value_row(
+            ui,
+            theme,
+            "Updated",
+            &format_timestamp_local(info.updated_at),
+            true,
+        );
+        value_row(
+            ui,
+            theme,
+            "Envelope bytes",
+            &format_bytes(info.encoded_size),
+            true,
+        );
+    });
+
+    ui.add_space(10.0);
+
+    match &info.payload {
+        MapObjectPayload::Feature(feature) => show_feature_card(ui, feature, theme),
+        MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
+            let (last_report, repaint_after) = format_device_last_report(pli.ts);
+            ui.ctx().request_repaint_after(repaint_after);
+
+            ComponentLayout::card(ui, theme, |ui| {
+                ComponentLayout::section_header(
+                    ui,
+                    theme,
+                    SectionHeader {
+                        icon: UiIcon::Cube,
+                        title: "OBJECT DATA",
+                    },
+                );
+                ui.add_space(5.0);
+
+                value_row(ui, theme, "Callsign", &pli.callsign, false);
+                if let Some(pos) = &pli.pos {
+                    copy_row(ui, theme, "Latitude", &format!("{:.7}", pos.lat), true);
+                    copy_row(ui, theme, "Longitude", &format!("{:.7}", pos.lon), true);
+                    value_row(
+                        ui,
+                        theme,
+                        "PLI timestamp",
+                        &format_timestamp_local(pli.ts),
+                        true,
+                    );
+                    value_row(ui, theme, "Last report", &last_report, false);
+                    ui.add_space(6.0);
+                    coordinate_actions(ui, theme, pos.lat, pos.lon, &info.object_id);
+                } else {
+                    value_row(ui, theme, "Coordinates", "—", false);
+                }
+            });
+        }
+    }
+
+    ui.add_space(10.0);
+    ComponentLayout::card(ui, theme, |ui| {
+        ComponentLayout::section_header(
+            ui,
+            theme,
+            SectionHeader {
+                icon: UiIcon::Map,
+                title: "PREVIEW",
+            },
+        );
+        ui.add_space(6.0);
+        let width = ui.available_width();
+        let height = (width * 0.30).clamp(76.0, 112.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        super::super::map_objects::paint_object_preview(ui, theme, rect, info, true);
+    });
+}
+
+pub(super) fn show_feature_card(
+    ui: &mut Ui,
+    feature: &felrax_core::felrax_message::Feature,
+    theme: UiTheme,
+) {
+    ComponentLayout::card(ui, theme, |ui| {
+        ComponentLayout::section_header(
+            ui,
+            theme,
+            SectionHeader {
+                icon: UiIcon::Cube,
+                title: "OBJECT DATA",
+            },
+        );
+        ui.add_space(5.0);
+
+        let coordinates = feature.pos.as_ref().map(|pos| (pos.lat, pos.lon));
+
+        if let Some(pos) = &feature.pos {
+            copy_row(ui, theme, "Latitude", &format!("{:.7}", pos.lat), true);
+            copy_row(ui, theme, "Longitude", &format!("{:.7}", pos.lon), true);
+        } else {
+            value_row(ui, theme, "Coordinates", "—", false);
+        }
+
+        match feature.geom.as_ref() {
+            Some(Geom::Dot(_)) => value_row(ui, theme, "Geometry", "Dot", false),
+            Some(Geom::Rectangle(rectangle)) => {
+                value_row(ui, theme, "Geometry", "Rectangle", false);
+                value_row(
+                    ui,
+                    theme,
+                    "Width",
+                    &format!("{} m", rectangle.width_m),
+                    true,
+                );
+                value_row(
+                    ui,
+                    theme,
+                    "Height",
+                    &format!("{} m", rectangle.height_m),
+                    true,
+                );
+            }
+            Some(Geom::Circle(circle)) => {
+                value_row(ui, theme, "Geometry", "Circle", false);
+                value_row(ui, theme, "Radius", &format!("{} m", circle.radius_m), true);
+            }
+            Some(Geom::Text(text)) => {
+                value_row(ui, theme, "Geometry", "Text", false);
+                value_row(ui, theme, "Text", &text.value, false);
+            }
+            Some(Geom::Milsymbol(symbol)) => {
+                value_row(ui, theme, "Geometry", "Military symbol", false);
+                copy_row(ui, theme, "SIDC", &format_sidc(&symbol.sidc), true);
+            }
+            Some(Geom::Milgraphic(graphic)) => {
+                value_row(ui, theme, "Geometry", "Military graphic", false);
+                copy_row(ui, theme, "SIDC", &format_sidc(&graphic.sidc), true);
+                value_row(
+                    ui,
+                    theme,
+                    "Control points",
+                    &graphic.control_points.len().to_string(),
+                    true,
+                );
+                for (index, point) in graphic.control_points.iter().enumerate() {
+                    copy_row(
+                        ui,
+                        theme,
+                        &format!("Point {}", index + 1),
+                        &format!("{:.7}, {:.7}", point.lat, point.lon),
+                        true,
+                    );
+                }
+            }
+            None => value_row(ui, theme, "Geometry", "—", false),
+        }
+
+        if let Some((lat, lon)) = coordinates {
+            ui.add_space(6.0);
+            coordinate_actions(ui, theme, lat, lon, &feature.uid);
+        }
+    });
+
+    if let Some(style) = &feature.style {
+        ui.add_space(10.0);
+        show_style_card(ui, style, theme);
+    }
+}
+
+pub(super) fn show_style_card(ui: &mut Ui, style: &Style, theme: UiTheme) {
+    ComponentLayout::card(ui, theme, |ui| {
+        ComponentLayout::section_header(
+            ui,
+            theme,
+            SectionHeader {
+                icon: UiIcon::Identification,
+                title: "STYLE",
+            },
+        );
+        ui.add_space(8.0);
+
+        color_row(ui, theme, "Color", style.rgba.as_ref());
+        value_row(ui, theme, "Stroke", &style.stroke.to_string(), true);
+        value_row(ui, theme, "Size", &style.size.to_string(), true);
+        detail_row(ui, theme, "Fill enabled", |ui| {
+            badge(ui, theme, yes_no(style.fill), style.fill);
+        });
+        color_row(ui, theme, "Fill color", style.fill_rgba.as_ref());
+    });
+}
+
+pub(super) fn summary_strip(
+    ui: &mut Ui,
+    info: &MapObjectInfo,
+    sender_callsign: &str,
+    theme: UiTheme,
+    updated_age: &str,
+) {
+    let callsign = match &info.payload {
+        MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => pli.callsign.as_str(),
+        MapObjectPayload::Feature(_) => sender_callsign,
+    };
+
+    Frame::new()
+        .fill(theme.secondary)
+        .stroke(Stroke::new(1.0, theme.border))
+        .corner_radius(8.0)
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                ui.painter().rect_filled(icon_rect, 8.0, theme.primary_soft);
+                ui.painter().rect_stroke(
+                    icon_rect,
+                    8.0,
+                    Stroke::new(1.0, theme.border_active),
+                    eframe::egui::StrokeKind::Inside,
+                );
+                ComponentIcons::paint(ui, icon_rect.center(), UiIcon::UserFocus, theme.text, 16.0);
+
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(callsign)
+                            .size(14.0)
+                            .strong()
+                            .color(theme.text),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        badge(ui, theme, object_type(&info.payload), true);
+                        if info.internal {
+                            badge(ui, theme, "MINE", false);
+                        }
+                        ui.label(
+                            RichText::new(format!("Updated {updated_age}"))
+                                .size(11.0)
+                                .color(theme.text_muted),
+                        );
+                    });
+                });
+            });
+        });
+}

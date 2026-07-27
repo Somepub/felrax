@@ -29,8 +29,6 @@ pub(crate) fn animate_to_object(map: &mut Map, lat: f64, lon: f64, zoom_level: O
     let view_center = Point2::new(size.half_width(), size.half_height());
     let visible_center = visible_map_center(size.width(), size.height());
 
-    // Move the requested object from the physical viewport center to the
-    // center of the map area that remains visible beside/above the panel.
     let target = centered.translate_by_pixels(view_center, visible_center);
 
     map.animate_to(target, Duration::from_millis(350));
@@ -69,8 +67,6 @@ pub(crate) fn animate_to_map_object(map: &mut Map, info: &MapObjectInfo, max_zoo
     let threshold_resolution =
         max_zoom.map_or(0.0, |zoom| web_mercator_resolution_for_zoom(zoom, dpi));
 
-    // Zoom in only as far as needed to frame the geometry, never farther than
-    // the point-object threshold and never zoom out from the user's closer view.
     let desired_resolution = fit_resolution.max(threshold_resolution);
     target = target.with_resolution(target.resolution().min(desired_resolution));
 

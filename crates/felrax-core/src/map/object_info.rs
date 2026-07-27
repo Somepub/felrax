@@ -57,8 +57,6 @@ impl MapObjectInfo {
         }
     }
 
-    /// Projected geometry bounds for objects whose size is expressed on the map.
-    /// Point markers intentionally return `None` so callers can retain point zoom rules.
     pub fn projected_bounds(&self) -> Option<(Point2, Point2)> {
         let MapObjectPayload::Feature(feature) = &self.payload else {
             return None;

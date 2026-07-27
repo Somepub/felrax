@@ -1,6 +1,6 @@
 use crate::ui::{
     components::{UiTheme, tokens::*},
-    platform_margin::safe_insets,
+    platform::margin::safe_insets,
     widget_margin::MapWidget,
 };
 use eframe::egui::{
