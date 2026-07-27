@@ -1,6 +1,6 @@
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
-use crate::ui::platform_margin::safe_rect;
+use crate::ui::platform::margin::safe_rect;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
     Stroke, Ui, UiBuilder, pos2, vec2,

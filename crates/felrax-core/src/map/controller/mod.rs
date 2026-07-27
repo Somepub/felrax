@@ -15,7 +15,7 @@ use crate::{
     map::{
         LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
-        renderer::{RenderEvent, RenderReceiver as _, RendererHandle},
+        renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
     network::publish,
@@ -192,7 +192,7 @@ impl MapController {
                     &self.map_state,
                     RenderEvent::AddFeature {
                         feature: feature.clone(),
-                        source: crate::map::renderer::FeatureSource::Remote,
+                        source: FeatureSource::Remote,
                     },
                 )?;
             }
@@ -444,6 +444,7 @@ fn prepare_local_restore(store: &LocalMapStore, own_uid: &str) -> VecDeque<MapOb
     let now = now_ts().seconds.max(0) as u64;
     let mut plis = Vec::new();
     let mut features = Vec::new();
+
     for info in store.objects() {
         match &info.payload {
             MapObjectPayload::Pli(pli)
@@ -457,9 +458,11 @@ fn prepare_local_restore(store: &LocalMapStore, own_uid: &str) -> VecDeque<MapOb
             }
         }
     }
+
     let mut ordered = VecDeque::with_capacity(plis.len() + features.len());
     let mut pli = plis.into_iter();
     let mut feature = features.into_iter();
+
     loop {
         let before = ordered.len();
         ordered.extend(pli.by_ref().take(RESTORE_PAGE_SIZE));

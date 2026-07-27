@@ -1,0 +1,143 @@
+use super::*;
+
+pub(super) fn action_label(action: &AddMapAction) -> &str {
+    match action {
+        AddMapAction::AddObject => "Add object",
+        AddMapAction::QuickMarker { .. } => "Dot",
+        AddMapAction::QuickText { .. } => "Text",
+        AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::DrawingPreset { drawing, .. } => match drawing {
+            crate::ui::widgets::AddMapDrawing::Rectangle => "Rectangle",
+            crate::ui::widgets::AddMapDrawing::Circle => "Circle",
+        },
+        AddMapAction::MilGraphicPreset { label, .. } => label,
+    }
+}
+
+pub(super) fn paint_sidebar_action_preview(ui: &mut Ui, rect: Rect, action: &AddMapAction) {
+    let theme = UiTheme::tactical_dark();
+    let color = match action {
+        AddMapAction::QuickMarker { rgba }
+        | AddMapAction::QuickText { rgba }
+        | AddMapAction::DrawingPreset { rgba, .. } => {
+            Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
+        }
+        AddMapAction::MilGraphicPreset { .. } => theme.map.drawing,
+        _ => theme.text,
+    };
+    match action {
+        AddMapAction::QuickMarker { .. } => {
+            ui.painter().circle_filled(rect.center(), 5.0, color);
+        }
+        AddMapAction::QuickText { .. } => {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "T",
+                FontId::proportional(20.0),
+                color,
+            );
+        }
+        AddMapAction::DrawingPreset { drawing, fill, .. } => match drawing {
+            crate::ui::widgets::AddMapDrawing::Rectangle => {
+                if *fill {
+                    ui.painter()
+                        .rect_filled(rect.shrink(2.0), 1.0, color.gamma_multiply(0.25));
+                }
+                ui.painter().rect_stroke(
+                    rect.shrink(2.0),
+                    1.0,
+                    Stroke::new(1.5, color),
+                    StrokeKind::Inside,
+                );
+            }
+            crate::ui::widgets::AddMapDrawing::Circle => {
+                let radius = rect.height().min(rect.width()) * 0.38;
+                if *fill {
+                    ui.painter()
+                        .circle_filled(rect.center(), radius, color.gamma_multiply(0.25));
+                }
+                ui.painter()
+                    .circle_stroke(rect.center(), radius, Stroke::new(1.5, color));
+            }
+        },
+        AddMapAction::MilGraphicPreset { min_points, .. } => {
+            if *min_points <= 1 {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Target, color, 20.0);
+            } else if *min_points >= 3 {
+                ui.painter().rect_stroke(
+                    rect.shrink(3.0),
+                    1.0,
+                    Stroke::new(1.5, color),
+                    StrokeKind::Inside,
+                );
+            } else {
+                ui.painter().line_segment(
+                    [rect.left_center(), rect.right_center()],
+                    Stroke::new(2.0, color),
+                );
+            }
+        }
+        AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::MilSymbolInfantry, color, 21.0);
+        }
+        AddMapAction::AddObject => {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::Plus, color, 20.0);
+        }
+    }
+}
+
+pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
+    let cache_id = Id::new(("smart_sidebar_thumb", sidc));
+    let budget_id = Id::new("smart_sidebar_thumb_budget");
+
+    if let Some(texture) = ui
+        .ctx()
+        .data(|data| data.get_temp::<TextureHandle>(cache_id))
+    {
+        return Some(texture);
+    }
+
+    let used = ui
+        .ctx()
+        .data(|data| data.get_temp::<usize>(budget_id).unwrap_or(0));
+
+    if used >= 4 {
+        ui.ctx().request_repaint();
+        return None;
+    }
+
+    let render_size = 128;
+
+    let options = MilSymbolOptions {
+        size: render_size as f64,
+        standard: DStandard::App6D,
+        ..Default::default()
+    };
+
+    let symbol = MilSymbol::with_options(sidc, options);
+    let svg = symbol.as_svg();
+
+    let image = rasterize_symbol_rgba(&svg, render_size, render_size, ui.ctx().pixels_per_point())
+        .map(|rendered| {
+            ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
+        })
+        .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
+
+    let texture = ui.ctx().load_texture(
+        format!("smart_sidebar_thumb:{sidc}"),
+        image,
+        TextureOptions::LINEAR,
+    );
+
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(cache_id, texture.clone());
+
+        let used = data.get_temp::<usize>(budget_id).unwrap_or(0);
+        data.insert_temp(budget_id, used + 1);
+    });
+
+    ui.ctx().request_repaint();
+
+    Some(texture)
+}

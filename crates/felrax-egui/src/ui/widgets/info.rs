@@ -4,7 +4,7 @@ use crate::ui::components::DEFAULT_LANDSCAPE_WIDTH_FRACTION;
 use crate::ui::components::DEFAULT_PANEL_W;
 use crate::ui::components::tokens::*;
 use crate::ui::components::{DEFAULT_PORTRAIT_HEIGHT_FRACTION, UiTheme};
-use crate::ui::platform_margin::safe_insets;
+use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{Align, Align2, Area, CornerRadius, Frame, Id, Layout, Margin, RichText, Ui};
 use felrax_core::{platform::gps::GpsStateHandle, profile::Identity};
@@ -45,8 +45,7 @@ impl Info {
         } else {
             margins.bottom
         };
-        // The portrait panel already ends above the Android navigation inset.
-        // Do not count that inset twice or the widget floats far above the panel.
+
         let bottom_inset = if panel_bottom > 0.0 { 0.0 } else { bottom };
         let right_inset = if panel_right > 0.0 { 0.0 } else { right };
 

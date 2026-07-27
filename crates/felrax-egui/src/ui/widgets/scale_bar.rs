@@ -1,7 +1,7 @@
 use crate::ui::components::DEFAULT_PORTRAIT_HEIGHT_FRACTION;
 use crate::ui::components::UiTheme;
 use crate::ui::components::tokens::*;
-use crate::ui::platform_margin::safe_insets;
+use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{
     Align2, Area, FontId, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,

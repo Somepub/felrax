@@ -1,5 +1,6 @@
 use crate::{
     felrax_message::{Feature, StreamAnnounce, WebRtcSignal},
+    group::GroupId,
     map::{
         chat::ChatHandle,
         handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
@@ -57,8 +58,8 @@ pub struct MapState {
     pub graphic_meta: GraphicMetaHandle,
     pub drawing_in_progress: DrawingInProgressHandle,
     pub current_gps: GpsStateHandle,
-    pub active_streams: HashMap<(crate::group::GroupId, String), StreamAnnounce>,
-    pub pending_iroh_signals: Vec<(crate::group::GroupId, WebRtcSignal)>,
+    pub active_streams: HashMap<(GroupId, String), StreamAnnounce>,
+    pub pending_iroh_signals: Vec<(GroupId, WebRtcSignal)>,
     pub selected_features: Arc<RwLock<Vec<String>>>,
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
     pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
