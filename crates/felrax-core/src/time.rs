@@ -1,7 +1,7 @@
 use std::time::Duration;
 use web_time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local};
 use prost_types::Timestamp;
 
 pub fn format_device_last_report(unix_secs: u64) -> (String, Duration) {
@@ -59,9 +59,14 @@ pub fn format_msg_time(ts: u64) -> String {
     format!("{:02}:{:02}", h, m)
 }
 
-pub fn format_timestamp_utc(ts: u64) -> String {
-    DateTime::<Utc>::from_timestamp(ts as i64, 0)
-        .map(|value| value.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+pub fn format_timestamp_local(ts: u64) -> String {
+    DateTime::from_timestamp(ts as i64, 0)
+        .map(|value| {
+            value
+                .with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
         .unwrap_or_else(|| format!("Unix {ts}"))
 }
 

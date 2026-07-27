@@ -16,7 +16,7 @@ use galileo_types::{
     geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
     geometry::Geom,
 };
-use log::debug;
+use log::trace;
 
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
@@ -87,7 +87,7 @@ impl PliRenderer {
 
                 layer.update_feature(id);
 
-                debug!("Updated PLI feature {:?}", id);
+                trace!("Updated PLI feature {:?}", id);
             }
 
             None => {
@@ -103,7 +103,7 @@ impl PliRenderer {
                 layer.update_feature(id);
                 self.features.insert(update.uid.clone(), id);
 
-                debug!("Added PLI feature {:?}", id);
+                trace!("Added PLI feature {:?}", id);
             }
         }
 
@@ -179,7 +179,7 @@ impl PliRenderer {
 
     pub fn hit_test_all(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Vec<String> {
         let Some(layer) = &self.layer else {
-            log::info!("PLI hit-test skipped because the PLI layer is not initialized");
+            log::trace!("PLI hit-test skipped because the PLI layer is not initialized");
             return Vec::new();
         };
 
@@ -226,7 +226,7 @@ impl PliRenderer {
             );
 
             if distance <= hit_radius || label_distance <= 0.0 {
-                log::info!(
+                log::trace!(
                     "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}, label_distance={label_distance}"
                 );
                 hits.push((uid.clone(), distance.min(label_distance)));
@@ -243,11 +243,11 @@ impl PliRenderer {
         if hits.is_empty()
             && let Some((uid, anchor, distance)) = closest
         {
-            log::info!(
+            log::trace!(
                 "PLI hit-test missed; nearest uid={uid}, click={screen_pos:?}, anchor={anchor:?}, distance={distance}, radius={hit_radius}"
             );
         } else if hits.is_empty() {
-            log::info!("PLI hit-test found no rendered PLI features");
+            log::trace!("PLI hit-test found no rendered PLI features");
         }
 
         hits.sort_by(|left, right| left.1.total_cmp(&right.1));

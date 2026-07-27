@@ -10,6 +10,7 @@ pub enum FeatureSource {
 #[derive(Debug, Clone)]
 pub enum RenderEvent {
     InitLayers,
+    RefreshDisplayScale,
     SelfLocation(GpsLocation),
     PliLocation(PliLocationUpdate),
     AddFeature {

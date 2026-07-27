@@ -28,14 +28,14 @@ const TOOLBAR: &[ToolbarItem] = &[
         label: "Camera Feed",
     },
     ToolbarItem {
+        panel: Panel::MapObjects,
+        icon: UiIcon::Stack,
+        label: "Map Objects",
+    },
+    ToolbarItem {
         panel: Panel::Tiles,
         icon: UiIcon::Map,
         label: "Map Tiles",
-    },
-    ToolbarItem {
-        panel: Panel::MapObjects,
-        icon: UiIcon::Map,
-        label: "Map Objects",
     },
     ToolbarItem {
         panel: Panel::Plugins,

@@ -1,6 +1,7 @@
 use crate::ui::app::FelraxUi;
 use crate::ui::{
     components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
+    format::short_object_id,
     panels::paint_object_preview,
 };
 use eframe::egui::{
@@ -95,7 +96,7 @@ impl FelraxUi {
                                 0,
                             ),
                             None => (
-                                uid.clone(),
+                                short_object_id(uid),
                                 "Map object".to_owned(),
                                 UiIcon::MapPin,
                                 theme.map.marker,

@@ -137,7 +137,7 @@ impl SelfMarkerRenderer {
         let hit_radius = (MapSymbolSize::GpsMarker.points() as f64 * 2.0).max(18.0);
 
         if distance <= hit_radius {
-            log::info!(
+            log::trace!(
                 "Self-marker hit-test matched click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}"
             );
             true

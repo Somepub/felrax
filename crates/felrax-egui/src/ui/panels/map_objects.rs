@@ -1,5 +1,6 @@
 use crate::ui::{
     components::{ComponentIcons, ComponentMedia, PanelShell, UiIcon, UiTheme},
+    format::short_object_id,
     map_focus::animate_to_map_object,
     state::{Panel, UiStateHandle},
 };
@@ -1015,7 +1016,7 @@ fn object_name(info: &MapObjectInfo) -> String {
         {
             pli.callsign.clone()
         }
-        _ => info.object_id.clone(),
+        _ => short_object_id(&info.object_id),
     }
 }
 

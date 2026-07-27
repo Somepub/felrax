@@ -17,7 +17,8 @@ class GrpcClient(
     private val host: String,
     private val port: Int = 50051,
     private val listener: (FelraxMessage.Envelope) -> Unit,
-    private val onStreamConnected: (Long) -> Unit = {}
+    private val onStreamConnected: (Long) -> Unit = {},
+    private val onStreamDisconnected: (Long) -> Unit = {}
 ) {
 
     private val TAG = "felrax-network"
@@ -63,7 +64,7 @@ class GrpcClient(
         val generation = streamGeneration.incrementAndGet()
         val responseObserver = object : StreamObserver<FelraxMessage.Envelope> {
             override fun onNext(value: FelraxMessage.Envelope) {
-                Log.i(TAG, "GrpcClient: onNext uid=${value.transportUid}")
+                Log.d(TAG, "gRPC received message=${value.transportUid.shortLogId()}")
                 try {
                     listener(value)
                 } catch (t: Throwable) {
@@ -74,6 +75,7 @@ class GrpcClient(
                 Log.w(TAG, "stream onError", t)
                 if (streamGeneration.get() == generation) {
                     requestObserver = null
+                    onStreamDisconnected(generation)
                     scheduleReconnect()
                 }
             }
@@ -81,6 +83,7 @@ class GrpcClient(
                 Log.i(TAG, "stream completed by server")
                 if (streamGeneration.get() == generation) {
                     requestObserver = null
+                    onStreamDisconnected(generation)
                     scheduleReconnect()
                 }
             }
@@ -120,12 +123,14 @@ class GrpcClient(
                     .setNewestFirst(newestFirst)
                     .build()
 
-                stub.fetch(request, object : StreamObserver<FelraxMessage.FetchPage> {
+                stub.withDeadlineAfter(FETCH_DEADLINE_SECONDS, TimeUnit.SECONDS)
+                    .fetch(request, object : StreamObserver<FelraxMessage.FetchPage> {
                     override fun onNext(value: FelraxMessage.FetchPage) {
                         try {
                             onPage(value)
                         } catch (t: Throwable) {
                             Log.w(TAG, "fetch page callback threw", t)
+                            onError(t)
                         }
                     }
                     override fun onError(t: Throwable) {
@@ -213,5 +218,6 @@ class GrpcClient(
     }
 
     private companion object {
+        const val FETCH_DEADLINE_SECONDS = 20L
     }
 }

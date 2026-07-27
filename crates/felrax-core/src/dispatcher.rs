@@ -2,8 +2,8 @@ use crate::{
     felrax_message::Envelope,
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
-        InputReceiver, InteractionInput, MapController, MapError, MapStateHandle, NetworkReceiver,
-        RendererHandle,
+        InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
+        NetworkReceiver, RendererHandle,
     },
     platform::gps::GpsLocation,
     profile::ProfileHandle,
@@ -59,6 +59,12 @@ impl DispatcherHandle {
 
     pub fn dispatch_camera(&self, camera_input: CameraInput) {
         self.dispatch(DispatcherEvent::Input(InputEvent::Camera(camera_input)));
+    }
+
+    pub fn dispatch_maintenance(&self, maintenance_input: MaintenanceInput) {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Maintenance(
+            maintenance_input,
+        )));
     }
 
     pub fn set_runtime_waker(&self, wake_tx: Sender<()>) {

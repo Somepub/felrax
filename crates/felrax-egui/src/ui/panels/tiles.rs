@@ -3,16 +3,16 @@ use crate::{
     map::{BaseTile, LocalTileFormat, LocalTileSource},
     ui::{
         components::{
-            ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout, ComponentSelection,
-            InputWidth, PanelShell, Segment, TextInputSpec, UiIcon, UiTheme, phosphor_icon,
+            ComponentIcons, ComponentInputs, ComponentLayout, ComponentSelection, InputWidth,
+            PanelShell, Segment, TextInputSpec, UiIcon, UiTheme, phosphor_icon,
         },
         platform_tiles,
         state::UiStateHandle,
     },
 };
 use eframe::egui::{
-    Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -350,34 +350,25 @@ where
         ui.ctx()
             .data_mut(|data| data.insert_temp(source_id, source));
 
-        ui.add_space(S18);
+        ui.add_space(S12);
+        active_tile_footer(ui, theme, self.current, self.current_local);
+        ui.add_space(S12);
 
-        let mut selected = None;
-        let list_height = (ui.available_height() - 62.0).max(120.0);
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), list_height),
-            eframe::egui::Layout::top_down(eframe::egui::Align::Min),
-            |ui| {
-                selected = match source {
-                    TileSource::Online => self
-                        .show_online(
-                            ui,
-                            theme,
-                            self.current_local.is_none().then_some(selected_tile),
-                        )
-                        .map(TileSelection::Online),
-                    TileSource::Local => self.show_local(ui, theme).map(TileSelection::Local),
-                };
-            },
-        );
+        let selected = match source {
+            TileSource::Online => self
+                .show_online(
+                    ui,
+                    theme,
+                    self.current_local.is_none().then_some(selected_tile),
+                )
+                .map(TileSelection::Online),
+            TileSource::Local => self.show_local(ui, theme).map(TileSelection::Local),
+        };
 
         if let Some(TileSelection::Online(tile)) = selected.as_ref() {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(selected_tile_id, *tile));
         }
-
-        ui.add_space(S8);
-        active_tile_footer(ui, theme, self.current, self.current_local);
 
         selected
     }
@@ -388,44 +379,18 @@ where
         theme: UiTheme,
         selected_tile: Option<BaseTile>,
     ) -> Option<BaseTile> {
-        ComponentDisplay::info_line(
-            ui,
-            theme,
-            UiIcon::Radio,
-            "Streamed over the network. Requires a connection.",
-        );
-
-        ui.add_space(S12);
-
         let mut selected = None;
-        let scroll_h = (ui.available_height() - 4.0).max(160.0);
-
-        ScrollArea::vertical()
-            .id_salt("tiles_online_scroll")
-            .max_height(scroll_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for tile in ONLINE_TILES {
-                    if online_tile_card(ui, theme, *tile, selected_tile == Some(tile.tile)) {
-                        selected = Some(tile.tile);
-                    }
-                    ui.add_space(S8);
-                }
-            });
+        for tile in ONLINE_TILES {
+            if online_tile_card(ui, theme, *tile, selected_tile == Some(tile.tile)) {
+                selected = Some(tile.tile);
+            }
+            ui.add_space(S8);
+        }
 
         selected
     }
 
     fn show_local(&self, ui: &mut Ui, theme: UiTheme) -> Option<LocalTileSource> {
-        ComponentDisplay::info_line(
-            ui,
-            theme,
-            UiIcon::MapPin,
-            "Stored on this device and available without a network connection.",
-        );
-
-        ui.add_space(S12);
-
         let local_tiles_id = Id::new("tiles_panel_local_tiles");
         let active_local_id = Id::new("tiles_panel_active_local");
         let adding_id = Id::new("tiles_panel_adding");
@@ -448,29 +413,21 @@ where
 
         let mut selected_source = None;
         let mut remove_id = None;
-        let list_height = (ui.available_height() - 54.0).max(110.0);
-        ScrollArea::vertical()
-            .id_salt("tiles_local_scroll")
-            .max_height(list_height)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_max_width(ui.available_width());
-                for tile in &local_tiles {
-                    let active = active_local.as_deref() == Some(tile.id.as_str());
-                    match local_tile_row(ui, theme, tile, active) {
-                        LocalTileAction::Select => {
-                            active_local = Some(tile.id.clone());
-                            selected_source = Some(tile.clone());
-                            ui.ctx().data_mut(|data| {
-                                data.insert_persisted(active_local_id, active_local.clone())
-                            });
-                        }
-                        LocalTileAction::Remove => remove_id = Some(tile.id.clone()),
-                        LocalTileAction::None => {}
-                    }
-                    ui.add_space(S8);
+        for tile in &local_tiles {
+            let active = active_local.as_deref() == Some(tile.id.as_str());
+            match local_tile_row(ui, theme, tile, active) {
+                LocalTileAction::Select => {
+                    active_local = Some(tile.id.clone());
+                    selected_source = Some(tile.clone());
+                    ui.ctx().data_mut(|data| {
+                        data.insert_persisted(active_local_id, active_local.clone())
+                    });
                 }
-            });
+                LocalTileAction::Remove => remove_id = Some(tile.id.clone()),
+                LocalTileAction::None => {}
+            }
+            ui.add_space(S8);
+        }
 
         if let Some(id) = remove_id {
             local_tiles.retain(|tile| tile.id != id);

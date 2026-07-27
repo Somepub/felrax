@@ -5,10 +5,13 @@ use crate::ui::{
         SectionHeader, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
+    widgets::{Confirmation, ConfirmationResult},
 };
 use eframe::egui::{
     Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+use felrax_core::dispatcher::DispatcherHandle;
+use felrax_core::map::MaintenanceInput;
 use felrax_core::platform::gps::GpsManager;
 use felrax_core::profile::{LocationSource, ProfileStoreHandle, ReportingRate};
 use std::sync::Arc;
@@ -23,6 +26,8 @@ pub struct SettingsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
     gps: Option<Arc<GpsManager>>,
+    dispatcher: DispatcherHandle,
+    confirm_clear_local_objects: bool,
 }
 
 impl SettingsPanel {
@@ -30,21 +35,25 @@ impl SettingsPanel {
         menu_state: UiStateHandle,
         profile_store: ProfileStoreHandle,
         gps: Option<Arc<GpsManager>>,
+        dispatcher: DispatcherHandle,
     ) -> Self {
         Self {
             menu_state,
             profile_store,
             gps,
+            dispatcher,
+            confirm_clear_local_objects: false,
         }
     }
 
-    pub fn show(&self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui) {
         if !self.menu_state.read().show_settings {
             return;
         }
 
         let mut reset_clicked = false;
         let mut save_clicked = false;
+        let mut clear_local_objects_clicked = false;
 
         let response = PanelShell::new("settings_panel")
             .title("Settings")
@@ -53,7 +62,7 @@ impl SettingsPanel {
             .show_with_footer(
                 ui,
                 |ui, theme| {
-                    self.show_body(ui, theme);
+                    self.show_body(ui, theme, &mut clear_local_objects_clicked);
                 },
                 |ui, theme| {
                     let (row_rect, _) = ui
@@ -100,9 +109,35 @@ impl SettingsPanel {
             self.profile_store.save();
             self.menu_state.write().show_settings = false;
         }
+
+        if clear_local_objects_clicked {
+            self.confirm_clear_local_objects = true;
+        }
+
+        if self.confirm_clear_local_objects {
+            match (Confirmation {
+                id: "clear_local_map_objects",
+                title: "Clear locally stored objects?",
+                message: "This removes locally cached map objects from this device and the current map. Nothing is deleted from the network; shared objects can be downloaded again on the next sync.",
+                confirm_label: "Clear objects",
+                destructive: true,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.dispatcher
+                        .dispatch_maintenance(MaintenanceInput::ClearLocalMapObjects);
+                    self.confirm_clear_local_objects = false;
+                }
+                Some(ConfirmationResult::Cancelled) => {
+                    self.confirm_clear_local_objects = false;
+                }
+                None => {}
+            }
+        }
     }
 
-    fn show_body(&self, ui: &mut Ui, theme: UiTheme) {
+    fn show_body(&self, ui: &mut Ui, theme: UiTheme, clear_local_objects_clicked: &mut bool) {
         let mut changed = false;
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
@@ -287,6 +322,41 @@ impl SettingsPanel {
                 }
             });
         }
+
+        ui.add_space(S18);
+
+        ComponentLayout::card(ui, theme, |ui| {
+            ComponentLayout::section_header(
+                ui,
+                theme,
+                SectionHeader {
+                    icon: UiIcon::Local,
+                    title: "LOCAL STORAGE",
+                },
+            );
+
+            ui.add_space(S10);
+            ui.label(
+                RichText::new(
+                    "Clear the offline copy of map objects stored on this device. Shared objects may be downloaded again on the next network sync.",
+                )
+                .size(FS)
+                .color(theme.text_muted),
+            );
+            ui.add_space(S12);
+
+            let (button_rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), BUTTON_H), Sense::hover());
+            if ComponentButtons::danger_button(
+                ui,
+                button_rect,
+                theme,
+                "Clear stored map objects",
+                Id::new("settings_clear_local_map_objects"),
+            ) {
+                *clear_local_objects_clicked = true;
+            }
+        });
 
         if changed {
             let location_settings = profile.settings.clone();

@@ -6,9 +6,11 @@ mod input;
 mod network;
 
 use crate::{
+    diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeBuilder, ReplayGuard, encrypt_group_envelope},
     felrax_message::{
         ChatMessage, EncryptedEnvelopeContent, Feature, StreamAnnounce, StreamTransport,
+        command::Cmd,
     },
     map::{
         LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
@@ -26,7 +28,7 @@ pub use chat::{ChatInput, ChatReceiver};
 pub use feature::FeatureReceiver;
 use galileo::Map;
 pub use gps::GpsReceiver;
-pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput};
+pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, MaintenanceInput};
 pub use network::NetworkReceiver;
 use prost::Message as _;
 use std::collections::VecDeque;
@@ -170,6 +172,19 @@ impl MapController {
     }
 
     fn restore_local_object(&mut self, map: &mut Map, info: MapObjectInfo) -> Result<(), MapError> {
+        let kind = match &info.payload {
+            MapObjectPayload::Feature(feature) => feature_kind(feature),
+            MapObjectPayload::Pli(_) => "pli",
+            MapObjectPayload::SelfMarker(_) => "self-marker",
+        };
+        let groups = {
+            let profile = self.profile.read();
+            info.groups
+                .iter()
+                .filter_map(|id| profile.groups.name_for_id(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         match &info.payload {
             MapObjectPayload::Feature(feature) => {
                 self.renderer.write().render(
@@ -200,6 +215,13 @@ impl MapController {
             }
             MapObjectPayload::SelfMarker(_) => return Ok(()),
         }
+        log::debug!(
+            "Map object restored source=local-storage kind={} object={} sender={} groups=[{}]",
+            kind,
+            short_id(&info.object_id),
+            short_id(&info.sender_uid),
+            groups
+        );
         self.map_state.read().object_info.write().upsert(info);
         Ok(())
     }
@@ -328,34 +350,92 @@ impl MapController {
         let destinations = groups
             .iter()
             .filter_map(|group_id| {
-                profile
-                    .groups
-                    .send_group(*group_id)
-                    .map(|group| (group.id, Zeroizing::new(group.passphrase.clone())))
+                profile.groups.send_group(*group_id).map(|group| {
+                    (
+                        group.id,
+                        group.name.clone(),
+                        Zeroizing::new(group.passphrase.clone()),
+                    )
+                })
             })
             .collect::<Vec<_>>();
         let identity = profile.identity.clone();
         drop(profile);
 
         let mut envelope_size = 0;
-        for (group, passphrase) in destinations {
+        for (group, group_name, passphrase) in destinations {
             let sequence = self.profile_store.next_sequence();
+            let content = build(&identity, group, sequence);
+            let summary = command_log_summary(&content);
             match encrypt_group_envelope(
-                build(&identity, group, sequence),
+                content,
                 crate::felrax_message::Version::Version1.into(),
                 group,
                 &passphrase,
             ) {
                 Ok(envelope) => {
                     envelope_size = envelope.encoded_len();
+                    log::debug!(
+                        "Network send direction=outbound {} group=\"{}\" message={} sequence={} bytes={}",
+                        summary,
+                        group_name,
+                        short_binary_id(&envelope.transport_uid),
+                        sequence,
+                        envelope_size
+                    );
                     publish(envelope);
                 }
                 Err(error) => {
-                    log::error!("Failed to encrypt envelope for group {group}: {error}");
+                    log::error!(
+                        "Failed to encrypt outbound message group=\"{}\": {}",
+                        group_name,
+                        error
+                    );
                 }
             }
         }
         envelope_size
+    }
+}
+
+fn command_log_summary(content: &EncryptedEnvelopeContent) -> String {
+    match content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    {
+        Some(Cmd::AddFeature(add)) => add.feature.as_ref().map_or_else(
+            || "action=add kind=feature object=missing".to_owned(),
+            |feature| {
+                format!(
+                    "action=add kind={} object={}",
+                    feature_kind(feature),
+                    short_id(&feature.uid)
+                )
+            },
+        ),
+        Some(Cmd::UpdateFeature(update)) => update.feature.as_ref().map_or_else(
+            || "action=update kind=feature object=missing".to_owned(),
+            |feature| {
+                format!(
+                    "action=update kind={} object={}",
+                    feature_kind(feature),
+                    short_id(&feature.uid)
+                )
+            },
+        ),
+        Some(Cmd::RemoveFeature(remove)) => {
+            format!("action=remove object={}", short_id(&remove.uid))
+        }
+        Some(Cmd::UpdatePli(update)) => update.location.as_ref().map_or_else(
+            || "action=update kind=pli callsign=missing".to_owned(),
+            |pli| format!("action=update kind=pli callsign=\"{}\"", pli.callsign),
+        ),
+        Some(Cmd::SendChatMessage(_)) => "action=send kind=chat".to_owned(),
+        Some(Cmd::SendPicture(_)) => "action=send kind=picture".to_owned(),
+        Some(Cmd::UpdateStream(_)) => "action=update kind=camera-stream".to_owned(),
+        Some(Cmd::PublishWebrtcSignal(_)) => "action=send kind=webrtc-signal".to_owned(),
+        None => "action=send kind=unknown".to_owned(),
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::{
+    diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeError, decrypt_group_envelope, verify_encrypted_content_signature},
     felrax_message::{EncryptedEnvelopeContent, Envelope, command::Cmd, envelope::Body},
     group::{self, decode_group_id, display_group_id},
@@ -32,10 +33,9 @@ impl NetworkReceiver for MapController {
         env: Envelope,
     ) -> Result<ControllerResult, MapError> {
         log::trace!(
-            "receive_network uid={:?} group={:?} body={:?}",
-            env.transport_uid,
-            env.group_id,
-            env.body.as_ref()
+            "Network receive entered message={} body={}",
+            short_binary_id(&env.transport_uid),
+            body_kind(&env)
         );
         if matches!(env.body, Some(Body::ReplayStatus(_))) {
             return Ok(ControllerResult {
@@ -46,8 +46,8 @@ impl NetworkReceiver for MapController {
         let transport_size = env.encoded_len();
         let Some(group_id) = decode_group_id(&env.group_id) else {
             log::warn!(
-                "Dropping envelope uid={:?} with invalid group id",
-                env.transport_uid
+                "Dropping network message={} with invalid group ID",
+                short_binary_id(&env.transport_uid)
             );
             return Ok(ControllerResult::unchanged());
         };
@@ -58,8 +58,8 @@ impl NetworkReceiver for MapController {
                 Some(Body::Ack(_)) => Ok(ControllerResult::unchanged()),
                 _ => {
                     log::warn!(
-                        "Dropping invalid unset-group envelope uid={:?}",
-                        env.transport_uid
+                        "Dropping invalid unset-group message={}",
+                        short_binary_id(&env.transport_uid)
                     );
                     Ok(ControllerResult::unchanged())
                 }
@@ -69,17 +69,18 @@ impl NetworkReceiver for MapController {
         let profile = self.profile.read();
         let Some(receive_group) = profile.groups.receive_group(group_id) else {
             log::debug!(
-                "receive_network dropped uid={:?} unknown or disabled group={}",
-                env.transport_uid,
+                "Network message dropped message={} reason=unknown-or-disabled-group group_id={}",
+                short_binary_id(&env.transport_uid),
                 group_label
             );
             return Ok(ControllerResult::unchanged());
         };
+        let group_name = receive_group.name.clone();
         if !matches!(env.body, Some(Body::Encrypted(_))) {
             log::warn!(
-                "Dropping plaintext network envelope uid={:?} group={}",
-                env.transport_uid,
-                group_label
+                "Dropping plaintext network message={} group=\"{}\"",
+                short_binary_id(&env.transport_uid),
+                group_name
             );
             return Ok(ControllerResult::unchanged());
         }
@@ -89,9 +90,9 @@ impl NetworkReceiver for MapController {
             Ok(content) => content,
             Err(error) => {
                 log::warn!(
-                    "Dropping envelope uid={:?} group={} after decryption failure: {}",
-                    env.transport_uid,
-                    group_label,
+                    "Dropping network message={} group=\"{}\" after decryption failure: {}",
+                    short_binary_id(&env.transport_uid),
+                    group_name,
                     error
                 );
                 return Ok(ControllerResult::unchanged());
@@ -103,20 +104,21 @@ impl NetworkReceiver for MapController {
             Ok(signer) => signer,
             Err(error) => {
                 log::warn!(
-                    "Dropping envelope uid={:?} group={} after signature verification failure: {}",
-                    env.transport_uid,
-                    group_label,
+                    "Dropping network message={} group=\"{}\" after signature verification failure: {}",
+                    short_binary_id(&env.transport_uid),
+                    group_name,
                     error
                 );
                 return Ok(ControllerResult::unchanged());
             }
         };
         let sender_uid = uid_for_public_key(&signer);
+        let self_sender = self.profile.read().identity.owns_public_key(&signer);
         if !self.replay_guard.accept(group_id, signer, content.sequence) {
             log::warn!(
-                "Dropping replayed or stale envelope uid={:?} group={} sequence={}",
-                env.transport_uid,
-                group_label,
+                "Dropping replayed or stale network message={} group=\"{}\" sequence={}",
+                short_binary_id(&env.transport_uid),
+                group_name,
                 content.sequence
             );
             return Ok(ControllerResult::unchanged());
@@ -140,14 +142,23 @@ impl NetworkReceiver for MapController {
                     .read()
                     .contains(&feature.uid)
                 {
-                    log::debug!("Ignoring locally hidden feature uid={}", feature.uid);
+                    log::debug!(
+                        "Network object ignored source=network action=add kind={} object={} group=\"{}\" reason=locally-hidden",
+                        feature_kind(&feature),
+                        short_id(&feature.uid),
+                        group_name
+                    );
                     return Ok(ControllerResult::unchanged());
                 }
 
                 log::debug!(
-                    "receive_network AddFeature uid={} geom={:?}",
-                    feature.uid,
-                    feature.geom.as_ref()
+                    "Network object accepted source=network action=add kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    feature_kind(&feature),
+                    short_id(&feature.uid),
+                    short_id(&sender_uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
+                    transport_size
                 );
 
                 let info = network_feature_info(
@@ -180,16 +191,22 @@ impl NetworkReceiver for MapController {
                     .contains(&feature.uid)
                 {
                     log::debug!(
-                        "Ignoring update for locally hidden feature uid={}",
-                        feature.uid
+                        "Network object ignored source=network action=update kind={} object={} group=\"{}\" reason=locally-hidden",
+                        feature_kind(&feature),
+                        short_id(&feature.uid),
+                        group_name
                     );
                     return Ok(ControllerResult::unchanged());
                 }
 
                 log::debug!(
-                    "receive_network UpdateFeature uid={} geom={:?}",
-                    feature.uid,
-                    feature.geom.as_ref()
+                    "Network object accepted source=network action=update kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    feature_kind(&feature),
+                    short_id(&feature.uid),
+                    short_id(&sender_uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
+                    transport_size
                 );
 
                 let info = network_feature_info(
@@ -212,6 +229,14 @@ impl NetworkReceiver for MapController {
                     return Ok(ControllerResult::unchanged());
                 }
                 self.discard_pending_local(&rem.uid);
+                log::debug!(
+                    "Network object accepted source=network action=remove object={} sender={} group=\"{}\" message={} bytes={}",
+                    short_id(&rem.uid),
+                    short_id(&sender_uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
+                    transport_size
+                );
                 let result = self.remove_feature(map, rem.uid.clone(), false)?;
                 self.map_state.read().object_info.write().remove(&rem.uid);
                 self.remove_persisted_object(&rem.uid);
@@ -219,6 +244,14 @@ impl NetworkReceiver for MapController {
             }
 
             Some(Cmd::UpdatePli(update)) => {
+                if self_sender {
+                    log::trace!(
+                        "Ignoring self-originated PLI message={}",
+                        short_binary_id(&env.transport_uid)
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
+
                 let location = update.location.ok_or(EnvelopeError::InvalidCommand)?;
                 let location = crate::felrax_message::Pli {
                     uid: sender_uid.clone(),
@@ -234,8 +267,10 @@ impl NetworkReceiver for MapController {
                 let now = crate::time::now_ts().seconds.max(0) as u64;
                 if PliFreshness::at(location.ts, now) == PliFreshness::Expired {
                     log::debug!(
-                        "Ignoring expired PLI uid={} age={}s",
-                        location.uid,
+                        "Network PLI ignored source=network callsign=\"{}\" sender={} group=\"{}\" reason=expired age={}s",
+                        location.callsign,
+                        short_id(&location.uid),
+                        group_name,
                         now.saturating_sub(location.ts)
                     );
                     return Ok(ControllerResult::unchanged());
@@ -245,11 +280,6 @@ impl NetworkReceiver for MapController {
                 }
                 self.discard_pending_local(&location.uid);
 
-                let own_uid = &self.profile.read().identity.uid;
-                if location.uid == *own_uid {
-                    return Ok(ControllerResult::unchanged());
-                }
-
                 if self
                     .map_state
                     .read()
@@ -257,16 +287,25 @@ impl NetworkReceiver for MapController {
                     .read()
                     .contains(&location.uid)
                 {
-                    log::debug!("Ignoring locally hidden PLI uid={}", location.uid);
+                    log::debug!(
+                        "Network PLI ignored source=network callsign=\"{}\" sender={} group=\"{}\" reason=locally-hidden",
+                        location.callsign,
+                        short_id(&location.uid),
+                        group_name
+                    );
                     return Ok(ControllerResult::unchanged());
                 }
 
                 log::debug!(
-                    "receive_network UpdatePli uid={} callsign={} lat={} lon={}",
-                    location.uid,
+                    "Network object accepted source=network action=update kind=pli callsign=\"{}\" sender={} group=\"{}\" message={} lat={:.7} lon={:.7} age={}s bytes={}",
                     location.callsign,
+                    short_id(&location.uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
                     pos.lat,
-                    pos.lon
+                    pos.lon,
+                    now.saturating_sub(location.ts),
+                    transport_size
                 );
 
                 let render = self.renderer.write().render(
@@ -310,8 +349,10 @@ impl NetworkReceiver for MapController {
                 // Picture transport is not rendered yet. Historical replay can legitimately
                 // contain these messages, so ignoring one must not terminate the runtime thread.
                 log::warn!(
-                    "Ignoring unsupported SendPicture message uid={:?}",
-                    env.transport_uid
+                    "Ignoring unsupported picture message={} group=\"{}\" sender={}",
+                    short_binary_id(&env.transport_uid),
+                    group_name,
+                    short_id(&sender_uid)
                 );
                 Ok(ControllerResult::unchanged())
             }
@@ -333,6 +374,15 @@ impl NetworkReceiver for MapController {
                 Err(EnvelopeError::InvalidCommand.into())
             }
         }
+    }
+}
+
+fn body_kind(env: &Envelope) -> &'static str {
+    match env.body.as_ref() {
+        Some(Body::Ack(_)) => "ack",
+        Some(Body::Encrypted(_)) => "encrypted",
+        Some(Body::ReplayStatus(_)) => "replay-status",
+        None => "none",
     }
 }
 

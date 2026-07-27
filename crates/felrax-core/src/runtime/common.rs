@@ -86,10 +86,14 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             break;
         };
         trace!(
-            "runtime draining network uid={:?} group={:?} body={:?}",
-            env.transport_uid,
-            env.group_id,
-            env.body.as_ref()
+            "Runtime draining network message={} body={}",
+            crate::diagnostics::short_binary_id(&env.transport_uid),
+            match env.body.as_ref() {
+                Some(crate::felrax_message::envelope::Body::Encrypted(_)) => "encrypted",
+                Some(crate::felrax_message::envelope::Body::ReplayStatus(_)) => "replay-status",
+                Some(crate::felrax_message::envelope::Body::Ack(_)) => "ack",
+                None => "none",
+            }
         );
 
         dispatcher.dispatch(DispatcherEvent::Network(env));

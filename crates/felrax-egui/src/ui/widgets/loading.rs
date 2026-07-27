@@ -9,21 +9,34 @@ use eframe::egui::{
 use web_time::{Duration, Instant};
 
 const SHOW_DELAY: Duration = Duration::from_millis(250);
+const MAX_VISIBLE: Duration = Duration::from_secs(90);
 
 #[derive(Default)]
 pub struct LoadingIndicator {
     active_since: Option<Instant>,
+    suppressed_until_idle: bool,
 }
 
 impl LoadingIndicator {
     pub fn show(&mut self, ui: &mut Ui, text: Option<&str>) {
         let Some(text) = text else {
             self.active_since = None;
+            self.suppressed_until_idle = false;
             return;
         };
 
+        if self.suppressed_until_idle {
+            return;
+        }
+
         let active_since = self.active_since.get_or_insert_with(Instant::now);
         let elapsed = active_since.elapsed();
+        if elapsed >= MAX_VISIBLE {
+            log::warn!("Suppressing stale map-history loading indicator after 90 seconds");
+            self.active_since = None;
+            self.suppressed_until_idle = true;
+            return;
+        }
         if elapsed < SHOW_DELAY {
             ui.ctx().request_repaint_after(SHOW_DELAY - elapsed);
             return;

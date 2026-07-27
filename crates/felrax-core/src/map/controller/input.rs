@@ -1,4 +1,5 @@
 use crate::{
+    diagnostics::{feature_kind, short_id},
     felrax_message::Feature,
     group::GroupId,
     map::{
@@ -28,6 +29,7 @@ pub enum InputEvent {
     Chat(ChatInput),
     Interaction(InteractionInput),
     Camera(CameraInput),
+    Maintenance(MaintenanceInput),
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +37,12 @@ pub enum FeatureInput {
     Add { feature: Feature },
     Share { uid: String, groups: Vec<GroupId> },
     Remove { uid: String },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum MaintenanceInput {
+    ClearLocalMapObjects,
+    RefreshDisplayScale,
 }
 
 #[derive(Debug, Clone)]
@@ -74,11 +82,74 @@ impl InputReceiver for MapController {
             InputEvent::Interaction(interaction) => self.handle_interaction(map, interaction),
             InputEvent::Chat(chat) => self.handle_chat(map, chat),
             InputEvent::Camera(camera) => self.handle_camera_input(map, camera),
+            InputEvent::Maintenance(maintenance) => self.handle_maintenance(map, maintenance),
         }
     }
 }
 
 impl MapController {
+    fn handle_maintenance(
+        &mut self,
+        map: &mut Map,
+        event: MaintenanceInput,
+    ) -> Result<ControllerResult, MapError> {
+        match event {
+            MaintenanceInput::ClearLocalMapObjects => {
+                let objects = self.local_map_store.objects();
+                self.local_restore.clear();
+                let removed = self.local_map_store.clear();
+                let mut result = ControllerResult {
+                    map_changed: false,
+                    ui_changed: removed > 0,
+                };
+                for info in objects {
+                    let current = match info.payload {
+                        MapObjectPayload::Feature(_) => {
+                            self.remove_feature(map, info.object_id.clone(), true)?
+                        }
+                        MapObjectPayload::Pli(_) => {
+                            let render = self.renderer.write().render(
+                                map,
+                                &self.map_state,
+                                RenderEvent::RemovePli {
+                                    uid: info.object_id.clone(),
+                                },
+                            )?;
+                            ControllerResult {
+                                map_changed: render.map_changed,
+                                ui_changed: true,
+                            }
+                        }
+                        MapObjectPayload::SelfMarker(_) => ControllerResult::unchanged(),
+                    };
+                    result.merge(current);
+                    self.map_state
+                        .read()
+                        .object_info
+                        .write()
+                        .remove(&info.object_id);
+                }
+                let state = self.map_state.read();
+                state.selected_features.write().clear();
+                *state.selection_screen_position.write() = None;
+                *state.selection_coordinates.write() = None;
+                log::info!("Cleared {removed} locally stored map objects");
+                Ok(result)
+            }
+            MaintenanceInput::RefreshDisplayScale => {
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RefreshDisplayScale,
+                )?;
+                Ok(ControllerResult {
+                    map_changed: render.map_changed,
+                    ui_changed: render.map_changed,
+                })
+            }
+        }
+    }
+
     fn add_feature(
         &mut self,
         map: &mut Map,
@@ -106,12 +177,32 @@ impl MapController {
             envelope_size,
         );
         let pending_share = auto_groups.is_empty().then(|| feature.clone());
+        let kind = feature_kind(&feature);
         let feature_uid = feature.uid.clone();
+        let group_names = {
+            let profile = self.profile.read();
+            auto_groups
+                .iter()
+                .filter_map(|id| profile.groups.name_for_id(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
 
         match self.receive_feature(map, feature, true) {
             Ok(result) => {
                 self.map_state.read().object_info.write().upsert(info);
                 self.persist_object(&feature_uid);
+                log::debug!(
+                    "Map object created source=local kind={} object={} groups=[{}] sharing={}",
+                    kind,
+                    short_id(&feature_uid),
+                    group_names,
+                    if auto_groups.is_empty() {
+                        "pending"
+                    } else {
+                        "sent"
+                    }
+                );
                 if let Some(feature) = pending_share {
                     self.map_state
                         .read()
@@ -157,12 +248,26 @@ impl MapController {
             return Ok(ControllerResult::unchanged());
         }
         let envelope_size = self.broadcast_feature_added_to(feature, &valid_groups);
+        let group_names = {
+            let profile = self.profile.read();
+            valid_groups
+                .iter()
+                .filter_map(|id| profile.groups.name_for_id(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         self.map_state
             .read()
             .object_info
             .write()
             .add_groups(uid, &valid_groups, envelope_size);
         self.persist_object(uid);
+        log::debug!(
+            "Map object shared source=local object={} groups=[{}] bytes={}",
+            short_id(uid),
+            group_names,
+            envelope_size
+        );
         Ok(ControllerResult {
             map_changed: false,
             ui_changed: true,
