@@ -97,7 +97,7 @@ const ANDROID_INFO: MapWidgetMargins = MapWidgetMargins {
     right: 4.0,
     bottom: 10.0,
     left: 0.0,
-    portrait_panel_gap: 3.0,
+    portrait_panel_gap: 8.0,
     landscape_panel_gap: 4.0,
 };
 
@@ -106,7 +106,7 @@ const ANDROID_SCALE: MapWidgetMargins = MapWidgetMargins {
     right: 0.0,
     bottom: 10.0,
     left: 8.0,
-    portrait_panel_gap: 3.0,
+    portrait_panel_gap: 8.0,
     landscape_panel_gap: 0.0,
 };
 

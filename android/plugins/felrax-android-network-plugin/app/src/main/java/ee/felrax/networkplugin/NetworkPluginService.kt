@@ -7,6 +7,7 @@ import android.os.Binder
 import android.os.IBinder
 import android.util.Log
 import ee.felrax.networkplugin.GrpcClient
+import ee.felrax.networkplugin.shortLogId
 import ee.felrax.sdk.FelraxBusClient
 import felrax_message.FelraxMessage
 import com.google.protobuf.ByteString
@@ -55,9 +56,16 @@ class NetworkPluginService : Service() {
             listener = { envelope -> handleLiveEnvelope(envelope) },
             onStreamConnected = { generation ->
                 synchronized(this) {
-                    historySyncInProgress = true
                     grpcGeneration = generation
                     maybeFetchHistory()
+                }
+            },
+            onStreamDisconnected = { generation ->
+                synchronized(this) {
+                    if (grpcGeneration == generation && historySyncInProgress) {
+                        Log.w(TAG, "gRPC stream disconnected during history sync")
+                        abortHistorySync(historySyncToken, busGeneration, grpcGeneration)
+                    }
                 }
             }
         )
@@ -95,7 +103,7 @@ class NetworkPluginService : Service() {
                 }
 
                 newClient.addEventListener { envelope ->
-                    Log.d(TAG, "Sending bus env to grpc: ${envelope.transportUid}")
+                    Log.d(TAG, "Host outbound message=${envelope.transportUid.shortLogId()}")
                     client.sendEnvelope(envelope)
                 }
             },
@@ -110,25 +118,26 @@ class NetworkPluginService : Service() {
     }
 
     private fun forwardToHost(envelope: FelraxMessage.Envelope) {
-        Log.i(TAG, "gRPC envelope uid=${envelope.transportUid}, BUS: $busClient")
-
         if (envelope.hasEncrypted() || envelope.hasReplayStatus()) {
-            Log.i(TAG, "Forwarding envelope uid=${envelope.transportUid}")
             val bc = busClient
             if (bc != null) {
                 try {
                     bc.send(envelope)
                 } catch (t: android.os.DeadObjectException) {
-                    Log.w(TAG, "Dead binder on send, requeueing uid=${envelope.transportUid}")
+                    Log.w(TAG, "Dead binder; requeueing message=${envelope.transportUid.shortLogId()}")
                     busClient = null
-                    pendingCommands.addLast(envelope)
+                    if (!envelope.hasReplayStatus()) pendingCommands.addLast(envelope)
                 } catch (t: Throwable) {
-                    Log.e(TAG, "Send failed, requeueing uid=${envelope.transportUid}", t)
-                    pendingCommands.addLast(envelope)
+                    Log.e(TAG, "Host send failed; requeueing message=${envelope.transportUid.shortLogId()}", t)
+                    if (!envelope.hasReplayStatus()) pendingCommands.addLast(envelope)
                 }
             } else {
-                Log.w(TAG, "Bus not connected, queueing uid=${envelope.transportUid}")
-                pendingCommands.addLast(envelope)
+                if (envelope.hasReplayStatus()) {
+                    Log.d(TAG, "Dropping ephemeral replay status while bus is disconnected")
+                } else {
+                    Log.w(TAG, "Host bus unavailable; queueing message=${envelope.transportUid.shortLogId()}")
+                    pendingCommands.addLast(envelope)
+                }
             }
         } else {
             Log.w(TAG, "Ignoring unsupported envelope")
@@ -161,6 +170,7 @@ class NetworkPluginService : Service() {
         ) return
 
         pendingHistory.clear()
+        historySyncInProgress = true
         sendReplayStatus(true)
         if (replayedCacheBusGeneration != busGeneration) {
             replayCache?.let { enqueueHistorical(orderedReplay(it.snapshotList)) }
@@ -241,7 +251,12 @@ class NetworkPluginService : Service() {
         if (!historySyncCurrent(syncToken, fetchBusGeneration, fetchGrpcGeneration)) return
         applyForwardPage(page, snapshot, changes)
         if (page.hasMore) {
-            val after = page.itemsList.lastOrNull()?.cursor ?: return
+            val after = page.itemsList.lastOrNull()?.cursor
+            if (after == null) {
+                Log.e(TAG, "Delta history page claimed more data but contained no cursor")
+                abortHistorySync(syncToken, fetchBusGeneration, fetchGrpcGeneration)
+                return
+            }
             client.fetchPage(
                 afterCursor = after,
                 beforeCursor = targetHighWatermark + 1L,
@@ -279,7 +294,7 @@ class NetworkPluginService : Service() {
         storeId: String = "",
         targetHighWatermark: Long = 0L
     ) {
-        val consume: (FelraxMessage.FetchPage) -> Unit = { page ->
+        val consume: (FelraxMessage.FetchPage) -> Unit = consume@{ page ->
             if (historySyncCurrent(syncToken, fetchBusGeneration, fetchGrpcGeneration)) {
                 val stableStoreId = if (storeId.isEmpty()) page.storeId else storeId
                 val stableHighWatermark =
@@ -299,9 +314,19 @@ class NetworkPluginService : Service() {
                     }
                 }
                 if (page.hasMore) {
+                    val nextCursor = page.itemsList.lastOrNull()?.cursor
+                    if (nextCursor == null) {
+                        Log.e(TAG, "Full history page claimed more data but contained no cursor")
+                        abortHistorySync(
+                            syncToken,
+                            fetchBusGeneration,
+                            fetchGrpcGeneration
+                        )
+                        return@consume
+                    }
                     syncFull(
                         firstPage = null,
-                        beforeCursor = page.itemsList.lastOrNull()?.cursor ?: 0L,
+                        beforeCursor = nextCursor,
                         seen = seen,
                         snapshot = snapshot,
                         syncToken = syncToken,
@@ -388,7 +413,7 @@ class NetworkPluginService : Service() {
     ) {
         if (historySyncCurrent(token, expectedBusGeneration, expectedGrpcGeneration)) {
             finishBufferedLive()
-            enqueueHistorical(replayStatusEnvelope(false))
+            sendReplayStatus(false)
         }
     }
 
@@ -454,7 +479,8 @@ class NetworkPluginService : Service() {
         expectedBusGeneration: Long,
         expectedGrpcGeneration: Long
     ): Boolean = synchronized(this) {
-        token == historySyncToken &&
+        historySyncInProgress &&
+            token == historySyncToken &&
             busGeneration == expectedBusGeneration &&
             grpcGeneration == expectedGrpcGeneration
     }

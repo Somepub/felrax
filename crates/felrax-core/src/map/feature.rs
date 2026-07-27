@@ -196,7 +196,7 @@ impl ShapeFeatureBuilder {
                 let px_w = px_w.min(4096);
                 let px_h = px_h.min(4096);
 
-                log::debug!(
+                log::trace!(
                     "milgraphic sidc={} cps={} bbox={}x{} px={}x{} res={} dpi={}",
                     graphic.sidc,
                     map_cps.len(),

@@ -1,11 +1,12 @@
 use crate::{
+    diagnostics::short_binary_id,
     envelope::{EnvelopeError, random_message_id},
     felrax_message::{Ack, Envelope, ReplayStatus, Version, envelope},
     group::{UNSET, encode_group_id},
     network::NetworkError,
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
-use log::{debug, error};
+use log::{debug, error, trace};
 use parking_lot::RwLock;
 use prost::Message;
 use std::sync::Arc;
@@ -98,10 +99,10 @@ impl NetworkBus {
                 status.active, status.scanned
             );
         } else {
-            debug!(
-                "Received envelope uid={:?} group={:?} body={}",
-                env.transport_uid,
-                env.group_id,
+            trace!(
+                "Transport received message={} group={} body={}",
+                short_binary_id(&env.transport_uid),
+                short_binary_id(&env.group_id),
                 body_kind(&env)
             );
         }
@@ -145,10 +146,10 @@ impl NetworkBus {
 // Outgoing
 impl NetworkBus {
     pub fn send_envelope(&self, env: Envelope) {
-        debug!(
-            "Sending envelope uid={:?} group={:?} body={}",
-            env.transport_uid,
-            env.group_id,
+        trace!(
+            "Transport sending message={} group={} body={}",
+            short_binary_id(&env.transport_uid),
+            short_binary_id(&env.group_id),
             body_kind(&env)
         );
 
@@ -156,14 +157,19 @@ impl NetworkBus {
             Ok(bytes) => {
                 if let Err(err) = self.inner.tx_outbound.send(bytes) {
                     error!(
-                        "Failed to queue outbound envelope {:?}: {}",
-                        env.transport_uid, err
+                        "Failed to queue outbound message={}: {}",
+                        short_binary_id(&env.transport_uid),
+                        err
                     );
                 }
             }
 
             Err(err) => {
-                error!("Failed to encode envelope {:?}: {}", env.transport_uid, err);
+                error!(
+                    "Failed to encode outbound message={}: {}",
+                    short_binary_id(&env.transport_uid),
+                    err
+                );
             }
         }
     }

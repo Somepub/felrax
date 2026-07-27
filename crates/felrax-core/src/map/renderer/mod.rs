@@ -26,7 +26,7 @@ use galileo_types::{
     geometry::Geom,
 };
 pub use layers::LayerRegistry;
-use log::debug;
+use log::trace;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
 pub use raster::{rasterize_symbol_rgba, rasterize_symbol_svg};
@@ -161,8 +161,51 @@ impl MapRenderer {
         Ok(result)
     }
 
-    fn render_self_location(&mut self, gps: GpsLocation) -> Result<RenderResult, MapError> {
+    fn refresh_display_scale(
+        &mut self,
+        map: &mut Map,
+        map_state: &MapStateHandle,
+    ) -> Result<RenderResult, MapError> {
+        let milsymbols = {
+            let state = map_state.read();
+            state
+                .object_info
+                .read()
+                .all()
+                .filter_map(|info| match &info.payload {
+                    crate::map::MapObjectPayload::Feature(feature)
+                        if matches!(
+                            feature.geom.as_ref(),
+                            Some(crate::felrax_message::feature::Geom::Milsymbol(_))
+                        ) =>
+                    {
+                        Some(feature.clone())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut changed = false;
+        for feature in milsymbols.iter().cloned() {
+            changed |= self
+                .render_feature(map, feature, FeatureSource::Remote)?
+                .map_changed;
+        }
+
         log::debug!(
+            "Milsymbol display scale refreshed dpi={:.2} milsymbols={}",
+            map.view().dpi_scale_factor(),
+            milsymbols.len()
+        );
+
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    fn render_self_location(&mut self, gps: GpsLocation) -> Result<RenderResult, MapError> {
+        log::trace!(
             "render_self_location: lat={} lon={}",
             gps.latitude,
             gps.longitude
@@ -202,7 +245,7 @@ impl MapRenderer {
 
         self.registry.insert(feature.uid.clone(), registry_kind, id);
 
-        debug!("Rendered feature: {:?}", feature);
+        trace!("Rendered feature: {:?}", feature);
 
         Ok(RenderResult::map_changed())
     }
@@ -344,12 +387,12 @@ impl MapRenderer {
 
         if self.object_layer_visible(map, MapObjectLayer::Pli) {
             if self.self_marker.hit_test(map, screen_position) {
-                log::info!("Selection hit-test matched self marker uid={self_uid}");
+                log::trace!("Selection hit-test matched self marker uid={self_uid}");
                 hits.push(self_uid.to_owned());
             }
 
             for uid in self.pli.hit_test_all(map, screen_position) {
-                log::info!("Selection hit-test matched PLI uid={uid}");
+                log::trace!("Selection hit-test matched PLI uid={uid}");
                 if !hits.contains(&uid) {
                     hits.push(uid);
                 }
@@ -371,7 +414,7 @@ impl MapRenderer {
 
             for (feature_id, _) in read.get_features_at(&position, geometry_tolerance) {
                 if let Some(uid) = self.feature_uid(feature_id) {
-                    log::info!("Selection hit-test matched draw feature uid={uid}");
+                    log::trace!("Selection hit-test matched draw feature uid={uid}");
                     if !hits.contains(&uid) {
                         hits.push(uid);
                     }
@@ -391,7 +434,7 @@ impl MapRenderer {
                     && let Some(uid) = self.feature_uid(feature_id)
                     && !hits.contains(&uid)
                 {
-                    log::info!("Selection hit-test matched rendered milgraphic uid={uid}");
+                    log::trace!("Selection hit-test matched rendered milgraphic uid={uid}");
                     hits.push(uid);
                 }
             }
@@ -446,7 +489,7 @@ impl MapRenderer {
             }
             marker_hits.sort_by(|left, right| left.1.total_cmp(&right.1));
             for (uid, _) in marker_hits {
-                log::info!("Selection hit-test matched rendered marker uid={uid}");
+                log::trace!("Selection hit-test matched rendered marker uid={uid}");
                 if !hits.contains(&uid) {
                     hits.push(uid);
                 }
@@ -454,7 +497,7 @@ impl MapRenderer {
         }
 
         if hits.is_empty() {
-            log::info!(
+            log::trace!(
                 "Selection hit-test found no match at screen={screen_position:?}, map={position:?}, tolerance={geometry_tolerance}"
             );
         }
@@ -538,6 +581,8 @@ impl RenderReceiver for MapRenderer {
     ) -> Result<RenderResult, MapError> {
         match event {
             RenderEvent::InitLayers => self.init_layers(map),
+
+            RenderEvent::RefreshDisplayScale => self.refresh_display_scale(map, map_state),
 
             RenderEvent::SelfLocation(gps) => self.render_self_location(gps),
 

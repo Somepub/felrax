@@ -33,6 +33,24 @@ impl Identity {
     pub(crate) fn signing_key(&self) -> SigningKey {
         SigningKey::from_bytes(&self.signing_secret)
     }
+
+    pub(crate) fn canonical_uid(&self) -> String {
+        uid_for_public_key(&self.signing_key().verifying_key().to_bytes())
+    }
+
+    pub(crate) fn normalize_uid(&mut self) -> bool {
+        let canonical = self.canonical_uid();
+        if self.uid == canonical {
+            return false;
+        }
+
+        self.uid = canonical;
+        true
+    }
+
+    pub(crate) fn owns_public_key(&self, public_key: &[u8; 32]) -> bool {
+        self.signing_key().verifying_key().to_bytes() == *public_key
+    }
 }
 
 fn initial_sequence_reservation() -> u64 {
@@ -59,6 +77,17 @@ mod tests {
 
         let migrated: Identity = serde_json::from_value(json).unwrap();
         assert!(migrated.sequence_reservation > 0);
+    }
+
+    #[test]
+    fn normalize_uid_derives_it_from_the_signing_key() {
+        let mut identity = Identity::generate();
+        let expected = identity.canonical_uid();
+        identity.uid = "incorrect-stored-uid".to_owned();
+
+        assert!(identity.normalize_uid());
+        assert_eq!(identity.uid, expected);
+        assert!(!identity.normalize_uid());
     }
 }
 

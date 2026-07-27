@@ -1,5 +1,5 @@
 use android_activity::AndroidApp;
-use log::debug;
+use log::trace;
 
 use crate::dispatcher::DispatcherHandle;
 
@@ -101,7 +101,7 @@ mod android_gps {
         speed: jdouble,
         bearing: f64,
     ) {
-        debug!("GPS {} {} acc={}", latitude, longitude, accuracy,);
+        trace!("GPS {} {} acc={}", latitude, longitude, accuracy,);
 
         let heading_deg = if bearing >= 0.0 { Some(bearing) } else { None };
 

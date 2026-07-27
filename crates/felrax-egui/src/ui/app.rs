@@ -22,7 +22,9 @@ use eframe::{
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    map::{FeatureInput, MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
+    map::{
+        FeatureInput, MaintenanceInput, MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon,
+    },
     platform::extensions::ExtensionManager,
     platform::gps::GpsStateHandle,
     profile::{Identity, MapCamera, ProfileStoreHandle},
@@ -36,6 +38,7 @@ use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
 
 pub const STORAGE_KEY: &str = "FELRAX";
+const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 
 pub struct FelraxUi {
     pub(super) map_state: EguiMapState,
@@ -53,6 +56,7 @@ pub struct FelraxUi {
     pub(super) last_saved_camera: Option<MapCamera>,
     pub(super) pending_camera_restore: Option<MapCamera>,
     pub(super) last_camera_save_at: Instant,
+    pub(super) last_map_dpi: f32,
 
     pub(super) feature_tools: FeatureToolsPanel,
     pub(super) plugins: PluginsPanel,
@@ -144,6 +148,7 @@ impl FelraxUi {
             menu_state.clone(),
             platform.profile_store.clone(),
             platform.gps.clone(),
+            dispatcher.clone(),
         );
 
         let groups = GroupsPanel::new(menu_state.clone(), platform.profile_store.clone());
@@ -153,10 +158,12 @@ impl FelraxUi {
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
 
         let camera_feed = CameraFeedPanel::new(
-            dispatcher,
+            dispatcher.clone(),
             platform.profile_store.clone(),
             menu_state.clone(),
         );
+        let last_map_dpi = map_state.map().view().dpi_scale_factor();
+        dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
 
         log::info!("UI initialized");
 
@@ -176,6 +183,7 @@ impl FelraxUi {
             last_saved_camera: saved_camera,
             pending_camera_restore: saved_camera,
             last_camera_save_at: Instant::now(),
+            last_map_dpi,
             feature_tools,
             plugins,
             settings,
@@ -232,6 +240,13 @@ impl FelraxUi {
     fn show_map(&mut self, ui: &mut Ui) {
         self.map_rect = ui.available_rect_before_wrap();
         EguiMap::new(&mut self.map_state).show_ui(ui);
+        let dpi = self.map_state.map().view().dpi_scale_factor();
+        if display_scale_changed(self.last_map_dpi, dpi) {
+            self.last_map_dpi = dpi;
+            self.runtime
+                .dispatcher()
+                .dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
+        }
     }
 
     fn show_map_widgets(
@@ -378,5 +393,20 @@ impl FelraxUi {
 
     pub fn get_storage(&self) -> &AppStorage {
         &self.storage
+    }
+}
+
+fn display_scale_changed(previous: f32, current: f32) -> bool {
+    (previous - current).abs() > DISPLAY_SCALE_EPSILON
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_scale_changed;
+
+    #[test]
+    fn display_scale_refresh_ignores_jitter_but_detects_real_dpi_change() {
+        assert!(!display_scale_changed(2.0, 2.005));
+        assert!(display_scale_changed(1.0, 2.0));
     }
 }

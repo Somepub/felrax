@@ -83,6 +83,9 @@ impl ProfileStore {
         } else {
             (LocalProfile::default(), true)
         };
+        if profile.identity.normalize_uid() {
+            log::warn!("Repaired profile UID to match its signing public key");
+        }
         profile.groups.ensure_dev_group();
         let sequence = reserve_sequence_block(&mut profile);
 
@@ -105,6 +108,9 @@ impl ProfileStore {
         let key = key.into();
 
         let mut profile = read_wasm_profile(&key, storage).unwrap_or_default();
+        if profile.identity.normalize_uid() {
+            log::warn!("Repaired profile UID to match its signing public key");
+        }
         profile.groups.ensure_dev_group();
         let sequence = reserve_sequence_block(&mut profile);
 

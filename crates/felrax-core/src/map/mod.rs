@@ -14,7 +14,8 @@ use crate::{envelope::EnvelopeError, map::feature::FeatureError};
 pub use chat::{ChatHandle, ChatMessage, ChatState};
 pub use controller::{
     CameraEvent, CameraInput, CameraReceiver, ChatInput, ControllerResult, FeatureInput,
-    GpsReceiver, InputEvent, InputReceiver, InteractionInput, MapController, NetworkReceiver,
+    GpsReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput, MapController,
+    NetworkReceiver,
 };
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},

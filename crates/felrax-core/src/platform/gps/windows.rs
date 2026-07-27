@@ -3,7 +3,7 @@ use crate::{
     platform::gps::{GpsLocation, GpsSettings},
 };
 use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
-use log::{debug, error, info};
+use log::{error, info, trace};
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
@@ -113,7 +113,7 @@ fn run_windows_location(
         }
 
         if let Some(location) = windows_coord_to_location(&windows_coord) {
-            debug!("Got Windows location: {:?}", location);
+            trace!("Got Windows location: {:?}", location);
             dispatcher_cb.dispatch(DispatcherEvent::Gps(location));
             *last_sent_cb.lock().unwrap() = Instant::now();
         }

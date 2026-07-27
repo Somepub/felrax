@@ -36,11 +36,29 @@ fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>)
         }
         _ => {
             warn!(
-                "dropping unsupported inbound envelope uid={:?}; network traffic must be a command or encrypted payload",
-                env.transport_uid
+                "dropping unsupported inbound message={}; network traffic must be encrypted",
+                short_message_id(&env.transport_uid)
             );
         }
     }
+}
+
+fn short_message_id(bytes: &[u8]) -> String {
+    const EDGE_BYTES: usize = 4;
+    if bytes.len() <= EDGE_BYTES * 2 {
+        return bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    }
+    format!(
+        "{}…{}",
+        bytes[..EDGE_BYTES]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        bytes[bytes.len() - EDGE_BYTES..]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
 }
 
 fn replay_status(active: bool, scanned: usize) -> Envelope {
@@ -292,7 +310,16 @@ async fn main() -> Result<()> {
                     warn!("sdk event channel closed");
                     break;
                 };
-                debug!("Received sdk event: {:?}", evt);
+                debug!(
+                    "Host outbound message={} body={}",
+                    short_message_id(&evt.transport_uid),
+                    match evt.body.as_ref() {
+                        Some(envelope::Body::Encrypted(_)) => "encrypted",
+                        Some(envelope::Body::ReplayStatus(_)) => "replay-status",
+                        Some(envelope::Body::Ack(_)) => "ack",
+                        None => "none",
+                    }
+                );
                 grpc.send(evt).await;
             }
         }

@@ -21,6 +21,7 @@ struct CacheState {
     entries: HashMap<String, MapObjectInfo>,
     dirty: HashSet<String>,
     removed: HashSet<String>,
+    replace_file: bool,
 }
 
 pub struct LocalMapStore {
@@ -36,7 +37,13 @@ impl LocalMapStore {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(directory) = directory {
             let path = directory.join("map-objects.encfx");
-            state.write().entries = load_records(&path);
+            let entries = load_records(&path);
+            log::debug!(
+                "Local map cache opened objects={} path={}",
+                entries.len(),
+                path.display()
+            );
+            state.write().entries = entries;
             spawn_writer(path, state.clone(), receiver);
             return Self { state, wake };
         }
@@ -72,6 +79,18 @@ impl LocalMapStore {
         drop(state);
         let _ = self.wake.try_send(());
     }
+
+    pub fn clear(&self) -> usize {
+        let mut state = self.state.write();
+        let removed = state.entries.len();
+        state.entries.clear();
+        state.dirty.clear();
+        state.removed.clear();
+        state.replace_file = true;
+        drop(state);
+        let _ = self.wake.try_send(());
+        removed
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -95,11 +114,12 @@ fn spawn_writer(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> {
-    let (batch, current) = {
+    let (replace_file, batch, current) = {
         let mut state = state.write();
-        if state.dirty.is_empty() && state.removed.is_empty() {
+        if !state.replace_file && state.dirty.is_empty() && state.removed.is_empty() {
             return Ok(());
         }
+        let replace_file = std::mem::take(&mut state.replace_file);
         let dirty = state.dirty.drain().collect::<Vec<_>>();
         let upserts = dirty
             .into_iter()
@@ -112,6 +132,7 @@ fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> 
             .filter_map(encode_object)
             .collect::<Vec<_>>();
         (
+            replace_file,
             LocalMapBatch {
                 version: CACHE_VERSION,
                 upserts,
@@ -120,6 +141,14 @@ fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> 
             current,
         )
     };
+
+    if replace_file {
+        if let Err(error) = compact(path, current) {
+            state.write().replace_file = true;
+            return Err(error);
+        }
+        return Ok(());
+    }
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -310,5 +339,31 @@ mod tests {
         assert_eq!(decoded.groups, vec![42]);
         assert!(decoded.internal);
         assert_eq!(decoded.encoded_size, 321);
+    }
+
+    #[test]
+    fn clearing_store_removes_every_cached_object() {
+        let store = LocalMapStore::open(None);
+        for uid in ["one", "two"] {
+            store.upsert(MapObjectInfo::feature(
+                Feature {
+                    uid: uid.to_owned(),
+                    pos: Some(Point {
+                        lat: 59.4,
+                        lon: 24.7,
+                    }),
+                    geom: Some(feature::Geom::Dot(Dot {})),
+                    ..Default::default()
+                },
+                10,
+                "self".to_owned(),
+                vec![42],
+                true,
+                321,
+            ));
+        }
+
+        assert_eq!(store.clear(), 2);
+        assert!(store.objects().is_empty());
     }
 }

@@ -28,8 +28,6 @@ impl Default for Groups {
 }
 
 impl Groups {
-    /// Adds the deterministic cross-platform development group when the
-    /// `dev-group` feature is enabled.
     pub fn ensure_dev_group(&mut self) {
         #[cfg(feature = "dev-group")]
         {
@@ -52,6 +50,13 @@ impl Groups {
 
     pub fn is_in_group(&self, group_id: GroupId) -> bool {
         self.entries.values().any(|g| g.id == group_id)
+    }
+
+    pub fn name_for_id(&self, group_id: GroupId) -> Option<&str> {
+        self.entries
+            .values()
+            .find(|group| group.id == group_id)
+            .map(|group| group.name.as_str())
     }
 
     pub fn add(&mut self, name: impl Into<String>, passphrase: impl Into<String>) -> GroupId {
