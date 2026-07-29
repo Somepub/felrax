@@ -8,7 +8,9 @@ pub use identity::Identity;
 pub(crate) use identity::uid_for_public_key;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-pub use settings::{LocationSource, ReportingRate, ScreenOrientation, Settings};
+pub use settings::{
+    CoordinateFormat, LocationSource, MapTilePreference, ReportingRate, ScreenOrientation, Settings,
+};
 use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -46,45 +46,60 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
 }
 
-tasks.register("buildClassesDexDebug") {
-    dependsOn("assembleDebug")
+fun registerDexTask(variant: String) {
+    val taskVariant = variant.replaceFirstChar(Char::uppercaseChar)
+    tasks.register("buildClassesDex$taskVariant") {
+        dependsOn("assemble$taskVariant")
 
-    group = "custom"
-    description = "Extracts classes.jar from an AAR and converts it to a loadable Dex-JAR"
+        group = "custom"
+        description = "Builds the $variant IME classes as an embedded Dex file"
 
-    val inputAarPath = layout.buildDirectory.file("outputs/aar/${project.name}-debug.aar").get().asFile
-    val outputDir = layout.buildDirectory.dir("outputs/dex").get().asFile
-    val classesJar = File(outputDir, "classes.jar")
+        val inputAarPath =
+            layout.buildDirectory.file("outputs/aar/${project.name}-$variant.aar").get().asFile
+        val outputDir = layout.buildDirectory.dir("outputs/dex/$variant").get().asFile
+        val classesJar = File(outputDir, "classes.jar")
+        val classesDex = File(outputDir, "classes.dex")
 
-    doLast {
-        if (!outputDir.exists()) outputDir.mkdirs()
+        inputs.file(inputAarPath)
+        outputs.file(classesDex)
 
-        ZipFile(inputAarPath).use { zip ->
-            val entry = zip.getEntry("classes.jar") ?: throw GradleException("No classes.jar in AAR")
-            zip.getInputStream(entry).copyTo(classesJar.outputStream())
-        }
+        doLast {
+            outputDir.mkdirs()
 
-        val baseExtension = project.extensions.getByType<BaseExtension>()
-        val sdkDir = baseExtension.sdkDirectory
-        val androidJar = File(sdkDir, "platforms/${baseExtension.compileSdkVersion}/android.jar")
+            ZipFile(inputAarPath).use { zip ->
+                val entry =
+                    zip.getEntry("classes.jar") ?: throw GradleException("No classes.jar in AAR")
+                zip.getInputStream(entry).use { input ->
+                    classesJar.outputStream().use(input::copyTo)
+                }
+            }
 
-        val buildToolsDir = File(sdkDir, "build-tools")
-            .listFiles()
-            .orEmpty()
-            .sortedArray()
-            .lastOrNull()
-            ?: throw GradleException("Build tools not found")
+            val baseExtension = project.extensions.getByType<BaseExtension>()
+            val sdkDir = baseExtension.sdkDirectory
+            val androidJar =
+                File(sdkDir, "platforms/${baseExtension.compileSdkVersion}/android.jar")
+            val buildToolsDir = File(sdkDir, "build-tools")
+                .listFiles()
+                .orEmpty()
+                .sortedArray()
+                .lastOrNull()
+                ?: throw GradleException("Build tools not found")
+            val d8Exe =
+                if (org.gradle.internal.os.OperatingSystem.current().isWindows) "d8.bat" else "d8"
 
-        val d8Exe = if (org.gradle.internal.os.OperatingSystem.current().isWindows) "d8.bat" else "d8"
-        val d8Path = File(buildToolsDir, d8Exe).absolutePath
-
-        project.serviceOf<ExecOperations>().exec {
-            commandLine(
-                d8Path,
-                "--output", outputDir.absolutePath,
-                "--lib", androidJar.absolutePath,
-                classesJar.absolutePath
-            )
+            project.serviceOf<ExecOperations>().exec {
+                commandLine(
+                    File(buildToolsDir, d8Exe).absolutePath,
+                    "--output",
+                    outputDir.absolutePath,
+                    "--lib",
+                    androidJar.absolutePath,
+                    classesJar.absolutePath,
+                )
+            }
         }
     }
 }
+
+registerDexTask("debug")
+registerDexTask("release")

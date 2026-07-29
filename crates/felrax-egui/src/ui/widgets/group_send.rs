@@ -49,8 +49,7 @@ impl GroupSendWidget {
         let theme = UiTheme::tactical_dark();
         let screen = ui.ctx().content_rect();
         let backdrop = ui.interact(screen, Id::new("group_send_backdrop"), Sense::click());
-        ui.painter()
-            .rect_filled(screen, 0.0, Color32::from_black_alpha(120));
+        ui.painter().rect_filled(screen, 0.0, theme.modal_scrim);
         if backdrop.clicked() {
             self.close();
             return;
@@ -518,6 +517,7 @@ fn feature_label(feature: &Feature) -> &'static str {
     match feature.geom.as_ref() {
         Some(Geom::Dot(_)) => "Marker",
         Some(Geom::Milsymbol(_)) => "Military symbol",
+        Some(Geom::PhosphorIcon(_)) => "Icon marker",
         Some(Geom::Milgraphic(_)) => "Military graphic",
         Some(Geom::Rectangle(_)) => "Rectangle",
         Some(Geom::Circle(_)) => "Circle",

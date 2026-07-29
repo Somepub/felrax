@@ -76,7 +76,7 @@ impl Elem {
                 y,
                 body: body.into(),
                 font_size,
-                font_weight: "bold",
+                font_weight: "700",
                 anchor: "middle",
             },
             ..Self::base()
@@ -520,7 +520,8 @@ impl<'a> SymbolBuilder<'a> {
         let colored = svg
             .replace("stroke=\"black\"", &format!("stroke=\"{fc}\""))
             .replace("fill=\"black\"", &format!("fill=\"{fc}\""))
-            .replace("font-family=\"Arial\"", "font-family=\"Noto Sans\"");
+            .replace("font-family=\"Arial\"", "font-family=\"Noto Sans\"")
+            .replace("font-weight=\"bold\"", "font-weight=\"700\"");
         self.push(Elem::raw_svg(colored));
         self
     }

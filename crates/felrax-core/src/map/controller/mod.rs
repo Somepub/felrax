@@ -19,7 +19,7 @@ use crate::{
         state::MapStateHandle,
     },
     network::publish,
-    platform::gps::GpsLocation,
+    platform::gps::{GpsLocation, GpsOrigin},
     profile::{ProfileHandle, ProfileStoreHandle},
     time::now_ts,
 };
@@ -80,6 +80,7 @@ pub struct MapController {
     profile_store: ProfileStoreHandle,
     replay_guard: ReplayGuard,
     last_pli_broadcast_at: Option<u64>,
+    last_pli_origin: Option<GpsOrigin>,
     camera_stream_groups: Vec<crate::group::GroupId>,
     local_map_store: LocalMapStore,
     local_restore: VecDeque<MapObjectInfo>,
@@ -89,7 +90,6 @@ impl MapController {
     pub fn new(profile_store: ProfileStoreHandle) -> Self {
         let profile = profile_store.profile();
         let local_map_store = LocalMapStore::open(profile_store.data_dir());
-        let local_restore = prepare_local_restore(&local_map_store, &profile.read().identity.uid);
         Self {
             map_state: MapStateHandle::default(),
             renderer: RendererHandle::default(),
@@ -97,23 +97,33 @@ impl MapController {
             profile_store,
             replay_guard: ReplayGuard::default(),
             last_pli_broadcast_at: None,
+            last_pli_origin: None,
             camera_stream_groups: Vec::new(),
             local_map_store,
-            local_restore,
+            local_restore: VecDeque::new(),
         }
     }
 
-    fn pli_report_due(&mut self, timestamp: u64) -> bool {
+    fn pli_report_due(&mut self, location: &GpsLocation) -> bool {
         let (enabled, interval) = {
             let profile = self.profile.read();
+            let manual = location.origin == GpsOrigin::Manual;
             (
-                profile.settings.location_enabled
+                (manual || profile.settings.location_enabled)
                     && !profile.groups.active_location_groups().is_empty(),
-                profile
-                    .settings
-                    .reporting_rate
-                    .interval_seconds(profile.settings.manual_interval_seconds)
-                    as u64,
+                if manual {
+                    profile
+                        .settings
+                        .manual_location_reporting_rate
+                        .interval_seconds(profile.settings.manual_location_interval_seconds)
+                        as u64
+                } else {
+                    profile
+                        .settings
+                        .reporting_rate
+                        .interval_seconds(profile.settings.manual_interval_seconds)
+                        as u64
+                },
             )
         };
 
@@ -121,14 +131,36 @@ impl MapController {
             return false;
         }
 
-        if let Some(last) = self.last_pli_broadcast_at {
-            if timestamp >= last && timestamp - last < interval {
+        if self.last_pli_origin == Some(location.origin)
+            && let Some(last) = self.last_pli_broadcast_at
+        {
+            if location.timestamp >= last && location.timestamp - last < interval {
                 return false;
             }
         }
 
-        self.last_pli_broadcast_at = Some(timestamp);
+        self.last_pli_broadcast_at = Some(location.timestamp);
+        self.last_pli_origin = Some(location.origin);
         true
+    }
+
+    fn manual_pli_refresh_due(&self, location: &GpsLocation, now: u64) -> bool {
+        if location.origin != GpsOrigin::Manual {
+            return false;
+        }
+        let profile = self.profile.read();
+        if profile.groups.active_location_groups().is_empty() {
+            return false;
+        }
+        let interval = profile
+            .settings
+            .manual_location_reporting_rate
+            .interval_seconds(profile.settings.manual_location_interval_seconds)
+            as u64;
+        self.last_pli_origin != Some(GpsOrigin::Manual)
+            || self
+                .last_pli_broadcast_at
+                .is_none_or(|last| now.saturating_sub(last) >= interval)
     }
 
     pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
@@ -141,6 +173,15 @@ impl MapController {
 
     pub fn has_local_restore(&self) -> bool {
         !self.local_restore.is_empty()
+    }
+
+    pub fn poll_local_restore(&mut self) {
+        let Some(objects) = self.local_map_store.take_restored_objects() else {
+            return;
+        };
+        let own_uid = self.profile.read().identity.uid.clone();
+        self.local_restore =
+            prepare_local_restore(objects, &self.local_map_store, own_uid.as_str());
     }
 
     pub fn local_restore_remaining(&self) -> usize {
@@ -249,6 +290,18 @@ impl MapController {
             map_changed: render.map_changed,
             ui_changed: render.map_changed,
         })
+    }
+
+    pub fn tick_manual_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let manual_location = self.map_state.read().current_gps.read().clone();
+        if let Some(mut location) = manual_location
+            && self.manual_pli_refresh_due(&location, now)
+        {
+            location.timestamp = now;
+            return crate::map::GpsReceiver::receive_gps(self, map, location);
+        }
+        Ok(ControllerResult::unchanged())
     }
 
     pub fn get_map_state(&self) -> &MapStateHandle {
@@ -439,13 +492,17 @@ fn command_log_summary(content: &EncryptedEnvelopeContent) -> String {
     }
 }
 
-fn prepare_local_restore(store: &LocalMapStore, own_uid: &str) -> VecDeque<MapObjectInfo> {
+fn prepare_local_restore(
+    objects: Vec<MapObjectInfo>,
+    store: &LocalMapStore,
+    own_uid: &str,
+) -> VecDeque<MapObjectInfo> {
     const RESTORE_PAGE_SIZE: usize = 100;
     let now = now_ts().seconds.max(0) as u64;
     let mut plis = Vec::new();
     let mut features = Vec::new();
 
-    for info in store.objects() {
+    for info in objects {
         match &info.payload {
             MapObjectPayload::Pli(pli)
                 if pli.uid != own_uid && PliFreshness::at(pli.ts, now) != PliFreshness::Expired =>

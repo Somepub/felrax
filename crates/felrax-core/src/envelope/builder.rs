@@ -3,8 +3,8 @@ use crate::{
     felrax_message::{
         Ack, AddFeature, ChatMessage, Command, EncryptedEnvelopeContent, Envelope, Feature,
         PliUpdate, Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage,
-        StreamAnnounce, Style, UpdatePli, UpdateStream, Version, WebRtcSignal, command::Cmd,
-        envelope::Body, feature::Geom,
+        StreamAnnounce, Style, UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal,
+        command::Cmd, envelope::Body, feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
@@ -87,6 +87,22 @@ impl EnvelopeBuilder {
             group,
             sequence,
             Cmd::AddFeature(AddFeature {
+                feature: Some(feature),
+            }),
+        )
+    }
+
+    pub fn update_feature_command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        feature: Feature,
+    ) -> EncryptedEnvelopeContent {
+        Self::command_cmd(
+            identity,
+            group,
+            sequence,
+            Cmd::UpdateFeature(UpdateFeature {
                 feature: Some(feature),
             }),
         )

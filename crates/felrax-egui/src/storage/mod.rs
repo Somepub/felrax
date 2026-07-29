@@ -1,3 +1,4 @@
+use crate::map::BaseTile;
 use eframe::egui::ahash::{AHashMap, HashSet, HashSetExt as _};
 use felrax_core::map::ChatMessage;
 
@@ -10,6 +11,12 @@ pub struct AppStorage {
     pub chat_seen_uids: HashSet<String>,
     #[serde(default)]
     pub deleted_feature_uids: HashSet<String>,
+    #[serde(default = "default_settings_sections")]
+    pub settings_open_sections: u8,
+    #[serde(default = "default_base_tile")]
+    pub active_base_tile: BaseTile,
+    #[serde(default)]
+    pub active_local_tile: Option<String>,
 }
 
 impl Default for AppStorage {
@@ -19,8 +26,19 @@ impl Default for AppStorage {
             chat_history: AHashMap::new(),
             chat_seen_uids: HashSet::new(),
             deleted_feature_uids: HashSet::new(),
+            settings_open_sections: default_settings_sections(),
+            active_base_tile: default_base_tile(),
+            active_local_tile: None,
         }
     }
+}
+
+const fn default_settings_sections() -> u8 {
+    0b0000_0011
+}
+
+const fn default_base_tile() -> BaseTile {
+    BaseTile::Osm
 }
 
 impl AppStorage {

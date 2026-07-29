@@ -1,10 +1,13 @@
 mod layers;
 mod preview;
 
+use crate::ui::widgets::{Confirmation, ConfirmationResult};
 use crate::ui::{
-    components::{ComponentIcons, ComponentMedia, PanelShell, UiIcon, UiTheme},
+    components::{
+        ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentMedia, PanelShell,
+        UiIcon, UiTheme,
+    },
     format::short_object_id,
-    map_focus::animate_to_map_object,
     state::{Panel, UiStateHandle},
 };
 use eframe::egui::{
@@ -14,8 +17,8 @@ use eframe::egui::{
 use felrax_core::{
     felrax_message::{MilSymbol as FeatureMilSymbol, feature::Geom},
     map::{
-        MapObjectInfo, MapObjectLayer, MapObjectPayload, lat_lon_to_web_mercator,
-        rasterize_symbol_rgba,
+        MapFocusViewport, MapObjectInfo, MapObjectLayer, MapObjectPayload, focus_map_object,
+        lat_lon_to_web_mercator, rasterize_symbol_rgba,
     },
     milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
@@ -75,6 +78,9 @@ pub struct MapObjectsPanel {
     applied_visibility: Option<Visibility>,
     search: String,
     searching: bool,
+    deleting: bool,
+    selected_for_delete: HashSet<String>,
+    pending_bulk_delete: Option<Vec<String>>,
 }
 
 impl MapObjectsPanel {
@@ -86,14 +92,48 @@ impl MapObjectsPanel {
             applied_visibility: None,
             search: String::new(),
             searching: false,
+            deleting: false,
+            selected_for_delete: HashSet::new(),
+            pending_bulk_delete: None,
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, runtime: &RuntimeHandle, map_state: &mut EguiMapState) {
+    pub(crate) fn markers_visible(&self) -> bool {
+        self.visibility.markers
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        runtime: &RuntimeHandle,
+        map_state: &mut EguiMapState,
+    ) -> Vec<String> {
         self.apply_visibility(runtime, map_state);
 
         if !self.menu_state.read().is_open(Panel::MapObjects) {
-            return;
+            return Vec::new();
+        }
+
+        if let Some(pending) = self.pending_bulk_delete.clone() {
+            match (Confirmation {
+                id: "bulk_delete_map_objects_confirmation",
+                title: "Delete selected objects?",
+                message: "This removes every selected object. Objects you own are also deleted from their shared groups.",
+                confirm_label: "Delete selected",
+                destructive: true,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.pending_bulk_delete = None;
+                    self.selected_for_delete.clear();
+                    return pending;
+                }
+                Some(ConfirmationResult::Cancelled) => {
+                    self.pending_bulk_delete = None;
+                }
+                None => {}
+            }
         }
 
         let mut objects = {
@@ -131,11 +171,27 @@ impl MapObjectsPanel {
             .filter(|info| is_drawing(info))
             .collect::<Vec<_>>();
         let total_items = pli.len() + markers.len() + drawings.len();
+        let feature_bytes = objects
+            .iter()
+            .filter_map(|info| {
+                matches!(info.payload, MapObjectPayload::Feature(_)).then_some(info.encoded_size)
+            })
+            .sum::<usize>();
+        let deletable_uids = objects
+            .iter()
+            .filter(|info| !matches!(info.payload, MapObjectPayload::SelfMarker(_)))
+            .map(|info| info.object_id.clone())
+            .collect::<HashSet<_>>();
+        self.selected_for_delete
+            .retain(|uid| deletable_uids.contains(uid));
         let visible_count = self.visibility.visible_count();
         let subtitle = format!("{visible_count} of 3 visible");
         let visibility = RefCell::new(self.visibility);
         let search = RefCell::new(std::mem::take(&mut self.search));
         let searching = Cell::new(self.searching);
+        let deleting = Cell::new(self.deleting);
+        let selected_for_delete = RefCell::new(std::mem::take(&mut self.selected_for_delete));
+        let request_delete = Cell::new(false);
 
         let response = PanelShell::new("map_objects_panel")
             .title("Overlay Manager")
@@ -144,6 +200,18 @@ impl MapObjectsPanel {
             .show_with_header_actions(
                 ui,
                 |ui, theme| {
+                    if header_icon_button(
+                        ui,
+                        theme,
+                        UiIcon::Trash,
+                        deleting.get(),
+                        "Select multiple objects to delete",
+                    ) {
+                        deleting.set(!deleting.get());
+                        if !deleting.get() {
+                            selected_for_delete.borrow_mut().clear();
+                        }
+                    }
                     let mut visibility = visibility.borrow_mut();
                     if header_icon_button(
                         ui,
@@ -181,6 +249,27 @@ impl MapObjectsPanel {
                     }
 
                     let mut visibility = visibility.borrow_mut();
+                    let mut selected = selected_for_delete.borrow_mut();
+
+                    if deleting.get() {
+                        let all_selected = !deletable_uids.is_empty()
+                            && deletable_uids.iter().all(|uid| selected.contains(uid));
+                        let mut select_all = all_selected;
+                        if ui
+                            .checkbox(
+                                &mut select_all,
+                                format!("Select all ({})", deletable_uids.len()),
+                            )
+                            .changed()
+                        {
+                            if select_all {
+                                selected.extend(deletable_uids.iter().cloned());
+                            } else {
+                                selected.clear();
+                            }
+                        }
+                        ui.add_space(8.0);
+                    }
 
                     top_layer(
                         ui,
@@ -192,6 +281,8 @@ impl MapObjectsPanel {
                         &mut visibility.pli,
                         &mut self.expanded,
                         map_state,
+                        deleting.get(),
+                        &mut selected,
                     );
                     ui.add_space(8.0);
 
@@ -205,6 +296,8 @@ impl MapObjectsPanel {
                         &mut visibility,
                         &mut self.expanded,
                         map_state,
+                        deleting.get(),
+                        &mut selected,
                     );
 
                     if !query.is_empty() && total_items == 0 {
@@ -243,22 +336,75 @@ impl MapObjectsPanel {
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
-                                RichText::new(format!("{total_items} total items"))
-                                    .size(11.0)
-                                    .color(theme.text_muted),
+                                RichText::new(format!(
+                                    "{total_items} total items · {}",
+                                    format_feature_bytes(feature_bytes)
+                                ))
+                                .size(11.0)
+                                .color(theme.text_muted),
                             );
                         });
                     });
+                    if deleting.get() {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let gap = 8.0;
+                            let button_width = ((ui.available_width() - gap) * 0.5).max(72.0);
+                            let (cancel_rect, _) =
+                                ui.allocate_exact_size(vec2(button_width, 38.0), Sense::hover());
+                            if ComponentButtons::button(
+                                ui,
+                                cancel_rect,
+                                theme,
+                                "Cancel",
+                                Id::new("map_objects_delete_cancel"),
+                                ButtonVariant::Secondary,
+                                ButtonContent::Text,
+                                true,
+                            ) {
+                                deleting.set(false);
+                                selected.clear();
+                            }
+                            ui.add_space(gap);
+                            let count = selected.len();
+                            let (delete_rect, _) =
+                                ui.allocate_exact_size(vec2(button_width, 38.0), Sense::hover());
+                            if ComponentButtons::button(
+                                ui,
+                                delete_rect,
+                                theme,
+                                &format!("Delete {count}"),
+                                Id::new("map_objects_delete_confirm"),
+                                if count > 0 {
+                                    ButtonVariant::Danger
+                                } else {
+                                    ButtonVariant::Secondary
+                                },
+                                ButtonContent::IconLeading(UiIcon::Trash),
+                                count > 0,
+                            ) {
+                                request_delete.set(true);
+                            }
+                        });
+                    }
                 },
             );
 
         self.visibility = visibility.into_inner();
         self.search = search.into_inner();
         self.searching = searching.get();
+        self.deleting = deleting.get();
+        self.selected_for_delete = selected_for_delete.into_inner();
+        if request_delete.get() {
+            self.pending_bulk_delete = Some(self.selected_for_delete.iter().cloned().collect());
+            self.deleting = false;
+        }
 
         if response.close_clicked {
             self.menu_state.write().close_panel(Panel::MapObjects);
         }
+        Vec::new()
     }
 
     fn apply_visibility(&mut self, runtime: &RuntimeHandle, map_state: &mut EguiMapState) {
@@ -281,5 +427,32 @@ impl MapObjectsPanel {
             self.visibility.drawings,
         );
         self.applied_visibility = Some(self.visibility);
+    }
+}
+
+fn format_feature_bytes(bytes: usize) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+
+    match bytes {
+        bytes if bytes < KB as usize => format!("{bytes}B"),
+        bytes if bytes < MB as usize => format!("{:.1}KB", bytes as f64 / KB),
+        bytes if bytes < GB as usize => format!("{:.1}MB", bytes as f64 / MB),
+        bytes => format!("{:.1}GB", bytes as f64 / GB),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_feature_bytes;
+
+    #[test]
+    fn feature_byte_units_advance_at_binary_thresholds() {
+        assert_eq!(format_feature_bytes(1023), "1023B");
+        assert_eq!(format_feature_bytes(1024), "1.0KB");
+        assert_eq!(format_feature_bytes(1024 * 1024), "1.0MB");
+        assert_eq!(format_feature_bytes(1024 * 1024 * 1024), "1.0GB");
+        assert_eq!(format_feature_bytes(3 * 1024 * 1024 * 1024), "3.0GB");
     }
 }

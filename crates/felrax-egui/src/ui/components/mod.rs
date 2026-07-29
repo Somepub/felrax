@@ -18,7 +18,7 @@ mod windows;
 
 pub use buttons::{ButtonContent, ButtonVariant, ComponentButtons};
 pub use display::{ComponentDisplay, EmptyStateContent, PillState};
-pub use icons::{ComponentIcons, UiIcon, phosphor_icon};
+pub use icons::{ComponentIcons, UiIcon, paint_named_phosphor_icon, phosphor_icon};
 pub use inputs::{ComponentInputs, InputKind, InputWidth, TextInputSpec};
 pub use layout::{ComponentLayout, SectionHeader};
 pub use media::{ComponentMedia, TextureFit};
@@ -31,7 +31,7 @@ pub use shell::DEFAULT_LANDSCAPE_WIDTH_FRACTION;
 pub use shell::{
     DEFAULT_FOOTER_H, DEFAULT_HEADER_H, DEFAULT_PANEL_W, DEFAULT_PORTRAIT_HEIGHT_FRACTION,
     DEFAULT_RIGHT_MARGIN, PanelResponse, PanelShell, ResponsivePanel, ResponsivePanelContext,
-    paint_portrait_handle,
+    landscape_panel_width, paint_portrait_handle,
 };
 pub use theme::UiTheme;
 pub use windows::{ComponentWindows, FloatingWindowResult, FloatingWindowSpec};

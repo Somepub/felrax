@@ -18,15 +18,18 @@ use eframe::egui::{
     Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use felrax_core::{
+    dispatcher::DispatcherHandle,
+    felrax_message::{Feature, feature::Geom},
     map::{
-        DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerMode, MarkerStateHandle,
+        DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
+        MarkerLabelSize, MarkerMode, MarkerStateHandle,
     },
     milgraphics::GraphicSidc,
-    milsymbol::{Affiliation, MilSymbol},
+    milsymbol::{Affiliation, DStandard, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
 use preview::{
     action_display_label, action_icon_fallback, feature_preview_chip, graphic_icon,
-    paint_drag_preview, paint_feature_preview, paint_sidebar_drag_grip, style_row,
+    paint_feature_preview, style_row,
 };
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
 
@@ -63,15 +66,19 @@ pub struct FeatureToolsPanel {
     drawing: DrawingStateHandle,
     graphic_meta: GraphicMetaHandle,
     marker_meta: MarkerStateHandle,
+    dispatcher: DispatcherHandle,
     options_scroll_requested: bool,
+    favorites_enabled: bool,
     mode: FeatureToolsMode,
     picker_result: Option<FeatureToolsPickerResult>,
+    phosphor_search: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FeatureToolsMode {
     Placement,
     AddMapPicker,
+    EditFeature,
 }
 
 #[derive(Debug, Clone)]
@@ -86,15 +93,19 @@ impl FeatureToolsPanel {
         drawing: DrawingStateHandle,
         graphic_meta: GraphicMetaHandle,
         marker_meta: MarkerStateHandle,
+        dispatcher: DispatcherHandle,
     ) -> Self {
         Self {
             menu_state,
             drawing,
             graphic_meta,
             marker_meta,
+            dispatcher,
             options_scroll_requested: false,
+            favorites_enabled: true,
             mode: FeatureToolsMode::Placement,
             picker_result: None,
+            phosphor_search: String::new(),
         }
     }
 
@@ -104,12 +115,82 @@ impl FeatureToolsPanel {
         self.picker_result = None;
     }
 
+    pub fn start_icon_editor(&mut self, feature: &Feature) -> bool {
+        let Some(geom) = feature.geom.as_ref() else {
+            return false;
+        };
+        if !matches!(
+            geom,
+            Geom::Dot(_) | Geom::Text(_) | Geom::PhosphorIcon(_) | Geom::Milsymbol(_)
+        ) {
+            return false;
+        }
+        self.start_add_map_picker();
+        self.mode = FeatureToolsMode::EditFeature;
+        let mut marker = self.marker_meta.write();
+        if let Some(rgba) = feature.style.as_ref().and_then(|style| style.rgba.as_ref()) {
+            marker.style.color = Color32::from_rgba_unmultiplied(
+                rgba.r as u8,
+                rgba.g as u8,
+                rgba.b as u8,
+                rgba.a as u8,
+            );
+        }
+        match geom {
+            Geom::Dot(_) => marker.select_dot(),
+            Geom::Text(text) => {
+                marker.select_text();
+                marker.text_value = text.value.clone();
+                marker.text_size = MarkerLabelSize::from_wire_value(text.size);
+            }
+            Geom::PhosphorIcon(icon) => {
+                marker.select_phosphor_icon(icon.name.clone());
+                marker.phosphor_label = icon.label.clone();
+                marker.phosphor_label_size = MarkerLabelSize::from_wire_value(icon.label_size);
+                if let Some(rgba) = icon.label_rgba.as_ref() {
+                    marker.phosphor_label_color = Color32::from_rgba_unmultiplied(
+                        rgba.r as u8,
+                        rgba.g as u8,
+                        rgba.b as u8,
+                        rgba.a as u8,
+                    );
+                }
+            }
+            Geom::Milsymbol(symbol) => {
+                let clean = symbol.sidc.replace('-', "");
+                let bytes = clean.as_bytes();
+                let mut builder = MilSymbolBuilderState::default();
+                if bytes.len() >= 16 && bytes.iter().all(u8::is_ascii_digit) {
+                    builder.context = bytes[2] as char;
+                    builder.sid = bytes[3] as char;
+                    builder.symbol_set = clean[4..6].to_owned();
+                    builder.status = bytes[6] as char;
+                    builder.hq_tf_dummy = bytes[7] as char;
+                    builder.echelon_mobility = clean[8..10].to_owned();
+                    builder.main_icon_code6 = clean[10..16].to_owned();
+                }
+                builder.standard = DStandard::from_wire_value(symbol.standard);
+                builder.text = MilSymbolTextState::from_map(&symbol.text_fields);
+                marker.milsymbol_builder = Some(builder);
+                marker.set_sidc(symbol.sidc.clone());
+            }
+            _ => unreachable!("editable geometry checked above"),
+        }
+        drop(marker);
+        self.options_scroll_requested = true;
+        true
+    }
+
+    pub fn set_favorites_enabled(&mut self, enabled: bool) {
+        self.favorites_enabled = enabled;
+    }
+
     pub fn take_picker_result(&mut self) -> Option<FeatureToolsPickerResult> {
         self.picker_result.take()
     }
 
     pub fn picker_preview_action(&self) -> Option<AddMapAction> {
-        (self.mode == FeatureToolsMode::AddMapPicker)
+        self.is_picker()
             .then(|| self.current_add_map_action())
             .flatten()
     }
@@ -135,7 +216,7 @@ impl FeatureToolsPanel {
             .ctx()
             .data(|data| data.get_temp(tab_id).unwrap_or(default_tab));
 
-        if self.mode == FeatureToolsMode::AddMapPicker {
+        if self.is_picker() {
             let screen = ui.ctx().content_rect();
             egui::Area::new(Id::new("feature_tools_picker_backdrop"))
                 .order(egui::Order::Middle)
@@ -173,6 +254,13 @@ impl FeatureToolsPanel {
         let menu = self.menu_state.read();
 
         menu.show_marker_selection || menu.show_draw_selection
+    }
+
+    fn is_picker(&self) -> bool {
+        matches!(
+            self.mode,
+            FeatureToolsMode::AddMapPicker | FeatureToolsMode::EditFeature
+        )
     }
 
     fn default_tab(&self) -> FeatureType {
@@ -214,14 +302,29 @@ impl FeatureToolsPanel {
     }
 
     fn show_main(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: FeatureType) {
-        let add_map_picker = self.mode == FeatureToolsMode::AddMapPicker;
+        let add_map_picker = self.is_picker();
+        #[cfg(target_os = "android")]
+        let keyboard_compact = rect.width() > rect.height()
+            && felrax_core::platform::ime::keyboard_inset_bottom_px() > 0;
+        #[cfg(not(target_os = "android"))]
+        let keyboard_compact = false;
+
+        let header_height = if keyboard_compact {
+            42.0
+        } else {
+            DEFAULT_HEADER_H
+        };
         let header_rect =
-            Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + DEFAULT_HEADER_H));
+            Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + header_height));
 
         let active_status = (!add_map_picker)
             .then(|| self.active_placement_status())
             .flatten();
-        let status_height = if active_status.is_some() { 30.0 } else { 0.0 };
+        let status_height = if active_status.is_some() {
+            if keyboard_compact { 24.0 } else { 30.0 }
+        } else {
+            0.0
+        };
         let status_rect = Rect::from_min_max(
             pos2(rect.left(), header_rect.bottom()),
             pos2(rect.right(), header_rect.bottom() + status_height),
@@ -233,11 +336,18 @@ impl FeatureToolsPanel {
         );
         let footer_rect = Rect::from_min_max(pos2(rect.left(), body_rect.bottom()), rect.max);
 
-        self.show_header(ui, header_rect, theme, tab, add_map_picker);
+        self.show_header(
+            ui,
+            header_rect,
+            theme,
+            tab,
+            add_map_picker,
+            keyboard_compact,
+        );
         if let Some(status) = active_status {
             self.show_active_status(ui, status_rect, theme, &status);
         }
-        self.show_body(ui, body_rect, theme, tab);
+        self.show_body(ui, body_rect, theme, tab, keyboard_compact);
         if add_map_picker {
             self.show_picker_footer(ui, footer_rect, theme);
         }
@@ -273,11 +383,16 @@ impl FeatureToolsPanel {
         }
 
         let selected = self.current_add_map_action();
+        let commit_label = if self.mode == FeatureToolsMode::EditFeature {
+            "Apply changes"
+        } else {
+            "Add to map"
+        };
         if ComponentButtons::button(
             ui,
             save_rect,
             theme,
-            "Save",
+            commit_label,
             Id::new("feature_tools_picker_save"),
             crate::ui::components::ButtonVariant::Primary,
             crate::ui::components::ButtonContent::Text,
@@ -338,6 +453,7 @@ impl FeatureToolsPanel {
         theme: UiTheme,
         tab: FeatureType,
         add_map_picker: bool,
+        compact: bool,
     ) {
         let mut header_ui = ui.new_child(
             UiBuilder::new()
@@ -353,9 +469,17 @@ impl FeatureToolsPanel {
             Stroke::new(SW, theme.border_soft),
         );
 
+        let icon_size = if compact { 26.0 } else { 34.0 };
         let icon_rect = Rect::from_min_size(
-            pos2(rect.left() + 16.0, rect.top() + 21.0),
-            vec2(34.0, 34.0),
+            pos2(
+                rect.left() + 16.0,
+                if compact {
+                    rect.center().y - icon_size * 0.5
+                } else {
+                    rect.top() + 21.0
+                },
+            ),
+            vec2(icon_size, icon_size),
         );
 
         header_ui
@@ -374,11 +498,18 @@ impl FeatureToolsPanel {
             icon_rect.center(),
             UiIcon::Shield,
             theme.text,
-            15.0,
+            if compact { 13.0 } else { 15.0 },
         );
 
         header_ui.painter().text(
-            pos2(icon_rect.right() + 10.0, rect.top() + 30.0),
+            pos2(
+                icon_rect.right() + 10.0,
+                if compact {
+                    rect.center().y
+                } else {
+                    rect.top() + 30.0
+                },
+            ),
             Align2::LEFT_CENTER,
             if add_map_picker {
                 "Choose Item"
@@ -389,21 +520,34 @@ impl FeatureToolsPanel {
             theme.text,
         );
 
-        header_ui.painter().text(
-            pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
-            Align2::LEFT_CENTER,
-            if add_map_picker {
-                "Configure it, then Save".to_owned()
-            } else {
-                self.subtitle(tab)
-            },
-            FontId::proportional(FS),
-            theme.text_muted,
-        );
+        if !compact {
+            header_ui.painter().text(
+                pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
+                Align2::LEFT_CENTER,
+                if add_map_picker {
+                    "Configure it, then Save".to_owned()
+                } else {
+                    self.subtitle(tab)
+                },
+                FontId::proportional(FS),
+                theme.text_muted,
+            );
+        }
 
         let close_rect = Rect::from_min_size(
-            pos2(rect.right() - 52.0, rect.top() + 22.0),
-            vec2(36.0, 36.0),
+            pos2(
+                rect.right() - if compact { 42.0 } else { 52.0 },
+                if compact {
+                    rect.center().y - 15.0
+                } else {
+                    rect.top() + 22.0
+                },
+            ),
+            if compact {
+                vec2(30.0, 30.0)
+            } else {
+                vec2(36.0, 36.0)
+            },
         );
 
         if ComponentButtons::icon_button(
@@ -421,7 +565,14 @@ impl FeatureToolsPanel {
         }
     }
 
-    fn show_body(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: FeatureType) {
+    fn show_body(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        theme: UiTheme,
+        tab: FeatureType,
+        compact: bool,
+    ) {
         let mut body_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
@@ -434,12 +585,12 @@ impl FeatureToolsPanel {
             .fill(theme.bg)
             .inner_margin(Margin {
                 left: 16,
-                right: 34,
-                top: 14,
-                bottom: 18,
+                right: 0,
+                top: 0,
+                bottom: 0,
             })
             .show(&mut body_ui, |ui| {
-                let body_width = (rect.width() - 50.0).max(0.0);
+                let body_width = (rect.width() - 16.0).max(0.0);
 
                 ui.set_min_width(body_width);
                 ui.set_max_width(body_width);
@@ -450,18 +601,44 @@ impl FeatureToolsPanel {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
 
-                        match tab {
-                            FeatureType::Points => self.points_body(ui, theme),
-                            FeatureType::Lines => self.lines_body(ui, theme),
-                            FeatureType::Areas => self.areas_body(ui, theme),
-                        }
+                        Frame::new()
+                            .inner_margin(Margin {
+                                left: 0,
+                                right: 34,
+                                top: if compact { 4 } else { 14 },
+                                bottom: if compact { 4 } else { 18 },
+                            })
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
 
-                        if self.marker_meta.read().mode != MarkerMode::MilSymbol
-                            && let Some(action) = self.current_add_map_action()
-                        {
-                            ui.add_space(22.0);
-                            self.show_action_preview(ui, theme, action);
-                        }
+                                match tab {
+                                    FeatureType::Points => self.points_body(ui, theme),
+                                    FeatureType::Lines => self.lines_body(ui, theme),
+                                    FeatureType::Areas => self.areas_body(ui, theme),
+                                }
+
+                                if self.marker_meta.read().mode != MarkerMode::MilSymbol
+                                    && let Some(action) = self.current_add_map_action()
+                                {
+                                    ui.add_space(22.0);
+                                    self.show_action_preview(ui, theme, action);
+                                }
+
+                                #[cfg(target_os = "android")]
+                                {
+                                    if felrax_core::platform::ime::keyboard_inset_bottom_px() > 0
+                                        && let Some(focused_id) =
+                                            ui.memory(|memory| memory.focused())
+                                        && let Some(focused) = ui.ctx().read_response(focused_id)
+                                        && ui.min_rect().intersects(focused.rect)
+                                    {
+                                        ui.scroll_to_rect(
+                                            focused.rect.expand2(vec2(0.0, 12.0)),
+                                            Some(Align::Max),
+                                        );
+                                    }
+                                }
+                            });
                     });
             });
     }
@@ -499,28 +676,6 @@ impl FeatureToolsPanel {
                                 .strong()
                                 .color(theme.text),
                         );
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Drag grip to Smart Sidebar")
-                                .size(10.0)
-                                .color(theme.text_muted),
-                        );
-                    });
-
-                    ui.add_space(6.0);
-                    let drag_id =
-                        Id::new(("feature_tools_lower_preview", action_display_label(&action)));
-                    let drag_action = action.clone();
-                    ui.dnd_drag_source(drag_id, action, |ui| {
-                        if ui.ctx().is_being_dragged(drag_id) {
-                            let (preview_rect, _) =
-                                ui.allocate_exact_size(vec2(86.0, 86.0), Sense::hover());
-                            paint_drag_preview(ui, preview_rect, &drag_action, theme);
-                        } else {
-                            let (grip_rect, _) =
-                                ui.allocate_exact_size(vec2(22.0, 86.0), Sense::hover());
-                            paint_sidebar_drag_grip(ui, grip_rect, theme.text);
-                        }
                     });
                 });
             });

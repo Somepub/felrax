@@ -5,6 +5,7 @@ import android.app.NativeActivity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
+import android.view.WindowInsets
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
@@ -37,6 +39,9 @@ class FelraxActivity : NativeActivity() {
         const val REQ_OPEN_LOCAL_TILE = 1005
         const val REQ_OPEN_XYZ_DIRECTORY = 1006
     }
+
+    @Volatile
+    private var cachedProfileProtectionKey: SecretKey? = null
 
     fun protectProfile(plaintext: ByteArray): ByteArray {
         return try {
@@ -63,20 +68,30 @@ class FelraxActivity : NativeActivity() {
     }
 
     private fun profileProtectionKey(): SecretKey {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(PROFILE_KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(
-                KeyGenParameterSpec.Builder(
-                    PROFILE_KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build(),
-            )
-            generateKey()
+        cachedProfileProtectionKey?.let { return it }
+        return synchronized(this) {
+            cachedProfileProtectionKey?.let { return@synchronized it }
+
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val key = (keyStore.getKey(PROFILE_KEY_ALIAS, null) as? SecretKey)
+                ?: KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES,
+                    "AndroidKeyStore",
+                ).run {
+                    init(
+                        KeyGenParameterSpec.Builder(
+                            PROFILE_KEY_ALIAS,
+                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                        )
+                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                            .setKeySize(256)
+                            .build(),
+                    )
+                    generateKey()
+                }
+            cachedProfileProtectionKey = key
+            key
         }
     }
 
@@ -105,6 +120,43 @@ class FelraxActivity : NativeActivity() {
     override fun onResume() {
         super.onResume()
         ensureLocationService()
+        requestFelraxRedraw()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            requestFelraxRedraw()
+        }
+    }
+
+    private external fun nativeRequestRedraw()
+
+    private fun requestFelraxRedraw() {
+        window.decorView.post {
+            window.decorView.requestLayout()
+            window.decorView.invalidate()
+            window.decorView.postInvalidateOnAnimation()
+            try {
+                nativeRequestRedraw()
+            } catch (error: UnsatisfiedLinkError) {
+                Log.e("FelraxActivity", "Native redraw entry point is unavailable", error)
+            }
+        }
+    }
+
+    fun imeInsetBottom(): Int {
+        val decor = window.decorView
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return decor.rootWindowInsets
+                ?.getInsets(WindowInsets.Type.ime())
+                ?.bottom
+                ?: 0
+        }
+
+        val visible = Rect()
+        decor.getWindowVisibleDisplayFrame(visible)
+        return (decor.rootView.height - visible.bottom).coerceAtLeast(0)
     }
 
     fun hasQrCamera(): Boolean =

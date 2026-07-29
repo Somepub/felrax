@@ -171,5 +171,6 @@ fn windows_coord_to_location(windows_coord: &WindowsCoordinate) -> Option<GpsLoc
         speed,
         heading_deg,
         timestamp,
+        origin: crate::platform::gps::GpsOrigin::Device,
     })
 }

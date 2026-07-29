@@ -47,6 +47,7 @@ pub fn feature_kind(feature: &Feature) -> &'static str {
     match feature.geom.as_ref() {
         Some(Geom::Dot(_)) => "marker",
         Some(Geom::Milsymbol(_)) => "milsymbol",
+        Some(Geom::PhosphorIcon(_)) => "phosphor_icon",
         Some(Geom::Milgraphic(_)) => "milgraphic",
         Some(Geom::Rectangle(_)) => "rectangle",
         Some(Geom::Circle(_)) => "circle",

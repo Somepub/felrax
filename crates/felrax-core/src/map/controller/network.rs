@@ -131,7 +131,8 @@ impl NetworkReceiver for MapController {
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
         match cmd.cmd {
             Some(Cmd::AddFeature(add)) => {
-                let feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
+                let mut feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
+                crate::text::normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
                 }
@@ -179,7 +180,8 @@ impl NetworkReceiver for MapController {
             }
 
             Some(Cmd::UpdateFeature(update)) => {
-                let feature = update.feature.ok_or(EnvelopeError::MissingFeature)?;
+                let mut feature = update.feature.ok_or(EnvelopeError::MissingFeature)?;
+                crate::text::normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
                 }

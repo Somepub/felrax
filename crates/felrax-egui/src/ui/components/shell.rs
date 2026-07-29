@@ -1,6 +1,6 @@
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
-use crate::ui::platform::margin::safe_rect;
+use crate::ui::platform::margin::keyboard_safe_rect;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
     Stroke, Ui, UiBuilder, pos2, vec2,
@@ -9,6 +9,18 @@ use eframe::egui::{
 pub const DEFAULT_PANEL_W: f32 = 572.0;
 #[cfg(any(target_os = "android", feature = "android-preview"))]
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
+
+pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
+    let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
+    #[cfg(any(target_os = "android", feature = "android-preview"))]
+    {
+        screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
+    }
+    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+    {
+        DEFAULT_PANEL_W.min(screen.width())
+    }
+}
 #[cfg(not(any(target_os = "android", feature = "android-preview")))]
 pub const DEFAULT_HEADER_H: f32 = 76.0;
 #[cfg(any(target_os = "android", feature = "android-preview"))]
@@ -108,6 +120,7 @@ impl PanelShell {
             add_body,
             None::<fn(&mut Ui, UiTheme)>,
             None::<fn(&mut Ui, UiTheme)>,
+            None::<(f32, fn(&mut Ui, UiTheme))>,
         )
     }
 
@@ -122,6 +135,7 @@ impl PanelShell {
             add_body,
             None::<fn(&mut Ui, UiTheme)>,
             Some(add_header_actions),
+            None::<(f32, fn(&mut Ui, UiTheme))>,
         )
     }
 
@@ -131,20 +145,44 @@ impl PanelShell {
         add_body: impl FnOnce(&mut Ui, UiTheme),
         add_footer: impl FnOnce(&mut Ui, UiTheme),
     ) -> PanelResponse {
-        self.show_inner(ui, add_body, Some(add_footer), None::<fn(&mut Ui, UiTheme)>)
+        self.show_inner(
+            ui,
+            add_body,
+            Some(add_footer),
+            None::<fn(&mut Ui, UiTheme)>,
+            None::<(f32, fn(&mut Ui, UiTheme))>,
+        )
     }
 
-    fn show_inner<F, G, H>(
+    pub fn show_with_sticky(
+        self,
+        ui: &mut Ui,
+        sticky_height: f32,
+        add_sticky: impl FnOnce(&mut Ui, UiTheme),
+        add_body: impl FnOnce(&mut Ui, UiTheme),
+    ) -> PanelResponse {
+        self.show_inner(
+            ui,
+            add_body,
+            None::<fn(&mut Ui, UiTheme)>,
+            None::<fn(&mut Ui, UiTheme)>,
+            Some((sticky_height, add_sticky)),
+        )
+    }
+
+    fn show_inner<F, G, H, I>(
         self,
         ui: &mut Ui,
         add_body: F,
         add_footer: Option<G>,
         add_header_actions: Option<H>,
+        add_sticky: Option<(f32, I)>,
     ) -> PanelResponse
     where
         F: FnOnce(&mut Ui, UiTheme),
         G: FnOnce(&mut Ui, UiTheme),
         H: FnOnce(&mut Ui, UiTheme),
+        I: FnOnce(&mut Ui, UiTheme),
     {
         let mut response = PanelResponse::default();
         let has_footer = add_footer.is_some();
@@ -168,9 +206,21 @@ impl PanelShell {
                 let footer_rect =
                     Rect::from_min_max(pos2(full.left(), full.bottom() - footer_h), full.max);
 
-                let body_rect = Rect::from_min_max(
+                let content_rect = Rect::from_min_max(
                     pos2(full.left(), header_rect.bottom()),
                     pos2(full.right(), footer_rect.top()),
+                );
+                let sticky_h = add_sticky
+                    .as_ref()
+                    .map(|(height, _)| height.max(0.0).min(content_rect.height()))
+                    .unwrap_or_default();
+                let sticky_rect = Rect::from_min_max(
+                    content_rect.min,
+                    pos2(content_rect.right(), content_rect.top() + sticky_h),
+                );
+                let body_rect = Rect::from_min_max(
+                    pos2(content_rect.left(), sticky_rect.bottom()),
+                    content_rect.max,
                 );
 
                 response.close_clicked = self.paint_header(ui, header_rect, theme);
@@ -191,6 +241,10 @@ impl PanelShell {
                             .layout(Layout::right_to_left(Align::Center)),
                     );
                     add_header_actions(&mut actions_ui, theme);
+                }
+
+                if let Some((_, add_sticky)) = add_sticky {
+                    self.show_fixed_body(ui, sticky_rect, theme, add_sticky);
                 }
 
                 self.show_body(ui, body_rect, theme, add_body);
@@ -345,7 +399,49 @@ impl PanelShell {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         add_body(ui, theme);
+                        #[cfg(target_os = "android")]
+                        {
+                            if felrax_core::platform::ime::keyboard_inset_bottom_px() > 0
+                                && let Some(focused_id) = ui.memory(|memory| memory.focused())
+                                && let Some(focused) = ui.ctx().read_response(focused_id)
+                                && ui.min_rect().intersects(focused.rect)
+                            {
+                                ui.scroll_to_rect(
+                                    focused.rect.expand2(vec2(0.0, 16.0)),
+                                    Some(Align::Center),
+                                );
+                            }
+                        }
                     });
+            });
+    }
+
+    fn show_fixed_body(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        theme: UiTheme,
+        add_body: impl FnOnce(&mut Ui, UiTheme),
+    ) {
+        let mut body_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        body_ui.painter().rect_filled(rect, 0.0, theme.bg);
+        Frame::new()
+            .fill(theme.bg)
+            .inner_margin(Margin {
+                left: 16,
+                right: self.right_margin,
+                top: 8,
+                bottom: 0,
+            })
+            .show(&mut body_ui, |ui| {
+                let width = (rect.width() - 16.0 - self.right_margin as f32).max(0.0);
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                add_body(ui, theme);
             });
     }
 
@@ -430,7 +526,7 @@ impl ResponsivePanel {
         // Areas are positioned against the context and do not inherit the
         // CentralPanel frame margin. Apply platform safe-area insets here so
         // every PanelShell stays clear of Android system bars.
-        let screen = safe_rect(ctx.content_rect());
+        let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
         let portrait = screen.height() > screen.width();
         let theme = UiTheme::tactical_dark();
 
@@ -464,8 +560,12 @@ impl ResponsivePanel {
 
     fn panel_rect(&self, screen: Rect, portrait: bool) -> Rect {
         if portrait {
-            let height = (screen.height() * self.portrait_height_fraction)
-                .clamp(MIN_PORTRAIT_HEIGHT, screen.height());
+            let height = if screen.height() <= MIN_PORTRAIT_HEIGHT {
+                screen.height()
+            } else {
+                (screen.height() * self.portrait_height_fraction)
+                    .clamp(MIN_PORTRAIT_HEIGHT, screen.height())
+            };
 
             Rect::from_min_max(
                 pos2(screen.left(), screen.bottom() - height),

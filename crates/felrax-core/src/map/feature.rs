@@ -64,6 +64,32 @@ impl ShapeFeatureBuilder {
                 })
             }
 
+            proto_feature::Geom::PhosphorIcon(_) => {
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
+                let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(point),
+                    style: ShapeStyle::Point {
+                        color: Color::rgba(0, 0, 0, 0),
+                        diameter_points: MapSymbolSize::FeatureMilSymbol.points() as f64,
+                    },
+                })
+            }
+
+            proto_feature::Geom::Text(_) => {
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
+                let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(point),
+                    style: ShapeStyle::Point {
+                        color: Color::rgba(0, 0, 0, 0),
+                        diameter_points: MapSymbolSize::FeatureMilSymbol.points() as f64,
+                    },
+                })
+            }
+
             proto_feature::Geom::Rectangle(rectangle) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
@@ -229,8 +255,6 @@ impl ShapeFeatureBuilder {
                     },
                 })
             }
-
-            proto_feature::Geom::Text(_) => Err(FeatureError::UnsupportedGeometry.into()),
         }
     }
 }
@@ -239,9 +263,10 @@ pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError>
     match feature.geom.as_ref() {
         Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::Milsymbol(_)) => Ok(LayerType::Marker),
+        Some(proto_feature::Geom::PhosphorIcon(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
-        Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Draw),
+        Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::Milgraphic(_)) => Ok(LayerType::Draw),
         None => Err(EnvelopeError::MissingGeometry.into()),
     }

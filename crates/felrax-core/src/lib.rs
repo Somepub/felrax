@@ -5,6 +5,7 @@ pub mod felrax_message {
 pub mod bbox;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod camera;
+pub mod coordinates;
 mod crypto;
 pub(crate) mod diagnostics;
 pub mod dispatcher;

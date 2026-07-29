@@ -23,12 +23,19 @@ impl GpsReceiver for MapController {
         map: &mut Map,
         gps: GpsLocation,
     ) -> Result<ControllerResult, MapError> {
+        if gps.origin == crate::platform::gps::GpsOrigin::Device
+            && !self.profile.read().settings.location_enabled
+        {
+            log::debug!("Ignoring device GPS update while device location is disabled");
+            return Ok(ControllerResult::unchanged());
+        }
+
         {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(gps.clone());
         }
 
-        let envelope_size = if self.pli_report_due(gps.timestamp) {
+        let envelope_size = if self.pli_report_due(&gps) {
             self.broadcast_pli(&gps)
         } else {
             0

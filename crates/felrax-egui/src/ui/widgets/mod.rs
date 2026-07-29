@@ -1,21 +1,25 @@
 mod add_map_radial;
 mod chat;
 mod confirmation;
+pub mod favorites;
 mod group_send;
 mod info;
 mod loading;
+mod map_controls;
 mod menu_toolbar;
+mod moving_object;
 mod radial_menu;
 mod scale_bar;
-pub mod smart_sidebar;
 
 pub use add_map_radial::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu};
 pub use chat::Chat;
 pub use confirmation::{Confirmation, ConfirmationResult};
+pub use favorites::{FavoritesWidget, FavoritesWidgetResult};
 pub use group_send::GroupSendWidget;
 pub use info::Info;
 pub use loading::LoadingIndicator;
+pub use map_controls::MapControls;
 pub use menu_toolbar::MenuToolbar;
+pub use moving_object::MovingObjectIndicator;
 pub use radial_menu::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
 pub use scale_bar::ScaleBar;
-pub use smart_sidebar::{SmartSidebarWidget, SmartSidebarWidgetResult};

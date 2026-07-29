@@ -6,6 +6,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
+const LOCATION_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
 const NETWORK_DRAIN_BUDGET: usize = 200;
 const DISPATCH_BUDGET: usize = 200;
 const LOCAL_RESTORE_BUDGET: usize = 200;
@@ -17,8 +18,9 @@ pub(crate) fn process_runtime_once(
     shared: &RuntimeShared,
 ) {
     let network_remaining = drain_network_into_dispatcher(platform);
+    platform.dispatcher.poll_local_restore();
 
-    let maintenance_due = {
+    let pli_maintenance_due = {
         let last = *shared.last_pli_maintenance.read();
         if last.elapsed() >= PLI_MAINTENANCE_INTERVAL {
             *shared.last_pli_maintenance.write() = Instant::now();
@@ -27,9 +29,18 @@ pub(crate) fn process_runtime_once(
             false
         }
     };
+    let location_maintenance_due = platform.dispatcher.has_manual_location() && {
+        let last = *shared.last_location_maintenance.read();
+        if last.elapsed() >= LOCATION_MAINTENANCE_INTERVAL {
+            *shared.last_location_maintenance.write() = Instant::now();
+            true
+        } else {
+            false
+        }
+    };
     let has_queued = platform.dispatcher.has_queued();
     let has_local_restore = platform.dispatcher.has_local_restore();
-    if !has_queued && !has_local_restore && !maintenance_due {
+    if !has_queued && !has_local_restore && !pli_maintenance_due && !location_maintenance_due {
         return;
     }
 
@@ -51,8 +62,11 @@ pub(crate) fn process_runtime_once(
                 MAP_LOCK_WORK_BUDGET,
             )?);
         }
-        if maintenance_due {
+        if pli_maintenance_due {
             result.merge(platform.dispatcher.tick_pli(&mut *map_guard)?);
+        }
+        if location_maintenance_due {
+            result.merge(platform.dispatcher.tick_manual_location(&mut *map_guard)?);
         }
         Ok::<_, crate::map::MapError>(result)
     })();

@@ -50,11 +50,16 @@ pub(super) fn top_layer(
     visible: &mut bool,
     expanded: &mut HashSet<&'static str>,
     map_state: &mut EguiMapState,
+    deleting: bool,
+    selected: &mut HashSet<String>,
 ) {
     layer_row(ui, theme, id, label, icon, objects.len(), visible, expanded);
+    if deleting {
+        select_all_group_row(ui, theme, &format!("Select all {label}"), objects, selected);
+    }
     if expanded.contains(id) && !objects.is_empty() {
         ui.add_space(4.0);
-        object_list_card(ui, theme, objects, *visible, map_state);
+        object_list_card(ui, theme, objects, *visible, map_state, deleting, selected);
     }
 }
 
@@ -68,6 +73,8 @@ pub(super) fn map_objects_group(
     visibility: &mut Visibility,
     expanded: &mut HashSet<&'static str>,
     map_state: &mut EguiMapState,
+    deleting: bool,
+    selected: &mut HashSet<String>,
 ) {
     let mut parent_visible = visibility.markers || visibility.drawings;
     layer_row(
@@ -106,6 +113,8 @@ pub(super) fn map_objects_group(
                 &mut visibility.markers,
                 expanded,
                 map_state,
+                deleting,
+                selected,
             );
             sub_layer(
                 ui,
@@ -117,6 +126,8 @@ pub(super) fn map_objects_group(
                 &mut visibility.drawings,
                 expanded,
                 map_state,
+                deleting,
+                selected,
             );
         });
 }
@@ -204,6 +215,8 @@ pub(super) fn sub_layer(
     visible: &mut bool,
     expanded: &mut HashSet<&'static str>,
     map_state: &mut EguiMapState,
+    deleting: bool,
+    selected: &mut HashSet<String>,
 ) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
     if response.hovered() {
@@ -275,11 +288,49 @@ pub(super) fn sub_layer(
     if response.clicked() && !eye.clicked() {
         toggle_expanded(expanded, id);
     }
+    if deleting {
+        select_all_group_row(ui, theme, &format!("Select all {label}"), objects, selected);
+    }
     if expanded.contains(id) && !objects.is_empty() {
         for info in objects {
-            object_row(ui, theme, info, *visible, map_state, 18.0);
+            object_row(
+                ui, theme, info, *visible, map_state, 18.0, deleting, selected,
+            );
         }
     }
+}
+
+fn select_all_group_row(
+    ui: &mut Ui,
+    theme: UiTheme,
+    label: &str,
+    objects: &[&MapObjectInfo],
+    selected: &mut HashSet<String>,
+) {
+    let uids = objects
+        .iter()
+        .filter(|info| !matches!(info.payload, MapObjectPayload::SelfMarker(_)))
+        .map(|info| info.object_id.as_str())
+        .collect::<Vec<_>>();
+    if uids.is_empty() {
+        return;
+    }
+    let mut all_selected = uids.iter().all(|uid| selected.contains(*uid));
+    Frame::new()
+        .fill(theme.empty_frame_bg)
+        .corner_radius(6.0)
+        .inner_margin(Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            if ui.checkbox(&mut all_selected, label).changed() {
+                if all_selected {
+                    selected.extend(uids.iter().map(|uid| (*uid).to_owned()));
+                } else {
+                    for uid in &uids {
+                        selected.remove(*uid);
+                    }
+                }
+            }
+        });
 }
 
 pub(super) fn object_list_card(
@@ -288,6 +339,8 @@ pub(super) fn object_list_card(
     objects: &[&MapObjectInfo],
     visible: bool,
     map_state: &mut EguiMapState,
+    deleting: bool,
+    selected: &mut HashSet<String>,
 ) {
     Frame::new()
         .fill(theme.card)
@@ -297,7 +350,7 @@ pub(super) fn object_list_card(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             for info in objects {
-                object_row(ui, theme, info, visible, map_state, 6.0);
+                object_row(ui, theme, info, visible, map_state, 6.0, deleting, selected);
             }
         });
 }
@@ -309,6 +362,8 @@ pub(super) fn object_row(
     visible: bool,
     map_state: &mut EguiMapState,
     indent: f32,
+    deleting: bool,
+    selected: &mut HashSet<String>,
 ) {
     let (age, repaint_after) = format_device_last_report(info.updated_at);
     ui.ctx().request_repaint_after(repaint_after);
@@ -318,7 +373,33 @@ pub(super) fn object_row(
     if response.hovered() && visible {
         ui.painter().rect_filled(rect, 7.0, theme.card_hover);
     }
-    let left = rect.left() + indent;
+    let can_delete = !matches!(info.payload, MapObjectPayload::SelfMarker(_));
+    let checkbox_width = if deleting { 28.0 } else { 0.0 };
+    let left = rect.left() + indent + checkbox_width;
+    if deleting {
+        let checkbox_rect = Rect::from_center_size(
+            pos2(rect.left() + indent + 9.0, rect.center().y),
+            vec2(18.0, 18.0),
+        );
+        let checked = selected.contains(&info.object_id);
+        ui.painter().rect_stroke(
+            checkbox_rect,
+            4.0,
+            Stroke::new(
+                1.0,
+                if can_delete {
+                    theme.border
+                } else {
+                    theme.text_muted
+                },
+            ),
+            eframe::egui::StrokeKind::Inside,
+        );
+        if checked {
+            ui.painter().rect_filled(checkbox_rect, 4.0, theme.primary);
+            ComponentIcons::paint(ui, checkbox_rect.center(), UiIcon::Check, theme.card, 12.0);
+        }
+    }
     let preview_rect = Rect::from_center_size(pos2(left + 17.0, rect.center().y), vec2(30.0, 30.0));
     paint_object_preview(ui, theme, preview_rect, info, visible);
     ui.painter().text(
@@ -361,9 +442,13 @@ pub(super) fn object_row(
         10.0,
     );
 
-    if visible && response.clicked() && object_position(info).is_some() {
+    if deleting && response.clicked() && can_delete {
+        if !selected.insert(info.object_id.clone()) {
+            selected.remove(&info.object_id);
+        }
+    } else if visible && response.clicked() && object_position(info).is_some() {
         let mut map = map_state.map_mut();
-        animate_to_map_object(&mut map, info, Some(16.0));
+        focus_map_object(&mut map, info, Some(16.0), MapFocusViewport::Panel);
     }
 }
 
@@ -395,6 +480,7 @@ pub(super) fn object_kind(info: &MapObjectInfo) -> &'static str {
         MapObjectPayload::Feature(feature) => match feature.geom.as_ref() {
             Some(Geom::Dot(_)) => "Marker",
             Some(Geom::Milsymbol(_)) => "Military symbol",
+            Some(Geom::PhosphorIcon(_)) => "Icon marker",
             Some(Geom::Milgraphic(_)) => "Military graphic",
             Some(Geom::Rectangle(_)) => "Rectangle",
             Some(Geom::Circle(_)) => "Circle",
@@ -408,7 +494,13 @@ pub(super) fn is_marker(info: &MapObjectInfo) -> bool {
     matches!(
         &info.payload,
         MapObjectPayload::Feature(feature)
-            if matches!(feature.geom.as_ref(), Some(Geom::Dot(_)) | Some(Geom::Milsymbol(_)))
+            if matches!(
+                feature.geom.as_ref(),
+                Some(Geom::Dot(_))
+                    | Some(Geom::Milsymbol(_))
+                    | Some(Geom::PhosphorIcon(_))
+                    | Some(Geom::Text(_))
+            )
     )
 }
 
@@ -416,7 +508,7 @@ pub(super) fn is_drawing(info: &MapObjectInfo) -> bool {
     matches!(
         &info.payload,
         MapObjectPayload::Feature(feature)
-            if matches!(feature.geom.as_ref(), Some(Geom::Rectangle(_)) | Some(Geom::Circle(_)) | Some(Geom::Text(_)) | Some(Geom::Milgraphic(_)))
+            if matches!(feature.geom.as_ref(), Some(Geom::Rectangle(_)) | Some(Geom::Circle(_)) | Some(Geom::Milgraphic(_)))
     )
 }
 

@@ -1,14 +1,45 @@
+use crate::ui::app::AddMapFlow;
 use crate::ui::app::FelraxUi;
-use crate::ui::widgets::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
+use crate::ui::state::Panel;
+use crate::ui::widgets::{
+    Confirmation, ConfirmationResult, RadialAction, RadialTarget, SelectObjectRadialMenu,
+    marker_radial_items,
+};
 use eframe::egui::{Id, Ui, pos2, vec2};
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    map::{ChatInput, FeatureInput, InteractionInput, MapObjectInfo, lat_lon_to_web_mercator},
+    map::{
+        ChatInput, FeatureInput, InteractionInput, MapClickContext, MapObjectInfo,
+        MapObjectPayload, lat_lon_to_web_mercator,
+    },
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
 
 impl FelraxUi {
     pub(crate) fn show_radial_menu(&mut self, ui: &mut Ui, dispatcher: &DispatcherHandle) {
+        if let Some(uid) = self.pending_map_object_delete.clone() {
+            match (Confirmation {
+                id: "delete_map_object_confirmation",
+                title: "Delete map object?",
+                message: "This removes the object from your map. Objects you own are also deleted from their shared groups.",
+                confirm_label: "Delete object",
+                destructive: true,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.delete_map_object(&uid, dispatcher);
+                    self.pending_map_object_delete = None;
+                    dispatcher.dispatch_interaction(InteractionInput::ClearSelection);
+                }
+                Some(ConfirmationResult::Cancelled) => {
+                    self.pending_map_object_delete = None;
+                }
+                None => {}
+            }
+            return;
+        }
+
         let map_state = self.runtime.map_state();
         let self_uid = self.runtime.profile().read().identity.uid.clone();
         let selection = {
@@ -74,6 +105,38 @@ impl FelraxUi {
                 _ => None,
             }
         });
+        let owned_movable_feature = object_info.as_ref().and_then(|info| {
+            if info.sender_uid != self_uid {
+                return None;
+            }
+            match &info.payload {
+                MapObjectPayload::Feature(feature)
+                    if matches!(
+                        feature.geom.as_ref(),
+                        Some(
+                            felrax_core::felrax_message::feature::Geom::Dot(_)
+                                | felrax_core::felrax_message::feature::Geom::Text(_)
+                                | felrax_core::felrax_message::feature::Geom::PhosphorIcon(_)
+                                | felrax_core::felrax_message::feature::Geom::Milsymbol(_)
+                        )
+                    ) =>
+                {
+                    Some(feature.clone())
+                }
+                _ => None,
+            }
+        });
+        let editable_feature = owned_movable_feature.clone().filter(|feature| {
+            matches!(
+                feature.geom.as_ref(),
+                Some(
+                    felrax_core::felrax_message::feature::Geom::Dot(_)
+                        | felrax_core::felrax_message::feature::Geom::Text(_)
+                        | felrax_core::felrax_message::feature::Geom::PhosphorIcon(_)
+                        | felrax_core::felrax_message::feature::Geom::Milsymbol(_)
+                )
+            )
+        });
 
         if self.radial_menu_uid.as_deref() != Some(uid.as_str()) {
             log::info!(
@@ -109,11 +172,28 @@ impl FelraxUi {
         } else {
             RadialTarget::Feature
         };
-        let items = marker_radial_items(target, feature_to_send.is_some());
+        let items = marker_radial_items(
+            target,
+            feature_to_send.is_some(),
+            editable_feature.is_some(),
+            owned_movable_feature.is_some(),
+        );
         let radial_id = Id::new(("map_radial_menu", uid.as_str()));
-        let result =
-            SelectObjectRadialMenu::new(radial_id, self.map_rect, desired, &items, coordinates)
-                .show(ui);
+        let coordinate_format = self
+            .profile_store
+            .profile()
+            .read()
+            .settings
+            .coordinate_format;
+        let result = SelectObjectRadialMenu::new(
+            radial_id,
+            self.map_rect,
+            desired,
+            &items,
+            coordinates,
+            coordinate_format,
+        )
+        .show(ui);
 
         let close = match result.clicked_action {
             Some(RadialAction::Info) => {
@@ -139,23 +219,17 @@ impl FelraxUi {
                 true
             }
             Some(RadialAction::Delete) if target != RadialTarget::SelfMarker => {
-                let local_only = {
-                    let state = map_state.read();
-                    state
-                        .object_info
-                        .read()
-                        .get(&uid)
-                        .is_some_and(|info| info.sender_uid != self_uid)
-                };
-
-                if local_only {
-                    self.storage.deleted_feature_uids.insert(uid.clone());
-                    log::info!("Radial menu locally deleting remote object uid={uid}");
+                if self
+                    .profile_store
+                    .profile()
+                    .read()
+                    .settings
+                    .confirm_map_object_delete
+                {
+                    self.pending_map_object_delete = Some(uid);
                 } else {
-                    self.storage.deleted_feature_uids.remove(&uid);
-                    log::info!("Radial menu deleting owned feature uid={uid}");
+                    self.delete_map_object(&uid, dispatcher);
                 }
-                dispatcher.dispatch_feature(FeatureInput::Remove { uid });
                 true
             }
             Some(RadialAction::Send) if feature_to_send.is_some() => {
@@ -170,6 +244,26 @@ impl FelraxUi {
                 }
                 true
             }
+            Some(RadialAction::Edit) if editable_feature.is_some() => {
+                let feature = editable_feature.expect("checked above");
+                if self.feature_tools.start_icon_editor(&feature) {
+                    if let Some((latitude, longitude)) = object_position {
+                        self.add_map_context = Some(MapClickContext {
+                            screen_position: position,
+                            latitude,
+                            longitude,
+                        });
+                        self.add_map_flow = AddMapFlow::FeaturePicker;
+                        self.editing_feature_uid = Some(uid.clone());
+                        self.menu_state.write().open_panel(Panel::Marker);
+                    }
+                }
+                true
+            }
+            Some(RadialAction::Move) if owned_movable_feature.is_some() => {
+                self.pending_feature_move = Some(uid.clone());
+                true
+            }
             Some(_) => false,
             None => result.menu_clicked,
         };
@@ -178,5 +272,29 @@ impl FelraxUi {
             log::info!("Radial menu requested selection clear");
             dispatcher.dispatch_interaction(InteractionInput::ClearSelection);
         }
+    }
+
+    pub(crate) fn delete_map_object(&mut self, uid: &str, dispatcher: &DispatcherHandle) {
+        let self_uid = self.runtime.profile().read().identity.uid.clone();
+        let map_state = self.runtime.map_state();
+        let local_only = {
+            let state = map_state.read();
+            state
+                .object_info
+                .read()
+                .get(uid)
+                .is_some_and(|info| info.sender_uid != self_uid)
+        };
+
+        if local_only {
+            self.storage.deleted_feature_uids.insert(uid.to_owned());
+            log::info!("Radial menu locally deleting remote object uid={uid}");
+        } else {
+            self.storage.deleted_feature_uids.remove(uid);
+            log::info!("Radial menu deleting owned feature uid={uid}");
+        }
+        dispatcher.dispatch_feature(FeatureInput::Remove {
+            uid: uid.to_owned(),
+        });
     }
 }

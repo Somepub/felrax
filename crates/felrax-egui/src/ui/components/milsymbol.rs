@@ -1,12 +1,12 @@
 use super::tokens::*;
 use crate::ui::components::{ComponentInputs, ComponentMedia, TextInputSpec, UiTheme};
 use eframe::egui::{
-    self, Align2, Color32, ComboBox, FontId, Frame, Id, Image, ImageSource, Layout, Margin, Rect,
-    RichText, Sense, Spinner, Stroke, TextureHandle, TextureOptions, Ui, UiBuilder, load, pos2,
-    vec2,
+    self, Align2, Color32, ComboBox, FontId, Frame, Id, Image, ImageSource, Layout, Margin, Popup,
+    Rect, RichText, Sense, Spinner, Stroke, TextureHandle, TextureOptions, Ui, UiBuilder, load,
+    pos2, vec2,
 };
 use felrax_core::{
-    map::{MarkerStateHandle, rasterize_symbol_rgba},
+    map::{MarkerStateHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained},
     milsymbol::{
         CONTEXT_VALUES, DStandard, ECHELON_VALUES, HQ_TF_DUMMY_VALUES, LEADERSHIP_VALUES,
         MOBILITY_VALUES, MainIconRow, MainIconThumbKey, MilSymbol, MilSymbolBuilderState,
@@ -20,7 +20,8 @@ const FIELD_H: f32 = 38.0;
 const PREVIEW_BOX: f32 = 108.0;
 const PREVIEW_SYMBOL_MAX: f32 = 82.0;
 const MAIN_ICON_ROW_H: f32 = 40.0;
-const MAIN_ICON_THUMB: f32 = 32.0;
+const MAIN_ICON_THUMB_W: f32 = 44.0;
+const MAIN_ICON_THUMB_H: f32 = 32.0;
 
 #[derive(Debug, Clone)]
 pub struct MilSymbolDragPayload {
@@ -321,8 +322,8 @@ impl MilSymbolBuilder {
         row: &MainIconRow,
     ) -> bool {
         let texture = main_icon_texture(ui, state, row);
-        let (image_rect, _) =
-            ui.allocate_exact_size(vec2(MAIN_ICON_THUMB, MAIN_ICON_THUMB), Sense::hover());
+        let (image_rect, image_response) =
+            ui.allocate_exact_size(vec2(MAIN_ICON_THUMB_W, MAIN_ICON_THUMB_H), Sense::click());
 
         if let Some(texture) = texture {
             ui.put(
@@ -339,12 +340,15 @@ impl MilSymbolBuilder {
         let selected = state.main_icon_code6 == row.code6;
         let label_width = ui.available_width().max(1.0);
 
-        ui.add_sized(
-            [label_width, MAIN_ICON_THUMB],
-            egui::Button::selectable(selected, row.path).truncate(),
-        )
-        .on_hover_text(row.path)
-        .clicked()
+        let label_clicked = ui
+            .add_sized(
+                [label_width, MAIN_ICON_THUMB_H],
+                egui::Button::selectable(selected, row.path).truncate(),
+            )
+            .on_hover_text(row.path)
+            .clicked();
+
+        image_response.clicked() || label_clicked
     }
 
     fn show_text_amplifiers_card(
@@ -584,13 +588,6 @@ impl MilSymbolBuilder {
                 ui.set_min_width((outer_width - 32.0).max(0.0));
                 ui.set_max_width((outer_width - 32.0).max(0.0));
 
-                let payload = MilSymbolDragPayload {
-                    sidc: sidc.to_string(),
-                    label: label.to_string(),
-                    text_fields: text_state.to_map(),
-                    standard: standard.wire_value(),
-                };
-
                 ui.horizontal(|ui| {
                     let (box_rect, _) =
                         ui.allocate_exact_size(vec2(PREVIEW_BOX, PREVIEW_BOX), Sense::hover());
@@ -618,43 +615,6 @@ impl MilSymbolBuilder {
                                 .size(FS)
                                 .color(colors.muted),
                         );
-
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Drag grip to Smart Sidebar")
-                                .size(FS)
-                                .color(colors.muted),
-                        );
-                    });
-
-                    ui.add_space(6.0);
-                    let drag_id = Id::new("milsym_preview_grip_drag");
-                    ui.dnd_drag_source(drag_id, payload, |ui| {
-                        if ui.ctx().is_being_dragged(drag_id) {
-                            let (preview_rect, _) = ui.allocate_exact_size(
-                                vec2(PREVIEW_BOX, PREVIEW_BOX),
-                                Sense::hover(),
-                            );
-                            ui.painter()
-                                .rect_filled(preview_rect, 10.0, colors.preview_blue);
-                            ui.painter().rect_stroke(
-                                preview_rect,
-                                10.0,
-                                Stroke::new(1.5, colors.preview_blue),
-                                egui::StrokeKind::Inside,
-                            );
-                            self.paint_preview_symbol(
-                                ui,
-                                preview_rect.shrink(8.0),
-                                sidc,
-                                text_state,
-                                standard,
-                            );
-                        } else {
-                            let (grip_rect, _) =
-                                ui.allocate_exact_size(vec2(22.0, PREVIEW_BOX), Sense::hover());
-                            paint_milsymbol_drag_grip(ui, grip_rect, colors.text);
-                        }
                     });
                 });
             });
@@ -708,18 +668,6 @@ impl MilSymbolBuilder {
     }
 }
 
-fn paint_milsymbol_drag_grip(ui: &Ui, rect: Rect, color: Color32) {
-    for row in 0..3 {
-        for column in 0..2 {
-            let center = pos2(
-                rect.center().x + (column as f32 - 0.5) * 5.5,
-                rect.center().y + (row as f32 - 1.0) * 5.5,
-            );
-            ui.painter().circle_filled(center, 1.35, color);
-        }
-    }
-}
-
 fn card(ui: &mut Ui, colors: BuilderColors, add_contents: impl FnOnce(&mut Ui)) {
     let outer_width = ui.available_width();
 
@@ -762,9 +710,13 @@ fn field_row(ui: &mut Ui, label: &str, colors: BuilderColors, add_field: impl Fn
     ui.horizontal(|ui| {
         ui.set_min_height(50.0);
 
-        ui.add_sized(
-            [FIELD_LABEL_W, 22.0],
-            egui::Label::new(RichText::new(label).size(FM).color(colors.muted)),
+        let (label_rect, _) = ui.allocate_exact_size(vec2(FIELD_LABEL_W, 22.0), Sense::hover());
+        ui.painter().text(
+            label_rect.left_center(),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(FM),
+            colors.muted,
         );
 
         ui.allocate_ui_with_layout(
@@ -788,6 +740,8 @@ fn styled_combo(
     colors: BuilderColors,
     add_contents: impl FnOnce(&mut Ui),
 ) {
+    let id = Id::new(id);
+    let button_id = ui.make_persistent_id(id);
     let popup_height = if cfg!(any(target_os = "android", feature = "android-preview")) {
         (ui.ctx().content_rect().height() * 0.5).clamp(140.0, 280.0)
     } else {
@@ -821,6 +775,16 @@ fn styled_combo(
             .width(field_width)
             .height(popup_height)
             .show_ui(ui, add_contents);
+
+        if cfg!(any(target_os = "android", feature = "android-preview"))
+            && ComboBox::is_open(ui.ctx(), button_id)
+            && ui.input(|input| {
+                input.pointer.is_decidedly_dragging()
+                    || input.smooth_scroll_delta().length_sq() > 0.0
+            })
+        {
+            Popup::close_id(ui.ctx(), button_id.with("popup"));
+        }
     });
 }
 
@@ -832,8 +796,8 @@ fn symbol_option_row(
     standard: DStandard,
 ) -> bool {
     ui.horizontal(|ui| {
-        let (image_rect, _) =
-            ui.allocate_exact_size(vec2(MAIN_ICON_THUMB, MAIN_ICON_THUMB), Sense::hover());
+        let (image_rect, image_response) =
+            ui.allocate_exact_size(vec2(MAIN_ICON_THUMB_W, MAIN_ICON_THUMB_H), Sense::click());
         let texture = ui
             .is_rect_visible(image_rect)
             .then(|| symbol_thumbnail(ui, sidc, standard))
@@ -853,12 +817,15 @@ fn symbol_option_row(
 
         let label_width = ui.available_width().max(1.0);
 
-        ui.add_sized(
-            [label_width, MAIN_ICON_THUMB],
-            egui::Button::selectable(selected, label).truncate(),
-        )
-        .on_hover_text(label)
-        .clicked()
+        let label_clicked = ui
+            .add_sized(
+                [label_width, MAIN_ICON_THUMB_H],
+                egui::Button::selectable(selected, label).truncate(),
+            )
+            .on_hover_text(label)
+            .clicked();
+
+        image_response.clicked() || label_clicked
     })
     .inner
 }
@@ -884,16 +851,16 @@ fn symbol_thumbnail(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<Text
     }
 
     let options = MilSymbolOptions {
-        size: MAIN_ICON_THUMB as f64,
+        size: MAIN_ICON_THUMB_H as f64,
         standard,
         text_fields: TextFields::default(),
         ..Default::default()
     };
     let symbol = MilSymbol::with_options(sidc, options);
-    let rendered = rasterize_symbol_rgba(
+    let rendered = rasterize_symbol_rgba_contained(
         symbol.as_svg(),
-        MAIN_ICON_THUMB as u32,
-        MAIN_ICON_THUMB as u32,
+        MAIN_ICON_THUMB_W as u32,
+        MAIN_ICON_THUMB_H as u32,
         ui.ctx().pixels_per_point(),
     )?;
     let image =
@@ -938,16 +905,16 @@ fn main_icon_texture(
     }
 
     let options = MilSymbolOptions {
-        size: MAIN_ICON_THUMB as f64,
+        size: MAIN_ICON_THUMB_H as f64,
         standard: key.get_standard(),
         text_fields: TextFields::default(),
         ..Default::default()
     };
     let symbol = MilSymbol::with_options(&key.sidc(), options);
-    let rendered = rasterize_symbol_rgba(
+    let rendered = rasterize_symbol_rgba_contained(
         symbol.as_svg(),
-        MAIN_ICON_THUMB as u32,
-        MAIN_ICON_THUMB as u32,
+        MAIN_ICON_THUMB_W as u32,
+        MAIN_ICON_THUMB_H as u32,
         ui.ctx().pixels_per_point(),
     )?;
     let image =

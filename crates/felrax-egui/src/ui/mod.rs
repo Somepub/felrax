@@ -2,7 +2,6 @@ mod app;
 mod camera_persistence;
 mod components;
 mod format;
-mod map_focus;
 mod map_interaction;
 mod map_render;
 mod panels;

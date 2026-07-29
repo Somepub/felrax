@@ -151,6 +151,14 @@ public class ImeView extends View {
         });
     }
 
+    public void showKeyboard() {
+        activity.runOnUiThread(() -> {
+            if (activeConnection != null) {
+                imm.showSoftInput(this, 0);
+            }
+        });
+    }
+
     public void deactivate(long id) {
         activity.runOnUiThread(() -> {
             // Guard against null (connection may have already been cleared)
@@ -216,7 +224,10 @@ public class ImeView extends View {
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
         if (outAttrs != null) {
             outAttrs.inputType = InputType.TYPE_CLASS_TEXT;
-            outAttrs.imeOptions = EditorInfo.IME_ACTION_DONE;
+            outAttrs.imeOptions =
+                EditorInfo.IME_ACTION_DONE |
+                EditorInfo.IME_FLAG_NO_EXTRACT_UI |
+                EditorInfo.IME_FLAG_NO_FULLSCREEN;
         }
         if (DEBUG) Log.d(
             TAG,
@@ -335,7 +346,28 @@ public class ImeView extends View {
             ExtractedTextRequest request,
             int flags
         ) {
-            return null;
+            String before = nativeGetTextBeforeCursor(
+                connectionId,
+                Integer.MAX_VALUE
+            );
+            String selected = nativeGetSelectedText(connectionId);
+            String after = nativeGetTextAfterCursor(
+                connectionId,
+                Integer.MAX_VALUE
+            );
+            if (before == null) before = "";
+            if (selected == null) selected = "";
+            if (after == null) after = "";
+
+            ExtractedText result = new ExtractedText();
+            result.text = before + selected + after;
+            result.startOffset = 0;
+            result.partialStartOffset = -1;
+            result.partialEndOffset = -1;
+            result.selectionStart = before.length();
+            result.selectionEnd = before.length() + selected.length();
+            result.flags = ExtractedText.FLAG_SINGLE_LINE;
+            return result;
         }
 
         @Override

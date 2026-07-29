@@ -87,6 +87,7 @@ pub fn start_map() -> Result<(), JsValue> {
     handlers.push(boxed_handler(create_selection_handler(
         dispatcher_handle.clone(),
         renderer_handle,
+        core_state,
         self_uid,
     )));
 

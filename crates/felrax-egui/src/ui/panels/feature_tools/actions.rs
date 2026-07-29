@@ -8,6 +8,7 @@ impl FeatureToolsPanel {
                     MarkerMode::Dot => "Dot",
                     MarkerMode::Text => "Text",
                     MarkerMode::MilSymbol => "MilSymbol",
+                    MarkerMode::PhosphorIcon => "Icon",
                     MarkerMode::None => "Markers",
                 };
 
@@ -67,6 +68,7 @@ impl FeatureToolsPanel {
                 MarkerMode::Dot => "Dot",
                 MarkerMode::Text => "Text",
                 MarkerMode::MilSymbol => "MilSymbol",
+                MarkerMode::PhosphorIcon => "Icon",
                 MarkerMode::None => "",
             };
 
@@ -167,7 +169,16 @@ impl FeatureToolsPanel {
             drag_action
         };
 
-        feature_preview_chip(ui, theme, label, icon, active, width, &drag_action)
+        feature_preview_chip(
+            ui,
+            theme,
+            label,
+            icon,
+            active,
+            width,
+            &drag_action,
+            self.favorites_enabled,
+        )
     }
 
     pub(super) fn two_col_width(&self, ui: &Ui) -> f32 {
@@ -206,6 +217,23 @@ impl FeatureToolsPanel {
         self.cancel_drawing();
         self.cancel_graphic();
         self.marker_meta.write().select_mil_symbol();
+        self.options_scroll_requested = true;
+    }
+
+    pub(super) fn select_phosphor_icon(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::PhosphorIcon {
+            self.marker_meta.write().cancel();
+            return;
+        }
+        self.cancel_drawing();
+        self.cancel_graphic();
+        let name = self
+            .marker_meta
+            .read()
+            .phosphor_icon
+            .clone()
+            .unwrap_or_else(|| "map-pin".to_owned());
+        self.marker_meta.write().select_phosphor_icon(name);
         self.options_scroll_requested = true;
     }
 
@@ -250,6 +278,8 @@ impl FeatureToolsPanel {
 
     pub(super) fn cancel_drawing(&self) {
         self.drawing.write().cancel();
+        self.dispatcher
+            .dispatch_interaction(InteractionInput::ClearDraftPoints);
     }
 
     pub(super) fn cancel_graphic(&self) {
@@ -257,6 +287,9 @@ impl FeatureToolsPanel {
 
         meta.mode = GraphicMode::None;
         meta.reset();
+        drop(meta);
+        self.dispatcher
+            .dispatch_interaction(InteractionInput::ClearDraftPoints);
     }
 
     pub(super) fn cancel_active_placement(&mut self) {
@@ -300,6 +333,8 @@ impl FeatureToolsPanel {
             }),
             MarkerMode::Text => Some(AddMapAction::QuickText {
                 rgba: marker.style.color.to_array(),
+                value: marker.text_value.clone(),
+                size: marker.text_size.wire_value(),
             }),
             MarkerMode::MilSymbol => {
                 let builder = marker.milsymbol_builder.clone().unwrap_or_default();
@@ -310,6 +345,16 @@ impl FeatureToolsPanel {
                     standard: builder.standard.wire_value(),
                 })
             }
+            MarkerMode::PhosphorIcon => Some(AddMapAction::PhosphorIconPreset {
+                name: marker
+                    .phosphor_icon
+                    .clone()
+                    .unwrap_or_else(|| "map-pin".to_owned()),
+                label: marker.phosphor_label.clone(),
+                label_rgba: Some(marker.phosphor_label_color.to_array()),
+                label_size: marker.phosphor_label_size.wire_value(),
+                rgba: marker.style.color.to_array(),
+            }),
             MarkerMode::None => None,
         }
     }

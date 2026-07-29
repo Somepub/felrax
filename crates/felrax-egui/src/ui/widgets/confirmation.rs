@@ -1,6 +1,6 @@
-use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
+use crate::ui::components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*};
 use eframe::egui::{
-    Align2, Area, Color32, Context, Frame, Id, Margin, Order, RichText, Sense, Stroke, vec2,
+    Align2, Area, Context, Frame, Id, Margin, Order, RichText, Sense, Stroke, pos2, vec2,
 };
 
 pub struct Confirmation<'a> {
@@ -28,8 +28,7 @@ impl Confirmation<'_> {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter()
-                    .rect_filled(rect, 0.0, Color32::from_black_alpha(165));
+                ui.painter().rect_filled(rect, 0.0, theme.modal_scrim);
                 if response.clicked() {
                     result = Some(ConfirmationResult::Cancelled);
                 }
@@ -84,25 +83,48 @@ impl Confirmation<'_> {
                         ui.add_space(S12);
                         ui.label(RichText::new(self.message).size(FM).color(theme.text_muted));
                         ui.add_space(S16);
-                        ui.columns(2, |columns| {
-                            if columns[0].button("Cancel").clicked() {
-                                result = Some(ConfirmationResult::Cancelled);
-                            }
-                            let button = eframe::egui::Button::new(
-                                RichText::new(self.confirm_label).color(Color32::WHITE),
+                        let width = ui.available_width();
+                        let gap = S8;
+                        let button_width = (width - gap) * 0.5;
+                        let (row_rect, _) =
+                            ui.allocate_exact_size(vec2(width, 38.0), Sense::hover());
+                        let cancel_rect = eframe::egui::Rect::from_min_size(
+                            row_rect.min,
+                            vec2(button_width, 38.0),
+                        );
+                        let confirm_rect = eframe::egui::Rect::from_min_size(
+                            pos2(cancel_rect.right() + gap, row_rect.top()),
+                            vec2(button_width, 38.0),
+                        );
+                        if ComponentButtons::secondary_button(
+                            ui,
+                            cancel_rect,
+                            theme,
+                            "Cancel",
+                            Id::new((self.id, "cancel")),
+                        ) {
+                            result = Some(ConfirmationResult::Cancelled);
+                        }
+                        let confirmed = if self.destructive {
+                            ComponentButtons::danger_button(
+                                ui,
+                                confirm_rect,
+                                theme,
+                                self.confirm_label,
+                                Id::new((self.id, "confirm")),
                             )
-                            .fill(if self.destructive {
-                                theme.danger
-                            } else {
-                                theme.primary
-                            });
-                            if columns[1]
-                                .add_sized([columns[1].available_width(), 36.0], button)
-                                .clicked()
-                            {
-                                result = Some(ConfirmationResult::Confirmed);
-                            }
-                        });
+                        } else {
+                            ComponentButtons::primary_button(
+                                ui,
+                                confirm_rect,
+                                theme,
+                                self.confirm_label,
+                                Id::new((self.id, "confirm")),
+                            )
+                        };
+                        if confirmed {
+                            result = Some(ConfirmationResult::Confirmed);
+                        }
                     });
             });
 

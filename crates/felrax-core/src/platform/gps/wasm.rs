@@ -76,6 +76,7 @@ pub fn felrax_push_gps(
         speed: finite_optional(speed),
         heading_deg: finite_optional(heading_deg),
         timestamp,
+        origin: crate::platform::gps::GpsOrigin::Device,
     });
 }
 
@@ -125,6 +126,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
                 speed: coords.speed(),
                 heading_deg: coords.heading(),
                 timestamp: (position.timestamp() / 1000.0) as u64,
+                origin: crate::platform::gps::GpsOrigin::Device,
             });
 
             success_last_sent_ms.set(now_ms);

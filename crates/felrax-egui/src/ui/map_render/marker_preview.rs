@@ -1,5 +1,7 @@
 use crate::ui::app::FelraxUi;
 use crate::ui::components::ComponentMedia;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use crate::ui::components::paint_named_phosphor_icon;
 use eframe::egui::{Id, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
 use felrax_core::map::MarkerStateHandle;
 use felrax_core::{
@@ -13,7 +15,7 @@ use galileo::Map;
 use crate::ui::components::DEFAULT_PANEL_W;
 
 #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-use crate::ui::components::{UiTheme, tokens::*};
+use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
 
 #[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use eframe::egui::{Align2, Color32, FontId, Rect};
@@ -29,11 +31,6 @@ impl FelraxUi {
             return;
         }
 
-        let meta = marker_meta.read().clone();
-        if meta.mode == MarkerMode::None {
-            return;
-        }
-
         let Some(pointer) = ui.ctx().pointer_hover_pos() else {
             return;
         };
@@ -42,6 +39,18 @@ impl FelraxUi {
             visible_map.max.x = (visible_map.max.x - DEFAULT_PANEL_W).max(visible_map.min.x);
         }
         if !visible_map.contains(pointer) {
+            return;
+        }
+
+        if self.manual_location_placement {
+            ComponentIcons::paint(ui, pointer, UiIcon::Crosshair, theme.primary, 24.0);
+            ui.painter()
+                .circle_filled(pointer, 2.0, theme.map.preview_text);
+            return;
+        }
+
+        let meta = marker_meta.read().clone();
+        if meta.mode == MarkerMode::None {
             return;
         }
 
@@ -61,11 +70,19 @@ impl FelraxUi {
                 );
             }
             MarkerMode::Text => {
+                let display = if meta.text_value.is_empty() {
+                    "T".to_owned()
+                } else {
+                    felrax_core::text::ellipsize(
+                        &meta.text_value,
+                        felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
+                    )
+                };
                 ui.painter().text(
                     pointer,
                     Align2::CENTER_CENTER,
-                    "T",
-                    FontId::proportional(FL),
+                    display,
+                    FontId::proportional(meta.text_size.points()),
                     theme.map.preview_text,
                 );
             }
@@ -91,6 +108,30 @@ impl FelraxUi {
                         rect,
                         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                         theme.map.preview_image,
+                    );
+                }
+            }
+            MarkerMode::PhosphorIcon => {
+                let color = meta.style.color.gamma_multiply(0.65);
+                let icon_size = MapSymbolSize::FeatureMilSymbol.points() * 1.25;
+                paint_named_phosphor_icon(
+                    ui,
+                    pointer,
+                    meta.phosphor_icon.as_deref().unwrap_or("map-pin"),
+                    color,
+                    icon_size,
+                );
+                if !meta.phosphor_label.trim().is_empty() {
+                    let display = felrax_core::text::ellipsize(
+                        &meta.phosphor_label,
+                        felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
+                    );
+                    ui.painter().text(
+                        pos2(pointer.x, pointer.y - icon_size * 0.72),
+                        Align2::CENTER_BOTTOM,
+                        display,
+                        FontId::proportional(meta.phosphor_label_size.points()),
+                        meta.phosphor_label_color.gamma_multiply(0.65),
                     );
                 }
             }

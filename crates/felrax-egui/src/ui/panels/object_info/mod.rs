@@ -13,7 +13,8 @@ use crate::ui::{
     state::{Panel, UiStateHandle},
 };
 use eframe::egui::{
-    Color32, FontFamily, FontId, Frame, Id, Label, Margin, RichText, Sense, Stroke, Ui, Vec2, vec2,
+    Align2, Color32, FontFamily, FontId, Frame, Id, Label, Margin, RichText, Sense, Stroke, Ui,
+    Vec2, vec2,
 };
 use felrax_core::group::GroupId;
 use felrax_core::{
@@ -65,7 +66,7 @@ impl ObjectInfoPanel {
             return;
         };
 
-        let (group_names, own_uid, own_callsign) = {
+        let (group_names, own_uid, own_callsign, coordinate_format) = {
             let profile = runtime.profile();
             let profile = profile.read();
             (
@@ -77,6 +78,7 @@ impl ObjectInfoPanel {
                     .collect::<Vec<_>>(),
                 profile.identity.uid.clone(),
                 profile.identity.callsign.clone(),
+                profile.settings.coordinate_format,
             )
         };
         let (info, sender_callsign) = {
@@ -110,6 +112,7 @@ impl ObjectInfoPanel {
                     sender_callsign.as_deref().unwrap_or("Unknown sender"),
                     &group_names,
                     theme,
+                    coordinate_format,
                 ),
                 None => {
                     ui.label(format!("No metadata is available for object {uid}."));

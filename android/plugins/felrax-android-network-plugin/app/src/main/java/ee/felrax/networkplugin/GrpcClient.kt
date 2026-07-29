@@ -30,6 +30,8 @@ class GrpcClient(
     private val reconnectScheduled = AtomicBoolean(false)
     private val streamGeneration = AtomicLong(0)
     private val pendingOutbound = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
+    @Volatile private var streamOpenedAtNanos = 0L
+    @Volatile private var lastInboundAtNanos = 0L
 
     private fun ensureExecutor() {
         if (executor.isShutdown || executor.isTerminated) {
@@ -65,8 +67,10 @@ class GrpcClient(
     private fun openStream() {
         val stub = asyncStub ?: return
         val generation = streamGeneration.incrementAndGet()
+        val openedAt = System.nanoTime()
         val responseObserver = object : StreamObserver<FelraxMessage.Envelope> {
             override fun onNext(value: FelraxMessage.Envelope) {
+                lastInboundAtNanos = System.nanoTime()
                 Log.d(TAG, "gRPC received message=${value.transportUid.shortLogId()}")
                 try {
                     listener(value)
@@ -95,6 +99,8 @@ class GrpcClient(
         try {
             val req = stub.stream(responseObserver)
             requestObserver = req
+            streamOpenedAtNanos = openedAt
+            lastInboundAtNanos = openedAt
             reconnectScheduled.set(false)
             flushPendingOutbound(req)
             onStreamConnected(generation)
@@ -159,6 +165,11 @@ class GrpcClient(
                 scheduleReconnect()
                 return@execute
             }
+            if (streamHasBeenUnconfirmedTooLong()) {
+                pendingOutbound.addLast(env)
+                resetTransport("stream received nothing for ${STREAM_CONFIRMATION_TIMEOUT_MINUTES}m")
+                return@execute
+            }
             try {
                 ro.onNext(env)
             } catch (t: Throwable) {
@@ -214,25 +225,37 @@ class GrpcClient(
         ensureExecutor()
         executor.execute {
             if (stopped) return@execute
-
-            Log.i(TAG, "Resetting gRPC transport: $reason")
-            val disconnectedGeneration = streamGeneration.get()
-            streamGeneration.incrementAndGet()
-            requestObserver = null
-            reconnectScheduled.set(false)
-            if (disconnectedGeneration != 0L) {
-                onStreamDisconnected(disconnectedGeneration)
-            }
-            try {
-                channel?.shutdownNow()
-            } catch (_: Throwable) {
-            }
-            channel = null
-            asyncStub = null
-
-            ensureChannel()
-            openStream()
+            resetTransport(reason)
         }
+    }
+
+    private fun streamHasBeenUnconfirmedTooLong(): Boolean {
+        val lastConfirmation = maxOf(streamOpenedAtNanos, lastInboundAtNanos)
+        if (lastConfirmation == 0L) return true
+        return System.nanoTime() - lastConfirmation >=
+            TimeUnit.MINUTES.toNanos(STREAM_CONFIRMATION_TIMEOUT_MINUTES)
+    }
+
+    private fun resetTransport(reason: String) {
+        Log.i(TAG, "Resetting gRPC transport: $reason")
+        val disconnectedGeneration = streamGeneration.get()
+        streamGeneration.incrementAndGet()
+        requestObserver = null
+        streamOpenedAtNanos = 0L
+        lastInboundAtNanos = 0L
+        reconnectScheduled.set(false)
+        if (disconnectedGeneration != 0L) {
+            onStreamDisconnected(disconnectedGeneration)
+        }
+        try {
+            channel?.shutdownNow()
+        } catch (_: Throwable) {
+        }
+        channel = null
+        asyncStub = null
+
+        ensureChannel()
+        openStream()
     }
 
     fun stop() {
@@ -250,5 +273,6 @@ class GrpcClient(
         const val FETCH_DEADLINE_SECONDS = 20L
         const val KEEPALIVE_TIME_SECONDS = 30L
         const val KEEPALIVE_TIMEOUT_SECONDS = 10L
+        const val STREAM_CONFIRMATION_TIMEOUT_MINUTES = 10L
     }
 }

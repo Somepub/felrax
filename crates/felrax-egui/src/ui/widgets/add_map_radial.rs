@@ -1,6 +1,7 @@
 use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem};
 use crate::ui::components::UiIcon;
 use eframe::egui::{Id, Pos2, Rect, Ui};
+use felrax_core::profile::CoordinateFormat;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,8 +18,22 @@ pub enum AddMapAction {
     },
     QuickText {
         rgba: [u8; 4],
+        #[serde(default)]
+        value: String,
+        #[serde(default)]
+        size: u32,
     },
     QuickMilSymbol,
+    PhosphorIconPreset {
+        name: String,
+        #[serde(default)]
+        label: String,
+        #[serde(default)]
+        label_rgba: Option<[u8; 4]>,
+        #[serde(default)]
+        label_size: u32,
+        rgba: [u8; 4],
+    },
     DrawingPreset {
         drawing: AddMapDrawing,
         rgba: [u8; 4],
@@ -56,6 +71,8 @@ pub struct AddObjectRadialMenu {
     center: Pos2,
     latitude: f64,
     longitude: f64,
+    favorites_enabled: bool,
+    coordinate_format: CoordinateFormat,
 }
 
 impl AddObjectRadialMenu {
@@ -65,6 +82,8 @@ impl AddObjectRadialMenu {
         center: Pos2,
         latitude: f64,
         longitude: f64,
+        favorites_enabled: bool,
+        coordinate_format: CoordinateFormat,
     ) -> Self {
         Self {
             id: Id::new(id),
@@ -72,6 +91,8 @@ impl AddObjectRadialMenu {
             center,
             latitude,
             longitude,
+            favorites_enabled,
+            coordinate_format,
         }
     }
 
@@ -84,10 +105,14 @@ impl AddObjectRadialMenu {
             },
             RadialItem::Empty,
             RadialItem::Empty,
-            RadialItem::Action {
-                icon: UiIcon::Star,
-                action: RadialAction::SidebarShortcut,
-                enabled: true,
+            if self.favorites_enabled {
+                RadialItem::Action {
+                    icon: UiIcon::Star,
+                    action: RadialAction::SidebarShortcut,
+                    enabled: true,
+                }
+            } else {
+                RadialItem::Empty
             },
             RadialItem::Empty,
             RadialItem::Empty,
@@ -100,6 +125,7 @@ impl AddObjectRadialMenu {
             self.center,
             &items,
             Some((self.latitude, self.longitude)),
+            self.coordinate_format,
         )
         .show(ui);
 

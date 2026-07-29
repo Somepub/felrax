@@ -17,3 +17,4 @@ pub use object_info::ObjectInfoPanel;
 pub use plugins::PluginsPanel;
 pub use settings::SettingsPanel;
 pub use tiles::TileSwitch;
+pub(crate) use tiles::{ACTIVE_LOCAL_TILE_ID, LOCAL_TILES_ID};
