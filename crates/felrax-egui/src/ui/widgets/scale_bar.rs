@@ -20,7 +20,7 @@ struct ZoomCache {
 
 impl ScaleBar {
     pub fn show(ui: &mut Ui, map: &Map, panel_open: bool) {
-        let (_, bottom, _, left) = safe_insets();
+        let (_, bottom, left, _) = safe_insets();
         let margins = MapWidget::Scale.margins(ui.ctx());
         let theme = UiTheme::tactical_dark();
         let content = ui.ctx().content_rect();

@@ -77,6 +77,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
             renderer_handle.clone(),
+            core_state.clone(),
             self_uid,
         )),
     ]
@@ -118,13 +119,15 @@ fn main() {
     let mut native_options = eframe::NativeOptions::default();
 
     #[cfg(feature = "android-preview")]
-    let (window_size, window_title, app_name) = (
+    let (window_size, min_window_size, window_title, app_name) = (
         [412.0, 915.0],
+        [320.0, 568.0],
         "Felrax — Android Preview",
         "Felrax Android Preview",
     );
     #[cfg(not(feature = "android-preview"))]
-    let (window_size, window_title, app_name) = ([1200.0, 800.0], "Felrax", "Felrax");
+    let (window_size, min_window_size, window_title, app_name) =
+        ([1200.0, 800.0], [800.0, 600.0], "Felrax", "Felrax");
 
     #[cfg(feature = "android-preview")]
     {
@@ -137,7 +140,7 @@ fn main() {
     native_options.viewport = native_options
         .viewport
         .with_inner_size(window_size)
-        .with_min_inner_size([320.0, 568.0])
+        .with_min_inner_size(min_window_size)
         .with_title(window_title)
         .with_icon(load_icon());
 

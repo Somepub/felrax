@@ -55,7 +55,6 @@ pub(crate) const MAP_SELECTION_HALO_W: f32 = 5.0;
 pub(crate) const MAP_SELECTION_STROKE_W: f32 = 2.0;
 pub(crate) const MAP_POINT_SELECTION_HALO_W: f32 = 6.0;
 pub(crate) const MAP_POINT_SELECTION_STROKE_W: f32 = 2.5;
-pub(crate) const MAP_TEXT_SELECTION_SIZE: (f32, f32) = (40.0, 30.0);
 pub(crate) const MAP_PLACEMENT_DOT_RADIUS: f32 = 3.5;
 pub(crate) const MAP_PLACEMENT_RING_RADIUS: f32 = 5.0;
 pub(crate) const MAP_RADIAL_DOT_RADIUS: f32 = 4.0;

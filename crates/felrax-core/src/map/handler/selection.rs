@@ -1,7 +1,7 @@
 use crate::{
     dispatcher::DispatcherHandle,
     map::{
-        MapClickContext, controller::InteractionInput, renderer::RendererHandle,
+        MapClickContext, MapStateHandle, controller::InteractionInput, renderer::RendererHandle,
         web_mercator_to_lat_lon,
     },
 };
@@ -15,14 +15,21 @@ use galileo::{
 pub struct SelectionHandler {
     dispatcher: DispatcherHandle,
     renderer: RendererHandle,
+    map_state: MapStateHandle,
     self_uid: String,
 }
 
 impl SelectionHandler {
-    pub fn new(dispatcher: DispatcherHandle, renderer: RendererHandle, self_uid: String) -> Self {
+    pub fn new(
+        dispatcher: DispatcherHandle,
+        renderer: RendererHandle,
+        map_state: MapStateHandle,
+        self_uid: String,
+    ) -> Self {
         Self {
             dispatcher,
             renderer,
+            map_state,
             self_uid,
         }
     }
@@ -38,6 +45,26 @@ impl UserEventHandler for SelectionHandler {
             .view()
             .screen_to_map(click.screen_pointer_position)
             .map(web_mercator_to_lat_lon);
+
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        let manual_location_click =
+            *_button == MouseButton::Left && self.map_state.read().is_manual_location_mode();
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let manual_location_click = self.map_state.read().is_manual_location_mode();
+
+        if manual_location_click {
+            if let Some((latitude, longitude)) = coordinates {
+                self.dispatcher
+                    .dispatch_interaction(InteractionInput::ClearSelectionFromMap {
+                        context: Some(MapClickContext {
+                            screen_position: click.screen_pointer_position,
+                            latitude,
+                            longitude,
+                        }),
+                    });
+            }
+            return EventPropagation::Stop;
+        }
 
         #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         if *_button == MouseButton::Right {
@@ -87,8 +114,13 @@ impl UserEventHandler for SelectionHandler {
                 return EventPropagation::Stop;
             }
 
+            let context = coordinates.map(|(latitude, longitude)| MapClickContext {
+                screen_position: click.screen_pointer_position,
+                latitude,
+                longitude,
+            });
             self.dispatcher
-                .dispatch_interaction(InteractionInput::ClearSelectionFromMap);
+                .dispatch_interaction(InteractionInput::ClearSelectionFromMap { context });
 
             return EventPropagation::Propagate;
         }
@@ -109,7 +141,8 @@ impl UserEventHandler for SelectionHandler {
 pub fn create_selection_handler(
     dispatcher: DispatcherHandle,
     renderer: RendererHandle,
+    map_state: MapStateHandle,
     self_uid: String,
 ) -> SelectionHandler {
-    SelectionHandler::new(dispatcher, renderer, self_uid)
+    SelectionHandler::new(dispatcher, renderer, map_state, self_uid)
 }

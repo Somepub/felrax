@@ -1,9 +1,9 @@
 use crate::ui::app::FelraxUi;
 use crate::ui::components::{UiTheme, tokens::*};
-use eframe::egui::{Rect, Shape, Stroke, Ui, vec2};
+use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};
 use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
-    map::{MapObjectPayload, MapSymbolSize, lat_lon_to_web_mercator},
+    map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
     milgraphics::{Cp, MilGraphic as RenderMilGraphic},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
@@ -216,16 +216,49 @@ impl FelraxUi {
                             );
                         }
                     }
-                    Some(FeatureGeom::Text(_)) | None => {
+                    Some(FeatureGeom::PhosphorIcon(_)) => {
+                        if let Some((lat, lon)) = info.position()
+                            && let Some(center) = lat_lon_to_screen(lat, lon)
+                        {
+                            let size = MapSymbolSize::FeatureMilSymbol.points() * 1.55;
+                            paint_selected_frame(
+                                ui,
+                                Rect::from_center_size(center, vec2(size, size)),
+                                theme,
+                            );
+                        }
+                    }
+                    Some(FeatureGeom::Text(text)) => {
+                        if let Some((lat, lon)) = info.position()
+                            && let Some(center) = lat_lon_to_screen(lat, lon)
+                        {
+                            let display = felrax_core::text::ellipsize(
+                                &text.value,
+                                felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
+                            );
+                            let galley = ui.painter().layout_no_wrap(
+                                display,
+                                FontId::proportional(
+                                    MarkerLabelSize::from_wire_value(text.size).points(),
+                                ),
+                                theme.text,
+                            );
+                            let size = galley.size().max(vec2(8.0, 8.0));
+                            let text_rect = Rect::from_min_size(
+                                pos2(center.x - size.x * 0.5, center.y - size.y),
+                                size,
+                            )
+                            .expand(3.0);
+                            paint_selected_frame(ui, text_rect, theme);
+                        }
+                    }
+                    None => {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
                             paint_selected_frame(
                                 ui,
-                                Rect::from_center_size(
-                                    center,
-                                    vec2(MAP_TEXT_SELECTION_SIZE.0, MAP_TEXT_SELECTION_SIZE.1),
-                                ),
+                                Rect::from_center_size(center, vec2(40.0, 30.0)),
                                 theme,
                             );
                         }

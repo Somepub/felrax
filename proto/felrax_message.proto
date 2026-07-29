@@ -75,6 +75,7 @@ message Feature {
     Text text = 13;
     MilSymbol milsymbol = 14;
     MilGraphic milgraphic = 15;
+    PhosphorIcon phosphor_icon = 16;
   }
 }
 
@@ -123,6 +124,7 @@ message Circle {
 
 message Text {
   string value = 1;
+  uint32 size = 2;
 }
 
 message UpdatePli {
@@ -152,6 +154,13 @@ message MilSymbol {
 message MilGraphic {
   string sidc = 1;
   repeated Point control_points = 2;
+}
+
+message PhosphorIcon {
+  string name = 1;
+  string label = 2;
+  Rgba label_rgba = 3;
+  uint32 label_size = 4;
 }
 
 message SendChatMessage {

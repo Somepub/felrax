@@ -3,6 +3,7 @@ use eframe::egui::{
     Align2, Area, Color32, FontId, Id, Key, Order, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
     Vec2, pos2, vec2,
 };
+use felrax_core::{coordinates::format_coordinates, profile::CoordinateFormat};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub enum RadialAction {
     Send,
     AddItems,
     SidebarShortcut,
+    Edit,
+    Move,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +61,7 @@ pub struct MapRadialMenu<'a> {
     center: Pos2,
     items: &'a [RadialItem],
     coordinates: Option<(f64, f64)>,
+    coordinate_format: CoordinateFormat,
 }
 
 impl<'a> MapRadialMenu<'a> {
@@ -68,6 +72,7 @@ impl<'a> MapRadialMenu<'a> {
         center: Pos2,
         items: &'a [RadialItem],
         coordinates: Option<(f64, f64)>,
+        coordinate_format: CoordinateFormat,
     ) -> Self {
         Self {
             id: Id::new(id),
@@ -76,6 +81,7 @@ impl<'a> MapRadialMenu<'a> {
             center,
             items,
             coordinates,
+            coordinate_format,
         }
     }
 
@@ -133,6 +139,7 @@ impl<'a> MapRadialMenu<'a> {
                 self.center + vec2(0.0, style.outer_radius + 17.0),
                 latitude,
                 longitude,
+                self.coordinate_format,
             )
             .show(ui);
         }
@@ -154,6 +161,7 @@ impl<'a> SelectObjectRadialMenu<'a> {
         center: Pos2,
         items: &'a [RadialItem],
         coordinates: Option<(f64, f64)>,
+        coordinate_format: CoordinateFormat,
     ) -> Self {
         Self(MapRadialMenu::new(
             id,
@@ -162,6 +170,7 @@ impl<'a> SelectObjectRadialMenu<'a> {
             center,
             items,
             coordinates,
+            coordinate_format,
         ))
     }
 
@@ -175,15 +184,23 @@ struct MapCoordinateBadge {
     center: Pos2,
     latitude: f64,
     longitude: f64,
+    coordinate_format: CoordinateFormat,
 }
 
 impl MapCoordinateBadge {
-    fn new(id: Id, center: Pos2, latitude: f64, longitude: f64) -> Self {
+    fn new(
+        id: Id,
+        center: Pos2,
+        latitude: f64,
+        longitude: f64,
+        coordinate_format: CoordinateFormat,
+    ) -> Self {
         Self {
             id,
             center,
             latitude,
             longitude,
+            coordinate_format,
         }
     }
 
@@ -202,16 +219,17 @@ impl MapCoordinateBadge {
                     Stroke::new(SW, theme.radial.badge_border),
                     eframe::egui::StrokeKind::Inside,
                 );
+                let coordinates =
+                    format_coordinates(self.coordinate_format, self.latitude, self.longitude);
                 ui.painter().text(
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    format!("{:.6}, {:.6}", self.latitude, self.longitude),
+                    &coordinates,
                     FontId::monospace(FMONO),
                     theme.radial.badge_text,
                 );
                 if response.clicked() {
-                    ui.ctx()
-                        .copy_text(format!("{:.6}, {:.6}", self.latitude, self.longitude));
+                    ui.ctx().copy_text(coordinates);
                 }
             });
     }
@@ -419,7 +437,12 @@ impl<'a> RadialMenu<'a> {
     }
 }
 
-pub fn marker_radial_items(target: RadialTarget, can_send: bool) -> [RadialItem; 6] {
+pub fn marker_radial_items(
+    target: RadialTarget,
+    can_send: bool,
+    can_edit: bool,
+    can_move: bool,
+) -> [RadialItem; 6] {
     [
         RadialItem::Action {
             icon: UiIcon::Info,
@@ -441,8 +464,16 @@ pub fn marker_radial_items(target: RadialTarget, can_send: bool) -> [RadialItem;
             action: RadialAction::Send,
             enabled: target == RadialTarget::Feature && can_send,
         },
-        RadialItem::Empty,
-        RadialItem::Empty,
+        RadialItem::Action {
+            icon: UiIcon::Pencil,
+            action: RadialAction::Edit,
+            enabled: can_edit,
+        },
+        RadialItem::Action {
+            icon: UiIcon::Move,
+            action: RadialAction::Move,
+            enabled: can_move,
+        },
     ]
 }
 

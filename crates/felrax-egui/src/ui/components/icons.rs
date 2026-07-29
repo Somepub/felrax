@@ -2,7 +2,7 @@ use eframe::egui::{
     Color32, Context, FontDefinitions, Pos2, Rect, RichText, Stroke, StrokeKind, TextStyle,
     TextWrapMode, Ui, WidgetText, vec2,
 };
-use egui_phosphor_icons::{add_fonts, icons};
+use egui_phosphor_icons::{Icon, add_fonts, icons};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum UiIcon {
@@ -31,6 +31,7 @@ pub enum UiIcon {
     Eye,
     EyeSlash,
     Plus,
+    Minus,
     Info,
     Chat,
     Copy,
@@ -40,6 +41,7 @@ pub enum UiIcon {
     Trash,
     Alert,
     Map,
+    Navigation,
     Compass,
     Crosshair,
     Search,
@@ -57,6 +59,8 @@ pub enum UiIcon {
     Share,
     ArrowLeft,
     CloudOff,
+    Pencil,
+    Move,
 }
 
 impl UiIcon {
@@ -85,6 +89,7 @@ impl UiIcon {
             Self::Eye => icons::EYE.regular(),
             Self::EyeSlash => icons::EYE_SLASH.regular(),
             Self::Plus => icons::PLUS.regular(),
+            Self::Minus => icons::MINUS.regular(),
             Self::Info => icons::INFO.regular(),
             Self::Chat => icons::CHAT_CIRCLE_TEXT.regular(),
             Self::Copy => icons::COPY.regular(),
@@ -94,6 +99,7 @@ impl UiIcon {
             Self::Trash => icons::TRASH.regular(),
             Self::Alert => icons::WARNING.regular(),
             Self::Map => icons::MAP_TRIFOLD.regular(),
+            Self::Navigation => icons::NAVIGATION_ARROW.regular(),
             Self::Compass => icons::COMPASS.regular(),
             Self::Crosshair => icons::CROSSHAIR.regular(),
             Self::Search => icons::MAGNIFYING_GLASS.regular(),
@@ -111,6 +117,8 @@ impl UiIcon {
             Self::Share => icons::SHARE_NETWORK.regular(),
             Self::ArrowLeft => icons::ARROW_LEFT.regular(),
             Self::CloudOff => icons::CLOUD_SLASH.regular(),
+            Self::Pencil => icons::PENCIL_SIMPLE.regular(),
+            Self::Move => icons::ARROWS_OUT_CARDINAL.regular(),
         }
     }
 }
@@ -154,4 +162,19 @@ pub fn phosphor_icon(ui: &mut Ui, center: Pos2, icon: UiIcon, color: Color32, si
     let pos = center - galley.size() * 0.5;
 
     ui.painter().galley(pos, galley, color);
+}
+
+pub fn paint_named_phosphor_icon(ui: &mut Ui, center: Pos2, name: &str, color: Color32, size: f32) {
+    let Some(icon) = Icon::from_name(name) else {
+        return;
+    };
+    let text = WidgetText::from(icon.regular().color(color).size(size));
+    let galley = text.into_galley(
+        ui,
+        Some(TextWrapMode::Extend),
+        f32::INFINITY,
+        TextStyle::Button,
+    );
+    ui.painter()
+        .galley(center - galley.size() * 0.5, galley, color);
 }

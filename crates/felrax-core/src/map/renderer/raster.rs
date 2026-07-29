@@ -14,6 +14,26 @@ pub fn rasterize_symbol_rgba(
     height: u32,
     dpi_scale: f32,
 ) -> Option<RasterizedSymbol> {
+    rasterize_symbol_rgba_with_fit(svg, width, height, dpi_scale, false)
+}
+
+/// Rasterizes an SVG inside the requested bounds without changing its aspect ratio.
+pub fn rasterize_symbol_rgba_contained(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) -> Option<RasterizedSymbol> {
+    rasterize_symbol_rgba_with_fit(svg, width, height, dpi_scale, true)
+}
+
+fn rasterize_symbol_rgba_with_fit(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+    contain: bool,
+) -> Option<RasterizedSymbol> {
     use crate::text::usvg_fontdb;
 
     let mut opts = resvg::usvg::Options::default();
@@ -30,7 +50,14 @@ pub fn rasterize_symbol_rgba(
     let svg_size = tree.size();
     let sx = physical_width as f32 / svg_size.width();
     let sy = physical_height as f32 / svg_size.height();
-    let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
+    let transform = if contain {
+        let scale = sx.min(sy);
+        let tx = (physical_width as f32 - svg_size.width() * scale) * 0.5;
+        let ty = (physical_height as f32 - svg_size.height() * scale) * 0.5;
+        resvg::tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty)
+    } else {
+        resvg::tiny_skia::Transform::from_scale(sx, sy)
+    };
 
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 

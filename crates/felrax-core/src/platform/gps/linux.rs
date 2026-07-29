@@ -128,6 +128,7 @@ fn run_gpsd(
             heading_deg: Some(data.track as f64),
             accuracy: 100.0,
             timestamp: gps_time_to_epoch(&data.time).unwrap_or_default() as u64,
+            origin: crate::platform::gps::GpsOrigin::Device,
         };
 
         dispatcher.dispatch(DispatcherEvent::Gps(location));

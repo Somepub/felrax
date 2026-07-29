@@ -84,6 +84,7 @@ impl RuntimeHost {
             running: running.clone(),
             started_at: Instant::now(),
             last_pli_maintenance: RwLock::new(Instant::now()),
+            last_location_maintenance: RwLock::new(Instant::now()),
         };
 
         let map_for_thread = map.clone();

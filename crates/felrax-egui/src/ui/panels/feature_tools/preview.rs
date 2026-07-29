@@ -34,6 +34,7 @@ pub(super) fn action_display_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickMarker { .. } => "Dot",
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::PhosphorIconPreset { name, .. } => name,
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
@@ -50,6 +51,7 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => {
             UiIcon::MilSymbolInfantry
         }
+        AddMapAction::PhosphorIconPreset { .. } => UiIcon::Star,
         AddMapAction::DrawingPreset {
             drawing: AddMapDrawing::Rectangle,
             ..
@@ -72,13 +74,11 @@ pub(super) fn feature_preview_chip(
     active: bool,
     width: f32,
     action: &AddMapAction,
+    favorites_enabled: bool,
 ) -> bool {
+    let action_id = add_map_action_id(action);
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
-    let response = ui.interact(
-        rect,
-        Id::new(("feature_tools_chip", label, active)),
-        Sense::click(),
-    );
+    let response = ui.interact(rect, action_id.with("chip"), Sense::click());
     let fill = if active {
         theme.primary
     } else if response.hovered() {
@@ -103,28 +103,35 @@ pub(super) fn feature_preview_chip(
         Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(25.0, 25.0));
     paint_feature_preview(ui, preview_rect, action, fallback_icon, text_color);
 
-    let grip_rect =
-        Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(22.0, 34.0));
-    let mut grip_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(grip_rect)
-            .layout(Layout::top_down(Align::Min)),
-    );
-    let drag_id = Id::new(("feature_tools_sidebar_grip", label));
-    let drag = grip_ui.dnd_drag_source(drag_id, action.clone(), |ui| {
-        if ui.ctx().is_being_dragged(drag_id) {
-            let (preview_rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
-            paint_drag_preview(ui, preview_rect, action, theme);
-        } else {
-            let (drag_rect, _) = ui.allocate_exact_size(grip_rect.size(), Sense::hover());
-            paint_sidebar_drag_grip(ui, drag_rect, text_color);
-        }
-    });
-    let grip_clicked = drag.response.clicked();
+    let grip_clicked = if favorites_enabled {
+        let grip_rect =
+            Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(22.0, 34.0));
+        let mut grip_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(grip_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        let drag_id = action_id.with("sidebar_grip");
+        let drag = grip_ui.dnd_drag_source(drag_id, action.clone(), |ui| {
+            if ui.ctx().is_being_dragged(drag_id) {
+                let (preview_rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
+                paint_drag_preview(ui, preview_rect, action, theme);
+            } else {
+                let (drag_rect, _) = ui.allocate_exact_size(grip_rect.size(), Sense::hover());
+                paint_sidebar_drag_grip(ui, drag_rect, text_color);
+            }
+        });
+        drag.response.clicked()
+    } else {
+        false
+    };
 
     let text_rect = Rect::from_min_max(
         pos2(rect.left() + 40.0, rect.top()),
-        pos2(rect.right() - 28.0, rect.bottom()),
+        pos2(
+            rect.right() - if favorites_enabled { 28.0 } else { 8.0 },
+            rect.bottom(),
+        ),
     );
     let galley = ui.painter().layout(
         label.to_owned(),
@@ -141,6 +148,58 @@ pub(super) fn feature_preview_chip(
         text_color,
     );
     response.clicked() || grip_clicked
+}
+
+fn add_map_action_id(action: &AddMapAction) -> Id {
+    match action {
+        AddMapAction::AddObject => Id::new(("feature_tool_action", "add_object")),
+        AddMapAction::QuickMarker { rgba } => {
+            Id::new(("feature_tool_action", "quick_marker", *rgba))
+        }
+        AddMapAction::QuickText { rgba, value, size } => {
+            Id::new(("feature_tool_action", "quick_text", *rgba, value, *size))
+        }
+        AddMapAction::QuickMilSymbol => Id::new(("feature_tool_action", "quick_milsymbol")),
+        AddMapAction::PhosphorIconPreset { name, rgba, .. } => {
+            Id::new(("feature_tool_action", "phosphor", name, *rgba))
+        }
+        AddMapAction::DrawingPreset {
+            drawing,
+            rgba,
+            fill,
+            stroke_width,
+        } => {
+            let drawing = match drawing {
+                AddMapDrawing::Rectangle => "rectangle",
+                AddMapDrawing::Circle => "circle",
+            };
+            Id::new((
+                "feature_tool_action",
+                "drawing",
+                drawing,
+                *rgba,
+                *fill,
+                stroke_width.to_bits(),
+            ))
+        }
+        AddMapAction::MilGraphicPreset {
+            sidc,
+            label,
+            min_points,
+        } => Id::new((
+            "feature_tool_action",
+            "milgraphic",
+            sidc,
+            label,
+            *min_points,
+        )),
+        AddMapAction::MilSymbolPreset {
+            sidc,
+            label,
+            standard,
+            ..
+        } => Id::new(("feature_tool_action", "milsymbol", sidc, label, *standard)),
+    }
 }
 
 pub(super) fn paint_sidebar_drag_grip(ui: &Ui, rect: Rect, color: Color32) {
@@ -167,7 +226,8 @@ pub(crate) fn paint_add_map_action_preview(
 pub(crate) fn add_map_action_color(action: &AddMapAction, fallback: Color32) -> Color32 {
     let rgba = match action {
         AddMapAction::QuickMarker { rgba }
-        | AddMapAction::QuickText { rgba }
+        | AddMapAction::QuickText { rgba, .. }
+        | AddMapAction::PhosphorIconPreset { rgba, .. }
         | AddMapAction::DrawingPreset { rgba, .. } => Some(*rgba),
         _ => None,
     };
@@ -224,14 +284,53 @@ pub(super) fn paint_feature_preview(
                 Stroke::new(1.0, color.gamma_multiply(0.5)),
             );
         }
-        AddMapAction::QuickText { .. } => {
+        AddMapAction::QuickText { value, size, .. } => {
+            let configured = felrax_core::map::MarkerLabelSize::from_wire_value(*size).points();
+            let display = if value.trim().is_empty() {
+                "T".to_owned()
+            } else {
+                felrax_core::text::ellipsize(value, felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS)
+            };
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "T",
-                FontId::proportional((extent * 0.68).clamp(17.0, 48.0)),
+                display,
+                FontId::proportional(configured.min(extent * 0.68).max(8.0)),
                 color,
             );
+        }
+        AddMapAction::PhosphorIconPreset {
+            name,
+            label,
+            label_rgba,
+            label_size,
+            ..
+        } => {
+            crate::ui::components::paint_named_phosphor_icon(
+                ui,
+                rect.center(),
+                name,
+                color,
+                (extent * 0.76).clamp(18.0, 48.0),
+            );
+            if !label.trim().is_empty() && extent >= 48.0 {
+                let display = felrax_core::text::ellipsize(
+                    label,
+                    felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
+                );
+                let label_color = label_rgba.map_or(color, |rgba| {
+                    Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
+                });
+                let font_size =
+                    felrax_core::map::MarkerLabelSize::from_wire_value(*label_size).points();
+                ui.painter().text(
+                    pos2(rect.center().x, rect.top()),
+                    Align2::CENTER_TOP,
+                    display,
+                    FontId::proportional(font_size.min(extent * 0.28)),
+                    label_color,
+                );
+            }
         }
         AddMapAction::MilSymbolPreset {
             sidc,

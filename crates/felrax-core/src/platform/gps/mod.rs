@@ -13,6 +13,13 @@ pub mod wasm;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GpsOrigin {
+    #[default]
+    Device,
+    Manual,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GpsLocation {
     pub latitude: f64,
@@ -22,6 +29,7 @@ pub struct GpsLocation {
     pub speed: Option<f64>,
     pub heading_deg: Option<f64>,
     pub timestamp: u64,
+    pub origin: GpsOrigin,
 }
 
 pub type GpsStateHandle = Arc<RwLock<Option<GpsLocation>>>;

@@ -13,7 +13,7 @@ use std::{
 };
 
 const CACHE_VERSION: u32 = 1;
-const COMPACT_MIN_BYTES: u64 = 16 * 1024 * 1024;
+const COMPACT_MIN_BYTES: u64 = 64 * 1024;
 const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Default)]
@@ -27,33 +27,45 @@ struct CacheState {
 pub struct LocalMapStore {
     state: Arc<RwLock<CacheState>>,
     wake: crossbeam_channel::Sender<()>,
+    restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
 }
 
 impl LocalMapStore {
     pub fn open(directory: Option<PathBuf>) -> Self {
         let state = Arc::new(RwLock::new(CacheState::default()));
         let (wake, receiver) = crossbeam_channel::bounded(1);
+        let (restore_sender, restore) = crossbeam_channel::bounded(1);
 
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(directory) = directory {
             let path = directory.join("map-objects.encfx");
-            let entries = load_records(&path);
             log::debug!(
-                "Local map cache opened objects={} path={}",
-                entries.len(),
+                "Local map cache loading in background path={}",
                 path.display()
             );
-            state.write().entries = entries;
-            spawn_writer(path, state.clone(), receiver);
-            return Self { state, wake };
+            spawn_loader_and_writer(path, state.clone(), receiver, restore_sender);
+            return Self {
+                state,
+                wake,
+                restore,
+            };
         }
 
         drop(receiver);
-        Self { state, wake }
+        drop(restore_sender);
+        Self {
+            state,
+            wake,
+            restore,
+        }
     }
 
     pub fn objects(&self) -> Vec<MapObjectInfo> {
         self.state.read().entries.values().cloned().collect()
+    }
+
+    pub fn take_restored_objects(&self) -> Option<Vec<MapObjectInfo>> {
+        self.restore.try_recv().ok()
     }
 
     pub fn upsert(&self, info: MapObjectInfo) {
@@ -94,14 +106,50 @@ impl LocalMapStore {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn_writer(
+fn spawn_loader_and_writer(
     path: PathBuf,
     state: Arc<RwLock<CacheState>>,
     receiver: crossbeam_channel::Receiver<()>,
+    restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
 ) {
     let _ = std::thread::Builder::new()
         .name("felrax-map-cache".to_owned())
         .spawn(move || {
+            let started = std::time::Instant::now();
+            let loaded = load_records(&path);
+            let mut restored = Vec::with_capacity(loaded.len());
+            {
+                let mut state = state.write();
+                if !state.replace_file {
+                    for (uid, info) in loaded {
+                        if !state.entries.contains_key(&uid) && !state.removed.contains(&uid) {
+                            state.entries.insert(uid, info.clone());
+                            restored.push(info);
+                        }
+                    }
+                }
+            }
+
+            if should_compact(&path, &state) {
+                let current = state
+                    .read()
+                    .entries
+                    .values()
+                    .filter_map(encode_object)
+                    .collect();
+                if let Err(error) = compact(&path, current) {
+                    log::warn!("Unable to compact local map cache after loading: {error}");
+                }
+            }
+
+            log::debug!(
+                "Local map cache ready objects={} elapsed_ms={} path={}",
+                restored.len(),
+                started.elapsed().as_millis(),
+                path.display()
+            );
+            let _ = restore.send(restored);
+
             while receiver.recv().is_ok() {
                 while receiver.recv_timeout(Duration::from_millis(150)).is_ok() {}
                 if let Err(error) = flush_changes(&path, &state) {
@@ -110,6 +158,19 @@ fn spawn_writer(
             }
             let _ = flush_changes(&path, &state);
         });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn should_compact(path: &Path, state: &RwLock<CacheState>) -> bool {
+    let length = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let estimated_current = state
+        .read()
+        .entries
+        .values()
+        .filter_map(encode_object)
+        .map(|object| object.encoded_len())
+        .sum::<usize>() as u64;
+    length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -296,7 +357,10 @@ fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         .filter_map(|id| decode_group_id(id))
         .collect();
     let payload = match object.payload? {
-        local_map_object::Payload::Feature(feature) => MapObjectPayload::Feature(feature),
+        local_map_object::Payload::Feature(mut feature) => {
+            crate::text::normalize_feature_text(&mut feature);
+            MapObjectPayload::Feature(feature)
+        }
         local_map_object::Payload::Pli(pli) => MapObjectPayload::Pli(pli),
     };
     Some(MapObjectInfo {

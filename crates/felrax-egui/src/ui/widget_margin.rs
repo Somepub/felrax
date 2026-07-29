@@ -5,8 +5,10 @@ pub enum MapWidget {
     Info,
     Loading,
     Scale,
-    SmartSidebar,
+    Favorites,
     MenuToolbar,
+    MovingIndicator,
+    MapControls,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +76,7 @@ const DESKTOP_LOADING: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
-const DESKTOP_SMART_SIDEBAR: MapWidgetMargins = MapWidgetMargins {
+const DESKTOP_FAVORITES: MapWidgetMargins = MapWidgetMargins {
     top: 78.0,
     right: 0.0,
     bottom: 0.0,
@@ -92,26 +94,17 @@ const DESKTOP_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
-const ANDROID_INFO: MapWidgetMargins = MapWidgetMargins {
-    top: 0.0,
-    right: 4.0,
-    bottom: 15.0,
-    left: 0.0,
-    portrait_panel_gap: 8.0,
-    landscape_panel_gap: 4.0,
-};
-
-const ANDROID_SCALE: MapWidgetMargins = MapWidgetMargins {
-    top: 0.0,
+const DESKTOP_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
+    top: 6.0,
     right: 0.0,
-    bottom: 15.0,
-    left: 8.0,
-    portrait_panel_gap: 8.0,
+    bottom: 0.0,
+    left: 0.0,
+    portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
 
-const ANDROID_LOADING: MapWidgetMargins = MapWidgetMargins {
-    top: 66.0,
+const DESKTOP_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
+    top: 86.0,
     right: 0.0,
     bottom: 0.0,
     left: 12.0,
@@ -119,17 +112,121 @@ const ANDROID_LOADING: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
-const ANDROID_SMART_SIDEBAR: MapWidgetMargins = MapWidgetMargins {
-    top: 8.0,
+const ANDROID_PORTRAIT_INFO: MapWidgetMargins = MapWidgetMargins {
+    top: 0.0,
+    right: 4.0,
+    bottom: 5.0,
+    left: 0.0,
+    portrait_panel_gap: 18.0,
+    landscape_panel_gap: 4.0,
+};
+
+const ANDROID_LANDSCAPE_INFO: MapWidgetMargins = MapWidgetMargins {
+    top: 0.0,
+    right: 4.0,
+    bottom: 5.0,
+    left: 0.0,
+    portrait_panel_gap: 18.0,
+    landscape_panel_gap: 4.0,
+};
+
+const ANDROID_PORTRAIT_SCALE: MapWidgetMargins = MapWidgetMargins {
+    top: 0.0,
+    right: 0.0,
+    bottom: 5.0,
+    left: 8.0,
+    portrait_panel_gap: 18.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_LANDSCAPE_SCALE: MapWidgetMargins = MapWidgetMargins {
+    left: 12.0,
+    ..ANDROID_PORTRAIT_SCALE
+};
+
+const ANDROID_PORTRAIT_LOADING: MapWidgetMargins = MapWidgetMargins {
+    top: 66.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 36.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_LANDSCAPE_LOADING: MapWidgetMargins = MapWidgetMargins {
+    top: 66.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 36.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_PORTRAIT_FAVORITES: MapWidgetMargins = MapWidgetMargins {
+    top: 70.0,
     right: 0.0,
     bottom: 0.0,
     left: 0.0,
     portrait_panel_gap: 0.0,
-    landscape_panel_gap: 12.0,
+    landscape_panel_gap: 0.0,
 };
 
-const ANDROID_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
+const ANDROID_LANDSCAPE_FAVORITES: MapWidgetMargins = MapWidgetMargins {
+    top: 70.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 0.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_PORTRAIT_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
     top: 16.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 12.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_PORTRAIT_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
+    top: 6.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 36.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_LANDSCAPE_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
+    top: 16.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 12.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_LANDSCAPE_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
+    top: 6.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 36.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_PORTRAIT_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
+    top: 70.0,
+    right: 0.0,
+    bottom: 0.0,
+    left: 12.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_LANDSCAPE_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
+    top: 70.0,
     right: 0.0,
     bottom: 0.0,
     left: 12.0,
@@ -142,26 +239,31 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::Desktop, MapWidget::Info) => DESKTOP_INFO,
         (MapWidgetLayout::Desktop, MapWidget::Loading) => DESKTOP_LOADING,
         (MapWidgetLayout::Desktop, MapWidget::Scale) => DESKTOP_SCALE,
-        (MapWidgetLayout::Desktop, MapWidget::SmartSidebar) => DESKTOP_SMART_SIDEBAR,
+        (MapWidgetLayout::Desktop, MapWidget::Favorites) => DESKTOP_FAVORITES,
         (MapWidgetLayout::Desktop, MapWidget::MenuToolbar) => DESKTOP_MENU_TOOLBAR,
-        (MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape, MapWidget::Info) => {
-            ANDROID_INFO
+        (MapWidgetLayout::Desktop, MapWidget::MovingIndicator) => DESKTOP_MOVING_INDICATOR,
+        (MapWidgetLayout::Desktop, MapWidget::MapControls) => DESKTOP_MAP_CONTROLS,
+        (MapWidgetLayout::AndroidPortrait, MapWidget::Info) => ANDROID_PORTRAIT_INFO,
+        (MapWidgetLayout::AndroidPortrait, MapWidget::Loading) => ANDROID_PORTRAIT_LOADING,
+        (MapWidgetLayout::AndroidPortrait, MapWidget::Scale) => ANDROID_PORTRAIT_SCALE,
+        (MapWidgetLayout::AndroidPortrait, MapWidget::Favorites) => ANDROID_PORTRAIT_FAVORITES,
+        (MapWidgetLayout::AndroidPortrait, MapWidget::MenuToolbar) => ANDROID_PORTRAIT_MENU_TOOLBAR,
+        (MapWidgetLayout::AndroidPortrait, MapWidget::MovingIndicator) => {
+            ANDROID_PORTRAIT_MOVING_INDICATOR
         }
-        (
-            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
-            MapWidget::Loading,
-        ) => ANDROID_LOADING,
-        (
-            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
-            MapWidget::Scale,
-        ) => ANDROID_SCALE,
-        (
-            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
-            MapWidget::SmartSidebar,
-        ) => ANDROID_SMART_SIDEBAR,
-        (
-            MapWidgetLayout::AndroidPortrait | MapWidgetLayout::AndroidLandscape,
-            MapWidget::MenuToolbar,
-        ) => ANDROID_MENU_TOOLBAR,
+        (MapWidgetLayout::AndroidPortrait, MapWidget::MapControls) => ANDROID_PORTRAIT_MAP_CONTROLS,
+        (MapWidgetLayout::AndroidLandscape, MapWidget::Info) => ANDROID_LANDSCAPE_INFO,
+        (MapWidgetLayout::AndroidLandscape, MapWidget::Loading) => ANDROID_LANDSCAPE_LOADING,
+        (MapWidgetLayout::AndroidLandscape, MapWidget::Scale) => ANDROID_LANDSCAPE_SCALE,
+        (MapWidgetLayout::AndroidLandscape, MapWidget::Favorites) => ANDROID_LANDSCAPE_FAVORITES,
+        (MapWidgetLayout::AndroidLandscape, MapWidget::MenuToolbar) => {
+            ANDROID_LANDSCAPE_MENU_TOOLBAR
+        }
+        (MapWidgetLayout::AndroidLandscape, MapWidget::MovingIndicator) => {
+            ANDROID_LANDSCAPE_MOVING_INDICATOR
+        }
+        (MapWidgetLayout::AndroidLandscape, MapWidget::MapControls) => {
+            ANDROID_LANDSCAPE_MAP_CONTROLS
+        }
     }
 }

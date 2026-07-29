@@ -16,6 +16,7 @@ impl SmartSidebar {
     pub fn show(
         &self,
         ui: &mut Ui,
+        theme: UiTheme,
         settings: &SmartSidebarSettings,
         items: &mut Vec<SmartSidebarItem>,
         selection_mode: bool,
@@ -38,19 +39,36 @@ impl SmartSidebar {
             item_index: None,
             open_changed: false,
             item_added: false,
+            item_removed: false,
             cancelled: false,
         };
 
         if !selection_mode {
             self.handle_edge_swipe(ui, settings, open_id, &mut open, &mut selection);
-            self.show_handle(ui, settings, open_id, &mut open, &mut selection);
+            self.show_handle(
+                ui,
+                theme,
+                settings,
+                items,
+                open_id,
+                &mut open,
+                &mut selection,
+            );
         }
 
         if !open {
             return selection;
         }
 
-        self.show_rail(ui, settings, items, open_id, &mut selection, selection_mode);
+        self.show_rail(
+            ui,
+            theme,
+            settings,
+            items,
+            open_id,
+            &mut selection,
+            selection_mode,
+        );
 
         selection
     }
@@ -100,7 +118,9 @@ impl SmartSidebar {
     fn show_handle(
         &self,
         ui: &mut Ui,
+        theme: UiTheme,
         settings: &SmartSidebarSettings,
+        items: &mut Vec<SmartSidebarItem>,
         open_id: Id,
         open: &mut bool,
         selection: &mut SmartSidebarSelection,
@@ -108,7 +128,7 @@ impl SmartSidebar {
         let edge_inset = self.edge_inset(settings.edge);
 
         Area::new(self.id.with("handle"))
-            .order(Order::Foreground)
+            .order(Order::Debug)
             .anchor(
                 settings.edge.align(),
                 [
@@ -120,31 +140,76 @@ impl SmartSidebar {
                 let (rect, response) =
                     ui.allocate_exact_size(settings.handle_size, Sense::click_and_drag());
 
-                ui.painter().rect_filled(
-                    rect,
-                    10.0,
-                    Color32::from_rgba_unmultiplied(80, 80, 80, settings.alpha),
-                );
+                ui.painter().rect_filled(rect, R10, theme.toolbar_bg);
 
                 ui.painter().rect_stroke(
                     rect,
-                    10.0,
-                    Stroke::new(SW, Color32::from_white_alpha(80)),
+                    R10,
+                    Stroke::new(SW, theme.toolbar_border),
                     StrokeKind::Inside,
                 );
 
                 let center = rect.center();
                 let dx = 4.0 * settings.edge.direction();
+                let chevron_center = center + vec2(0.0, 15.0);
 
-                ui.painter().line_segment(
-                    [center + vec2(-dx, -10.0), center + vec2(dx, 0.0)],
-                    Stroke::new(2.0, Color32::from_white_alpha(160)),
+                ComponentIcons::paint(
+                    ui,
+                    center - vec2(0.0, 20.0),
+                    UiIcon::Star,
+                    theme.primary,
+                    10.0,
                 );
 
                 ui.painter().line_segment(
-                    [center + vec2(dx, 0.0), center + vec2(-dx, 10.0)],
-                    Stroke::new(2.0, Color32::from_white_alpha(160)),
+                    [
+                        chevron_center + vec2(-dx, -7.0),
+                        chevron_center + vec2(dx, 0.0),
+                    ],
+                    Stroke::new(2.0, theme.text_muted),
                 );
+
+                ui.painter().line_segment(
+                    [
+                        chevron_center + vec2(dx, 0.0),
+                        chevron_center + vec2(-dx, 7.0),
+                    ],
+                    Stroke::new(2.0, theme.text_muted),
+                );
+
+                response.clone().on_hover_text("Favorites");
+
+                let accepts_drag = response.contains_pointer()
+                    && (eframe::egui::DragAndDrop::has_payload_of_type::<AddMapAction>(ui.ctx())
+                        || eframe::egui::DragAndDrop::has_payload_of_type::<MilSymbolDragPayload>(
+                            ui.ctx(),
+                        ));
+                if accepts_drag && !*open {
+                    *open = true;
+                    ui.ctx().data_mut(|data| data.insert_temp(open_id, true));
+                    selection.open_changed = true;
+                    ui.ctx().request_repaint();
+                }
+
+                if accepts_drag
+                    && items.len() < MAX_FAVORITES
+                    && ui.input(|input| input.pointer.any_released())
+                {
+                    if eframe::egui::DragAndDrop::has_payload_of_type::<AddMapAction>(ui.ctx())
+                        && let Some(action) =
+                            eframe::egui::DragAndDrop::take_payload::<AddMapAction>(ui.ctx())
+                    {
+                        items.push(SmartSidebarItem::from_action(items.len(), &action));
+                        selection.item_added = true;
+                    } else if eframe::egui::DragAndDrop::has_payload_of_type::<
+                        MilSymbolDragPayload,
+                    >(ui.ctx()) && let Some(payload) =
+                        eframe::egui::DragAndDrop::take_payload::<MilSymbolDragPayload>(ui.ctx())
+                    {
+                        items.push(SmartSidebarItem::from_payload(items.len(), &payload));
+                        selection.item_added = true;
+                    }
+                }
 
                 if response.clicked() {
                     *open = !*open;
@@ -177,6 +242,7 @@ impl SmartSidebar {
     fn show_rail(
         &self,
         ui: &mut Ui,
+        theme: UiTheme,
         settings: &SmartSidebarSettings,
         items: &mut Vec<SmartSidebarItem>,
         open_id: Id,
@@ -186,7 +252,7 @@ impl SmartSidebar {
         let edge_inset = self.edge_inset(settings.edge);
 
         Area::new(self.id.with("rail"))
-            .order(Order::Foreground)
+            .order(Order::Debug)
             .anchor(
                 settings.edge.align(),
                 [
@@ -195,16 +261,17 @@ impl SmartSidebar {
                 ],
             )
             .show(ui.ctx(), |ui| {
-                let background = Color32::from_rgba_unmultiplied(25, 25, 28, settings.alpha);
-                let stroke = Stroke::new(SW, Color32::from_white_alpha(40));
-
                 let frame_response = Frame::new()
-                    .fill(background)
-                    .stroke(stroke)
+                    .fill(theme.toolbar_bg)
+                    .stroke(Stroke::new(SW, theme.toolbar_border))
                     .corner_radius(R12)
                     .inner_margin(10.0)
                     .show(ui, |ui| {
                         ui.set_width(settings.rail_width);
+                        ui.vertical_centered(|ui| {
+                            ui.small("FAVORITES");
+                        });
+                        ui.add_space(S4);
 
                         if ui
                             .add_sized(
@@ -223,20 +290,30 @@ impl SmartSidebar {
                         ui.separator();
                         ui.add_space(S4);
 
-                        self.show_item_grid(ui, settings, items, selection, selection_mode);
+                        self.show_item_grid(ui, theme, settings, items, selection, selection_mode);
                     });
 
-                if !selection_mode && !selection.item_added {
-                    if let Some(action) = frame_response
-                        .response
-                        .dnd_release_payload::<AddMapAction>()
+                if !selection_mode
+                    && items.len() < MAX_FAVORITES
+                    && !selection.item_added
+                    && ui.input(|input| {
+                        input.pointer.any_released()
+                            && input
+                                .pointer
+                                .latest_pos()
+                                .is_some_and(|pos| frame_response.response.rect.contains(pos))
+                    })
+                {
+                    if eframe::egui::DragAndDrop::has_payload_of_type::<AddMapAction>(ui.ctx())
+                        && let Some(action) =
+                            eframe::egui::DragAndDrop::take_payload::<AddMapAction>(ui.ctx())
                     {
                         items.push(SmartSidebarItem::from_action(items.len(), &action));
                         selection.item_added = true;
-                    }
-                    if let Some(payload) = frame_response
-                        .response
-                        .dnd_release_payload::<MilSymbolDragPayload>()
+                    } else if eframe::egui::DragAndDrop::has_payload_of_type::<
+                        MilSymbolDragPayload,
+                    >(ui.ctx()) && let Some(payload) =
+                        eframe::egui::DragAndDrop::take_payload::<MilSymbolDragPayload>(ui.ctx())
                     {
                         items.push(SmartSidebarItem::from_payload(items.len(), &payload));
                         selection.item_added = true;
@@ -248,6 +325,7 @@ impl SmartSidebar {
     fn show_item_grid(
         &self,
         ui: &mut Ui,
+        theme: UiTheme,
         settings: &SmartSidebarSettings,
         items: &mut Vec<SmartSidebarItem>,
         selection: &mut SmartSidebarSelection,
@@ -258,7 +336,7 @@ impl SmartSidebar {
         let cell_width = settings.rail_width;
         let cell_height = 38.0_f32;
 
-        let min_cells = if selection_mode {
+        let min_cells = if selection_mode || items.len() >= MAX_FAVORITES {
             items.len().max(1)
         } else {
             items.len() + 1
@@ -270,6 +348,7 @@ impl SmartSidebar {
 
         let mut new_item = None;
         let mut replacement = None;
+        let mut remove_index = None;
 
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing = vec2(gap, gap);
@@ -281,6 +360,7 @@ impl SmartSidebar {
                     if selection_mode {
                         let response = self.paint_item_cell(
                             ui,
+                            theme,
                             Some(item),
                             cell_width,
                             cell_height,
@@ -296,6 +376,7 @@ impl SmartSidebar {
                     let Some(payload) = item.action() else {
                         self.paint_item_cell(
                             ui,
+                            theme,
                             Some(item),
                             cell_width,
                             cell_height,
@@ -309,10 +390,11 @@ impl SmartSidebar {
                         |ui| {
                             self.paint_item_cell(
                                 ui,
+                                theme,
                                 Some(item),
                                 cell_width,
                                 cell_height,
-                                Sense::hover(),
+                                Sense::click(),
                             );
                         },
                     );
@@ -337,6 +419,9 @@ impl SmartSidebar {
                         selection.clicked = true;
                         selection.item_index = Some(cell_index);
                     }
+                    if response.response.long_touched() || response.response.secondary_clicked() {
+                        remove_index = Some(cell_index);
+                    }
                 } else {
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(cell_width, cell_height), Sense::hover());
@@ -346,22 +431,25 @@ impl SmartSidebar {
                         .is_some()
                         || response.dnd_hover_payload::<AddMapAction>().is_some();
 
-                    let fill_alpha = if hovering { 80 } else { 0 };
                     ui.painter().rect_filled(
                         rect,
-                        8.0,
-                        Color32::from_rgba_unmultiplied(70, 70, 100, fill_alpha),
+                        R8,
+                        if hovering {
+                            theme.sidebar_drop_bg
+                        } else {
+                            Color32::TRANSPARENT
+                        },
                     );
 
                     let border_color = if hovering {
-                        Color32::from_white_alpha(140)
+                        theme.sidebar_drop_border
                     } else {
-                        Color32::from_white_alpha(35)
+                        theme.toolbar_border
                     };
 
                     ui.painter().rect_stroke(
                         rect,
-                        8.0,
+                        R8,
                         Stroke::new(if hovering { 2.0 } else { 1.0 }, border_color),
                         StrokeKind::Inside,
                     );
@@ -371,7 +459,11 @@ impl SmartSidebar {
                         Align2::CENTER_CENTER,
                         if selection_mode { "No favorites" } else { "+" },
                         FontId::proportional(FXL),
-                        Color32::from_white_alpha(if hovering { 180 } else { 45 }),
+                        if hovering {
+                            theme.text
+                        } else {
+                            theme.text_muted
+                        },
                     );
 
                     if !selection_mode && new_item.is_none() {
@@ -393,15 +485,24 @@ impl SmartSidebar {
             selection.item_added = true;
         }
 
-        if let Some(item) = new_item {
+        if let Some(item) = new_item
+            && items.len() < MAX_FAVORITES
+        {
             items.push(item);
             selection.item_added = true;
+        }
+
+        if let Some(index) = remove_index {
+            items.remove(index);
+            selection.item_removed = true;
+            selection.item_index = None;
         }
     }
 
     fn paint_item_cell(
         &self,
         ui: &mut Ui,
+        theme: UiTheme,
         item: Option<&SmartSidebarItem>,
         width: f32,
         height: f32,
@@ -409,13 +510,12 @@ impl SmartSidebar {
     ) -> eframe::egui::Response {
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
 
-        ui.painter()
-            .rect_filled(rect, R8, Color32::from_rgba_unmultiplied(50, 50, 60, 140));
+        ui.painter().rect_filled(rect, R8, theme.toolbar_hover_bg);
 
         ui.painter().rect_stroke(
             rect,
-            8.0,
-            Stroke::new(SW, Color32::from_white_alpha(50)),
+            R8,
+            Stroke::new(SW, theme.toolbar_border),
             StrokeKind::Inside,
         );
 
@@ -425,14 +525,13 @@ impl SmartSidebar {
 
         if let Some(sidc) = item.sidc.as_deref() {
             if let Some(texture) = sidebar_thumb(ui, sidc) {
-                let inner = rect.shrink(4.0);
-
-                ui.put(
+                let inner = rect.shrink(7.0);
+                ComponentMedia::paint_texture_contained(
+                    ui,
+                    texture.id(),
+                    texture.size_vec2(),
                     inner,
-                    Image::new(ImageSource::Texture(load::SizedTexture::new(
-                        texture.id(),
-                        inner.size(),
-                    ))),
+                    inner.size(),
                 );
 
                 return response;
@@ -443,7 +542,7 @@ impl SmartSidebar {
         }
 
         if let Some(action) = item.action.as_ref() {
-            paint_sidebar_action_preview(ui, rect.shrink(5.0), action);
+            paint_sidebar_action_preview(ui, theme, rect.shrink(5.0), action);
             return response;
         }
 
@@ -458,7 +557,7 @@ impl SmartSidebar {
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(11.0),
-            Color32::from_white_alpha(220),
+            theme.text,
         );
         response
     }
@@ -526,5 +625,5 @@ impl SmartSidebar {
 
 fn sidebar_top_offset(ctx: &eframe::egui::Context) -> f32 {
     let (top, _, _, _) = safe_insets();
-    top + MapWidget::SmartSidebar.margins(ctx).top
+    top + MapWidget::Favorites.margins(ctx).top
 }

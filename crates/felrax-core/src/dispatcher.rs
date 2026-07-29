@@ -137,6 +137,20 @@ impl Dispatcher {
         self.controller.has_local_restore()
     }
 
+    pub fn has_manual_location(&self) -> bool {
+        self.controller
+            .map_state
+            .read()
+            .current_gps
+            .read()
+            .as_ref()
+            .is_some_and(|gps| gps.origin == crate::platform::gps::GpsOrigin::Manual)
+    }
+
+    pub fn poll_local_restore(&mut self) {
+        self.controller.poll_local_restore();
+    }
+
     pub fn local_restore_remaining(&self) -> usize {
         self.controller.local_restore_remaining()
     }
@@ -175,6 +189,10 @@ impl Dispatcher {
 
     pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
         self.controller.tick_pli(map)
+    }
+
+    pub fn tick_manual_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        self.controller.tick_manual_location(map)
     }
 
     pub fn process(

@@ -120,6 +120,15 @@ pub(crate) fn paint_object_preview(
                         outline,
                     );
                 }
+                Some(Geom::PhosphorIcon(icon)) => {
+                    crate::ui::components::paint_named_phosphor_icon(
+                        ui,
+                        rect.center(),
+                        &icon.name,
+                        outline,
+                        (canvas.width().min(canvas.height()) * 0.48).clamp(16.0, 48.0),
+                    );
+                }
                 Some(Geom::Milsymbol(symbol)) => {
                     if let Some(texture) = milsymbol_texture(ui, symbol) {
                         let texture_size = texture.size_vec2();

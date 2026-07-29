@@ -4,7 +4,6 @@ use crate::ui::{
 };
 use crate::ui::{
     components::{UiTheme, tokens::*},
-    map_focus::animate_to_object,
     panels::{FeatureToolsPickerResult, add_map_action_color, paint_add_map_action_preview},
     state::Panel,
     widgets::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu},
@@ -14,12 +13,13 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     envelope::EnvelopeBuilder,
     felrax_message::{
-        MilGraphic as FeatureMilGraphic, MilSymbol as FeatureMilSymbol, Point as FeaturePoint,
-        Rgba, Style, feature::Geom as FeatureGeom,
+        MilGraphic as FeatureMilGraphic, MilSymbol as FeatureMilSymbol,
+        PhosphorIcon as FeaturePhosphorIcon, Point as FeaturePoint, Rgba, Style,
+        feature::Geom as FeatureGeom,
     },
     map::{
-        DrawMode, FeatureInput, GraphicMode, InteractionInput, MapClickContext, MapSymbolSize,
-        MarkerStateHandle, lat_lon_to_web_mercator,
+        DrawMode, FeatureInput, GraphicMode, InteractionInput, MapClickContext, MapFocusViewport,
+        MapSymbolSize, MarkerStateHandle, focus_map_position, lat_lon_to_web_mercator,
     },
     milgraphics::GraphicSidc,
 };
@@ -40,11 +40,16 @@ impl FelraxUi {
             self.paint_add_picker_preview(ui, context, action.as_ref());
             match self.feature_tools.take_picker_result() {
                 Some(FeatureToolsPickerResult::Saved(action)) => {
-                    self.execute_add_map_action(action, context, dispatcher, marker_meta);
+                    if let Some(uid) = self.editing_feature_uid.take() {
+                        self.apply_icon_edit(&uid, action, dispatcher);
+                    } else {
+                        self.execute_add_map_action(action, context, dispatcher, marker_meta);
+                    }
                     self.add_map_context = None;
                     self.add_map_flow = AddMapFlow::Radial;
                 }
                 Some(FeatureToolsPickerResult::Cancelled) => {
+                    self.editing_feature_uid = None;
                     self.add_map_flow = AddMapFlow::Radial;
                 }
                 None => {}
@@ -75,12 +80,15 @@ impl FelraxUi {
                 .y
                 .clamp(self.map_rect.top() + 128.0, self.map_rect.bottom() - 128.0),
         );
+        let settings = self.profile_store.profile().read().settings.clone();
         let response = AddObjectRadialMenu::new(
             "add_map_radial",
             self.map_rect,
             center,
             context.latitude,
             context.longitude,
+            settings.show_favorites,
+            settings.coordinate_format,
         )
         .show(ui);
 
@@ -90,7 +98,13 @@ impl FelraxUi {
                 self.menu_state.write().open_panel(Panel::Marker);
                 let map_handle = self.runtime.map();
                 let mut map = map_handle.write();
-                animate_to_object(&mut map, context.latitude, context.longitude, None);
+                focus_map_position(
+                    &mut map,
+                    context.latitude,
+                    context.longitude,
+                    None,
+                    MapFocusViewport::Panel,
+                );
                 self.add_map_flow = AddMapFlow::FeaturePicker;
             }
             Some(AddObjectRadialChoice::SidebarShortcut) => {
@@ -203,13 +217,13 @@ impl FelraxUi {
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
-            AddMapAction::QuickText { rgba } => {
-                let mut meta = marker_meta.write();
-                meta.select_text();
-                meta.style.color =
-                    Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
-                drop(meta);
-                self.menu_state.write().open_panel(Panel::Marker);
+            AddMapAction::QuickText { rgba, value, size } => {
+                let feature = EnvelopeBuilder::feature_build(
+                    (context.latitude, context.longitude),
+                    FeatureGeom::Text(felrax_core::felrax_message::Text { value, size }),
+                    Some(quick_feature_style(rgba, false, 2.0)),
+                );
+                dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
             AddMapAction::QuickMilSymbol => {
                 let mut meta = marker_meta.write();
@@ -229,6 +243,30 @@ impl FelraxUi {
                 drop(meta);
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
+            AddMapAction::PhosphorIconPreset {
+                name,
+                label,
+                label_rgba,
+                label_size,
+                rgba,
+            } => {
+                let feature = EnvelopeBuilder::feature_build(
+                    (context.latitude, context.longitude),
+                    FeatureGeom::PhosphorIcon(FeaturePhosphorIcon {
+                        name,
+                        label,
+                        label_rgba: label_rgba.map(|rgba| Rgba {
+                            r: rgba[0].into(),
+                            g: rgba[1].into(),
+                            b: rgba[2].into(),
+                            a: rgba[3].into(),
+                        }),
+                        label_size,
+                    }),
+                    Some(quick_feature_style(rgba, false, 2.0)),
+                );
+                dispatcher.dispatch_feature(FeatureInput::Add { feature });
+            }
             AddMapAction::DrawingPreset {
                 drawing,
                 rgba,
@@ -245,12 +283,12 @@ impl FelraxUi {
                     AddMapDrawing::Rectangle => DrawMode::Rectangle,
                     AddMapDrawing::Circle => DrawMode::Circle,
                 });
-                let first_point = lat_lon_to_web_mercator(context.latitude, context.longitude);
-                state.first_point = Some(first_point);
                 drop(state);
-                dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
-                    points: vec![first_point],
-                });
+                dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
+                let mut menu = self.menu_state.write();
+                menu.open_panel(Panel::Marker);
+                menu.show_marker_selection = false;
+                menu.show_draw_selection = true;
             }
             AddMapAction::MilGraphicPreset {
                 sidc,
@@ -307,6 +345,72 @@ impl FelraxUi {
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
         }
+    }
+
+    fn apply_icon_edit(&self, uid: &str, action: AddMapAction, dispatcher: &DispatcherHandle) {
+        let existing = {
+            let state = self.runtime.map_state();
+            let state = state.read();
+            state
+                .object_info
+                .read()
+                .get(uid)
+                .and_then(|info| match &info.payload {
+                    felrax_core::map::MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                    _ => None,
+                })
+        };
+        let Some(mut feature) = existing else {
+            return;
+        };
+        match action {
+            AddMapAction::QuickMarker { rgba } => {
+                feature.geom = Some(FeatureGeom::Dot(Default::default()));
+                feature.style = Some(quick_feature_style(rgba, false, 2.0));
+            }
+            AddMapAction::QuickText { rgba, value, size } => {
+                feature.geom = Some(FeatureGeom::Text(felrax_core::felrax_message::Text {
+                    value,
+                    size,
+                }));
+                feature.style = Some(quick_feature_style(rgba, false, 2.0));
+            }
+            AddMapAction::PhosphorIconPreset {
+                name,
+                label,
+                label_rgba,
+                label_size,
+                rgba,
+            } => {
+                feature.geom = Some(FeatureGeom::PhosphorIcon(FeaturePhosphorIcon {
+                    name,
+                    label,
+                    label_rgba: label_rgba.map(|rgba| Rgba {
+                        r: rgba[0].into(),
+                        g: rgba[1].into(),
+                        b: rgba[2].into(),
+                        a: rgba[3].into(),
+                    }),
+                    label_size,
+                }));
+                feature.style = Some(quick_feature_style(rgba, false, 2.0));
+            }
+            AddMapAction::MilSymbolPreset {
+                sidc,
+                text_fields,
+                standard,
+                ..
+            } => {
+                feature.geom = Some(FeatureGeom::Milsymbol(FeatureMilSymbol {
+                    sidc,
+                    text_fields,
+                    standard,
+                }));
+                feature.style = None;
+            }
+            _ => return,
+        }
+        dispatcher.dispatch_feature(FeatureInput::Update { feature });
     }
 }
 

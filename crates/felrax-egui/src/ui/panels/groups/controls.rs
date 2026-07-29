@@ -21,8 +21,10 @@ pub(super) fn passphrase_row(
     let mut changed = false;
 
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = S6;
+        ui.set_min_height(38.0);
         let reload_width = 38.0;
-        let input_width = (ui.available_width() - reload_width - S6).max(120.0);
+        let input_width = (ui.available_width() - reload_width - S6).max(64.0);
         let input_kind = if *show_pass {
             InputKind::Text
         } else {
@@ -38,12 +40,13 @@ pub(super) fn passphrase_row(
                 width: InputWidth::Exact(input_width),
                 kind: input_kind,
                 hint: "At least 16 characters",
+                max_chars: None,
             },
             passphrase,
         );
 
         let eye_rect = Rect::from_min_size(
-            pos2(input_min.x + input_width - 35.0, input_min.y + 3.0),
+            pos2(input_min.x + input_width - 35.0, input_min.y + 4.0),
             vec2(30.0, 30.0),
         );
         if ComponentButtons::icon_button(

@@ -6,7 +6,8 @@ use crate::ui::{
     widget_margin::MapWidget,
 };
 use eframe::egui::{
-    self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Sense, Stroke, Ui, vec2,
+    self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Rect, Sense, Stroke, Ui, pos2,
+    vec2,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +60,42 @@ pub struct MenuToolbar {
     active_streams: usize,
 }
 
+#[derive(Clone, Copy)]
+struct ToolbarMetrics {
+    button: f32,
+    icon: f32,
+    gap: f32,
+    padding: i8,
+    radius: u8,
+    button_radius: u8,
+    badge_radius: f32,
+}
+
+impl ToolbarMetrics {
+    fn current() -> Self {
+        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        Self {
+            button: if compact { 32.0 } else { 44.0 },
+            icon: 20.0,
+            gap: 4.0,
+            padding: 6,
+            radius: 12,
+            button_radius: 8,
+            badge_radius: 5.0,
+        }
+    }
+
+    fn size(self) -> eframe::egui::Vec2 {
+        let item_count = TOOLBAR.len() as f32;
+        let gaps = TOOLBAR.len().saturating_sub(1) as f32;
+        let padding = f32::from(self.padding) * 2.0;
+        vec2(
+            self.button * item_count + self.gap * gaps + padding,
+            self.button + padding,
+        )
+    }
+}
+
 impl MenuToolbar {
     pub fn new(ui_state: UiStateHandle, active_streams: usize) -> Self {
         Self {
@@ -72,22 +109,9 @@ impl MenuToolbar {
         let active_panel = self.ui_state.read().active_panel();
 
         let theme = UiTheme::tactical_dark();
+        let metrics = ToolbarMetrics::current();
         let margins = MapWidget::MenuToolbar.margins(&ctx);
         let (safe_top, _, safe_left, _) = safe_insets();
-
-        let bg = theme.toolbar_bg;
-        let border = theme.toolbar_border;
-        let active_bg = theme.toolbar_active_bg;
-        let hover_bg = theme.toolbar_hover_bg;
-
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let icon_size = 44.0;
-
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let icon_size = 32.0;
-
-        let gap = 4.0;
-        let pad = 6.0;
 
         let mut clicked_panel = None;
 
@@ -101,10 +125,10 @@ impl MenuToolbar {
                 ui.spacing_mut().item_spacing.x = 0.0;
 
                 Frame::new()
-                    .fill(bg)
-                    .stroke(Stroke::new(SW, border))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(Margin::same(pad as i8))
+                    .fill(theme.toolbar_bg)
+                    .stroke(Stroke::new(SW, theme.toolbar_border))
+                    .corner_radius(CornerRadius::same(metrics.radius))
+                    .inner_margin(Margin::same(metrics.padding))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             for (index, item) in TOOLBAR.iter().enumerate() {
@@ -112,24 +136,28 @@ impl MenuToolbar {
                                 let badge = item.panel == Panel::Camera && self.active_streams > 0;
 
                                 let (rect, response) = ui.allocate_exact_size(
-                                    vec2(icon_size, icon_size),
+                                    vec2(metrics.button, metrics.button),
                                     Sense::click(),
                                 );
 
                                 let fill = if active {
-                                    active_bg
+                                    theme.toolbar_active_bg
                                 } else if response.hovered() {
-                                    hover_bg
+                                    theme.toolbar_hover_bg
                                 } else {
                                     Color32::TRANSPARENT
                                 };
 
-                                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+                                ui.painter().rect_filled(
+                                    rect,
+                                    CornerRadius::same(metrics.button_radius),
+                                    fill,
+                                );
 
                                 let icon_color = if active {
-                                    active_color()
+                                    theme.primary
                                 } else {
-                                    muted_color()
+                                    theme.text_muted
                                 };
 
                                 ComponentIcons::paint(
@@ -137,14 +165,14 @@ impl MenuToolbar {
                                     rect.center(),
                                     item.icon,
                                     icon_color,
-                                    20.0,
+                                    metrics.icon,
                                 );
 
                                 if badge {
                                     let badge_center = rect.right_top() + vec2(-8.0, 8.0);
                                     ui.painter().circle_filled(
                                         badge_center,
-                                        5.0,
+                                        metrics.badge_radius,
                                         theme.toolbar_badge,
                                     );
 
@@ -154,7 +182,7 @@ impl MenuToolbar {
                                             Align2::CENTER_CENTER,
                                             self.active_streams.to_string(),
                                             eframe::egui::FontId::proportional(8.0),
-                                            Color32::WHITE,
+                                            theme.text,
                                         );
                                     }
                                 }
@@ -166,7 +194,7 @@ impl MenuToolbar {
                                 response.on_hover_text(item.label);
 
                                 if index + 1 < TOOLBAR.len() {
-                                    ui.add_space(gap);
+                                    ui.add_space(metrics.gap);
                                 }
                             }
                         });
@@ -177,11 +205,12 @@ impl MenuToolbar {
             self.ui_state.write().toggle_panel(panel);
         }
     }
-}
 
-fn active_color() -> Color32 {
-    UiTheme::tactical_dark().primary
-}
-fn muted_color() -> Color32 {
-    UiTheme::tactical_dark().text_muted
+    pub fn map_rect(ctx: &egui::Context) -> Rect {
+        let metrics = ToolbarMetrics::current();
+        let margins = MapWidget::MenuToolbar.margins(ctx);
+        let (safe_top, _, safe_left, _) = safe_insets();
+        let min = pos2(safe_left + margins.left, safe_top + margins.top);
+        Rect::from_min_size(min, metrics.size())
+    }
 }

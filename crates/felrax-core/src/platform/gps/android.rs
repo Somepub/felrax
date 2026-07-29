@@ -28,7 +28,10 @@ impl AndroidGpsManager {
 }
 
 mod android_gps {
-    use crate::{dispatcher::DispatcherEvent, platform::gps::GpsLocation};
+    use crate::{
+        dispatcher::DispatcherEvent,
+        platform::gps::{GpsLocation, GpsOrigin},
+    };
 
     use super::*;
 
@@ -116,6 +119,7 @@ mod android_gps {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs(),
+            origin: GpsOrigin::Device,
         };
 
         if let Some(dispatcher) = DISPATCHER.get() {

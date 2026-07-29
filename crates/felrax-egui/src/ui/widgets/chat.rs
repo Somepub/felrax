@@ -33,6 +33,7 @@ impl Chat {
     }
 
     pub fn show(&mut self, ui: &mut Ui, map: &mut Map) {
+        let theme = UiTheme::tactical_dark();
         let (uid, window_pos, header_text, messages, is_unread) = {
             let map_state = self.map_state.read();
             let chat = map_state.chat.read();
@@ -67,7 +68,7 @@ impl Chat {
         };
 
         let border_color = if is_unread {
-            Color32::from_rgb(239, 68, 68)
+            theme.danger
         } else {
             Color32::TRANSPARENT
         };
@@ -83,7 +84,7 @@ impl Chat {
             .min_size(Vec2::new(200.0, 150.0))
             .border_color(border_color),
             |ui| {
-                self.show_window_body(ui, &uid, &messages);
+                self.show_window_body(ui, theme, &uid, &messages);
             },
         );
 
@@ -101,7 +102,13 @@ impl Chat {
         }
     }
 
-    fn show_window_body(&mut self, ui: &mut Ui, uid: &str, messages: &[ChatMessage]) {
+    fn show_window_body(
+        &mut self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        uid: &str,
+        messages: &[ChatMessage],
+    ) {
         let rect = ui.max_rect();
         let input_height = 40.0;
         let spacing = 8.0;
@@ -124,20 +131,18 @@ impl Chat {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
 
                     for message in messages {
-                        draw_message(ui, message);
+                        draw_message(ui, theme, message);
                         ui.add_space(S6);
                     }
                 });
         });
 
         ui.scope_builder(UiBuilder::new().max_rect(input_rect), |ui| {
-            self.show_input_row(ui, uid);
+            self.show_input_row(ui, theme, uid);
         });
     }
 
-    fn show_input_row(&mut self, ui: &mut Ui, uid: &str) {
-        let theme = UiTheme::tactical_dark();
-
+    fn show_input_row(&mut self, ui: &mut Ui, theme: UiTheme, uid: &str) {
         ui.horizontal(|ui| {
             let input_width = ui.available_width() - 40.0;
 
@@ -169,22 +174,18 @@ impl Chat {
     }
 }
 
-fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
+fn draw_message(ui: &mut Ui, theme: UiTheme, msg: &ChatMessage) {
     let bubble_color = if msg.from_self {
-        Color32::from_rgb(37, 99, 235)
+        theme.chat_self
     } else {
-        Color32::from_rgb(55, 65, 81)
+        theme.chat_other
     };
 
     let time_str = format_msg_time(msg.ts);
 
     if msg.from_self {
         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-            ui.label(
-                RichText::new(&time_str)
-                    .color(Color32::from_gray(160))
-                    .size(FMONO),
-            );
+            ui.label(RichText::new(&time_str).color(theme.text_muted).size(FMONO));
         });
 
         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
@@ -196,7 +197,7 @@ fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
                 .inner_margin(Margin::symmetric(8, 6))
                 .show(ui, |ui| {
                     ui.set_max_width(ui.available_width() * 0.75);
-                    ui.label(RichText::new(&msg.text).color(Color32::WHITE).size(FM));
+                    ui.label(RichText::new(&msg.text).color(theme.text).size(FM));
                 });
         });
 
@@ -204,11 +205,7 @@ fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
     }
 
     ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
-        ui.label(
-            RichText::new(&time_str)
-                .color(Color32::from_gray(160))
-                .size(FMONO),
-        );
+        ui.label(RichText::new(&time_str).color(theme.text_muted).size(FMONO));
     });
 
     ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
@@ -218,7 +215,7 @@ fn draw_message(ui: &mut Ui, msg: &ChatMessage) {
             .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width() * 0.75);
-                ui.label(RichText::new(&msg.text).color(Color32::WHITE).size(FM));
+                ui.label(RichText::new(&msg.text).color(theme.text).size(FM));
             });
     });
 }

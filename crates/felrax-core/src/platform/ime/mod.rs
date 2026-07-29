@@ -36,6 +36,23 @@ pub fn with_ime<R>(f: impl FnOnce(&mut ImeManager) -> R) -> Option<R> {
     Some(f(&mut *cell.lock()))
 }
 
+pub fn keyboard_inset_bottom_px() -> u32 {
+    crate::platform::jni::with_activity(|env, activity| {
+        env.call_method(activity, "imeInsetBottom", "()I", &[])
+            .map_err(|error| format!("FelraxActivity.imeInsetBottom failed: {error:?}"))?
+            .i()
+            .map(|value| value.max(0) as u32)
+            .map_err(|error| {
+                format!("FelraxActivity.imeInsetBottom returned invalid data: {error:?}")
+            })
+    })
+    .unwrap_or(0)
+}
+
+pub fn keyboard_editing_active() -> bool {
+    with_ime(|ime| ime.active_key().is_some()).unwrap_or(false)
+}
+
 #[derive(Clone)]
 pub struct AndroidImeContext {
     view: JImeView,
@@ -105,6 +122,14 @@ impl ImeManager {
     pub fn hide_keyboard(&mut self, _key: &'static str) {
         let _ = self.ctx.view.hide_keyboard();
         self.active = None;
+    }
+
+    pub fn show_keyboard(&mut self, key: &'static str) -> anyhow::Result<()> {
+        if self.active == Some(key) {
+            self.ctx.view.show_keyboard()
+        } else {
+            self.activate(key)
+        }
     }
 }
 
@@ -198,11 +223,18 @@ impl AndroidImeEditableState {
             return;
         };
 
-        if let Err(e) = self.context.view.update_selection(
-            connection.id(),
-            self.content.selection.clone(),
-            self.content.composition.clone(),
-        ) {
+        let selection =
+            byte_range_to_utf16_range(&self.content.text, self.content.selection.clone());
+        let composition = self
+            .content
+            .composition
+            .clone()
+            .map(|range| byte_range_to_utf16_range(&self.content.text, range));
+        if let Err(e) = self
+            .context
+            .view
+            .update_selection(connection.id(), selection, composition)
+        {
             error!("failed to update IME selection: {e:?}");
         }
     }
@@ -493,6 +525,19 @@ impl JImeView {
         }
         Ok(())
     }
+
+    pub fn show_keyboard(&self) -> anyhow::Result<()> {
+        let mut env = self.jni.java_vm.attach_current_thread()?;
+        unsafe {
+            env.call_method_unchecked(
+                &self.object,
+                self.jni.m_show_keyboard,
+                ReturnType::Primitive(Primitive::Void),
+                &[],
+            )?;
+        }
+        Ok(())
+    }
 }
 
 struct JImeViewJni {
@@ -503,6 +548,7 @@ struct JImeViewJni {
     m_deactivate: JMethodID,
     m_update_selection: JMethodID,
     m_hide_keyboard: JMethodID,
+    m_show_keyboard: JMethodID,
 }
 
 impl JImeViewJni {
@@ -539,6 +585,7 @@ impl JImeViewJni {
         let m_deactivate = env.get_method_id(&c_ImeView, "deactivate", "(J)V")?;
         let m_update_selection = env.get_method_id(&c_ImeView, "updateSelection", "(JIIII)V")?;
         let m_hide_keyboard = env.get_method_id(&c_ImeView, "hideKeyboard", "()V")?;
+        let m_show_keyboard = env.get_method_id(&c_ImeView, "showKeyboard", "()V")?;
 
         let this = Self {
             java_vm: env.get_java_vm()?,
@@ -548,6 +595,7 @@ impl JImeViewJni {
             m_deactivate,
             m_update_selection,
             m_hide_keyboard,
+            m_show_keyboard,
         };
 
         Ok(lock.insert(Arc::new(this)).clone())
@@ -844,7 +892,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
         };
         let state = &mut *state.write();
 
-        state.content.selection = char_range_to_index_range(&state.content.text, start..end);
+        state.content.selection = utf16_range_to_byte_range(&state.content.text, start..end);
 
         state.notify_selection_changed();
         state.handler.text_updated();
@@ -859,7 +907,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
         let state = &mut *state.write();
 
         state.content.composition =
-            Some(char_range_to_index_range(&state.content.text, start..end));
+            Some(utf16_range_to_byte_range(&state.content.text, start..end));
 
         state.handler.text_updated();
         true
@@ -1310,20 +1358,44 @@ fn get_slice_before(text: &str, index: usize, max_chars_len: usize) -> Option<&s
     Some(&text[start..index])
 }
 
-fn char_range_to_index_range(text: &str, range: Range<usize>) -> Range<usize> {
-    let ch_pos0 = range.start.min(range.end);
-    let ch_pos1 = range.start.max(range.end);
+fn utf16_range_to_byte_range(text: &str, range: Range<usize>) -> Range<usize> {
+    let start = utf16_index_to_byte_index(text, range.start.min(range.end));
+    let end = utf16_index_to_byte_index(text, range.start.max(range.end));
+    start..end
+}
 
-    let mut current_index = 0;
-    for _ in 0..ch_pos0 {
-        current_index = text.ceil_char_boundary(current_index + 1);
+fn utf16_index_to_byte_index(text: &str, utf16_index: usize) -> usize {
+    let mut units = 0;
+    for (byte, ch) in text.char_indices() {
+        if units >= utf16_index {
+            return byte;
+        }
+        units += ch.len_utf16();
+        if units > utf16_index {
+            return byte + ch.len_utf8();
+        }
     }
-    let index0 = current_index;
+    text.len()
+}
 
-    for _ in ch_pos0..ch_pos1 {
-        current_index = text.ceil_char_boundary(current_index + 1);
+fn byte_range_to_utf16_range(text: &str, range: Range<usize>) -> Range<usize> {
+    byte_index_to_utf16_index(text, range.start)..byte_index_to_utf16_index(text, range.end)
+}
+
+fn byte_index_to_utf16_index(text: &str, byte_index: usize) -> usize {
+    let byte_index = text.floor_char_boundary(byte_index.min(text.len()));
+    text[..byte_index].encode_utf16().count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{byte_range_to_utf16_range, utf16_range_to_byte_range};
+
+    #[test]
+    fn android_utf16_selection_round_trips_utf8_text() {
+        let text = "A😀B";
+        assert_eq!(utf16_range_to_byte_range(text, 1..3), 1..5);
+        assert_eq!(byte_range_to_utf16_range(text, 1..5), 1..3);
+        assert_eq!(utf16_range_to_byte_range(text, 4..4), 6..6);
     }
-    let index1 = current_index;
-
-    index0..index1
 }

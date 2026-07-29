@@ -1,6 +1,7 @@
 mod chat;
 mod controller;
 mod feature;
+mod focus;
 mod handler;
 mod object_info;
 mod persistence;
@@ -17,20 +18,24 @@ pub use controller::{
     GpsReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput, MapController,
     NetworkReceiver,
 };
+pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
 };
 pub use handler::{
     DrawMode, DrawingHandler, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerHandler,
-    MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler, create_draw_handler,
-    create_graphic_handler, create_marker_handler, create_selection_handler,
+    MarkerLabelSize, MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler,
+    create_draw_handler, create_graphic_handler, create_marker_handler, create_selection_handler,
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
 pub(crate) use persistence::LocalMapStore;
 pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
 pub use query::{FeatureHit, FeatureQuery};
-pub use renderer::{MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_svg};
+pub use renderer::{
+    MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
+    rasterize_symbol_svg,
+};
 pub use state::{MapClickContext, MapStateHandle};
 pub use symbol_size::MapSymbolSize;
 use thiserror::Error;

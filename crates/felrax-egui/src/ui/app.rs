@@ -5,13 +5,13 @@ use crate::{
         components::ComponentIcons,
         get_main_frame,
         panels::{
-            CameraFeedPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel, ObjectInfoPanel,
-            PluginsPanel, SettingsPanel, TileSwitch,
+            ACTIVE_LOCAL_TILE_ID, CameraFeedPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
+            MapObjectsPanel, ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
         widgets::{
-            Chat, GroupSendWidget, Info, LoadingIndicator, MenuToolbar, ScaleBar,
-            SmartSidebarWidget, SmartSidebarWidgetResult,
+            Chat, FavoritesWidget, FavoritesWidgetResult, GroupSendWidget, Info, LoadingIndicator,
+            MapControls, MenuToolbar, MovingObjectIndicator, ScaleBar,
         },
     },
     util::polling,
@@ -26,8 +26,8 @@ use felrax_core::{
         FeatureInput, MaintenanceInput, MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon,
     },
     platform::extensions::ExtensionManager,
-    platform::gps::GpsStateHandle,
-    profile::{Identity, MapCamera, ProfileStoreHandle},
+    platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle},
+    profile::{Identity, MapCamera, MapTilePreference, ProfileStoreHandle},
     runtime::RuntimeHandle,
 };
 use galileo::Map;
@@ -50,6 +50,9 @@ pub struct FelraxUi {
     pub(super) active_local_tile: Option<String>,
     pub(super) map_rect: Rect,
     pub(super) radial_menu_uid: Option<String>,
+    pub(super) pending_map_object_delete: Option<String>,
+    pub(super) pending_feature_move: Option<String>,
+    pub(super) editing_feature_uid: Option<String>,
     pub(super) add_map_context: Option<MapClickContext>,
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
@@ -57,6 +60,7 @@ pub struct FelraxUi {
     pub(super) pending_camera_restore: Option<MapCamera>,
     pub(super) last_camera_save_at: Instant,
     pub(super) last_map_dpi: f32,
+    pub(super) manual_location_placement: bool,
 
     pub(super) feature_tools: FeatureToolsPanel,
     pub(super) plugins: PluginsPanel,
@@ -64,7 +68,7 @@ pub struct FelraxUi {
     pub(super) groups: GroupsPanel,
     pub(super) object_info: ObjectInfoPanel,
     pub(super) map_objects: MapObjectsPanel,
-    pub(super) smart_sidebar: SmartSidebarWidget,
+    pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
     pub(super) chat: Chat,
@@ -86,7 +90,7 @@ impl FelraxUi {
     }
 
     pub fn new(
-        map_state: EguiMapState,
+        mut map_state: EguiMapState,
         runtime: RuntimeHandle,
         cc: &CreationContext<'_>,
         tile_cache_dir: PathBuf,
@@ -102,6 +106,66 @@ impl FelraxUi {
             .and_then(|storage| eframe::get_value(storage, STORAGE_KEY))
             .unwrap_or_default();
 
+        let profile_store = runtime.context().profile_store.clone();
+        let saved_tile_preference = profile_store
+            .profile()
+            .read()
+            .settings
+            .active_map_tile
+            .clone();
+        let saved_online_tile = match saved_tile_preference.as_ref() {
+            Some(MapTilePreference::Online(tile)) => decode_base_tile(tile),
+            _ => None,
+        };
+        let saved_local_tile = match saved_tile_preference.as_ref() {
+            Some(MapTilePreference::Local(id)) => Some(id.clone()),
+            _ => None,
+        };
+        let has_profile_tile = saved_online_tile.is_some() || saved_local_tile.is_some();
+
+        let mut base_tile = saved_online_tile.unwrap_or(storage.active_base_tile);
+        let persisted_active_local = cc.egui_ctx.data_mut(|data| {
+            data.get_persisted::<Option<String>>(eframe::egui::Id::new(ACTIVE_LOCAL_TILE_ID))
+                .flatten()
+        });
+        let mut active_local_tile = if has_profile_tile {
+            saved_local_tile
+        } else {
+            storage.active_local_tile.clone().or(persisted_active_local)
+        };
+        let restored_local = active_local_tile.as_deref().and_then(|active_id| {
+            cc.egui_ctx.data_mut(|data| {
+                data.get_persisted::<Vec<crate::map::LocalTileSource>>(eframe::egui::Id::new(
+                    LOCAL_TILES_ID,
+                ))
+                .unwrap_or_default()
+                .into_iter()
+                .find(|source| source.id == active_id)
+            })
+        });
+        let tile_restore = if let Some(source) = restored_local {
+            switch_local_base_layer(&mut map_state, &source).map_err(|error| error.to_string())
+        } else {
+            active_local_tile = None;
+            switch_base_layer(&mut map_state, base_tile, Some(tile_cache_dir.as_path()))
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        };
+        if let Err(error) = tile_restore {
+            error!("Failed to restore saved map tile: {error}");
+            base_tile = BaseTile::Osm;
+            active_local_tile = None;
+        }
+        let restored_preference = active_local_tile
+            .clone()
+            .map(MapTilePreference::Local)
+            .unwrap_or_else(|| MapTilePreference::Online(encode_base_tile(base_tile)));
+        if saved_tile_preference.as_ref() != Some(&restored_preference) {
+            profile_store.edit(|profile| {
+                profile.settings.active_map_tile = Some(restored_preference);
+            });
+        }
+
         for plugin in ExtensionManager::discover() {
             if storage.is_plugin_enabled(&plugin.id) {
                 ExtensionManager::start(&plugin);
@@ -111,7 +175,6 @@ impl FelraxUi {
         let dispatcher = runtime.dispatcher();
         let map_state_handle = runtime.map_state();
         let platform = runtime.context();
-        let profile_store = platform.profile_store.clone();
         let saved_camera = profile_store
             .profile()
             .read()
@@ -139,8 +202,13 @@ impl FelraxUi {
             )
         };
 
-        let feature_tools =
-            FeatureToolsPanel::new(menu_state.clone(), drawing, graphic_meta, marker_meta);
+        let feature_tools = FeatureToolsPanel::new(
+            menu_state.clone(),
+            drawing,
+            graphic_meta,
+            marker_meta,
+            dispatcher.clone(),
+        );
 
         let plugins = PluginsPanel::new(menu_state.clone());
 
@@ -149,6 +217,7 @@ impl FelraxUi {
             platform.profile_store.clone(),
             platform.gps.clone(),
             dispatcher.clone(),
+            storage.settings_open_sections,
         );
 
         let groups = GroupsPanel::new(menu_state.clone(), platform.profile_store.clone());
@@ -173,10 +242,13 @@ impl FelraxUi {
             storage,
             menu_state,
             tile_cache_dir,
-            base_tile: BaseTile::Osm,
-            active_local_tile: None,
+            base_tile,
+            active_local_tile,
             map_rect: Rect::NOTHING,
             radial_menu_uid: None,
+            pending_map_object_delete: None,
+            pending_feature_move: None,
+            editing_feature_uid: None,
             add_map_context: None,
             add_map_flow: AddMapFlow::Radial,
             profile_store,
@@ -184,13 +256,14 @@ impl FelraxUi {
             pending_camera_restore: saved_camera,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
+            manual_location_placement: false,
             feature_tools,
             plugins,
             settings,
             groups,
             object_info,
             map_objects,
-            smart_sidebar: SmartSidebarWidget::default(),
+            favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
             loading_indicator: LoadingIndicator::default(),
             chat,
@@ -205,29 +278,83 @@ impl FelraxUi {
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
 
-        let identity = profile.read().identity.clone();
+        let (identity, show_map_grid) = {
+            let profile = profile.read();
+            (profile.identity.clone(), profile.settings.show_map_grid)
+        };
 
-        let (marker_meta, current_gps) = {
+        let (marker_meta, current_gps, mut empty_map_click, mut add_menu_request) = {
             let state = map_state_handle.read();
 
-            if state.take_empty_map_clicked() {
-                self.object_info.close();
-            }
-            if let Some(context) = state.add_menu_request.write().take() {
-                self.object_info.close();
-                self.add_map_context = Some(context);
-                self.add_map_flow = AddMapFlow::Radial;
-            }
-
-            (state.marker_meta.clone(), state.current_gps.clone())
+            (
+                state.marker_meta.clone(),
+                state.current_gps.clone(),
+                state.take_empty_map_clicked(),
+                state.add_menu_request.write().take(),
+            )
         };
+
+        if let Some(uid) = self.pending_feature_move.clone()
+            && let Some(context) = add_menu_request.or(empty_map_click)
+        {
+            let feature = {
+                let state = map_state_handle.read();
+                state
+                    .object_info
+                    .read()
+                    .get(&uid)
+                    .and_then(|info| match &info.payload {
+                        felrax_core::map::MapObjectPayload::Feature(feature) => {
+                            Some(feature.clone())
+                        }
+                        _ => None,
+                    })
+            };
+            if let Some(mut feature) = feature {
+                feature.pos = Some(felrax_core::felrax_message::Point {
+                    lat: context.latitude,
+                    lon: context.longitude,
+                });
+                dispatcher.dispatch_feature(FeatureInput::Update { feature });
+            }
+            self.pending_feature_move = None;
+            add_menu_request = None;
+            empty_map_click = None;
+        }
+
+        if self.manual_location_placement
+            && current_gps
+                .read()
+                .as_ref()
+                .is_some_and(|gps| gps.origin == GpsOrigin::Device)
+        {
+            self.manual_location_placement = false;
+            map_state_handle.read().set_manual_location_mode(false);
+        }
+
+        if empty_map_click.is_some() || add_menu_request.is_some() {
+            self.object_info.close();
+        }
+
+        if self.manual_location_placement {
+            if let Some(context) = add_menu_request.or(empty_map_click) {
+                self.set_manual_location(context, &dispatcher);
+            }
+        } else if let Some(context) = add_menu_request {
+            self.add_map_context = Some(context);
+            self.add_map_flow = AddMapFlow::Radial;
+        }
 
         CentralPanel::default()
             .frame(get_main_frame())
             .show_inside(ui, |ui| {
                 self.show_map(ui);
                 self.restore_saved_camera();
+                if show_map_grid {
+                    self.paint_map_grid(ui);
+                }
                 self.paint_internal_feature_markers(ui);
+                self.paint_point_overlays(ui);
                 self.paint_selection_highlights(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.show_map_widgets(ui, current_gps, identity, marker_meta, dispatcher);
@@ -263,26 +390,70 @@ impl FelraxUi {
         )
         .show(ui);
 
+        if let Some(uid) = self.pending_feature_move.as_deref() {
+            let name = {
+                let state = self.runtime.map_state();
+                let state = state.read();
+                state
+                    .object_info
+                    .read()
+                    .get(uid)
+                    .map(|info| crate::ui::format::short_object_id(&info.object_id))
+                    .unwrap_or_else(|| crate::ui::format::short_object_id(uid))
+            };
+            if MovingObjectIndicator::show(ui, &name, MenuToolbar::map_rect(ui.ctx())) {
+                self.pending_feature_move = None;
+            }
+        }
+
         let panel_open = self.menu_state.read().active_panel().is_some();
-        Info::new(current_gps, identity).show(ui, panel_open);
+        let settings = self.profile_store.profile().read().settings.clone();
+        self.feature_tools
+            .set_favorites_enabled(settings.show_favorites);
+        if Info::new(current_gps.clone(), identity, settings.coordinate_format).show(
+            ui,
+            panel_open,
+            settings.show_info_overlay,
+            self.manual_location_placement,
+        ) {
+            self.manual_location_placement = !self.manual_location_placement;
+            self.runtime
+                .map_state()
+                .read()
+                .set_manual_location_mode(self.manual_location_placement);
+            self.add_map_context = None;
+            self.add_map_flow = AddMapFlow::Radial;
+        }
 
         let replay = self.runtime.context().network.replay_status();
         self.loading_indicator
             .show(ui, replay.active.then_some("Syncing map history…"));
 
-        {
+        if settings.show_scale_bar {
             let map = self.map_state.map();
             ScaleBar::show(ui, &*map, panel_open);
         }
 
-        let sidebar_result = self.smart_sidebar.show(
-            ui,
-            &marker_meta,
-            panel_open,
-            self.add_map_flow == AddMapFlow::SidebarPicker,
-        );
+        if settings.show_map_controls {
+            let gps = current_gps.read().clone();
+            let mut map = self.map_state.map_mut();
+            MapControls::show(ui, &mut map, gps.as_ref(), panel_open);
+        }
+
+        if !settings.show_favorites && self.add_map_flow == AddMapFlow::SidebarPicker {
+            self.add_map_flow = AddMapFlow::Radial;
+        }
+        let favorites_selection_mode =
+            settings.show_favorites && self.add_map_flow == AddMapFlow::SidebarPicker;
+        let sidebar_result = if settings.show_favorites {
+            self.favorites
+                .show(ui, &marker_meta, panel_open, favorites_selection_mode)
+        } else {
+            self.favorites.hide(ui);
+            None
+        };
         match sidebar_result {
-            Some(SmartSidebarWidgetResult::MapDrop {
+            Some(FavoritesWidgetResult::MapDrop {
                 action,
                 screen_position,
             }) => {
@@ -301,7 +472,7 @@ impl FelraxUi {
                     self.execute_add_map_action(action, context, &dispatcher, &marker_meta);
                 }
             }
-            Some(SmartSidebarWidgetResult::Selected(action))
+            Some(FavoritesWidgetResult::Selected(action))
                 if self.add_map_flow == AddMapFlow::SidebarPicker =>
             {
                 if let Some(context) = self.add_map_context {
@@ -310,7 +481,7 @@ impl FelraxUi {
                 self.add_map_context = None;
                 self.add_map_flow = AddMapFlow::Radial;
             }
-            Some(SmartSidebarWidgetResult::Cancelled)
+            Some(FavoritesWidgetResult::Cancelled)
                 if self.add_map_flow == AddMapFlow::SidebarPicker =>
             {
                 self.add_map_flow = AddMapFlow::Radial;
@@ -329,6 +500,24 @@ impl FelraxUi {
         );
     }
 
+    fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {
+        dispatcher.dispatch_gps(GpsLocation {
+            latitude: context.latitude,
+            longitude: context.longitude,
+            accuracy: 0.0,
+            timestamp: felrax_core::time::now_ts().seconds.max(0) as u64,
+            origin: GpsOrigin::Manual,
+            ..GpsLocation::default()
+        });
+        self.manual_location_placement = false;
+        self.runtime
+            .map_state()
+            .read()
+            .set_manual_location_mode(false);
+        self.add_map_context = None;
+        self.add_map_flow = AddMapFlow::Radial;
+    }
+
     fn show_panels(&mut self, ui: &mut Ui) {
         self.feature_tools.show(ui);
         self.show_tile_switch(ui);
@@ -336,8 +525,15 @@ impl FelraxUi {
         self.plugins.show(ui, &mut self.storage);
         self.settings.show(ui);
         self.groups.show(ui);
-        self.map_objects
+        let bulk_deleted = self
+            .map_objects
             .show(ui, &self.runtime, &mut self.map_state);
+        if !bulk_deleted.is_empty() {
+            let dispatcher = self.runtime.dispatcher();
+            for uid in bulk_deleted {
+                self.delete_map_object(&uid, &dispatcher);
+            }
+        }
         self.object_info.show(ui, &self.runtime);
 
         if self.chat.is_open() {
@@ -361,6 +557,9 @@ impl FelraxUi {
         let base_tile = &mut self.base_tile;
         let active_local_tile = std::cell::RefCell::new(&mut self.active_local_tile);
         let map_state = std::cell::RefCell::new(&mut self.map_state);
+        let ctx = ui.ctx().clone();
+        let online_profile_store = self.profile_store.clone();
+        let local_profile_store = self.profile_store.clone();
 
         TileSwitch {
             menu_state,
@@ -374,6 +573,16 @@ impl FelraxUi {
                 Ok(tile) => {
                     *base_tile = tile;
                     **active_local_tile.borrow_mut() = None;
+                    ctx.data_mut(|data| {
+                        data.insert_persisted(
+                            eframe::egui::Id::new(ACTIVE_LOCAL_TILE_ID),
+                            None::<String>,
+                        );
+                    });
+                    online_profile_store.edit(|profile| {
+                        profile.settings.active_map_tile =
+                            Some(MapTilePreference::Online(encode_base_tile(tile)));
+                    });
                     debug!("Base layer switched to {tile}");
                 }
                 Err(err) => {
@@ -385,6 +594,16 @@ impl FelraxUi {
                     .map_err(|error| error.to_string())
                     .map(|()| {
                         **active_local_tile.borrow_mut() = Some(source.id.clone());
+                        ctx.data_mut(|data| {
+                            data.insert_persisted(
+                                eframe::egui::Id::new(ACTIVE_LOCAL_TILE_ID),
+                                Some(source.id.clone()),
+                            );
+                        });
+                        local_profile_store.edit(|profile| {
+                            profile.settings.active_map_tile =
+                                Some(MapTilePreference::Local(source.id.clone()));
+                        });
                     })
             },
         }
@@ -394,6 +613,24 @@ impl FelraxUi {
     pub fn get_storage(&self) -> &AppStorage {
         &self.storage
     }
+
+    pub fn sync_storage(&mut self) {
+        self.storage.settings_open_sections = self.settings.open_sections();
+        self.storage.active_base_tile = self.base_tile;
+        self.storage.active_local_tile = self.active_local_tile.clone();
+    }
+}
+
+fn encode_base_tile(tile: BaseTile) -> String {
+    serde_json::to_value(tile)
+        .expect("BaseTile serialization cannot fail")
+        .as_str()
+        .expect("BaseTile must serialize as a string")
+        .to_owned()
+}
+
+fn decode_base_tile(tile: &str) -> Option<BaseTile> {
+    serde_json::from_value(serde_json::Value::String(tile.to_owned())).ok()
 }
 
 fn display_scale_changed(previous: f32, current: f32) -> bool {
@@ -402,11 +639,17 @@ fn display_scale_changed(previous: f32, current: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::display_scale_changed;
+    use super::{BaseTile, decode_base_tile, display_scale_changed, encode_base_tile};
 
     #[test]
     fn display_scale_refresh_ignores_jitter_but_detects_real_dpi_change() {
         assert!(!display_scale_changed(2.0, 2.005));
         assert!(display_scale_changed(1.0, 2.0));
+    }
+
+    #[test]
+    fn base_tile_profile_key_round_trips() {
+        let tile = BaseTile::GoogleHybrid;
+        assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
     }
 }

@@ -1,24 +1,28 @@
-use crate::ui::components::tokens::*;
-
 mod preview;
 mod rail;
 
+use crate::ui::components::tokens::*;
 use crate::ui::{
-    components::{ComponentIcons, ComponentMedia, MilSymbolDragPayload, UiIcon, UiTheme},
+    components::{
+        ComponentIcons, ComponentMedia, MilSymbolDragPayload, UiIcon, UiTheme,
+        landscape_panel_width,
+    },
     platform::margin::safe_insets,
     widget_margin::MapWidget,
     widgets::AddMapAction,
 };
 use eframe::egui::{
-    Align2, Area, Button, Color32, FontId, Frame, Id, Image, ImageSource, Order, Rect, Sense,
-    Spinner, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, load, pos2, vec2,
+    Align2, Area, Button, Color32, FontId, Frame, Id, Order, Rect, Sense, Spinner, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
 use felrax_core::{
-    map::{MarkerMode, MarkerStateHandle, rasterize_symbol_rgba},
+    map::{MarkerLabelSize, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba_contained},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, MilSymbolTextState},
 };
 use preview::*;
 use serde::{Deserialize, Serialize};
+
+const MAX_FAVORITES: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SidebarEdge {
@@ -68,7 +72,6 @@ pub struct SmartSidebarSettings {
     pub handle_size: Vec2,
     pub icon_size: f32,
     pub columns: usize,
-    pub alpha: u8,
     pub gap: f32,
     pub rail_width: f32,
     pub rail_inset: f32,
@@ -83,7 +86,6 @@ impl Default for SmartSidebarSettings {
             handle_size: vec2(18.0, 88.0),
             icon_size: 72.0,
             columns: 1,
-            alpha: 210,
             gap: 6.0,
             rail_width: 64.0,
             rail_inset: 18.0,
@@ -172,6 +174,7 @@ pub struct SmartSidebarSelection {
     pub item_index: Option<usize>,
     pub open_changed: bool,
     pub item_added: bool,
+    pub item_removed: bool,
     pub cancelled: bool,
 }
 
@@ -181,13 +184,13 @@ pub struct SmartSidebar {
 }
 
 #[derive(Default)]
-pub struct SmartSidebarWidget {
+pub struct FavoritesWidget {
     items: Vec<SmartSidebarItem>,
     settings: SmartSidebarSettings,
     loaded: bool,
 }
 
-pub enum SmartSidebarWidgetResult {
+pub enum FavoritesWidgetResult {
     Selected(AddMapAction),
     MapDrop {
         action: AddMapAction,
@@ -196,7 +199,7 @@ pub enum SmartSidebarWidgetResult {
     Cancelled,
 }
 
-impl SmartSidebarWidget {
+impl FavoritesWidget {
     fn load_persisted_state(&mut self, ui: &Ui) {
         if self.loaded {
             return;
@@ -206,6 +209,7 @@ impl SmartSidebarWidget {
             data.get_persisted(Id::new("smart_sidebar_items"))
                 .unwrap_or_default()
         });
+        self.items.truncate(MAX_FAVORITES);
         self.settings = ui.ctx().data_mut(|data| {
             data.get_persisted(Id::new("smart_sidebar_settings"))
                 .unwrap_or_default()
@@ -219,24 +223,16 @@ impl SmartSidebarWidget {
         marker_meta: &MarkerStateHandle,
         panel_open: bool,
         selection_mode: bool,
-    ) -> Option<SmartSidebarWidgetResult> {
+    ) -> Option<FavoritesWidgetResult> {
         self.load_persisted_state(ui);
-        let margins = MapWidget::SmartSidebar.margins(ui.ctx());
+        let margins = MapWidget::Favorites.margins(ui.ctx());
 
         let right_occlusion = if panel_open {
             let content = ui.ctx().content_rect();
             if content.height() > content.width() {
                 0.0
             } else {
-                #[cfg(any(target_os = "android", feature = "android-preview"))]
-                {
-                    content.width() * crate::ui::components::DEFAULT_LANDSCAPE_WIDTH_FRACTION
-                        + margins.landscape_panel_gap
-                }
-                #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-                {
-                    crate::ui::components::DEFAULT_PANEL_W + margins.landscape_panel_gap
-                }
+                landscape_panel_width(ui.ctx()) + margins.landscape_panel_gap
             }
         } else {
             0.0
@@ -244,11 +240,17 @@ impl SmartSidebarWidget {
 
         let selection = SmartSidebar::new("smart_sidebar_main")
             .right_occlusion(right_occlusion)
-            .show(ui, &self.settings, &mut self.items, selection_mode);
+            .show(
+                ui,
+                UiTheme::tactical_dark(),
+                &self.settings,
+                &mut self.items,
+                selection_mode,
+            );
 
         let mut result = selection
             .cancelled
-            .then_some(SmartSidebarWidgetResult::Cancelled);
+            .then_some(FavoritesWidgetResult::Cancelled);
         if let Some(index) = selection.item_index {
             if let Some(item) = self.items.get(index) {
                 if let Some(action) = item.action() {
@@ -256,41 +258,74 @@ impl SmartSidebarWidget {
                         ui.ctx().data_mut(|data| {
                             data.insert_temp(Id::new("smart_sidebar_main").with("open"), false)
                         });
-                        result = Some(SmartSidebarWidgetResult::Selected(action));
-                    } else if let AddMapAction::MilSymbolPreset {
-                        sidc,
-                        text_fields,
-                        standard,
-                        ..
-                    } = action
-                    {
-                        let mut meta = marker_meta.write();
-                        let mut builder = meta.milsymbol_builder.clone().unwrap_or_default();
+                        result = Some(FavoritesWidgetResult::Selected(action));
+                    } else {
+                        match action {
+                            AddMapAction::MilSymbolPreset {
+                                sidc,
+                                text_fields,
+                                standard,
+                                ..
+                            } => {
+                                let mut meta = marker_meta.write();
+                                let mut builder =
+                                    meta.milsymbol_builder.clone().unwrap_or_default();
 
-                        meta.mode = MarkerMode::MilSymbol;
-                        meta.sidc = Some(sidc);
-                        builder.standard = DStandard::from_wire_value(standard);
-                        builder.text = MilSymbolTextState::from_map(&text_fields);
-                        meta.milsymbol_builder = Some(builder);
+                                meta.mode = MarkerMode::MilSymbol;
+                                meta.sidc = Some(sidc);
+                                builder.standard = DStandard::from_wire_value(standard);
+                                builder.text = MilSymbolTextState::from_map(&text_fields);
+                                meta.milsymbol_builder = Some(builder);
+                            }
+                            AddMapAction::PhosphorIconPreset {
+                                name,
+                                label,
+                                label_rgba,
+                                label_size,
+                                rgba,
+                            } => {
+                                let mut meta = marker_meta.write();
+                                meta.select_phosphor_icon(name);
+                                meta.phosphor_label = label;
+                                meta.phosphor_label_color =
+                                    label_rgba.map_or(Color32::WHITE, |rgba| {
+                                        Color32::from_rgba_unmultiplied(
+                                            rgba[0], rgba[1], rgba[2], rgba[3],
+                                        )
+                                    });
+                                meta.phosphor_label_size =
+                                    MarkerLabelSize::from_wire_value(label_size);
+                                meta.style.color = Color32::from_rgba_unmultiplied(
+                                    rgba[0], rgba[1], rgba[2], rgba[3],
+                                );
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
         }
 
         if !selection_mode && let Some((action, screen_position)) = Self::accept_map_drop(ui) {
-            result = Some(SmartSidebarWidgetResult::MapDrop {
+            result = Some(FavoritesWidgetResult::MapDrop {
                 action,
                 screen_position,
             });
         }
 
-        if selection.item_added {
+        if selection.item_added || selection.item_removed {
             ui.ctx().data_mut(|data| {
                 data.insert_persisted(Id::new("smart_sidebar_items"), self.items.clone());
             });
         }
 
         result
+    }
+
+    pub fn hide(&mut self, ui: &Ui) {
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(Id::new("smart_sidebar_main").with("open"), false);
+        });
     }
 
     fn accept_map_drop(ui: &mut Ui) -> Option<(AddMapAction, galileo_types::cartesian::Point2)> {

@@ -1,7 +1,7 @@
 use crate::felrax_message::{Feature, Pli, feature::Geom};
 use crate::group::GroupId;
 use crate::map::{lat_lon_to_web_mercator, web_mercator_to_lat_lon};
-use egui::ahash::HashMap;
+use egui::ahash::{HashMap, HashSet};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 
 #[derive(Debug, Clone)]
@@ -201,6 +201,7 @@ impl MapObjectInfo {
 #[derive(Debug, Default)]
 pub struct MapObjectInfoStore {
     entries: HashMap<String, MapObjectInfo>,
+    point_overlay_ids: HashSet<String>,
 }
 
 impl MapObjectInfoStore {
@@ -222,6 +223,15 @@ impl MapObjectInfoStore {
     }
 
     pub fn upsert(&mut self, mut info: MapObjectInfo) {
+        let object_id = info.object_id.clone();
+        let is_point_overlay = matches!(
+            &info.payload,
+            MapObjectPayload::Feature(feature)
+                if matches!(
+                    feature.geom.as_ref(),
+                    Some(Geom::PhosphorIcon(_)) | Some(Geom::Text(_))
+                )
+        );
         if let Some(existing) = self.entries.get_mut(&info.object_id) {
             for group in info.groups.drain(..) {
                 if !existing.groups.contains(&group) {
@@ -235,26 +245,42 @@ impl MapObjectInfoStore {
             existing.internal = info.internal;
             existing.encoded_size = info.encoded_size;
             existing.payload = info.payload;
+            if is_point_overlay {
+                self.point_overlay_ids.insert(object_id);
+            } else {
+                self.point_overlay_ids.remove(&object_id);
+            }
             return;
         }
 
         info.groups.sort_unstable();
         info.groups.dedup();
         self.entries.insert(info.object_id.clone(), info);
+        if is_point_overlay {
+            self.point_overlay_ids.insert(object_id);
+        }
     }
 
     pub fn remove(&mut self, uid: &str) -> Option<MapObjectInfo> {
+        self.point_overlay_ids.remove(uid);
         self.entries.remove(uid)
     }
 
     pub fn all(&self) -> impl Iterator<Item = &MapObjectInfo> {
         self.entries.values()
     }
+
+    pub fn point_overlays(&self) -> impl Iterator<Item = &MapObjectInfo> {
+        self.point_overlay_ids
+            .iter()
+            .filter_map(|uid| self.entries.get(uid))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::felrax_message::PhosphorIcon;
 
     #[test]
     fn upsert_preserves_created_time_and_merges_groups() {
@@ -287,5 +313,32 @@ mod tests {
         assert_eq!(info.updated_at, 20);
         assert_eq!(info.groups, vec![1, 2, 3]);
         assert_eq!(info.encoded_size, 456);
+    }
+
+    #[test]
+    fn phosphor_icon_index_tracks_upserts_and_removals() {
+        let icon = Feature {
+            uid: "icon".to_owned(),
+            geom: Some(Geom::PhosphorIcon(PhosphorIcon {
+                name: "map-pin".to_owned(),
+                label: String::new(),
+                label_rgba: None,
+                label_size: 0,
+            })),
+            ..Default::default()
+        };
+        let mut store = MapObjectInfoStore::default();
+        store.upsert(MapObjectInfo::feature(
+            icon,
+            1,
+            "sender".to_owned(),
+            vec![],
+            true,
+            0,
+        ));
+        assert_eq!(store.point_overlays().count(), 1);
+
+        store.remove("icon");
+        assert_eq!(store.point_overlays().count(), 0);
     }
 }

@@ -35,6 +35,7 @@ pub struct TextInputSpec {
     pub width: InputWidth,
     pub kind: InputKind,
     pub hint: &'static str,
+    pub max_chars: Option<usize>,
 }
 
 impl TextInputSpec {
@@ -44,6 +45,7 @@ impl TextInputSpec {
             width: InputWidth::Fill,
             kind: InputKind::Text,
             hint,
+            max_chars: None,
         }
     }
 
@@ -53,11 +55,17 @@ impl TextInputSpec {
             width,
             kind: InputKind::Password,
             hint,
+            max_chars: None,
         }
     }
 
     pub fn width(mut self, width: InputWidth) -> Self {
         self.width = width;
+        self
+    }
+
+    pub fn max_chars(mut self, max_chars: usize) -> Self {
+        self.max_chars = Some(max_chars);
         self
     }
 }
@@ -104,6 +112,7 @@ impl ComponentInputs {
                 width: InputWidth::Fill,
                 kind: InputKind::Text,
                 hint: "Message...",
+                max_chars: None,
             },
             value,
         )
@@ -270,10 +279,41 @@ impl ComponentInputs {
 
                 let mut content = ime.get_or_create(spec.ime_key).content_mut();
                 content.text = value.clone();
-
-                let end = content.text.len();
-                content.selection = end..end;
+                content.selection = output
+                    .state
+                    .cursor
+                    .char_range()
+                    .map(|range| {
+                        let primary = char_to_byte_index(value, range.primary.index);
+                        let secondary = char_to_byte_index(value, range.secondary.index);
+                        primary.min(secondary)..primary.max(secondary)
+                    })
+                    .unwrap_or_else(|| {
+                        let end = content.text.len();
+                        end..end
+                    });
                 content.composition = None;
+            } else if response.is_pointer_button_down_on()
+                || response.clicked()
+                || response.dragged()
+            {
+                if response.clicked() {
+                    // Keep the existing input connection. Restarting it on every
+                    // cursor tap races with setSelection and resets the caret.
+                    let _ = ime.show_keyboard(spec.ime_key);
+                }
+
+                // TextEdit performs its cursor hit-test on the pointer-down
+                // frame, before `clicked()` becomes true. Synchronize that
+                // post-hit-test state immediately; otherwise the old Android
+                // selection below overwrites it before the release frame.
+                if let Some(range) = output.state.cursor.char_range() {
+                    let primary = char_to_byte_index(value, range.primary.index);
+                    let secondary = char_to_byte_index(value, range.secondary.index);
+                    let mut content = ime.get_or_create(spec.ime_key).content_mut();
+                    content.selection = primary.min(secondary)..primary.max(secondary);
+                    content.composition = None;
+                }
             }
 
             if response.lost_focus() && ime.active_key() == Some(spec.ime_key) {
@@ -284,23 +324,42 @@ impl ComponentInputs {
 
             if ime.active_key() == Some(spec.ime_key) {
                 let content = ime.get_or_create(spec.ime_key).content();
-                let ime_text = content.text.clone();
-                let ime_cursor_byte = content.selection.start;
+                let mut ime_text = content.text.clone();
+                let ime_selection = content.selection.clone();
 
                 drop(content);
+
+                if spec
+                    .max_chars
+                    .is_some_and(|max| felrax_core::text::truncate_chars(&mut ime_text, max))
+                {
+                    let mut content = ime.get_or_create(spec.ime_key).content_mut();
+                    content.text = ime_text.clone();
+                    let end = content.text.len();
+                    content.selection = ime_selection.start.min(end)..ime_selection.end.min(end);
+                    content.composition = None;
+                }
 
                 if *value != ime_text {
                     *value = ime_text;
                     changed = true;
                 }
 
-                let cursor_char = byte_to_char_index(value, ime_cursor_byte);
+                let cursor_start = byte_to_char_index(value, ime_selection.start);
+                let cursor_end = byte_to_char_index(value, ime_selection.end);
 
                 let mut state = output.state.clone();
-                state
-                    .cursor
-                    .set_char_range(Some(CCursorRange::one(CCursor::new(cursor_char))));
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(cursor_start),
+                    CCursor::new(cursor_end),
+                )));
                 state.store(ui.ctx(), id);
+            }
+
+            if response.has_focus() {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+                response.scroll_to_me(Some(eframe::egui::Align::Center));
             }
 
             changed
@@ -325,6 +384,10 @@ impl ComponentInputs {
             InputKind::Password => {
                 edit = edit.font(TextStyle::Monospace).password(true);
             }
+        }
+
+        if let Some(max_chars) = spec.max_chars {
+            edit = edit.char_limit(max_chars);
         }
 
         edit
@@ -363,6 +426,9 @@ impl ComponentInputs {
 
 fn byte_to_char_index(text: &str, byte: usize) -> usize {
     let byte = byte.min(text.len());
+    if byte == text.len() {
+        return text.chars().count();
+    }
 
     let safe_byte = text
         .char_indices()
@@ -372,4 +438,29 @@ fn byte_to_char_index(text: &str, byte: usize) -> usize {
         .unwrap_or(0);
 
     text[..safe_byte].chars().count()
+}
+
+fn char_to_byte_index(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .map(|(byte, _)| byte)
+        .nth(char_index)
+        .unwrap_or(text.len())
+}
+
+#[cfg(test)]
+mod cursor_index_tests {
+    use super::{byte_to_char_index, char_to_byte_index};
+
+    #[test]
+    fn text_end_maps_after_the_last_character() {
+        assert_eq!(byte_to_char_index("abcd", 4), 4);
+        assert_eq!(char_to_byte_index("abcd", 4), 4);
+    }
+
+    #[test]
+    fn utf8_text_end_maps_after_the_last_character() {
+        let text = "A😀B";
+        assert_eq!(byte_to_char_index(text, text.len()), 3);
+        assert_eq!(char_to_byte_index(text, 3), text.len());
+    }
 }

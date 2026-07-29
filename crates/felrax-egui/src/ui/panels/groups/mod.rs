@@ -7,7 +7,8 @@ mod join;
 use crate::ui::{
     components::{
         ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
-        EmptyStateContent, InputKind, InputWidth, PanelShell, TextInputSpec, UiIcon, UiTheme,
+        ComponentSelection, EmptyStateContent, InputKind, InputWidth, PanelShell, Segment,
+        TextInputSpec, UiIcon, UiTheme,
     },
     platform::invites as platform_invites,
     state::UiStateHandle,
@@ -47,6 +48,27 @@ enum JoinMode {
     File,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum GroupTab {
+    List,
+    Add,
+}
+
+impl GroupTab {
+    const SEGMENTS: [Segment<Self>; 2] = [
+        Segment {
+            value: Self::List,
+            icon: UiIcon::Users,
+            label: "List",
+        },
+        Segment {
+            value: Self::Add,
+            icon: UiIcon::Plus,
+            label: "Add",
+        },
+    ];
+}
+
 pub struct GroupsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
@@ -57,6 +79,7 @@ pub struct GroupsPanel {
     join_pin: String,
     join_error: Option<String>,
     pending_delete: Option<String>,
+    tab: GroupTab,
 }
 
 impl Drop for GroupsPanel {
@@ -78,6 +101,7 @@ impl GroupsPanel {
             join_pin: String::new(),
             join_error: None,
             pending_delete: None,
+            tab: GroupTab::List,
         }
     }
 
@@ -104,7 +128,6 @@ impl GroupsPanel {
             .title("Groups")
             .subtitle(subtitle)
             .icon(UiIcon::Users)
-            .labeled_close_button(true)
             .show(ui, |ui, theme| {
                 self.show_body(ui, theme);
             });
@@ -178,6 +201,7 @@ impl GroupsPanel {
                     self.join_password.zeroize();
                     self.join_pin.zeroize();
                     self.join_error = None;
+                    self.tab = GroupTab::List;
                     changed = true;
                 }
                 JoinResult::None => {}
@@ -189,79 +213,89 @@ impl GroupsPanel {
             return;
         }
 
-        let new_name_id = Id::new("groups_panel_new_name");
-        let new_pass_id = Id::new("groups_panel_new_pass");
-        let show_pass_id = Id::new("groups_panel_show_pass");
-
-        let mut new_name: String = ui
-            .ctx()
-            .data(|data| data.get_temp(new_name_id).unwrap_or_default());
-
-        let mut new_pass: Zeroizing<String> = ui.ctx().data_mut(|data| {
-            if let Some(pass) = data.get_temp(new_pass_id) {
-                pass
-            } else {
-                let pass = Zeroizing::new(generate_passphrase(24));
-                data.insert_temp(new_pass_id, pass.clone());
-                pass
-            }
-        });
-
-        let mut show_pass: bool = ui
-            .ctx()
-            .data(|data| data.get_temp(show_pass_id).unwrap_or(false));
-
-        ComponentLayout::section_title(ui, theme, "NEW CHANNEL");
-
-        ui.add_space(S8);
-
-        if ComponentInputs::text_input(
+        ComponentSelection::segmented_control(
             ui,
             theme,
-            TextInputSpec::text("new_channel", "Channel name..."),
-            &mut new_name,
-        ) {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(new_name_id, new_name.clone()));
-        }
+            "groups_panel_tab",
+            &mut self.tab,
+            &GroupTab::SEGMENTS,
+        );
+        ui.add_space(S14);
 
-        let trimmed = new_name.trim().to_owned();
+        if self.tab == GroupTab::Add {
+            let new_name_id = Id::new("groups_panel_new_name");
+            let new_pass_id = Id::new("groups_panel_new_pass");
+            let show_pass_id = Id::new("groups_panel_show_pass");
 
-        let name_taken = groups
-            .entries
-            .keys()
-            .any(|name| name.eq_ignore_ascii_case(&trimmed));
+            let mut new_name: String = ui
+                .ctx()
+                .data(|data| data.get_temp(new_name_id).unwrap_or_default());
 
-        let name_valid = !trimmed.is_empty() && !name_taken;
+            let mut new_pass: Zeroizing<String> = ui.ctx().data_mut(|data| {
+                if let Some(pass) = data.get_temp(new_pass_id) {
+                    pass
+                } else {
+                    let pass = Zeroizing::new(generate_passphrase(24));
+                    data.insert_temp(new_pass_id, pass.clone());
+                    pass
+                }
+            });
 
-        if name_taken {
-            ui.add_space(S4);
+            let mut show_pass: bool = ui
+                .ctx()
+                .data(|data| data.get_temp(show_pass_id).unwrap_or(false));
+
+            ComponentLayout::section_title(ui, theme, "NEW CHANNEL");
+
+            ui.add_space(S8);
+
+            if ComponentInputs::text_input(
+                ui,
+                theme,
+                TextInputSpec::text("new_channel", "Channel name..."),
+                &mut new_name,
+            ) {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(new_name_id, new_name.clone()));
+            }
+
+            let trimmed = new_name.trim().to_owned();
+
+            let name_taken = groups
+                .entries
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(&trimmed));
+
+            let name_valid = !trimmed.is_empty() && !name_taken;
+
+            if name_taken {
+                ui.add_space(S4);
+
+                ui.label(
+                    RichText::new("A channel with this name already exists.")
+                        .size(11.0)
+                        .color(theme.danger),
+                );
+            }
+
+            ui.add_space(S12);
+
+            passphrase_label(ui, theme);
+
+            ui.add_space(S8);
+
+            passphrase_row(ui, theme, &mut new_pass, &mut show_pass);
+
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(new_pass_id, new_pass.clone());
+                data.insert_temp(show_pass_id, show_pass);
+            });
+
+            ui.add_space(S6);
+
+            let pass_valid = new_pass.chars().count() >= MIN_PASSPHRASE_LENGTH;
 
             ui.label(
-                RichText::new("A channel with this name already exists.")
-                    .size(11.0)
-                    .color(theme.danger),
-            );
-        }
-
-        ui.add_space(S12);
-
-        passphrase_label(ui, theme);
-
-        ui.add_space(S8);
-
-        passphrase_row(ui, theme, &mut new_pass, &mut show_pass);
-
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(new_pass_id, new_pass.clone());
-            data.insert_temp(show_pass_id, show_pass);
-        });
-
-        ui.add_space(S6);
-
-        let pass_valid = new_pass.chars().count() >= MIN_PASSPHRASE_LENGTH;
-
-        ui.label(
             RichText::new(if pass_valid {
                 "A passphrase is generated for you — share it only with trusted devices.".to_owned()
             } else {
@@ -278,70 +312,76 @@ impl GroupsPanel {
             }),
         );
 
-        ui.add_space(S14);
+            ui.add_space(S14);
 
-        let can_add = name_valid && pass_valid;
+            let can_add = name_valid && pass_valid;
 
-        if create_channel_button(ui, theme, can_add)
-            || ui.input(|input| {
-                input.key_pressed(Key::Enter) && input.modifiers == Modifiers::NONE && can_add
-            })
-        {
-            groups.add(&trimmed, &*new_pass);
+            if create_channel_button(ui, theme, can_add)
+                || ui.input(|input| {
+                    input.key_pressed(Key::Enter) && input.modifiers == Modifiers::NONE && can_add
+                })
+            {
+                groups.add(&trimmed, &*new_pass);
 
-            new_name.clear();
-            new_pass = Zeroizing::new(generate_passphrase(24));
-            show_pass = false;
+                new_name.clear();
+                new_pass = Zeroizing::new(generate_passphrase(24));
+                show_pass = false;
 
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(new_name_id, new_name));
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(new_name_id, new_name));
 
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(new_pass_id, new_pass));
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(new_pass_id, new_pass));
 
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(show_pass_id, show_pass));
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(show_pass_id, show_pass));
 
-            changed = true;
-        }
+                self.tab = GroupTab::List;
+                changed = true;
+            }
 
-        ui.add_space(S8);
-        ui.horizontal(|ui| {
-            let has_camera = platform_invites::camera_available();
-            let width = if has_camera {
-                ((ui.available_width() - S6) * 0.5).max(80.0)
-            } else {
-                ui.available_width()
-            };
-            if has_camera && secondary_action_button(ui, theme, width, UiIcon::QrCode, "Scan QR") {
-                match platform_invites::start_qr_scan() {
-                    Ok(()) => {
-                        self.join_mode = Some(JoinMode::Qr);
-                        self.join_payload.clear();
-                        self.join_password.zeroize();
-                        self.join_pin.zeroize();
-                        self.join_error = None;
+            ui.add_space(S8);
+            ui.horizontal(|ui| {
+                let has_camera = platform_invites::camera_available();
+                let width = if has_camera {
+                    ((ui.available_width() - S6) * 0.5).max(80.0)
+                } else {
+                    ui.available_width()
+                };
+                if has_camera
+                    && secondary_action_button(ui, theme, width, UiIcon::QrCode, "Scan QR")
+                {
+                    match platform_invites::start_qr_scan() {
+                        Ok(()) => {
+                            self.join_mode = Some(JoinMode::Qr);
+                            self.join_payload.clear();
+                            self.join_password.zeroize();
+                            self.join_pin.zeroize();
+                            self.join_error = None;
+                        }
+                        Err(error) => self.join_error = Some(error),
                     }
-                    Err(error) => self.join_error = Some(error),
                 }
-            }
-            if secondary_action_button(ui, theme, width, UiIcon::Upload, "Import file") {
-                self.join_mode = Some(JoinMode::File);
-                self.join_payload.clear();
-                self.join_password.zeroize();
-                self.join_pin.zeroize();
-                self.join_error = None;
-                match platform_invites::open_encfx_file() {
-                    Ok(Some(contents)) => self.join_payload = contents,
-                    Ok(None) => {}
-                    Err(error) => self.join_error = Some(error),
+                if secondary_action_button(ui, theme, width, UiIcon::Upload, "Import file") {
+                    self.join_mode = Some(JoinMode::File);
+                    self.join_payload.clear();
+                    self.join_password.zeroize();
+                    self.join_pin.zeroize();
+                    self.join_error = None;
+                    match platform_invites::open_encfx_file() {
+                        Ok(Some(contents)) => self.join_payload = contents,
+                        Ok(None) => {}
+                        Err(error) => self.join_error = Some(error),
+                    }
                 }
-            }
-        });
+            });
 
-        ui.add_space(S18);
-        ui.separator();
-        ui.add_space(S16);
+            if changed {
+                drop(profile);
+                self.profile_store.save();
+            }
+            return;
+        }
 
         let mut names: Vec<String> = groups.entries.keys().cloned().collect();
 

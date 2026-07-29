@@ -70,6 +70,9 @@ impl FelraxUi {
                                         ("Marker", UiIcon::MapPin, theme.map.marker)
                                     }
                                     Some(
+                                        felrax_core::felrax_message::feature::Geom::PhosphorIcon(_),
+                                    ) => ("Icon marker", UiIcon::Star, theme.map.marker),
+                                    Some(
                                         felrax_core::felrax_message::feature::Geom::Rectangle(_),
                                     ) => ("Rectangle", UiIcon::Rect, theme.map.drawing),
                                     Some(felrax_core::felrax_message::feature::Geom::Circle(_)) => {
@@ -219,7 +222,17 @@ impl FelraxUi {
                                 Align2::LEFT_CENTER,
                                 click_coordinates.map_or_else(
                                     || "Choose an object to inspect".to_owned(),
-                                    |(lat, lon)| format!("{lat:.6}, {lon:.6}"),
+                                    |(lat, lon)| {
+                                        let format = self
+                                            .profile_store
+                                            .profile()
+                                            .read()
+                                            .settings
+                                            .coordinate_format;
+                                        felrax_core::coordinates::format_coordinates(
+                                            format, lat, lon,
+                                        )
+                                    },
                                 ),
                                 FontId::proportional(S11),
                                 theme.text_muted,

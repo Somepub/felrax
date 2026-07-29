@@ -29,6 +29,9 @@ enum TileSource {
     Local,
 }
 
+pub(crate) const LOCAL_TILES_ID: &str = "tiles_panel_local_tiles";
+pub(crate) const ACTIVE_LOCAL_TILE_ID: &str = "tiles_panel_active_local";
+
 impl TileSource {
     const SEGMENTS: [Segment<Self>; 2] = [
         Segment {
@@ -303,13 +306,37 @@ where
         }
 
         let mut selected_online_tile = None;
+        let current = self.current;
+        let current_local = self.current_local.map(str::to_owned);
+        let source_id = Id::new("tiles_panel_source");
+        let source = std::cell::Cell::new(
+            ui.ctx()
+                .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online)),
+        );
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
             .subtitle("Choose an online or offline basemap")
             .icon(UiIcon::Map)
-            .show(ui, |ui, theme| {
-                selected_online_tile = self.show_body(ui, theme);
-            });
+            .show_with_sticky(
+                ui,
+                50.0,
+                |ui, theme| {
+                    let mut selected_source = source.get();
+                    sticky_tile_controls(
+                        ui,
+                        theme,
+                        &mut selected_source,
+                        current,
+                        current_local.as_deref(),
+                    );
+                    source.set(selected_source);
+                },
+                |ui, theme| {
+                    selected_online_tile = self.show_body(ui, theme, source.get());
+                },
+            );
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(source_id, source.get()));
 
         if response.close_clicked {
             self.menu_state.write().show_tiles_overlay = false;
@@ -335,32 +362,17 @@ where
         }
     }
 
-    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) -> Option<TileSelection> {
-        let source_id = Id::new("tiles_panel_source");
+    fn show_body(
+        &mut self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        source: TileSource,
+    ) -> Option<TileSelection> {
         let selected_tile_id = Id::new("tiles_panel_selected_tile");
-
-        let mut source: TileSource = ui
-            .ctx()
-            .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online));
 
         let selected_tile: BaseTile = ui
             .ctx()
             .data(|data| data.get_temp(selected_tile_id).unwrap_or(self.current));
-
-        ComponentSelection::segmented_control(
-            ui,
-            theme,
-            "tiles_panel_source_segmented",
-            &mut source,
-            &TileSource::SEGMENTS,
-        );
-
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(source_id, source));
-
-        ui.add_space(S12);
-        active_tile_footer(ui, theme, self.current, self.current_local);
-        ui.add_space(S12);
 
         let selected = match source {
             TileSource::Online => self
@@ -399,8 +411,8 @@ where
     }
 
     fn show_local(&self, ui: &mut Ui, theme: UiTheme) -> Option<LocalTileSource> {
-        let local_tiles_id = Id::new("tiles_panel_local_tiles");
-        let active_local_id = Id::new("tiles_panel_active_local");
+        let local_tiles_id = Id::new(LOCAL_TILES_ID);
+        let active_local_id = Id::new(ACTIVE_LOCAL_TILE_ID);
         let adding_id = Id::new("tiles_panel_adding");
 
         let mut local_tiles: Vec<LocalTileSource> = ui.ctx().data_mut(|data| {

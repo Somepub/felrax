@@ -9,8 +9,8 @@ use felrax_core::{
     },
     platform::{
         extensions::android as android_extensions,
-        ime::{init_global, AndroidImeContext, AndroidImeEditableHandler},
-        init_platform, jni, PlatformConfig,
+        ime::{init_global, with_ime, AndroidImeContext, AndroidImeEditableHandler},
+        init_platform, jni as platform_jni, PlatformConfig,
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
@@ -28,7 +28,22 @@ use std::sync::{
 use wgpu::Backends;
 
 static ANDROID_RUNTIME: OnceLock<RuntimeHandle> = OnceLock::new();
+static ANDROID_EGUI_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
 static ANDROID_UI_STARTED: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+) {
+    if let Some(ctx) = ANDROID_EGUI_CONTEXT.get() {
+        ctx.request_repaint();
+    }
+    if let Some(runtime) = ANDROID_RUNTIME.get() {
+        runtime.map().write().redraw();
+        runtime.wake();
+    }
+}
 
 pub struct EguiImeHandler {
     egui_ctx: eframe::egui::Context,
@@ -44,10 +59,31 @@ impl AndroidImeEditableHandler for EguiImeHandler {
     fn text_updated(&self) {
         self.egui_ctx.request_repaint();
     }
+
+    fn perform_editor_action(&self, action: i32) -> bool {
+        const IME_ACTION_DONE: i32 = 6;
+        if action != IME_ACTION_DONE {
+            return false;
+        }
+
+        let _ = with_ime(|ime| {
+            if let Some(key) = ime.active_key() {
+                ime.hide_keyboard(key);
+            }
+        });
+        self.egui_ctx.memory_mut(|memory| {
+            if let Some(focused) = memory.focused() {
+                memory.surrender_focus(focused);
+            }
+        });
+        self.egui_ctx.request_repaint();
+        true
+    }
 }
 
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
+    let startup_started = std::time::Instant::now();
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(LevelFilter::Debug)
@@ -57,8 +93,12 @@ pub fn android_main(app: AndroidApp) {
                     .build(),
             ),
     );
+    log::debug!(
+        "Android startup logger ready elapsed={:?}",
+        startup_started.elapsed()
+    );
 
-    jni::init(&app).expect("Failed to initialize Android JNI");
+    platform_jni::init(&app).expect("Failed to initialize Android JNI");
 
     // winit only permits one Android event loop per process. A foreground
     // service can keep the process alive after the NativeActivity task is
@@ -66,7 +106,7 @@ pub fn android_main(app: AndroidApp) {
     // attempting a second event loop and panicking with RecreationAttempt.
     if ANDROID_UI_STARTED.swap(true, Ordering::AcqRel) {
         log::warn!("Native UI recreation requested in retained process; restarting cleanly");
-        if let Err(err) = jni::with_activity(|env, activity| {
+        if let Err(err) = platform_jni::with_activity(|env, activity| {
             env.call_method(activity, "recoverNativeRecreation", "()V", &[])
                 .map_err(|e| format!("FelraxActivity.recoverNativeRecreation failed: {e:?}"))?;
             Ok(())
@@ -77,8 +117,16 @@ pub fn android_main(app: AndroidApp) {
     }
 
     android_extensions::init(&app).expect("Failed to initialize Android extension JNI");
+    log::debug!(
+        "Android startup JNI ready elapsed={:?}",
+        startup_started.elapsed()
+    );
 
     let _ = init_fonts();
+    log::debug!(
+        "Android startup fonts ready elapsed={:?}",
+        startup_started.elapsed()
+    );
 
     let data_dir = app
         .internal_data_path()
@@ -88,6 +136,10 @@ pub fn android_main(app: AndroidApp) {
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
 
     let runtime = ensure_android_runtime(&app);
+    log::debug!(
+        "Android startup runtime ready elapsed={:?}",
+        startup_started.elapsed()
+    );
 
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
@@ -115,15 +167,25 @@ pub fn android_main(app: AndroidApp) {
         .with_handlers(handlers)
         .with_app_name("Felrax")
         .with_app_builder(move |map_state, cc| {
+            log::debug!(
+                "Android startup graphics ready elapsed={:?}",
+                startup_started.elapsed()
+            );
             init_ime_for_activity(cc.egui_ctx.clone());
+            let _ = ANDROID_EGUI_CONTEXT.set(cc.egui_ctx.clone());
 
-            Box::new(FelraxUi::new(
+            let ui = FelraxUi::new(
                 map_state,
                 runtime_for_app.clone(),
                 cc,
                 tile_cache_dir_for_app.clone(),
                 menu_state.clone(),
-            ))
+            );
+            log::debug!(
+                "Android startup UI ready elapsed={:?}",
+                startup_started.elapsed()
+            );
+            Box::new(ui)
         })
         .init()
         .expect("Couldn't create Android window");
@@ -194,13 +256,14 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
             renderer_handle.clone(),
+            core_state.clone(),
             self_uid,
         )),
     ]
 }
 
 fn init_ime_for_activity(egui_ctx: eframe::egui::Context) {
-    let ime_context = jni::with_activity(|env, activity| {
+    let ime_context = platform_jni::with_activity(|env, activity| {
         AndroidImeContext::new(env, &activity).map_err(|e| format!("AndroidImeContext::new: {e:#}"))
     })
     .ok();

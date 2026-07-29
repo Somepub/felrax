@@ -27,7 +27,7 @@ pub struct LocalTileSource {
     pub size_mb: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum BaseTile {
     Osm,
 

@@ -6,6 +6,7 @@ pub(super) fn show_object_info(
     sender_callsign: &str,
     group_names: &[(GroupId, String)],
     theme: UiTheme,
+    coordinate_format: felrax_core::profile::CoordinateFormat,
 ) {
     let (updated_age, repaint_after) = format_device_last_report(info.updated_at);
     ui.ctx().request_repaint_after(repaint_after);
@@ -89,7 +90,9 @@ pub(super) fn show_object_info(
     ui.add_space(10.0);
 
     match &info.payload {
-        MapObjectPayload::Feature(feature) => show_feature_card(ui, feature, theme),
+        MapObjectPayload::Feature(feature) => {
+            show_feature_card(ui, feature, theme, coordinate_format)
+        }
         MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
             let (last_report, repaint_after) = format_device_last_report(pli.ts);
             ui.ctx().request_repaint_after(repaint_after);
@@ -107,8 +110,17 @@ pub(super) fn show_object_info(
 
                 value_row(ui, theme, "Callsign", &pli.callsign, false);
                 if let Some(pos) = &pli.pos {
-                    copy_row(ui, theme, "Latitude", &format!("{:.7}", pos.lat), true);
-                    copy_row(ui, theme, "Longitude", &format!("{:.7}", pos.lon), true);
+                    copy_row(
+                        ui,
+                        theme,
+                        "Coordinates",
+                        &felrax_core::coordinates::format_coordinates(
+                            coordinate_format,
+                            pos.lat,
+                            pos.lon,
+                        ),
+                        true,
+                    );
                     value_row(
                         ui,
                         theme,
@@ -118,7 +130,14 @@ pub(super) fn show_object_info(
                     );
                     value_row(ui, theme, "Last report", &last_report, false);
                     ui.add_space(6.0);
-                    coordinate_actions(ui, theme, pos.lat, pos.lon, &info.object_id);
+                    coordinate_actions(
+                        ui,
+                        theme,
+                        pos.lat,
+                        pos.lon,
+                        &info.object_id,
+                        coordinate_format,
+                    );
                 } else {
                     value_row(ui, theme, "Coordinates", "—", false);
                 }
@@ -148,6 +167,7 @@ pub(super) fn show_feature_card(
     ui: &mut Ui,
     feature: &felrax_core::felrax_message::Feature,
     theme: UiTheme,
+    coordinate_format: felrax_core::profile::CoordinateFormat,
 ) {
     ComponentLayout::card(ui, theme, |ui| {
         ComponentLayout::section_header(
@@ -163,8 +183,13 @@ pub(super) fn show_feature_card(
         let coordinates = feature.pos.as_ref().map(|pos| (pos.lat, pos.lon));
 
         if let Some(pos) = &feature.pos {
-            copy_row(ui, theme, "Latitude", &format!("{:.7}", pos.lat), true);
-            copy_row(ui, theme, "Longitude", &format!("{:.7}", pos.lon), true);
+            copy_row(
+                ui,
+                theme,
+                "Coordinates",
+                &felrax_core::coordinates::format_coordinates(coordinate_format, pos.lat, pos.lon),
+                true,
+            );
         } else {
             value_row(ui, theme, "Coordinates", "—", false);
         }
@@ -200,6 +225,13 @@ pub(super) fn show_feature_card(
                 value_row(ui, theme, "Geometry", "Military symbol", false);
                 copy_row(ui, theme, "SIDC", &format_sidc(&symbol.sidc), true);
             }
+            Some(Geom::PhosphorIcon(icon)) => {
+                value_row(ui, theme, "Geometry", "Phosphor icon", false);
+                value_row(ui, theme, "Icon", &icon.name, false);
+                if !icon.label.is_empty() {
+                    value_row(ui, theme, "Label", &icon.label, false);
+                }
+            }
             Some(Geom::Milgraphic(graphic)) => {
                 value_row(ui, theme, "Geometry", "Military graphic", false);
                 copy_row(ui, theme, "SIDC", &format_sidc(&graphic.sidc), true);
@@ -215,7 +247,11 @@ pub(super) fn show_feature_card(
                         ui,
                         theme,
                         &format!("Point {}", index + 1),
-                        &format!("{:.7}, {:.7}", point.lat, point.lon),
+                        &felrax_core::coordinates::format_coordinates(
+                            coordinate_format,
+                            point.lat,
+                            point.lon,
+                        ),
                         true,
                     );
                 }
@@ -225,7 +261,7 @@ pub(super) fn show_feature_card(
 
         if let Some((lat, lon)) = coordinates {
             ui.add_space(6.0);
-            coordinate_actions(ui, theme, lat, lon, &feature.uid);
+            coordinate_actions(ui, theme, lat, lon, &feature.uid, coordinate_format);
         }
     });
 

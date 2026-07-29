@@ -6,6 +6,7 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickMarker { .. } => "Dot",
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::PhosphorIconPreset { name, .. } => name,
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             crate::ui::widgets::AddMapDrawing::Rectangle => "Rectangle",
             crate::ui::widgets::AddMapDrawing::Circle => "Circle",
@@ -14,11 +15,16 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
     }
 }
 
-pub(super) fn paint_sidebar_action_preview(ui: &mut Ui, rect: Rect, action: &AddMapAction) {
-    let theme = UiTheme::tactical_dark();
+pub(super) fn paint_sidebar_action_preview(
+    ui: &mut Ui,
+    theme: UiTheme,
+    rect: Rect,
+    action: &AddMapAction,
+) {
     let color = match action {
         AddMapAction::QuickMarker { rgba }
-        | AddMapAction::QuickText { rgba }
+        | AddMapAction::QuickText { rgba, .. }
+        | AddMapAction::PhosphorIconPreset { rgba, .. }
         | AddMapAction::DrawingPreset { rgba, .. } => {
             Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
         }
@@ -29,14 +35,22 @@ pub(super) fn paint_sidebar_action_preview(ui: &mut Ui, rect: Rect, action: &Add
         AddMapAction::QuickMarker { .. } => {
             ui.painter().circle_filled(rect.center(), 5.0, color);
         }
-        AddMapAction::QuickText { .. } => {
+        AddMapAction::QuickText { value, .. } => {
+            let display = if value.trim().is_empty() {
+                "T".to_owned()
+            } else {
+                felrax_core::text::ellipsize(value, 12)
+            };
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "T",
+                display,
                 FontId::proportional(20.0),
                 color,
             );
+        }
+        AddMapAction::PhosphorIconPreset { name, .. } => {
+            crate::ui::components::paint_named_phosphor_icon(ui, rect.center(), name, color, 20.0);
         }
         AddMapAction::DrawingPreset { drawing, fill, .. } => match drawing {
             crate::ui::widgets::AddMapDrawing::Rectangle => {
@@ -118,11 +132,16 @@ pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     let symbol = MilSymbol::with_options(sidc, options);
     let svg = symbol.as_svg();
 
-    let image = rasterize_symbol_rgba(&svg, render_size, render_size, ui.ctx().pixels_per_point())
-        .map(|rendered| {
-            ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
-        })
-        .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
+    let image = rasterize_symbol_rgba_contained(
+        &svg,
+        render_size,
+        render_size,
+        ui.ctx().pixels_per_point(),
+    )
+    .map(|rendered| {
+        ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
+    })
+    .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
 
     let texture = ui.ctx().load_texture(
         format!("smart_sidebar_thumb:{sidc}"),

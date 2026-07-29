@@ -21,9 +21,14 @@ pub(super) fn detail_row(
             } else {
                 ui.horizontal(|ui| {
                     let label_width = (ui.available_width() * 0.31).clamp(92.0, 136.0);
-                    ui.add_sized(
-                        [label_width, 22.0],
-                        Label::new(RichText::new(label).size(12.0).color(theme.text_muted)),
+                    let (label_rect, _) =
+                        ui.allocate_exact_size(vec2(label_width, 22.0), Sense::hover());
+                    ui.painter().text(
+                        label_rect.left_center(),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::proportional(12.0),
+                        theme.text_muted,
                     );
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
@@ -151,7 +156,14 @@ pub(super) fn badge(ui: &mut Ui, theme: UiTheme, text: &str, primary: bool) {
         });
 }
 
-pub(super) fn coordinate_actions(ui: &mut Ui, theme: UiTheme, lat: f64, lon: f64, uid: &str) {
+pub(super) fn coordinate_actions(
+    ui: &mut Ui,
+    theme: UiTheme,
+    lat: f64,
+    lon: f64,
+    uid: &str,
+    format: felrax_core::profile::CoordinateFormat,
+) {
     let available_width = ui.available_width();
     let copy_id = Id::new(("copy_coordinates", uid));
     let copied = copy_feedback_active(ui, copy_id);
@@ -166,7 +178,10 @@ pub(super) fn coordinate_actions(ui: &mut Ui, theme: UiTheme, lat: f64, lon: f64
         ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
         true,
     ) {
-        ui.ctx().copy_text(format!("{lat:.7}, {lon:.7}"));
+        ui.ctx()
+            .copy_text(felrax_core::coordinates::format_coordinates(
+                format, lat, lon,
+            ));
         mark_copied(ui, copy_id);
     }
 }

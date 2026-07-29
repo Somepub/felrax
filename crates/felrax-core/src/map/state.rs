@@ -64,7 +64,8 @@ pub struct MapState {
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
     pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
     pub add_menu_request: Arc<RwLock<Option<MapClickContext>>>,
-    pub empty_map_clicked: Arc<AtomicBool>,
+    pub empty_map_click: Arc<RwLock<Option<MapClickContext>>>,
+    pub manual_location_mode: Arc<AtomicBool>,
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
     pub hidden_object_uids: Arc<RwLock<HashSet<String>>>,
     pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
@@ -86,7 +87,8 @@ impl MapState {
             selection_screen_position: Arc::new(RwLock::new(None)),
             selection_coordinates: Arc::new(RwLock::new(None)),
             add_menu_request: Arc::new(RwLock::new(None)),
-            empty_map_clicked: Arc::new(AtomicBool::new(false)),
+            empty_map_click: Arc::new(RwLock::new(None)),
+            manual_location_mode: Arc::new(AtomicBool::new(false)),
             object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
             hidden_object_uids: Arc::new(RwLock::new(HashSet::default())),
             pending_feature_shares: Arc::new(RwLock::new(VecDeque::new())),
@@ -95,12 +97,20 @@ impl MapState {
 }
 
 impl MapState {
-    pub fn mark_empty_map_clicked(&self) {
-        self.empty_map_clicked.store(true, Ordering::Release);
+    pub fn mark_empty_map_clicked(&self, context: MapClickContext) {
+        *self.empty_map_click.write() = Some(context);
     }
 
-    pub fn take_empty_map_clicked(&self) -> bool {
-        self.empty_map_clicked.swap(false, Ordering::AcqRel)
+    pub fn take_empty_map_clicked(&self) -> Option<MapClickContext> {
+        self.empty_map_click.write().take()
+    }
+
+    pub fn set_manual_location_mode(&self, active: bool) {
+        self.manual_location_mode.store(active, Ordering::Relaxed);
+    }
+
+    pub fn is_manual_location_mode(&self) -> bool {
+        self.manual_location_mode.load(Ordering::Relaxed)
     }
 }
 

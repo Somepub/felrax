@@ -25,6 +25,7 @@ pub enum UiError {
 impl eframe::App for FelraxUi {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.save_map_camera();
+        self.sync_storage();
         eframe::set_value(storage, STORAGE_KEY, &self.get_storage());
     }
 
