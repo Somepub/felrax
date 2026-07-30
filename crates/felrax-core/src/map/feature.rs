@@ -5,7 +5,7 @@ use crate::{
         MapError, MapSymbolSize, lat_lon_to_web_mercator, rasterize_symbol_svg,
         renderer::{LayerType, ShapeFeature, ShapeStyle},
     },
-    milgraphics::{Cp, MilGraphic},
+    milgraphics::{Cp, MilGraphic, MilGraphicOptions},
     milsymbol::{MilSymbol, MilSymbolOptions},
 };
 use galileo::{Color, Map as GalileoMap};
@@ -34,6 +34,7 @@ impl ShapeFeatureBuilder {
     pub fn from_proto(feature: FeatureProto, map: &GalileoMap) -> Result<ShapeFeature, MapError> {
         let geom = feature.geom.ok_or(EnvelopeError::MissingGeometry)?;
 
+        let has_explicit_style = feature.style.is_some();
         let style_msg = feature
             .style
             .unwrap_or_else(|| EnvelopeBuilder::default_style_for_geom(&geom));
@@ -187,8 +188,50 @@ impl ShapeFeatureBuilder {
                     return Err(EnvelopeError::MissingPosition.into());
                 }
 
-                let g_tmp = MilGraphic::new(&graphic.sidc, map_cps.clone());
-                let bb = g_tmp.bbox();
+                let control_bb =
+                    map_cps
+                        .iter()
+                        .fold(crate::milgraphics::BBox::empty(), |mut bounds, point| {
+                            bounds.expand(point.x, point.y);
+                            bounds
+                        });
+                let control_span = control_bb.width().hypot(control_bb.height()).max(1.0);
+                let decoration_world_size = (control_span * 0.0125).clamp(4.0, 25_000.0);
+                let doctrinal_rgba = milgraphic_identity_rgba(&graphic.sidc);
+                let graphic_rgba = if has_explicit_style {
+                    &rgba_msg
+                } else {
+                    &doctrinal_rgba
+                };
+                let stroke = format!(
+                    "#{:02X}{:02X}{:02X}",
+                    graphic_rgba.r as u8, graphic_rgba.g as u8, graphic_rgba.b as u8,
+                );
+                let fill_msg = style_msg.fill_rgba.as_ref();
+                let fill = if style_msg.fill {
+                    fill_msg
+                        .map(|fill| {
+                            format!(
+                                "#{:02X}{:02X}{:02X}",
+                                fill.r as u8, fill.g as u8, fill.b as u8,
+                            )
+                        })
+                        .unwrap_or_else(|| stroke.clone())
+                } else {
+                    String::new()
+                };
+                let options = MilGraphicOptions {
+                    stroke,
+                    fill,
+                    fill_opacity: fill_msg
+                        .map(|fill| (fill.a as f64 / 255.0).clamp(0.0, 1.0))
+                        .unwrap_or(0.2),
+                    stroke_width: decoration_world_size,
+                    font_size: decoration_world_size * 4.0,
+                    ..Default::default()
+                };
+                let rendered = MilGraphic::with_options(&graphic.sidc, map_cps.clone(), options);
+                let bb = rendered.bbox();
 
                 if !bb.x1.is_finite()
                     || !bb.y1.is_finite()
@@ -200,47 +243,10 @@ impl ShapeFeatureBuilder {
                     return Err(FeatureError::InvalidSymbol.into());
                 }
 
-                let local_pts: Vec<Cp> = map_cps
-                    .iter()
-                    .map(|p| Cp::new(p.x - bb.x1, p.y - bb.y1))
-                    .collect();
-
-                let graphic_svg = MilGraphic::new(&graphic.sidc, local_pts);
-
-                let resolution = map.view().resolution();
-                let dpi = map.view().dpi_scale_factor() as f64;
-                let supersample = 4.0;
-
-                let px_w = ((bb.width() / resolution) * dpi * supersample)
-                    .ceil()
-                    .max(32.0) as u32;
-
-                let px_h = ((bb.height() / resolution) * dpi * supersample)
-                    .ceil()
-                    .max(32.0) as u32;
-
-                let px_w = px_w.min(4096);
-                let px_h = px_h.min(4096);
-
-                log::trace!(
-                    "milgraphic sidc={} cps={} bbox={}x{} px={}x{} res={} dpi={}",
-                    graphic.sidc,
-                    map_cps.len(),
-                    bb.width(),
-                    bb.height(),
-                    px_w,
-                    px_h,
-                    resolution,
-                    dpi,
-                );
-
-                let image = rasterize_symbol_svg(
-                    graphic_svg.as_svg(),
-                    px_w,
-                    px_h,
-                    map.view().dpi_scale_factor(),
-                )
-                .ok_or(FeatureError::InvalidSymbol)?;
+                let vector = rendered
+                    .as_vector()
+                    .filter(|vector| !vector.paths.is_empty())
+                    .ok_or(FeatureError::InvalidSymbol)?;
 
                 let map_bl = Point2::new(bb.x1, -bb.y2);
                 let map_tl = Point2::new(bb.x1, -bb.y1);
@@ -249,14 +255,39 @@ impl ShapeFeatureBuilder {
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
-                    style: ShapeStyle::WorldImage {
-                        image,
+                    style: ShapeStyle::MilGraphic {
+                        graphic: std::sync::Arc::new(vector),
+                        stroke_width_points: if has_explicit_style && style_msg.stroke > 0.0 {
+                            style_msg.stroke as f64
+                        } else {
+                            4.0
+                        },
+                        label_size_px: 16.0,
                         corners: [map_bl, map_tl, map_tr, map_br],
                     },
                 })
             }
         }
     }
+}
+
+fn milgraphic_identity_rgba(sidc: &str) -> crate::felrax_message::Rgba {
+    if sidc.starts_with("TG:") || sidc.starts_with("tg:") {
+        return crate::felrax_message::Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        };
+    }
+    let affiliation = sidc.chars().nth(1).unwrap_or('U').to_ascii_uppercase();
+    let (r, g, b) = match affiliation {
+        'F' | 'A' | 'D' | 'M' => (0, 168, 255),
+        'H' | 'S' | 'J' | 'K' => (255, 48, 64),
+        'N' | 'L' => (0, 200, 105),
+        _ => (255, 205, 0),
+    };
+    crate::felrax_message::Rgba { r, g, b, a: 255 }
 }
 
 pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError> {

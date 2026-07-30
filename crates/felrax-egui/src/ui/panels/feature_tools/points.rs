@@ -92,7 +92,7 @@ impl FeatureToolsPanel {
         ui.add_space(22.0);
 
         self.section(ui, theme, "TACTICAL POINTS", |this, ui| {
-            this.graphic_grid(ui, GraphicSidc::ALL_POINTS, this.active_graphic(), theme);
+            this.graphic_grid(ui, GraphicSidc::all_points(), this.active_graphic(), theme);
         });
 
         let active_mode = self.marker_meta.read().mode;

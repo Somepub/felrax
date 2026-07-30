@@ -8,6 +8,7 @@ pub enum MapWidget {
     Favorites,
     MenuToolbar,
     MovingIndicator,
+    PlacementIndicator,
     MapControls,
 }
 
@@ -102,6 +103,8 @@ const DESKTOP_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
+
+const DESKTOP_PLACEMENT_INDICATOR: MapWidgetMargins = DESKTOP_MOVING_INDICATOR;
 
 const DESKTOP_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
     top: 86.0,
@@ -198,6 +201,8 @@ const ANDROID_PORTRAIT_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
+const ANDROID_PORTRAIT_PLACEMENT_INDICATOR: MapWidgetMargins = ANDROID_PORTRAIT_MOVING_INDICATOR;
+
 const ANDROID_LANDSCAPE_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
     top: 16.0,
     right: 0.0,
@@ -215,6 +220,8 @@ const ANDROID_LANDSCAPE_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
+
+const ANDROID_LANDSCAPE_PLACEMENT_INDICATOR: MapWidgetMargins = ANDROID_LANDSCAPE_MOVING_INDICATOR;
 
 const ANDROID_PORTRAIT_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
     top: 70.0,
@@ -242,6 +249,7 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::Desktop, MapWidget::Favorites) => DESKTOP_FAVORITES,
         (MapWidgetLayout::Desktop, MapWidget::MenuToolbar) => DESKTOP_MENU_TOOLBAR,
         (MapWidgetLayout::Desktop, MapWidget::MovingIndicator) => DESKTOP_MOVING_INDICATOR,
+        (MapWidgetLayout::Desktop, MapWidget::PlacementIndicator) => DESKTOP_PLACEMENT_INDICATOR,
         (MapWidgetLayout::Desktop, MapWidget::MapControls) => DESKTOP_MAP_CONTROLS,
         (MapWidgetLayout::AndroidPortrait, MapWidget::Info) => ANDROID_PORTRAIT_INFO,
         (MapWidgetLayout::AndroidPortrait, MapWidget::Loading) => ANDROID_PORTRAIT_LOADING,
@@ -250,6 +258,9 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::AndroidPortrait, MapWidget::MenuToolbar) => ANDROID_PORTRAIT_MENU_TOOLBAR,
         (MapWidgetLayout::AndroidPortrait, MapWidget::MovingIndicator) => {
             ANDROID_PORTRAIT_MOVING_INDICATOR
+        }
+        (MapWidgetLayout::AndroidPortrait, MapWidget::PlacementIndicator) => {
+            ANDROID_PORTRAIT_PLACEMENT_INDICATOR
         }
         (MapWidgetLayout::AndroidPortrait, MapWidget::MapControls) => ANDROID_PORTRAIT_MAP_CONTROLS,
         (MapWidgetLayout::AndroidLandscape, MapWidget::Info) => ANDROID_LANDSCAPE_INFO,
@@ -261,6 +272,9 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         }
         (MapWidgetLayout::AndroidLandscape, MapWidget::MovingIndicator) => {
             ANDROID_LANDSCAPE_MOVING_INDICATOR
+        }
+        (MapWidgetLayout::AndroidLandscape, MapWidget::PlacementIndicator) => {
+            ANDROID_LANDSCAPE_PLACEMENT_INDICATOR
         }
         (MapWidgetLayout::AndroidLandscape, MapWidget::MapControls) => {
             ANDROID_LANDSCAPE_MAP_CONTROLS

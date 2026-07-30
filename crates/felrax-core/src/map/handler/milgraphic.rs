@@ -47,8 +47,15 @@ impl GraphicMeta {
         self.pending.clear();
     }
 
-    fn is_ready(&self) -> bool {
+    pub fn can_finish(&self) -> bool {
         self.pending.len() >= self.state.graphic.min_points()
+    }
+
+    fn accepts_more_points(&self) -> bool {
+        self.state
+            .graphic
+            .placement()
+            .accepts_more_points(self.pending.len())
     }
 }
 
@@ -68,6 +75,18 @@ impl MilGraphicHandler {
 
 impl UserEventHandler for MilGraphicHandler {
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
+        if matches!(event, UserEvent::DoubleClick(_, _)) {
+            let active_variable_graphic = {
+                let meta = self.graphic_meta.read();
+                meta.mode != GraphicMode::None
+                    && meta.state.graphic.placement().max_points.is_none()
+            };
+            if active_variable_graphic {
+                finish_graphic_placement(&self.dispatcher, &self.graphic_meta);
+                return EventPropagation::Stop;
+            }
+        }
+
         let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
@@ -88,48 +107,63 @@ impl UserEventHandler for MilGraphicHandler {
             return EventPropagation::Stop;
         };
 
-        let (ready, sidc, map_points) = {
+        let auto_finish = {
             let mut meta = self.graphic_meta.write();
 
-            meta.pending.push(map_point);
-
-            let ready = meta.is_ready();
-            let sidc = meta.state.graphic.sidc().to_string();
-            let map_points = meta.pending.clone();
-
-            if ready {
-                meta.reset();
-
-                // Keep mode active so the same tactical graphic can be placed again.
-                meta.mode = GraphicMode::Placing;
+            if !meta.accepts_more_points() {
+                return EventPropagation::Stop;
             }
-
-            (ready, sidc, map_points)
-        };
-
-        if !ready {
+            meta.pending.push(map_point);
+            let map_points = meta.pending.clone();
+            let auto_finish = meta
+                .state
+                .graphic
+                .placement()
+                .completes_automatically(meta.pending.len());
+            drop(meta);
             self.dispatcher
                 .dispatch_interaction(InteractionInput::SetDraftPoints { points: map_points });
-
-            return EventPropagation::Stop;
-        }
-
-        self.dispatcher
-            .dispatch_interaction(InteractionInput::SetDraftPoints { points: Vec::new() });
-
-        let control_points: Vec<Point> = map_points
-            .iter()
-            .map(|point| {
-                let (lat, lon) = web_mercator_to_lat_lon(*point);
-                Point { lat, lon }
-            })
-            .collect();
-
-        let Some(first_point) = control_points.first().cloned() else {
-            return EventPropagation::Stop;
+            auto_finish
         };
 
-        let feature = Feature {
+        if auto_finish {
+            finish_graphic_placement(&self.dispatcher, &self.graphic_meta);
+        }
+
+        EventPropagation::Stop
+    }
+}
+
+pub fn finish_graphic_placement(
+    dispatcher: &DispatcherHandle,
+    graphic_meta: &GraphicMetaHandle,
+) -> bool {
+    let (sidc, map_points) = {
+        let mut meta = graphic_meta.write();
+        if meta.mode == GraphicMode::None || !meta.can_finish() {
+            return false;
+        }
+        let result = (
+            meta.state.graphic.sidc().to_owned(),
+            std::mem::take(&mut meta.pending),
+        );
+        meta.mode = GraphicMode::Placing;
+        result
+    };
+
+    dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
+    let control_points = map_points
+        .iter()
+        .map(|point| {
+            let (lat, lon) = web_mercator_to_lat_lon(*point);
+            Point { lat, lon }
+        })
+        .collect::<Vec<_>>();
+    let Some(first_point) = control_points.first().cloned() else {
+        return false;
+    };
+    dispatcher.dispatch_feature(FeatureInput::Add {
+        feature: Feature {
             uid: short!().to_string(),
             pos: Some(first_point),
             geom: Some(Geom::Milgraphic(MilGraphic {
@@ -137,13 +171,9 @@ impl UserEventHandler for MilGraphicHandler {
                 control_points,
             })),
             ..Default::default()
-        };
-
-        self.dispatcher
-            .dispatch_feature(FeatureInput::Add { feature });
-
-        EventPropagation::Stop
-    }
+        },
+    });
+    true
 }
 
 pub fn create_graphic_handler(

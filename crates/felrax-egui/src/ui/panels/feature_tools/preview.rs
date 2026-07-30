@@ -394,72 +394,126 @@ pub(super) fn paint_milgraphic_tool_preview(
     ui: &Ui,
     rect: Rect,
     sidc: &str,
-    label: &str,
-    min_points: usize,
+    _label: &str,
+    _min_points: usize,
     color: Color32,
 ) {
-    let painter = ui.painter();
-    let stroke = Stroke::new(1.6, color);
-    if min_points == 1 {
-        if sidc.contains("PT") {
-            painter.circle_stroke(rect.center(), 7.0, stroke);
-            painter.hline(rect.x_range(), rect.center().y, stroke);
-            painter.vline(rect.center().x, rect.y_range(), stroke);
-        } else if sidc.contains("POI") {
-            painter.circle_stroke(rect.center_top() + vec2(0.0, 7.0), 4.0, stroke);
-            painter.line_segment(
-                [rect.center() - vec2(0.0, 2.0), rect.center_bottom()],
-                stroke,
-            );
-        } else {
-            let c = rect.center();
-            painter.circle_stroke(c, 8.0, stroke);
-            painter.line_segment([c - vec2(7.0, 4.0), c + vec2(7.0, 4.0)], stroke);
-            painter.line_segment([c + vec2(7.0, -4.0), c - vec2(7.0, 4.0)], stroke);
-        }
+    if !ui.clip_rect().intersects(rect) {
         return;
     }
 
-    if min_points >= 3 {
-        let area = vec![
-            pos2(rect.left() + 2.0, rect.bottom() - 4.0),
-            pos2(rect.left() + 6.0, rect.top() + 3.0),
-            pos2(rect.right() - 3.0, rect.top() + 6.0),
-            pos2(rect.right() - 1.0, rect.bottom() - 3.0),
-        ];
-        painter.add(Shape::convex_polygon(
-            area,
-            color.gamma_multiply(0.12),
-            stroke,
-        ));
-        let abbreviation = label
-            .split_whitespace()
-            .filter_map(|part| part.chars().next())
-            .take(2)
-            .collect::<String>();
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            abbreviation,
-            FontId::proportional(7.0),
-            color,
+    let cache_id = Id::new(("feature_tools_milgraphic_vector_preview", sidc));
+    let preview = ui
+        .ctx()
+        .data(|data| data.get_temp::<std::sync::Arc<ToolGraphicPreview>>(cache_id))
+        .or_else(|| {
+            let preview = std::sync::Arc::new(build_tool_graphic_preview(sidc)?);
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(cache_id, preview.clone()));
+            Some(preview)
+        });
+    let Some(preview) = preview else {
+        ui.painter().line_segment(
+            [rect.left_bottom(), rect.right_top()],
+            Stroke::new(1.5, color),
         );
         return;
-    }
+    };
 
-    let points = vec![
-        pos2(rect.left() + 1.0, rect.bottom() - 4.0),
-        pos2(rect.center().x - 2.0, rect.top() + 5.0),
-        pos2(rect.right() - 1.0, rect.center().y - 2.0),
-    ];
-    painter.add(Shape::line(points.clone(), stroke));
-    if sidc.contains("AAA") || sidc.contains("DAT") {
-        let tip = *points.last().unwrap_or(&rect.right_center());
-        painter.line_segment([tip, tip - vec2(6.0, 4.0)], stroke);
-        painter.line_segment([tip, tip - vec2(5.0, -5.0)], stroke);
-    } else if sidc.contains("GLF") {
-        for point in points {
-            painter.circle_stroke(point, 2.0, Stroke::new(1.0, color));
+    let canvas = rect.shrink(1.0);
+    for path in &preview.paths {
+        let points = path
+            .points
+            .iter()
+            .map(|point| {
+                pos2(
+                    canvas.left() + point.x * canvas.width(),
+                    canvas.top() + point.y * canvas.height(),
+                )
+            })
+            .collect::<Vec<_>>();
+        if points.len() < 2 {
+            continue;
+        }
+        if path.closed && path.filled && points.len() >= 3 {
+            ui.painter().add(Shape::convex_polygon(
+                points,
+                color.gamma_multiply(0.16),
+                Stroke::new(1.25, color),
+            ));
+        } else if path.closed {
+            ui.painter()
+                .add(Shape::closed_line(points, Stroke::new(1.25, color)));
+        } else {
+            ui.painter()
+                .add(Shape::line(points, Stroke::new(1.25, color)));
         }
     }
+}
+
+#[derive(Clone)]
+struct ToolGraphicPath {
+    points: Vec<egui::Pos2>,
+    closed: bool,
+    filled: bool,
+}
+
+#[derive(Clone)]
+struct ToolGraphicPreview {
+    paths: Vec<ToolGraphicPath>,
+}
+
+fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
+    use felrax_core::milgraphics::{Cp, GraphicKind, MilGraphic as RenderMilGraphic};
+
+    let graphic = GraphicSidc::from_code(sidc)?;
+    let points = match graphic.kind() {
+        GraphicKind::Point => vec![Cp::new(0.0, 0.0), Cp::new(100.0, 0.0)],
+        GraphicKind::Line => vec![
+            Cp::new(-100.0, 20.0),
+            Cp::new(0.0, -20.0),
+            Cp::new(100.0, 20.0),
+        ],
+        GraphicKind::Area => vec![
+            Cp::new(0.0, -100.0),
+            Cp::new(95.0, -31.0),
+            Cp::new(59.0, 81.0),
+            Cp::new(-59.0, 81.0),
+            Cp::new(-95.0, -31.0),
+        ],
+    };
+    let rendered = RenderMilGraphic::new(sidc, points);
+    let bounds = rendered.bbox();
+    let width = bounds.width();
+    let height = bounds.height();
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+
+    let vector = rendered.as_vector()?;
+    let scale = (1.0 / width).min(1.0 / height) as f32;
+    let drawn_width = width as f32 * scale;
+    let drawn_height = height as f32 * scale;
+    let offset_x = (1.0 - drawn_width) * 0.5;
+    let offset_y = (1.0 - drawn_height) * 0.5;
+    let mut paths = Vec::new();
+    for path in vector.paths {
+        for contour in path.contours {
+            paths.push(ToolGraphicPath {
+                points: contour
+                    .points
+                    .into_iter()
+                    .map(|point| {
+                        pos2(
+                            offset_x + (point.0 - bounds.x1) as f32 * scale,
+                            offset_y + (point.1 - bounds.y1) as f32 * scale,
+                        )
+                    })
+                    .collect(),
+                closed: contour.closed,
+                filled: path.fill.is_some() || path.hatch,
+            });
+        }
+    }
+    (!paths.is_empty()).then_some(ToolGraphicPreview { paths })
 }

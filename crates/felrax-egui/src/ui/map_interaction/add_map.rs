@@ -431,10 +431,5 @@ fn quick_feature_style(rgba: [u8; 4], fill: bool, stroke_width: f32) -> Style {
 }
 
 fn graphic_sidc_from_code(sidc: &str) -> Option<GraphicSidc> {
-    GraphicSidc::ALL_POINTS
-        .iter()
-        .chain(GraphicSidc::ALL_LINES)
-        .chain(GraphicSidc::ALL_AREAS)
-        .copied()
-        .find(|graphic| graphic.sidc() == sidc)
+    GraphicSidc::from_code(sidc)
 }
