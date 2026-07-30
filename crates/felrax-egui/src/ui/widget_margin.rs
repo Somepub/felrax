@@ -98,7 +98,7 @@ const DESKTOP_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     top: 6.0,
     right: 0.0,
     bottom: 0.0,
-    left: 0.0,
+    left: 40.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
@@ -193,7 +193,7 @@ const ANDROID_PORTRAIT_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     top: 6.0,
     right: 0.0,
     bottom: 0.0,
-    left: 36.0,
+    left: 40.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
@@ -211,7 +211,7 @@ const ANDROID_LANDSCAPE_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     top: 6.0,
     right: 0.0,
     bottom: 0.0,
-    left: 36.0,
+    left: 40.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
