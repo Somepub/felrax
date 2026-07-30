@@ -131,6 +131,9 @@ impl Info {
                             self.data_row(ui, theme, "SPD", &values.2, compact);
                             self.data_row(ui, theme, "ALT", &values.3, compact);
                         });
+                        if !compact {
+                            ui.add_space(5.0);
+                        }
                         status_clicked
                     })
                     .inner

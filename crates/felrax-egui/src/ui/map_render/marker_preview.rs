@@ -70,20 +70,12 @@ impl FelraxUi {
                 );
             }
             MarkerMode::Text => {
-                let display = if meta.text_value.is_empty() {
-                    "T".to_owned()
-                } else {
-                    felrax_core::text::ellipsize(
-                        &meta.text_value,
-                        felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-                    )
-                };
-                ui.painter().text(
+                ComponentIcons::paint(
+                    ui,
                     pointer,
-                    Align2::CENTER_CENTER,
-                    display,
-                    FontId::proportional(meta.text_size.points()),
+                    UiIcon::Text,
                     theme.map.preview_text,
+                    MapSymbolSize::FeatureMilSymbol.points() * 0.75,
                 );
             }
             MarkerMode::MilSymbol => {

@@ -30,6 +30,18 @@ impl GpsReceiver for MapController {
             return Ok(ControllerResult::unchanged());
         }
 
+        let manual_position_changed = {
+            let state = self.map_state.read();
+            state.current_gps.read().as_ref().is_some_and(|previous| {
+                gps.origin == crate::platform::gps::GpsOrigin::Manual
+                    && previous.origin == crate::platform::gps::GpsOrigin::Manual
+                    && (previous.latitude != gps.latitude || previous.longitude != gps.longitude)
+            })
+        };
+        if manual_position_changed {
+            self.last_pli_broadcast_at = None;
+        }
+
         {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(gps.clone());
