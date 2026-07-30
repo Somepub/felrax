@@ -27,6 +27,7 @@ pub use handler::{
     DrawMode, DrawingHandler, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerHandler,
     MarkerLabelSize, MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler,
     create_draw_handler, create_graphic_handler, create_marker_handler, create_selection_handler,
+    finish_graphic_placement,
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
 pub(crate) use persistence::LocalMapStore;

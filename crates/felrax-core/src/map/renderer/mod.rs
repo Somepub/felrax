@@ -422,8 +422,9 @@ impl MapRenderer {
             }
 
             for (feature_id, feature) in read.features().iter() {
-                let ShapeStyle::WorldImage { corners, .. } = &feature.style else {
-                    continue;
+                let corners = match &feature.style {
+                    ShapeStyle::MilGraphic { corners, .. } => corners,
+                    _ => continue,
                 };
                 let screen_corners = corners
                     .iter()

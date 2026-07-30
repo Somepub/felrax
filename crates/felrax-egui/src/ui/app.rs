@@ -11,7 +11,8 @@ use crate::{
         state::{UiState, UiStateHandle},
         widgets::{
             Chat, FavoritesWidget, FavoritesWidgetResult, GroupSendWidget, Info, LoadingIndicator,
-            MapControls, MenuToolbar, MovingObjectIndicator, ScaleBar,
+            MapControls, MenuToolbar, MilGraphicPlacementAction, MilGraphicPlacementIndicator,
+            MovingObjectIndicator, ScaleBar,
         },
     },
     util::polling,
@@ -23,7 +24,8 @@ use eframe::{
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{
-        FeatureInput, MaintenanceInput, MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon,
+        FeatureInput, GraphicMode, InteractionInput, MaintenanceInput, MapClickContext,
+        MarkerStateHandle, finish_graphic_placement, web_mercator_to_lat_lon,
     },
     platform::extensions::ExtensionManager,
     platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle},
@@ -402,6 +404,51 @@ impl FelraxUi {
                 .map_state()
                 .read()
                 .set_manual_location_mode(false);
+        } else {
+            let graphic_meta = self.runtime.map_state().read().graphic_meta.clone();
+            let placement = {
+                let meta = graphic_meta.read();
+                (meta.mode != GraphicMode::None).then(|| {
+                    (
+                        meta.state.graphic.label().to_owned(),
+                        meta.pending.len(),
+                        meta.state.graphic.min_points(),
+                        meta.can_finish(),
+                    )
+                })
+            };
+            if let Some((name, point_count, min_points, can_finish)) = placement {
+                match MilGraphicPlacementIndicator::show(
+                    ui,
+                    &name,
+                    point_count,
+                    min_points,
+                    can_finish,
+                    MenuToolbar::map_rect(ui.ctx()),
+                ) {
+                    MilGraphicPlacementAction::None => {}
+                    MilGraphicPlacementAction::Undo => {
+                        let points = {
+                            let mut meta = graphic_meta.write();
+                            meta.pending.pop();
+                            meta.pending.clone()
+                        };
+                        dispatcher
+                            .dispatch_interaction(InteractionInput::SetDraftPoints { points });
+                    }
+                    MilGraphicPlacementAction::Finish => {
+                        finish_graphic_placement(&dispatcher, &graphic_meta);
+                    }
+                    MilGraphicPlacementAction::Cancel => {
+                        {
+                            let mut meta = graphic_meta.write();
+                            meta.mode = GraphicMode::None;
+                            meta.reset();
+                        }
+                        dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
+                    }
+                }
+            }
         }
 
         let panel_open = self.menu_state.read().active_panel().is_some();

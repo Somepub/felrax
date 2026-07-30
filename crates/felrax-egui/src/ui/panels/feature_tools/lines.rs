@@ -51,7 +51,7 @@ impl FeatureToolsPanel {
         ui.add_space(22.0);
 
         self.section(ui, theme, "TACTICAL LINES", |this, ui| {
-            this.graphic_grid(ui, GraphicSidc::ALL_LINES, this.active_graphic(), theme);
+            this.graphic_grid(ui, GraphicSidc::all_lines(), this.active_graphic(), theme);
         });
 
         if self.drawing.read().mode != DrawMode::None {

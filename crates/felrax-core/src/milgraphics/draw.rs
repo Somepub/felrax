@@ -60,7 +60,7 @@ pub fn emit_label(out: &mut String, x: f64, y: f64, text: &str, opts: &MilGraphi
          font-size=\"{}\" font-family=\"Noto Sans\" font-weight=\"bold\" \
          fill=\"{}\">{}</text>",
         opts.font_size,
-        esc(&opts.stroke),
+        "#000000",
         esc(text)
     );
 }
@@ -87,31 +87,6 @@ pub fn polygon_d(pts: &[Cp]) -> String {
     let mut d = polyline_d(pts);
     d.push_str(" Z");
     d
-}
-
-pub fn arrowhead_d(tip: Cp, angle: f64, half_w: f64, depth: f64) -> String {
-    let base = tip.offset(angle + std::f64::consts::PI, depth);
-    let left = base.offset(angle + std::f64::consts::FRAC_PI_2, half_w);
-    let right = base.offset(angle - std::f64::consts::FRAC_PI_2, half_w);
-    format!(
-        "M {},{} L {},{} L {},{} Z",
-        tip.x, tip.y, left.x, left.y, right.x, right.y
-    )
-}
-
-pub fn arrow_filled(out: &mut String, from: Cp, to: Cp, opts: &MilGraphicOptions) {
-    let angle = from.angle_to(&to);
-    let hw = opts.stroke_width * 3.0;
-    let depth = opts.stroke_width * 5.0;
-    let d = arrowhead_d(to, angle, hw, depth);
-    let _ = write!(
-        out,
-        "<path d=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>",
-        d,
-        esc(&opts.stroke),
-        esc(&opts.stroke),
-        opts.stroke_width
-    );
 }
 
 pub fn line_length(pts: &[Cp]) -> f64 {
@@ -161,15 +136,5 @@ pub fn polygon(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mu
         return;
     }
     emit_path(out, &polygon_d(pts), opts);
-    bbox.expand_pts(pts);
-}
-
-pub fn arrow_line(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
-    if pts.len() < 2 {
-        return;
-    }
-    emit_path_stroked(out, &polyline_d(pts), opts);
-    let n = pts.len();
-    arrow_filled(out, pts[n - 2], pts[n - 1], opts);
     bbox.expand_pts(pts);
 }
