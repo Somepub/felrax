@@ -322,16 +322,6 @@ impl FelraxUi {
             empty_map_click = None;
         }
 
-        if self.manual_location_placement
-            && current_gps
-                .read()
-                .as_ref()
-                .is_some_and(|gps| gps.origin == GpsOrigin::Device)
-        {
-            self.manual_location_placement = false;
-            map_state_handle.read().set_manual_location_mode(false);
-        }
-
         if empty_map_click.is_some() || add_menu_request.is_some() {
             self.object_info.close();
         }
@@ -509,6 +499,7 @@ impl FelraxUi {
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {
+        self.settings.set_device_location_enabled(false);
         dispatcher.dispatch_gps(GpsLocation {
             latitude: context.latitude,
             longitude: context.longitude,

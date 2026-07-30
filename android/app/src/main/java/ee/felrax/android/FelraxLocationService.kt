@@ -14,11 +14,13 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 class FelraxLocationService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private companion object {
         const val NOTIF_CHANNEL_ID = "felrax_location"
@@ -30,6 +32,7 @@ class FelraxLocationService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+        acquireRuntimeWakeLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,6 +89,7 @@ class FelraxLocationService : Service() {
         } catch (t: Throwable) {
             Log.w(TAG, "stopForeground failed: ${t.message}", t)
         }
+        releaseRuntimeWakeLock()
         super.onDestroy()
     }
 
@@ -170,6 +174,40 @@ class FelraxLocationService : Service() {
                 Thread.sleep(150L)
                 android.os.Process.killProcess(android.os.Process.myPid())
             }.start()
+        }
+    }
+
+    private fun acquireRuntimeWakeLock() {
+        if (wakeLock?.isHeld == true) {
+            return
+        }
+
+        try {
+            wakeLock =
+                (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "$packageName:background-runtime",
+                    )
+                    .apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+            Log.i(TAG, "Background runtime wake lock acquired")
+        } catch (t: Throwable) {
+            wakeLock = null
+            Log.e(TAG, "Unable to acquire background runtime wake lock: ${t.message}", t)
+        }
+    }
+
+    private fun releaseRuntimeWakeLock() {
+        try {
+            wakeLock?.takeIf { it.isHeld }?.release()
+            Log.i(TAG, "Background runtime wake lock released")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to release background runtime wake lock: ${t.message}", t)
+        } finally {
+            wakeLock = null
         }
     }
 

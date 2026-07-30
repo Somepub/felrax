@@ -111,6 +111,20 @@ impl SettingsPanel {
         self.open_sections
     }
 
+    pub(crate) fn set_device_location_enabled(&self, enabled: bool) {
+        let settings = {
+            let profile_handle = self.profile_store.profile();
+            let mut profile = profile_handle.write();
+            if profile.settings.location_enabled == enabled {
+                return;
+            }
+            profile.settings.location_enabled = enabled;
+            profile.settings.clone()
+        };
+        self.apply_location_settings(&settings);
+        self.profile_store.save();
+    }
+
     fn apply_location_settings(&self, settings: &felrax_core::profile::Settings) {
         let Some(gps) = &self.gps else {
             return;
