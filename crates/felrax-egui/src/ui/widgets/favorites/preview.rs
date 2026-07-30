@@ -35,19 +35,8 @@ pub(super) fn paint_sidebar_action_preview(
         AddMapAction::QuickMarker { .. } => {
             ui.painter().circle_filled(rect.center(), 5.0, color);
         }
-        AddMapAction::QuickText { value, .. } => {
-            let display = if value.trim().is_empty() {
-                "T".to_owned()
-            } else {
-                felrax_core::text::ellipsize(value, 12)
-            };
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                display,
-                FontId::proportional(20.0),
-                color,
-            );
+        AddMapAction::QuickText { .. } => {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::Text, color, 20.0);
         }
         AddMapAction::PhosphorIconPreset { name, .. } => {
             crate::ui::components::paint_named_phosphor_icon(ui, rect.center(), name, color, 20.0);

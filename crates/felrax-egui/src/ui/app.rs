@@ -404,6 +404,14 @@ impl FelraxUi {
             if MovingObjectIndicator::show(ui, &name, MenuToolbar::map_rect(ui.ctx())) {
                 self.pending_feature_move = None;
             }
+        } else if self.manual_location_placement
+            && MovingObjectIndicator::show(ui, &identity.callsign, MenuToolbar::map_rect(ui.ctx()))
+        {
+            self.manual_location_placement = false;
+            self.runtime
+                .map_state()
+                .read()
+                .set_manual_location_mode(false);
         }
 
         let panel_open = self.menu_state.read().active_panel().is_some();

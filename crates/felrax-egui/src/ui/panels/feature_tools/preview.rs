@@ -284,19 +284,13 @@ pub(super) fn paint_feature_preview(
                 Stroke::new(1.0, color.gamma_multiply(0.5)),
             );
         }
-        AddMapAction::QuickText { value, size, .. } => {
-            let configured = felrax_core::map::MarkerLabelSize::from_wire_value(*size).points();
-            let display = if value.trim().is_empty() {
-                "T".to_owned()
-            } else {
-                felrax_core::text::ellipsize(value, felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS)
-            };
-            painter.text(
+        AddMapAction::QuickText { .. } => {
+            ComponentIcons::paint(
+                ui,
                 rect.center(),
-                Align2::CENTER_CENTER,
-                display,
-                FontId::proportional(configured.min(extent * 0.68).max(8.0)),
+                UiIcon::Text,
                 color,
+                (extent * 0.58).clamp(14.0, 34.0),
             );
         }
         AddMapAction::PhosphorIconPreset {

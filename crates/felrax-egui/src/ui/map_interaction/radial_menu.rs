@@ -176,7 +176,7 @@ impl FelraxUi {
             target,
             feature_to_send.is_some(),
             editable_feature.is_some(),
-            owned_movable_feature.is_some(),
+            is_self || owned_movable_feature.is_some(),
         );
         let radial_id = Id::new(("map_radial_menu", uid.as_str()));
         let coordinate_format = self
@@ -262,6 +262,14 @@ impl FelraxUi {
             }
             Some(RadialAction::Move) if owned_movable_feature.is_some() => {
                 self.pending_feature_move = Some(uid.clone());
+                true
+            }
+            Some(RadialAction::Move) if is_self => {
+                self.pending_feature_move = None;
+                self.manual_location_placement = true;
+                map_state.read().set_manual_location_mode(true);
+                self.add_map_context = None;
+                self.add_map_flow = AddMapFlow::Radial;
                 true
             }
             Some(_) => false,
