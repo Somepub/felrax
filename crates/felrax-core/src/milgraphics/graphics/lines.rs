@@ -88,8 +88,50 @@ pub fn axis_of_advance(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, b
     if pts.len() < 2 {
         return;
     }
-    let radius = opts.stroke_width * 5.0;
-    let depth = radius * 3.0;
+    let radius = arrow_radius(pts, opts);
+    solid_arrow(pts, radius, opts, out, bbox);
+    if let Some(ref lbl) = opts.label {
+        let mid = pts[pts.len() / 2];
+        emit_label(out, mid.x, mid.y - radius * 2.0, lbl, opts);
+    }
+}
+
+pub fn direction_of_attack(
+    pts: &[Cp],
+    opts: &MilGraphicOptions,
+    out: &mut String,
+    bbox: &mut BBox,
+) {
+    if pts.len() < 2 {
+        return;
+    }
+    let radius = arrow_radius(pts, opts);
+    solid_arrow(pts, radius, opts, out, bbox);
+}
+
+pub fn boundary(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
+    if pts.len() < 2 {
+        return;
+    }
+    let mut bdy = opts.clone();
+    bdy.dasharray = "1,12,8,12".into();
+    emit_path_stroked(out, &polyline_d(pts), &bdy);
+    bbox.expand_pts(pts);
+    endpoint_labels(pts, opts.label.as_deref().unwrap_or("BDY"), opts, out, bbox);
+}
+
+fn arrow_radius(pts: &[Cp], opts: &MilGraphicOptions) -> f64 {
+    (line_length(pts) * 0.045).max(opts.stroke_width * 4.0).min(120.0)
+}
+
+fn solid_arrow(
+    pts: &[Cp],
+    radius: f64,
+    opts: &MilGraphicOptions,
+    out: &mut String,
+    bbox: &mut BBox,
+) {
+    let depth = radius * 2.5;
     let n = pts.len();
     let angle = pts[n - 2].angle_to(&pts[n - 1]);
     let tip = pts[n - 1];
@@ -105,56 +147,22 @@ pub fn axis_of_advance(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, b
 
     let left_base = body_end.offset(angle + std::f64::consts::FRAC_PI_2, radius);
     let right_base = body_end.offset(angle - std::f64::consts::FRAC_PI_2, radius);
+    let wing_flare = radius * 2.0;
     let left_wing = body_end
-        .offset(angle + std::f64::consts::PI, radius)
-        .offset(angle + std::f64::consts::FRAC_PI_2, radius * 2.2);
+        .offset(angle + std::f64::consts::PI, radius * 0.3)
+        .offset(angle + std::f64::consts::FRAC_PI_2, radius + wing_flare);
     let right_wing = body_end
-        .offset(angle + std::f64::consts::PI, radius)
-        .offset(angle - std::f64::consts::FRAC_PI_2, radius * 2.2);
+        .offset(angle + std::f64::consts::PI, radius * 0.3)
+        .offset(angle - std::f64::consts::FRAC_PI_2, radius + wing_flare);
     let head = [left_base, left_wing, tip, right_wing, right_base];
     emit_path_stroked(out, &polyline_d(&head), opts);
+    if !opts.fill.is_empty() {
+        emit_path(out, &polygon_d(&head), opts);
+    }
 
     bbox.expand_pts(&left);
     bbox.expand_pts(&right);
     bbox.expand_pts(&head);
-    if let Some(ref lbl) = opts.label {
-        let mid = pts[pts.len() / 2];
-        emit_label(out, mid.x, mid.y - opts.stroke_width * 2.0, lbl, opts);
-    }
-}
-
-pub fn direction_of_attack(
-    pts: &[Cp],
-    opts: &MilGraphicOptions,
-    out: &mut String,
-    bbox: &mut BBox,
-) {
-    if pts.len() < 2 {
-        return;
-    }
-    emit_path_stroked(out, &polyline_d(pts), opts);
-    let n = pts.len();
-    let tip = pts[n - 1];
-    let angle = pts[n - 2].angle_to(&tip);
-    let depth = opts.stroke_width * 8.0;
-    let half_width = opts.stroke_width * 5.0;
-    let base = tip.offset(angle + std::f64::consts::PI, depth);
-    let left = base.offset(angle + std::f64::consts::FRAC_PI_2, half_width);
-    let right = base.offset(angle - std::f64::consts::FRAC_PI_2, half_width);
-    emit_path_stroked(out, &polyline_d(&[left, tip, right]), opts);
-    bbox.expand_pts(pts);
-    bbox.expand_pts(&[left, right]);
-}
-
-pub fn boundary(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
-    if pts.len() < 2 {
-        return;
-    }
-    let mut bdy = opts.clone();
-    bdy.dasharray = "1,12,8,12".into();
-    emit_path_stroked(out, &polyline_d(pts), &bdy);
-    bbox.expand_pts(pts);
-    endpoint_labels(pts, opts.label.as_deref().unwrap_or("BDY"), opts, out, bbox);
 }
 
 fn semicircle_wave(pts: &[Cp], target_wavelength: f64, amplitude: f64, flip: bool) -> Vec<Cp> {

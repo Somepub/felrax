@@ -30,6 +30,11 @@ pub enum RenderEvent {
     TickPli,
     SetDraftPoints {
         points: Vec<Point2>,
+        draft_graphic_sidc: Option<String>,
+        draft_graphic_label: Option<String>,
+        draft_graphic_stroke: Option<String>,
+        draft_graphic_fill: Option<String>,
+        draft_graphic_stroke_width: Option<f32>,
     },
     ClearDraftPoints,
 }

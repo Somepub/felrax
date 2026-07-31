@@ -59,6 +59,11 @@ pub enum InteractionInput {
     },
     SetDraftPoints {
         points: Vec<Point2>,
+        graphic_sidc: Option<String>,
+        graphic_label: Option<String>,
+        graphic_stroke: Option<String>,
+        graphic_fill: Option<String>,
+        graphic_stroke_width: Option<f32>,
     },
     ClearDraftPoints,
 }
@@ -478,11 +483,25 @@ impl MapController {
                 })
             }
 
-            InteractionInput::SetDraftPoints { points } => {
+            InteractionInput::SetDraftPoints {
+                points,
+                graphic_sidc,
+                graphic_label,
+                graphic_stroke,
+                graphic_fill,
+                graphic_stroke_width,
+            } => {
                 self.renderer.write().render(
                     map,
                     &self.map_state,
-                    RenderEvent::SetDraftPoints { points },
+                    RenderEvent::SetDraftPoints {
+                        points,
+                        draft_graphic_sidc: graphic_sidc,
+                        draft_graphic_label: graphic_label,
+                        draft_graphic_stroke: graphic_stroke,
+                        draft_graphic_fill: graphic_fill,
+                        draft_graphic_stroke_width: graphic_stroke_width,
+                    },
                 )?;
 
                 Ok(ControllerResult {

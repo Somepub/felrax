@@ -58,9 +58,9 @@ pub fn emit_label(out: &mut String, x: f64, y: f64, text: &str, opts: &MilGraphi
         out,
         "<text x=\"{x}\" y=\"{y}\" text-anchor=\"middle\" \
          font-size=\"{}\" font-family=\"Noto Sans\" font-weight=\"bold\" \
-         fill=\"{}\">{}</text>",
+         fill=\"white\" stroke=\"#1a1a1a\" stroke-width=\"2\" \
+         paint-order=\"stroke fill\">{}</text>",
         opts.font_size,
-        "#000000",
         esc(text)
     );
 }

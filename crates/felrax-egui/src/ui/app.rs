@@ -445,7 +445,14 @@ impl FelraxUi {
                             meta.pending.clone()
                         };
                         dispatcher
-                            .dispatch_interaction(InteractionInput::SetDraftPoints { points });
+                            .dispatch_interaction(InteractionInput::SetDraftPoints {
+                                points,
+                                graphic_sidc: None,
+                                graphic_label: None,
+                                graphic_stroke: None,
+                                graphic_fill: None,
+                                graphic_stroke_width: None,
+                            });
                     }
                     MilGraphicPlacementAction::Finish => {
                         finish_graphic_placement(&dispatcher, &graphic_meta);

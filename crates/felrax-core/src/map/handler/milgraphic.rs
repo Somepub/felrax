@@ -115,6 +115,11 @@ impl UserEventHandler for MilGraphicHandler {
             }
             meta.pending.push(map_point);
             let map_points = meta.pending.clone();
+            let graphic_sidc = meta.state.graphic.sidc().to_owned();
+            let graphic_label = meta.state.label.clone();
+            let graphic_stroke = meta.state.stroke.clone();
+            let graphic_fill = meta.state.fill.clone();
+            let graphic_stroke_width = meta.state.stroke_width;
             let auto_finish = meta
                 .state
                 .graphic
@@ -122,7 +127,14 @@ impl UserEventHandler for MilGraphicHandler {
                 .completes_automatically(meta.pending.len());
             drop(meta);
             self.dispatcher
-                .dispatch_interaction(InteractionInput::SetDraftPoints { points: map_points });
+                .dispatch_interaction(InteractionInput::SetDraftPoints {
+                    points: map_points,
+                    graphic_sidc: Some(graphic_sidc),
+                    graphic_label: Some(graphic_label),
+                    graphic_stroke: Some(graphic_stroke),
+                    graphic_fill: if graphic_fill.is_empty() { None } else { Some(graphic_fill) },
+                    graphic_stroke_width: Some(graphic_stroke_width),
+                });
             auto_finish
         };
 
