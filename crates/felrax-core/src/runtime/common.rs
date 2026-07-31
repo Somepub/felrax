@@ -2,7 +2,7 @@ use super::RuntimeShared;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
 use log::{error, trace};
-use std::time::Duration;
+use web_time::Duration;
 use web_time::Instant;
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);

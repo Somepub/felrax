@@ -4,7 +4,7 @@ use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geo::{NewGeoPoint as _, impls::GeoPoint2d},
 };
-use std::time::Duration;
+use web_time::Duration;
 
 const PANEL_FOCUS_DURATION: Duration = Duration::from_millis(350);
 #[cfg(not(any(target_os = "android", feature = "android-preview")))]

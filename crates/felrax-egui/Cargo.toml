@@ -22,16 +22,10 @@ parking_lot = { workspace = true }
 web-time = { workspace = true }
 prost-types = { workspace = true }
 thiserror = { workspace = true }
-
 egui_extras = { version = "0.34", features = ["svg"] }
 egui_phosphor_icons = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 crossbeam-channel = "0.5"
-openh264 = { version = "0.9", features = ["source"] }
-rust_h264 = "0.4"
-ffmpeg-sidecar = "2.5"
-iroh = "1.0.0-rc.0"
-socket2 = "0.5"
 short-uuid = "0.2.1"
 egui-toast = "0.20.0"
 resvg = "0.47.0"
@@ -42,21 +36,23 @@ anyhow = "1.0.102"
 base64 = "0.22"
 qrcode = "0.14"
 zeroize = "1.8"
-dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
-subsecond = { version = "0.8.0-alpha.0", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
-nokhwa = { version = "0.10.11", features = ["output-wgpu"] }
-
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
 rfd = "0.17.2"
 rqrr = "0.10.1"
+dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
+subsecond = { version = "0.8.0-alpha.0", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 async-trait = "0.1"
 bytes = "1"
 pmtiles2 = "0.3.2"
 rusqlite = { version = "0.38", features = ["bundled"] }
+openh264 = { version = "0.9", features = ["source"] }
+rust_h264 = "0.4"
+ffmpeg-sidecar = "2.5"
+iroh = "1.0.0-rc.0"
+socket2 = "0.5"

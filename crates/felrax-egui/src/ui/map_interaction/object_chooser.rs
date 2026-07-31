@@ -137,7 +137,7 @@ impl FelraxUi {
         };
 
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
+            .request_repaint_after(web_time::Duration::from_secs(1));
         let width = (self.map_rect.width() - S12 * 2.0).clamp(MAP_CHOOSER_MIN_W, MAP_CHOOSER_MAX_W);
 
         #[cfg(any(target_os = "android", feature = "android-preview"))]

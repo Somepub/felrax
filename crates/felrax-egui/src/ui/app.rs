@@ -5,7 +5,7 @@ use crate::{
         components::ComponentIcons,
         get_main_frame,
         panels::{
-            ACTIVE_LOCAL_TILE_ID, CameraFeedPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
+            ACTIVE_LOCAL_TILE_ID, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
             MapObjectsPanel, ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
@@ -15,7 +15,6 @@ use crate::{
             MovingObjectIndicator, ScaleBar,
         },
     },
-    util::polling,
 };
 use eframe::{
     CreationContext, Frame,
@@ -38,6 +37,12 @@ use log::{debug, error};
 use parking_lot::RwLock;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::CameraFeedPanel;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::util::polling;
 
 pub const STORAGE_KEY: &str = "FELRAX";
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
@@ -74,6 +79,7 @@ pub struct FelraxUi {
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
     pub(super) chat: Chat,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_feed: CameraFeedPanel,
 }
 
@@ -228,11 +234,13 @@ impl FelraxUi {
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
 
+        #[cfg(not(target_arch = "wasm32"))]
         let camera_feed = CameraFeedPanel::new(
             dispatcher.clone(),
             platform.profile_store.clone(),
             menu_state.clone(),
         );
+        
         let last_map_dpi = map_state.map().view().dpi_scale_factor();
         dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
 
@@ -269,11 +277,13 @@ impl FelraxUi {
             group_send: GroupSendWidget::default(),
             loading_indicator: LoadingIndicator::default(),
             chat,
+            #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }
     }
 
     pub fn update_inner(&mut self, ui: &mut Ui, _frame: &mut Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
         polling::poll_and_schedule(ui.ctx(), &mut self.camera_feed);
 
         let dispatcher = self.runtime.dispatcher();
@@ -378,6 +388,7 @@ impl FelraxUi {
     ) {
         MenuToolbar::new(
             self.menu_state.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
             self.camera_feed.receive.streams.len(),
         )
         .show(ui);
@@ -587,6 +598,7 @@ impl FelraxUi {
             self.chat.show(ui, &mut *map);
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
         self.camera_feed.show(ui);
     }
 

@@ -358,7 +358,7 @@ impl ComponentInputs {
 
             if response.has_focus() {
                 ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(16));
+                    .request_repaint_after(web_time::Duration::from_millis(16));
                 response.scroll_to_me(Some(eframe::egui::Align::Center));
             }
 

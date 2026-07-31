@@ -11,7 +11,9 @@ mod toast;
 mod widget_margin;
 mod widgets;
 
-pub use app::{FelraxUi, STORAGE_KEY};
+#[cfg(not(target_arch = "wasm32"))]
 pub use panels::CameraFeedPanel;
+
+pub use app::{FelraxUi, STORAGE_KEY};
 pub use platform::margin::get_main_frame;
 pub use state::{UiState, UiStateHandle};

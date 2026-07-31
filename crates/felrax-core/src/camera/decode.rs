@@ -3,7 +3,7 @@ use crossbeam_channel::Sender;
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct FfmpegInfo {
@@ -341,7 +341,7 @@ fn decode_loop_android_hw(
     use crate::camera::android::{
         hw_decoder_create, hw_decoder_pull, hw_decoder_push, hw_decoder_release,
     };
-    use std::time::Duration;
+    use web_time::Duration;
 
     let uid = sender_uid.to_string();
     log::info!("[{uid}] trying Android MediaCodec decoder");

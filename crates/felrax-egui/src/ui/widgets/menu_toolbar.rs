@@ -23,6 +23,7 @@ const TOOLBAR: &[ToolbarItem] = &[
         icon: UiIcon::MapPin,
         label: "Add to Map",
     },
+    #[cfg(not(target_arch = "wasm32"))]
     ToolbarItem {
         panel: Panel::Camera,
         icon: UiIcon::Camera,
@@ -57,6 +58,7 @@ const TOOLBAR: &[ToolbarItem] = &[
 
 pub struct MenuToolbar {
     ui_state: UiStateHandle,
+    #[cfg(not(target_arch = "wasm32"))]
     active_streams: usize,
 }
 
@@ -97,9 +99,10 @@ impl ToolbarMetrics {
 }
 
 impl MenuToolbar {
-    pub fn new(ui_state: UiStateHandle, active_streams: usize) -> Self {
+    pub fn new(ui_state: UiStateHandle,#[cfg(not(target_arch = "wasm32"))] active_streams: usize) -> Self {
         Self {
             ui_state,
+            #[cfg(not(target_arch = "wasm32"))]
             active_streams,
         }
     }
@@ -133,6 +136,7 @@ impl MenuToolbar {
                         ui.horizontal(|ui| {
                             for (index, item) in TOOLBAR.iter().enumerate() {
                                 let active = active_panel == Some(item.panel);
+                                #[cfg(not(target_arch = "wasm32"))]
                                 let badge = item.panel == Panel::Camera && self.active_streams > 0;
 
                                 let (rect, response) = ui.allocate_exact_size(
@@ -168,6 +172,7 @@ impl MenuToolbar {
                                     metrics.icon,
                                 );
 
+                                #[cfg(not(target_arch = "wasm32"))]
                                 if badge {
                                     let badge_center = rect.right_top() + vec2(-8.0, 8.0);
                                     ui.painter().circle_filled(

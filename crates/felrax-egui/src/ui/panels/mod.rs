@@ -1,4 +1,3 @@
-mod camera;
 mod feature_tools;
 mod groups;
 mod map_objects;
@@ -7,7 +6,12 @@ mod plugins;
 mod settings;
 mod tiles;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod camera;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub use camera::CameraFeedPanel;
+
 pub use feature_tools::{FeatureToolsPanel, FeatureToolsPickerResult};
 pub(crate) use feature_tools::{add_map_action_color, paint_add_map_action_preview};
 pub use groups::GroupsPanel;

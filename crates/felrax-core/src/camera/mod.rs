@@ -70,7 +70,7 @@ pub fn announce_stream(
 ) {
     use crate::felrax_message::{Command, Envelope, StreamAnnounce, Version, command, envelope};
     use prost_types::Timestamp;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use web_time::{SystemTime, UNIX_EPOCH};
 
     let d = SystemTime::now()
         .duration_since(UNIX_EPOCH)

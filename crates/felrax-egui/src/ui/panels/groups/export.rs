@@ -185,7 +185,7 @@ pub(super) fn show_qr_view(
                     .color(theme.text_muted),
                 );
                 if remaining > 0 {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                    ui.ctx().request_repaint_after(web_time::Duration::from_secs(1));
                 }
             });
 

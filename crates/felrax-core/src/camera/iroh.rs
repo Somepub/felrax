@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use crossbeam_channel::Sender;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use web_time::Duration;
 
 use super::transport::StreamReceiver;
 
@@ -117,7 +117,7 @@ async fn receive(
     };
     log::info!("[{sender_uid}] connected");
 
-    let accept_start = std::time::Instant::now();
+    let accept_start = web_time::Instant::now();
     let (send, mut recv) = loop {
         if !keep_running.load(std::sync::atomic::Ordering::Relaxed) {
             anyhow::bail!("stopped during accept_bi");
@@ -145,7 +145,7 @@ async fn receive(
     let mut read_buf = vec![0u8; 65536];
     let mut total_bytes: u64 = 0;
     let mut recv_bytes: u64 = 0;
-    let mut last_recv_log = std::time::Instant::now();
+    let mut last_recv_log = web_time::Instant::now();
     loop {
         if !keep_running.load(std::sync::atomic::Ordering::Relaxed) {
             log::info!("[{sender_uid}] stop flag set, exiting receive loop");
@@ -195,7 +195,7 @@ async fn receive(
                 (recv_bytes as f64 / elapsed / 1000.0) as u64
             );
             recv_bytes = 0;
-            last_recv_log = std::time::Instant::now();
+            last_recv_log = web_time::Instant::now();
         }
     }
     log::info!("[{sender_uid}] receive ended");

@@ -115,7 +115,7 @@ fn spawn_loader_and_writer(
     let _ = std::thread::Builder::new()
         .name("felrax-map-cache".to_owned())
         .spawn(move || {
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             let loaded = load_records(&path);
             let mut restored = Vec::with_capacity(loaded.len());
             {

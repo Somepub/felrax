@@ -83,7 +83,7 @@ impl AndroidImeEditableHandler for EguiImeHandler {
 
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
-    let startup_started = std::time::Instant::now();
+    let startup_started = web_time::Instant::now();
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(LevelFilter::Debug)
