@@ -135,6 +135,11 @@ impl UserEventHandler for DrawingHandler {
                 self.dispatcher
                     .dispatch_interaction(InteractionInput::SetDraftPoints {
                         points: vec![map_point],
+                        graphic_sidc: None,
+                        graphic_label: None,
+                        graphic_stroke: None,
+                        graphic_fill: None,
+                        graphic_stroke_width: None,
                     });
 
                 return EventPropagation::Stop;

@@ -315,15 +315,27 @@ impl FelraxUi {
                 } else if let Some(graphic) = graphic_sidc_from_code(&sidc) {
                     let graphic_handle = self.runtime.map_state().read().graphic_meta.clone();
                     let first_point = lat_lon_to_web_mercator(context.latitude, context.longitude);
-                    let mut meta = graphic_handle.write();
-                    meta.reset();
-                    meta.state.graphic = graphic;
-                    meta.state.label = label;
-                    meta.pending.push(first_point);
-                    meta.mode = GraphicMode::Placing;
-                    drop(meta);
+                    let (g_sidc, g_label, g_stroke, g_fill, g_sw) = {
+                        let mut meta = graphic_handle.write();
+                        meta.reset();
+                        meta.state.graphic = graphic;
+                        meta.state.label = label;
+                        meta.pending.push(first_point);
+                        meta.mode = GraphicMode::Placing;
+                        let sidc = meta.state.graphic.sidc().to_owned();
+                        let label = meta.state.label.clone();
+                        let stroke = meta.state.stroke.clone();
+                        let fill = meta.state.fill.clone();
+                        let sw = meta.state.stroke_width;
+                        (sidc, label, stroke, fill, sw)
+                    };
                     dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
                         points: vec![first_point],
+                        graphic_sidc: Some(g_sidc),
+                        graphic_label: Some(g_label),
+                        graphic_stroke: Some(g_stroke),
+                        graphic_fill: if g_fill.is_empty() { None } else { Some(g_fill) },
+                        graphic_stroke_width: Some(g_sw),
                     });
                 }
             }

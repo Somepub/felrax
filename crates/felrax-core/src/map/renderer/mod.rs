@@ -603,8 +603,24 @@ impl RenderReceiver for MapRenderer {
 
             RenderEvent::TickPli => self.tick_pli(map_state),
 
-            RenderEvent::SetDraftPoints { points } => {
-                let changed = self.draft_points.set_points(map, &mut self.layers, points);
+            RenderEvent::SetDraftPoints {
+                points,
+                draft_graphic_sidc,
+                draft_graphic_label,
+                draft_graphic_stroke,
+                draft_graphic_fill,
+                draft_graphic_stroke_width,
+            } => {
+                let changed = self.draft_points.set_points(
+                    map,
+                    &mut self.layers,
+                    points,
+                    draft_graphic_sidc.as_deref(),
+                    draft_graphic_label.as_deref(),
+                    draft_graphic_stroke.as_deref(),
+                    draft_graphic_fill.as_deref(),
+                    draft_graphic_stroke_width,
+                );
 
                 Ok(RenderResult {
                     map_changed: changed,

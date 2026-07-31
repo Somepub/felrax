@@ -29,10 +29,10 @@ pub struct MilGraphicOptions {
 impl Default for MilGraphicOptions {
     fn default() -> Self {
         Self {
-            stroke: "black".into(),
-            fill: String::new(),
-            fill_opacity: 0.3,
-            stroke_width: 4.0,
+            stroke: "#FF1744".into(),
+            fill: "#FF1744".into(),
+            fill_opacity: 0.18,
+            stroke_width: 3.0,
             dasharray: String::new(),
             label: None,
             font_size: 16.0,
