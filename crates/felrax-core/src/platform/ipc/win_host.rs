@@ -7,7 +7,7 @@ use log::{debug, warn};
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use web_time::Duration;
 
 type ClientId = u64;
 

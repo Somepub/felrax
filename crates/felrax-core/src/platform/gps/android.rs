@@ -115,8 +115,8 @@ mod android_gps {
             altitude: Some(altitude),
             speed: Some(speed),
             heading_deg,
-            timestamp: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            timestamp: web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs(),
             origin: GpsOrigin::Device,

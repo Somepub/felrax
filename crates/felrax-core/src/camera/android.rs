@@ -75,7 +75,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let rt = &*IROH_RT;
         let addr_json = rt.block_on(async {
-            let ep = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let ep = tokio::time::timeout(web_time::Duration::from_secs(15), async {
                 iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::N0)
                     .clear_address_lookup()
                     .alpns(vec![b"felrax-video".to_vec()])
@@ -86,7 +86,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             .map_err(|_| "bind timed out (15s)".to_string())?
             .map_err(|e| format!("bind: {e}"))?;
 
-            let addr = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            let addr = tokio::time::timeout(web_time::Duration::from_secs(8), async {
                 let mut watcher = ep.watch_addr();
                 loop {
                     let a = watcher.get();
@@ -116,7 +116,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                 }
             }
 
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(web_time::Duration::from_millis(100));
 
             let session_gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
             let shutdown = Arc::new(AtomicBool::new(false));
@@ -149,7 +149,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                             inc
                         }
                         None => {
-                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            tokio::time::sleep(web_time::Duration::from_millis(200)).await;
                             continue;
                         }
                     };
@@ -204,7 +204,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                                     }
                                 }
                                 Err(crossbeam_channel::TryRecvError::Empty) => {
-                                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                                    tokio::time::sleep(web_time::Duration::from_millis(1)).await;
                                 }
                                 Err(crossbeam_channel::TryRecvError::Disconnected) => break,
                             }

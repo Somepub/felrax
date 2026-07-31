@@ -5,7 +5,7 @@ use log::{debug, warn};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 use std::{io, thread};
 
 // Plugin-side IPC. Connects to the host pipe and spawns two threads:

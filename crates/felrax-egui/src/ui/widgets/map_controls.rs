@@ -14,7 +14,7 @@ use felrax_core::{
     platform::gps::GpsLocation,
 };
 use galileo::Map;
-use std::time::Duration;
+use web_time::Duration;
 
 pub struct MapControls;
 

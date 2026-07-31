@@ -24,7 +24,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread;
-use std::time::Duration;
+use web_time::Duration;
 use tokio::sync::mpsc;
 
 fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {

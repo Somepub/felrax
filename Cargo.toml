@@ -47,9 +47,6 @@ tokio = { version = "1.35.0" }
 felrax-egui = { path = "crates/felrax-egui" }
 felrax-core = { path = "crates/felrax-core" }
 
-# Full Rust debug info and completely unoptimized generic code make the Android
-# JNI library unnecessarily large and slow to load. Level 1 keeps development
-# builds incremental while reducing native loading and initialization time.
 [profile.android-dev]
 inherits = "dev"
 debug = 0

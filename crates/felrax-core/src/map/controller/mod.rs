@@ -192,7 +192,7 @@ impl MapController {
         &mut self,
         map: &mut Map,
         limit: usize,
-        max_duration: std::time::Duration,
+        max_duration: web_time::Duration,
     ) -> Result<ControllerResult, MapError> {
         let mut restored = 0;
         let started = web_time::Instant::now();

@@ -72,7 +72,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             envelope::{EnvelopeBuilder, encrypt_group_envelope},
             felrax_message::{Version, WebRtcSignal, WebRtcSignalType},
         };
-        use std::time::{SystemTime, UNIX_EPOCH};
+        use web_time::{SystemTime, UNIX_EPOCH};
         use zeroize::Zeroizing;
 
         let d = SystemTime::now()

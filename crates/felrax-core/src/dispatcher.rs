@@ -1,12 +1,9 @@
 use crate::{
-    felrax_message::Envelope,
-    map::{
+    felrax_message::Envelope, map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
         NetworkReceiver, RendererHandle,
-    },
-    platform::gps::GpsLocation,
-    profile::ProfileHandle,
+    }, platform::gps::{GpsLocation, GpsOrigin}, profile::ProfileHandle,
 };
 use crossbeam_channel::{Receiver, Sender};
 use galileo::Map;
@@ -144,7 +141,7 @@ impl Dispatcher {
             .current_gps
             .read()
             .as_ref()
-            .is_some_and(|gps| gps.origin == crate::platform::gps::GpsOrigin::Manual)
+            .is_some_and(|gps| gps.origin == GpsOrigin::Manual)
     }
 
     pub fn poll_local_restore(&mut self) {
@@ -159,7 +156,7 @@ impl Dispatcher {
         &mut self,
         map: &mut Map,
         limit: usize,
-        max_duration: std::time::Duration,
+        max_duration: web_time::Duration,
     ) -> Result<ControllerResult, MapError> {
         self.controller.restore_local_page(map, limit, max_duration)
     }
@@ -168,7 +165,7 @@ impl Dispatcher {
         &mut self,
         map: &mut Map,
         limit: usize,
-        max_duration: std::time::Duration,
+        max_duration: web_time::Duration,
     ) -> Result<ControllerResult, MapError> {
         let mut result = ControllerResult::unchanged();
         let started = web_time::Instant::now();

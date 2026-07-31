@@ -351,9 +351,12 @@ pub fn build_tile_layer(
 ) -> Result<RasterTileLayer, UiError> {
     match tile {
         BaseTile::Osm => {
-            let mut layer = RasterTileLayerBuilder::new_osm()
-                .with_file_cache_checked(tile_cache_dir.expect("tile cache dir required for OSM"))
-                .build()?;
+            let mut builder = RasterTileLayerBuilder::new_osm();
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(cache_dir) = tile_cache_dir {
+                builder = builder.with_file_cache_checked(cache_dir);
+            }
+            let mut layer = builder.build()?;
 
             layer.set_fade_in_duration(web_time::Duration::ZERO);
 
@@ -363,10 +366,11 @@ pub fn build_tile_layer(
         _ => {
             let mut builder = RasterTileLayerBuilder::new_rest(move |&index: &TileIndex| {
                 tile.tile_url(index.z as u8, index.x as u32, index.y as u32)
-            })
-            .with_file_cache_checked(
-                tile_cache_dir.expect("tile cache dir required for online tiles"),
-            );
+            });
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(cache_dir) = tile_cache_dir {
+                builder = builder.with_file_cache_checked(cache_dir);
+            }
 
             if let Some(messenger) = messenger {
                 builder = builder.with_messenger(messenger);

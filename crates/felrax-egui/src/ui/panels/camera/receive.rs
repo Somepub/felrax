@@ -10,7 +10,7 @@ use felrax_core::camera::iroh::IrohStream;
 use felrax_core::camera::rtp::RtpStream;
 use felrax_core::camera::viewer::StreamViewer;
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::ui::components::ComponentMedia;
 use crate::ui::components::TextureFit;
