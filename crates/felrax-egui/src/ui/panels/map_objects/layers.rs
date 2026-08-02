@@ -1,44 +1,5 @@
 use super::*;
 
-pub(super) fn header_icon_button(
-    ui: &mut Ui,
-    theme: UiTheme,
-    icon: UiIcon,
-    active: bool,
-    tooltip: &str,
-) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        8.0,
-        if active {
-            theme.primary_soft
-        } else if response.hovered() {
-            theme.card_hover
-        } else {
-            theme.card
-        },
-    );
-    ui.painter().rect_stroke(
-        rect,
-        8.0,
-        Stroke::new(1.0, theme.border),
-        eframe::egui::StrokeKind::Inside,
-    );
-    ComponentIcons::paint(
-        ui,
-        rect.center(),
-        icon,
-        if active {
-            theme.primary
-        } else {
-            theme.text_muted
-        },
-        15.0,
-    );
-    response.on_hover_text(tooltip).clicked()
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn top_layer(
     ui: &mut Ui,

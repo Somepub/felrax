@@ -8,8 +8,8 @@ use crate::{
     map::{BaseTile, LocalTileFormat, LocalTileSource},
     ui::{
         components::{
-            ComponentIcons, ComponentInputs, ComponentLayout, ComponentSelection, InputWidth,
-            PanelShell, Segment, TextInputSpec, UiIcon, UiTheme, phosphor_icon,
+            ComponentInputs, ComponentLayout, ComponentPanelControls, InputWidth, PanelControlItem,
+            PanelShell, TextInputSpec, UiIcon, UiTheme, phosphor_icon,
         },
         platform::tiles as platform_tiles,
         state::UiStateHandle,
@@ -33,13 +33,13 @@ pub(crate) const LOCAL_TILES_ID: &str = "tiles_panel_local_tiles";
 pub(crate) const ACTIVE_LOCAL_TILE_ID: &str = "tiles_panel_active_local";
 
 impl TileSource {
-    const SEGMENTS: [Segment<Self>; 2] = [
-        Segment {
+    const CONTROLS: [PanelControlItem<Self>; 2] = [
+        PanelControlItem {
             value: Self::Online,
             icon: UiIcon::NetworkWeb,
             label: "Online",
         },
-        Segment {
+        PanelControlItem {
             value: Self::Local,
             icon: UiIcon::Local,
             label: "Local",
@@ -317,17 +317,25 @@ where
             .title("Map Tiles")
             .subtitle("Choose an online or offline basemap")
             .icon(UiIcon::Map)
-            .show_with_sticky(
+            .show_with_header_actions(
                 ui,
-                50.0,
                 |ui, theme| {
-                    let mut selected_source = source.get();
-                    sticky_tile_controls(
+                    let (selected_name, selected_icon) =
+                        active_tile_info(ui, current, current_local.as_deref());
+                    ComponentPanelControls::indicator(
                         ui,
                         theme,
+                        selected_icon,
+                        true,
+                        &format!("Selected map: {selected_name}"),
+                    );
+                    let mut selected_source = source.get();
+                    ComponentPanelControls::selection(
+                        ui,
+                        theme,
+                        "tiles_panel_source",
                         &mut selected_source,
-                        current,
-                        current_local.as_deref(),
+                        &TileSource::CONTROLS,
                     );
                     source.set(selected_source);
                 },

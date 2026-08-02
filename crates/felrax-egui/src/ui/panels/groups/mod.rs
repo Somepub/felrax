@@ -7,8 +7,8 @@ mod join;
 use crate::ui::{
     components::{
         ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
-        ComponentSelection, EmptyStateContent, InputKind, InputWidth, PanelShell, Segment,
-        TextInputSpec, UiIcon, UiTheme,
+        ComponentPanelControls, EmptyStateContent, InputKind, InputWidth, PanelControlItem,
+        PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     platform::invites as platform_invites,
     state::UiStateHandle,
@@ -26,6 +26,7 @@ use felrax_core::group::invite::{
 };
 use felrax_core::profile::ProfileStoreHandle;
 use join::*;
+use std::cell::Cell;
 use zeroize::{Zeroize, Zeroizing};
 
 const MIN_PASSPHRASE_LENGTH: usize = 16;
@@ -55,13 +56,13 @@ enum GroupTab {
 }
 
 impl GroupTab {
-    const SEGMENTS: [Segment<Self>; 2] = [
-        Segment {
+    const CONTROLS: [PanelControlItem<Self>; 2] = [
+        PanelControlItem {
             value: Self::List,
             icon: UiIcon::Users,
             label: "List",
         },
-        Segment {
+        PanelControlItem {
             value: Self::Add,
             icon: UiIcon::Plus,
             label: "Add",
@@ -124,13 +125,29 @@ impl GroupsPanel {
             }
         );
 
+        let tab = Cell::new(self.tab);
         let response = PanelShell::new("groups_panel")
             .title("Groups")
             .subtitle(subtitle)
             .icon(UiIcon::Users)
-            .show(ui, |ui, theme| {
-                self.show_body(ui, theme);
-            });
+            .show_with_header_actions(
+                ui,
+                |ui, theme| {
+                    let mut selected = tab.get();
+                    ComponentPanelControls::selection(
+                        ui,
+                        theme,
+                        "groups_panel_tab",
+                        &mut selected,
+                        &GroupTab::CONTROLS,
+                    );
+                    tab.set(selected);
+                },
+                |ui, theme| {
+                    self.tab = tab.get();
+                    self.show_body(ui, theme);
+                },
+            );
 
         if response.close_clicked {
             self.menu_state.write().show_groups = false;
@@ -212,15 +229,6 @@ impl GroupsPanel {
             }
             return;
         }
-
-        ComponentSelection::segmented_control(
-            ui,
-            theme,
-            "groups_panel_tab",
-            &mut self.tab,
-            &GroupTab::SEGMENTS,
-        );
-        ui.add_space(S14);
 
         if self.tab == GroupTab::Add {
             let new_name_id = Id::new("groups_panel_new_name");

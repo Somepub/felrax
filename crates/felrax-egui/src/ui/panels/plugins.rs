@@ -3,14 +3,15 @@ use crate::{
     storage::AppStorage,
     ui::{
         components::{
-            ComponentButtons, ComponentDisplay, ComponentIcons, EmptyStateContent, PanelShell,
-            PillState, UiIcon, UiTheme,
+            ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
+            EmptyStateContent, PanelShell, PillState, UiIcon, UiTheme,
         },
         state::UiStateHandle,
     },
 };
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use felrax_core::platform::extensions::{Extension, ExtensionManager};
+use std::cell::Cell;
 
 pub struct PluginsPanel {
     plugins: Vec<Extension>,
@@ -38,72 +39,64 @@ impl PluginsPanel {
 
         let subtitle = format!("{active_count} of {} active", self.plugins.len());
 
+        let refresh_requested = Cell::new(false);
         let response = PanelShell::new("plugins_panel")
             .title("Plugins")
             .subtitle(subtitle)
             .icon(UiIcon::Puzzle)
-            .show(ui, |ui, theme| {
-                self.toolbar(ui, theme);
-                ui.add_space(S12);
-
-                if self.plugins.is_empty() {
-                    ComponentDisplay::empty_state(
+            .show_with_header_actions(
+                ui,
+                |ui, theme| {
+                    if ComponentPanelControls::button(
                         ui,
                         theme,
-                        EmptyStateContent {
-                            icon: UiIcon::Puzzle,
-                            title: "No plugins installed",
-                            body: "Install an extension to enable extra Felrax features.",
-                        },
-                    );
+                        "plugins_refresh",
+                        UiIcon::Refresh,
+                        false,
+                        "Refresh plugins",
+                    ) {
+                        refresh_requested.set(true);
+                    }
+                },
+                |ui, theme| {
+                    if refresh_requested.get() {
+                        self.plugins = ExtensionManager::discover();
+                    }
+                    if self.plugins.is_empty() {
+                        ComponentDisplay::empty_state(
+                            ui,
+                            theme,
+                            EmptyStateContent {
+                                icon: UiIcon::Puzzle,
+                                title: "No plugins installed",
+                                body: "Install an extension to enable extra Felrax features.",
+                            },
+                        );
 
-                    return;
-                }
-
-                for plugin in &self.plugins {
-                    let enabled = storage.is_plugin_enabled(&plugin.id);
-
-                    if plugin_row(ui, plugin, enabled, theme) {
-                        if enabled {
-                            ExtensionManager::stop(plugin);
-                            storage.disable_plugin(&plugin.id);
-                        } else {
-                            ExtensionManager::start(plugin);
-                            storage.enable_plugin(plugin.id.clone());
-                        }
+                        return;
                     }
 
-                    ui.add_space(S8);
-                }
-            });
+                    for plugin in &self.plugins {
+                        let enabled = storage.is_plugin_enabled(&plugin.id);
+
+                        if plugin_row(ui, plugin, enabled, theme) {
+                            if enabled {
+                                ExtensionManager::stop(plugin);
+                                storage.disable_plugin(&plugin.id);
+                            } else {
+                                ExtensionManager::start(plugin);
+                                storage.enable_plugin(plugin.id.clone());
+                            }
+                        }
+
+                        ui.add_space(S8);
+                    }
+                },
+            );
 
         if response.close_clicked {
             self.menu_state.write().show_plugins_selection = false;
         }
-    }
-
-    fn toolbar(&mut self, ui: &mut Ui, theme: UiTheme) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-
-        let refresh_rect =
-            Rect::from_min_size(pos2(rect.left(), rect.top() + 5.0), vec2(94.0, 30.0));
-
-        if ComponentButtons::toolbar_button(
-            ui,
-            refresh_rect,
-            theme,
-            UiIcon::Refresh,
-            "Refresh",
-            Id::new("plugins_refresh"),
-        ) {
-            self.plugins = ExtensionManager::discover();
-        }
-
-        ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() + 0.5,
-            Stroke::new(SW, theme.border_soft),
-        );
     }
 }
 

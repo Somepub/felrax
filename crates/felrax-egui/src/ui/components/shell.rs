@@ -120,7 +120,6 @@ impl PanelShell {
             add_body,
             None::<fn(&mut Ui, UiTheme)>,
             None::<fn(&mut Ui, UiTheme)>,
-            None::<(f32, fn(&mut Ui, UiTheme))>,
         )
     }
 
@@ -135,7 +134,6 @@ impl PanelShell {
             add_body,
             None::<fn(&mut Ui, UiTheme)>,
             Some(add_header_actions),
-            None::<(f32, fn(&mut Ui, UiTheme))>,
         )
     }
 
@@ -145,44 +143,30 @@ impl PanelShell {
         add_body: impl FnOnce(&mut Ui, UiTheme),
         add_footer: impl FnOnce(&mut Ui, UiTheme),
     ) -> PanelResponse {
-        self.show_inner(
-            ui,
-            add_body,
-            Some(add_footer),
-            None::<fn(&mut Ui, UiTheme)>,
-            None::<(f32, fn(&mut Ui, UiTheme))>,
-        )
+        self.show_inner(ui, add_body, Some(add_footer), None::<fn(&mut Ui, UiTheme)>)
     }
 
-    pub fn show_with_sticky(
+    pub fn show_with_header_actions_and_footer(
         self,
         ui: &mut Ui,
-        sticky_height: f32,
-        add_sticky: impl FnOnce(&mut Ui, UiTheme),
+        add_header_actions: impl FnOnce(&mut Ui, UiTheme),
         add_body: impl FnOnce(&mut Ui, UiTheme),
+        add_footer: impl FnOnce(&mut Ui, UiTheme),
     ) -> PanelResponse {
-        self.show_inner(
-            ui,
-            add_body,
-            None::<fn(&mut Ui, UiTheme)>,
-            None::<fn(&mut Ui, UiTheme)>,
-            Some((sticky_height, add_sticky)),
-        )
+        self.show_inner(ui, add_body, Some(add_footer), Some(add_header_actions))
     }
 
-    fn show_inner<F, G, H, I>(
+    fn show_inner<F, G, H>(
         self,
         ui: &mut Ui,
         add_body: F,
         add_footer: Option<G>,
         add_header_actions: Option<H>,
-        add_sticky: Option<(f32, I)>,
     ) -> PanelResponse
     where
         F: FnOnce(&mut Ui, UiTheme),
         G: FnOnce(&mut Ui, UiTheme),
         H: FnOnce(&mut Ui, UiTheme),
-        I: FnOnce(&mut Ui, UiTheme),
     {
         let mut response = PanelResponse::default();
         let has_footer = add_footer.is_some();
@@ -210,20 +194,10 @@ impl PanelShell {
                     pos2(full.left(), header_rect.bottom()),
                     pos2(full.right(), footer_rect.top()),
                 );
-                let sticky_h = add_sticky
-                    .as_ref()
-                    .map(|(height, _)| height.max(0.0).min(content_rect.height()))
-                    .unwrap_or_default();
-                let sticky_rect = Rect::from_min_max(
-                    content_rect.min,
-                    pos2(content_rect.right(), content_rect.top() + sticky_h),
-                );
-                let body_rect = Rect::from_min_max(
-                    pos2(content_rect.left(), sticky_rect.bottom()),
-                    content_rect.max,
-                );
 
-                response.close_clicked = self.paint_header(ui, header_rect, theme);
+                let has_header_actions = add_header_actions.is_some();
+                response.close_clicked =
+                    self.paint_header(ui, header_rect, theme, has_header_actions);
 
                 if let Some(add_header_actions) = add_header_actions {
                     let right = if self.close_button {
@@ -231,8 +205,9 @@ impl PanelShell {
                     } else {
                         header_rect.right() - 12.0
                     };
+                    let available_width = (header_rect.width() - 150.0).max(0.0);
                     let actions_rect = Rect::from_min_max(
-                        pos2(right - 96.0, header_rect.top()),
+                        pos2(right - 156.0_f32.min(available_width), header_rect.top()),
                         pos2(right, header_rect.bottom()),
                     );
                     let mut actions_ui = ui.new_child(
@@ -243,11 +218,7 @@ impl PanelShell {
                     add_header_actions(&mut actions_ui, theme);
                 }
 
-                if let Some((_, add_sticky)) = add_sticky {
-                    self.show_fixed_body(ui, sticky_rect, theme, add_sticky);
-                }
-
-                self.show_body(ui, body_rect, theme, add_body);
+                self.show_body(ui, content_rect, theme, add_body);
 
                 if let Some(add_footer) = add_footer {
                     self.show_footer(ui, footer_rect, theme, add_footer);
@@ -257,7 +228,13 @@ impl PanelShell {
         response
     }
 
-    fn paint_header(&self, ui: &mut Ui, rect: Rect, theme: UiTheme) -> bool {
+    fn paint_header(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        theme: UiTheme,
+        has_header_actions: bool,
+    ) -> bool {
         #[cfg(any(target_os = "android", feature = "android-preview"))]
         let (icon_box, icon_size, close_size) = (28.0, 13.0, 32.0);
         #[cfg(not(any(target_os = "android", feature = "android-preview")))]
@@ -307,7 +284,25 @@ impl PanelShell {
             rect.center().y - 8.0
         };
 
-        header_ui.painter().text(
+        let actions_right = if self.close_button {
+            rect.right() - 58.0
+        } else {
+            rect.right() - 12.0
+        };
+        let title_right = if has_header_actions {
+            actions_right - 164.0
+        } else if self.close_button {
+            rect.right() - close_size - S16 - S8
+        } else {
+            rect.right() - S16
+        };
+        let title_clip = Rect::from_min_max(
+            pos2(icon_rect.right() + S10, rect.top()),
+            pos2(title_right.max(icon_rect.right() + S10), rect.bottom()),
+        );
+        let title_painter = header_ui.painter().with_clip_rect(title_clip);
+
+        title_painter.text(
             pos2(icon_rect.right() + S10, title_y),
             Align2::LEFT_CENTER,
             &self.title,
@@ -316,7 +311,7 @@ impl PanelShell {
         );
 
         if !self.subtitle.is_empty() {
-            header_ui.painter().text(
+            title_painter.text(
                 pos2(icon_rect.right() + S10, rect.center().y + 10.0),
                 Align2::LEFT_CENTER,
                 &self.subtitle,
@@ -413,35 +408,6 @@ impl PanelShell {
                             }
                         }
                     });
-            });
-    }
-
-    fn show_fixed_body(
-        &self,
-        ui: &mut Ui,
-        rect: Rect,
-        theme: UiTheme,
-        add_body: impl FnOnce(&mut Ui, UiTheme),
-    ) {
-        let mut body_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        body_ui.painter().rect_filled(rect, 0.0, theme.bg);
-        Frame::new()
-            .fill(theme.bg)
-            .inner_margin(Margin {
-                left: 16,
-                right: self.right_margin,
-                top: 8,
-                bottom: 0,
-            })
-            .show(&mut body_ui, |ui| {
-                let width = (rect.width() - 16.0 - self.right_margin as f32).max(0.0);
-                ui.set_min_width(width);
-                ui.set_max_width(width);
-                add_body(ui, theme);
             });
     }
 

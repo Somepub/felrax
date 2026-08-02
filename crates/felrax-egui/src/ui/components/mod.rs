@@ -8,7 +8,7 @@ mod inputs;
 mod layout;
 mod media;
 mod milsymbol;
-mod navigation;
+mod panel_controls;
 mod rows;
 mod selection;
 mod shell;
@@ -23,7 +23,9 @@ pub use inputs::{ComponentInputs, InputKind, InputWidth, TextInputSpec};
 pub use layout::{ComponentLayout, SectionHeader};
 pub use media::{ComponentMedia, TextureFit};
 pub use milsymbol::{MilSymbolBuilder, MilSymbolDragPayload};
-pub use navigation::{ComponentNavigation, NavRailItem};
+pub use panel_controls::{
+    ComponentPanelControls, PANEL_CONTROL_GAP, PANEL_CONTROL_SIZE, PanelControlItem,
+};
 pub use rows::{ActionRow, ComponentRows, FieldRow};
 pub use selection::{ChoiceChip, ComponentSelection, Segment, SegmentStyle};
 #[cfg(any(target_os = "android", feature = "android-preview"))]

@@ -3,8 +3,8 @@ pub mod receive;
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
-        ComponentInputs, ComponentLayout, ComponentSelection, InputWidth, PanelShell,
-        SectionHeader, Segment, UiIcon, UiTheme,
+        ComponentInputs, ComponentLayout, ComponentPanelControls, ComponentSelection, InputWidth,
+        PanelControlItem, PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
     },
     state::UiStateHandle,
 };
@@ -20,6 +20,7 @@ use felrax_core::{
     profile::ProfileStoreHandle,
 };
 use receive::{RgbaFrame, StreamPanel};
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,13 +34,13 @@ enum CameraTab {
 }
 
 impl CameraTab {
-    const SEGMENTS: [Segment<Self>; 2] = [
-        Segment {
+    const CONTROLS: [PanelControlItem<Self>; 2] = [
+        PanelControlItem {
             value: Self::Stream,
             icon: UiIcon::Camera,
             label: "Stream",
         },
-        Segment {
+        PanelControlItem {
             value: Self::Watch,
             icon: UiIcon::Radio,
             label: "Watch",
@@ -240,18 +241,31 @@ impl CameraPanel {
         self.push_camera_settings();
         self.clamp_fps();
 
+        let current_tab = self.tab;
         let shell = PanelShell::new("camera_feed_panel")
             .title("Camera Feed")
-            .subtitle(self.tab.subtitle())
+            .subtitle(current_tab.subtitle())
             .icon(UiIcon::Camera);
 
+        let tab = Cell::new(current_tab);
         let mut toggle_stream = false;
-        let response = if self.tab == CameraTab::Stream {
+        let response = if current_tab == CameraTab::Stream {
             let streaming = self.streaming;
             let can_start = streaming || !self.selected_groups.is_empty();
-            shell.show_with_footer(
+            shell.show_with_header_actions_and_footer(
                 ui,
-                |ui, theme| self.show_body(ui, theme),
+                |ui, theme| {
+                    let mut selected = tab.get();
+                    ComponentPanelControls::selection(
+                        ui,
+                        theme,
+                        "camera_panel_tab",
+                        &mut selected,
+                        &CameraTab::CONTROLS,
+                    );
+                    tab.set(selected);
+                },
+                |ui, theme| self.show_body(ui, theme, current_tab),
                 |ui, theme| {
                     let label = if streaming {
                         "Stop Streaming"
@@ -275,8 +289,24 @@ impl CameraPanel {
                 },
             )
         } else {
-            shell.show(ui, |ui, theme| self.show_body(ui, theme))
+            shell.show_with_header_actions(
+                ui,
+                |ui, theme| {
+                    let mut selected = tab.get();
+                    ComponentPanelControls::selection(
+                        ui,
+                        theme,
+                        "camera_panel_tab",
+                        &mut selected,
+                        &CameraTab::CONTROLS,
+                    );
+                    tab.set(selected);
+                },
+                |ui, theme| self.show_body(ui, theme, current_tab),
+            )
         };
+
+        self.tab = tab.get();
 
         if toggle_stream {
             if self.streaming {
@@ -291,18 +321,8 @@ impl CameraPanel {
         }
     }
 
-    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) {
-        ComponentSelection::segmented_control(
-            ui,
-            theme,
-            "camera_panel_tab",
-            &mut self.tab,
-            &CameraTab::SEGMENTS,
-        );
-
-        ui.add_space(S14);
-
-        match self.tab {
+    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, tab: CameraTab) {
+        match tab {
             CameraTab::Stream => self.stream_body(ui, theme),
             CameraTab::Watch => {
                 let own_uid = self.profile_store.profile().read().identity.uid.clone();
