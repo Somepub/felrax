@@ -4,8 +4,8 @@ mod preview;
 use crate::ui::widgets::{Confirmation, ConfirmationResult};
 use crate::ui::{
     components::{
-        ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentMedia, PanelShell,
-        UiIcon, UiTheme,
+        ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentMedia,
+        ComponentPanelControls, PanelShell, UiIcon, UiTheme,
     },
     format::short_object_id,
     state::{Panel, UiStateHandle},
@@ -200,9 +200,10 @@ impl MapObjectsPanel {
             .show_with_header_actions(
                 ui,
                 |ui, theme| {
-                    if header_icon_button(
+                    if ComponentPanelControls::button(
                         ui,
                         theme,
+                        "map_objects_delete_mode",
                         UiIcon::Trash,
                         deleting.get(),
                         "Select multiple objects to delete",
@@ -213,9 +214,10 @@ impl MapObjectsPanel {
                         }
                     }
                     let mut visibility = visibility.borrow_mut();
-                    if header_icon_button(
+                    if ComponentPanelControls::button(
                         ui,
                         theme,
+                        "map_objects_visibility",
                         UiIcon::Funnel,
                         visibility.all_visible(),
                         "Show or hide all overlays",
@@ -223,9 +225,10 @@ impl MapObjectsPanel {
                         let show = !visibility.all_visible();
                         visibility.set_all(show);
                     }
-                    if header_icon_button(
+                    if ComponentPanelControls::button(
                         ui,
                         theme,
+                        "map_objects_search",
                         UiIcon::Search,
                         searching.get() || !search.borrow().is_empty(),
                         "Search overlays and objects",

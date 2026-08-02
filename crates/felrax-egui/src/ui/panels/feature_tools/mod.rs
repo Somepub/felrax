@@ -8,8 +8,9 @@ mod preview;
 use crate::{
     UiStateHandle,
     ui::components::{
-        ComponentButtons, ComponentIcons, ComponentLayout, ComponentMedia, ComponentNavigation,
-        DEFAULT_HEADER_H, NavRailItem, ResponsivePanel, UiIcon, UiTheme, paint_portrait_handle,
+        ComponentButtons, ComponentIcons, ComponentLayout, ComponentMedia, ComponentPanelControls,
+        DEFAULT_HEADER_H, PanelControlItem, ResponsivePanel, UiIcon, UiTheme,
+        paint_portrait_handle,
     },
     ui::widgets::{AddMapAction, AddMapDrawing},
 };
@@ -33,28 +34,27 @@ use preview::{
 };
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
 
-const NAV_W: f32 = 54.0;
 const TOOL_CHIP_H: f32 = 48.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 enum FeatureType {
     Points,
     Lines,
     Areas,
 }
 
-const NAV_ITEMS: [NavRailItem<FeatureType>; 3] = [
-    NavRailItem {
+const PANEL_CONTROLS: [PanelControlItem<FeatureType>; 3] = [
+    PanelControlItem {
         value: FeatureType::Points,
         icon: UiIcon::Circle,
-        label: "Points",
+        label: "Markers",
     },
-    NavRailItem {
+    PanelControlItem {
         value: FeatureType::Lines,
         icon: UiIcon::Line,
-        label: "Lines",
+        label: "Drawings",
     },
-    NavRailItem {
+    PanelControlItem {
         value: FeatureType::Areas,
         icon: UiIcon::Rect,
         label: "Areas",
@@ -240,11 +240,7 @@ impl FeatureToolsPanel {
                 paint_portrait_handle(ui, full, theme);
             }
 
-            let rail_rect = Rect::from_min_max(full.min, pos2(full.left() + NAV_W, full.bottom()));
-            let main_rect = Rect::from_min_max(pos2(rail_rect.right(), full.top()), full.max);
-
-            self.show_nav_rail(ui, rail_rect, theme, &mut tab);
-            self.show_main(ui, main_rect, theme, tab);
+            self.show_main(ui, full, theme, &mut tab);
         });
 
         ui.ctx().data_mut(|data| data.insert_temp(tab_id, tab));
@@ -292,16 +288,7 @@ impl FeatureToolsPanel {
         }
     }
 
-    fn show_nav_rail(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: &mut FeatureType) {
-        if ComponentNavigation::icon_rail(ui, rect, theme, tab, &NAV_ITEMS) {
-            self.cancel_drawing();
-            self.marker_meta.write().cancel();
-            self.cancel_graphic();
-            self.set_tab_flags(*tab);
-        }
-    }
-
-    fn show_main(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: FeatureType) {
+    fn show_main(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme, tab: &mut FeatureType) {
         let add_map_picker = self.is_picker();
         #[cfg(target_os = "android")]
         let keyboard_compact = rect.width() > rect.height()
@@ -347,7 +334,7 @@ impl FeatureToolsPanel {
         if let Some(status) = active_status {
             self.show_active_status(ui, status_rect, theme, &status);
         }
-        self.show_body(ui, body_rect, theme, tab, keyboard_compact);
+        self.show_body(ui, body_rect, theme, *tab, keyboard_compact);
         if add_map_picker {
             self.show_picker_footer(ui, footer_rect, theme);
         }
@@ -451,7 +438,7 @@ impl FeatureToolsPanel {
         ui: &mut Ui,
         rect: Rect,
         theme: UiTheme,
-        tab: FeatureType,
+        tab: &mut FeatureType,
         add_map_picker: bool,
         compact: bool,
     ) {
@@ -501,7 +488,20 @@ impl FeatureToolsPanel {
             if compact { 13.0 } else { 15.0 },
         );
 
-        header_ui.painter().text(
+        let controls_width = PANEL_CONTROLS.len() as f32
+            * crate::ui::components::PANEL_CONTROL_SIZE
+            + PANEL_CONTROLS.len().saturating_sub(1) as f32
+                * crate::ui::components::PANEL_CONTROL_GAP;
+        let close_left = rect.right() - if compact { 42.0 } else { 52.0 };
+        let title_clip = Rect::from_min_max(
+            pos2(icon_rect.right() + 10.0, rect.top()),
+            pos2(
+                (close_left - controls_width - 16.0).max(icon_rect.right() + 10.0),
+                rect.bottom(),
+            ),
+        );
+        let title_painter = header_ui.painter().with_clip_rect(title_clip);
+        title_painter.text(
             pos2(
                 icon_rect.right() + 10.0,
                 if compact {
@@ -521,13 +521,13 @@ impl FeatureToolsPanel {
         );
 
         if !compact {
-            header_ui.painter().text(
+            title_painter.text(
                 pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
                 Align2::LEFT_CENTER,
                 if add_map_picker {
                     "Configure it, then Save".to_owned()
                 } else {
-                    self.subtitle(tab)
+                    self.subtitle(*tab)
                 },
                 FontId::proportional(FS),
                 theme.text_muted,
@@ -549,6 +549,31 @@ impl FeatureToolsPanel {
                 vec2(36.0, 36.0)
             },
         );
+
+        let controls_rect = Rect::from_center_size(
+            pos2(
+                close_rect.left() - 8.0 - controls_width * 0.5,
+                rect.center().y,
+            ),
+            vec2(controls_width, crate::ui::components::PANEL_CONTROL_SIZE),
+        );
+        let mut controls_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(controls_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        if ComponentPanelControls::selection(
+            &mut controls_ui,
+            theme,
+            "feature_tools_tab",
+            tab,
+            &PANEL_CONTROLS,
+        ) {
+            self.cancel_drawing();
+            self.marker_meta.write().cancel();
+            self.cancel_graphic();
+            self.set_tab_flags(*tab);
+        }
 
         if ComponentButtons::icon_button(
             &mut header_ui,

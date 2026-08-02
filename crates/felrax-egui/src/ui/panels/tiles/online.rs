@@ -98,13 +98,11 @@ pub(super) fn online_tile_card(
     response.clicked()
 }
 
-pub(super) fn sticky_tile_controls(
+pub(super) fn active_tile_info(
     ui: &mut Ui,
-    theme: UiTheme,
-    source: &mut TileSource,
     online: BaseTile,
     local_id: Option<&str>,
-) {
+) -> (String, UiIcon) {
     let local = local_id.and_then(|id| {
         ui.ctx().data_mut(|data| {
             data.get_persisted::<Vec<LocalTileSource>>(Id::new("tiles_panel_local_tiles"))
@@ -113,7 +111,7 @@ pub(super) fn sticky_tile_controls(
                 .find(|tile| tile.id == id)
         })
     });
-    let (name, icon) = if let Some(local) = local {
+    if let Some(local) = local {
         (local.name, UiIcon::Local)
     } else {
         let tile = ONLINE_TILES
@@ -122,59 +120,7 @@ pub(super) fn sticky_tile_controls(
             .copied()
             .unwrap_or(ONLINE_TILES[0]);
         (tile.label.to_owned(), UiIcon::NetworkWeb)
-    };
-
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = S6;
-        let width = ui.available_width();
-        let source_width = (width * 0.58).max(150.0).min(width);
-        let active_width = (width - source_width - S6).max(0.0);
-
-        ui.allocate_ui_with_layout(
-            vec2(source_width, 42.0),
-            eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
-            |ui| {
-                ui.set_min_width(source_width);
-                ui.set_max_width(source_width);
-                ComponentSelection::segmented_control(
-                    ui,
-                    theme,
-                    "tiles_panel_source_segmented",
-                    source,
-                    &TileSource::SEGMENTS,
-                );
-            },
-        );
-
-        if active_width > 0.0 {
-            let (rect, _) = ui.allocate_exact_size(vec2(active_width, 42.0), Sense::hover());
-            ui.painter().rect_filled(rect, R8, theme.card);
-            ui.painter().rect_stroke(
-                rect,
-                R8,
-                Stroke::new(SW, theme.border_active),
-                StrokeKind::Inside,
-            );
-            ComponentIcons::paint(
-                ui,
-                pos2(rect.left() + 16.0, rect.center().y),
-                icon,
-                theme.primary,
-                13.0,
-            );
-            let text_rect = Rect::from_min_max(
-                pos2(rect.left() + 30.0, rect.top()),
-                pos2(rect.right() - 7.0, rect.bottom()),
-            );
-            ui.painter().with_clip_rect(text_rect).text(
-                text_rect.left_center(),
-                Align2::LEFT_CENTER,
-                name,
-                FontId::proportional(10.0),
-                theme.text,
-            );
-        }
-    });
+    }
 }
 
 pub(super) fn short_path(path: &str, max_chars: usize) -> String {
