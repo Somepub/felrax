@@ -1,4 +1,3 @@
-mod bbox;
 mod catalog;
 mod draw;
 mod graphics;
@@ -7,7 +6,7 @@ mod types;
 mod upstream;
 mod vector;
 
-pub use bbox::BBox;
+pub use crate::bbox::BBox;
 pub use catalog::{GraphicKind, GraphicSidc, PlacementKind, PlacementSpec};
 pub use types::*;
 pub use vector::{VectorContour, VectorLabel, VectorMilGraphic, VectorPath, VectorRgba};
@@ -133,8 +132,8 @@ impl MilGraphic {
             svg,
             "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.2\" baseProfile=\"tiny\" \
              viewBox=\"{} {} {} {}\">",
-            bbox.x1,
-            bbox.y1,
+            bbox.x1(),
+            bbox.y1(),
             bbox.width(),
             bbox.height()
         );

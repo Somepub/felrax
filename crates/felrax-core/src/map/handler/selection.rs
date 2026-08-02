@@ -49,6 +49,7 @@ impl UserEventHandler for SelectionHandler {
         #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         let manual_location_click =
             *_button == MouseButton::Left && self.map_state.read().is_manual_location_mode();
+
         #[cfg(any(target_os = "android", feature = "android-preview"))]
         let manual_location_click = self.map_state.read().is_manual_location_mode();
 
@@ -86,7 +87,7 @@ impl UserEventHandler for SelectionHandler {
             return EventPropagation::Propagate;
         }
 
-        log::info!(
+        log::trace!(
             "Map selection click received at screen position {:?}",
             click.screen_pointer_position
         );
@@ -97,10 +98,11 @@ impl UserEventHandler for SelectionHandler {
         };
 
         if uids.is_empty() {
-            log::info!(
+            log::trace!(
                 "Map selection found no PLI or feature at screen position {:?}",
                 click.screen_pointer_position
             );
+
             #[cfg(any(target_os = "android", feature = "android-preview"))]
             if let Some((latitude, longitude)) = coordinates {
                 self.dispatcher
@@ -125,7 +127,7 @@ impl UserEventHandler for SelectionHandler {
             return EventPropagation::Propagate;
         }
 
-        log::info!("Map selection dispatching selected uids={uids:?}");
+        log::trace!("Map selection dispatching selected uids={uids:?}");
 
         self.dispatcher
             .dispatch_interaction(InteractionInput::Select {

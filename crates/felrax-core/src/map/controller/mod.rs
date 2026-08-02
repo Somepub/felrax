@@ -9,9 +9,10 @@ use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeBuilder, ReplayGuard, encrypt_group_envelope},
     felrax_message::{
-        ChatMessage, EncryptedEnvelopeContent, Feature, StreamAnnounce, StreamTransport,
-        command::Cmd,
+        ChatMessage, EncryptedEnvelopeContent, Feature, StreamAnnounce, StreamTransport, Version,
+        WebRtcSignal, command::Cmd,
     },
+    group::GroupId,
     map::{
         LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
@@ -20,7 +21,7 @@ use crate::{
     },
     network::publish,
     platform::gps::{GpsLocation, GpsOrigin},
-    profile::{ProfileHandle, ProfileStoreHandle},
+    profile::{Identity, ProfileHandle, ProfileStoreHandle},
     time::now_ts,
 };
 pub use camera::{CameraInput, CameraReceiver};
@@ -64,12 +65,12 @@ impl ControllerResult {
 #[derive(Debug, Clone)]
 pub enum CameraEvent {
     StreamAnnounce {
-        group_id: crate::group::GroupId,
-        stream: crate::felrax_message::StreamAnnounce,
+        group_id: GroupId,
+        stream: StreamAnnounce,
     },
     WebRtcSignal {
-        group_id: crate::group::GroupId,
-        signal: crate::felrax_message::WebRtcSignal,
+        group_id: GroupId,
+        signal: WebRtcSignal,
     },
 }
 
@@ -81,7 +82,7 @@ pub struct MapController {
     replay_guard: ReplayGuard,
     last_pli_broadcast_at: Option<u64>,
     last_pli_origin: Option<GpsOrigin>,
-    camera_stream_groups: Vec<crate::group::GroupId>,
+    camera_stream_groups: Vec<GroupId>,
     local_map_store: LocalMapStore,
     local_restore: VecDeque<MapObjectInfo>,
 }
@@ -293,13 +294,13 @@ impl MapController {
     }
 
     pub fn tick_manual_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         let manual_location = self.map_state.read().current_gps.read().clone();
         if let Some(mut location) = manual_location
             && self.manual_pli_refresh_due(&location, now)
         {
             location.timestamp = now;
-            return crate::map::GpsReceiver::receive_gps(self, map, location);
+            return GpsReceiver::receive_gps(self, map, location);
         }
         Ok(ControllerResult::unchanged())
     }
@@ -313,11 +314,7 @@ impl MapController {
         self.broadcast_feature_added_to(feature, &groups);
     }
 
-    pub fn broadcast_feature_added_to(
-        &self,
-        feature: Feature,
-        groups: &[crate::group::GroupId],
-    ) -> usize {
+    pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[GroupId]) -> usize {
         self.broadcast_to(groups, |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -328,7 +325,7 @@ impl MapController {
         self.broadcast_feature_removed_to(uid, &groups);
     }
 
-    pub fn broadcast_feature_removed_to(&self, uid: String, groups: &[crate::group::GroupId]) {
+    pub fn broadcast_feature_removed_to(&self, uid: String, groups: &[GroupId]) {
         self.broadcast_to(groups, |identity, group, sequence| {
             EnvelopeBuilder::remove_feature_command(identity, group, sequence, uid.clone())
         });
@@ -353,7 +350,7 @@ impl MapController {
         uid: &str,
         transport: StreamTransport,
         is_active: bool,
-        groups: &[crate::group::GroupId],
+        groups: &[GroupId],
     ) {
         self.broadcast_to(&groups, |identity, group, sequence| {
             let stream = StreamAnnounce {
@@ -395,9 +392,9 @@ impl MapController {
         });
     }
 
-    pub fn broadcast_to<F>(&self, groups: &[crate::group::GroupId], mut build: F) -> usize
+    pub fn broadcast_to<F>(&self, groups: &[GroupId], mut build: F) -> usize
     where
-        F: FnMut(&crate::profile::Identity, crate::group::GroupId, u64) -> EncryptedEnvelopeContent,
+        F: FnMut(&Identity, GroupId, u64) -> EncryptedEnvelopeContent,
     {
         let profile = self.profile.read();
         let destinations = groups
@@ -420,12 +417,7 @@ impl MapController {
             let sequence = self.profile_store.next_sequence();
             let content = build(&identity, group, sequence);
             let summary = command_log_summary(&content);
-            match encrypt_group_envelope(
-                content,
-                crate::felrax_message::Version::Version1.into(),
-                group,
-                &passphrase,
-            ) {
+            match encrypt_group_envelope(content, Version::Version1.into(), group, &passphrase) {
                 Ok(envelope) => {
                     envelope_size = envelope.encoded_len();
                     log::debug!(

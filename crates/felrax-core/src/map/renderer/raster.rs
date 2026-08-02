@@ -1,6 +1,9 @@
+use crate::text::usvg_fontdb;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::Size;
+use resvg::usvg::Tree;
 use std::sync::Arc;
+use tiny_skia::{Pixmap, Transform};
 
 pub struct RasterizedSymbol {
     pub rgba: Vec<u8>,
@@ -17,7 +20,6 @@ pub fn rasterize_symbol_rgba(
     rasterize_symbol_rgba_with_fit(svg, width, height, dpi_scale, false)
 }
 
-/// Rasterizes an SVG inside the requested bounds without changing its aspect ratio.
 pub fn rasterize_symbol_rgba_contained(
     svg: &str,
     width: u32,
@@ -34,18 +36,16 @@ fn rasterize_symbol_rgba_with_fit(
     dpi_scale: f32,
     contain: bool,
 ) -> Option<RasterizedSymbol> {
-    use crate::text::usvg_fontdb;
-
     let mut opts = resvg::usvg::Options::default();
     opts.fontdb = usvg_fontdb();
 
-    let tree = resvg::usvg::Tree::from_str(svg, &opts).ok()?;
+    let tree = Tree::from_str(svg, &opts).ok()?;
 
     let scale = dpi_scale.max(1.0);
     let physical_width = (width as f32 * scale) as u32;
     let physical_height = (height as f32 * scale) as u32;
 
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(physical_width, physical_height)?;
+    let mut pixmap = Pixmap::new(physical_width, physical_height)?;
 
     let svg_size = tree.size();
     let sx = physical_width as f32 / svg_size.width();
@@ -54,9 +54,9 @@ fn rasterize_symbol_rgba_with_fit(
         let scale = sx.min(sy);
         let tx = (physical_width as f32 - svg_size.width() * scale) * 0.5;
         let ty = (physical_height as f32 - svg_size.height() * scale) * 0.5;
-        resvg::tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty)
+        Transform::from_row(scale, 0.0, 0.0, scale, tx, ty)
     } else {
-        resvg::tiny_skia::Transform::from_scale(sx, sy)
+        Transform::from_scale(sx, sy)
     };
 
     resvg::render(&tree, transform, &mut pixmap.as_mut());

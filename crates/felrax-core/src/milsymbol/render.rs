@@ -357,7 +357,7 @@ impl<'a> SymbolBuilder<'a> {
         };
         let x = self.geom.bbox.x2() + spacing;
         self.push(Elem::text(x, y, letter, 35.0).with_fill_dyn(self.frame_col));
-        self.bbox.merge(None, Some(y - 25.0), Some(x + 22.0), None);
+        self.bbox.extend(None, Some(y - 25.0), Some(x + 22.0), None);
         self
     }
 
@@ -378,7 +378,7 @@ impl<'a> SymbolBuilder<'a> {
             .with_stroke(self.frame_col)
             .with_stroke_width(self.opts.stroke_width),
         );
-        self.bbox.merge(None, None, None, Some(y2));
+        self.bbox.extend(None, None, None, Some(y2));
         self
     }
 
@@ -410,7 +410,7 @@ impl<'a> SymbolBuilder<'a> {
             .with_stroke(self.frame_col)
             .with_stroke_width(self.opts.stroke_width),
         );
-        self.bbox.merge(
+        self.bbox.extend(
             Some(100.0 - h),
             Some(self.geom.bbox.y1() - 40.0),
             Some(100.0 + h),
@@ -446,7 +446,7 @@ impl<'a> SymbolBuilder<'a> {
             .with_stroke(self.frame_col)
             .with_stroke_width(self.opts.stroke_width),
         );
-        self.bbox.merge(None, Some(by1 - 10.0), None, None);
+        self.bbox.extend(None, Some(by1 - 10.0), None, None);
         self
     }
 
@@ -470,7 +470,7 @@ impl<'a> SymbolBuilder<'a> {
             .with_stroke_width(self.opts.stroke_width)
             .with_dasharray("8,8"),
         );
-        self.bbox.merge(None, Some(top), None, None);
+        self.bbox.extend(None, Some(top), None, None);
         self
     }
 

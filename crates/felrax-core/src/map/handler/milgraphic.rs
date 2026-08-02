@@ -90,6 +90,7 @@ impl UserEventHandler for MilGraphicHandler {
         let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
+
         #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         if *_button != MouseButton::Left {
             return EventPropagation::Propagate;
@@ -132,7 +133,11 @@ impl UserEventHandler for MilGraphicHandler {
                     graphic_sidc: Some(graphic_sidc),
                     graphic_label: Some(graphic_label),
                     graphic_stroke: Some(graphic_stroke),
-                    graphic_fill: if graphic_fill.is_empty() { None } else { Some(graphic_fill) },
+                    graphic_fill: if graphic_fill.is_empty() {
+                        None
+                    } else {
+                        Some(graphic_fill)
+                    },
                     graphic_stroke_width: Some(graphic_stroke_width),
                 });
             auto_finish

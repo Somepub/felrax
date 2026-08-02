@@ -5,14 +5,14 @@ use crate::{
         components::ComponentIcons,
         get_main_frame,
         panels::{
-            ACTIVE_LOCAL_TILE_ID, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
-            MapObjectsPanel, ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
+            ACTIVE_LOCAL_TILE_ID, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID, MapObjectsPanel,
+            ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
         widgets::{
-            Chat, FavoritesWidget, FavoritesWidgetResult, GroupSendWidget, Info, LoadingIndicator,
-            MapControls, MenuToolbar, MilGraphicPlacementAction, MilGraphicPlacementIndicator,
-            MovingObjectIndicator, ScaleBar,
+            Chat, FavoritesWidget, FavoritesWidgetResult, FpsCounter, GroupSendWidget, Info,
+            LoadingIndicator, MapControls, MenuToolbar, MilGraphicPlacementAction,
+            MilGraphicPlacementIndicator, MovingObjectIndicator, ScaleBar,
         },
     },
 };
@@ -81,6 +81,7 @@ pub struct FelraxUi {
     pub(super) chat: Chat,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_feed: CameraFeedPanel,
+    pub(super) fps_counter: FpsCounter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,7 +241,7 @@ impl FelraxUi {
             platform.profile_store.clone(),
             menu_state.clone(),
         );
-        
+
         let last_map_dpi = map_state.map().view().dpi_scale_factor();
         dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
 
@@ -277,6 +278,7 @@ impl FelraxUi {
             group_send: GroupSendWidget::default(),
             loading_indicator: LoadingIndicator::default(),
             chat,
+            fps_counter: FpsCounter::default(),
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }
@@ -444,15 +446,14 @@ impl FelraxUi {
                             meta.pending.pop();
                             meta.pending.clone()
                         };
-                        dispatcher
-                            .dispatch_interaction(InteractionInput::SetDraftPoints {
-                                points,
-                                graphic_sidc: None,
-                                graphic_label: None,
-                                graphic_stroke: None,
-                                graphic_fill: None,
-                                graphic_stroke_width: None,
-                            });
+                        dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
+                            points,
+                            graphic_sidc: None,
+                            graphic_label: None,
+                            graphic_stroke: None,
+                            graphic_fill: None,
+                            graphic_stroke_width: None,
+                        });
                     }
                     MilGraphicPlacementAction::Finish => {
                         finish_graphic_placement(&dispatcher, &graphic_meta);
@@ -561,6 +562,8 @@ impl FelraxUi {
             &self.menu_state,
             &dispatcher,
         );
+
+        self.fps_counter.show(ui, panel_open);
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {

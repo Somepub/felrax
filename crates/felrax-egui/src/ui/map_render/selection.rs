@@ -159,10 +159,10 @@ impl FelraxUi {
                             let bounds =
                                 RenderMilGraphic::new(&graphic.sidc, control_points).bbox();
                             let corners = [
-                                Point2::new(bounds.x1, -bounds.y2),
-                                Point2::new(bounds.x1, -bounds.y1),
-                                Point2::new(bounds.x2, -bounds.y1),
-                                Point2::new(bounds.x2, -bounds.y2),
+                                Point2::new(bounds.x1(), -bounds.y2()),
+                                Point2::new(bounds.x1(), -bounds.y1()),
+                                Point2::new(bounds.x2(), -bounds.y1()),
+                                Point2::new(bounds.x2(), -bounds.y2()),
                             ];
                             let points = corners
                                 .iter()

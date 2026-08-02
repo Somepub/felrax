@@ -11,6 +11,7 @@ mod milgraphic_placement;
 mod moving_object;
 mod radial_menu;
 mod scale_bar;
+mod fps_counter;
 
 pub use add_map_radial::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu};
 pub use chat::Chat;
@@ -25,3 +26,4 @@ pub use milgraphic_placement::{MilGraphicPlacementAction, MilGraphicPlacementInd
 pub use moving_object::MovingObjectIndicator;
 pub use radial_menu::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
 pub use scale_bar::ScaleBar;
+pub use fps_counter::FpsCounter;
