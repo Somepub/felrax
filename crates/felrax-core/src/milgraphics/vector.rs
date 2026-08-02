@@ -2,6 +2,8 @@ use resvg::usvg::{self, Node, Paint, Tree};
 use std::fmt::Write as _;
 use tiny_skia::PathSegment;
 
+use crate::{bbox::BBox, text::usvg_fontdb};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VectorRgba {
     pub r: u8,
@@ -53,7 +55,7 @@ pub struct VectorMilGraphic {
 impl VectorMilGraphic {
     pub fn from_svg(svg: &str, base_stroke_width: f64, base_font_size: f64) -> Option<Self> {
         let mut options = usvg::Options::default();
-        options.fontdb = crate::text::usvg_fontdb();
+        options.fontdb = usvg_fontdb();
         let tree = Tree::from_str(svg, &options).ok()?;
         let mut graphic = Self::default();
         collect_group(
@@ -65,14 +67,14 @@ impl VectorMilGraphic {
         Some(graphic)
     }
 
-    pub fn to_svg(&self, bbox: super::BBox) -> String {
+    pub fn to_svg(&self, bbox: BBox) -> String {
         let span = bbox.width().hypot(bbox.height()).max(1.0);
         let stroke_width = span * 0.0125;
         let font_size = span * 0.06;
         let mut svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\">",
-            bbox.x1,
-            bbox.y1,
+            bbox.x1(),
+            bbox.y1(),
             bbox.width(),
             bbox.height()
         );

@@ -1,14 +1,17 @@
-use crate::map::{
-    MapSymbolSize,
-    renderer::{
-        layers::{DrawLayer, LayerRegistry},
-        shape::{ShapeFeature, ShapeStyle},
+use crate::{
+    felrax_message::{Feature, MilGraphic, Point},
+    map::{
+        MapSymbolSize,
+        feature::ShapeFeatureBuilder,
+        renderer::{
+            layers::{DrawLayer, LayerRegistry},
+            shape::{ShapeFeature, ShapeStyle},
+        },
+        web_mercator_to_lat_lon,
     },
 };
-use crate::milgraphics::{Cp, MilGraphic, MilGraphicOptions};
 use galileo::{Map, layer::FeatureId};
 use galileo_types::{cartesian::Point2, geometry::Geom};
-use galileo_types::cartesian::CartesianPoint2d;
 
 #[derive(Default)]
 pub struct DraftPointRenderer {
@@ -24,9 +27,9 @@ impl DraftPointRenderer {
         layers: &mut LayerRegistry,
         points: Vec<Point2>,
         draft_sidc: Option<&str>,
-        draft_label: Option<&str>,
-        draft_stroke: Option<&str>,
-        draft_fill: Option<&str>,
+        _draft_label: Option<&str>,
+        _draft_stroke: Option<&str>,
+        _draft_fill: Option<&str>,
         _draft_stroke_width: Option<f32>,
     ) -> bool {
         self.clear(map, layers);
@@ -39,37 +42,9 @@ impl DraftPointRenderer {
         let radius_px = MapSymbolSize::DraftPointRadius.physical_pixels(map);
         let outline_px = MapSymbolSize::DraftPointOutline.physical_pixels(map);
 
-        let graphic_entry = draft_sidc.and_then(|sidc| {
-            let pts: Vec<Cp> = points.iter().map(|p| Cp::new(p.x(), p.y())).collect();
-            let span = pts.windows(2).map(|w| w[0].dist(&w[1])).sum::<f64>().max(1.0);
-            let world_sw = (span * 0.0125).clamp(4.0, 25_000.0);
-            let mg = MilGraphic::with_options(
-                sidc,
-                pts,
-                MilGraphicOptions {
-                    stroke: draft_stroke.unwrap_or("#FF1744").into(),
-                    fill: draft_fill.unwrap_or("#FF1744").into(),
-                    stroke_width: world_sw,
-                    font_size: world_sw * 4.0,
-                    label: draft_label.map(|l| l.to_owned()),
-                    fill_opacity: 0.18,
-                    ..Default::default()
-                },
-            );
-            let bb = mg.bbox();
-            if bb.width() <= 0.0 || bb.height() <= 0.0 {
-                return None;
-            }
-            let vector = mg.as_vector().filter(|v| !v.paths.is_empty())?;
-            let corners = [
-                Point2::new(bb.x1, -bb.y2),
-                Point2::new(bb.x2, -bb.y2),
-                Point2::new(bb.x2, -bb.y1),
-                Point2::new(bb.x1, -bb.y1),
-            ];
-            let stroke_w = (bb.width().hypot(bb.height()) * 0.002).clamp(2.0, 12.0);
-            Some((vector, corners, stroke_w))
-        });
+        // Use the exact feature conversion used after Finish. This keeps the draft
+        // WYSIWYG and applies the map-Y/SVG-Y conversion exactly once.
+        let graphic_entry = draft_sidc.and_then(|sidc| build_draft_milgraphic(map, &points, sidc));
 
         {
             let mut layer_write = preview_layer.write();
@@ -93,19 +68,9 @@ impl DraftPointRenderer {
             }
         }
 
-        if let Some((vector, corners, stroke_w)) = graphic_entry {
+        if let Some(graphic) = graphic_entry {
             let draw_layer = layers.ensure_draw_layer(map);
-            let cx = points.iter().map(|p| p.x()).sum::<f64>() / points.len() as f64;
-            let cy = points.iter().map(|p| p.y()).sum::<f64>() / points.len() as f64;
-            let id = draw_layer.write().features_mut().add(ShapeFeature {
-                geom: Geom::Point(Point2::new(cx, cy)),
-                style: ShapeStyle::MilGraphic {
-                    graphic: std::sync::Arc::new(vector),
-                    stroke_width_points: stroke_w,
-                    label_size_px: 16.0,
-                    corners,
-                },
-            });
+            let id = draw_layer.write().features_mut().add(graphic);
             draw_layer.read().update_feature(id);
             self.graphic_ids.push(id);
             self.draw_layer = Some(draw_layer);
@@ -141,5 +106,69 @@ impl DraftPointRenderer {
         }
         map.redraw();
         true
+    }
+}
+
+fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<ShapeFeature> {
+    let control_points = points
+        .iter()
+        .map(|point| {
+            let (lat, lon) = web_mercator_to_lat_lon(*point);
+            Point { lat, lon }
+        })
+        .collect::<Vec<_>>();
+    let first_point = control_points.first()?.clone();
+    ShapeFeatureBuilder::from_proto(
+        Feature {
+            pos: Some(first_point),
+            geom: Some(crate::felrax_message::feature::Geom::Milgraphic(
+                MilGraphic {
+                    sidc: sidc.to_owned(),
+                    control_points,
+                },
+            )),
+            ..Default::default()
+        },
+        map,
+    )
+    .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use galileo::MapBuilder;
+
+    #[test]
+    fn frontal_attack_draft_stays_with_its_map_control_points() {
+        let map = MapBuilder::default().build();
+        let map_y = 5_000_000.0;
+        let feature = build_draft_milgraphic(
+            &map,
+            &[
+                Point2::new(1_000_000.0, map_y),
+                Point2::new(1_002_000.0, map_y + 500.0),
+                Point2::new(1_004_000.0, map_y),
+            ],
+            "TG:FrontalAttack",
+        )
+        .expect("frontal attack draft geometry");
+
+        let ShapeStyle::MilGraphic { graphic, .. } = feature.style else {
+            panic!("draft did not produce milgraphic geometry");
+        };
+        let rendered_points = graphic
+            .paths
+            .iter()
+            .flat_map(|path| &path.contours)
+            .flat_map(|contour| &contour.points)
+            .collect::<Vec<_>>();
+        let rendered_y = rendered_points.iter().map(|point| -point.1).sum::<f64>()
+            / rendered_points.len() as f64;
+
+        assert!(
+            (rendered_y - map_y).abs() < 10_000.0,
+            "draft rendered at y={rendered_y}, away from controls at y={map_y}"
+        );
     }
 }

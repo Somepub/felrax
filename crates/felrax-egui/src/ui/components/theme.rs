@@ -100,6 +100,8 @@ pub struct UiTheme {
     pub encrypted_icon: Color32,
     pub sidebar_drop_bg: Color32,
     pub sidebar_drop_border: Color32,
+    pub fps_text: Color32,
+    pub fps_bg: Color32,
     pub map: MapOverlayTheme,
     pub scale_bar_text: Color32,
     pub radial: RadialTheme,
@@ -170,6 +172,8 @@ impl UiTheme {
             encrypted_icon: Color32::from_rgb(88, 220, 133),
             sidebar_drop_bg: Color32::from_rgba_premultiplied(70, 70, 100, 80),
             sidebar_drop_border: Color32::from_rgba_premultiplied(255, 255, 255, 60),
+            fps_text: Color32::from_rgb(74, 222, 128),
+            fps_bg: Color32::from_rgba_premultiplied(0, 0, 0, 130),
             map: MapOverlayTheme {
                 selection: Color32::from_rgb(255, 198, 54),
                 selection_halo: Color32::BLACK,

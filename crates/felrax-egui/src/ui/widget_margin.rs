@@ -10,6 +10,7 @@ pub enum MapWidget {
     MovingIndicator,
     PlacementIndicator,
     MapControls,
+    FpsCounter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +106,15 @@ const DESKTOP_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
 };
 
 const DESKTOP_PLACEMENT_INDICATOR: MapWidgetMargins = DESKTOP_MOVING_INDICATOR;
+
+const DESKTOP_FPS: MapWidgetMargins = MapWidgetMargins {
+    top: 4.0,
+    right: 8.0,
+    bottom: 0.0,
+    left: 0.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
 
 const DESKTOP_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
     top: 86.0,
@@ -241,6 +251,24 @@ const ANDROID_LANDSCAPE_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
+const ANDROID_PORTRAIT_FPS: MapWidgetMargins = MapWidgetMargins {
+    top: 66.0,
+    right: 4.0,
+    bottom: 0.0,
+    left: 0.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
+const ANDROID_LANDSCAPE_FPS: MapWidgetMargins = MapWidgetMargins {
+    top: 4.0,
+    right: 4.0,
+    bottom: 0.0,
+    left: 0.0,
+    portrait_panel_gap: 0.0,
+    landscape_panel_gap: 0.0,
+};
+
 const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins {
     match (layout, widget) {
         (MapWidgetLayout::Desktop, MapWidget::Info) => DESKTOP_INFO,
@@ -251,6 +279,7 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::Desktop, MapWidget::MovingIndicator) => DESKTOP_MOVING_INDICATOR,
         (MapWidgetLayout::Desktop, MapWidget::PlacementIndicator) => DESKTOP_PLACEMENT_INDICATOR,
         (MapWidgetLayout::Desktop, MapWidget::MapControls) => DESKTOP_MAP_CONTROLS,
+        (MapWidgetLayout::Desktop, MapWidget::FpsCounter) => DESKTOP_FPS,
         (MapWidgetLayout::AndroidPortrait, MapWidget::Info) => ANDROID_PORTRAIT_INFO,
         (MapWidgetLayout::AndroidPortrait, MapWidget::Loading) => ANDROID_PORTRAIT_LOADING,
         (MapWidgetLayout::AndroidPortrait, MapWidget::Scale) => ANDROID_PORTRAIT_SCALE,
@@ -279,5 +308,7 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::AndroidLandscape, MapWidget::MapControls) => {
             ANDROID_LANDSCAPE_MAP_CONTROLS
         }
+        (MapWidgetLayout::AndroidPortrait, MapWidget::FpsCounter) => ANDROID_PORTRAIT_FPS,
+        (MapWidgetLayout::AndroidLandscape, MapWidget::FpsCounter) => ANDROID_LANDSCAPE_FPS,
     }
 }

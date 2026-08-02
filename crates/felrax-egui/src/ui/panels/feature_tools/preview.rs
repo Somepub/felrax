@@ -391,11 +391,11 @@ pub(super) fn paint_feature_preview(
 }
 
 pub(super) fn paint_milgraphic_tool_preview(
-    ui: &Ui,
+    ui: &mut Ui,
     rect: Rect,
     sidc: &str,
     _label: &str,
-    _min_points: usize,
+    min_points: usize,
     color: Color32,
 ) {
     if !ui.clip_rect().intersects(rect) {
@@ -413,14 +413,25 @@ pub(super) fn paint_milgraphic_tool_preview(
             Some(preview)
         });
     let Some(preview) = preview else {
-        ui.painter().line_segment(
-            [rect.left_bottom(), rect.right_top()],
-            Stroke::new(1.5, color),
+        let icon = if min_points <= 1 {
+            UiIcon::Target
+        } else if GraphicSidc::from_code(sidc).is_some_and(GraphicSidc::is_area) {
+            UiIcon::Rect
+        } else {
+            UiIcon::Line
+        };
+        ComponentIcons::paint(
+            ui,
+            rect.center(),
+            icon,
+            color,
+            (rect.width().min(rect.height()) * 0.72).clamp(16.0, 44.0),
         );
         return;
     };
 
-    let canvas = rect.shrink(1.0);
+    let canvas = rect;
+    let base_stroke = (rect.width().min(rect.height()) * 0.035).clamp(1.15, 2.4);
     for path in &preview.paths {
         let points = path
             .points
@@ -435,18 +446,20 @@ pub(super) fn paint_milgraphic_tool_preview(
         if points.len() < 2 {
             continue;
         }
+        let stroke = Stroke::new(
+            (base_stroke * path.stroke_width_ratio).clamp(0.85, 3.2),
+            color,
+        );
         if path.closed && path.filled && points.len() >= 3 {
             ui.painter().add(Shape::convex_polygon(
                 points,
-                color.gamma_multiply(0.16),
-                Stroke::new(1.25, color),
+                color.gamma_multiply(0.12),
+                stroke,
             ));
         } else if path.closed {
-            ui.painter()
-                .add(Shape::closed_line(points, Stroke::new(1.25, color)));
+            ui.painter().add(Shape::closed_line(points, stroke));
         } else {
-            ui.painter()
-                .add(Shape::line(points, Stroke::new(1.25, color)));
+            ui.painter().add(Shape::line(points, stroke));
         }
     }
 }
@@ -456,6 +469,7 @@ struct ToolGraphicPath {
     points: Vec<egui::Pos2>,
     closed: bool,
     filled: bool,
+    stroke_width_ratio: f32,
 }
 
 #[derive(Clone)]
@@ -483,37 +497,133 @@ fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
         ],
     };
     let rendered = RenderMilGraphic::new(sidc, points);
-    let bounds = rendered.bbox();
-    let width = bounds.width();
-    let height = bounds.height();
-    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+    let vector = rendered.as_vector()?;
+    // Derive the fit from the geometry being painted. Renderer metadata bounds can
+    // include control points, labels, or padding and made small previews visibly
+    // off-center (and zero-sized bounds made them disappear entirely).
+    let mut min = (f64::INFINITY, f64::INFINITY);
+    let mut max = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for point in vector
+        .paths
+        .iter()
+        .flat_map(|path| path.contours.iter())
+        .flat_map(|contour| contour.points.iter())
+    {
+        if point.0.is_finite() && point.1.is_finite() {
+            min.0 = min.0.min(point.0);
+            min.1 = min.1.min(point.1);
+            max.0 = max.0.max(point.0);
+            max.1 = max.1.max(point.1);
+        }
+    }
+    if !min.0.is_finite() || !min.1.is_finite() || !max.0.is_finite() || !max.1.is_finite() {
+        return None;
+    }
+    let width = max.0 - min.0;
+    let height = max.1 - min.1;
+    let largest_span = width.max(height);
+    if !largest_span.is_finite() || largest_span <= f64::EPSILON {
         return None;
     }
 
-    let vector = rendered.as_vector()?;
-    let scale = (1.0 / width).min(1.0 / height) as f32;
-    let drawn_width = width as f32 * scale;
-    let drawn_height = height as f32 * scale;
-    let offset_x = (1.0 - drawn_width) * 0.5;
-    let offset_y = (1.0 - drawn_height) * 0.5;
+    const PREVIEW_INSET: f32 = 0.08;
+    let scale = (1.0 - PREVIEW_INSET * 2.0) / largest_span as f32;
+    let center_x = (min.0 + max.0) as f32 * 0.5;
+    let center_y = (min.1 + max.1) as f32 * 0.5;
     let mut paths = Vec::new();
     for path in vector.paths {
         for contour in path.contours {
+            let filled = path.fill.is_some() && contour.closed && is_convex(&contour.points);
             paths.push(ToolGraphicPath {
                 points: contour
                     .points
                     .into_iter()
                     .map(|point| {
                         pos2(
-                            offset_x + (point.0 - bounds.x1) as f32 * scale,
-                            offset_y + (point.1 - bounds.y1) as f32 * scale,
+                            0.5 + (point.0 as f32 - center_x) * scale,
+                            0.5 + (point.1 as f32 - center_y) * scale,
                         )
                     })
                     .collect(),
                 closed: contour.closed,
-                filled: path.fill.is_some() || path.hatch,
+                // Egui only supports convex path fills. Treat hatch/concave paths
+                // as outlines instead of producing large triangular artifacts.
+                filled,
+                stroke_width_ratio: path.stroke_width_ratio as f32,
             });
         }
     }
     (!paths.is_empty()).then_some(ToolGraphicPreview { paths })
+}
+
+fn is_convex(points: &[(f64, f64)]) -> bool {
+    if points.len() < 3 {
+        return false;
+    }
+    let mut sign = 0.0_f64;
+    for index in 0..points.len() {
+        let a = points[index];
+        let b = points[(index + 1) % points.len()];
+        let c = points[(index + 2) % points.len()];
+        let cross = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+        if cross.abs() <= f64::EPSILON {
+            continue;
+        }
+        if sign != 0.0 && sign.signum() != cross.signum() {
+            return false;
+        }
+        sign = cross;
+    }
+    sign != 0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_milgraphic_preview_is_finite_centered_and_inset() {
+        for graphic in GraphicSidc::all() {
+            let preview = build_tool_graphic_preview(graphic.sidc())
+                .unwrap_or_else(|| panic!("{} has no preview", graphic.name()));
+            let points = preview
+                .paths
+                .iter()
+                .flat_map(|path| path.points.iter())
+                .collect::<Vec<_>>();
+            assert!(
+                !points.is_empty(),
+                "{} has no preview points",
+                graphic.name()
+            );
+
+            let min_x = points
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::INFINITY, f32::min);
+            let min_y = points
+                .iter()
+                .map(|point| point.y)
+                .fold(f32::INFINITY, f32::min);
+            let max_x = points
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let max_y = points
+                .iter()
+                .map(|point| point.y)
+                .fold(f32::NEG_INFINITY, f32::max);
+
+            assert!(
+                min_x >= 0.079 && min_y >= 0.079 && max_x <= 0.921 && max_y <= 0.921,
+                "{} escaped its preview inset: ({min_x}, {min_y})-({max_x}, {max_y})",
+                graphic.name()
+            );
+            assert!(
+                (min_x + max_x - 1.0).abs() < 0.001 && (min_y + max_y - 1.0).abs() < 0.001,
+                "{} is not centered: ({min_x}, {min_y})-({max_x}, {max_y})",
+                graphic.name()
+            );
+        }
+    }
 }

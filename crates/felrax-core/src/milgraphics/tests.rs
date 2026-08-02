@@ -43,8 +43,8 @@ fn unknown_sidc_fallback() {
 fn bbox_is_finite() {
     let g = MilGraphic::new("GFGPGLP-------X", two_pts());
     let bb = g.bbox();
-    assert!(bb.x1.is_finite() && bb.y1.is_finite());
-    assert!(bb.x2.is_finite() && bb.y2.is_finite());
+    assert!(bb.x1().is_finite() && bb.y1().is_finite());
+    assert!(bb.x2().is_finite() && bb.y2().is_finite());
     assert!(bb.width() > 0.0);
 }
 
@@ -168,10 +168,10 @@ fn complete_upstream_catalog_is_available_and_constructible() {
         hatched_graphic_count += usize::from(vector.paths.iter().any(|path| path.hatch));
         let bounds = rendered.bbox();
         assert!(
-            bounds.x1.is_finite()
-                && bounds.y1.is_finite()
-                && bounds.x2.is_finite()
-                && bounds.y2.is_finite()
+            bounds.x1().is_finite()
+                && bounds.y1().is_finite()
+                && bounds.x2().is_finite()
+                && bounds.y2().is_finite()
                 && bounds.width() > 0.0
                 && bounds.height() > 0.0,
             "{} produced invalid bounds: {bounds:?}",

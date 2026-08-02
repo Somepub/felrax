@@ -1,8 +1,10 @@
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeError, decrypt_group_envelope, verify_encrypted_content_signature},
-    felrax_message::{EncryptedEnvelopeContent, Envelope, command::Cmd, envelope::Body},
-    group::{self, decode_group_id, display_group_id},
+    felrax_message::{
+        EncryptedEnvelopeContent, Envelope, Feature, Pli, Point, command::Cmd, envelope::Body,
+    },
+    group::{self, GroupId, decode_group_id, display_group_id},
     map::{
         MapError, MapObjectInfo,
         controller::{
@@ -12,7 +14,9 @@ use crate::{
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
-    profile::uid_for_public_key,
+    profile::{ProfileHandle, uid_for_public_key},
+    text::normalize_feature_text,
+    time::now_ts,
 };
 use galileo::Map;
 use prost::Message as _;
@@ -132,7 +136,7 @@ impl NetworkReceiver for MapController {
         match cmd.cmd {
             Some(Cmd::AddFeature(add)) => {
                 let mut feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
-                crate::text::normalize_feature_text(&mut feature);
+                normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
                 }
@@ -181,7 +185,7 @@ impl NetworkReceiver for MapController {
 
             Some(Cmd::UpdateFeature(update)) => {
                 let mut feature = update.feature.ok_or(EnvelopeError::MissingFeature)?;
-                crate::text::normalize_feature_text(&mut feature);
+                normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
                 }
@@ -257,10 +261,10 @@ impl NetworkReceiver for MapController {
                 }
 
                 let location = update.location.ok_or(EnvelopeError::InvalidCommand)?;
-                let location = crate::felrax_message::Pli {
+                let location = Pli {
                     uid: sender_uid.clone(),
                     callsign: location.callsign,
-                    pos: Some(crate::felrax_message::Point {
+                    pos: Some(Point {
                         lat: location.latitude_e7 as f64 / 10_000_000.0,
                         lon: location.longitude_e7 as f64 / 10_000_000.0,
                     }),
@@ -268,7 +272,7 @@ impl NetworkReceiver for MapController {
                 };
                 let pos = location.pos.as_ref().expect("PLI position was constructed");
 
-                let now = crate::time::now_ts().seconds.max(0) as u64;
+                let now = now_ts().seconds.max(0) as u64;
                 if PliFreshness::at(location.ts, now) == PliFreshness::Expired {
                     log::debug!(
                         "Network PLI ignored source=network callsign=\"{}\" sender={} group=\"{}\" reason=expired age={}s",
@@ -402,10 +406,10 @@ impl MapController {
 }
 
 fn network_feature_info(
-    feature: crate::felrax_message::Feature,
+    feature: Feature,
     content: &EncryptedEnvelopeContent,
-    group_id: crate::group::GroupId,
-    profile: &crate::profile::ProfileHandle,
+    group_id: GroupId,
+    profile: &ProfileHandle,
     transport_size: usize,
     sender_uid: &str,
 ) -> MapObjectInfo {

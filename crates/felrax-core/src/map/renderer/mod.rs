@@ -9,9 +9,9 @@ mod shape;
 mod symbols;
 
 use crate::{
-    felrax_message::Feature as FeatureProto,
+    felrax_message::{self, Feature as FeatureProto},
     map::{
-        MapError,
+        MapError, MapObjectPayload,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
         state::MapStateHandle,
@@ -173,10 +173,10 @@ impl MapRenderer {
                 .read()
                 .all()
                 .filter_map(|info| match &info.payload {
-                    crate::map::MapObjectPayload::Feature(feature)
+                    MapObjectPayload::Feature(feature)
                         if matches!(
                             feature.geom.as_ref(),
-                            Some(crate::felrax_message::feature::Geom::Milsymbol(_))
+                            Some(felrax_message::feature::Geom::Milsymbol(_))
                         ) =>
                     {
                         Some(feature.clone())

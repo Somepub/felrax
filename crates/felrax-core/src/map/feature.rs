@@ -1,4 +1,5 @@
 use crate::{
+    bbox::BBox,
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Feature as FeatureProto, feature as proto_feature},
     map::{
@@ -6,7 +7,7 @@ use crate::{
         renderer::{LayerType, ShapeFeature, ShapeStyle},
     },
     milgraphics::{Cp, MilGraphic, MilGraphicOptions},
-    milsymbol::{MilSymbol, MilSymbolOptions},
+    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap};
 use galileo_types::{
@@ -137,8 +138,8 @@ impl ShapeFeatureBuilder {
 
                 let opts = MilSymbolOptions {
                     size: size_px,
-                    standard: crate::milsymbol::DStandard::from_wire_value(ms.standard),
-                    text_fields: crate::milsymbol::TextFields::from_map(&ms.text_fields),
+                    standard: DStandard::from_wire_value(ms.standard),
+                    text_fields: TextFields::from_map(&ms.text_fields),
                     ..Default::default()
                 };
 
@@ -188,13 +189,10 @@ impl ShapeFeatureBuilder {
                     return Err(EnvelopeError::MissingPosition.into());
                 }
 
-                let control_bb =
-                    map_cps
-                        .iter()
-                        .fold(crate::milgraphics::BBox::empty(), |mut bounds, point| {
-                            bounds.expand(point.x, point.y);
-                            bounds
-                        });
+                let control_bb = map_cps.iter().fold(BBox::empty(), |mut bounds, point| {
+                    bounds.expand(point.x, point.y);
+                    bounds
+                });
                 let control_span = control_bb.width().hypot(control_bb.height()).max(1.0);
                 let decoration_world_size = (control_span * 0.0125).clamp(4.0, 25_000.0);
                 let doctrinal_rgba = milgraphic_identity_rgba(&graphic.sidc);
@@ -233,10 +231,10 @@ impl ShapeFeatureBuilder {
                 let rendered = MilGraphic::with_options(&graphic.sidc, map_cps.clone(), options);
                 let bb = rendered.bbox();
 
-                if !bb.x1.is_finite()
-                    || !bb.y1.is_finite()
-                    || !bb.x2.is_finite()
-                    || !bb.y2.is_finite()
+                if !bb.x1().is_finite()
+                    || !bb.y1().is_finite()
+                    || !bb.x2().is_finite()
+                    || !bb.y2().is_finite()
                     || bb.width() <= 0.0
                     || bb.height() <= 0.0
                 {
@@ -248,10 +246,10 @@ impl ShapeFeatureBuilder {
                     .filter(|vector| !vector.paths.is_empty())
                     .ok_or(FeatureError::InvalidSymbol)?;
 
-                let map_bl = Point2::new(bb.x1, -bb.y2);
-                let map_tl = Point2::new(bb.x1, -bb.y1);
-                let map_tr = Point2::new(bb.x2, -bb.y1);
-                let map_br = Point2::new(bb.x2, -bb.y2);
+                let map_bl = Point2::new(bb.x1(), -bb.y2());
+                let map_tl = Point2::new(bb.x1(), -bb.y1());
+                let map_tr = Point2::new(bb.x2(), -bb.y1());
+                let map_br = Point2::new(bb.x2(), -bb.y2());
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),

@@ -47,13 +47,63 @@ impl BBox {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.x1().is_infinite()
-            || self.y1().is_infinite()
-            || self.width() <= 0.0
-            || self.height() <= 0.0
+        self.is_uninitialized()
     }
 
-    pub fn merge(&mut self, x1: Option<f64>, y1: Option<f64>, x2: Option<f64>, y2: Option<f64>) {
+    pub fn expand(&mut self, x: f64, y: f64) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        // A box containing one point has zero area, but it is initialized.
+        if self.is_uninitialized() {
+            *self = BBox::new(x, y, x, y);
+            return;
+        }
+        if x < self.x1() {
+            *self = BBox::new(x, self.y1(), self.x2(), self.y2());
+        }
+        if y < self.y1() {
+            *self = BBox::new(self.x1(), y, self.x2(), self.y2());
+        }
+        if x > self.x2() {
+            *self = BBox::new(self.x1(), self.y1(), x, self.y2());
+        }
+        if y > self.y2() {
+            *self = BBox::new(self.x1(), self.y1(), self.x2(), y);
+        }
+    }
+
+    pub fn expand_pts(&mut self, pts: &[crate::milgraphics::Cp]) {
+        for p in pts {
+            self.expand(p.x, p.y);
+        }
+    }
+
+    pub fn pad(&mut self, amount: f64) {
+        if self.is_empty() || !amount.is_finite() {
+            return;
+        }
+        *self = BBox::new(
+            self.x1() - amount,
+            self.y1() - amount,
+            self.x2() + amount,
+            self.y2() + amount,
+        );
+    }
+
+    pub fn merge(&mut self, other: &BBox) {
+        if other.is_empty() {
+            return;
+        }
+        self.expand(other.x1(), other.y1());
+        self.expand(other.x2(), other.y2());
+    }
+
+    fn is_uninitialized(&self) -> bool {
+        !self.x1().is_finite() || !self.y1().is_finite()
+    }
+
+    pub fn extend(&mut self, x1: Option<f64>, y1: Option<f64>, x2: Option<f64>, y2: Option<f64>) {
         let mut cx1 = if self.is_empty() {
             f64::INFINITY
         } else {
@@ -75,25 +125,25 @@ impl BBox {
             self.y2()
         };
 
-        if let Some(v) = x1 {
-            if v < cx1 {
-                cx1 = v;
-            }
+        if let Some(v) = x1
+            && v < cx1
+        {
+            cx1 = v;
         }
-        if let Some(v) = y1 {
-            if v < cy1 {
-                cy1 = v;
-            }
+        if let Some(v) = y1
+            && v < cy1
+        {
+            cy1 = v;
         }
-        if let Some(v) = x2 {
-            if v > cx2 {
-                cx2 = v;
-            }
+        if let Some(v) = x2
+            && v > cx2
+        {
+            cx2 = v;
         }
-        if let Some(v) = y2 {
-            if v > cy2 {
-                cy2 = v;
-            }
+        if let Some(v) = y2
+            && v > cy2
+        {
+            cy2 = v;
         }
 
         if cx1.is_infinite() || cy1.is_infinite() || cx1 > cx2 || cy1 > cy2 {

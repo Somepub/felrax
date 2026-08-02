@@ -42,7 +42,7 @@ impl<'a> ModifierCtx<'a> {
             _ => (x, x + w),
         };
         self.bbox
-            .merge(Some(x1), Some(y - font_size), Some(x2), Some(y));
+            .extend(Some(x1), Some(y - font_size), Some(x2), Some(y));
     }
 
     fn push_text_column(

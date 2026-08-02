@@ -8,8 +8,6 @@ use crate::{
     },
 };
 use egui::Color32;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-use galileo::control::MouseButton;
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
@@ -17,6 +15,9 @@ use galileo::{
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use parking_lot::RwLock;
 use std::sync::Arc;
+
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use galileo::control::MouseButton;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DrawMode {
@@ -111,6 +112,7 @@ impl UserEventHandler for DrawingHandler {
         let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
+
         #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         if *_button != MouseButton::Left {
             return EventPropagation::Propagate;

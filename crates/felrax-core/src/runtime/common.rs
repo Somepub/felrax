@@ -1,4 +1,7 @@
 use super::RuntimeShared;
+use crate::diagnostics::short_binary_id;
+use crate::felrax_message::envelope::Body;
+use crate::map::{ControllerResult, MapError};
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
 use log::{error, trace};
@@ -47,7 +50,7 @@ pub(crate) fn process_runtime_once(
     let mut map_guard = map.write();
 
     let result = (|| {
-        let mut result = crate::map::ControllerResult::unchanged();
+        let mut result = ControllerResult::unchanged();
         if has_local_restore {
             result.merge(platform.dispatcher.restore_local_page(
                 &mut *map_guard,
@@ -68,7 +71,7 @@ pub(crate) fn process_runtime_once(
         if location_maintenance_due {
             result.merge(platform.dispatcher.tick_manual_location(&mut *map_guard)?);
         }
-        Ok::<_, crate::map::MapError>(result)
+        Ok::<_, MapError>(result)
     })();
 
     match result {
@@ -101,11 +104,11 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         };
         trace!(
             "Runtime draining network message={} body={}",
-            crate::diagnostics::short_binary_id(&env.transport_uid),
+            short_binary_id(&env.transport_uid),
             match env.body.as_ref() {
-                Some(crate::felrax_message::envelope::Body::Encrypted(_)) => "encrypted",
-                Some(crate::felrax_message::envelope::Body::ReplayStatus(_)) => "replay-status",
-                Some(crate::felrax_message::envelope::Body::Ack(_)) => "ack",
+                Some(Body::Encrypted(_)) => "encrypted",
+                Some(Body::ReplayStatus(_)) => "replay-status",
+                Some(Body::Ack(_)) => "ack",
                 None => "none",
             }
         );

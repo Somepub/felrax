@@ -13,6 +13,7 @@ use crate::{
         focus_map_object, map_focus_screen_center,
         renderer::{RenderEvent, RenderReceiver as _},
     },
+    text::normalize_feature_text,
     time::now_ts,
 };
 use galileo::Map;
@@ -160,7 +161,7 @@ impl MapController {
         map: &mut Map,
         mut feature: Feature,
     ) -> Result<ControllerResult, MapError> {
-        crate::text::normalize_feature_text(&mut feature);
+        normalize_feature_text(&mut feature);
         let (auto_groups, identity) = {
             let profile = self.profile.read();
             (
@@ -443,7 +444,7 @@ impl MapController {
             }
 
             InteractionInput::ClearSelection => {
-                log::info!("Clearing map selection");
+                log::trace!("Clearing map selection");
                 let state = self.map_state.read();
                 state.selected_features.write().clear();
                 *state.selection_screen_position.write() = None;
@@ -456,7 +457,7 @@ impl MapController {
             }
 
             InteractionInput::ClearSelectionFromMap { context } => {
-                log::info!("Clearing map selection after empty map click");
+                log::trace!("Clearing map selection after empty map click");
                 let state = self.map_state.read();
                 if let Some(context) = context {
                     state.mark_empty_map_clicked(context);

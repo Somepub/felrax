@@ -7,7 +7,7 @@ use prost::Message as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use web_time::Duration;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 use tokio_stream::wrappers::ReceiverStream;
@@ -240,8 +240,8 @@ fn encrypted_payload(envelope: &Envelope) -> Option<&crate::felrax_message::Encr
 
 fn expired(expires_at: u64) -> bool {
     expires_at != 0
-        && web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
+        && std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
             > expires_at
@@ -431,7 +431,7 @@ impl GrpcClient {
 
     async fn connect_with_retry(addr: &str, timeout: Duration) -> Result<Channel> {
         let url = format!("http://{}", addr);
-        let start = web_time::Instant::now();
+        let start = std::time::Instant::now();
         let mut last_error = None;
 
         while start.elapsed() < timeout {
