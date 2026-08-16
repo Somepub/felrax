@@ -43,7 +43,8 @@ fn connect_is_the_only_handshake_wire_name() {
 
 #[test]
 fn group_snapshot_does_not_serialize_secrets() {
-    let json = serde_json::to_string(&PluginGroup::from(&Group::new("Alpha", "secret"))).unwrap();
+    let identity = crate::profile::Identity::generate();
+    let json = serde_json::to_string(&PluginGroup::from(&Group::new("Alpha", &identity))).unwrap();
     assert!(!json.contains("secret"));
     assert!(!json.contains("passphrase"));
     assert!(!json.contains("pin"));
@@ -103,6 +104,8 @@ fn group_changes_produce_ordered_secret_free_events() {
             groups: true,
             map_objects: false,
             network: false,
+            presence: false,
+            discovery: false,
             include_snapshot: true,
         },
     });
@@ -112,7 +115,6 @@ fn group_changes_produce_ordered_secret_free_events() {
         session_id: Some(session_id),
         command: PluginCommand::CreateGroup {
             name: "Alpha".to_owned(),
-            passphrase: "correct horse battery staple".to_owned(),
         },
     });
     assert!(created.ok);
@@ -136,6 +138,8 @@ fn map_object_snapshot_and_events_include_plugin_owner_and_revision() {
                 groups: false,
                 map_objects: true,
                 network: false,
+                presence: false,
+                discovery: false,
                 include_snapshot: true,
             },
         })
@@ -179,7 +183,6 @@ fn ungranted_capability_is_rejected() {
         session_id: Some(session_id),
         command: PluginCommand::CreateGroup {
             name: "Denied".to_owned(),
-            passphrase: "secret".to_owned(),
         },
     });
     assert_eq!(response.error.unwrap().code, "capabilityDenied");
@@ -221,7 +224,7 @@ fn publish_returns_operation_id_and_emits_correlated_lifecycle_events() {
     ]);
     let group_id = host
         .profile_store
-        .edit(|profile| profile.groups.add("Alpha", "correct horse battery staple"));
+        .edit(|profile| profile.groups.add("Alpha", &profile.identity));
     let object_id = "test.plugin:target".to_owned();
     let mut info = MapObjectInfo::feature(
         Feature {
@@ -250,6 +253,8 @@ fn publish_returns_operation_id_and_emits_correlated_lifecycle_events() {
                 groups: false,
                 map_objects: true,
                 network: false,
+                presence: false,
+                discovery: false,
                 include_snapshot: false,
             },
         })

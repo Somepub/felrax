@@ -1,0 +1,55 @@
+syntax = "proto3";
+package felrax_discovery;
+
+// Transport-neutral discovery and Group control packet. Protobuf defines the
+// wire shape only; signatures and encrypted fields provide the security.
+message DiscoveryPacket {
+  uint32 version = 1;
+  bytes packet_id = 2;
+
+  oneof body {
+    DeviceAnnouncement announcement = 10;
+    NearbyInvite invite = 11;
+    GroupPresence presence = 12;
+    GroupKeyPackage key_package = 13;
+  }
+}
+
+message DeviceAnnouncement {
+  string discovery_id = 1;
+  string device_id = 2;
+  string display_name = 3;
+  bytes signing_public_key = 4;
+  bytes encryption_public_key = 5;
+  repeated string capabilities = 6;
+  uint64 expires_at = 7;
+  bytes signature = 8;
+}
+
+message NearbyInvite {
+  string discovery_id = 1;
+  string encrypted_invite = 2;
+}
+
+message GroupPresence {
+  bytes group_id = 1;
+  string device_id = 2;
+  string display_name = 3;
+  repeated string capabilities = 4;
+  string app_version = 5;
+  uint64 observed_at = 6;
+  uint64 expires_at = 7;
+  optional string invite_id = 8;
+  bytes signing_public_key = 9;
+  bytes encryption_public_key = 10;
+  bytes signature = 11;
+}
+
+message GroupKeyPackage {
+  bytes group_id = 1;
+  string device_id = 2;
+  uint64 epoch = 3;
+  bytes ephemeral_public_key = 4;
+  bytes nonce = 5;
+  bytes ciphertext = 6;
+}

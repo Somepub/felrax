@@ -1,6 +1,6 @@
 use crate::{
     dispatcher::DispatcherHandle,
-    group::GroupId,
+    group::{GroupId, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
     profile::ProfileStoreHandle,
@@ -38,6 +38,8 @@ struct Session {
     groups: bool,
     map_objects: bool,
     network: bool,
+    presence: bool,
+    discovery: bool,
     network_events: Option<crossbeam_channel::Receiver<Vec<u8>>>,
     events: VecDeque<PluginEventEnvelope>,
     dropped: u64,
@@ -70,6 +72,7 @@ struct HostState {
     owners: HashMap<String, OwnedObject>,
     pending_context: HashMap<String, PluginEventContext>,
     publication_operations: HashMap<String, PublicationOperation>,
+    presence: PresenceRegistry,
 }
 
 pub struct PluginHost {
@@ -203,6 +206,9 @@ impl PluginHost {
         self.refresh_groups();
         self.refresh_map_objects();
         self.refresh_publications();
+        for request in crate::group::discovery::drain_invite_requests() {
+            self.publish(PluginEvent::NearbyInviteRequested { request });
+        }
     }
 
     fn handle(&self, request: PluginRequestEnvelope) -> PluginResponseEnvelope {
@@ -287,6 +293,8 @@ impl PluginHost {
                 groups: false,
                 map_objects: false,
                 network: false,
+                presence: false,
+                discovery: false,
                 network_events: None,
                 events: VecDeque::new(),
                 dropped: 0,
@@ -327,6 +335,8 @@ impl PluginHost {
                 groups,
                 map_objects,
                 network,
+                presence,
+                discovery,
                 include_snapshot,
             } => {
                 if groups {
@@ -337,6 +347,12 @@ impl PluginHost {
                 }
                 if network {
                     require(&capabilities, capability::NETWORK_TRANSPORT)?;
+                }
+                if presence {
+                    require(&capabilities, capability::GROUPS_PRESENCE)?;
+                }
+                if discovery {
+                    require(&capabilities, capability::DISCOVERY)?;
                 }
                 let mut state = self.state.lock();
                 let snapshot_groups = include_snapshot
@@ -355,6 +371,8 @@ impl PluginHost {
                     self.network.unregister_transport(session_id);
                 }
                 session.network = network;
+                session.presence = presence;
+                session.discovery = discovery;
                 PluginResult::Subscribed {
                     cursor,
                     groups: snapshot_groups,
@@ -362,13 +380,12 @@ impl PluginHost {
                 }
             }
             PluginCommand::ListGroups => self.list_groups(&capabilities)?,
-            PluginCommand::CreateGroup { name, passphrase } => {
-                self.create_group(&plugin_id, request_id, &capabilities, name, passphrase)?
+            PluginCommand::CreateGroup { name } => {
+                self.create_group(&plugin_id, request_id, &capabilities, name)?
             }
             PluginCommand::UpdateGroup {
                 id,
                 name,
-                passphrase,
                 enabled,
                 send,
                 receive,
@@ -381,7 +398,6 @@ impl PluginHost {
                 group_commands::GroupUpdate {
                     id,
                     name,
-                    passphrase,
                     enabled,
                     send,
                     receive,
@@ -394,6 +410,73 @@ impl PluginHost {
             }
             PluginCommand::RotateGroupTrafficKey { id } => {
                 self.rotate_group_traffic_key(&plugin_id, request_id, &capabilities, id)?
+            }
+            PluginCommand::ListGroupMembers { id } => self.list_group_members(&capabilities, id)?,
+            PluginCommand::RemoveGroupMember { id, device_id } => {
+                self.remove_group_member(&plugin_id, request_id, &capabilities, id, device_id)?
+            }
+            PluginCommand::SetGroupMemberRole {
+                id,
+                device_id,
+                role,
+            } => self.set_group_member_role(
+                &plugin_id,
+                request_id,
+                &capabilities,
+                id,
+                device_id,
+                role,
+            )?,
+            PluginCommand::ListPendingGroupKeyPackages { id } => {
+                self.list_pending_group_key_packages(&capabilities, id)?
+            }
+            PluginCommand::ApplyGroupKeyPackage { id, package } => {
+                self.apply_group_key_package(&capabilities, id, package)?
+            }
+            PluginCommand::ListNearbyDevices => self.list_nearby_devices(&capabilities)?,
+            PluginCommand::CreateDiscoveryAnnouncement {
+                discovery_id,
+                display_name,
+                capabilities: device_capabilities,
+                expires_at,
+            } => self.create_discovery_announcement(
+                &capabilities,
+                discovery_id,
+                display_name,
+                device_capabilities,
+                expires_at,
+            )?,
+            PluginCommand::AnnounceNearbyDevice { device } => {
+                self.announce_nearby_device(&capabilities, device)?
+            }
+            PluginCommand::RemoveNearbyDevice { discovery_id } => {
+                self.remove_nearby_device(&capabilities, discovery_id)?
+            }
+            PluginCommand::AcceptNearbyInvite { encrypted_invite } => {
+                self.accept_nearby_invite(&capabilities, encrypted_invite)?
+            }
+            PluginCommand::StageNearbyInvite { request } => {
+                require(&capabilities, capability::DISCOVERY)?;
+                crate::group::discovery::stage_inbound_invite(request);
+                PluginResult::Accepted
+            }
+            PluginCommand::ListGroupPresence { id } => {
+                self.list_group_presence(&capabilities, id)?
+            }
+            PluginCommand::CreateGroupPresence {
+                id,
+                capabilities: presence_capabilities,
+                app_version,
+                ttl_secs,
+            } => self.create_group_presence(
+                &capabilities,
+                id,
+                presence_capabilities,
+                app_version,
+                ttl_secs,
+            )?,
+            PluginCommand::ObserveGroupPresence { presence } => {
+                self.observe_group_presence(&capabilities, presence)?
             }
             PluginCommand::ListMapObjects => self.list_map_objects(&capabilities)?,
             PluginCommand::CreateMapObject {

@@ -5,11 +5,12 @@ pub(super) enum JoinResult {
     Back,
     Join {
         name: String,
-        passphrase: String,
         traffic_key: String,
         key_epoch: u64,
-        pin: String,
         group_id: GroupId,
+        owner_device_id: String,
+        members: std::collections::BTreeMap<String, felrax_core::group::GroupMember>,
+        invite_id: String,
     },
 }
 
@@ -117,7 +118,7 @@ pub(super) fn show_join_view(
                 if selected {
                     "Enter the PIN to decrypt it"
                 } else {
-                    "Scan the channel code to continue"
+                    "Scan the group invite to continue"
                 },
                 selected,
             ) && !selected
@@ -253,7 +254,7 @@ pub(super) fn show_join_view(
         }
     };
 
-    if credentials.passphrase.chars().count() < MIN_PASSPHRASE_LENGTH {
+    if credentials.traffic_key.is_empty() {
         *error = Some("The decrypted group credentials are invalid.".to_owned());
         return JoinResult::None;
     }
@@ -264,11 +265,12 @@ pub(super) fn show_join_view(
 
     JoinResult::Join {
         name: credentials.name,
-        passphrase: credentials.passphrase,
         traffic_key: credentials.traffic_key,
         key_epoch: credentials.key_epoch,
-        pin: pin_input.clone(),
         group_id: credentials.group_id,
+        owner_device_id: credentials.owner_device_id,
+        members: credentials.members,
+        invite_id: credentials.invite_id,
     }
 }
 

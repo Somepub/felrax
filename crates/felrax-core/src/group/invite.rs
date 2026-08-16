@@ -1,15 +1,18 @@
-use crate::crypto::{KEY_LEN, XNONCE_LEN, derive_argon2id_key, open_xchacha, seal_xchacha};
-use crate::group::GroupId;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use crate::crypto::{derive_argon2id_key, open_xchacha, seal_xchacha, KEY_LEN, XNONCE_LEN};
+use crate::group::{GroupId, GroupMember};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use blake2::{Blake2s256, Digest as _};
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use thiserror::Error;
+use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
 const FORMAT: &str = "felrax-invite";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const SALT_LEN: usize = 16;
-const AAD: &[u8] = b"felrax-invite-v1";
+const AAD: &[u8] = b"felrax-invite-v2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -21,12 +24,17 @@ pub enum InviteKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
 pub struct InviteCredentials {
     pub name: String,
-    pub passphrase: String,
-    #[serde(default)]
     pub traffic_key: String,
     #[serde(default)]
     pub key_epoch: u64,
     pub group_id: GroupId,
+    #[serde(default)]
+    pub owner_device_id: String,
+    #[serde(default)]
+    #[zeroize(skip)]
+    pub members: BTreeMap<String, GroupMember>,
+    pub invite_id: String,
+    pub issued_at: u64,
     pub expires_at: u64,
 }
 
@@ -44,6 +52,76 @@ pub enum InviteError {
     Encrypt,
     #[error("invite password or PIN does not meet security requirements")]
     WeakSecret,
+    #[error("nearby invitation could not be protected")]
+    DirectEncrypt,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DirectInvite {
+    format: String,
+    version: u8,
+    ephemeral_public_key: [u8; 32],
+    nonce: [u8; XNONCE_LEN],
+    ciphertext: Vec<u8>,
+}
+
+pub fn encrypt_direct_invite(
+    credentials: &InviteCredentials,
+    recipient_public_key: [u8; 32],
+) -> Result<String, InviteError> {
+    let mut secret = [0u8; 32];
+    rand::rng().fill_bytes(&mut secret);
+    let ephemeral = StaticSecret::from(secret);
+    let ephemeral_public_key = PublicKey::from(&ephemeral).to_bytes();
+    let shared = ephemeral.diffie_hellman(&PublicKey::from(recipient_public_key));
+    let key: [u8; KEY_LEN] =
+        Blake2s256::digest([b"felrax-nearby-invite-v1".as_slice(), shared.as_bytes()].concat())
+            .into();
+    let plaintext =
+        Zeroizing::new(serde_json::to_vec(credentials).map_err(|_| InviteError::DirectEncrypt)?);
+    let (nonce, ciphertext) = seal_xchacha(&key, &plaintext, b"felrax-nearby-invite-v1")
+        .map_err(|_| InviteError::DirectEncrypt)?;
+    serde_json::to_string(&DirectInvite {
+        format: "felrax-nearby-invite".to_owned(),
+        version: 1,
+        ephemeral_public_key,
+        nonce,
+        ciphertext,
+    })
+    .map_err(|_| InviteError::DirectEncrypt)
+}
+
+pub fn decrypt_direct_invite(
+    encoded: &str,
+    identity: &crate::profile::Identity,
+    now: u64,
+) -> Result<InviteCredentials, InviteError> {
+    let invite: DirectInvite =
+        serde_json::from_str(encoded).map_err(|_| InviteError::InvalidFormat)?;
+    if invite.format != "felrax-nearby-invite" || invite.version != 1 {
+        return Err(InviteError::InvalidFormat);
+    }
+    let shared = identity
+        .encryption_private_key()
+        .diffie_hellman(&PublicKey::from(invite.ephemeral_public_key));
+    let key: [u8; KEY_LEN] =
+        Blake2s256::digest([b"felrax-nearby-invite-v1".as_slice(), shared.as_bytes()].concat())
+            .into();
+    let plaintext = Zeroizing::new(
+        open_xchacha(
+            &key,
+            &invite.nonce,
+            &invite.ciphertext,
+            b"felrax-nearby-invite-v1",
+        )
+        .map_err(|_| InviteError::Decrypt)?,
+    );
+    let credentials: InviteCredentials =
+        serde_json::from_slice(&plaintext).map_err(|_| InviteError::InvalidFormat)?;
+    if credentials.expires_at != 0 && now > credentials.expires_at {
+        return Err(InviteError::Expired);
+    }
+    Ok(credentials)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -174,10 +252,13 @@ mod tests {
     fn credentials(expiry: u64) -> InviteCredentials {
         InviteCredentials {
             name: "Alpha".to_owned(),
-            passphrase: "permanent-group-secret".to_owned(),
             traffic_key: "random-group-traffic-key".to_owned(),
             key_epoch: 1,
             group_id: 42,
+            owner_device_id: "owner".to_owned(),
+            members: BTreeMap::new(),
+            invite_id: "invite-1".to_owned(),
+            issued_at: 1,
             expires_at: expiry,
         }
     }
@@ -193,7 +274,7 @@ mod tests {
         )
         .unwrap();
         assert!(!encoded.contains("Alpha"));
-        assert!(!encoded.contains("permanent-group-secret"));
+        assert!(!encoded.contains("random-group-traffic-key"));
         assert!(!encoded.contains("48120357"));
         assert_eq!(
             decrypt_invite(
@@ -232,7 +313,7 @@ mod tests {
     fn qr_expiry_is_authenticated_and_enforced() {
         let encoded = encrypt_invite(&credentials(100), "", "48120357", InviteKind::Qr).unwrap();
         assert!(!encoded.contains("Alpha"));
-        assert!(!encoded.contains("permanent-group-secret"));
+        assert!(!encoded.contains("random-group-traffic-key"));
         assert!(!encoded.contains("48120357"));
         assert_eq!(
             decrypt_invite(&encoded, "", "48120357", InviteKind::Qr, 101),
@@ -242,15 +323,35 @@ mod tests {
         let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         value["ciphertext"] =
             serde_json::Value::String(format!("{}A", value["ciphertext"].as_str().unwrap()));
-        assert!(
-            decrypt_invite(
-                &serde_json::to_string(&value).unwrap(),
-                "",
-                "48120357",
-                InviteKind::Qr,
-                99
-            )
-            .is_err()
+        assert!(decrypt_invite(
+            &serde_json::to_string(&value).unwrap(),
+            "",
+            "48120357",
+            InviteKind::Qr,
+            99
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn nearby_invite_is_bound_to_the_recipient_device() {
+        let recipient = crate::profile::Identity::generate();
+        let other = crate::profile::Identity::generate();
+        let original = credentials(100);
+        let encoded = encrypt_direct_invite(&original, recipient.encryption_public_key()).unwrap();
+        assert!(!encoded.contains("Alpha"));
+        assert!(!encoded.contains("random-group-traffic-key"));
+        assert_eq!(
+            decrypt_direct_invite(&encoded, &recipient, 50).unwrap(),
+            original
+        );
+        assert_eq!(
+            decrypt_direct_invite(&encoded, &other, 50),
+            Err(InviteError::Decrypt)
+        );
+        assert_eq!(
+            decrypt_direct_invite(&encoded, &recipient, 101),
+            Err(InviteError::Expired)
         );
     }
 }

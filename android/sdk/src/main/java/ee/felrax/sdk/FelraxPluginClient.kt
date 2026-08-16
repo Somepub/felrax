@@ -60,6 +60,8 @@ class FelraxPluginClient private constructor(
         groups: Boolean = false,
         mapObjects: Boolean = false,
         network: Boolean = false,
+        presence: Boolean = false,
+        discovery: Boolean = false,
         includeSnapshot: Boolean = true
     ): JSONObject = request(
         "subscribe",
@@ -67,19 +69,39 @@ class FelraxPluginClient private constructor(
             .put("groups", groups)
             .put("mapObjects", mapObjects)
             .put("network", network)
+            .put("presence", presence)
+            .put("discovery", discovery)
             .put("includeSnapshot", includeSnapshot)
     )
 
     fun listGroups(): JSONArray = request("listGroups").getJSONArray("groups")
     fun heartbeat(): Long = request("heartbeat").getLong("serverTime")
-    fun createGroup(name: String, passphrase: String = ""): JSONObject =
-        request("createGroup", JSONObject().put("name", name).put("passphrase", passphrase))
+    fun createGroup(name: String): JSONObject =
+        request("createGroup", JSONObject().put("name", name))
             .getJSONObject("group")
     fun updateGroup(id: String, changes: JSONObject): JSONObject =
         request("updateGroup", JSONObject(changes.toString()).put("id", id)).getJSONObject("group")
     fun removeGroup(id: String) { request("removeGroup", JSONObject().put("id", id)) }
     fun rotateGroupTrafficKey(id: String): JSONObject =
         request("rotateGroupTrafficKey", JSONObject().put("id", id)).getJSONObject("group")
+    fun listGroupMembers(id: String): JSONArray =
+        request("listGroupMembers", JSONObject().put("id", id)).getJSONArray("members")
+    fun removeGroupMember(id: String, deviceId: String): JSONObject =
+        request("removeGroupMember", JSONObject().put("id", id).put("deviceId", deviceId))
+    fun setGroupMemberRole(id: String, deviceId: String, role: String): JSONObject =
+        request("setGroupMemberRole", JSONObject().put("id", id).put("deviceId", deviceId).put("role", role))
+    fun listNearbyDevices(): JSONArray = request("listNearbyDevices").getJSONArray("devices")
+    fun stageNearbyInvite(requestValue: JSONObject) {
+        request("stageNearbyInvite", JSONObject().put("request", requestValue))
+    }
+    fun acceptNearbyInvite(encryptedInvite: String): JSONObject =
+        request("acceptNearbyInvite", JSONObject().put("encryptedInvite", encryptedInvite))
+            .getJSONObject("group")
+    fun listGroupPresence(id: String): JSONArray =
+        request("listGroupPresence", JSONObject().put("id", id)).getJSONArray("presence")
+    fun observeGroupPresence(presence: JSONObject) {
+        request("observeGroupPresence", JSONObject().put("presence", presence))
+    }
 
     fun listMapObjects(): JSONArray = request("listMapObjects").getJSONArray("objects")
     fun createMapObject(objectValue: JSONObject, persistent: Boolean = false): JSONObject =
