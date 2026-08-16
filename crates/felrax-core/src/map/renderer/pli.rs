@@ -16,7 +16,6 @@ use galileo_types::{
     geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
     geometry::Geom,
 };
-use log::trace;
 
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
@@ -87,7 +86,7 @@ impl PliRenderer {
 
                 layer.update_feature(id);
 
-                trace!("Updated PLI feature {:?}", id);
+                log::trace!("Updated PLI feature {:?}", id);
             }
 
             None => {
@@ -103,7 +102,7 @@ impl PliRenderer {
                 layer.update_feature(id);
                 self.features.insert(update.uid.clone(), id);
 
-                trace!("Added PLI feature {:?}", id);
+                log::trace!("Added PLI feature {:?}", id);
             }
         }
 

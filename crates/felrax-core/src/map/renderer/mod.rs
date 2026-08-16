@@ -26,7 +26,6 @@ use galileo_types::{
     geometry::Geom,
 };
 pub use layers::LayerRegistry;
-use log::trace;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
 pub use raster::{rasterize_symbol_rgba, rasterize_symbol_rgba_contained, rasterize_symbol_svg};
@@ -245,7 +244,7 @@ impl MapRenderer {
 
         self.registry.insert(feature.uid.clone(), registry_kind, id);
 
-        trace!("Rendered feature: {:?}", feature);
+        log::trace!("Rendered feature: {:?}", feature);
 
         Ok(RenderResult::map_changed())
     }

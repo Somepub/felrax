@@ -1,9 +1,12 @@
 use crate::{
-    felrax_message::Envelope, map::{
+    felrax_message::Envelope,
+    map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
         NetworkReceiver, RendererHandle,
-    }, platform::gps::{GpsLocation, GpsOrigin}, profile::ProfileHandle,
+    },
+    platform::gps::{GpsLocation, GpsOrigin},
+    profile::ProfileHandle,
 };
 use crossbeam_channel::{Receiver, Sender};
 use galileo::Map;
@@ -26,42 +29,44 @@ pub struct DispatcherHandle {
 }
 
 impl DispatcherHandle {
-    pub fn dispatch(&self, event: DispatcherEvent) {
-        if self.tx.send(event).is_ok() {
+    pub fn dispatch(&self, event: DispatcherEvent) -> bool {
+        let accepted = self.tx.send(event).is_ok();
+        if accepted {
             self.wake_runtime();
         }
+        accepted
     }
 
-    pub fn dispatch_network(&self, envelope: Envelope) {
-        self.dispatch(DispatcherEvent::Network(envelope));
+    pub fn dispatch_network(&self, envelope: Envelope) -> bool {
+        self.dispatch(DispatcherEvent::Network(envelope))
     }
 
-    pub fn dispatch_gps(&self, gps: GpsLocation) {
-        self.dispatch(DispatcherEvent::Gps(gps));
+    pub fn dispatch_gps(&self, gps: GpsLocation) -> bool {
+        self.dispatch(DispatcherEvent::Gps(gps))
     }
 
-    pub fn dispatch_feature(&self, feature_input: FeatureInput) {
-        self.dispatch(DispatcherEvent::Input(InputEvent::Feature(feature_input)));
+    pub fn dispatch_feature(&self, feature_input: FeatureInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Feature(feature_input)))
     }
 
-    pub fn dispatch_interaction(&self, interaction_input: InteractionInput) {
+    pub fn dispatch_interaction(&self, interaction_input: InteractionInput) -> bool {
         self.dispatch(DispatcherEvent::Input(InputEvent::Interaction(
             interaction_input,
-        )));
+        )))
     }
 
-    pub fn dispatch_chat(&self, chat_input: ChatInput) {
-        self.dispatch(DispatcherEvent::Input(InputEvent::Chat(chat_input)));
+    pub fn dispatch_chat(&self, chat_input: ChatInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Chat(chat_input)))
     }
 
-    pub fn dispatch_camera(&self, camera_input: CameraInput) {
-        self.dispatch(DispatcherEvent::Input(InputEvent::Camera(camera_input)));
+    pub fn dispatch_camera(&self, camera_input: CameraInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Camera(camera_input)))
     }
 
-    pub fn dispatch_maintenance(&self, maintenance_input: MaintenanceInput) {
+    pub fn dispatch_maintenance(&self, maintenance_input: MaintenanceInput) -> bool {
         self.dispatch(DispatcherEvent::Input(InputEvent::Maintenance(
             maintenance_input,
-        )));
+        )))
     }
 
     pub fn set_runtime_waker(&self, wake_tx: Sender<()>) {

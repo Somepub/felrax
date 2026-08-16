@@ -9,6 +9,8 @@ const DEV_GROUP_NAME: &str = "Dev Group";
 #[cfg(feature = "dev-group")]
 const DEV_GROUP_PASSPHRASE: &str = "felrax-shared-development-group-v1";
 #[cfg(feature = "dev-group")]
+const DEV_GROUP_TRAFFIC_KEY: &str = "felrax-shared-development-traffic-key-v1";
+#[cfg(feature = "dev-group")]
 const DEV_GROUP_PIN: &str = "13371337";
 #[cfg(feature = "dev-group")]
 const DEV_GROUP_ID: GroupId = 0x9f6c_4d2b_8a71_45e3_b2c0_1950_3736_23ab;
@@ -36,6 +38,8 @@ impl Groups {
                 && group.passphrase == DEV_GROUP_PASSPHRASE
             {
                 group.pin = DEV_GROUP_PIN.to_owned();
+                group.traffic_key = DEV_GROUP_TRAFFIC_KEY.to_owned();
+                group.key_epoch = 1;
                 return;
             }
 
@@ -44,6 +48,8 @@ impl Groups {
             if let Some(group) = self.entries.get_mut(DEV_GROUP_NAME) {
                 debug_assert_eq!(group.id, id);
                 group.pin = DEV_GROUP_PIN.to_owned();
+                group.traffic_key = DEV_GROUP_TRAFFIC_KEY.to_owned();
+                group.key_epoch = 1;
             }
         }
     }
@@ -129,7 +135,10 @@ impl Groups {
         self.entries
             .values()
             .filter(|group| {
-                group.enabled && group.send && group.location_send && !group.passphrase.is_empty()
+                group.enabled
+                    && group.send
+                    && group.location_send
+                    && !group.encryption_secret().is_empty()
             })
             .collect()
     }
@@ -148,13 +157,19 @@ impl Groups {
 
     pub fn send_group(&self, group_id: GroupId) -> Option<&Group> {
         self.entries.values().find(|group| {
-            group.id == group_id && group.enabled && group.send && !group.passphrase.is_empty()
+            group.id == group_id
+                && group.enabled
+                && group.send
+                && !group.encryption_secret().is_empty()
         })
     }
 
     pub fn receive_group(&self, group_id: GroupId) -> Option<&Group> {
         self.entries.values().find(|group| {
-            group.id == group_id && group.enabled && group.receive && !group.passphrase.is_empty()
+            group.id == group_id
+                && group.enabled
+                && group.receive
+                && !group.encryption_secret().is_empty()
         })
     }
 }

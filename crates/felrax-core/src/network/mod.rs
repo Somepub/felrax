@@ -19,3 +19,13 @@ pub fn publish(env: Envelope) {
 
     ctx.network.send_envelope(env);
 }
+
+pub fn publish_tracked(
+    env: Envelope,
+    observer: bus::PublishObserver,
+    group_id: crate::group::GroupId,
+) -> bus::PublishDisposition {
+    let ctx = get_platform_context();
+    ctx.network
+        .send_envelope_tracked(env, Some((observer, group_id)))
+}

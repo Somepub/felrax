@@ -78,6 +78,8 @@ pub(super) fn show_qr_view(
                 let credentials = InviteCredentials {
                     name: group.name.clone(),
                     passphrase: group.passphrase.clone(),
+                    traffic_key: group.traffic_key.clone(),
+                    key_epoch: group.key_epoch,
                     group_id: group.id,
                     expires_at: qr_expires_at,
                 };
@@ -270,6 +272,8 @@ pub(super) fn show_qr_view(
                     let credentials = InviteCredentials {
                         name: group.name.clone(),
                         passphrase: group.passphrase.clone(),
+                        traffic_key: group.traffic_key.clone(),
+                        key_epoch: group.key_epoch,
                         group_id: group.id,
                         expires_at: 0,
                     };

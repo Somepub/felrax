@@ -1,0 +1,322 @@
+use super::*;
+use crate::{
+    dispatcher::Dispatcher,
+    felrax_message::{Dot, Feature, Point, feature},
+    group::{Group, display_group_id},
+    map::{MapController, MapObjectInfo, MapStateHandle},
+    network::bus::{NetworkBus, PublishUpdateKind},
+    profile::load_profile_store,
+};
+use std::{path::PathBuf, sync::Arc};
+
+#[test]
+fn plugin_owned_ids_are_namespaced() {
+    assert_eq!(namespaced_id("demo", "target").unwrap(), "demo:target");
+    assert_eq!(namespaced_id("demo", "demo:target").unwrap(), "demo:target");
+    assert!(namespaced_id("demo", "other:target").is_err());
+}
+
+#[test]
+fn connect_is_the_only_handshake_wire_name() {
+    let request = PluginRequestEnvelope {
+        request_id: "connect".to_owned(),
+        session_id: None,
+        command: PluginCommand::Connect {
+            plugin_id: "test.plugin".to_owned(),
+            api_version: PLUGIN_API_VERSION,
+            token: None,
+            capabilities: Vec::new(),
+        },
+    };
+    let json = serde_json::to_value(request).unwrap();
+    assert_eq!(json["type"], "connect");
+    assert!(
+        serde_json::from_value::<PluginRequestEnvelope>(serde_json::json!({
+            "requestId": "old-handshake",
+            "type": "hello",
+            "pluginId": "test.plugin",
+            "apiVersion": PLUGIN_API_VERSION
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn group_snapshot_does_not_serialize_secrets() {
+    let json = serde_json::to_string(&PluginGroup::from(&Group::new("Alpha", "secret"))).unwrap();
+    assert!(!json.contains("secret"));
+    assert!(!json.contains("passphrase"));
+    assert!(!json.contains("pin"));
+}
+
+fn test_host(capabilities: &[&str]) -> (Arc<PluginHost>, MapStateHandle, u64, PathBuf, Dispatcher) {
+    let directory =
+        std::env::temp_dir().join(format!("felrax-plugin-test-{}", uuid::Uuid::new_v4()));
+    let profile_store = load_profile_store(&directory);
+    let dispatcher = Dispatcher::new(MapController::new(profile_store.clone()));
+    let map_state = dispatcher.map_state();
+    let host = PluginHost::new(
+        profile_store,
+        map_state.clone(),
+        dispatcher.handle(),
+        Arc::new(NetworkBus::new()),
+    );
+    host.register_plugin(
+        "test.plugin",
+        capabilities.iter().map(|value| (*value).to_owned()),
+        Some("token".to_owned()),
+    );
+    let response = host.handle(PluginRequestEnvelope {
+        request_id: "connect".to_owned(),
+        session_id: None,
+        command: PluginCommand::Connect {
+            plugin_id: "test.plugin".to_owned(),
+            api_version: PLUGIN_API_VERSION,
+            token: Some("token".to_owned()),
+            capabilities: capabilities
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+        },
+    });
+    assert!(response.ok, "{:?}", response.error);
+    (
+        host,
+        map_state,
+        response.session_id.unwrap(),
+        directory,
+        dispatcher,
+    )
+}
+
+#[test]
+fn group_changes_produce_ordered_secret_free_events() {
+    let (host, _, session_id, directory, _dispatcher) = test_host(&[
+        capability::GROUPS_READ,
+        capability::GROUPS_CREATE,
+        capability::GROUPS_CREDENTIALS_WRITE,
+    ]);
+    let subscribed = host.handle(PluginRequestEnvelope {
+        request_id: "subscribe".to_owned(),
+        session_id: Some(session_id),
+        command: PluginCommand::Subscribe {
+            groups: true,
+            map_objects: false,
+            network: false,
+            include_snapshot: true,
+        },
+    });
+    assert!(subscribed.ok);
+    let created = host.handle(PluginRequestEnvelope {
+        request_id: "create".to_owned(),
+        session_id: Some(session_id),
+        command: PluginCommand::CreateGroup {
+            name: "Alpha".to_owned(),
+            passphrase: "correct horse battery staple".to_owned(),
+        },
+    });
+    assert!(created.ok);
+    let event: PluginEventEnvelope =
+        serde_json::from_slice(&host.poll_json(session_id).unwrap()).unwrap();
+    assert!(matches!(event.event, PluginEvent::GroupAdded { .. }));
+    let json = serde_json::to_string(&event).unwrap();
+    assert!(!json.contains("correct horse battery staple"));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn map_object_snapshot_and_events_include_plugin_owner_and_revision() {
+    let (host, map_state, session_id, directory, _dispatcher) =
+        test_host(&[capability::MAP_OBJECTS_READ]);
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe".to_owned(),
+            session_id: Some(session_id),
+            command: PluginCommand::Subscribe {
+                groups: false,
+                map_objects: true,
+                network: false,
+                include_snapshot: true,
+            },
+        })
+        .ok
+    );
+    let mut info = MapObjectInfo::feature(
+        Feature {
+            uid: "test.plugin:marker".to_owned(),
+            pos: Some(Point {
+                lat: 59.4,
+                lon: 24.7,
+            }),
+            geom: Some(feature::Geom::Dot(Dot {})),
+            ..Default::default()
+        },
+        10,
+        "sender".to_owned(),
+        Vec::new(),
+        true,
+        0,
+    );
+    info.owner_plugin_id = Some("test.plugin".to_owned());
+    info.plugin_persistent = true;
+    map_state.read().object_info.write().upsert(info);
+    host.refresh();
+    let event: PluginEventEnvelope =
+        serde_json::from_slice(&host.poll_json(session_id).unwrap()).unwrap();
+    let PluginEvent::MapObjectAdded { object, .. } = event.event else {
+        panic!("expected map object added event");
+    };
+    assert_eq!(object.owner_plugin_id.as_deref(), Some("test.plugin"));
+    assert_eq!(object.revision, 1);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn ungranted_capability_is_rejected() {
+    let (host, _, session_id, directory, _dispatcher) = test_host(&[capability::GROUPS_READ]);
+    let response = host.handle(PluginRequestEnvelope {
+        request_id: "denied".to_owned(),
+        session_id: Some(session_id),
+        command: PluginCommand::CreateGroup {
+            name: "Denied".to_owned(),
+            passphrase: "secret".to_owned(),
+        },
+    });
+    assert_eq!(response.error.unwrap().code, "capabilityDenied");
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn heartbeat_and_poll_refresh_session_health() {
+    let (host, _, session_id, directory, _dispatcher) = test_host(&[]);
+    {
+        let mut state = host.state.lock();
+        let session = state.sessions.get_mut(&session_id).unwrap();
+        session.last_seen = 0;
+        session.last_seen_at = Instant::now() - SESSION_UNRESPONSIVE_AFTER - Duration::from_secs(1);
+    }
+    assert_eq!(host.statuses()[0].health, PluginSessionHealth::Unresponsive);
+
+    assert!(host.poll_json(session_id).is_none());
+    assert_eq!(host.statuses()[0].health, PluginSessionHealth::Healthy);
+
+    let response = host.handle(PluginRequestEnvelope {
+        request_id: "heartbeat".to_owned(),
+        session_id: Some(session_id),
+        command: PluginCommand::Heartbeat,
+    });
+    assert!(matches!(
+        response.result,
+        Some(PluginResult::Heartbeat { server_time }) if server_time > 0
+    ));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn publish_returns_operation_id_and_emits_correlated_lifecycle_events() {
+    let (host, map_state, session_id, directory, _dispatcher) = test_host(&[
+        capability::MAP_OBJECTS_READ,
+        capability::MAP_OBJECTS_WRITE_OWN,
+        capability::MAP_OBJECTS_PUBLISH,
+    ]);
+    let group_id = host
+        .profile_store
+        .edit(|profile| profile.groups.add("Alpha", "correct horse battery staple"));
+    let object_id = "test.plugin:target".to_owned();
+    let mut info = MapObjectInfo::feature(
+        Feature {
+            uid: object_id.clone(),
+            pos: Some(Point {
+                lat: 59.4,
+                lon: 24.7,
+            }),
+            geom: Some(feature::Geom::Dot(Dot {})),
+            ..Default::default()
+        },
+        1,
+        "sender".to_owned(),
+        Vec::new(),
+        true,
+        0,
+    );
+    info.owner_plugin_id = Some("test.plugin".to_owned());
+    map_state.read().object_info.write().upsert(info);
+    host.refresh();
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe".to_owned(),
+            session_id: Some(session_id),
+            command: PluginCommand::Subscribe {
+                groups: false,
+                map_objects: true,
+                network: false,
+                include_snapshot: false,
+            },
+        })
+        .ok
+    );
+    let response = host.handle(PluginRequestEnvelope {
+        request_id: "publish-request".to_owned(),
+        session_id: Some(session_id),
+        command: PluginCommand::PublishMapObject {
+            id: object_id.clone(),
+            groups: vec![display_group_id(group_id)],
+        },
+    });
+    assert!(response.ok, "{:?}", response.error);
+    let Some(PluginResult::PublishAccepted { operation_id }) = response.result else {
+        panic!("expected publish operation ID");
+    };
+
+    host.publication_tx
+        .send(PublishUpdate {
+            operation_id: operation_id.clone(),
+            object_id: object_id.clone(),
+            group_id,
+            kind: PublishUpdateKind::Queued,
+        })
+        .unwrap();
+    host.refresh_publications();
+    let queued: PluginEventEnvelope =
+        serde_json::from_slice(&host.poll_json(session_id).unwrap()).unwrap();
+    let PluginEvent::MapObjectPublishQueued {
+        operation_id: queued_id,
+        context,
+        ..
+    } = queued.event
+    else {
+        panic!("expected queued publication event");
+    };
+    assert_eq!(queued_id, operation_id);
+    assert_eq!(context.cause, "plugin");
+    assert_eq!(context.plugin_id.as_deref(), Some("test.plugin"));
+    assert_eq!(context.request_id.as_deref(), Some("publish-request"));
+
+    host.publication_tx
+        .send(PublishUpdate {
+            operation_id: operation_id.clone(),
+            object_id,
+            group_id,
+            kind: PublishUpdateKind::Dispatched { transports: 1 },
+        })
+        .unwrap();
+    host.refresh_publications();
+    let dispatched: PluginEventEnvelope =
+        serde_json::from_slice(&host.poll_json(session_id).unwrap()).unwrap();
+    assert!(matches!(
+        dispatched.event,
+        PluginEvent::MapObjectPublishDispatched {
+            operation_id: dispatched_id,
+            transports: 1,
+            ..
+        } if dispatched_id == operation_id
+    ));
+    assert!(
+        !host
+            .state
+            .lock()
+            .publication_operations
+            .contains_key(&operation_id)
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}

@@ -20,6 +20,8 @@ pub struct MapObjectInfo {
     pub groups: Vec<GroupId>,
     pub internal: bool,
     pub encoded_size: usize,
+    pub owner_plugin_id: Option<String>,
+    pub plugin_persistent: bool,
     pub payload: MapObjectPayload,
 }
 
@@ -129,6 +131,8 @@ impl MapObjectInfo {
             groups,
             internal,
             encoded_size: envelope_size,
+            owner_plugin_id: None,
+            plugin_persistent: false,
             payload: MapObjectPayload::Feature(feature),
         }
     }
@@ -193,6 +197,8 @@ impl MapObjectInfo {
             groups,
             internal,
             encoded_size: envelope_size,
+            owner_plugin_id: None,
+            plugin_persistent: false,
             payload,
         }
     }

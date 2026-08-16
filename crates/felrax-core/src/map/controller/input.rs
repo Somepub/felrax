@@ -4,7 +4,7 @@ use crate::{
     felrax_message::Feature,
     group::GroupId,
     map::{
-        MapError, MapFocusViewport, MapObjectInfo, MapObjectPayload,
+        MapClickContext, MapError, MapFocusViewport, MapObjectInfo, MapObjectPayload,
         chat::ChatMessage,
         controller::{
             ControllerResult, FeatureReceiver as _, MapController, camera::CameraInput,
@@ -13,12 +13,12 @@ use crate::{
         focus_map_object, map_focus_screen_center,
         renderer::{RenderEvent, RenderReceiver as _},
     },
+    network::bus::{PublishObserver, PublishUpdateKind},
     text::normalize_feature_text,
     time::now_ts,
 };
 use galileo::Map;
 use galileo_types::cartesian::Point2;
-use log::error;
 use short_uuid::short;
 
 #[derive(Debug, Clone)]
@@ -32,10 +32,25 @@ pub enum InputEvent {
 
 #[derive(Debug, Clone)]
 pub enum FeatureInput {
-    Add { feature: Feature },
-    Update { feature: Feature },
-    Share { uid: String, groups: Vec<GroupId> },
-    Remove { uid: String },
+    Add {
+        feature: Feature,
+    },
+    AddPlugin {
+        feature: Feature,
+        owner_plugin_id: String,
+        persistent: bool,
+    },
+    Update {
+        feature: Feature,
+    },
+    Share {
+        uid: String,
+        groups: Vec<GroupId>,
+        publication: Option<PublishObserver>,
+    },
+    Remove {
+        uid: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,11 +67,11 @@ pub enum InteractionInput {
         coordinates: Option<(f64, f64)>,
     },
     OpenAddMenu {
-        context: crate::map::MapClickContext,
+        context: MapClickContext,
     },
     ClearSelection,
     ClearSelectionFromMap {
-        context: Option<crate::map::MapClickContext>,
+        context: Option<MapClickContext>,
     },
     SetDraftPoints {
         points: Vec<Point2>,
@@ -160,9 +175,10 @@ impl MapController {
         &mut self,
         map: &mut Map,
         mut feature: Feature,
+        plugin_owner: Option<(String, bool)>,
     ) -> Result<ControllerResult, MapError> {
         normalize_feature_text(&mut feature);
-        let (auto_groups, identity) = {
+        let (mut auto_groups, identity) = {
             let profile = self.profile.read();
             (
                 profile
@@ -173,9 +189,12 @@ impl MapController {
                 profile.identity.clone(),
             )
         };
+        if plugin_owner.is_some() {
+            auto_groups.clear();
+        }
 
         let envelope_size = self.broadcast_feature_added_to(feature.clone(), &auto_groups);
-        let info = MapObjectInfo::feature(
+        let mut info = MapObjectInfo::feature(
             feature.clone(),
             now_ts().seconds.max(0) as u64,
             identity.uid.clone(),
@@ -183,6 +202,10 @@ impl MapController {
             true,
             envelope_size,
         );
+        if let Some((owner_plugin_id, persistent)) = plugin_owner {
+            info.owner_plugin_id = Some(owner_plugin_id);
+            info.plugin_persistent = persistent;
+        }
         let pending_share = auto_groups.is_empty().then(|| feature.clone());
         let kind = feature_kind(&feature);
         let feature_uid = feature.uid.clone();
@@ -220,7 +243,7 @@ impl MapController {
                 Ok(result)
             }
             Err(err) => {
-                error!("Failed to add feature: {}", err);
+                log::error!("Failed to add feature: {}", err);
                 Err(err)
             }
         }
@@ -230,6 +253,7 @@ impl MapController {
         &mut self,
         uid: &str,
         groups: Vec<GroupId>,
+        publication: Option<PublishObserver>,
     ) -> Result<ControllerResult, MapError> {
         let feature =
             self.map_state
@@ -242,19 +266,42 @@ impl MapController {
                     _ => None,
                 });
         let Some(feature) = feature else {
+            if let Some(publication) = publication.as_ref() {
+                for group in groups {
+                    publication.update(
+                        group,
+                        PublishUpdateKind::Failed {
+                            reason: "map object no longer exists".to_owned(),
+                        },
+                    );
+                }
+            }
             return Ok(ControllerResult::unchanged());
         };
-        let valid_groups = {
+        let (valid_groups, invalid_groups) = {
             let profile = self.profile.read();
             groups
                 .into_iter()
-                .filter(|group| profile.groups.send_group(*group).is_some())
-                .collect::<Vec<_>>()
+                .partition::<Vec<_>, _>(|group| profile.groups.send_group(*group).is_some())
         };
+        if let Some(publication) = publication.as_ref() {
+            for group in invalid_groups {
+                publication.update(
+                    group,
+                    PublishUpdateKind::Failed {
+                        reason: "Group is no longer enabled for sending".to_owned(),
+                    },
+                );
+            }
+        }
         if valid_groups.is_empty() {
             return Ok(ControllerResult::unchanged());
         }
-        let envelope_size = self.broadcast_feature_added_to(feature, &valid_groups);
+        let envelope_size = if let Some(publication) = publication.as_ref() {
+            self.publish_feature_added_to(feature, &valid_groups, publication)
+        } else {
+            self.broadcast_feature_added_to(feature, &valid_groups)
+        };
         let group_names = {
             let profile = self.profile.read();
             valid_groups
@@ -392,9 +439,18 @@ impl MapController {
         event: FeatureInput,
     ) -> Result<ControllerResult, MapError> {
         match event {
-            FeatureInput::Add { feature } => self.add_feature(map, feature),
+            FeatureInput::Add { feature } => self.add_feature(map, feature, None),
+            FeatureInput::AddPlugin {
+                feature,
+                owner_plugin_id,
+                persistent,
+            } => self.add_feature(map, feature, Some((owner_plugin_id, persistent))),
             FeatureInput::Update { feature } => self.update_feature(map, feature),
-            FeatureInput::Share { uid, groups } => self.share_feature(&uid, groups),
+            FeatureInput::Share {
+                uid,
+                groups,
+                publication,
+            } => self.share_feature(&uid, groups, publication),
             FeatureInput::Remove { uid } => self.delete_object(map, uid),
         }
     }

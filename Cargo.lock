@@ -2622,6 +2622,7 @@ name = "felrax-desktop-network-plugin"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bindgen",
  "crossbeam-channel",
  "env_logger",
@@ -2629,6 +2630,7 @@ dependencies = [
  "log",
  "prost 0.14.3",
  "prost-types 0.14.3",
+ "serde_json",
  "tokio",
  "tokio-stream",
  "tonic",
@@ -2649,6 +2651,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "prost 0.14.3",
  "prost-types 0.14.3",
+ "serde_json",
  "uuid",
 ]
 
@@ -2730,6 +2733,9 @@ dependencies = [
  "galileo-egui",
  "getrandom 0.2.17",
  "js-sys",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

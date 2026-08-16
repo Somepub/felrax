@@ -1,0 +1,243 @@
+#[cfg(target_os = "android")]
+pub mod android;
+
+#[cfg(not(target_os = "android"))]
+mod desktop;
+
+use crate::{
+    platform::try_get_platform_context,
+    plugin::{PLUGIN_API_VERSION, PluginSessionHealth},
+};
+#[cfg(target_os = "android")]
+use android_activity::AndroidApp;
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, sync::OnceLock};
+use web_time::{Duration, Instant};
+
+const PLUGIN_START_GRACE: Duration = Duration::from_secs(15);
+
+static STARTED_AT: OnceLock<RwLock<HashMap<String, Instant>>> = OnceLock::new();
+
+fn started_at() -> &'static RwLock<HashMap<String, Instant>> {
+    STARTED_AT.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginLifecycleState {
+    Stopped,
+    Starting,
+    Running,
+    Unresponsive,
+    Crashed,
+}
+
+#[derive(Debug, Clone)]
+pub struct PluginLifecycleStatus {
+    pub state: PluginLifecycleState,
+    pub detail: Option<String>,
+    pub sessions: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum BackendPluginStatus {
+    Stopped,
+    Alive,
+    Crashed(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledPlugin {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default = "default_plugin_api_version")]
+    pub api_version: u32,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+
+    #[cfg(not(target_os = "android"))]
+    pub path: String,
+
+    #[cfg(target_os = "android")]
+    pub package_name: String,
+
+    #[cfg(target_os = "android")]
+    pub service_name: String,
+}
+
+pub struct PluginManager;
+
+fn default_plugin_api_version() -> u32 {
+    PLUGIN_API_VERSION
+}
+
+impl PluginManager {
+    #[cfg(target_os = "android")]
+    pub fn init(app: &AndroidApp) -> Result<(), String> {
+        android::init(app)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn init() -> Result<(), String> {
+        desktop::init()
+    }
+
+    pub fn discover() -> Vec<InstalledPlugin> {
+        #[cfg(target_os = "android")]
+        {
+            android::discover()
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            desktop::discover()
+        }
+    }
+
+    pub fn start(plugin: &InstalledPlugin) -> Result<(), String> {
+        if plugin.api_version != PLUGIN_API_VERSION {
+            return Err(format!(
+                "plugin {} requires API {}, host provides {}",
+                plugin.id, plugin.api_version, PLUGIN_API_VERSION
+            ));
+        }
+        if matches!(Self::backend_status(&plugin.id), BackendPluginStatus::Alive) {
+            return Ok(());
+        }
+        let token = uuid::Uuid::new_v4().to_string();
+        if let Some(context) = try_get_platform_context() {
+            context.plugins.register_plugin(
+                plugin.id.clone(),
+                plugin.capabilities.clone(),
+                Some(token.clone()),
+            );
+        }
+        #[cfg(target_os = "android")]
+        let result = android::start(plugin, &token);
+        #[cfg(not(target_os = "android"))]
+        let result = desktop::start(plugin, &token);
+        if let Err(error) = result {
+            if let Some(context) = try_get_platform_context() {
+                context.plugins.disconnect_plugin(&plugin.id);
+            }
+            started_at().write().remove(&plugin.id);
+            Err(error)
+        } else {
+            started_at()
+                .write()
+                .insert(plugin.id.clone(), Instant::now());
+            Ok(())
+        }
+    }
+
+    pub fn stop(plugin: &InstalledPlugin) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        android::stop(plugin)?;
+        #[cfg(not(target_os = "android"))]
+        desktop::stop(plugin)?;
+
+        if let Some(context) = try_get_platform_context() {
+            context.plugins.disconnect_plugin(&plugin.id);
+        }
+        started_at().write().remove(&plugin.id);
+        Ok(())
+    }
+
+    pub fn status(plugin: &InstalledPlugin) -> PluginLifecycleStatus {
+        let backend = Self::backend_status(&plugin.id);
+        let sessions = try_get_platform_context()
+            .map(|context| {
+                context
+                    .plugins
+                    .statuses()
+                    .into_iter()
+                    .filter(|session| session.plugin_id == plugin.id)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let session_count = sessions.len();
+
+        match backend {
+            BackendPluginStatus::Stopped => PluginLifecycleStatus {
+                state: PluginLifecycleState::Stopped,
+                detail: None,
+                sessions: session_count,
+            },
+            BackendPluginStatus::Crashed(detail) => {
+                if let Some(context) = try_get_platform_context() {
+                    context.plugins.disconnect_plugin(&plugin.id);
+                }
+                started_at().write().remove(&plugin.id);
+                PluginLifecycleStatus {
+                    state: PluginLifecycleState::Crashed,
+                    detail: Some(detail),
+                    sessions: session_count,
+                }
+            }
+            BackendPluginStatus::Alive => {
+                if sessions
+                    .iter()
+                    .any(|session| session.health == PluginSessionHealth::Healthy)
+                {
+                    return PluginLifecycleStatus {
+                        state: PluginLifecycleState::Running,
+                        detail: None,
+                        sessions: session_count,
+                    };
+                }
+                if sessions
+                    .iter()
+                    .any(|session| session.health == PluginSessionHealth::Unresponsive)
+                {
+                    return PluginLifecycleStatus {
+                        state: PluginLifecycleState::Unresponsive,
+                        detail: Some("heartbeat timed out".to_owned()),
+                        sessions: session_count,
+                    };
+                }
+
+                let within_grace = started_at()
+                    .read()
+                    .get(&plugin.id)
+                    .is_some_and(|started| started.elapsed() <= PLUGIN_START_GRACE);
+                PluginLifecycleStatus {
+                    state: if within_grace {
+                        PluginLifecycleState::Starting
+                    } else {
+                        PluginLifecycleState::Unresponsive
+                    },
+                    detail: (!within_grace).then(|| "did not connect to the Plugin API".to_owned()),
+                    sessions: 0,
+                }
+            }
+        }
+    }
+
+    pub fn uninstall(plugin: &InstalledPlugin) -> Result<(), String> {
+        Self::stop(plugin)?;
+        started_at().write().remove(&plugin.id);
+
+        #[cfg(target_os = "android")]
+        {
+            android::uninstall(plugin)
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            desktop::uninstall(plugin)
+        }
+    }
+
+    fn backend_status(id: &str) -> BackendPluginStatus {
+        #[cfg(target_os = "android")]
+        {
+            android::status(id)
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            desktop::status(id)
+        }
+    }
+}

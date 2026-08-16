@@ -202,6 +202,8 @@ impl GroupsPanel {
                 JoinResult::Join {
                     name,
                     passphrase,
+                    traffic_key,
+                    key_epoch,
                     pin,
                     group_id,
                 } => {
@@ -212,6 +214,8 @@ impl GroupsPanel {
                         .find(|group| group.id == group_id)
                     {
                         group.pin = pin;
+                        group.traffic_key = traffic_key;
+                        group.key_epoch = key_epoch;
                     }
                     self.join_mode = None;
                     self.join_payload.clear();

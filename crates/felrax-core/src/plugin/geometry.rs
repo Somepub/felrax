@@ -1,0 +1,264 @@
+use super::{
+    PluginColor, PluginError, PluginFeature, PluginGeometry, PluginMapObject, PluginMapPayload,
+    PluginPoint, PluginStyle, plugin_error,
+};
+use crate::{
+    felrax_message::{
+        Circle, Dot, Feature, MilGraphic, MilSymbol, PhosphorIcon, Point, Rectangle, Rgba, Style,
+        Text, feature,
+    },
+    group::display_group_id,
+    map::{MapObjectInfo, MapObjectPayload},
+};
+
+pub(super) fn same_object_content(left: &PluginMapObject, right: &PluginMapObject) -> bool {
+    let mut left = left.clone();
+    let mut right = right.clone();
+    left.revision = 0;
+    right.revision = 0;
+    left == right
+}
+
+pub(super) fn map_object_from_info(
+    info: &MapObjectInfo,
+    owner_plugin_id: Option<String>,
+) -> Result<PluginMapObject, PluginError> {
+    let payload = match &info.payload {
+        MapObjectPayload::Feature(feature) => PluginMapPayload::Feature {
+            feature: PluginFeature::from_feature(feature)?,
+        },
+        MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => PluginMapPayload::Pli {
+            callsign: pli.callsign.clone(),
+            position: pli
+                .pos
+                .as_ref()
+                .map(PluginPoint::from)
+                .ok_or_else(|| plugin_error("invalidMapObject", "PLI has no position"))?,
+            self_marker: matches!(info.payload, MapObjectPayload::SelfMarker(_)),
+        },
+    };
+    Ok(PluginMapObject {
+        id: info.object_id.clone(),
+        revision: 0,
+        created_at: info.created_at,
+        updated_at: info.updated_at,
+        sender_uid: info.sender_uid.clone(),
+        groups: info.groups.iter().map(|id| display_group_id(*id)).collect(),
+        internal: info.internal,
+        owner_plugin_id,
+        payload,
+    })
+}
+
+impl PluginFeature {
+    pub(super) fn to_feature(&self) -> Result<Feature, PluginError> {
+        if self.id.trim().is_empty() {
+            return Err(plugin_error("invalidMapObject", "feature ID is required"));
+        }
+        if let Some(position) = self.position {
+            validate_point(position)?;
+        }
+        if let Some(style) = self.style.as_ref()
+            && (!style.stroke.is_finite()
+                || !style.size.is_finite()
+                || style.stroke < 0.0
+                || style.size < 0.0)
+        {
+            return Err(plugin_error(
+                "invalidMapObject",
+                "style stroke and size must be finite and non-negative",
+            ));
+        }
+        let geometry = match &self.geometry {
+            PluginGeometry::Dot => feature::Geom::Dot(Dot {}),
+            PluginGeometry::Rectangle { width_m, height_m } => {
+                validate_positive(*width_m, "rectangle width")?;
+                validate_positive(*height_m, "rectangle height")?;
+                feature::Geom::Rectangle(Rectangle {
+                    width_m: *width_m,
+                    height_m: *height_m,
+                })
+            }
+            PluginGeometry::Circle { radius_m } => {
+                validate_positive(*radius_m, "circle radius")?;
+                feature::Geom::Circle(Circle {
+                    radius_m: *radius_m,
+                })
+            }
+            PluginGeometry::Text { value, size } => feature::Geom::Text(Text {
+                value: value.clone(),
+                size: *size,
+            }),
+            PluginGeometry::MilSymbol {
+                sidc,
+                text_fields,
+                standard,
+            } => feature::Geom::Milsymbol(MilSymbol {
+                sidc: sidc.clone(),
+                text_fields: text_fields.clone().into_iter().collect(),
+                standard: *standard,
+            }),
+            PluginGeometry::MilGraphic {
+                sidc,
+                control_points,
+            } => {
+                for point in control_points {
+                    validate_point(*point)?;
+                }
+                feature::Geom::Milgraphic(MilGraphic {
+                    sidc: sidc.clone(),
+                    control_points: control_points.iter().copied().map(Point::from).collect(),
+                })
+            }
+            PluginGeometry::PhosphorIcon {
+                name,
+                label,
+                label_color,
+                label_size,
+            } => feature::Geom::PhosphorIcon(PhosphorIcon {
+                name: name.clone(),
+                label: label.clone(),
+                label_rgba: label_color.map(Rgba::from),
+                label_size: *label_size,
+            }),
+        };
+        Ok(Feature {
+            uid: self.id.clone(),
+            style: self.style.as_ref().map(Style::from),
+            pos: self.position.map(Point::from),
+            geom: Some(geometry),
+        })
+    }
+
+    pub(super) fn from_feature(feature: &Feature) -> Result<Self, PluginError> {
+        let geometry = match feature
+            .geom
+            .as_ref()
+            .ok_or_else(|| plugin_error("invalidMapObject", "feature has no geometry"))?
+        {
+            feature::Geom::Dot(_) => PluginGeometry::Dot,
+            feature::Geom::Rectangle(value) => PluginGeometry::Rectangle {
+                width_m: value.width_m,
+                height_m: value.height_m,
+            },
+            feature::Geom::Circle(value) => PluginGeometry::Circle {
+                radius_m: value.radius_m,
+            },
+            feature::Geom::Text(value) => PluginGeometry::Text {
+                value: value.value.clone(),
+                size: value.size,
+            },
+            feature::Geom::Milsymbol(value) => PluginGeometry::MilSymbol {
+                sidc: value.sidc.clone(),
+                text_fields: value.text_fields.clone().into_iter().collect(),
+                standard: value.standard,
+            },
+            feature::Geom::Milgraphic(value) => PluginGeometry::MilGraphic {
+                sidc: value.sidc.clone(),
+                control_points: value.control_points.iter().map(PluginPoint::from).collect(),
+            },
+            feature::Geom::PhosphorIcon(value) => PluginGeometry::PhosphorIcon {
+                name: value.name.clone(),
+                label: value.label.clone(),
+                label_color: value.label_rgba.as_ref().map(PluginColor::from),
+                label_size: value.label_size,
+            },
+        };
+        Ok(Self {
+            id: feature.uid.clone(),
+            position: feature.pos.as_ref().map(PluginPoint::from),
+            style: feature.style.as_ref().map(PluginStyle::from),
+            geometry,
+        })
+    }
+}
+
+fn validate_point(point: PluginPoint) -> Result<(), PluginError> {
+    if point.lat.is_finite()
+        && (-90.0..=90.0).contains(&point.lat)
+        && point.lon.is_finite()
+        && (-180.0..=180.0).contains(&point.lon)
+    {
+        Ok(())
+    } else {
+        Err(plugin_error(
+            "invalidMapObject",
+            "coordinates must contain a valid latitude and longitude",
+        ))
+    }
+}
+
+fn validate_positive(value: f64, label: &str) -> Result<(), PluginError> {
+    if value.is_finite() && value > 0.0 {
+        Ok(())
+    } else {
+        Err(plugin_error(
+            "invalidMapObject",
+            format!("{label} must be finite and greater than zero"),
+        ))
+    }
+}
+
+impl From<PluginPoint> for Point {
+    fn from(value: PluginPoint) -> Self {
+        Self {
+            lat: value.lat,
+            lon: value.lon,
+        }
+    }
+}
+
+impl From<&Point> for PluginPoint {
+    fn from(value: &Point) -> Self {
+        Self {
+            lat: value.lat,
+            lon: value.lon,
+        }
+    }
+}
+
+impl From<PluginColor> for Rgba {
+    fn from(value: PluginColor) -> Self {
+        Self {
+            r: value.r,
+            g: value.g,
+            b: value.b,
+            a: value.a,
+        }
+    }
+}
+
+impl From<&Rgba> for PluginColor {
+    fn from(value: &Rgba) -> Self {
+        Self {
+            r: value.r,
+            g: value.g,
+            b: value.b,
+            a: value.a,
+        }
+    }
+}
+
+impl From<&PluginStyle> for Style {
+    fn from(value: &PluginStyle) -> Self {
+        Self {
+            rgba: value.color.map(Rgba::from),
+            stroke: value.stroke,
+            size: value.size,
+            fill: value.fill,
+            fill_rgba: value.fill_color.map(Rgba::from),
+        }
+    }
+}
+
+impl From<&Style> for PluginStyle {
+    fn from(value: &Style) -> Self {
+        Self {
+            color: value.rgba.as_ref().map(PluginColor::from),
+            stroke: value.stroke,
+            size: value.size,
+            fill: value.fill,
+            fill_color: value.fill_rgba.as_ref().map(PluginColor::from),
+        }
+    }
+}

@@ -317,17 +317,21 @@ where
             .title("Map Tiles")
             .subtitle("Choose an online or offline basemap")
             .icon(UiIcon::Map)
+            .header_actions_width(246.0)
             .show_with_header_actions(
                 ui,
                 |ui, theme| {
                     let (selected_name, selected_icon) =
                         active_tile_info(ui, current, current_local.as_deref());
-                    ComponentPanelControls::indicator(
+                    let current_map_width = (ui.available_width() - 86.0).clamp(36.0, 158.0);
+                    ComponentPanelControls::labeled_indicator(
                         ui,
                         theme,
                         selected_icon,
-                        true,
+                        "Current map",
+                        &selected_name,
                         &format!("Selected map: {selected_name}"),
+                        current_map_width,
                     );
                     let mut selected_source = source.get();
                     ComponentPanelControls::selection(

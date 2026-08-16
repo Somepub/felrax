@@ -6,6 +6,8 @@ pub(super) enum JoinResult {
     Join {
         name: String,
         passphrase: String,
+        traffic_key: String,
+        key_epoch: u64,
         pin: String,
         group_id: GroupId,
     },
@@ -263,6 +265,8 @@ pub(super) fn show_join_view(
     JoinResult::Join {
         name: credentials.name,
         passphrase: credentials.passphrase,
+        traffic_key: credentials.traffic_key,
+        key_epoch: credentials.key_epoch,
         pin: pin_input.clone(),
         group_id: credentials.group_id,
     }

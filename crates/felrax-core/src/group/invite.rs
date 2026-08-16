@@ -22,6 +22,10 @@ pub enum InviteKind {
 pub struct InviteCredentials {
     pub name: String,
     pub passphrase: String,
+    #[serde(default)]
+    pub traffic_key: String,
+    #[serde(default)]
+    pub key_epoch: u64,
     pub group_id: GroupId,
     pub expires_at: u64,
 }
@@ -171,6 +175,8 @@ mod tests {
         InviteCredentials {
             name: "Alpha".to_owned(),
             passphrase: "permanent-group-secret".to_owned(),
+            traffic_key: "random-group-traffic-key".to_owned(),
+            key_epoch: 1,
             group_id: 42,
             expires_at: expiry,
         }

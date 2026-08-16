@@ -8,7 +8,7 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        extensions::android as android_extensions,
+        plugins::android as android_plugins,
         ime::{init_global, with_ime, AndroidImeContext, AndroidImeEditableHandler},
         init_platform, jni as platform_jni, PlatformConfig,
     },
@@ -116,7 +116,7 @@ pub fn android_main(app: AndroidApp) {
         return;
     }
 
-    android_extensions::init(&app).expect("Failed to initialize Android extension JNI");
+    android_plugins::init(&app).expect("Failed to initialize Android plugin JNI");
     log::debug!(
         "Android startup JNI ready elapsed={:?}",
         startup_started.elapsed()

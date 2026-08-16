@@ -51,6 +51,7 @@ pub struct PanelShell {
     close_button: bool,
     labeled_close_button: bool,
     right_margin: i8,
+    header_actions_width: f32,
 }
 
 impl PanelShell {
@@ -66,6 +67,7 @@ impl PanelShell {
             close_button: true,
             labeled_close_button: false,
             right_margin: DEFAULT_RIGHT_MARGIN,
+            header_actions_width: 156.0,
         }
     }
 
@@ -111,6 +113,11 @@ impl PanelShell {
 
     pub fn right_margin(mut self, value: i8) -> Self {
         self.right_margin = value;
+        self
+    }
+
+    pub fn header_actions_width(mut self, value: f32) -> Self {
+        self.header_actions_width = value.max(0.0);
         self
     }
 
@@ -206,8 +213,9 @@ impl PanelShell {
                         header_rect.right() - 12.0
                     };
                     let available_width = (header_rect.width() - 150.0).max(0.0);
+                    let actions_width = self.header_actions_width.min(available_width);
                     let actions_rect = Rect::from_min_max(
-                        pos2(right - 156.0_f32.min(available_width), header_rect.top()),
+                        pos2(right - actions_width, header_rect.top()),
                         pos2(right, header_rect.bottom()),
                     );
                     let mut actions_ui = ui.new_child(
@@ -290,7 +298,8 @@ impl PanelShell {
             rect.right() - 12.0
         };
         let title_right = if has_header_actions {
-            actions_right - 164.0
+            let available_width = (rect.width() - 150.0).max(0.0);
+            actions_right - self.header_actions_width.min(available_width) - 8.0
         } else if self.close_button {
             rect.right() - close_size - S16 - S8
         } else {

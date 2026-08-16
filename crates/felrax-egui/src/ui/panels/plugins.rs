@@ -7,26 +7,34 @@ use crate::{
             EmptyStateContent, PanelShell, PillState, UiIcon, UiTheme,
         },
         state::UiStateHandle,
+        toast::Toast,
+        widgets::{Confirmation, ConfirmationResult},
     },
 };
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use felrax_core::platform::extensions::{Extension, ExtensionManager};
+use egui_toast::Toasts;
+use felrax_core::platform::{
+    plugins::{InstalledPlugin, PluginLifecycleState, PluginLifecycleStatus, PluginManager},
+    try_get_platform_context,
+};
 use std::cell::Cell;
 
 pub struct PluginsPanel {
-    plugins: Vec<Extension>,
+    plugins: Vec<InstalledPlugin>,
     menu_state: UiStateHandle,
+    pending_uninstall: Option<InstalledPlugin>,
 }
 
 impl PluginsPanel {
     pub fn new(menu_state: UiStateHandle) -> Self {
         Self {
-            plugins: ExtensionManager::discover(),
+            plugins: PluginManager::discover(),
             menu_state,
+            pending_uninstall: None,
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, storage: &mut AppStorage) {
+    pub fn show(&mut self, ui: &mut Ui, storage: &mut AppStorage, toasts: &mut Toasts) {
         if !self.menu_state.read().show_plugins_selection {
             return;
         }
@@ -37,9 +45,25 @@ impl PluginsPanel {
             .filter(|plugin| storage.is_plugin_enabled(&plugin.id))
             .count();
 
-        let subtitle = format!("{active_count} of {} active", self.plugins.len());
-
         let refresh_requested = Cell::new(false);
+        let transport_status =
+            try_get_platform_context().map(|context| context.network.transport_status());
+        let transport_label = transport_status.map_or_else(
+            || "transport unavailable".to_owned(),
+            |status| {
+                if status.active_transports > 0 {
+                    format!("{} transport online", status.active_transports)
+                } else if status.pending_envelopes > 0 {
+                    format!("transport offline · {} pending", status.pending_envelopes)
+                } else {
+                    "transport offline".to_owned()
+                }
+            },
+        );
+        let subtitle = format!(
+            "{active_count} of {} active · {transport_label}",
+            self.plugins.len()
+        );
         let response = PanelShell::new("plugins_panel")
             .title("Plugins")
             .subtitle(subtitle)
@@ -60,7 +84,7 @@ impl PluginsPanel {
                 },
                 |ui, theme| {
                     if refresh_requested.get() {
-                        self.plugins = ExtensionManager::discover();
+                        self.plugins = PluginManager::discover();
                     }
                     if self.plugins.is_empty() {
                         ComponentDisplay::empty_state(
@@ -69,7 +93,7 @@ impl PluginsPanel {
                             EmptyStateContent {
                                 icon: UiIcon::Puzzle,
                                 title: "No plugins installed",
-                                body: "Install an extension to enable extra Felrax features.",
+                                body: "Install a plugin to enable extra Felrax features.",
                             },
                         );
 
@@ -78,15 +102,42 @@ impl PluginsPanel {
 
                     for plugin in &self.plugins {
                         let enabled = storage.is_plugin_enabled(&plugin.id);
+                        let status = PluginManager::status(plugin);
 
-                        if plugin_row(ui, plugin, enabled, theme) {
-                            if enabled {
-                                ExtensionManager::stop(plugin);
-                                storage.disable_plugin(&plugin.id);
-                            } else {
-                                ExtensionManager::start(plugin);
-                                storage.enable_plugin(plugin.id.clone());
+                        match plugin_row(ui, plugin, enabled, &status, theme) {
+                            PluginRowAction::Toggle => {
+                                if enabled {
+                                    match PluginManager::stop(plugin) {
+                                        Ok(()) => {
+                                            storage.disable_plugin(&plugin.id);
+                                            toasts.add(Toast::success(format!(
+                                                "Stopped {}",
+                                                plugin.name
+                                            )));
+                                        }
+                                        Err(error) => {
+                                            lifecycle_error(toasts, "stop", plugin, error)
+                                        }
+                                    }
+                                } else {
+                                    match PluginManager::start(plugin) {
+                                        Ok(()) => {
+                                            storage.enable_plugin(plugin.id.clone());
+                                            toasts.add(Toast::success(format!(
+                                                "Started {}",
+                                                plugin.name
+                                            )));
+                                        }
+                                        Err(error) => {
+                                            lifecycle_error(toasts, "start", plugin, error)
+                                        }
+                                    }
+                                }
                             }
+                            PluginRowAction::Uninstall => {
+                                self.pending_uninstall = Some(plugin.clone());
+                            }
+                            PluginRowAction::None => {}
                         }
 
                         ui.add_space(S8);
@@ -97,10 +148,64 @@ impl PluginsPanel {
         if response.close_clicked {
             self.menu_state.write().show_plugins_selection = false;
         }
+
+        if let Some(plugin) = self.pending_uninstall.clone() {
+            let message = format!(
+                "Remove {} from this device? Its local plugin files and saved enabled state will be removed.",
+                plugin.name
+            );
+            match (Confirmation {
+                id: "uninstall_plugin_confirmation",
+                title: "Uninstall plugin?",
+                message: &message,
+                confirm_label: "Uninstall",
+                destructive: true,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    match PluginManager::uninstall(&plugin) {
+                        Ok(()) => {
+                            storage.disable_plugin(&plugin.id);
+                            toasts.add(Toast::success(format!(
+                                "Uninstall started for {}",
+                                plugin.name
+                            )));
+                        }
+                        Err(error) => lifecycle_error(toasts, "uninstall", &plugin, error),
+                    }
+                    self.plugins = PluginManager::discover();
+                    self.pending_uninstall = None;
+                }
+                Some(ConfirmationResult::Cancelled) => self.pending_uninstall = None,
+                None => {}
+            }
+        }
     }
 }
 
-fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) -> bool {
+fn lifecycle_error(toasts: &mut Toasts, action: &str, plugin: &InstalledPlugin, error: String) {
+    log::error!("Failed to {action} plugin {}: {error}", plugin.id);
+    toasts.add(Toast::error(format!(
+        "Failed to {action} {}: {error}",
+        plugin.name
+    )));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PluginRowAction {
+    None,
+    Toggle,
+    Uninstall,
+}
+
+fn plugin_row(
+    ui: &mut Ui,
+    plugin: &InstalledPlugin,
+    enabled: bool,
+    status: &PluginLifecycleStatus,
+    theme: UiTheme,
+) -> PluginRowAction {
     let row_h = 64.0;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -149,8 +254,19 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
 
     let text_left = power_rect.right() + 12.0;
 
+    let trash_rect = Rect::from_min_size(
+        pos2(rect.right() - 38.0, rect.top() + 17.0),
+        vec2(28.0, 28.0),
+    );
+    let uninstall_clicked = ComponentButtons::icon_button(
+        ui,
+        trash_rect,
+        theme,
+        UiIcon::Trash,
+        Id::new(("plugin_uninstall", plugin.id.clone())),
+    );
     let status_rect = Rect::from_min_size(
-        pos2(rect.right() - 48.0, rect.top() + 21.0),
+        pos2(trash_rect.left() - 72.0, rect.top() + 21.0),
         vec2(34.0, 20.0),
     );
 
@@ -188,25 +304,45 @@ fn plugin_row(ui: &mut Ui, plugin: &Extension, enabled: bool, theme: UiTheme) ->
         pos2(status_rect.left() - 10.0, rect.bottom() - 8.0),
     );
 
+    let detail = if let Some(detail) = &status.detail {
+        format!("{detail} · {} capabilities", plugin.capabilities.len())
+    } else if status.sessions > 0 {
+        format!(
+            "{} session{} · {} capabilities",
+            status.sessions,
+            if status.sessions == 1 { "" } else { "s" },
+            plugin.capabilities.len()
+        )
+    } else if plugin.capabilities.is_empty() {
+        "No Plugin API capabilities declared".to_owned()
+    } else {
+        format!(
+            "{} capabilities · waiting for connection",
+            plugin.capabilities.len()
+        )
+    };
     ui.painter().with_clip_rect(desc_clip).text(
         pos2(text_left, rect.top() + 43.0),
         Align2::LEFT_CENTER,
-        plugin.name.to_string(),
+        detail,
         FontId::proportional(FS),
         theme.text_muted,
     );
 
-    ComponentDisplay::status_pill(
-        ui,
-        status_rect,
-        theme,
-        if enabled { "ON" } else { "OFF" },
-        if enabled {
-            PillState::Active
-        } else {
-            PillState::Inactive
-        },
-    );
+    let (status_label, pill_state) = match status.state {
+        PluginLifecycleState::Stopped => ("OFF", PillState::Inactive),
+        PluginLifecycleState::Starting => ("START", PillState::Active),
+        PluginLifecycleState::Running => ("ON", PillState::Active),
+        PluginLifecycleState::Unresponsive => ("WAIT", PillState::Inactive),
+        PluginLifecycleState::Crashed => ("FAIL", PillState::Inactive),
+    };
+    ComponentDisplay::status_pill(ui, status_rect, theme, status_label, pill_state);
 
-    response.clicked() || checkbox_clicked
+    if uninstall_clicked {
+        PluginRowAction::Uninstall
+    } else if response.clicked() || checkbox_clicked {
+        PluginRowAction::Toggle
+    } else {
+        PluginRowAction::None
+    }
 }

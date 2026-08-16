@@ -19,7 +19,10 @@ use crate::{
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
-    network::publish,
+    network::{
+        bus::{PublishObserver, PublishUpdateKind},
+        publish, publish_tracked,
+    },
     platform::gps::{GpsLocation, GpsOrigin},
     profile::{Identity, ProfileHandle, ProfileStoreHandle},
     time::now_ts,
@@ -270,7 +273,11 @@ impl MapController {
 
     fn persist_object(&self, uid: &str) {
         if let Some(info) = self.map_state.read().object_info.read().get(uid).cloned() {
-            self.local_map_store.upsert(info);
+            if info.owner_plugin_id.is_some() && !info.plugin_persistent {
+                self.local_map_store.remove(uid);
+            } else {
+                self.local_map_store.upsert(info);
+            }
         }
     }
 
@@ -316,6 +323,17 @@ impl MapController {
 
     pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[GroupId]) -> usize {
         self.broadcast_to(groups, |identity, group, sequence| {
+            EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
+        })
+    }
+
+    fn publish_feature_added_to(
+        &self,
+        feature: Feature,
+        groups: &[GroupId],
+        publication: &PublishObserver,
+    ) -> usize {
+        self.broadcast_to_tracked(groups, Some(publication), |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
     }
@@ -392,7 +410,19 @@ impl MapController {
         });
     }
 
-    pub fn broadcast_to<F>(&self, groups: &[GroupId], mut build: F) -> usize
+    pub fn broadcast_to<F>(&self, groups: &[GroupId], build: F) -> usize
+    where
+        F: FnMut(&Identity, GroupId, u64) -> EncryptedEnvelopeContent,
+    {
+        self.broadcast_to_tracked(groups, None, build)
+    }
+
+    fn broadcast_to_tracked<F>(
+        &self,
+        groups: &[GroupId],
+        publication: Option<&PublishObserver>,
+        mut build: F,
+    ) -> usize
     where
         F: FnMut(&Identity, GroupId, u64) -> EncryptedEnvelopeContent,
     {
@@ -404,7 +434,7 @@ impl MapController {
                     (
                         group.id,
                         group.name.clone(),
-                        Zeroizing::new(group.passphrase.clone()),
+                        Zeroizing::new(group.encryption_secret().to_owned()),
                     )
                 })
             })
@@ -428,7 +458,11 @@ impl MapController {
                         sequence,
                         envelope_size
                     );
-                    publish(envelope);
+                    if let Some(publication) = publication {
+                        publish_tracked(envelope, publication.clone(), group);
+                    } else {
+                        publish(envelope);
+                    }
                 }
                 Err(error) => {
                     log::error!(
@@ -436,6 +470,14 @@ impl MapController {
                         group_name,
                         error
                     );
+                    if let Some(publication) = publication {
+                        publication.update(
+                            group,
+                            PublishUpdateKind::Failed {
+                                reason: format!("encryption failed: {error}"),
+                            },
+                        );
+                    }
                 }
             }
         }
