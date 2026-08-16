@@ -1,0 +1,177 @@
+package ee.felrax.sdk
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** Typed convenience client for Felrax Plugin API v1. Payloads are regular JSON objects. */
+class FelraxPluginClient private constructor(
+    private val bus: FelraxBusClient,
+    val pluginId: String,
+    val sessionId: Long,
+    val grantedCapabilities: Set<String>
+) : AutoCloseable {
+    private val sequence = AtomicLong(0)
+    private val closed = AtomicBoolean(false)
+    private val listeners = CopyOnWriteArrayList<(JSONObject) -> Unit>()
+    private val eventExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "felrax-plugin-events-$pluginId").apply { isDaemon = true }
+        }
+
+    init {
+        eventExecutor.scheduleWithFixedDelay(::drainEvents, 0, 16, TimeUnit.MILLISECONDS)
+    }
+
+    fun addEventListener(listener: (JSONObject) -> Unit) {
+        listeners.add(listener)
+    }
+
+    fun removeEventListener(listener: (JSONObject) -> Unit) {
+        listeners.remove(listener)
+    }
+
+    @Synchronized
+    fun request(type: String, values: JSONObject = JSONObject()): JSONObject {
+        check(!closed.get()) { "Felrax plugin session is closed" }
+        val request = JSONObject(values.toString())
+            .put("requestId", "$pluginId-${sequence.incrementAndGet()}")
+            .put("sessionId", sessionId)
+            .put("type", type)
+        val response = JSONObject(bus.pluginRequest(request.toString()))
+        if (!response.optBoolean("ok")) {
+            val error = response.optJSONObject("error")
+            throw FelraxPluginException(
+                error?.optString("code") ?: "pluginRequestFailed",
+                error?.optString("message") ?: "Felrax plugin request failed"
+            )
+        }
+        return response.optJSONObject("result") ?: JSONObject()
+    }
+
+    fun subscribe(
+        groups: Boolean = false,
+        mapObjects: Boolean = false,
+        network: Boolean = false,
+        includeSnapshot: Boolean = true
+    ): JSONObject = request(
+        "subscribe",
+        JSONObject()
+            .put("groups", groups)
+            .put("mapObjects", mapObjects)
+            .put("network", network)
+            .put("includeSnapshot", includeSnapshot)
+    )
+
+    fun listGroups(): JSONArray = request("listGroups").getJSONArray("groups")
+    fun heartbeat(): Long = request("heartbeat").getLong("serverTime")
+    fun createGroup(name: String, passphrase: String = ""): JSONObject =
+        request("createGroup", JSONObject().put("name", name).put("passphrase", passphrase))
+            .getJSONObject("group")
+    fun updateGroup(id: String, changes: JSONObject): JSONObject =
+        request("updateGroup", JSONObject(changes.toString()).put("id", id)).getJSONObject("group")
+    fun removeGroup(id: String) { request("removeGroup", JSONObject().put("id", id)) }
+    fun rotateGroupTrafficKey(id: String): JSONObject =
+        request("rotateGroupTrafficKey", JSONObject().put("id", id)).getJSONObject("group")
+
+    fun listMapObjects(): JSONArray = request("listMapObjects").getJSONArray("objects")
+    fun createMapObject(objectValue: JSONObject, persistent: Boolean = false): JSONObject =
+        request(
+            "createMapObject",
+            JSONObject()
+                .put("object", objectValue)
+                .put("persistence", if (persistent) "persistent" else "session")
+        ).getJSONObject("object")
+    fun updateMapObject(objectValue: JSONObject, expectedRevision: Long? = null): JSONObject {
+        val values = JSONObject().put("object", objectValue)
+        expectedRevision?.let { values.put("expectedRevision", it) }
+        return request("updateMapObject", values).getJSONObject("object")
+    }
+    fun removeMapObject(id: String, expectedRevision: Long? = null) {
+        val values = JSONObject().put("id", id)
+        expectedRevision?.let { values.put("expectedRevision", it) }
+        request("removeMapObject", values)
+    }
+
+    fun publishMapObject(id: String, groups: Collection<String>): String =
+        request(
+            "publishMapObject",
+            JSONObject().put("id", id).put("groups", JSONArray(groups))
+        ).getString("operationId")
+
+    fun sendNetworkEnvelope(bytes: ByteArray): ByteArray {
+        val result = request(
+            "sendNetworkEnvelope",
+            JSONObject().put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        )
+        return Base64.decode(result.getString("dataBase64"), Base64.NO_WRAP)
+    }
+
+    private fun drainEvents() {
+        if (closed.get()) return
+        while (!closed.get()) {
+            val json = try { bus.pollPluginEvent(sessionId) } catch (_: Throwable) { return }
+                ?: return
+            val event = try { JSONObject(json) } catch (_: Throwable) { continue }
+            listeners.forEach { listener ->
+                try { listener(event) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        eventExecutor.shutdownNow()
+        try { requestBeforeClose("disconnect") } catch (_: Throwable) {}
+    }
+
+    private fun requestBeforeClose(type: String) {
+        val request = JSONObject()
+            .put("requestId", "$pluginId-close")
+            .put("sessionId", sessionId)
+            .put("type", type)
+        bus.pluginRequest(request.toString())
+    }
+
+    companion object {
+        fun connect(
+            bus: FelraxBusClient,
+            pluginId: String,
+            capabilities: Collection<String>,
+            token: String? = null
+        ): FelraxPluginClient {
+            val request = JSONObject()
+                .put("requestId", UUID.randomUUID().toString())
+                .put("type", "connect")
+                .put("pluginId", pluginId)
+                .put("apiVersion", 1)
+                .put("capabilities", JSONArray(capabilities))
+            token?.let { request.put("token", it) }
+            val response = JSONObject(bus.pluginRequest(request.toString()))
+            if (!response.optBoolean("ok")) {
+                val error = response.optJSONObject("error")
+                throw FelraxPluginException(
+                    error?.optString("code") ?: "pluginConnectFailed",
+                    error?.optString("message") ?: "Felrax plugin connection failed"
+                )
+            }
+            val result = response.getJSONObject("result")
+            val granted = result.getJSONArray("grantedCapabilities")
+            return FelraxPluginClient(
+                bus,
+                pluginId,
+                response.getLong("sessionId"),
+                (0 until granted.length()).map(granted::getString).toSet()
+            )
+        }
+    }
+}
+
+class FelraxPluginException(val code: String, message: String) : RuntimeException(message)

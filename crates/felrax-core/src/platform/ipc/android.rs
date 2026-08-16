@@ -1,37 +1,11 @@
 use crate::platform::try_get_platform_context;
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JClass, JString, JValue},
+    objects::{JByteArray, JClass, JString},
     sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray},
 };
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
-    env: JNIEnv,
-    _class: JClass,
-    _bus_handle: i64,
-    bytes: JByteArray,
-) -> jbyteArray {
-    let in_bytes = match env.convert_byte_array(bytes) {
-        Ok(v) => v,
-        Err(_) => return std::ptr::null_mut(),
-    };
-
-    let Some(ctx) = try_get_platform_context() else {
-        log::warn!("PluginNative_sendMessage called before platform initialization");
-        return std::ptr::null_mut();
-    };
-
-    let bus = &ctx.network;
-    let out = bus.receive_bytes(&in_bytes);
-
-    match env.byte_array_from_slice(&out) {
-        Ok(arr) => arr.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
-}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
@@ -43,6 +17,44 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
     } else {
         JNI_FALSE
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginRequest(
+    env: JNIEnv,
+    _class: JClass,
+    _bus_handle: i64,
+    bytes: JByteArray,
+) -> jbyteArray {
+    let input = match env.convert_byte_array(bytes) {
+        Ok(input) => input,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let output = context.plugins.handle_json(&input);
+    env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_pollPluginEvent(
+    env: JNIEnv,
+    _class: JClass,
+    _bus_handle: i64,
+    session_id: i64,
+) -> jbyteArray {
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let Some(output) = context.plugins.poll_json(session_id as u64) else {
+        return std::ptr::null_mut();
+    };
+    env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -91,10 +103,12 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             let destinations = crate::camera::android::stream_groups()
                 .into_iter()
                 .filter_map(|group_id| {
-                    profile
-                        .groups
-                        .send_group(group_id)
-                        .map(|group| (group.id, Zeroizing::new(group.passphrase.clone())))
+                    profile.groups.send_group(group_id).map(|group| {
+                        (
+                            group.id,
+                            Zeroizing::new(group.encryption_secret().to_owned()),
+                        )
+                    })
                 })
                 .collect::<Vec<_>>();
             (identity, destinations)
@@ -112,7 +126,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, sequence, signal.clone());
             match encrypt_group_envelope(content, Version::Version1.into(), group, &passphrase) {
-                Ok(envelope) => ctx.network.send_envelope(envelope),
+                Ok(envelope) => {
+                    ctx.network.send_envelope(envelope);
+                }
                 Err(error) => {
                     log::error!("Failed to encrypt WebRTC signal for group {group}: {error}");
                 }
@@ -122,40 +138,5 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
 
     if result.is_err() {
         log::error!("sendWebRtcSignal panic");
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pollEvent(
-    env: JNIEnv,
-    _class: JClass,
-    _bus_handle: i64,
-) -> jbyteArray {
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        let Some(ctx) = try_get_platform_context() else {
-            return std::ptr::null_mut();
-        };
-
-        let Some(out) = ctx.network.try_recv_outbound_bytes() else {
-            return std::ptr::null_mut();
-        };
-
-        match env.byte_array_from_slice(&out) {
-            Ok(arr) => arr.into_raw(),
-
-            Err(err) => {
-                log::error!("Failed to create Java byte array: {:?}", err);
-                std::ptr::null_mut()
-            }
-        }
-    }));
-
-    match res {
-        Ok(arr) => arr,
-
-        Err(_) => {
-            log::error!("PluginNative_pollEvent panic");
-            std::ptr::null_mut()
-        }
     }
 }

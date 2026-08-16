@@ -16,6 +16,7 @@ pub mod milgraphics;
 pub mod milsymbol;
 pub mod network;
 pub mod platform;
+pub mod plugin;
 pub mod profile;
 pub mod runtime;
 pub mod text;

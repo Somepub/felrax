@@ -45,7 +45,6 @@ impl WasmRuntime {
             });
         }
 
-        platform::ipc::wasm::init(platform.context.network.clone());
         platform::gps::wasm::WasmGpsManager::new(dispatcher_handle.clone())
             .start_location_updates()
             .map_err(|err| format!("Failed to start wasm GPS: {err}"))?;

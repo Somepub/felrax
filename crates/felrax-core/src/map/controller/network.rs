@@ -90,7 +90,7 @@ impl NetworkReceiver for MapController {
             return Ok(ControllerResult::unchanged());
         }
 
-        let passphrase = Zeroizing::new(receive_group.passphrase.clone());
+        let passphrase = Zeroizing::new(receive_group.encryption_secret().to_owned());
         drop(profile);
         let content = match decrypt_group_envelope(&env, &passphrase) {
             Ok(content) => content,

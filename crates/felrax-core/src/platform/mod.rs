@@ -1,4 +1,4 @@
-pub mod extensions;
+pub mod plugins;
 pub mod gps;
 pub mod ipc;
 mod runtime;

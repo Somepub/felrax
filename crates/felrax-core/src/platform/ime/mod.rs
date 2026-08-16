@@ -10,7 +10,6 @@ use jni::signature::{Primitive, ReturnType};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM, NativeMethod};
 
-use log::{error, trace};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, const_mutex};
 
 use std::borrow::Cow;
@@ -235,7 +234,7 @@ impl AndroidImeEditableState {
             .view
             .update_selection(connection.id(), selection, composition)
         {
-            error!("failed to update IME selection: {e:?}");
+            log::error!("failed to update IME selection: {e:?}");
         }
     }
 }
@@ -387,7 +386,7 @@ impl<T> AndroidImeConnection<T> {
 impl<T> Drop for AndroidImeConnection<T> {
     fn drop(&mut self) {
         if let Err(e) = self.detach_private() {
-            error!("failed to deactivate IME connection: {e:?}");
+            log::error!("failed to deactivate IME connection: {e:?}");
         }
     }
 }
@@ -437,7 +436,7 @@ struct JImeView {
 
 impl JImeView {
     pub fn from<'a>(env: &mut JNIEnv<'a>, activity: &JObject<'a>) -> anyhow::Result<Self> {
-        trace!("JImeView::from");
+        log::trace!("JImeView::from");
         let jni = JImeViewJni::load(env)?;
 
         let object = unsafe {
@@ -455,7 +454,7 @@ impl JImeView {
     }
 
     pub fn activate(&self, id: u64) -> anyhow::Result<()> {
-        trace!("JImeView::activate: id = {id}");
+        log::trace!("JImeView::activate: id = {id}");
         let mut env = self.jni.java_vm.attach_current_thread()?;
         unsafe {
             env.call_method_unchecked(
@@ -469,7 +468,7 @@ impl JImeView {
     }
 
     pub fn deactivate(&self, id: u64) -> anyhow::Result<()> {
-        trace!("JImeView::deactivate: id = {id}");
+        log::trace!("JImeView::deactivate: id = {id}");
         let mut env = self.jni.java_vm.attach_current_thread()?;
         unsafe {
             env.call_method_unchecked(
@@ -488,7 +487,7 @@ impl JImeView {
         selection: Range<usize>,
         composition: Option<Range<usize>>,
     ) -> anyhow::Result<()> {
-        trace!(
+        log::trace!(
             "JImeView::update_selection: id = {id}, selection = {selection:?}, composition = {composition:?}"
         );
 
@@ -560,10 +559,10 @@ impl JImeViewJni {
             return Ok(value.clone());
         }
 
-        trace!("loading custom class loader");
+        log::trace!("loading custom class loader");
         let class_loader = Self::load_classes_dex(env)?;
 
-        trace!("get ImeView glue class");
+        log::trace!("get ImeView glue class");
         let c_ImeView_name = env.new_string("ee.felrax.rust.ime.glue.ImeView")?;
         let c_ImeView = env.call_method(
             class_loader,
@@ -573,7 +572,7 @@ impl JImeViewJni {
         )?;
         let c_ImeView = JClass::from(c_ImeView.l()?);
 
-        trace!("register ImeView native methods");
+        log::trace!("register ImeView native methods");
         Self::register_native_methods(env, &c_ImeView)?;
 
         let m_from = env.get_static_method_id(
@@ -749,11 +748,11 @@ struct ConnectionHandler {
 
 impl AndroidImeConnectionHandler for ConnectionHandler {
     fn connection_closed(&self) {
-        trace!("connection_closed");
+        log::trace!("connection_closed");
     }
 
     fn send_key_event(&self, key_code: i32) -> bool {
-        trace!("send_key_event: key_code = {key_code}");
+        log::trace!("send_key_event: key_code = {key_code}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -793,7 +792,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn perform_context_menu_action(&self, action: i32) -> bool {
-        trace!("perform_context_menu_action: action = {action}");
+        log::trace!("perform_context_menu_action: action = {action}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -801,7 +800,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn perform_editor_action(&self, action: i32) -> bool {
-        trace!("perform_editor_action: action = {action}");
+        log::trace!("perform_editor_action: action = {action}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -809,16 +808,16 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn begin_batch_edit(&self) -> bool {
-        trace!("begin_batch_edit");
+        log::trace!("begin_batch_edit");
         false
     }
     fn end_batch_edit(&self) -> bool {
-        trace!("end_batch_edit");
+        log::trace!("end_batch_edit");
         false
     }
 
     fn commit_text(&self, text: &str, new_cursor_position: isize) -> bool {
-        trace!("commit_text: text = {text}, new_cursor_position = {new_cursor_position}");
+        log::trace!("commit_text: text = {text}, new_cursor_position = {new_cursor_position}");
 
         let Some(state) = self.state.upgrade() else {
             return false;
@@ -854,7 +853,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn delete_surrounding_text(&self, before: usize, after: usize) -> bool {
-        trace!("delete_surrounding_text: before = {before}, after = {after}");
+        log::trace!("delete_surrounding_text: before = {before}, after = {after}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -870,7 +869,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn delete_surrounding_text_in_code_points(&self, before: usize, after: usize) -> bool {
-        trace!("delete_surrounding_text_in_code_points: before = {before}, after = {after}");
+        log::trace!("delete_surrounding_text_in_code_points: before = {before}, after = {after}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -886,7 +885,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn set_selection(&self, start: usize, end: usize) -> bool {
-        trace!("set_selection: start = {start}, end = {end}");
+        log::trace!("set_selection: start = {start}, end = {end}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -900,7 +899,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn set_composing_region(&self, start: usize, end: usize) -> bool {
-        trace!("set_composing_region: start = {start}, end = {end}");
+        log::trace!("set_composing_region: start = {start}, end = {end}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -914,7 +913,9 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn set_composing_text(&self, text: &str, new_cursor_position: isize) -> bool {
-        trace!("set_composing_text: text = {text}, new_cursor_position = {new_cursor_position}");
+        log::trace!(
+            "set_composing_text: text = {text}, new_cursor_position = {new_cursor_position}"
+        );
 
         let Some(state) = self.state.upgrade() else {
             return false;
@@ -958,7 +959,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn finish_composing_text(&self) -> bool {
-        trace!("finish_composing_text");
+        log::trace!("finish_composing_text");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -969,7 +970,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_selected_text(&self) -> Option<Cow<'_, str>> {
-        trace!("get_selected_text");
+        log::trace!("get_selected_text");
         let state = self.state.upgrade()?;
         let state = &mut *state.write();
         let s = state.content.text.get(state.content.selection.clone())?;
@@ -977,7 +978,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_text_after_cursor(&self, count: usize) -> Option<Cow<'_, str>> {
-        trace!("get_text_after_cursor: count = {count}");
+        log::trace!("get_text_after_cursor: count = {count}");
         let state = self.state.upgrade()?;
         let state = &mut *state.write();
         let s = get_slice_after(&state.content.text, state.content.selection.end, count)?;
@@ -985,7 +986,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_text_before_cursor(&self, count: usize) -> Option<Cow<'_, str>> {
-        trace!("get_text_before_cursor: count = {count}");
+        log::trace!("get_text_before_cursor: count = {count}");
         let state = self.state.upgrade()?;
         let state = &mut *state.write();
         let s = get_slice_before(&state.content.text, state.content.selection.end, count)?;
@@ -993,12 +994,12 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_cursor_caps_mode(&self, req_modes: i32) -> i32 {
-        trace!("get_cursor_caps_mode: req_modes = {req_modes}");
+        log::trace!("get_cursor_caps_mode: req_modes = {req_modes}");
         0
     }
 
     fn request_cursor_updates(&self, cursor_update_mode: i32) -> bool {
-        trace!("request_cursor_updates: cursor_update_mode = {cursor_update_mode}");
+        log::trace!("request_cursor_updates: cursor_update_mode = {cursor_update_mode}");
         false
     }
 }

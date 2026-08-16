@@ -1,13 +1,16 @@
-use crate::felrax_message::felrax_bus_client::FelraxBusClient;
-use crate::felrax_message::{Envelope, FetchRequest, ReplayCache, envelope};
+use crate::felrax_message::{
+    EncryptedPayload, Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
+    felrax_bus_client::FelraxBusClient,
+};
 
 use anyhow::{Context, Result};
-use log::{error, info, warn};
 use prost::Message as _;
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 use tokio_stream::wrappers::ReceiverStream;
@@ -35,19 +38,19 @@ pub fn save_replay_cache(cache: &ReplayCache) {
     if let Some(parent) = path.parent()
         && let Err(error) = std::fs::create_dir_all(parent)
     {
-        warn!("failed to create replay cache directory: {error}");
+        log::warn!("failed to create replay cache directory: {error}");
         return;
     }
     let temp = path.with_extension("tmp");
     if let Err(error) = std::fs::write(&temp, cache.encode_to_vec()) {
-        warn!("failed to write replay cache: {error}");
+        log::warn!("failed to write replay cache: {error}");
         return;
     }
     if path.exists() {
         let _ = std::fs::remove_file(&path);
     }
     if let Err(error) = std::fs::rename(&temp, &path) {
-        warn!("failed to install replay cache: {error}");
+        log::warn!("failed to install replay cache: {error}");
     }
 }
 
@@ -124,7 +127,7 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
                 scanned,
             });
         }
-        info!("server store changed; rebuilding replay cache");
+        log::info!("server store changed; rebuilding replay cache");
     }
 
     let mut before = 0;
@@ -167,7 +170,7 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
         cursor: high_watermark,
         snapshot: snapshot.into_values().collect(),
     };
-    info!(
+    log::info!(
         "scanned {} historical messages; replaying {} current map objects",
         scanned,
         replay.len()
@@ -184,7 +187,7 @@ async fn fetch_page(
     after_cursor: u64,
     before_cursor: u64,
     newest_first: bool,
-) -> Result<crate::felrax_message::FetchPage> {
+) -> Result<FetchPage> {
     Ok(client
         .fetch(tonic::Request::new(FetchRequest {
             after_cursor,
@@ -209,7 +212,7 @@ fn snapshot_map(envelopes: Vec<Envelope>) -> HashMap<Vec<u8>, Envelope> {
 fn apply_forward_page(
     snapshot: &mut HashMap<Vec<u8>, Envelope>,
     replay: &mut HashMap<Vec<u8>, Envelope>,
-    items: &[crate::felrax_message::StoredEnvelope],
+    items: &[StoredEnvelope],
 ) {
     for item in items {
         let Some(envelope) = item.envelope.as_ref() else {
@@ -231,7 +234,7 @@ fn apply_forward_page(
     }
 }
 
-fn encrypted_payload(envelope: &Envelope) -> Option<&crate::felrax_message::EncryptedPayload> {
+fn encrypted_payload(envelope: &Envelope) -> Option<&EncryptedPayload> {
     match envelope.body.as_ref()? {
         envelope::Body::Encrypted(payload) => Some(payload),
         _ => None,
@@ -281,7 +284,7 @@ fn replay_cache_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::felrax_message::{EncryptedPayload, Version};
+    use crate::felrax_message::Version;
 
     fn snapshot_envelope(index: usize, keys: usize) -> Envelope {
         Envelope {
@@ -359,7 +362,7 @@ impl GrpcClient {
                         match Self::connect_with_retry(&addr, Duration::from_secs(10)).await {
                             Ok(channel) => channel,
                             Err(e) => {
-                                error!(
+                                log::error!(
                                     "grpc connection failed: {e:#}; retrying in {reconnect_delay:?}"
                                 );
                                 sleep(reconnect_delay).await;
@@ -374,14 +377,14 @@ impl GrpcClient {
                     let mut response = match client.stream(tonic::Request::new(outbound)).await {
                         Ok(response) => response.into_inner(),
                         Err(e) => {
-                            error!("grpc stream setup failed: {e:#}");
+                            log::error!("grpc stream setup failed: {e:#}");
                             sleep(reconnect_delay).await;
                             reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
                             continue;
                         }
                     };
 
-                    info!("grpc stream established");
+                    log::info!("grpc stream established");
                     generation = generation.saturating_add(1);
                     (on_connected)(generation);
                     reconnect_delay = Duration::from_millis(250);
@@ -397,7 +400,7 @@ impl GrpcClient {
                         tokio::select! {
                             outbound = rx.recv() => {
                                 let Some(env) = outbound else {
-                                    info!("grpc outbound channel closed");
+                                    log::info!("grpc outbound channel closed");
                                     return;
                                 };
                                 if let Err(e) = stream_tx.send(env).await {
@@ -409,11 +412,11 @@ impl GrpcClient {
                                 match inbound {
                                     Ok(Some(env)) => (on_event)(env),
                                     Ok(None) => {
-                                        warn!("grpc stream ended by server; reconnecting");
+                                        log::warn!("grpc stream ended by server; reconnecting");
                                         break;
                                     }
                                     Err(e) => {
-                                        warn!("grpc stream receive failed: {e:#}; reconnecting");
+                                        log::warn!("grpc stream receive failed: {e:#}; reconnecting");
                                         break;
                                     }
                                 }

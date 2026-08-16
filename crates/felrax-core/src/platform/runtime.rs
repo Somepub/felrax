@@ -3,6 +3,7 @@ use crate::{
     dispatcher::Dispatcher,
     map::MapController,
     network::bus::NetworkBus,
+    plugin::PluginHost,
     profile::{LocationSource, ProfileHandle, ProfileStoreHandle},
 };
 
@@ -15,7 +16,6 @@ use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 #[cfg(target_os = "android")]
 use android_activity::AndroidApp;
 
-use log::{error, info};
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
@@ -44,6 +44,7 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
+    pub plugins: Arc<PluginHost>,
     pub gps: Option<Arc<gps::GpsManager>>,
 }
 
@@ -97,6 +98,12 @@ fn init_platform_with_store(
 
     let controller = MapController::new(profile_store.clone());
     let dispatcher = Dispatcher::new(controller);
+    let plugins = PluginHost::new(
+        profile_store.clone(),
+        dispatcher.map_state(),
+        dispatcher.handle(),
+        network.clone(),
+    );
 
     let gps = if config.gps {
         let gps = Arc::new(gps::GpsManager::new(dispatcher.handle()));
@@ -131,7 +138,7 @@ fn init_platform_with_store(
             gps.apply_settings(settings.location_enabled, interval_ms, source);
         }
 
-        info!("GPS location updates started");
+        log::info!("GPS location updates started");
         Some(gps)
     } else {
         None
@@ -141,6 +148,7 @@ fn init_platform_with_store(
         profile_store,
         profile,
         network: network.clone(),
+        plugins: plugins.clone(),
         gps,
     });
 
@@ -148,9 +156,9 @@ fn init_platform_with_store(
 
     if config.ipc {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        std::thread::spawn(move || match crate::platform::ipc::run_host_ipc(network) {
-            Ok(_) => info!("Host IPC started"),
-            Err(e) => error!("Failed to run host IPC: {}", e),
+        std::thread::spawn(move || match crate::platform::ipc::run_host_ipc(plugins) {
+            Ok(_) => log::info!("Host IPC started"),
+            Err(e) => log::error!("Failed to run host IPC: {}", e),
         });
     }
 

@@ -18,6 +18,10 @@ pub struct Group {
     #[serde(default)]
     pub passphrase: String,
     #[serde(default)]
+    pub traffic_key: String,
+    #[serde(default)]
+    pub key_epoch: u64,
+    #[serde(default)]
     pub pin: String,
     pub receive: bool,
     pub send: bool,
@@ -38,6 +42,8 @@ impl Group {
             id: if id == UNSET { random_group_id() } else { id },
             name: name.to_string(),
             passphrase: passphrase.to_string(),
+            traffic_key: Group::generate_passphrase(43),
+            key_epoch: 1,
             pin: Group::generate_pin(),
             receive: true,
             send: true,
@@ -64,6 +70,14 @@ impl Group {
             self.pin.clone()
         } else {
             format!("{:08}", 10_000_000 + self.id % 90_000_000)
+        }
+    }
+
+    pub fn encryption_secret(&self) -> &str {
+        if self.traffic_key.is_empty() {
+            &self.passphrase
+        } else {
+            &self.traffic_key
         }
     }
 }
@@ -96,6 +110,9 @@ mod tests {
         assert_ne!(first.id, UNSET);
         assert_ne!(second.id, UNSET);
         assert_ne!(first.id, second.id);
+        assert_ne!(first.traffic_key, first.passphrase);
+        assert_ne!(first.traffic_key, second.traffic_key);
+        assert_eq!(first.traffic_key.len(), 43);
     }
 
     #[test]

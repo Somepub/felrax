@@ -224,7 +224,11 @@ impl GroupSendWidget {
             menu_state.write().show_groups = true;
         }
         if let Some(groups) = send {
-            dispatcher.dispatch_feature(FeatureInput::Share { uid, groups });
+            dispatcher.dispatch_feature(FeatureInput::Share {
+                uid,
+                groups,
+                publication: None,
+            });
             close = true;
         }
         if close {

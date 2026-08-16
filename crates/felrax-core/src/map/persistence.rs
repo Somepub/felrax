@@ -346,6 +346,8 @@ fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
         group_id: info.groups.iter().map(|id| encode_group_id(*id)).collect(),
         internal: info.internal,
         encoded_size: info.encoded_size as u64,
+        owner_plugin_id: info.owner_plugin_id.clone().unwrap_or_default(),
+        plugin_persistent: info.plugin_persistent,
         payload: Some(payload),
     })
 }
@@ -371,6 +373,8 @@ fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         groups,
         internal: object.internal,
         encoded_size: object.encoded_size as usize,
+        owner_plugin_id: (!object.owner_plugin_id.is_empty()).then_some(object.owner_plugin_id),
+        plugin_persistent: object.plugin_persistent,
         payload,
     })
 }

@@ -8,9 +8,11 @@ import android.net.Network
 import android.os.Binder
 import android.os.IBinder
 import android.util.Log
+import android.util.Base64
 import ee.felrax.networkplugin.GrpcClient
 import ee.felrax.networkplugin.shortLogId
 import ee.felrax.sdk.FelraxBusClient
+import ee.felrax.sdk.FelraxPluginClient
 import felrax_message.FelraxMessage
 import com.google.protobuf.ByteString
 import java.io.File
@@ -29,6 +31,12 @@ class NetworkPluginService : Service() {
     private lateinit var client: GrpcClient
     @Volatile
     private var busClient: FelraxBusClient? = null
+    @Volatile
+    private var pluginClient: FelraxPluginClient? = null
+    @Volatile
+    private var pluginToken: String? = null
+    @Volatile
+    private var pluginId: String = "network"
     private var busConn: ServiceConnection? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val networkCallbackInitialized = AtomicBoolean(false)
@@ -39,6 +47,8 @@ class NetworkPluginService : Service() {
     private val historyReplayExecutor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor()
     private val historyReplayScheduled = AtomicBoolean(false)
+    private val pluginConnectScheduled = AtomicBoolean(false)
+    private val destroyed = AtomicBoolean(false)
     private var busGeneration = 0L
     private var grpcGeneration = 0L
     private var fetchedBusGeneration = -1L
@@ -84,6 +94,7 @@ class NetworkPluginService : Service() {
             onConnected = { newClient ->
                 busClient?.close()
                 busClient = newClient
+                connectPluginApi()
 
                 Log.i(TAG, "Connected to host bus")
                 synchronized(this) {
@@ -94,7 +105,8 @@ class NetworkPluginService : Service() {
                     val env = pendingCommands.pollFirst() ?: break
 
                     try {
-                        newClient.send(env)
+                        pluginClient?.sendNetworkEnvelope(env.toByteArray())
+                            ?: throw IllegalStateException("Plugin API is not connected")
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to send queued env", t)
                         pendingCommands.addFirst(env)
@@ -107,14 +119,12 @@ class NetworkPluginService : Service() {
                     maybeFetchHistory()
                 }
 
-                newClient.addEventListener { envelope ->
-                    Log.d(TAG, "Host outbound message=${envelope.transportUid.shortLogId()}")
-                    client.sendEnvelope(envelope)
-                }
             },
             onDisconnected = {
                 Log.w(TAG, "Bus disconnected, nulling client")
                 busClient = null
+                pluginClient?.close()
+                pluginClient = null
             },
             onError = { t ->
                 Log.e(TAG, "connect error", t)
@@ -122,12 +132,58 @@ class NetworkPluginService : Service() {
         )
     }
 
+    @Synchronized
+    private fun connectPluginApi() {
+        val bus = busClient ?: return
+        val token = pluginToken ?: return
+        pluginClient?.close()
+        pluginClient = null
+        val api = try {
+            FelraxPluginClient.connect(
+                bus = bus,
+                pluginId = pluginId,
+                capabilities = listOf("network.transport"),
+                token = token
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "Plugin API connection failed; retrying", t)
+            schedulePluginConnectRetry()
+            return
+        }
+        api.addEventListener { event ->
+            if (event.optString("type") != "networkEnvelope") return@addEventListener
+            try {
+                val bytes = Base64.decode(event.getString("dataBase64"), Base64.NO_WRAP)
+                val envelope = FelraxMessage.Envelope.parseFrom(bytes)
+                Log.d(TAG, "Core outbound message=${envelope.transportUid.shortLogId()}")
+                client.sendEnvelope(envelope)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Invalid outbound transport event", t)
+            }
+        }
+        api.subscribe(network = true)
+        pluginClient = api
+        Log.i(TAG, "Network transport registered with Plugin API")
+    }
+
+    private fun schedulePluginConnectRetry() {
+        if (destroyed.get() || !pluginConnectScheduled.compareAndSet(false, true)) return
+        historyReplayExecutor.schedule(
+            {
+                pluginConnectScheduled.set(false)
+                if (!destroyed.get()) connectPluginApi()
+            },
+            1,
+            TimeUnit.SECONDS
+        )
+    }
+
     private fun forwardToHost(envelope: FelraxMessage.Envelope) {
         if (envelope.hasEncrypted() || envelope.hasReplayStatus()) {
-            val bc = busClient
-            if (bc != null) {
+            val api = pluginClient
+            if (api != null) {
                 try {
-                    bc.send(envelope)
+                    api.sendNetworkEnvelope(envelope.toByteArray())
                 } catch (t: android.os.DeadObjectException) {
                     Log.w(TAG, "Dead binder; requeueing message=${envelope.transportUid.shortLogId()}")
                     busClient = null
@@ -573,6 +629,7 @@ class NetworkPluginService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed.set(true)
         networkCallback?.let { callback ->
             try {
                 getSystemService(ConnectivityManager::class.java)
@@ -589,6 +646,8 @@ class NetworkPluginService : Service() {
 
         busConn = null
         busClient = null
+        pluginClient?.close()
+        pluginClient = null
         pendingHistory.clear()
         pendingLive.clear()
         historyReplayExecutor.shutdownNow()
@@ -599,6 +658,9 @@ class NetworkPluginService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder {
+        pluginId = intent?.getStringExtra("felrax.plugin.id") ?: "network"
+        pluginToken = intent?.getStringExtra("felrax.plugin.token")
+        connectPluginApi()
         Log.d(TAG, "Plugin bound")
         return Binder()
     }

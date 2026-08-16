@@ -1,0 +1,7 @@
+{
+  "id": "network",
+  "name": "Felrax Network Transport",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "capabilities": ["network.transport"]
+}

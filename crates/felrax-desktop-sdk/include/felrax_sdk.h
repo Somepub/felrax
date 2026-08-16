@@ -16,7 +16,8 @@ void felrax_free(uint8_t* ptr, size_t len);
 
 void* felrax_client_connect();
 
-int32_t felrax_client_send(
+/* Versioned JSON plugin API. Requests and responses use UTF-8 JSON bytes. */
+int32_t felrax_plugin_request(
     void* client,
     const uint8_t* in_ptr,
     size_t in_len,
@@ -24,7 +25,7 @@ int32_t felrax_client_send(
     size_t* out_len
 );
 
-int32_t felrax_client_poll_event(
+int32_t felrax_plugin_poll_event(
     void* client,
     uint8_t** out_ptr,
     size_t* out_len

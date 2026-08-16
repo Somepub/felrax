@@ -11,12 +11,11 @@ pub mod felrax_sdk {
 
 use crate::felrax_message::{Envelope, ReplayStatus, Version, envelope};
 use anyhow::{Context, Result, anyhow};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossbeam_channel::bounded;
 use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
 };
-use log::debug;
-use log::{error, info, warn};
 use prost::Message;
 use std::ptr;
 use std::sync::{
@@ -31,11 +30,11 @@ fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>)
     match env.body.as_ref() {
         Some(envelope::Body::Encrypted(_) | envelope::Body::ReplayStatus(_)) => {
             if to_sdk.send(env).is_err() {
-                error!("sdk receiver dropped");
+                log::error!("sdk receiver dropped");
             }
         }
         _ => {
-            warn!(
+            log::warn!(
                 "dropping unsupported inbound message={}; network traffic must be encrypted",
                 short_message_id(&env.transport_uid)
             );
@@ -75,6 +74,7 @@ fn replay_status(active: bool, scanned: usize) -> Envelope {
 
 pub struct Sdk {
     handle: *mut std::ffi::c_void,
+    session_id: u64,
 }
 
 unsafe impl Send for Sdk {}
@@ -92,33 +92,50 @@ impl Sdk {
             return Err(anyhow!("failed to connect to felrax host at"));
         }
 
-        Ok(Self { handle: connection })
+        let mut sdk = Self {
+            handle: connection,
+            session_id: 0,
+        };
+        let plugin_id = std::env::var("FELRAX_PLUGIN_ID").unwrap_or_else(|_| "network".to_owned());
+        let token = std::env::var("FELRAX_PLUGIN_TOKEN").context("missing plugin launch token")?;
+        let welcome = sdk.request(serde_json::json!({
+            "requestId": "connect",
+            "type": "connect",
+            "pluginId": plugin_id,
+            "apiVersion": 1,
+            "token": token,
+            "capabilities": ["network.transport"]
+        }))?;
+        sdk.session_id = welcome["sessionId"]
+            .as_u64()
+            .ok_or_else(|| anyhow!("host returned no plugin session"))?;
+        sdk.request(serde_json::json!({
+            "requestId": "subscribe",
+            "sessionId": sdk.session_id,
+            "type": "subscribe",
+            "network": true,
+            "includeSnapshot": false
+        }))?;
+        Ok(sdk)
     }
 
     pub fn send(&mut self, env: &Envelope) -> Result<Envelope> {
         let mut buf = Vec::with_capacity(env.encoded_len());
         env.encode(&mut buf).context("failed to encode envelope")?;
 
-        let mut out_ptr: *mut u8 = ptr::null_mut();
-        let mut out_len: usize = 0;
-
-        let send_res = unsafe {
-            felrax_sdk::felrax_client_send(
-                self.handle,
-                buf.as_ptr(),
-                buf.len(),
-                &mut out_ptr,
-                &mut out_len,
-            )
-        };
-
-        if send_res != FELRAX_OK {
-            return Err(anyhow!("sdk send failed with code {}", send_res));
-        }
-
-        let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
-        unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
-
+        let session_id = self.session_id;
+        let response = self.request(serde_json::json!({
+            "requestId": format!("inbound-{}", short_message_id(&env.transport_uid)),
+            "sessionId": session_id,
+            "type": "sendNetworkEnvelope",
+            "dataBase64": BASE64.encode(buf)
+        }))?;
+        let ack = response["result"]["dataBase64"]
+            .as_str()
+            .ok_or_else(|| anyhow!("host returned no network acknowledgement"))?;
+        let bytes = BASE64
+            .decode(ack)
+            .context("invalid acknowledgement encoding")?;
         Envelope::decode(bytes.as_slice()).context("failed to decode response envelope")
     }
 
@@ -127,13 +144,24 @@ impl Sdk {
         let mut out_len: usize = 0;
 
         let poll_res = unsafe {
-            felrax_sdk::felrax_client_poll_event(self.handle, &mut out_ptr, &mut out_len)
+            felrax_sdk::felrax_plugin_poll_event(self.handle, &mut out_ptr, &mut out_len)
         };
 
         match poll_res {
             FELRAX_OK => {
                 let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
                 unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
+                let event: serde_json::Value =
+                    serde_json::from_slice(&bytes).context("invalid plugin event")?;
+                if event["type"].as_str() != Some("networkEnvelope") {
+                    return Ok(None);
+                }
+                let encoded = event["dataBase64"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("network event contains no envelope"))?;
+                let bytes = BASE64
+                    .decode(encoded)
+                    .context("invalid network event encoding")?;
                 Ok(Some(
                     Envelope::decode(bytes.as_slice())
                         .context("failed to decode event envelope")?,
@@ -142,6 +170,31 @@ impl Sdk {
             FELRAX_NO_MSG => Ok(None),
             other => Err(anyhow!("sdk poll failed with code {}", other)),
         }
+    }
+
+    fn request(&mut self, request: serde_json::Value) -> Result<serde_json::Value> {
+        let bytes = serde_json::to_vec(&request)?;
+        let mut out_ptr: *mut u8 = ptr::null_mut();
+        let mut out_len = 0usize;
+        let result = unsafe {
+            felrax_sdk::felrax_plugin_request(
+                self.handle,
+                bytes.as_ptr(),
+                bytes.len(),
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        if result != FELRAX_OK {
+            return Err(anyhow!("plugin request failed with code {result}"));
+        }
+        let response = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
+        unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
+        let response: serde_json::Value = serde_json::from_slice(&response)?;
+        if response["ok"].as_bool() != Some(true) {
+            return Err(anyhow!("plugin request rejected: {}", response));
+        }
+        Ok(response)
     }
 }
 
@@ -155,7 +208,7 @@ fn start_sdk_thread(
     thread::Builder::new()
         .name("sdk-thread".into())
         .spawn(move || {
-            info!("sdk thread started");
+            log::info!("sdk thread started");
             let mut sdk: Option<Sdk> = None;
             let mut pending: VecDeque<Envelope> = VecDeque::new();
 
@@ -171,7 +224,7 @@ fn start_sdk_thread(
                 if sdk.is_none() {
                     match Sdk::connect() {
                         Ok(s) => {
-                            info!("sdk connected");
+                            log::info!("sdk connected");
                             sdk = Some(s);
                             let _ = connected_tx.send(());
                             backoff = Duration::from_millis(200);
@@ -180,9 +233,10 @@ fn start_sdk_thread(
                         Err(e) => {
                             reconnect_attempts += 1;
                             if reconnect_attempts == 1 || reconnect_attempts % 10 == 0 {
-                                error!(
+                                log::error!(
                                     "sdk connection failed (attempt {}): {:#}",
-                                    reconnect_attempts, e
+                                    reconnect_attempts,
+                                    e
                                 );
                             }
                             thread::sleep(backoff);
@@ -201,7 +255,7 @@ fn start_sdk_thread(
                                 did_work = true;
                             }
                             Err(e) => {
-                                error!("sdk send failed: {:#}", e);
+                                log::error!("sdk send failed: {:#}", e);
                                 pending.push_front(cmd);
                                 sdk = None;
                                 break;
@@ -214,13 +268,13 @@ fn start_sdk_thread(
                     match s.poll() {
                         Ok(Some(evt)) => {
                             if to_grpc_tx.send(evt).is_err() {
-                                error!("grpc receiver dropped");
+                                log::error!("grpc receiver dropped");
                             }
                             did_work = true;
                         }
                         Ok(None) => {}
                         Err(e) => {
-                            error!("sdk poll failed: {:#}", e);
+                            log::error!("sdk poll failed: {:#}", e);
                             sdk = None;
                         }
                     }
@@ -238,7 +292,7 @@ fn start_sdk_thread(
 async fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    info!("desktop_network_plugin starting");
+    log::info!("desktop_network_plugin starting");
 
     let (to_sdk_tx, to_sdk_rx) = bounded::<Envelope>(2_000);
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
@@ -277,7 +331,7 @@ async fn main() -> Result<()> {
     .await
     .context("failed to start grpc client")?;
 
-    info!("plugin running");
+    log::info!("plugin running");
 
     let mut sdk_generation = 0_u64;
     let mut grpc_generation = 0_u64;
@@ -291,7 +345,7 @@ async fn main() -> Result<()> {
         tokio::select! {
             connected = sdk_connected_rx.recv() => {
                 let Some(()) = connected else {
-                    warn!("sdk connection notification channel closed");
+                    log::warn!("sdk connection notification channel closed");
                     break;
                 };
                 sdk_generation = sdk_generation.saturating_add(1);
@@ -299,7 +353,7 @@ async fn main() -> Result<()> {
             }
             connected = grpc_connected_rx.recv() => {
                 let Some(generation) = connected else {
-                    warn!("grpc connection notification channel closed");
+                    log::warn!("grpc connection notification channel closed");
                     break;
                 };
                 grpc_generation = generation;
@@ -307,10 +361,10 @@ async fn main() -> Result<()> {
             }
             event = from_sdk_rx.recv() => {
                 let Some(evt) = event else {
-                    warn!("sdk event channel closed");
+                    log::warn!("sdk event channel closed");
                     break;
                 };
-                debug!(
+                log::debug!(
                     "Host outbound message={} body={}",
                     short_message_id(&evt.transport_uid),
                     match evt.body.as_ref() {
@@ -344,16 +398,17 @@ async fn main() -> Result<()> {
                 }
                 cache_replayed_sdk_generation = sdk_generation;
             }
-            info!(
+            log::info!(
                 "connections ready; syncing paged history (sdk={}, grpc={})",
-                sdk_generation, grpc_generation
+                sdk_generation,
+                grpc_generation
             );
             match grpc::sync_history(server_addr, replay_cache.clone()).await {
                 Ok(sync) => {
                     fetched_pair = Some(connection_pair);
                     grpc::save_replay_cache(&sync.cache);
                     replay_cache = Some(sync.cache);
-                    info!("history sync scanned {} messages", sync.scanned);
+                    log::info!("history sync scanned {} messages", sync.scanned);
                     replay_history(
                         sync.replay,
                         replay_id,
@@ -365,7 +420,7 @@ async fn main() -> Result<()> {
                     process_envelope(replay_status(false, sync.scanned), &to_sdk_tx);
                 }
                 Err(e) => {
-                    warn!("history refetch failed: {:#}", e);
+                    log::warn!("history refetch failed: {:#}", e);
                     finish_history_sync(&history_syncing, &pending_live, &to_sdk_tx);
                     process_envelope(replay_status(false, 0), &to_sdk_tx);
                 }
@@ -395,7 +450,7 @@ async fn replay_history(
 ) {
     for page in messages.chunks(100) {
         if replay_epoch.load(Ordering::SeqCst) != replay_id {
-            info!("superseded history replay stopped");
+            log::info!("superseded history replay stopped");
             return;
         }
         for envelope in page {
@@ -403,5 +458,5 @@ async fn replay_history(
         }
         tokio::task::yield_now().await;
     }
-    info!("history replay completed");
+    log::info!("history replay completed");
 }

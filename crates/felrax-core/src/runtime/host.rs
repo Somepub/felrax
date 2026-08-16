@@ -1,7 +1,6 @@
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{platform::PlatformRuntime, runtime::common::process_runtime_once};
 use galileo::{Map, SharedMap};
-use log::info;
 use parking_lot::RwLock;
 use std::{
     sync::{
@@ -128,7 +127,7 @@ fn run_runtime_loop(
     map: SharedMap,
     shared: RuntimeShared,
 ) {
-    info!("{thread_name} started");
+    log::info!("{thread_name} started");
 
     while shared.running.load(Ordering::SeqCst) {
         crossbeam_channel::select! {
@@ -156,5 +155,5 @@ fn run_runtime_loop(
         }
     }
 
-    info!("{thread_name} stopped");
+    log::info!("{thread_name} stopped");
 }

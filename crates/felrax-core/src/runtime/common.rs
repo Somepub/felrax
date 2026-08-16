@@ -4,7 +4,6 @@ use crate::felrax_message::envelope::Body;
 use crate::map::{ControllerResult, MapError};
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
-use log::{error, trace};
 use web_time::Duration;
 use web_time::Instant;
 
@@ -20,6 +19,7 @@ pub(crate) fn process_runtime_once(
     map: &SharedMap,
     shared: &RuntimeShared,
 ) {
+    platform.context.plugins.refresh();
     let network_remaining = drain_network_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
 
@@ -83,9 +83,11 @@ pub(crate) fn process_runtime_once(
         }
 
         Err(err) => {
-            error!("Runtime dispatcher error: {err}");
+            log::error!("Runtime dispatcher error: {err}");
         }
     }
+
+    platform.context.plugins.refresh();
 
     if network_remaining
         || platform.dispatcher.has_queued()
@@ -102,7 +104,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         let Some(env) = platform.context.network.try_recv_inbound() else {
             break;
         };
-        trace!(
+        log::trace!(
             "Runtime draining network message={} body={}",
             short_binary_id(&env.transport_uid),
             match env.body.as_ref() {

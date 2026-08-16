@@ -1,6 +1,7 @@
 use crate::{
-    map::{BaseTile, switch_base_layer, switch_local_base_layer},
+    map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer},
     storage::AppStorage,
+    ui::format::short_object_id,
     ui::{
         components::ComponentIcons,
         get_main_frame,
@@ -9,6 +10,7 @@ use crate::{
             ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
+        toast::Toast,
         widgets::{
             Chat, FavoritesWidget, FavoritesWidgetResult, FpsCounter, GroupSendWidget, Info,
             LoadingIndicator, MapControls, MenuToolbar, MilGraphicPlacementAction,
@@ -18,22 +20,24 @@ use crate::{
 };
 use eframe::{
     CreationContext, Frame,
-    egui::{CentralPanel, Rect, Ui},
+    egui::{Align2, CentralPanel, Id, Rect, Ui, pos2},
 };
+use egui_toast::Toasts;
 use felrax_core::{
     dispatcher::DispatcherHandle,
+    felrax_message::Point,
     map::{
         FeatureInput, GraphicMode, InteractionInput, MaintenanceInput, MapClickContext,
-        MarkerStateHandle, finish_graphic_placement, web_mercator_to_lat_lon,
+        MapObjectPayload, MarkerStateHandle, finish_graphic_placement, web_mercator_to_lat_lon,
     },
-    platform::extensions::ExtensionManager,
     platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle},
+    platform::plugins::PluginManager,
     profile::{Identity, MapCamera, MapTilePreference, ProfileStoreHandle},
     runtime::RuntimeHandle,
+    time::now_ts,
 };
 use galileo::Map;
 use galileo_egui::{EguiMap, EguiMapState};
-use log::{debug, error};
 use parking_lot::RwLock;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
@@ -82,6 +86,7 @@ pub struct FelraxUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_feed: CameraFeedPanel,
     pub(super) fps_counter: FpsCounter,
+    pub(super) toasts: Toasts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +139,7 @@ impl FelraxUi {
 
         let mut base_tile = saved_online_tile.unwrap_or(storage.active_base_tile);
         let persisted_active_local = cc.egui_ctx.data_mut(|data| {
-            data.get_persisted::<Option<String>>(eframe::egui::Id::new(ACTIVE_LOCAL_TILE_ID))
+            data.get_persisted::<Option<String>>(Id::new(ACTIVE_LOCAL_TILE_ID))
                 .flatten()
         });
         let mut active_local_tile = if has_profile_tile {
@@ -144,12 +149,10 @@ impl FelraxUi {
         };
         let restored_local = active_local_tile.as_deref().and_then(|active_id| {
             cc.egui_ctx.data_mut(|data| {
-                data.get_persisted::<Vec<crate::map::LocalTileSource>>(eframe::egui::Id::new(
-                    LOCAL_TILES_ID,
-                ))
-                .unwrap_or_default()
-                .into_iter()
-                .find(|source| source.id == active_id)
+                data.get_persisted::<Vec<LocalTileSource>>(Id::new(LOCAL_TILES_ID))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|source| source.id == active_id)
             })
         });
         let tile_restore = if let Some(source) = restored_local {
@@ -161,7 +164,7 @@ impl FelraxUi {
                 .map_err(|error| error.to_string())
         };
         if let Err(error) = tile_restore {
-            error!("Failed to restore saved map tile: {error}");
+            log::error!("Failed to restore saved map tile: {error}");
             base_tile = BaseTile::Osm;
             active_local_tile = None;
         }
@@ -175,9 +178,16 @@ impl FelraxUi {
             });
         }
 
-        for plugin in ExtensionManager::discover() {
+        let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, 16.0));
+        for plugin in PluginManager::discover() {
             if storage.is_plugin_enabled(&plugin.id) {
-                ExtensionManager::start(&plugin);
+                if let Err(error) = PluginManager::start(&plugin) {
+                    log::error!("Failed to start enabled plugin {}: {error}", plugin.id);
+                    toasts.add(Toast::error(format!(
+                        "Failed to start {}: {error}",
+                        plugin.name
+                    )));
+                }
             }
         }
 
@@ -279,6 +289,7 @@ impl FelraxUi {
             loading_indicator: LoadingIndicator::default(),
             chat,
             fps_counter: FpsCounter::default(),
+            toasts,
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }
@@ -318,14 +329,12 @@ impl FelraxUi {
                     .read()
                     .get(&uid)
                     .and_then(|info| match &info.payload {
-                        felrax_core::map::MapObjectPayload::Feature(feature) => {
-                            Some(feature.clone())
-                        }
+                        MapObjectPayload::Feature(feature) => Some(feature.clone()),
                         _ => None,
                     })
             };
             if let Some(mut feature) = feature {
-                feature.pos = Some(felrax_core::felrax_message::Point {
+                feature.pos = Some(Point {
                     lat: context.latitude,
                     lon: context.longitude,
                 });
@@ -365,6 +374,7 @@ impl FelraxUi {
                 self.show_panels(ui);
             });
 
+        self.toasts.show(ui);
         self.persist_map_camera(false);
     }
 
@@ -403,8 +413,8 @@ impl FelraxUi {
                     .object_info
                     .read()
                     .get(uid)
-                    .map(|info| crate::ui::format::short_object_id(&info.object_id))
-                    .unwrap_or_else(|| crate::ui::format::short_object_id(uid))
+                    .map(|info| short_object_id(&info.object_id))
+                    .unwrap_or_else(|| short_object_id(uid))
             };
             if MovingObjectIndicator::show(ui, &name, MenuToolbar::map_rect(ui.ctx())) {
                 self.pending_feature_move = None;
@@ -572,7 +582,7 @@ impl FelraxUi {
             latitude: context.latitude,
             longitude: context.longitude,
             accuracy: 0.0,
-            timestamp: felrax_core::time::now_ts().seconds.max(0) as u64,
+            timestamp: now_ts().seconds.max(0) as u64,
             origin: GpsOrigin::Manual,
             ..GpsLocation::default()
         });
@@ -589,7 +599,7 @@ impl FelraxUi {
         self.feature_tools.show(ui);
         self.show_tile_switch(ui);
 
-        self.plugins.show(ui, &mut self.storage);
+        self.plugins.show(ui, &mut self.storage, &mut self.toasts);
         self.settings.show(ui);
         self.groups.show(ui);
         let bulk_deleted = self
@@ -642,19 +652,16 @@ impl FelraxUi {
                     *base_tile = tile;
                     **active_local_tile.borrow_mut() = None;
                     ctx.data_mut(|data| {
-                        data.insert_persisted(
-                            eframe::egui::Id::new(ACTIVE_LOCAL_TILE_ID),
-                            None::<String>,
-                        );
+                        data.insert_persisted(Id::new(ACTIVE_LOCAL_TILE_ID), None::<String>);
                     });
                     online_profile_store.edit(|profile| {
                         profile.settings.active_map_tile =
                             Some(MapTilePreference::Online(encode_base_tile(tile)));
                     });
-                    debug!("Base layer switched to {tile}");
+                    log::debug!("Base layer switched to {tile}");
                 }
                 Err(err) => {
-                    error!("Failed to switch base layer: {err}");
+                    log::error!("Failed to switch base layer: {err}");
                 }
             },
             on_local_change: |source| {
@@ -664,7 +671,7 @@ impl FelraxUi {
                         **active_local_tile.borrow_mut() = Some(source.id.clone());
                         ctx.data_mut(|data| {
                             data.insert_persisted(
-                                eframe::egui::Id::new(ACTIVE_LOCAL_TILE_ID),
+                                Id::new(ACTIVE_LOCAL_TILE_ID),
                                 Some(source.id.clone()),
                             );
                         });

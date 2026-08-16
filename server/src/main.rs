@@ -1,5 +1,4 @@
 use futures::Stream;
-use log::info;
 use prost::Message;
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -158,7 +157,7 @@ impl AppState {
 
         let mut broadcast = self.broadcast.lock().await;
         let count = broadcast.send(&env, exclude_id);
-        info!("broadcast to {} subscribers", count);
+        log::info!("broadcast to {} subscribers", count);
     }
 }
 
@@ -202,7 +201,7 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
 
     async fn fetch(&self, request: Request<FetchRequest>) -> Result<Response<FetchPage>, Status> {
         let request = request.into_inner();
-        info!("fetch request: {:?}", request);
+        log::info!("fetch request: {:?}", request);
         let store = self.store.lock().await;
         Ok(Response::new(store.fetch(request)))
     }
@@ -216,7 +215,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr: std::net::SocketAddr = format!("0.0.0.0:{}", port).parse()?;
     let state = AppState::new();
 
-    info!("Felrax bus server starting on {}", addr);
+    log::info!("Felrax bus server starting on {}", addr);
 
     Server::builder()
         .add_service(felrax_bus_server::FelraxBusServer::new(state))

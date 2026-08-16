@@ -23,6 +23,10 @@
                 android:name="felrax.plugin.name"
                 android:value="Simple Network Plugin" />
             <meta-data android:name="felrax.plugin.version" android:value="1.0.0"/>
+            <meta-data android:name="felrax.plugin.apiVersion" android:value="1" />
+            <meta-data
+                android:name="felrax.plugin.capabilities"
+                android:value="network.transport" />
         </service>
 
     </application>

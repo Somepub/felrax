@@ -8,9 +8,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
-import java.util.concurrent.CopyOnWriteArrayList
 import ee.felrax.android.ipc.IFelraxBus
-import ee.felrax.android.ipc.IFelraxBusListener
 import felrax_message.FelraxMessage
 
 class FelraxBusClient private constructor(
@@ -19,31 +17,18 @@ class FelraxBusClient private constructor(
     val busHandle: Long
 ) {
     var TAG = "felrax-sdk"
-    private val listeners = CopyOnWriteArrayList<(FelraxMessage.Envelope) -> Unit>()
 
-    private val stubListener = object : IFelraxBusListener.Stub() {
-        override fun onEvent(envelope: ByteArray) {
-            val env = FelraxMessage.Envelope.parseFrom(envelope)
-            for (l in listeners) l(env)
-        }
+    fun close() {}
+
+    /** Sends one UTF-8 JSON request using Felrax Plugin API v1. */
+    fun pluginRequest(json: String): String {
+        val response = bus.sendPluginRequest(busHandle, json.toByteArray(Charsets.UTF_8))
+        return response.toString(Charsets.UTF_8)
     }
 
-    fun close() {
-        try { bus.unregisterListener(busHandle, stubListener) } catch (_: Throwable) {}
-    }
-
-    fun addEventListener(fn: (FelraxMessage.Envelope) -> Unit) {
-        listeners.add(fn)
-    }
-
-    fun send(_env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
-        val out = bus.sendMessage(busHandle, _env.toByteArray())
-        if (out == null) {
-            Log.w(TAG, "sendMessage returned null; binder may be disconnected")
-            throw android.os.DeadObjectException("sendMessage returned null")
-        }
-        return FelraxMessage.Envelope.parseFrom(out)
-    }
+    /** Returns the next UTF-8 JSON plugin event, or null when the queue is empty. */
+    fun pollPluginEvent(sessionId: Long): String? =
+        bus.pollPluginEvent(busHandle, sessionId)?.toString(Charsets.UTF_8)
 
     companion object {
         private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -77,7 +62,6 @@ class FelraxBusClient private constructor(
                     try {
                         val bus = IFelraxBus.Stub.asInterface(service)
                         val client = FelraxBusClient(appCtx, bus, busHandle)
-                        bus.registerListener(busHandle, client.stubListener)
                         onConnected(client)
                     } catch (t: Throwable) {
                         onError(t)
