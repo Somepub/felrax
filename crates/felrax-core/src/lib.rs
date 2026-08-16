@@ -2,6 +2,10 @@ pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
 }
 
+pub mod felrax_discovery {
+    include!(concat!(env!("OUT_DIR"), "/felrax_discovery.rs"));
+}
+
 pub mod bbox;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod camera;

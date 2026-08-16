@@ -1,4 +1,4 @@
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer as _, SigningKey};
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
 use web_time::{SystemTime, UNIX_EPOCH};
@@ -9,6 +9,8 @@ pub struct Identity {
     pub uid: String,
     pub callsign: String,
     pub(crate) signing_secret: [u8; 32],
+    #[serde(default = "generate_encryption_secret")]
+    pub(crate) encryption_secret: [u8; 32],
     #[serde(default = "initial_sequence_reservation")]
     pub(crate) sequence_reservation: u64,
 }
@@ -26,6 +28,7 @@ impl Identity {
             callsign: generate_callsign(&uid),
             uid,
             signing_secret,
+            encryption_secret: generate_encryption_secret(),
             sequence_reservation: initial_sequence_reservation(),
         }
     }
@@ -50,6 +53,27 @@ impl Identity {
 
     pub(crate) fn owns_public_key(&self, public_key: &[u8; 32]) -> bool {
         self.signing_key().verifying_key().to_bytes() == *public_key
+    }
+
+    pub fn device_id(&self) -> &str {
+        &self.uid
+    }
+
+    pub fn signing_public_key(&self) -> [u8; 32] {
+        self.signing_key().verifying_key().to_bytes()
+    }
+
+    pub fn encryption_public_key(&self) -> [u8; 32] {
+        x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(self.encryption_secret))
+            .to_bytes()
+    }
+
+    pub(crate) fn encryption_private_key(&self) -> x25519_dalek::StaticSecret {
+        x25519_dalek::StaticSecret::from(self.encryption_secret)
+    }
+
+    pub(crate) fn sign_bytes(&self, bytes: &[u8]) -> [u8; 64] {
+        self.signing_key().sign(bytes).to_bytes()
     }
 }
 
@@ -77,6 +101,7 @@ mod tests {
 
         let migrated: Identity = serde_json::from_value(json).unwrap();
         assert!(migrated.sequence_reservation > 0);
+        assert_ne!(migrated.encryption_secret, [0; 32]);
     }
 
     #[test]
@@ -104,6 +129,12 @@ fn generate_callsign(uid: &str) -> String {
 }
 
 fn generate_signing_secret() -> [u8; 32] {
+    let mut secret = [0u8; 32];
+    rand::rng().fill_bytes(&mut secret);
+    secret
+}
+
+fn generate_encryption_secret() -> [u8; 32] {
     let mut secret = [0u8; 32];
     rand::rng().fill_bytes(&mut secret);
     secret

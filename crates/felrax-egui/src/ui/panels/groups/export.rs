@@ -10,20 +10,12 @@ pub(super) fn show_qr_view(
     }
 
     let mut credentials_changed = false;
-    if group.pin.len() != 8
-        || !group
-            .pin
-            .chars()
-            .all(|character| character.is_ascii_digit())
-    {
-        group.pin = felrax_core::group::Group::generate_pin();
-        credentials_changed = true;
-    }
 
     let pass_edit_id = Id::new(("group_share_passphrase", &group.name));
     let pin_edit_id = Id::new(("group_share_pin", &group.name));
     let qr_expiry_id = Id::new(("group_share_qr_expiry", &group.name));
     let qr_cache_id = Id::new(("group_share_qr_ciphertext", &group.name));
+    let invite_id_id = Id::new(("group_share_invite_id", &group.name));
     let export_status_id = Id::new(("group_share_export_status", &group.name));
     let mut pass_edit = ui.ctx().data_mut(|data| {
         data.get_temp::<Zeroizing<String>>(pass_edit_id)
@@ -31,13 +23,24 @@ pub(super) fn show_qr_view(
     });
     let mut pin_edit = ui.ctx().data_mut(|data| {
         data.get_temp::<Zeroizing<String>>(pin_edit_id)
-            .unwrap_or_else(|| Zeroizing::new(group.verification_pin()))
+            .unwrap_or_else(|| Zeroizing::new(felrax_core::group::Group::generate_pin()))
     });
     let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+    let mut invite_id = ui.ctx().data_mut(|data| {
+        data.get_temp::<String>(invite_id_id)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+    });
     let mut qr_expires_at = ui.ctx().data_mut(|data| {
         data.get_temp::<u64>(qr_expiry_id)
             .unwrap_or(now + QR_INVITE_VALID_SECS)
     });
+    if group
+        .pending_invites
+        .insert(invite_id.clone(), qr_expires_at)
+        != Some(qr_expires_at)
+    {
+        credentials_changed = true;
+    }
     let mut export_status = ui
         .ctx()
         .data_mut(|data| data.get_temp::<(String, bool)>(export_status_id));
@@ -56,7 +59,7 @@ pub(super) fn show_qr_view(
                 .color(theme.text),
         );
         ui.label(
-            RichText::new("Share to let others join this channel")
+            RichText::new("Invite trusted devices to this group")
                 .size(FS)
                 .color(theme.text_muted),
         );
@@ -77,13 +80,16 @@ pub(super) fn show_qr_view(
 
                 let credentials = InviteCredentials {
                     name: group.name.clone(),
-                    passphrase: group.passphrase.clone(),
                     traffic_key: group.traffic_key.clone(),
                     key_epoch: group.key_epoch,
                     group_id: group.id,
+                    owner_device_id: group.owner_device_id.clone(),
+                    members: group.members.clone(),
+                    invite_id: invite_id.clone(),
+                    issued_at: now,
                     expires_at: qr_expires_at,
                 };
-                let fingerprint = format!("{}:{}", group.id, qr_expires_at);
+                let fingerprint = format!("{}:{}:{}", group.id, qr_expires_at, invite_id);
                 let invite = ui.ctx().data_mut(|data| {
                     if let Some((cached_fingerprint, encoded)) =
                         data.get_temp::<(String, String)>(qr_cache_id)
@@ -94,7 +100,7 @@ pub(super) fn show_qr_view(
                     let encoded = encrypt_invite(
                         &credentials,
                         "",
-                        &group.verification_pin(),
+                        &pin_edit,
                         InviteKind::Qr,
                     )
                     .unwrap_or_default();
@@ -153,11 +159,9 @@ pub(super) fn show_qr_view(
                     );
                     pin_edit.retain(|ch| ch.is_ascii_digit());
                     if response.changed() && pin_edit.len() == 8 {
-                        group.pin.clone_from(&pin_edit);
                         qr_expires_at = now + QR_INVITE_VALID_SECS;
                         ui.ctx()
                             .data_mut(|data| data.remove::<(String, String)>(qr_cache_id));
-                        credentials_changed = true;
                     }
                     if ui
                         .add_sized(
@@ -168,11 +172,11 @@ pub(super) fn show_qr_view(
                         .clicked()
                     {
                         pin_edit = Zeroizing::new(felrax_core::group::Group::generate_pin());
-                        group.pin.clone_from(&pin_edit);
+                        invite_id = uuid::Uuid::new_v4().to_string();
+                        group.pending_invites.insert(invite_id.clone(), qr_expires_at);
                         qr_expires_at = now + QR_INVITE_VALID_SECS;
                         ui.ctx()
                             .data_mut(|data| data.remove::<(String, String)>(qr_cache_id));
-                        credentials_changed = true;
                     }
                 });
                 let remaining = qr_expires_at.saturating_sub(now);
@@ -271,19 +275,24 @@ pub(super) fn show_qr_view(
                     let file_name = format!("{}.encfx", group.name);
                     let credentials = InviteCredentials {
                         name: group.name.clone(),
-                        passphrase: group.passphrase.clone(),
                         traffic_key: group.traffic_key.clone(),
                         key_epoch: group.key_epoch,
                         group_id: group.id,
+                        owner_device_id: group.owner_device_id.clone(),
+                        members: group.members.clone(),
+                        invite_id: uuid::Uuid::new_v4().to_string(),
+                        issued_at: now,
                         expires_at: 0,
                     };
                     export_status = match encrypt_invite(
                         &credentials,
                         &pass_edit,
-                        &group.verification_pin(),
+                        &pin_edit,
                         InviteKind::File,
                     ) {
                         Ok(file_invite) => {
+                            group.pending_invites.insert(credentials.invite_id.clone(), 0);
+                            credentials_changed = true;
                             match platform_invites::save_encfx_file(&file_name, &file_invite) {
                             Ok(true) => Some(("File exported.".to_owned(), false)),
                             Ok(false) => None,
@@ -315,6 +324,7 @@ pub(super) fn show_qr_view(
         data.insert_temp(pass_edit_id, pass_edit);
         data.insert_temp(pin_edit_id, pin_edit);
         data.insert_temp(qr_expiry_id, qr_expires_at);
+        data.insert_temp(invite_id_id, invite_id);
         if let Some(status) = export_status {
             data.insert_temp(export_status_id, status);
         } else {

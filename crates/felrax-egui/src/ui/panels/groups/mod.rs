@@ -3,12 +3,12 @@ use crate::ui::components::tokens::*;
 mod controls;
 mod export;
 mod join;
+mod members;
 
 use crate::ui::{
     components::{
-        ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
-        ComponentPanelControls, EmptyStateContent, InputKind, InputWidth, PanelControlItem,
-        PanelShell, TextInputSpec, UiIcon, UiTheme,
+        ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout, ComponentPanelControls,
+        EmptyStateContent, PanelControlItem, PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     platform::invites as platform_invites,
     state::UiStateHandle,
@@ -26,6 +26,7 @@ use felrax_core::group::invite::{
 };
 use felrax_core::profile::ProfileStoreHandle;
 use join::*;
+use members::*;
 use std::cell::Cell;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -41,6 +42,7 @@ enum GroupRowAction {
     SetAutoSend(bool),
     SetLocationSend(bool),
     ShowQr,
+    ShowMembers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,6 +76,7 @@ pub struct GroupsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
     qr_group_id: Option<GroupId>,
+    member_group_id: Option<GroupId>,
     join_mode: Option<JoinMode>,
     join_payload: String,
     join_password: String,
@@ -96,6 +99,7 @@ impl GroupsPanel {
             menu_state,
             profile_store,
             qr_group_id: None,
+            member_group_id: None,
             join_mode: None,
             join_payload: String::new(),
             join_password: String::new(),
@@ -118,11 +122,7 @@ impl GroupsPanel {
 
         let subtitle = format!(
             "{group_count} {}",
-            if group_count == 1 {
-                "channel"
-            } else {
-                "channels"
-            }
+            if group_count == 1 { "group" } else { "groups" }
         );
 
         let tab = Cell::new(self.tab);
@@ -159,6 +159,7 @@ impl GroupsPanel {
 
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
+        let identity = profile.identity.clone();
         let groups = &mut profile.groups;
 
         if let Some(group_id) = self.qr_group_id {
@@ -184,6 +185,23 @@ impl GroupsPanel {
             self.qr_group_id = None;
         }
 
+        if let Some(group_id) = self.member_group_id {
+            if let Some(group) = groups
+                .entries
+                .values_mut()
+                .find(|group| group.id == group_id)
+            {
+                let local_device_id = identity.device_id().to_owned();
+                if show_members_view(ui, theme, group, &local_device_id) {
+                    self.member_group_id = None;
+                }
+                drop(profile);
+                self.profile_store.save();
+                return;
+            }
+            self.member_group_id = None;
+        }
+
         if let Some(mode) = self.join_mode {
             let result = show_join_view(
                 ui,
@@ -201,21 +219,28 @@ impl GroupsPanel {
                 }
                 JoinResult::Join {
                     name,
-                    passphrase,
                     traffic_key,
                     key_epoch,
-                    pin,
                     group_id,
+                    owner_device_id,
+                    members,
+                    invite_id,
                 } => {
-                    let group_id = groups.add_with_id(group_id, name, passphrase);
+                    let group_id = groups.add_with_id(group_id, name, &identity);
                     if let Some(group) = groups
                         .entries
                         .values_mut()
                         .find(|group| group.id == group_id)
                     {
-                        group.pin = pin;
                         group.traffic_key = traffic_key;
                         group.key_epoch = key_epoch;
+                        group.owner_device_id = owner_device_id;
+                        group.members = members;
+                        group.membership_invite_id = Some(invite_id);
+                        group.add_or_update_member(felrax_core::group::GroupMember::from_identity(
+                            &identity,
+                            felrax_core::group::MemberRole::Member,
+                        ));
                     }
                     self.join_mode = None;
                     self.join_payload.clear();
@@ -236,35 +261,19 @@ impl GroupsPanel {
 
         if self.tab == GroupTab::Add {
             let new_name_id = Id::new("groups_panel_new_name");
-            let new_pass_id = Id::new("groups_panel_new_pass");
-            let show_pass_id = Id::new("groups_panel_show_pass");
 
             let mut new_name: String = ui
                 .ctx()
                 .data(|data| data.get_temp(new_name_id).unwrap_or_default());
 
-            let mut new_pass: Zeroizing<String> = ui.ctx().data_mut(|data| {
-                if let Some(pass) = data.get_temp(new_pass_id) {
-                    pass
-                } else {
-                    let pass = Zeroizing::new(generate_passphrase(24));
-                    data.insert_temp(new_pass_id, pass.clone());
-                    pass
-                }
-            });
-
-            let mut show_pass: bool = ui
-                .ctx()
-                .data(|data| data.get_temp(show_pass_id).unwrap_or(false));
-
-            ComponentLayout::section_title(ui, theme, "NEW CHANNEL");
+            ComponentLayout::section_title(ui, theme, "NEW GROUP");
 
             ui.add_space(S8);
 
             if ComponentInputs::text_input(
                 ui,
                 theme,
-                TextInputSpec::text("new_channel", "Channel name..."),
+                TextInputSpec::text("new_group", "Group name..."),
                 &mut new_name,
             ) {
                 ui.ctx()
@@ -284,71 +293,38 @@ impl GroupsPanel {
                 ui.add_space(S4);
 
                 ui.label(
-                    RichText::new("A channel with this name already exists.")
+                    RichText::new("A group with this name already exists.")
                         .size(11.0)
                         .color(theme.danger),
                 );
             }
 
-            ui.add_space(S12);
-
-            passphrase_label(ui, theme);
-
-            ui.add_space(S8);
-
-            passphrase_row(ui, theme, &mut new_pass, &mut show_pass);
-
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(new_pass_id, new_pass.clone());
-                data.insert_temp(show_pass_id, show_pass);
-            });
-
             ui.add_space(S6);
-
-            let pass_valid = new_pass.chars().count() >= MIN_PASSPHRASE_LENGTH;
-
             ui.label(
-            RichText::new(if pass_valid {
-                "A passphrase is generated for you — share it only with trusted devices.".to_owned()
-            } else {
-                format!(
-                    "Passphrase must be at least {MIN_PASSPHRASE_LENGTH} characters ({}/{MIN_PASSPHRASE_LENGTH}).",
-                    new_pass.chars().count()
+                RichText::new(
+                    "Felrax generates and stores the encryption credentials automatically.",
                 )
-            })
-            .size(11.0)
-            .color(if pass_valid {
-                theme.text_muted
-            } else {
-                theme.danger
-            }),
-        );
+                .size(11.0)
+                .color(theme.text_muted),
+            );
 
             ui.add_space(S14);
 
-            let can_add = name_valid && pass_valid;
+            let can_add = name_valid;
 
-            if create_channel_button(ui, theme, can_add)
+            if create_group_button(ui, theme, can_add)
                 || ui.input(|input| {
                     input.key_pressed(Key::Enter) && input.modifiers == Modifiers::NONE && can_add
                 })
             {
-                groups.add(&trimmed, &*new_pass);
+                let group_id = groups.add(&trimmed, &identity);
 
                 new_name.clear();
-                new_pass = Zeroizing::new(generate_passphrase(24));
-                show_pass = false;
-
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(new_name_id, new_name));
 
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(new_pass_id, new_pass));
-
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(show_pass_id, show_pass));
-
                 self.tab = GroupTab::List;
+                self.qr_group_id = Some(group_id);
                 changed = true;
             }
 
@@ -388,6 +364,67 @@ impl GroupsPanel {
                 }
             });
 
+            let pending_invites = felrax_core::group::discovery::pending_inbound_invites();
+            if !pending_invites.is_empty() {
+                ui.add_space(S12);
+                ComponentLayout::section_title(ui, theme, "NEARBY INVITATIONS");
+                ui.add_space(S6);
+            }
+            for invite in pending_invites {
+                let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+                let decoded = felrax_core::group::invite::decrypt_direct_invite(
+                    &invite.encrypted_invite,
+                    &identity,
+                    now,
+                );
+                ui.horizontal(|ui| {
+                    let label = decoded.as_ref().map_or_else(
+                        |_| "Invalid or expired nearby invitation".to_owned(),
+                        |credentials| {
+                            format!(
+                                "Join {} · owner {}",
+                                credentials.name,
+                                credentials
+                                    .owner_device_id
+                                    .chars()
+                                    .take(10)
+                                    .collect::<String>()
+                            )
+                        },
+                    );
+                    ui.label(RichText::new(label).color(theme.text));
+                    if ui
+                        .add_enabled(decoded.is_ok(), eframe::egui::Button::new("Join"))
+                        .clicked()
+                        && felrax_core::group::discovery::take_inbound_invite(&invite.request_id)
+                            .is_some()
+                        && let Ok(credentials) = decoded
+                    {
+                        let group_id =
+                            groups.add_with_id(credentials.group_id, credentials.name, &identity);
+                        if let Some(group) = groups
+                            .entries
+                            .values_mut()
+                            .find(|group| group.id == group_id)
+                        {
+                            group.traffic_key = credentials.traffic_key;
+                            group.key_epoch = credentials.key_epoch;
+                            group.owner_device_id = credentials.owner_device_id;
+                            group.members = credentials.members;
+                            group.membership_invite_id = Some(credentials.invite_id);
+                            group.add_or_update_member(
+                                felrax_core::group::GroupMember::from_identity(
+                                    &identity,
+                                    felrax_core::group::MemberRole::Member,
+                                ),
+                            );
+                        }
+                        self.tab = GroupTab::List;
+                        changed = true;
+                    }
+                });
+            }
+
             if changed {
                 drop(profile);
                 self.profile_store.save();
@@ -405,7 +442,7 @@ impl GroupsPanel {
                 theme,
                 EmptyStateContent {
                     icon: UiIcon::Radio,
-                    title: "Create a secure channel to get started",
+                    title: "Create a secure group to get started",
                     body: "PLI, markers, and drawings are exchanged only inside shared groups.",
                 },
             );
@@ -477,6 +514,9 @@ impl GroupsPanel {
                         }
                         GroupRowAction::ShowQr => {
                             self.qr_group_id = groups.entries.get(&name).map(|group| group.id);
+                        }
+                        GroupRowAction::ShowMembers => {
+                            self.member_group_id = groups.entries.get(&name).map(|group| group.id);
                         }
                     }
                 }

@@ -1,102 +1,6 @@
 use super::*;
 
-pub(super) fn passphrase_label(ui: &mut Ui, theme: UiTheme) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-
-        ComponentIcons::paint(ui, rect.center(), UiIcon::Key, theme.text_muted, 12.0);
-
-        ui.add_space(S4);
-
-        ComponentLayout::section_title(ui, theme, "PASSPHRASE");
-    });
-}
-
-pub(super) fn passphrase_row(
-    ui: &mut Ui,
-    theme: UiTheme,
-    passphrase: &mut String,
-    show_pass: &mut bool,
-) -> bool {
-    let mut changed = false;
-
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = S6;
-        ui.set_min_height(38.0);
-        let reload_width = 38.0;
-        let input_width = (ui.available_width() - reload_width - S6).max(64.0);
-        let input_kind = if *show_pass {
-            InputKind::Text
-        } else {
-            InputKind::Password
-        };
-        let input_min = ui.cursor().min;
-
-        changed |= ComponentInputs::text_field(
-            ui,
-            theme,
-            TextInputSpec {
-                ime_key: "groups_panel_passphrase_input",
-                width: InputWidth::Exact(input_width),
-                kind: input_kind,
-                hint: "At least 16 characters",
-                max_chars: None,
-            },
-            passphrase,
-        );
-
-        let eye_rect = Rect::from_min_size(
-            pos2(input_min.x + input_width - 35.0, input_min.y + 4.0),
-            vec2(30.0, 30.0),
-        );
-        if ComponentButtons::icon_button(
-            ui,
-            eye_rect,
-            theme,
-            if *show_pass {
-                UiIcon::EyeSlash
-            } else {
-                UiIcon::Eye
-            },
-            Id::new("groups_show_pass"),
-        ) {
-            *show_pass = !*show_pass;
-        }
-
-        let (reload_rect, reload_response) =
-            ui.allocate_exact_size(vec2(reload_width, 38.0), Sense::click());
-        ui.painter().rect_filled(
-            reload_rect,
-            R7,
-            if reload_response.hovered() {
-                theme.secondary_hover
-            } else {
-                theme.secondary
-            },
-        );
-        ui.painter().rect_stroke(
-            reload_rect,
-            R7,
-            Stroke::new(SW, theme.border),
-            StrokeKind::Inside,
-        );
-        ComponentIcons::paint(
-            ui,
-            reload_rect.center(),
-            UiIcon::Refresh,
-            theme.text_muted,
-            15.0,
-        );
-        if reload_response.clicked() {
-            *passphrase = generate_passphrase(24);
-            changed = true;
-        }
-    });
-
-    changed
-}
-
-pub(super) fn create_channel_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
+pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
 
     let fill = if enabled {
@@ -128,7 +32,7 @@ pub(super) fn create_channel_button(ui: &mut Ui, theme: UiTheme, enabled: bool) 
     ui.painter().text(
         pos2(rect.center().x - 34.0, rect.center().y),
         Align2::LEFT_CENTER,
-        "Create channel",
+        "Create group",
         FontId::proportional(FM),
         text,
     );
@@ -172,7 +76,7 @@ pub(super) fn group_row(
     );
     let button_size = vec2(36.0, 36.0);
     let gap = S4;
-    let controls_width = button_size.x * 5.0 + gap * 4.0;
+    let controls_width = button_size.x * 6.0 + gap * 5.0;
     let controls_left = top.right() - controls_width;
     let name_rect = Rect::from_min_max(
         top.min,
@@ -198,6 +102,8 @@ pub(super) fn group_row(
     let power_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
     x += button_size.x + gap;
     let qr_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
+    x += button_size.x + gap;
+    let members_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
     x += button_size.x + gap;
     let delete_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
 
@@ -232,7 +138,7 @@ pub(super) fn group_row(
         power_rect,
         UiIcon::Power,
         enabled,
-        "Enable channel",
+        "Enable group",
     ) {
         action = Some(GroupRowAction::SetEnabled(!enabled));
     }
@@ -243,9 +149,20 @@ pub(super) fn group_row(
         qr_rect,
         UiIcon::Share,
         false,
-        "Share channel",
+        "Invite members",
     ) {
         action = Some(GroupRowAction::ShowQr);
+    }
+    if rect_icon_button(
+        ui,
+        theme,
+        Id::new(("group_members", name)),
+        members_rect,
+        UiIcon::Users,
+        false,
+        "Members and nearby devices",
+    ) {
+        action = Some(GroupRowAction::ShowMembers);
     }
     if rect_icon_button(
         ui,
@@ -254,7 +171,7 @@ pub(super) fn group_row(
         delete_rect,
         UiIcon::Trash,
         false,
-        "Remove channel",
+        "Remove group",
     ) {
         action = Some(GroupRowAction::Delete);
     }
@@ -419,7 +336,7 @@ pub(super) fn rect_wide_toggle(
         color,
     );
     if locked {
-        response.on_hover_text("Auto send is always enabled when this is the only channel.");
+        response.on_hover_text("Auto send is always enabled when this is the only group.");
         false
     } else {
         response.clicked()
@@ -463,7 +380,8 @@ pub(super) fn secondary_action_button(
 }
 
 pub(super) fn generate_passphrase(length: usize) -> String {
-    felrax_core::group::Group::generate_passphrase(length)
+    let _ = length;
+    felrax_core::group::Group::generate_secret()
 }
 
 pub(super) fn back_to_groups_link(ui: &mut Ui, theme: UiTheme, _salt: &str) -> bool {

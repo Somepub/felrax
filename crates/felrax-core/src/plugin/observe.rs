@@ -236,6 +236,10 @@ impl PluginHost {
                 | PluginEvent::MapObjectPublishDispatched { .. }
                 | PluginEvent::MapObjectPublishFailed { .. } => session.map_objects,
                 PluginEvent::NetworkEnvelope { .. } => session.network,
+                PluginEvent::NearbyDeviceUpdated { .. }
+                | PluginEvent::NearbyDeviceRemoved { .. }
+                | PluginEvent::NearbyInviteRequested { .. } => session.discovery,
+                PluginEvent::GroupPresenceUpdated { .. } => session.presence,
                 PluginEvent::Overflow { .. } => true,
             };
             if !subscribed {

@@ -88,7 +88,9 @@ impl FelraxUi {
                 .groups
                 .entries
                 .values()
-                .filter(|group| group.enabled && group.send && !group.passphrase.is_empty())
+                .filter(|group| {
+                    group.enabled && group.send && !group.encryption_secret().is_empty()
+                })
                 .map(|group| group.id)
                 .collect::<Vec<_>>()
         };

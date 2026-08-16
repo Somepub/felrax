@@ -1,4 +1,7 @@
-use crate::group::{Group, GroupId};
+use crate::{
+    group::{Group, GroupId},
+    profile::Identity,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -7,11 +10,7 @@ use std::collections::HashMap;
 #[cfg(feature = "dev-group")]
 const DEV_GROUP_NAME: &str = "Dev Group";
 #[cfg(feature = "dev-group")]
-const DEV_GROUP_PASSPHRASE: &str = "felrax-shared-development-group-v1";
-#[cfg(feature = "dev-group")]
 const DEV_GROUP_TRAFFIC_KEY: &str = "felrax-shared-development-traffic-key-v1";
-#[cfg(feature = "dev-group")]
-const DEV_GROUP_PIN: &str = "13371337";
 #[cfg(feature = "dev-group")]
 const DEV_GROUP_ID: GroupId = 0x9f6c_4d2b_8a71_45e3_b2c0_1950_3736_23ab;
 
@@ -30,24 +29,27 @@ impl Default for Groups {
 }
 
 impl Groups {
-    pub fn ensure_dev_group(&mut self) {
+    pub fn migrate(&mut self, identity: &Identity) -> bool {
+        self.entries.values_mut().fold(false, |changed, group| {
+            group.migrate_credentials(identity) || changed
+        })
+    }
+
+    pub fn ensure_dev_group(&mut self, identity: &Identity) {
         #[cfg(feature = "dev-group")]
         {
             if let Some(group) = self.entries.get_mut(DEV_GROUP_NAME)
                 && group.id == DEV_GROUP_ID
-                && group.passphrase == DEV_GROUP_PASSPHRASE
             {
-                group.pin = DEV_GROUP_PIN.to_owned();
                 group.traffic_key = DEV_GROUP_TRAFFIC_KEY.to_owned();
                 group.key_epoch = 1;
                 return;
             }
 
             self.entries.remove(DEV_GROUP_NAME);
-            let id = self.add_with_id(DEV_GROUP_ID, DEV_GROUP_NAME, DEV_GROUP_PASSPHRASE);
+            let id = self.add_with_id(DEV_GROUP_ID, DEV_GROUP_NAME, identity);
             if let Some(group) = self.entries.get_mut(DEV_GROUP_NAME) {
                 debug_assert_eq!(group.id, id);
-                group.pin = DEV_GROUP_PIN.to_owned();
                 group.traffic_key = DEV_GROUP_TRAFFIC_KEY.to_owned();
                 group.key_epoch = 1;
             }
@@ -65,24 +67,23 @@ impl Groups {
             .map(|group| group.name.as_str())
     }
 
-    pub fn add(&mut self, name: impl Into<String>, passphrase: impl Into<String>) -> GroupId {
+    pub fn add(&mut self, name: impl Into<String>, identity: &Identity) -> GroupId {
         let mut id = crate::group::random_group_id();
         while self.is_in_group(id) {
             id = crate::group::random_group_id();
         }
-        self.add_with_id(id, name, passphrase)
+        self.add_with_id(id, name, identity)
     }
 
     pub fn add_with_id(
         &mut self,
         id: GroupId,
         name: impl Into<String>,
-        passphrase: impl Into<String>,
+        identity: &Identity,
     ) -> GroupId {
         let had_one_group = self.entries.len() == 1;
         let name = name.into();
-        let passphrase = passphrase.into();
-        let mut group = Group::new_with_id(id, &name, &passphrase);
+        let mut group = Group::new_with_id(id, &name, identity);
         group.auto_send = self.entries.is_empty();
         let id = group.id;
 
@@ -186,8 +187,9 @@ mod tests {
     #[test]
     fn auto_send_is_exclusive() {
         let mut groups = Groups::default();
-        let alpha = groups.add("Alpha", "correct horse battery staple");
-        let bravo = groups.add("Bravo", "another sufficiently long passphrase");
+        let identity = Identity::generate();
+        let alpha = groups.add("Alpha", &identity);
+        let bravo = groups.add("Bravo", &identity);
         groups.set_auto_send(alpha, true);
         groups.set_auto_send(bravo, true);
 
@@ -205,20 +207,22 @@ mod tests {
     #[test]
     fn sole_group_is_locked_to_auto_send_and_second_group_clears_it() {
         let mut groups = Groups::default();
-        let alpha = groups.add("Alpha", "correct horse battery staple");
+        let identity = Identity::generate();
+        let alpha = groups.add("Alpha", &identity);
         assert_eq!(groups.auto_send_group().map(|group| group.id), Some(alpha));
 
         groups.set_auto_send(alpha, false);
         assert_eq!(groups.auto_send_group().map(|group| group.id), Some(alpha));
 
-        groups.add("Bravo", "another sufficiently long passphrase");
+        groups.add("Bravo", &identity);
         assert!(groups.auto_send_group().is_none());
     }
 
     #[test]
     fn sending_requires_tx_and_an_enabled_channel() {
         let mut groups = Groups::default();
-        let alpha = groups.add("Alpha", "correct horse battery staple");
+        let identity = Identity::generate();
+        let alpha = groups.add("Alpha", &identity);
         let group = groups.entries.get_mut("Alpha").unwrap();
         group.enabled = false;
         group.send = false;
@@ -235,17 +239,17 @@ mod tests {
     fn dev_group_uses_fixed_shared_id_and_preserves_runtime_toggles() {
         let mut first = Groups::default();
         let mut second = Groups::default();
-        first.ensure_dev_group();
-        second.ensure_dev_group();
+        let identity = Identity::generate();
+        first.ensure_dev_group(&identity);
+        second.ensure_dev_group(&identity);
 
         let first_group = first.entries.get(DEV_GROUP_NAME).unwrap();
         let second_group = second.entries.get(DEV_GROUP_NAME).unwrap();
         assert_eq!(first_group.id, second_group.id);
-        assert_eq!(first_group.passphrase, second_group.passphrase);
-        assert_eq!(first_group.pin, DEV_GROUP_PIN);
+        assert_eq!(first_group.traffic_key, second_group.traffic_key);
 
         first.entries.get_mut(DEV_GROUP_NAME).unwrap().send = false;
-        first.ensure_dev_group();
+        first.ensure_dev_group(&identity);
         assert!(!first.entries.get(DEV_GROUP_NAME).unwrap().send);
     }
 }

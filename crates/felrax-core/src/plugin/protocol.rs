@@ -1,4 +1,9 @@
-use crate::group::{Group, display_group_id};
+use crate::group::{
+    discovery::{NearbyDevice, NearbyInviteRequest},
+    display_group_id,
+    presence::GroupPresence,
+    Group, GroupMember, MemberKeyPackage,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -10,6 +15,10 @@ pub mod capability {
     pub const GROUPS_SETTINGS_WRITE: &str = "groups.settings.write";
     pub const GROUPS_CREDENTIALS_WRITE: &str = "groups.credentials.write";
     pub const GROUPS_DELETE: &str = "groups.delete";
+    pub const GROUPS_MEMBERS_READ: &str = "groups.members.read";
+    pub const GROUPS_MEMBERS_MANAGE: &str = "groups.members.manage";
+    pub const GROUPS_PRESENCE: &str = "groups.presence";
+    pub const DISCOVERY: &str = "discovery.nearby";
     pub const MAP_OBJECTS_READ: &str = "map.objects.read";
     pub const MAP_OBJECTS_WRITE_OWN: &str = "map.objects.write.own";
     pub const MAP_OBJECTS_WRITE_ANY: &str = "map.objects.write.any";
@@ -22,6 +31,10 @@ pub mod capability {
         GROUPS_SETTINGS_WRITE,
         GROUPS_CREDENTIALS_WRITE,
         GROUPS_DELETE,
+        GROUPS_MEMBERS_READ,
+        GROUPS_MEMBERS_MANAGE,
+        GROUPS_PRESENCE,
+        DISCOVERY,
         MAP_OBJECTS_READ,
         MAP_OBJECTS_WRITE_OWN,
         MAP_OBJECTS_WRITE_ANY,
@@ -44,6 +57,10 @@ pub struct PluginManifest {
 
 fn default_api_version() -> u32 {
     PLUGIN_API_VERSION
+}
+
+fn default_presence_ttl() -> u64 {
+    90
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,20 +92,20 @@ pub enum PluginCommand {
         #[serde(default)]
         network: bool,
         #[serde(default)]
+        presence: bool,
+        #[serde(default)]
+        discovery: bool,
+        #[serde(default)]
         include_snapshot: bool,
     },
     ListGroups,
     CreateGroup {
         name: String,
-        #[serde(default)]
-        passphrase: String,
     },
     UpdateGroup {
         id: String,
         #[serde(default)]
         name: Option<String>,
-        #[serde(default)]
-        passphrase: Option<String>,
         #[serde(default)]
         enabled: Option<bool>,
         #[serde(default)]
@@ -105,6 +122,60 @@ pub enum PluginCommand {
     },
     RotateGroupTrafficKey {
         id: String,
+    },
+    ListGroupMembers {
+        id: String,
+    },
+    RemoveGroupMember {
+        id: String,
+        device_id: String,
+    },
+    SetGroupMemberRole {
+        id: String,
+        device_id: String,
+        role: crate::group::MemberRole,
+    },
+    ListPendingGroupKeyPackages {
+        id: String,
+    },
+    ApplyGroupKeyPackage {
+        id: String,
+        package: MemberKeyPackage,
+    },
+    ListNearbyDevices,
+    CreateDiscoveryAnnouncement {
+        discovery_id: String,
+        #[serde(default)]
+        display_name: Option<String>,
+        #[serde(default)]
+        capabilities: Vec<String>,
+        expires_at: u64,
+    },
+    AnnounceNearbyDevice {
+        device: NearbyDevice,
+    },
+    RemoveNearbyDevice {
+        discovery_id: String,
+    },
+    AcceptNearbyInvite {
+        encrypted_invite: String,
+    },
+    StageNearbyInvite {
+        request: NearbyInviteRequest,
+    },
+    ListGroupPresence {
+        id: String,
+    },
+    CreateGroupPresence {
+        id: String,
+        #[serde(default)]
+        capabilities: Vec<String>,
+        app_version: String,
+        #[serde(default = "default_presence_ttl")]
+        ttl_secs: u64,
+    },
+    ObserveGroupPresence {
+        presence: GroupPresence,
     },
     ListMapObjects,
     CreateMapObject {
@@ -166,6 +237,25 @@ pub enum PluginResult {
     },
     Group {
         group: PluginGroup,
+    },
+    GroupMembers {
+        members: Vec<GroupMember>,
+    },
+    GroupKeyRotation {
+        group: PluginGroup,
+        packages: Vec<MemberKeyPackage>,
+    },
+    GroupKeyPackages {
+        packages: Vec<MemberKeyPackage>,
+    },
+    NearbyDevices {
+        devices: Vec<NearbyDevice>,
+    },
+    DiscoveryAnnouncement {
+        device: NearbyDevice,
+    },
+    GroupPresence {
+        presence: Vec<GroupPresence>,
     },
     MapObjects {
         objects: Vec<PluginMapObject>,
@@ -252,6 +342,18 @@ pub enum PluginEvent {
     NetworkEnvelope {
         data_base64: String,
     },
+    NearbyDeviceUpdated {
+        device: NearbyDevice,
+    },
+    NearbyDeviceRemoved {
+        discovery_id: String,
+    },
+    NearbyInviteRequested {
+        request: NearbyInviteRequest,
+    },
+    GroupPresenceUpdated {
+        presence: GroupPresence,
+    },
     Overflow {
         dropped: u64,
     },
@@ -278,6 +380,8 @@ pub struct PluginGroup {
     pub auto_send: bool,
     pub location_send: bool,
     pub key_epoch: u64,
+    pub owner_device_id: String,
+    pub active_members: usize,
 }
 
 impl From<&Group> for PluginGroup {
@@ -291,6 +395,12 @@ impl From<&Group> for PluginGroup {
             auto_send: group.auto_send,
             location_send: group.location_send,
             key_epoch: group.key_epoch,
+            owner_device_id: group.owner_device_id.clone(),
+            active_members: group
+                .members
+                .values()
+                .filter(|member| member.status == crate::group::MemberStatus::Active)
+                .count(),
         }
     }
 }

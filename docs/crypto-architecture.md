@@ -6,15 +6,17 @@ envelopes between Felrax and a network.
 
 ## Group secrets
 
-New Groups contain a random traffic secret encoded with the URL-safe Group
-passphrase alphabet. The traffic secret encrypts messages and is included only
-inside protected profile storage and encrypted Group invitations. The human
-passphrase is an invitation/recovery credential and is not the traffic secret.
-Profiles created before traffic secrets existed continue using their passphrase
-until they are re-keyed, preserving existing Groups.
+New Groups contain a random traffic secret. The traffic secret encrypts messages
+and is included only inside protected profile storage and encrypted Group
+invitations. Users do not create or manage a Group passphrase. Existing profiles
+retain their effective encryption secret while obsolete passphrase and permanent
+PIN fields are removed when the profile is saved.
 
-`rotateGroupTrafficKey` replaces the traffic secret. Devices holding the previous
-secret stop decrypting new traffic; remaining members must receive a new invitation.
+Removing a member advances the Group epoch and replaces the traffic secret. Core
+creates an X25519/XChaCha20-Poly1305 key package for every retained device, so a
+revoked device cannot decrypt the replacement secret. Core retains the latest
+packages and transport plugins retry delivery; a package is never removed merely
+because one unreliable transport send was attempted.
 
 Each command is signed by the device Ed25519 identity, then encrypted with
 XChaCha20-Poly1305. Argon2id derives the working encryption key from the Group
@@ -48,8 +50,12 @@ Later updates or removal of a shared object require the same capability.
 
 - `groups.read` exposes metadata only.
 - `groups.settings.write` changes non-secret behavior.
-- `groups.credentials.write` permits choosing recovery credentials and rotating the
-  traffic key; it still never returns stored secrets.
+- `groups.credentials.write` permits rotating the traffic key; it never returns a
+  stored traffic secret.
+- `groups.members.read` and `groups.members.manage` expose roster operations.
+- `groups.presence` transports short-lived active-member heartbeats.
+- `discovery.nearby` transports rotating nearby announcements and end-to-end
+  encrypted invitations.
 - `network.transport` exposes encrypted envelope bytes, not plaintext or keys.
 - Map listeners receive decrypted domain objects only when `map.objects.read` is
   granted.

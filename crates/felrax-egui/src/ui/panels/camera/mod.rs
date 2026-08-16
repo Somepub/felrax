@@ -476,7 +476,7 @@ impl CameraPanel {
                 } else if !group.send {
                     "TX is disabled for this channel"
                 } else {
-                    "This channel has no passphrase"
+                    "This group has no encryption credentials"
                 });
             }
         }
@@ -672,7 +672,7 @@ impl CameraPanel {
 }
 
 fn camera_group_available(group: &Group) -> bool {
-    group.enabled && group.send && !group.passphrase.is_empty()
+    group.enabled && group.send && !group.encryption_secret().is_empty()
 }
 
 fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32, enabled: bool) -> bool {

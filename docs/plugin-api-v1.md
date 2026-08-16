@@ -2,7 +2,8 @@
 
 Felrax plugins run outside the map core and connect through a versioned, capability-gated session. Desktop processes, Android services, and browser JavaScript use the same JSON request, response, and event shapes.
 
-Plugin API v1 is the single plugin interface for Groups, map objects, and network transport subscriptions.
+Plugin API v1 is the single plugin interface for Groups, membership, presence,
+nearby discovery, map objects, and network transport subscriptions.
 
 ## Naming
 
@@ -44,6 +45,10 @@ Supported capabilities:
 - `groups.settings.write`
 - `groups.credentials.write`
 - `groups.delete`
+- `groups.members.read`
+- `groups.members.manage`
+- `groups.presence`
+- `discovery.nearby`
 - `map.objects.read`
 - `map.objects.write.own`
 - `map.objects.write.any`
@@ -51,8 +56,8 @@ Supported capabilities:
 - `network.transport`
 
 Group snapshots never contain passphrases, traffic keys, or verification PINs.
-`groups.credentials.write` is required to choose recovery credentials or rotate a
-Group traffic key. `map.objects.write.own` restricts local changes to IDs owned by
+`groups.credentials.write` is required to rotate a Group traffic key.
+`map.objects.write.own` restricts local changes to IDs owned by
 the connected plugin; transmitting them additionally requires `map.objects.publish`.
 
 ## Session lifecycle
@@ -72,6 +77,17 @@ Every request is a UTF-8 JSON object containing `requestId`, optional `sessionId
 
 The host returns the granted subset and a numeric session ID. Native launch tokens are supplied through `FELRAX_PLUGIN_TOKEN`; Android receives the same token in the plugin service bind intent.
 
+In a source checkout, run the desktop network plugin with:
+
+```powershell
+./desktop/plugins/felrax-desktop-network-plugin/run-dev.ps1
+```
+
+The script builds and stages the plugin under `desktop/_plugins`, then starts the
+Felrax host. Enable **Felrax Network Transport** from the Plugins panel. Once it
+has been enabled, later host starts launch it automatically. Running the plugin
+binary directly cannot authenticate because only the host issues launch tokens.
+
 Subscribe before consuming events:
 
 ```json
@@ -82,6 +98,8 @@ Subscribe before consuming events:
   "groups": true,
   "mapObjects": true,
   "network": false,
+  "presence": true,
+  "discovery": true,
   "includeSnapshot": true
 }
 ```
@@ -101,10 +119,19 @@ death is reported as a crash.
 Commands:
 
 - `listGroups`
-- `createGroup { name, passphrase? }` (the core generates a recovery passphrase when omitted)
+- `createGroup { name }` (core always generates the traffic secret)
 - `updateGroup { id, ...changes }`
 - `removeGroup { id }`
 - `rotateGroupTrafficKey { id }`
+- `listGroupMembers { id }`
+- `removeGroupMember { id, deviceId }`
+- `setGroupMemberRole { id, deviceId, role }`
+- `listPendingGroupKeyPackages { id }`
+- `applyGroupKeyPackage { id, package }`
+- `createGroupPresence`, `observeGroupPresence`, and `listGroupPresence`
+- `createDiscoveryAnnouncement`, `announceNearbyDevice`, and `listNearbyDevices`
+- `stageNearbyInvite` for transport delivery and `acceptNearbyInvite` for an
+  explicitly user-approved join
 
 Events:
 
@@ -221,6 +248,12 @@ can call `sendNetworkEnvelope(Uint8Array)` and Android plugins can call
 
 Unsubscribing or disconnecting unregisters the transport. Merely opening native IPC
 does not make a transport available.
+
+LAN discovery/control datagrams use `proto/felrax_discovery.proto`. The typed
+protobuf packet carries signed device announcements, encrypted invitations,
+signed Group presence, and per-device encrypted key packages. Protobuf is the
+transport schema; the public plugin command API remains JSON so JavaScript and
+other plugin authors do not need generated protobuf classes.
 
 ## Platform bindings
 

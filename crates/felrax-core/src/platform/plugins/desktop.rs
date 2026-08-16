@@ -49,7 +49,7 @@ fn is_plugin_binary(path: &Path) -> bool {
     {
         path.extension()
             .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("dll"))
+            .map(|e| e.eq_ignore_ascii_case("exe"))
             .unwrap_or(false)
     }
 

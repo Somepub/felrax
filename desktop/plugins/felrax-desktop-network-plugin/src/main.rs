@@ -4,12 +4,20 @@ pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
 }
 
+pub mod felrax_discovery {
+    include!(concat!(env!("OUT_DIR"), "/felrax_discovery.rs"));
+}
+
 #[allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
 pub mod felrax_sdk {
     include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
 }
 
 use crate::felrax_message::{Envelope, ReplayStatus, Version, envelope};
+use crate::felrax_discovery::{
+    DeviceAnnouncement, DiscoveryPacket, GroupKeyPackage, GroupPresence, NearbyInvite,
+    discovery_packet,
+};
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossbeam_channel::bounded;
@@ -17,6 +25,9 @@ use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
 };
 use prost::Message;
+use serde::{Deserialize, Serialize};
+use socket2::{Domain, Protocol, Socket, Type};
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::ptr;
 use std::sync::{
     Arc, Mutex,
@@ -24,6 +35,7 @@ use std::sync::{
 };
 use std::thread;
 use std::time::Duration;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
 fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
@@ -77,6 +89,384 @@ pub struct Sdk {
     session_id: u64,
 }
 
+enum SdkEvent {
+    Network(Envelope),
+    NearbyInvite {
+        discovery_id: String,
+        encrypted_invite: String,
+    },
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginNearbyDevice {
+    discovery_id: String,
+    device_id: String,
+    display_name: String,
+    signing_public_key: [u8; 32],
+    encryption_public_key: [u8; 32],
+    capabilities: Vec<String>,
+    expires_at: u64,
+    signature: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginGroupPresence {
+    group_id: u128,
+    device_id: String,
+    display_name: String,
+    capabilities: Vec<String>,
+    app_version: String,
+    observed_at: u64,
+    expires_at: u64,
+    invite_id: Option<String>,
+    signing_public_key: [u8; 32],
+    encryption_public_key: [u8; 32],
+    signature: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginGroupKeyPackage {
+    device_id: String,
+    epoch: u64,
+    ephemeral_public_key: [u8; 32],
+    nonce: [u8; 24],
+    ciphertext: Vec<u8>,
+}
+
+impl From<PluginNearbyDevice> for DeviceAnnouncement {
+    fn from(device: PluginNearbyDevice) -> Self {
+        Self {
+            discovery_id: device.discovery_id,
+            device_id: device.device_id,
+            display_name: device.display_name,
+            signing_public_key: device.signing_public_key.to_vec(),
+            encryption_public_key: device.encryption_public_key.to_vec(),
+            capabilities: device.capabilities,
+            expires_at: device.expires_at,
+            signature: device.signature,
+        }
+    }
+}
+
+impl TryFrom<DeviceAnnouncement> for PluginNearbyDevice {
+    type Error = anyhow::Error;
+
+    fn try_from(device: DeviceAnnouncement) -> Result<Self> {
+        Ok(Self {
+            discovery_id: device.discovery_id,
+            device_id: device.device_id,
+            display_name: device.display_name,
+            signing_public_key: fixed_bytes(device.signing_public_key, "signing public key")?,
+            encryption_public_key: fixed_bytes(
+                device.encryption_public_key,
+                "encryption public key",
+            )?,
+            capabilities: device.capabilities,
+            expires_at: device.expires_at,
+            signature: device.signature,
+        })
+    }
+}
+
+impl From<PluginGroupPresence> for GroupPresence {
+    fn from(presence: PluginGroupPresence) -> Self {
+        Self {
+            group_id: presence.group_id.to_be_bytes().to_vec(),
+            device_id: presence.device_id,
+            display_name: presence.display_name,
+            capabilities: presence.capabilities,
+            app_version: presence.app_version,
+            observed_at: presence.observed_at,
+            expires_at: presence.expires_at,
+            invite_id: presence.invite_id,
+            signing_public_key: presence.signing_public_key.to_vec(),
+            encryption_public_key: presence.encryption_public_key.to_vec(),
+            signature: presence.signature,
+        }
+    }
+}
+
+impl TryFrom<GroupPresence> for PluginGroupPresence {
+    type Error = anyhow::Error;
+
+    fn try_from(presence: GroupPresence) -> Result<Self> {
+        Ok(Self {
+            group_id: u128::from_be_bytes(fixed_bytes(presence.group_id, "group ID")?),
+            device_id: presence.device_id,
+            display_name: presence.display_name,
+            capabilities: presence.capabilities,
+            app_version: presence.app_version,
+            observed_at: presence.observed_at,
+            expires_at: presence.expires_at,
+            invite_id: presence.invite_id,
+            signing_public_key: fixed_bytes(presence.signing_public_key, "signing public key")?,
+            encryption_public_key: fixed_bytes(
+                presence.encryption_public_key,
+                "encryption public key",
+            )?,
+            signature: presence.signature,
+        })
+    }
+}
+
+fn key_package_to_proto(group_id: u128, package: PluginGroupKeyPackage) -> GroupKeyPackage {
+    GroupKeyPackage {
+        group_id: group_id.to_be_bytes().to_vec(),
+        device_id: package.device_id,
+        epoch: package.epoch,
+        ephemeral_public_key: package.ephemeral_public_key.to_vec(),
+        nonce: package.nonce.to_vec(),
+        ciphertext: package.ciphertext,
+    }
+}
+
+fn key_package_from_proto(package: GroupKeyPackage) -> Result<(u128, PluginGroupKeyPackage)> {
+    Ok((
+        u128::from_be_bytes(fixed_bytes(package.group_id, "group ID")?),
+        PluginGroupKeyPackage {
+            device_id: package.device_id,
+            epoch: package.epoch,
+            ephemeral_public_key: fixed_bytes(
+                package.ephemeral_public_key,
+                "ephemeral public key",
+            )?,
+            nonce: fixed_bytes(package.nonce, "key-package nonce")?,
+            ciphertext: package.ciphertext,
+        },
+    ))
+}
+
+fn fixed_bytes<const N: usize>(bytes: Vec<u8>, label: &str) -> Result<[u8; N]> {
+    bytes
+        .try_into()
+        .map_err(|_| anyhow!("invalid {label} length; expected {N} bytes"))
+}
+
+struct LanDiscovery {
+    socket: UdpSocket,
+    discovery_id: String,
+    last_announcement: Option<Instant>,
+}
+
+impl LanDiscovery {
+    const PORT: u16 = 43_991;
+    const MULTICAST: Ipv4Addr = Ipv4Addr::new(239, 255, 42, 99);
+
+    fn new() -> Result<Self> {
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
+        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, Self::PORT).into())?;
+        socket.join_multicast_v4(&Self::MULTICAST, &Ipv4Addr::UNSPECIFIED)?;
+        socket.set_nonblocking(true)?;
+        Ok(Self {
+            socket: socket.into(),
+            discovery_id: uuid::Uuid::new_v4().to_string(),
+            last_announcement: None,
+        })
+    }
+
+    fn tick(&mut self, sdk: &mut Sdk) {
+        if self
+            .last_announcement
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(30))
+        {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            if let Ok(response) = sdk.request(serde_json::json!({
+                "requestId": format!("discovery-{}", now),
+                "sessionId": sdk.session_id,
+                "type": "createDiscoveryAnnouncement",
+                "discoveryId": self.discovery_id,
+                "capabilities": ["network", "presence"],
+                "expiresAt": now + 75
+            })) && let Some(device) = response
+                .get("result")
+                .and_then(|result| result.get("device"))
+            {
+                match serde_json::from_value::<PluginNearbyDevice>(device.clone()) {
+                    Ok(device) => self.broadcast(discovery_packet::Body::Announcement(
+                        device.into(),
+                    )),
+                    Err(error) => log::warn!("invalid discovery announcement from core: {error}"),
+                }
+                self.last_announcement = Some(Instant::now());
+            }
+            if let Ok(groups) = sdk.request(serde_json::json!({
+                "requestId": format!("presence-groups-{}", now),
+                "sessionId": sdk.session_id,
+                "type": "listGroups"
+            })) {
+                for group in groups["result"]["groups"].as_array().into_iter().flatten() {
+                    let Some(id) = group["id"].as_str() else {
+                        continue;
+                    };
+                    if let Ok(response) = sdk.request(serde_json::json!({
+                        "requestId": format!("presence-{}-{}", id, now),
+                        "sessionId": sdk.session_id,
+                        "type": "createGroupPresence",
+                        "id": id,
+                        "appVersion": env!("CARGO_PKG_VERSION"),
+                        "capabilities": ["network"],
+                        "ttlSecs": 75
+                    })) {
+                        for presence in response["result"]["presence"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                        {
+                            match serde_json::from_value::<PluginGroupPresence>(presence.clone()) {
+                                Ok(presence) => self.broadcast(
+                                    discovery_packet::Body::Presence(presence.into()),
+                                ),
+                                Err(error) => {
+                                    log::warn!("invalid Group presence from core: {error}")
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(response) = sdk.request(serde_json::json!({
+                        "requestId": format!("key-packages-{}-{}", id, now),
+                        "sessionId": sdk.session_id,
+                        "type": "listPendingGroupKeyPackages",
+                        "id": id
+                    })) {
+                        for package in response["result"]["packages"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                        {
+                            let parsed = (
+                                u128::from_str_radix(id, 16),
+                                serde_json::from_value::<PluginGroupKeyPackage>(package.clone()),
+                            );
+                            match parsed {
+                                (Ok(group_id), Ok(package)) => self.broadcast(
+                                    discovery_packet::Body::KeyPackage(key_package_to_proto(
+                                        group_id, package,
+                                    )),
+                                ),
+                                (group_id, package) => {
+                                    log::warn!(
+                                        "invalid Group key package from core: group={group_id:?}, package={package:?}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut buffer = [0u8; 65_507];
+        loop {
+            match self.socket.recv_from(&mut buffer) {
+                Ok((length, _)) => match DiscoveryPacket::decode(&buffer[..length]) {
+                    Ok(packet) if packet.version == 1 => self.handle_packet(sdk, packet),
+                    Ok(packet) => {
+                        log::debug!("ignoring discovery packet version {}", packet.version)
+                    }
+                    Err(error) => log::debug!("invalid discovery protobuf packet: {error}"),
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) => {
+                    log::warn!("LAN discovery receive failed: {error}");
+                    break;
+                }
+            }
+        }
+    }
+
+    fn handle_packet(&self, sdk: &mut Sdk, packet: DiscoveryPacket) {
+        match packet.body {
+            Some(discovery_packet::Body::Announcement(device))
+                if device.discovery_id != self.discovery_id =>
+            {
+                match PluginNearbyDevice::try_from(device).and_then(|device| {
+                    serde_json::to_value(device).context("failed to encode nearby device")
+                }) {
+                    Ok(device) => {
+                        let _ = sdk.request(serde_json::json!({
+                            "requestId": format!("nearby-{}", uuid::Uuid::new_v4()),
+                            "sessionId": sdk.session_id,
+                            "type": "announceNearbyDevice",
+                            "device": device
+                        }));
+                    }
+                    Err(error) => log::debug!("invalid nearby device packet: {error}"),
+                }
+            }
+            Some(discovery_packet::Body::Invite(invite))
+                if invite.discovery_id == self.discovery_id =>
+            {
+                let _ = sdk.request(serde_json::json!({
+                    "requestId": format!("accept-invite-{}", uuid::Uuid::new_v4()),
+                    "sessionId": sdk.session_id,
+                    "type": "stageNearbyInvite",
+                    "request": {
+                        "requestId": format!("lan-invite-{}", uuid::Uuid::new_v4()),
+                        "discoveryId": invite.discovery_id,
+                        "encryptedInvite": invite.encrypted_invite
+                    }
+                }));
+            }
+            Some(discovery_packet::Body::Presence(presence)) => {
+                match PluginGroupPresence::try_from(presence).and_then(|presence| {
+                    serde_json::to_value(presence).context("failed to encode Group presence")
+                }) {
+                    Ok(presence) => {
+                        let _ = sdk.request(serde_json::json!({
+                            "requestId": format!("observe-presence-{}", uuid::Uuid::new_v4()),
+                            "sessionId": sdk.session_id,
+                            "type": "observeGroupPresence",
+                            "presence": presence
+                        }));
+                    }
+                    Err(error) => log::debug!("invalid Group presence packet: {error}"),
+                }
+            }
+            Some(discovery_packet::Body::KeyPackage(package)) => {
+                match key_package_from_proto(package).and_then(|(group_id, package)| {
+                    Ok((
+                        format!("{group_id:032x}"),
+                        serde_json::to_value(package)
+                            .context("failed to encode Group key package")?,
+                    ))
+                }) {
+                    Ok((group_id, package)) => {
+                        let _ = sdk.request(serde_json::json!({
+                            "requestId": format!("apply-key-package-{}", uuid::Uuid::new_v4()),
+                            "sessionId": sdk.session_id,
+                            "type": "applyGroupKeyPackage",
+                            "id": group_id,
+                            "package": package
+                        }));
+                    }
+                    Err(error) => log::debug!("invalid Group key package packet: {error}"),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn broadcast(&self, body: discovery_packet::Body) {
+        let packet = DiscoveryPacket {
+            version: 1,
+            packet_id: uuid::Uuid::new_v4().as_bytes().to_vec(),
+            body: Some(body),
+        };
+        let bytes = packet.encode_to_vec();
+        let _ = self
+            .socket
+            .send_to(&bytes, SocketAddrV4::new(Self::MULTICAST, Self::PORT));
+    }
+}
+
 unsafe impl Send for Sdk {}
 
 impl Drop for Sdk {
@@ -104,7 +494,7 @@ impl Sdk {
             "pluginId": plugin_id,
             "apiVersion": 1,
             "token": token,
-            "capabilities": ["network.transport"]
+            "capabilities": ["network.transport", "discovery.nearby", "groups.presence", "groups.read"]
         }))?;
         sdk.session_id = welcome["sessionId"]
             .as_u64()
@@ -114,6 +504,8 @@ impl Sdk {
             "sessionId": sdk.session_id,
             "type": "subscribe",
             "network": true,
+            "presence": true,
+            "discovery": true,
             "includeSnapshot": false
         }))?;
         Ok(sdk)
@@ -139,7 +531,7 @@ impl Sdk {
         Envelope::decode(bytes.as_slice()).context("failed to decode response envelope")
     }
 
-    pub fn poll(&mut self) -> Result<Option<Envelope>> {
+    fn poll(&mut self) -> Result<Option<SdkEvent>> {
         let mut out_ptr: *mut u8 = ptr::null_mut();
         let mut out_len: usize = 0;
 
@@ -153,8 +545,20 @@ impl Sdk {
                 unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
                 let event: serde_json::Value =
                     serde_json::from_slice(&bytes).context("invalid plugin event")?;
+                if event["type"].as_str() == Some("nearbyInviteRequested") {
+                    return Ok(Some(SdkEvent::NearbyInvite {
+                        discovery_id: event["request"]["discoveryId"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        encrypted_invite: event["request"]["encryptedInvite"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    }));
+                }
                 if event["type"].as_str() != Some("networkEnvelope") {
-                    return Ok(None);
+                    return Ok(Some(SdkEvent::Other));
                 }
                 let encoded = event["dataBase64"]
                     .as_str()
@@ -162,10 +566,10 @@ impl Sdk {
                 let bytes = BASE64
                     .decode(encoded)
                     .context("invalid network event encoding")?;
-                Ok(Some(
+                Ok(Some(SdkEvent::Network(
                     Envelope::decode(bytes.as_slice())
                         .context("failed to decode event envelope")?,
-                ))
+                )))
             }
             FELRAX_NO_MSG => Ok(None),
             other => Err(anyhow!("sdk poll failed with code {}", other)),
@@ -215,6 +619,12 @@ fn start_sdk_thread(
             let mut backoff = Duration::from_millis(200);
             let backoff_max = Duration::from_secs(5);
             let mut reconnect_attempts = 0u32;
+            let mut lan = LanDiscovery::new()
+                .map_err(|error| {
+                    log::warn!("LAN discovery unavailable: {error}");
+                    error
+                })
+                .ok();
 
             loop {
                 while let Ok(cmd) = cmd_rx.try_recv() {
@@ -265,13 +675,29 @@ fn start_sdk_thread(
                 }
 
                 if let Some(s) = sdk.as_mut() {
+                    if let Some(lan) = lan.as_mut() {
+                        lan.tick(s);
+                    }
                     match s.poll() {
-                        Ok(Some(evt)) => {
+                        Ok(Some(SdkEvent::Network(evt))) => {
                             if to_grpc_tx.send(evt).is_err() {
                                 log::error!("grpc receiver dropped");
                             }
                             did_work = true;
                         }
+                        Ok(Some(SdkEvent::NearbyInvite {
+                            discovery_id,
+                            encrypted_invite,
+                        })) => {
+                            if let Some(lan) = lan.as_ref() {
+                                lan.broadcast(discovery_packet::Body::Invite(NearbyInvite {
+                                    discovery_id,
+                                    encrypted_invite,
+                                }));
+                            }
+                            did_work = true;
+                        }
+                        Ok(Some(SdkEvent::Other)) => did_work = true,
                         Ok(None) => {}
                         Err(e) => {
                             log::error!("sdk poll failed: {:#}", e);
@@ -293,6 +719,12 @@ async fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     log::info!("desktop_network_plugin starting");
+
+    if std::env::var_os("FELRAX_PLUGIN_TOKEN").is_none() {
+        return Err(anyhow!(
+            "FELRAX_PLUGIN_TOKEN is missing; start this plugin through the Felrax plugin manager so the host can supply its launch credentials"
+        ));
+    }
 
     let (to_sdk_tx, to_sdk_rx) = bounded::<Envelope>(2_000);
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
@@ -343,6 +775,13 @@ async fn main() -> Result<()> {
     loop {
         let mut connection_changed = false;
         tokio::select! {
+            signal = tokio::signal::ctrl_c() => {
+                match signal {
+                    Ok(()) => log::info!("shutdown requested"),
+                    Err(error) => log::warn!("failed to listen for shutdown signal: {error}"),
+                }
+                break;
+            }
             connected = sdk_connected_rx.recv() => {
                 let Some(()) = connected else {
                     log::warn!("sdk connection notification channel closed");
@@ -459,4 +898,40 @@ async fn replay_history(
         tokio::task::yield_now().await;
     }
     log::info!("history replay completed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_protobuf_preserves_typed_announcement() {
+        let expected = PluginNearbyDevice {
+            discovery_id: "discovery-1".to_owned(),
+            device_id: "device-1".to_owned(),
+            display_name: "Alpha".to_owned(),
+            signing_public_key: [1; 32],
+            encryption_public_key: [2; 32],
+            capabilities: vec!["network".to_owned()],
+            expires_at: 42,
+            signature: vec![3; 64],
+        };
+        let packet = DiscoveryPacket {
+            version: 1,
+            packet_id: vec![4; 16],
+            body: Some(discovery_packet::Body::Announcement(
+                expected.clone().into(),
+            )),
+        };
+
+        let decoded = DiscoveryPacket::decode(packet.encode_to_vec().as_slice()).unwrap();
+        let Some(discovery_packet::Body::Announcement(decoded)) = decoded.body else {
+            panic!("announcement body missing");
+        };
+        let decoded = PluginNearbyDevice::try_from(decoded).unwrap();
+
+        assert_eq!(decoded.discovery_id, expected.discovery_id);
+        assert_eq!(decoded.signing_public_key, expected.signing_public_key);
+        assert_eq!(decoded.signature, expected.signature);
+    }
 }
