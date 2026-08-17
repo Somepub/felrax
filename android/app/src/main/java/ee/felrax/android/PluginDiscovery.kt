@@ -16,7 +16,8 @@ data class DiscoveredPlugin(
     val name: String,
     val version: String,
     val apiVersion: Int,
-    val capabilities: String
+    val capabilities: String,
+    val development: Boolean
 )
 
 object PluginDiscovery {
@@ -51,6 +52,7 @@ object PluginDiscovery {
             val version = md.getString("felrax.plugin.version") ?: "0.0.0"
             val capabilities = md.getString("felrax.plugin.capabilities") ?: ""
             val apiVersion = md.getInt("felrax.plugin.apiVersion", 1)
+            val development = md.getBoolean("felrax.plugin.development", false)
 
             out.add(
                 DiscoveredPlugin(
@@ -60,7 +62,8 @@ object PluginDiscovery {
                     name = name,
                     version = version,
                     apiVersion = apiVersion,
-                    capabilities = capabilities
+                    capabilities = capabilities,
+                    development = development
                 )
             )
         }

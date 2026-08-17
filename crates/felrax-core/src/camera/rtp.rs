@@ -3,22 +3,8 @@ use crossbeam_channel::Sender;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::Duration;
-
-pub struct RecvStats {
-    pub udp_packets: AtomicU64,
-    pub rtp_nalus: AtomicU64,
-}
-
-impl RecvStats {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            udp_packets: AtomicU64::new(0),
-            rtp_nalus: AtomicU64::new(0),
-        })
-    }
-}
 
 pub struct RtpStream {
     multicast_group: String,

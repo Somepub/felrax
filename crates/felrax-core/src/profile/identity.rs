@@ -13,6 +13,13 @@ pub struct Identity {
     pub(crate) encryption_secret: [u8; 32],
     #[serde(default = "initial_sequence_reservation")]
     pub(crate) sequence_reservation: u64,
+    #[serde(default)]
+    #[zeroize(skip)]
+    pub(crate) mls_storage: crate::group::mls::MlsStorageData,
+    #[serde(default)]
+    pub(crate) discovery_mls_key_package: Vec<u8>,
+    #[serde(default)]
+    pub(crate) discovery_mls_key_package_expires_at: u64,
 }
 
 impl Identity {
@@ -30,6 +37,9 @@ impl Identity {
             signing_secret,
             encryption_secret: generate_encryption_secret(),
             sequence_reservation: initial_sequence_reservation(),
+            mls_storage: Default::default(),
+            discovery_mls_key_package: Vec::new(),
+            discovery_mls_key_package_expires_at: 0,
         }
     }
 
@@ -66,10 +76,6 @@ impl Identity {
     pub fn encryption_public_key(&self) -> [u8; 32] {
         x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(self.encryption_secret))
             .to_bytes()
-    }
-
-    pub(crate) fn encryption_private_key(&self) -> x25519_dalek::StaticSecret {
-        x25519_dalek::StaticSecret::from(self.encryption_secret)
     }
 
     pub(crate) fn sign_bytes(&self, bytes: &[u8]) -> [u8; 64] {

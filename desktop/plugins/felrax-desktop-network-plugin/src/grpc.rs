@@ -1,23 +1,16 @@
 use crate::felrax_message::{
-    EncryptedPayload, Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
-    felrax_bus_client::FelraxBusClient,
+    Envelope, FetchPage, FetchRequest, ReplayCache, felrax_bus_client::FelraxBusClient,
 };
 
 use anyhow::{Context, Result};
 use prost::Message as _;
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
-const REPLAY_PAGE_SIZE: usize = 100;
 
 pub struct HistorySync {
     pub replay: Vec<Envelope>,
@@ -55,36 +48,7 @@ pub fn save_replay_cache(cache: &ReplayCache) {
 }
 
 pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
-    let mut plis = Vec::new();
-    let mut objects = Vec::new();
-    for envelope in envelopes {
-        if envelope
-            .body
-            .as_ref()
-            .and_then(|body| match body {
-                envelope::Body::Encrypted(payload) => Some(payload.expires_at != 0),
-                _ => None,
-            })
-            .unwrap_or(false)
-        {
-            plis.push(envelope);
-        } else {
-            objects.push(envelope);
-        }
-    }
-
-    let mut ordered = Vec::with_capacity(plis.len() + objects.len());
-    let mut pli = plis.into_iter();
-    let mut object = objects.into_iter();
-    loop {
-        let before = ordered.len();
-        ordered.extend(pli.by_ref().take(REPLAY_PAGE_SIZE));
-        ordered.extend(object.by_ref().take(REPLAY_PAGE_SIZE));
-        if ordered.len() == before {
-            break;
-        }
-    }
-    ordered
+    envelopes.into_iter().collect()
 }
 
 pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<HistorySync> {
@@ -98,8 +62,7 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
     if let Some(cache) = cached {
         let first = fetch_page(&mut client, cache.cursor, 0, false).await?;
         if first.store_id == cache.store_id {
-            let mut snapshot = snapshot_map(cache.snapshot);
-            let mut replay = HashMap::<Vec<u8>, Envelope>::new();
+            let mut replay = Vec::new();
             let mut scanned = 0;
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
@@ -107,7 +70,7 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
 
             loop {
                 scanned += page.items.len();
-                apply_forward_page(&mut snapshot, &mut replay, &page.items);
+                replay.extend(page.items.iter().filter_map(|item| item.envelope.clone()));
                 after = page.items.last().map(|item| item.cursor).unwrap_or(after);
                 if !page.has_more {
                     break;
@@ -119,10 +82,10 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
             let cache = ReplayCache {
                 store_id: page.store_id,
                 cursor: high_watermark,
-                snapshot: snapshot.into_values().collect(),
+                snapshot: Vec::new(),
             };
             return Ok(HistorySync {
-                replay: ordered_replay(replay.into_values()),
+                replay,
                 cache,
                 scanned,
             });
@@ -130,48 +93,33 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
         log::info!("server store changed; rebuilding replay cache");
     }
 
-    let mut before = 0;
-    let mut seen = HashSet::<Vec<u8>>::new();
-    let mut snapshot = HashMap::<Vec<u8>, Envelope>::new();
+    let mut after = 0;
+    let mut replay = Vec::new();
     let mut scanned = 0;
     let mut store_id = String::new();
     let mut high_watermark = 0;
 
     loop {
-        let page = fetch_page(&mut client, 0, before, true).await?;
+        let page = fetch_page(&mut client, after, 0, false).await?;
         if store_id.is_empty() {
             store_id = page.store_id.clone();
             high_watermark = page.high_watermark;
         }
         scanned += page.items.len();
-        for item in &page.items {
-            let Some(envelope) = item.envelope.as_ref() else {
-                continue;
-            };
-            let Some(payload) = encrypted_payload(envelope) else {
-                continue;
-            };
-            if payload.snapshot_key.is_empty() || !seen.insert(payload.snapshot_key.clone()) {
-                continue;
-            }
-            if payload.snapshot_visible && !expired(payload.expires_at) {
-                snapshot.insert(payload.snapshot_key.clone(), envelope.clone());
-            }
-        }
-        before = page.items.last().map(|item| item.cursor).unwrap_or(before);
+        replay.extend(page.items.iter().filter_map(|item| item.envelope.clone()));
+        after = page.items.last().map(|item| item.cursor).unwrap_or(after);
         if !page.has_more {
             break;
         }
     }
 
-    let replay = ordered_replay(snapshot.values().cloned());
     let cache = ReplayCache {
         store_id,
         cursor: high_watermark,
-        snapshot: snapshot.into_values().collect(),
+        snapshot: Vec::new(),
     };
     log::info!(
-        "scanned {} historical messages; replaying {} current map objects",
+        "scanned {} historical MLS messages; replaying {} messages",
         scanned,
         replay.len()
     );
@@ -194,60 +142,10 @@ async fn fetch_page(
             before_cursor,
             limit: FETCH_PAGE_SIZE,
             newest_first,
+            max_bytes: 256 * 1024,
         }))
         .await?
         .into_inner())
-}
-
-fn snapshot_map(envelopes: Vec<Envelope>) -> HashMap<Vec<u8>, Envelope> {
-    envelopes
-        .into_iter()
-        .filter_map(|envelope| {
-            let key = encrypted_payload(&envelope)?.snapshot_key.clone();
-            (!key.is_empty()).then_some((key, envelope))
-        })
-        .collect()
-}
-
-fn apply_forward_page(
-    snapshot: &mut HashMap<Vec<u8>, Envelope>,
-    replay: &mut HashMap<Vec<u8>, Envelope>,
-    items: &[StoredEnvelope],
-) {
-    for item in items {
-        let Some(envelope) = item.envelope.as_ref() else {
-            continue;
-        };
-        let Some(payload) = encrypted_payload(envelope) else {
-            continue;
-        };
-        if payload.snapshot_key.is_empty() {
-            continue;
-        }
-        let key = payload.snapshot_key.clone();
-        replay.insert(key.clone(), envelope.clone());
-        if payload.snapshot_visible && !expired(payload.expires_at) {
-            snapshot.insert(key, envelope.clone());
-        } else {
-            snapshot.remove(&key);
-        }
-    }
-}
-
-fn encrypted_payload(envelope: &Envelope) -> Option<&EncryptedPayload> {
-    match envelope.body.as_ref()? {
-        envelope::Body::Encrypted(payload) => Some(payload),
-        _ => None,
-    }
-}
-
-fn expired(expires_at: u64) -> bool {
-    expires_at != 0
-        && std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-            > expires_at
 }
 
 fn replay_cache_path() -> Option<PathBuf> {
@@ -284,53 +182,29 @@ fn replay_cache_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::felrax_message::Version;
+    use crate::felrax_message::{MlsMessageKind, MlsPayload, Version, envelope};
 
     fn snapshot_envelope(index: usize, keys: usize) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: format!("history-{index}").into_bytes(),
             group_id: vec![7; 16],
-            body: Some(envelope::Body::Encrypted(EncryptedPayload {
-                nonce: vec![0; 24],
-                ciphertext: vec![0; 32],
-                snapshot_key: (index % keys).to_le_bytes().to_vec(),
-                snapshot_visible: true,
-                expires_at: if index % 2 == 0 { u64::MAX } else { 0 },
+            body: Some(envelope::Body::Mls(MlsPayload {
+                kind: MlsMessageKind::MlsApplication as i32,
+                epoch: 1,
+                message: (index % keys).to_le_bytes().to_vec(),
+                target_device_id: String::new(),
+                welcome_metadata: None,
             })),
         }
     }
 
     #[test]
-    fn replay_order_prioritizes_pli_in_pages_of_one_hundred() {
+    fn replay_preserves_mls_ratchet_order() {
         let ordered = ordered_replay((0..450).map(|index| snapshot_envelope(index, 450)));
         assert_eq!(ordered.len(), 450);
-        assert!(
-            ordered[..100]
-                .iter()
-                .all(|envelope| encrypted_payload(envelope).unwrap().expires_at != 0)
-        );
-        assert!(
-            ordered[100..200]
-                .iter()
-                .all(|envelope| encrypted_payload(envelope).unwrap().expires_at == 0)
-        );
-    }
-
-    #[test]
-    #[ignore = "explicit million-message stress test"]
-    fn million_messages_compact_to_live_key_count() {
-        let mut seen = HashSet::new();
-        let mut snapshot = HashMap::new();
-        for index in (0..1_000_000).rev() {
-            let envelope = snapshot_envelope(index, 10_000);
-            let payload = encrypted_payload(&envelope).unwrap();
-            if seen.insert(payload.snapshot_key.clone()) {
-                snapshot.insert(payload.snapshot_key.clone(), envelope);
-            }
-        }
-        assert_eq!(seen.len(), 10_000);
-        assert_eq!(snapshot.len(), 10_000);
+        assert_eq!(ordered[0].transport_uid, b"history-0");
+        assert_eq!(ordered[449].transport_uid, b"history-449");
     }
 }
 

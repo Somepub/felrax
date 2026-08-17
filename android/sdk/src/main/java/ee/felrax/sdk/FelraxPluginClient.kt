@@ -82,8 +82,8 @@ class FelraxPluginClient private constructor(
     fun updateGroup(id: String, changes: JSONObject): JSONObject =
         request("updateGroup", JSONObject(changes.toString()).put("id", id)).getJSONObject("group")
     fun removeGroup(id: String) { request("removeGroup", JSONObject().put("id", id)) }
-    fun rotateGroupTrafficKey(id: String): JSONObject =
-        request("rotateGroupTrafficKey", JSONObject().put("id", id)).getJSONObject("group")
+    fun updateGroupEpoch(id: String): JSONObject =
+        request("updateGroupEpoch", JSONObject().put("id", id)).getJSONObject("group")
     fun listGroupMembers(id: String): JSONArray =
         request("listGroupMembers", JSONObject().put("id", id)).getJSONArray("members")
     fun removeGroupMember(id: String, deviceId: String): JSONObject =
@@ -94,8 +94,8 @@ class FelraxPluginClient private constructor(
     fun stageNearbyInvite(requestValue: JSONObject) {
         request("stageNearbyInvite", JSONObject().put("request", requestValue))
     }
-    fun acceptNearbyInvite(encryptedInvite: String): JSONObject =
-        request("acceptNearbyInvite", JSONObject().put("encryptedInvite", encryptedInvite))
+    fun acceptNearbyInvite(invite: JSONObject): JSONObject =
+        request("acceptNearbyInvite", JSONObject().put("request", invite))
             .getJSONObject("group")
     fun listGroupPresence(id: String): JSONArray =
         request("listGroupPresence", JSONObject().put("id", id)).getJSONArray("presence")

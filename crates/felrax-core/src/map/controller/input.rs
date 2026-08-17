@@ -19,7 +19,6 @@ use crate::{
 };
 use galileo::Map;
 use galileo_types::cartesian::Point2;
-use short_uuid::short;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
@@ -342,9 +341,35 @@ impl MapController {
             .get(&feature.uid)
             .map(|info| info.groups.clone())
             .unwrap_or_default();
+        let prior_feature = self
+            .map_state
+            .read()
+            .object_info
+            .read()
+            .get(&feature.uid)
+            .and_then(|info| match &info.payload {
+                MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                _ => None,
+            });
+        let position_only = prior_feature.as_ref().is_some_and(|prior| {
+            let mut prior_without_position = prior.clone();
+            prior_without_position.pos = feature.pos.clone();
+            prior_without_position == feature && prior.pos != feature.pos
+        });
         let identity = self.profile.read().identity.clone();
         let envelope_size = self.broadcast_to(&groups, |identity, group, sequence| {
-            EnvelopeBuilder::update_feature_command(identity, group, sequence, feature.clone())
+            if position_only && let Some(position) = feature.pos.as_ref() {
+                EnvelopeBuilder::move_feature_command(
+                    identity,
+                    group,
+                    sequence,
+                    feature.uid.clone(),
+                    position.lat,
+                    position.lon,
+                )
+            } else {
+                EnvelopeBuilder::update_feature_command(identity, group, sequence, feature.clone())
+            }
         });
         let info = MapObjectInfo::feature(
             feature.clone(),
@@ -614,7 +639,7 @@ impl MapController {
 
             ChatInput::SendMessage { to_uid, text } => {
                 let msg = ChatMessage {
-                    uid: short!().to_string(),
+                    uid: crate::envelope::random_object_id(),
                     text: text.clone(),
                     ts: now_ts().seconds as u64,
                     from_self: true,
@@ -709,6 +734,9 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 }
                 self.camera_stream_groups = groups;
+
+                #[cfg(not(target_os = "android"))]
+                let _ = (bitrate, iframe, front);
 
                 #[cfg(target_os = "android")]
                 {

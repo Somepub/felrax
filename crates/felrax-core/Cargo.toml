@@ -37,13 +37,13 @@ crossbeam-channel = "0.5.15"
 resvg = "0.47.0"
 tiny-skia = "0.12.0"
 short-uuid = "0.2.1"
-argon2 = "0.5.3"
 chacha20poly1305 = "0.10.1"
-blake2 = "0.10.6"
 base64 = "0.22"
 ed25519-dalek = { version = "2.2", features = ["rand_core"] }
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 zeroize = { version = "1.8", features = ["derive", "serde"] }
+mls-rs = { version = "0.55.3", default-features = false, features = ["std", "rfc_compliant", "tree_index", "prior_epoch"] }
+mls-rs-core = { version = "0.27.0", features = ["serde"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"
@@ -79,6 +79,7 @@ socket2 = "0.5"
 rust_h264 = "0.4"
 iroh = "1.0.0-rc.0"
 tokio = { workspace = true }
+mls-rs-crypto-rustcrypto = "0.22.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.114"
@@ -94,6 +95,7 @@ web-sys = { version = "0.3", features = [
     "Storage",
 ] }
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
+mls-rs-crypto-rustcrypto = { version = "0.22.1", default-features = false, features = ["browser"] }
 
 [build-dependencies]
 prost-build = "0.14.3"

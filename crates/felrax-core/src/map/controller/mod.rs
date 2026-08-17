@@ -7,22 +7,19 @@ mod network;
 
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
-    envelope::{EnvelopeBuilder, ReplayGuard, encrypt_group_envelope},
+    envelope::{EnvelopeBuilder, ReplayGuard},
     felrax_message::{
-        ChatMessage, EncryptedEnvelopeContent, Feature, StreamAnnounce, StreamTransport, Version,
+        ApplicationContent, ChatMessage, Feature, MlsMessageKind, StreamAnnounce, StreamTransport,
         WebRtcSignal, command::Cmd,
     },
-    group::GroupId,
+    group::{self, GroupId},
     map::{
         LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
-    network::{
-        bus::{PublishObserver, PublishUpdateKind},
-        publish, publish_tracked,
-    },
+    network::bus::{PublishObserver, PublishUpdateKind},
     platform::gps::{GpsLocation, GpsOrigin},
     profile::{Identity, ProfileHandle, ProfileStoreHandle},
     time::now_ts,
@@ -36,7 +33,6 @@ pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, Maint
 pub use network::NetworkReceiver;
 use prost::Message as _;
 use std::collections::VecDeque;
-use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -412,7 +408,7 @@ impl MapController {
 
     pub fn broadcast_to<F>(&self, groups: &[GroupId], build: F) -> usize
     where
-        F: FnMut(&Identity, GroupId, u64) -> EncryptedEnvelopeContent,
+        F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
     {
         self.broadcast_to_tracked(groups, None, build)
     }
@@ -424,31 +420,35 @@ impl MapController {
         mut build: F,
     ) -> usize
     where
-        F: FnMut(&Identity, GroupId, u64) -> EncryptedEnvelopeContent,
+        F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
     {
         let profile = self.profile.read();
         let destinations = groups
             .iter()
             .filter_map(|group_id| {
-                profile.groups.send_group(*group_id).map(|group| {
-                    (
-                        group.id,
-                        group.name.clone(),
-                        Zeroizing::new(group.encryption_secret().to_owned()),
-                    )
-                })
+                profile
+                    .groups
+                    .send_group(*group_id)
+                    .map(|group| (group.id, group.name.clone(), group.key_epoch))
             })
             .collect::<Vec<_>>();
         let identity = profile.identity.clone();
         drop(profile);
 
         let mut envelope_size = 0;
-        for (group, group_name, passphrase) in destinations {
+        for (group, group_name, epoch) in destinations {
             let sequence = self.profile_store.next_sequence();
             let content = build(&identity, group, sequence);
             let summary = command_log_summary(&content);
-            match encrypt_group_envelope(content, Version::Version1.into(), group, &passphrase) {
-                Ok(envelope) => {
+            let policy = command_publish_policy(&content, group);
+            let plaintext = content.encode_to_vec();
+            let encrypted = self.profile_store.edit(|profile| {
+                group::mls::encrypt_application_message(&mut profile.identity, group, &plaintext)
+            });
+            match encrypted {
+                Ok(message) => {
+                    let envelope =
+                        EnvelopeBuilder::mls(group, MlsMessageKind::MlsApplication, epoch, message);
                     envelope_size = envelope.encoded_len();
                     log::debug!(
                         "Network send direction=outbound {} group=\"{}\" message={} sequence={} bytes={}",
@@ -459,9 +459,14 @@ impl MapController {
                         envelope_size
                     );
                     if let Some(publication) = publication {
-                        publish_tracked(envelope, publication.clone(), group);
+                        crate::network::publish_tracked_with_policy(
+                            envelope,
+                            publication.clone(),
+                            group,
+                            policy,
+                        );
                     } else {
-                        publish(envelope);
+                        crate::network::publish_with_policy(envelope, policy);
                     }
                 }
                 Err(error) => {
@@ -474,7 +479,7 @@ impl MapController {
                         publication.update(
                             group,
                             PublishUpdateKind::Failed {
-                                reason: format!("encryption failed: {error}"),
+                                reason: format!("MLS encryption failed: {error}"),
                             },
                         );
                     }
@@ -485,7 +490,54 @@ impl MapController {
     }
 }
 
-fn command_log_summary(content: &EncryptedEnvelopeContent) -> String {
+fn command_publish_policy(
+    content: &ApplicationContent,
+    group_id: GroupId,
+) -> crate::network::bus::PublishPolicy {
+    use crate::network::bus::PublishPolicy;
+
+    let Some(cmd) = content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    else {
+        return PublishPolicy::default();
+    };
+    let group = crate::group::encode_group_id(group_id);
+    match cmd {
+        Cmd::UpdatePli(update) => PublishPolicy {
+            coalesce_key: Some((group, b"pli".to_vec())),
+            expires_at: update
+                .location
+                .as_ref()
+                .map_or(content.sent_at, |location| location.ts)
+                .saturating_add(180),
+        },
+        Cmd::MoveFeature(moved) => PublishPolicy {
+            coalesce_key: Some((group, format!("move:{}", moved.uid).into_bytes())),
+            expires_at: content.sent_at.saturating_add(10 * 60),
+        },
+        Cmd::PublishWebrtcSignal(signal) => PublishPolicy {
+            coalesce_key: signal.signal.as_ref().map(|signal| {
+                (
+                    group,
+                    format!("webrtc:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
+                )
+            }),
+            expires_at: content.sent_at.saturating_add(60),
+        },
+        Cmd::UpdateStream(stream) => PublishPolicy {
+            coalesce_key: stream
+                .stream
+                .as_ref()
+                .map(|stream| (group, format!("stream:{}", stream.stream_uid).into_bytes())),
+            expires_at: 0,
+        },
+        _ => PublishPolicy::default(),
+    }
+}
+
+fn command_log_summary(content: &ApplicationContent) -> String {
     match content
         .command
         .as_ref()
@@ -496,7 +548,7 @@ fn command_log_summary(content: &EncryptedEnvelopeContent) -> String {
             |feature| {
                 format!(
                     "action=add kind={} object={}",
-                    feature_kind(feature),
+                    feature_kind(&crate::envelope::builder::expand_feature(feature.clone())),
                     short_id(&feature.uid)
                 )
             },
@@ -506,7 +558,7 @@ fn command_log_summary(content: &EncryptedEnvelopeContent) -> String {
             |feature| {
                 format!(
                     "action=update kind={} object={}",
-                    feature_kind(feature),
+                    feature_kind(&crate::envelope::builder::expand_feature(feature.clone())),
                     short_id(&feature.uid)
                 )
             },
@@ -515,13 +567,17 @@ fn command_log_summary(content: &EncryptedEnvelopeContent) -> String {
             format!("action=remove object={}", short_id(&remove.uid))
         }
         Some(Cmd::UpdatePli(update)) => update.location.as_ref().map_or_else(
-            || "action=update kind=pli callsign=missing".to_owned(),
-            |pli| format!("action=update kind=pli callsign=\"{}\"", pli.callsign),
+            || "action=update kind=pli location=missing".to_owned(),
+            |_| "action=update kind=pli".to_owned(),
         ),
         Some(Cmd::SendChatMessage(_)) => "action=send kind=chat".to_owned(),
         Some(Cmd::SendPicture(_)) => "action=send kind=picture".to_owned(),
         Some(Cmd::UpdateStream(_)) => "action=update kind=camera-stream".to_owned(),
         Some(Cmd::PublishWebrtcSignal(_)) => "action=send kind=webrtc-signal".to_owned(),
+        Some(Cmd::SetGroupMemberRole(_)) => "action=update kind=group-role".to_owned(),
+        Some(Cmd::MoveFeature(moved)) => {
+            format!("action=move kind=feature object={}", short_id(&moved.uid))
+        }
         None => "action=send kind=unknown".to_owned(),
     }
 }

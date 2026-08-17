@@ -13,11 +13,11 @@ pub mod felrax_sdk {
     include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
 }
 
-use crate::felrax_message::{Envelope, ReplayStatus, Version, envelope};
 use crate::felrax_discovery::{
-    DeviceAnnouncement, DiscoveryPacket, GroupKeyPackage, GroupPresence, NearbyInvite,
+    DeviceAnnouncement, DiscoveryGroupMember, DiscoveryPacket, GroupPresence, NearbyInvite,
     discovery_packet,
 };
+use crate::felrax_message::{Envelope, ReplayStatus, Version, envelope};
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossbeam_channel::bounded;
@@ -40,7 +40,7 @@ use tokio::sync::mpsc;
 
 fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
     match env.body.as_ref() {
-        Some(envelope::Body::Encrypted(_) | envelope::Body::ReplayStatus(_)) => {
+        Some(envelope::Body::Mls(_) | envelope::Body::ReplayStatus(_)) => {
             if to_sdk.send(env).is_err() {
                 log::error!("sdk receiver dropped");
             }
@@ -91,10 +91,7 @@ pub struct Sdk {
 
 enum SdkEvent {
     Network(Envelope),
-    NearbyInvite {
-        discovery_id: String,
-        encrypted_invite: String,
-    },
+    NearbyInvite(PluginNearbyInvite),
     Other,
 }
 
@@ -107,6 +104,7 @@ struct PluginNearbyDevice {
     signing_public_key: [u8; 32],
     encryption_public_key: [u8; 32],
     capabilities: Vec<String>,
+    mls_key_package: Vec<u8>,
     expires_at: u64,
     signature: Vec<u8>,
 }
@@ -114,6 +112,7 @@ struct PluginNearbyDevice {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginGroupPresence {
+    #[serde(with = "group_id_serde")]
     group_id: u128,
     device_id: String,
     display_name: String,
@@ -129,12 +128,55 @@ struct PluginGroupPresence {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PluginGroupKeyPackage {
+struct PluginNearbyInvite {
+    request_id: String,
+    discovery_id: String,
+    #[serde(with = "group_id_serde")]
+    group_id: u128,
+    commit: Vec<u8>,
+    welcome: Vec<u8>,
+    group_name: String,
+    owner_device_id: String,
+    members: std::collections::BTreeMap<String, PluginGroupMember>,
+    sender_device_id: String,
+    sender_signing_public_key: [u8; 32],
+    signature: Vec<u8>,
+}
+
+mod group_id_serde {
+    use serde::{Deserialize as _, Deserializer, Serializer, de::Error as _};
+
+    pub fn serialize<S>(group_id: &u128, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&format!("{group_id:032x}"))
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<u128, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        u128::from_str_radix(value.trim_start_matches("0x"), 16)
+            .map_err(|_| D::Error::custom("invalid hexadecimal group ID"))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginGroupMember {
     device_id: String,
-    epoch: u64,
-    ephemeral_public_key: [u8; 32],
-    nonce: [u8; 24],
-    ciphertext: Vec<u8>,
+    display_name: String,
+    signing_public_key: [u8; 32],
+    encryption_public_key: [u8; 32],
+    role: String,
+    joined_at: u64,
+    #[serde(default)]
+    revoked_at: Option<u64>,
+    #[serde(default)]
+    last_seen: Option<u64>,
+    status: String,
 }
 
 impl From<PluginNearbyDevice> for DeviceAnnouncement {
@@ -146,6 +188,7 @@ impl From<PluginNearbyDevice> for DeviceAnnouncement {
             signing_public_key: device.signing_public_key.to_vec(),
             encryption_public_key: device.encryption_public_key.to_vec(),
             capabilities: device.capabilities,
+            mls_key_package: device.mls_key_package,
             expires_at: device.expires_at,
             signature: device.signature,
         }
@@ -166,6 +209,7 @@ impl TryFrom<DeviceAnnouncement> for PluginNearbyDevice {
                 "encryption public key",
             )?,
             capabilities: device.capabilities,
+            mls_key_package: device.mls_key_package,
             expires_at: device.expires_at,
             signature: device.signature,
         })
@@ -213,31 +257,87 @@ impl TryFrom<GroupPresence> for PluginGroupPresence {
     }
 }
 
-fn key_package_to_proto(group_id: u128, package: PluginGroupKeyPackage) -> GroupKeyPackage {
-    GroupKeyPackage {
-        group_id: group_id.to_be_bytes().to_vec(),
-        device_id: package.device_id,
-        epoch: package.epoch,
-        ephemeral_public_key: package.ephemeral_public_key.to_vec(),
-        nonce: package.nonce.to_vec(),
-        ciphertext: package.ciphertext,
+fn invite_to_proto(invite: PluginNearbyInvite) -> NearbyInvite {
+    NearbyInvite {
+        discovery_id: invite.discovery_id,
+        group_id: invite.group_id.to_be_bytes().to_vec(),
+        commit: invite.commit,
+        welcome: invite.welcome,
+        group_name: invite.group_name,
+        owner_device_id: invite.owner_device_id,
+        members: invite
+            .members
+            .into_values()
+            .map(|member| DiscoveryGroupMember {
+                device_id: member.device_id,
+                display_name: member.display_name,
+                signing_public_key: member.signing_public_key.to_vec(),
+                encryption_public_key: member.encryption_public_key.to_vec(),
+                role: match member.role.as_str() {
+                    "owner" => 1,
+                    "admin" => 2,
+                    "observer" => 4,
+                    _ => 3,
+                },
+                joined_at: member.joined_at,
+            })
+            .collect(),
+        sender_device_id: invite.sender_device_id,
+        sender_signing_public_key: invite.sender_signing_public_key.to_vec(),
+        signature: invite.signature,
     }
 }
 
-fn key_package_from_proto(package: GroupKeyPackage) -> Result<(u128, PluginGroupKeyPackage)> {
-    Ok((
-        u128::from_be_bytes(fixed_bytes(package.group_id, "group ID")?),
-        PluginGroupKeyPackage {
-            device_id: package.device_id,
-            epoch: package.epoch,
-            ephemeral_public_key: fixed_bytes(
-                package.ephemeral_public_key,
-                "ephemeral public key",
-            )?,
-            nonce: fixed_bytes(package.nonce, "key-package nonce")?,
-            ciphertext: package.ciphertext,
-        },
-    ))
+fn invite_from_proto(invite: NearbyInvite) -> Result<PluginNearbyInvite> {
+    let members = invite
+        .members
+        .into_iter()
+        .map(|member| {
+            let device_id = member.device_id.clone();
+            Ok((
+                device_id,
+                PluginGroupMember {
+                    device_id: member.device_id,
+                    display_name: member.display_name,
+                    signing_public_key: fixed_bytes(
+                        member.signing_public_key,
+                        "signing public key",
+                    )?,
+                    encryption_public_key: fixed_bytes(
+                        member.encryption_public_key,
+                        "encryption public key",
+                    )?,
+                    role: match member.role {
+                        1 => "owner",
+                        2 => "admin",
+                        4 => "observer",
+                        _ => "member",
+                    }
+                    .to_owned(),
+                    joined_at: member.joined_at,
+                    revoked_at: None,
+                    last_seen: None,
+                    status: "active".to_owned(),
+                },
+            ))
+        })
+        .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
+    Ok(PluginNearbyInvite {
+        request_id: format!("lan-invite-{}", uuid::Uuid::new_v4()),
+        discovery_id: invite.discovery_id,
+        group_id: u128::from_be_bytes(fixed_bytes(invite.group_id, "group ID")?),
+        commit: invite.commit,
+        welcome: invite.welcome,
+        group_name: invite.group_name,
+        owner_device_id: invite.owner_device_id,
+        members,
+        sender_device_id: invite.sender_device_id,
+        sender_signing_public_key: fixed_bytes(
+            invite.sender_signing_public_key,
+            "invite sender signing public key",
+        )?,
+        signature: invite.signature,
+    })
 }
 
 fn fixed_bytes<const N: usize>(bytes: Vec<u8>, label: &str) -> Result<[u8; N]> {
@@ -272,7 +372,7 @@ impl LanDiscovery {
     fn tick(&mut self, sdk: &mut Sdk) {
         if self
             .last_announcement
-            .is_none_or(|last| last.elapsed() >= Duration::from_secs(30))
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(60))
         {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -290,9 +390,9 @@ impl LanDiscovery {
                 .and_then(|result| result.get("device"))
             {
                 match serde_json::from_value::<PluginNearbyDevice>(device.clone()) {
-                    Ok(device) => self.broadcast(discovery_packet::Body::Announcement(
-                        device.into(),
-                    )),
+                    Ok(device) => {
+                        self.broadcast(discovery_packet::Body::Announcement(device.into()))
+                    }
                     Err(error) => log::warn!("invalid discovery announcement from core: {error}"),
                 }
                 self.last_announcement = Some(Instant::now());
@@ -321,40 +421,10 @@ impl LanDiscovery {
                             .flatten()
                         {
                             match serde_json::from_value::<PluginGroupPresence>(presence.clone()) {
-                                Ok(presence) => self.broadcast(
-                                    discovery_packet::Body::Presence(presence.into()),
-                                ),
+                                Ok(presence) => self
+                                    .broadcast(discovery_packet::Body::Presence(presence.into())),
                                 Err(error) => {
                                     log::warn!("invalid Group presence from core: {error}")
-                                }
-                            }
-                        }
-                    }
-                    if let Ok(response) = sdk.request(serde_json::json!({
-                        "requestId": format!("key-packages-{}-{}", id, now),
-                        "sessionId": sdk.session_id,
-                        "type": "listPendingGroupKeyPackages",
-                        "id": id
-                    })) {
-                        for package in response["result"]["packages"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                        {
-                            let parsed = (
-                                u128::from_str_radix(id, 16),
-                                serde_json::from_value::<PluginGroupKeyPackage>(package.clone()),
-                            );
-                            match parsed {
-                                (Ok(group_id), Ok(package)) => self.broadcast(
-                                    discovery_packet::Body::KeyPackage(key_package_to_proto(
-                                        group_id, package,
-                                    )),
-                                ),
-                                (group_id, package) => {
-                                    log::warn!(
-                                        "invalid Group key package from core: group={group_id:?}, package={package:?}"
-                                    )
                                 }
                             }
                         }
@@ -404,16 +474,19 @@ impl LanDiscovery {
             Some(discovery_packet::Body::Invite(invite))
                 if invite.discovery_id == self.discovery_id =>
             {
-                let _ = sdk.request(serde_json::json!({
-                    "requestId": format!("accept-invite-{}", uuid::Uuid::new_v4()),
-                    "sessionId": sdk.session_id,
-                    "type": "stageNearbyInvite",
-                    "request": {
-                        "requestId": format!("lan-invite-{}", uuid::Uuid::new_v4()),
-                        "discoveryId": invite.discovery_id,
-                        "encryptedInvite": invite.encrypted_invite
+                match invite_from_proto(invite).and_then(|request| {
+                    serde_json::to_value(request).context("failed to encode MLS invite")
+                }) {
+                    Ok(request) => {
+                        let _ = sdk.request(serde_json::json!({
+                            "requestId": format!("accept-invite-{}", uuid::Uuid::new_v4()),
+                            "sessionId": sdk.session_id,
+                            "type": "stageNearbyInvite",
+                            "request": request
+                        }));
                     }
-                }));
+                    Err(error) => log::debug!("invalid MLS nearby invite: {error}"),
+                }
             }
             Some(discovery_packet::Body::Presence(presence)) => {
                 match PluginGroupPresence::try_from(presence).and_then(|presence| {
@@ -428,26 +501,6 @@ impl LanDiscovery {
                         }));
                     }
                     Err(error) => log::debug!("invalid Group presence packet: {error}"),
-                }
-            }
-            Some(discovery_packet::Body::KeyPackage(package)) => {
-                match key_package_from_proto(package).and_then(|(group_id, package)| {
-                    Ok((
-                        format!("{group_id:032x}"),
-                        serde_json::to_value(package)
-                            .context("failed to encode Group key package")?,
-                    ))
-                }) {
-                    Ok((group_id, package)) => {
-                        let _ = sdk.request(serde_json::json!({
-                            "requestId": format!("apply-key-package-{}", uuid::Uuid::new_v4()),
-                            "sessionId": sdk.session_id,
-                            "type": "applyGroupKeyPackage",
-                            "id": group_id,
-                            "package": package
-                        }));
-                    }
-                    Err(error) => log::debug!("invalid Group key package packet: {error}"),
                 }
             }
             _ => {}
@@ -546,16 +599,9 @@ impl Sdk {
                 let event: serde_json::Value =
                     serde_json::from_slice(&bytes).context("invalid plugin event")?;
                 if event["type"].as_str() == Some("nearbyInviteRequested") {
-                    return Ok(Some(SdkEvent::NearbyInvite {
-                        discovery_id: event["request"]["discoveryId"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        encrypted_invite: event["request"]["encryptedInvite"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                    }));
+                    let invite = serde_json::from_value(event["request"].clone())
+                        .context("invalid MLS nearby invite event")?;
+                    return Ok(Some(SdkEvent::NearbyInvite(invite)));
                 }
                 if event["type"].as_str() != Some("networkEnvelope") {
                     return Ok(Some(SdkEvent::Other));
@@ -685,15 +731,11 @@ fn start_sdk_thread(
                             }
                             did_work = true;
                         }
-                        Ok(Some(SdkEvent::NearbyInvite {
-                            discovery_id,
-                            encrypted_invite,
-                        })) => {
+                        Ok(Some(SdkEvent::NearbyInvite(invite))) => {
                             if let Some(lan) = lan.as_ref() {
-                                lan.broadcast(discovery_packet::Body::Invite(NearbyInvite {
-                                    discovery_id,
-                                    encrypted_invite,
-                                }));
+                                lan.broadcast(discovery_packet::Body::Invite(invite_to_proto(
+                                    invite,
+                                )));
                             }
                             did_work = true;
                         }
@@ -807,7 +849,7 @@ async fn main() -> Result<()> {
                     "Host outbound message={} body={}",
                     short_message_id(&evt.transport_uid),
                     match evt.body.as_ref() {
-                        Some(envelope::Body::Encrypted(_)) => "encrypted",
+                        Some(envelope::Body::Mls(_)) => "mls",
                         Some(envelope::Body::ReplayStatus(_)) => "replay-status",
                         Some(envelope::Body::Ack(_)) => "ack",
                         None => "none",
@@ -913,6 +955,7 @@ mod tests {
             signing_public_key: [1; 32],
             encryption_public_key: [2; 32],
             capabilities: vec!["network".to_owned()],
+            mls_key_package: vec![9, 8, 7],
             expires_at: 42,
             signature: vec![3; 64],
         };

@@ -15,7 +15,6 @@ use galileo::{
 };
 use galileo_types::cartesian::Point2;
 use parking_lot::RwLock;
-use short_uuid::short;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -181,7 +180,7 @@ pub fn finish_graphic_placement(
     };
     dispatcher.dispatch_feature(FeatureInput::Add {
         feature: Feature {
-            uid: short!().to_string(),
+            uid: crate::envelope::random_object_id(),
             pos: Some(first_point),
             geom: Some(Geom::Milgraphic(MilGraphic {
                 sidc,

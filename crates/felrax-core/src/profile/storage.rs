@@ -41,9 +41,7 @@ struct SequenceState {
 }
 
 impl Drop for ProfileStore {
-    fn drop(&mut self) {
-        crate::envelope::clear_group_key_cache();
-    }
+    fn drop(&mut self) {}
 }
 
 enum ProfileStoreBackend {
@@ -86,8 +84,6 @@ impl ProfileStore {
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
-        profile.groups.migrate(&profile.identity);
-        profile.groups.ensure_dev_group(&profile.identity);
         let sequence = reserve_sequence_block(&mut profile);
 
         let store = Self {
@@ -112,8 +108,6 @@ impl ProfileStore {
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
-        profile.groups.migrate(&profile.identity);
-        profile.groups.ensure_dev_group(&profile.identity);
         let sequence = reserve_sequence_block(&mut profile);
 
         let store = Self {
@@ -272,7 +266,7 @@ mod tests {
         let original_uid = store.profile().read().identity.uid.clone();
         let first_sequence = store.next_sequence();
         store.edit(|profile| {
-            profile.groups.add("Alpha", &profile.identity);
+            profile.groups.add("Alpha", &mut profile.identity).unwrap();
         });
         let protected = fs::read(directory.join("profile.enc")).unwrap();
         assert!(!String::from_utf8_lossy(&protected).contains("correct horse battery staple"));

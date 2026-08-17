@@ -1,0 +1,29 @@
+syntax = "proto3";
+package felrax_message;
+
+option java_multiple_files = false;
+option java_outer_classname = "FelraxGroup";
+option java_package = "felrax_message";
+
+message GroupWelcomeMetadata {
+  string name = 1;
+  string owner_device_id = 2;
+  repeated GroupMemberMetadata members = 3;
+}
+
+message GroupMemberMetadata {
+  string device_id = 1;
+  string display_name = 2;
+  bytes signing_public_key = 3;
+  bytes encryption_public_key = 4;
+  GroupMemberRole role = 5;
+  uint64 joined_at = 6;
+}
+
+enum GroupMemberRole {
+  GROUP_MEMBER_ROLE_UNSPECIFIED = 0;
+  GROUP_OWNER = 1;
+  GROUP_ADMIN = 2;
+  GROUP_MEMBER = 3;
+  GROUP_OBSERVER = 4;
+}

@@ -1,6 +1,6 @@
-pub mod plugins;
 pub mod gps;
 pub mod ipc;
+pub mod plugins;
 mod runtime;
 pub mod secure_storage;
 

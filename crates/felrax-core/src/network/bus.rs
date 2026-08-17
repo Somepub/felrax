@@ -88,6 +88,7 @@ struct Inner {
     transports: Mutex<TransportState>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
+    pending_mls_commits: Mutex<HashMap<Vec<u8>, Vec<u8>>>,
 }
 
 #[derive(Default)]
@@ -103,6 +104,12 @@ struct QueuedEnvelope {
     tracking: Option<(PublishObserver, crate::group::GroupId)>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct PublishPolicy {
+    pub coalesce_key: Option<(Vec<u8>, Vec<u8>)>,
+    pub expires_at: u64,
+}
+
 impl NetworkBus {
     pub fn new() -> Self {
         let (tx_inbound, rx_inbound) = bounded::<Envelope>(INBOUND_CAPACITY);
@@ -113,6 +120,7 @@ impl NetworkBus {
                 transports: Mutex::new(TransportState::default()),
                 on_wake: RwLock::new(None),
                 replay_status: RwLock::new(ReplayStatus::default()),
+                pending_mls_commits: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -152,7 +160,7 @@ impl NetworkBus {
     }
 
     pub fn receive_bytes(&self, bytes: &[u8]) -> Vec<u8> {
-        let env = match self.decode_envelope(bytes) {
+        let mut env = match self.decode_envelope(bytes) {
             Ok(env) => env,
             Err(err) => {
                 log::error!("Failed to decode envelope: {err}");
@@ -175,8 +183,21 @@ impl NetworkBus {
             );
         }
 
+        if let Some(envelope::Body::Ack(ack)) = env.body.as_ref()
+            && let Some(group_id) = self.inner.pending_mls_commits.lock().remove(&ack.uid)
+        {
+            env.group_id = group_id;
+        }
+        if matches!(env.body.as_ref(), Some(envelope::Body::Mls(_))) {
+            self.inner
+                .pending_mls_commits
+                .lock()
+                .remove(&env.transport_uid);
+        }
+
         match env.body.as_ref() {
-            Some(envelope::Body::Encrypted(_)) => {}
+            Some(envelope::Body::Mls(_)) => {}
+            Some(envelope::Body::Ack(_)) => {}
             Some(envelope::Body::ReplayStatus(status)) => {
                 *self.inner.replay_status.write() = status.clone()
             }
@@ -261,7 +282,7 @@ impl NetworkBus {
     }
 
     pub fn send_envelope(&self, env: Envelope) -> PublishDisposition {
-        self.send_envelope_tracked(env, None)
+        self.send_envelope_with_policy(env, None, PublishPolicy::default())
     }
 
     pub fn send_envelope_tracked(
@@ -269,6 +290,25 @@ impl NetworkBus {
         env: Envelope,
         tracking: Option<(PublishObserver, crate::group::GroupId)>,
     ) -> PublishDisposition {
+        self.send_envelope_with_policy(env, tracking, PublishPolicy::default())
+    }
+
+    pub fn send_envelope_with_policy(
+        &self,
+        env: Envelope,
+        tracking: Option<(PublishObserver, crate::group::GroupId)>,
+        policy: PublishPolicy,
+    ) -> PublishDisposition {
+        if matches!(
+            env.body.as_ref(),
+            Some(envelope::Body::Mls(payload))
+                if payload.kind == crate::felrax_message::MlsMessageKind::MlsCommit as i32
+        ) {
+            self.inner
+                .pending_mls_commits
+                .lock()
+                .insert(env.transport_uid.clone(), env.group_id.clone());
+        }
         log::trace!(
             "Core publishing message={} group={} body={}",
             short_binary_id(&env.transport_uid),
@@ -286,7 +326,7 @@ impl NetworkBus {
                 return PublishDisposition::Failed;
             }
         };
-        let queued = queued_envelope(&env, bytes.clone(), tracking);
+        let queued = queued_envelope(bytes.clone(), tracking, policy);
         let mut state = self.inner.transports.lock();
         let mut delivered = 0;
         state
@@ -310,31 +350,31 @@ impl NetworkBus {
 }
 
 fn queued_envelope(
-    env: &Envelope,
     bytes: Vec<u8>,
     tracking: Option<(PublishObserver, crate::group::GroupId)>,
+    policy: PublishPolicy,
 ) -> QueuedEnvelope {
-    let (snapshot_key, expires_at) = match env.body.as_ref() {
-        Some(envelope::Body::Encrypted(payload)) if !payload.snapshot_key.is_empty() => (
-            Some((env.group_id.clone(), payload.snapshot_key.clone())),
-            payload.expires_at,
-        ),
-        Some(envelope::Body::Encrypted(payload)) => (None, payload.expires_at),
-        _ => (None, 0),
-    };
     QueuedEnvelope {
         bytes,
-        snapshot_key,
-        expires_at,
+        snapshot_key: policy.coalesce_key,
+        expires_at: policy.expires_at,
         tracking,
     }
 }
 
 fn enqueue_smart(
     outbox: &mut VecDeque<QueuedEnvelope>,
-    queued: QueuedEnvelope,
+    mut queued: QueuedEnvelope,
 ) -> PublishDisposition {
     remove_expired(outbox);
+    let now = now_ts().seconds.max(0) as u64;
+    if queued.expires_at != 0 && queued.expires_at < now {
+        notify_failed(
+            queued.tracking.take(),
+            "queued envelope already expired".to_owned(),
+        );
+        return PublishDisposition::Failed;
+    }
     if let Some(key) = queued.snapshot_key.as_ref()
         && let Some(existing) = outbox
             .iter_mut()
@@ -395,7 +435,7 @@ fn notify_failed(tracking: Option<(PublishObserver, crate::group::GroupId)>, rea
 fn body_kind(env: &Envelope) -> &'static str {
     match env.body.as_ref() {
         Some(envelope::Body::Ack(_)) => "ack",
-        Some(envelope::Body::Encrypted(_)) => "encrypted",
+        Some(envelope::Body::Mls(_)) => "mls",
         Some(envelope::Body::ReplayStatus(_)) => "replay_status",
         None => "none",
     }
@@ -404,27 +444,27 @@ fn body_kind(env: &Envelope) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::felrax_message::{EncryptedPayload, Version};
+    use crate::felrax_message::{MlsMessageKind, MlsPayload, Version};
 
-    fn encrypted(uid: &str, snapshot: u8) -> Envelope {
+    fn mls(uid: &str, marker: u8) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: uid.as_bytes().to_vec(),
             group_id: encode_group_id(42),
-            body: Some(envelope::Body::Encrypted(EncryptedPayload {
-                nonce: vec![1; 24],
-                ciphertext: vec![2; 32],
-                snapshot_key: vec![snapshot; 16],
-                snapshot_visible: true,
-                expires_at: 0,
+            body: Some(envelope::Body::Mls(MlsPayload {
+                kind: MlsMessageKind::MlsApplication as i32,
+                epoch: 1,
+                message: vec![marker],
+                target_device_id: String::new(),
+                welcome_metadata: None,
             })),
         }
     }
 
     #[test]
-    fn encrypted_plugin_envelope_reaches_inbound_queue() {
+    fn mls_plugin_envelope_reaches_inbound_queue() {
         let bus = NetworkBus::new();
-        let envelope = encrypted("encrypted-test", 3);
+        let envelope = mls("mls-test", 3);
         let ack =
             Envelope::decode(bus.receive_bytes(&envelope.encode_to_vec()).as_slice()).unwrap();
         assert!(matches!(
@@ -437,10 +477,7 @@ mod tests {
     #[test]
     fn publish_waits_for_transport_and_drains_on_registration() {
         let bus = NetworkBus::new();
-        assert_eq!(
-            bus.send_envelope(encrypted("one", 1)),
-            PublishDisposition::Queued
-        );
+        assert_eq!(bus.send_envelope(mls("one", 1)), PublishDisposition::Queued);
         assert_eq!(bus.transport_status().pending_envelopes, 1);
         let transport = bus.register_transport(7);
         assert!(transport.try_recv().is_ok());
@@ -454,29 +491,12 @@ mod tests {
     }
 
     #[test]
-    fn pending_snapshots_are_coalesced() {
-        let bus = NetworkBus::new();
-        assert_eq!(
-            bus.send_envelope(encrypted("old", 1)),
-            PublishDisposition::Queued
-        );
-        assert_eq!(
-            bus.send_envelope(encrypted("new", 1)),
-            PublishDisposition::Coalesced
-        );
-        assert_eq!(bus.transport_status().pending_envelopes, 1);
-        let transport = bus.register_transport(9);
-        let delivered = Envelope::decode(transport.try_recv().unwrap().as_slice()).unwrap();
-        assert_eq!(delivered.transport_uid, b"new");
-    }
-
-    #[test]
     fn tracked_publish_transitions_from_queued_to_dispatched() {
         let bus = NetworkBus::new();
         let (updates_tx, updates_rx) = crossbeam_channel::unbounded();
         let observer = PublishObserver::new("operation-1", "object-1", updates_tx);
         assert_eq!(
-            bus.send_envelope_tracked(encrypted("one", 1), Some((observer, 42))),
+            bus.send_envelope_tracked(mls("one", 1), Some((observer, 42))),
             PublishDisposition::Queued
         );
         assert_eq!(
@@ -493,25 +513,30 @@ mod tests {
     }
 
     #[test]
-    fn coalescing_fails_superseded_operation_and_tracks_replacement() {
+    fn transient_updates_coalesce_and_expired_updates_are_rejected() {
         let bus = NetworkBus::new();
-        let (updates_tx, updates_rx) = crossbeam_channel::unbounded();
-        let old = PublishObserver::new("old-operation", "object-1", updates_tx.clone());
-        let new = PublishObserver::new("new-operation", "object-1", updates_tx);
-        bus.send_envelope_tracked(encrypted("old", 1), Some((old, 42)));
+        let policy = PublishPolicy {
+            coalesce_key: Some((encode_group_id(42), b"pli".to_vec())),
+            expires_at: now_ts().seconds.max(0) as u64 + 60,
+        };
         assert_eq!(
-            updates_rx.try_recv().unwrap().kind,
-            PublishUpdateKind::Queued
+            bus.send_envelope_with_policy(mls("one", 1), None, policy.clone()),
+            PublishDisposition::Queued
         );
-        bus.send_envelope_tracked(encrypted("new", 1), Some((new, 42)));
-        let superseded = updates_rx.try_recv().unwrap();
-        assert_eq!(superseded.operation_id, "old-operation");
-        assert!(matches!(
-            superseded.kind,
-            PublishUpdateKind::Failed { ref reason } if reason.contains("superseded")
-        ));
-        let replacement = updates_rx.try_recv().unwrap();
-        assert_eq!(replacement.operation_id, "new-operation");
-        assert_eq!(replacement.kind, PublishUpdateKind::Queued);
+        assert_eq!(
+            bus.send_envelope_with_policy(mls("two", 2), None, policy),
+            PublishDisposition::Coalesced
+        );
+        assert_eq!(bus.transport_status().pending_envelopes, 1);
+
+        let expired = PublishPolicy {
+            coalesce_key: None,
+            expires_at: 1,
+        };
+        assert_eq!(
+            bus.send_envelope_with_policy(mls("old", 3), None, expired),
+            PublishDisposition::Failed
+        );
+        assert_eq!(bus.transport_status().pending_envelopes, 1);
     }
 }

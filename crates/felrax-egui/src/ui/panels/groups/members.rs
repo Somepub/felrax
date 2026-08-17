@@ -1,14 +1,22 @@
 use super::*;
 use felrax_core::group::{MemberRole, MemberStatus};
 
+pub(super) enum MemberViewAction {
+    None,
+    Back,
+    Remove(String),
+    SetRole(String, MemberRole),
+    Invite(felrax_core::group::discovery::NearbyDevice),
+}
+
 pub(super) fn show_members_view(
     ui: &mut Ui,
     theme: UiTheme,
     group: &mut felrax_core::group::Group,
     local_device_id: &str,
-) -> bool {
+) -> MemberViewAction {
     if back_to_groups_link(ui, theme, "members") {
-        return true;
+        return MemberViewAction::Back;
     }
     ui.add_space(S12);
     ComponentLayout::section_title(ui, theme, "MEMBERS");
@@ -84,15 +92,11 @@ pub(super) fn show_members_view(
             });
         ui.add_space(S6);
     }
-    if let Some(device_id) = remove
-        && let Err(error) = group.remove_member(local_device_id, &device_id)
-    {
-        log::warn!("Unable to remove group member: {error}");
+    if let Some(device_id) = remove {
+        return MemberViewAction::Remove(device_id);
     }
-    if let Some((device_id, role)) = role_change
-        && let Err(error) = group.set_member_role(local_device_id, &device_id, role)
-    {
-        log::warn!("Unable to change group member role: {error}");
+    if let Some((device_id, role)) = role_change {
+        return MemberViewAction::SetRole(device_id, role);
     }
 
     ui.add_space(S12);
@@ -107,6 +111,7 @@ pub(super) fn show_members_view(
                 .color(theme.text_muted),
         );
     } else {
+        let mut invite = None;
         for device in nearby {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -118,45 +123,14 @@ pub(super) fn show_members_view(
                     );
                 });
                 if can_manage && ui.button("Invite").clicked() {
-                    group.add_or_update_member(felrax_core::group::GroupMember {
-                        device_id: device.device_id.clone(),
-                        display_name: device.display_name.clone(),
-                        signing_public_key: device.signing_public_key,
-                        encryption_public_key: device.encryption_public_key,
-                        role: MemberRole::Member,
-                        status: MemberStatus::Active,
-                        joined_at: now,
-                        revoked_at: None,
-                        last_seen: None,
-                    });
-                    let credentials = InviteCredentials {
-                        name: group.name.clone(),
-                        traffic_key: group.traffic_key.clone(),
-                        key_epoch: group.key_epoch,
-                        group_id: group.id,
-                        owner_device_id: group.owner_device_id.clone(),
-                        members: group.members.clone(),
-                        invite_id: uuid::Uuid::new_v4().to_string(),
-                        issued_at: now,
-                        expires_at: now + QR_INVITE_VALID_SECS,
-                    };
-                    match felrax_core::group::invite::encrypt_direct_invite(
-                        &credentials,
-                        device.encryption_public_key,
-                    ) {
-                        Ok(encrypted_invite) => felrax_core::group::discovery::request_invite(
-                            felrax_core::group::discovery::NearbyInviteRequest {
-                                request_id: uuid::Uuid::new_v4().to_string(),
-                                discovery_id: device.discovery_id.clone(),
-                                encrypted_invite,
-                            },
-                        ),
-                        Err(error) => log::warn!("Unable to create nearby invite: {error}"),
-                    }
+                    invite = Some(device.clone());
                 }
             });
             ui.add_space(S6);
         }
+        if let Some(device) = invite {
+            return MemberViewAction::Invite(device);
+        }
     }
-    false
+    MemberViewAction::None
 }

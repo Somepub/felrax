@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-default = ["dev-group"]
+default = []
 android-preview = ["felrax-egui/android-preview"]
 dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
 hotreload = [

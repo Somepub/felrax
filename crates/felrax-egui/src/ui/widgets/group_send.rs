@@ -371,8 +371,6 @@ fn group_disabled_reason(group: &Group, already_sent: bool) -> Option<&'static s
         Some("This group is disabled")
     } else if !group.send {
         Some("TX is disabled for this group")
-    } else if group.encryption_secret().is_empty() {
-        Some("This group has no encryption credentials")
     } else {
         None
     }

@@ -672,7 +672,7 @@ impl CameraPanel {
 }
 
 fn camera_group_available(group: &Group) -> bool {
-    group.enabled && group.send && !group.encryption_secret().is_empty()
+    group.enabled && group.send
 }
 
 fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32, enabled: bool) -> bool {

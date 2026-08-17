@@ -1,0 +1,404 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context as _, Result, bail};
+use sysinfo::{Pid, System};
+
+fn main() -> Result<()> {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if matches!(args.as_slice(), [command] if matches!(command.as_str(), "help" | "--help" | "-h"))
+    {
+        print_usage();
+        return Ok(());
+    }
+    if matches!(args.as_slice(), [command] if matches!(command.as_str(), "version" | "--version" | "-V"))
+    {
+        println!("felrax {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let workspace = find_workspace()?;
+    match args.as_slice() {
+        [command] if command == "start" => start_desktop(&workspace),
+        [command] if command == "restart" => restart_desktop(&workspace),
+        [command] if command == "start-android" => start_android(&workspace),
+        [plugin, command] if plugin == "plugin" && command == "dev" => {
+            plugin_dev(&workspace, "network")
+        }
+        [plugin, command, id] if plugin == "plugin" && command == "dev" => {
+            plugin_dev(&workspace, id)
+        }
+        [plugin, command] if plugin == "plugin" && command == "android-dev" => {
+            plugin_android_dev(&workspace, "network")
+        }
+        [plugin, command, id] if plugin == "plugin" && command == "android-dev" => {
+            plugin_android_dev(&workspace, id)
+        }
+        _ => {
+            print_usage();
+            bail!("unknown or incomplete command")
+        }
+    }
+}
+
+fn print_usage() {
+    eprintln!(
+        "Felrax developer commands:\n  felrax start\n  felrax restart\n  felrax start-android\n  felrax plugin dev [network]\n  felrax plugin android-dev [network]"
+    );
+}
+
+fn find_workspace() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("FELRAX_WORKSPACE") {
+        return validate_workspace(PathBuf::from(path));
+    }
+    let mut path = env::current_dir().context("failed to read the current directory")?;
+    loop {
+        if path.join("Cargo.toml").is_file()
+            && path.join("desktop").is_dir()
+            && path.join("android").is_dir()
+        {
+            return Ok(path);
+        }
+        if !path.pop() {
+            bail!("run this command inside a Felrax checkout or set FELRAX_WORKSPACE");
+        }
+    }
+}
+
+fn validate_workspace(path: PathBuf) -> Result<PathBuf> {
+    let path = path
+        .canonicalize()
+        .with_context(|| format!("invalid FELRAX_WORKSPACE: {}", path.display()))?;
+    if !path.join("Cargo.toml").is_file() || !path.join("desktop").is_dir() {
+        bail!("{} is not a Felrax workspace", path.display());
+    }
+    Ok(path)
+}
+
+fn start_desktop(workspace: &Path) -> Result<()> {
+    let running = desktop_processes(workspace);
+    if !running.is_empty() {
+        println!(
+            "Felrax Desktop is already running (PID {}). Use `felrax restart` to rebuild and restart it.",
+            display_pids(&running)
+        );
+        return Ok(());
+    }
+
+    run_desktop(workspace)
+}
+
+fn restart_desktop(workspace: &Path) -> Result<()> {
+    stop_workspace_instances(workspace)?;
+    run_desktop(workspace)
+}
+
+fn run_desktop(workspace: &Path) -> Result<()> {
+    run_checked(
+        Command::new("cargo")
+            .args(["run", "-p", "felrax-desktop"])
+            .current_dir(workspace),
+    )
+}
+
+fn desktop_processes(workspace: &Path) -> Vec<Pid> {
+    let executable = workspace
+        .join("target/debug")
+        .join(format!("felrax-desktop{}", env::consts::EXE_SUFFIX));
+    processes_for_executables([executable])
+}
+
+fn plugin_processes(workspace: &Path) -> Vec<Pid> {
+    let root = workspace.join("desktop/_plugins");
+    let executables = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| fs::read_dir(entry.path()).ok())
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_executable(path))
+        .collect::<Vec<_>>();
+    processes_for_executables(executables)
+}
+
+fn processes_for_executables(executables: impl IntoIterator<Item = PathBuf>) -> Vec<Pid> {
+    let expected = executables
+        .into_iter()
+        .map(|path| comparable_path(&path))
+        .collect::<std::collections::HashSet<_>>();
+    let system = System::new_all();
+
+    system
+        .processes()
+        .iter()
+        .filter_map(|(pid, process)| {
+            process
+                .exe()
+                .filter(|path| expected.contains(&comparable_path(path)))
+                .map(|_| *pid)
+        })
+        .collect()
+}
+
+fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    if cfg!(target_os = "windows") {
+        path.extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+    } else {
+        path.extension().is_none()
+    }
+}
+
+fn comparable_path(path: &Path) -> String {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let value = path.to_string_lossy().replace('\\', "/");
+    if cfg!(target_os = "windows") {
+        value.to_lowercase()
+    } else {
+        value
+    }
+}
+
+fn display_pids(pids: &[Pid]) -> String {
+    pids.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn stop_processes(pids: &[Pid]) -> Result<()> {
+    let system = System::new_all();
+    for pid in pids {
+        let Some(process) = system.process(*pid) else {
+            continue;
+        };
+        if !process.kill() {
+            bail!("failed to stop Felrax Desktop process {pid}");
+        }
+    }
+    Ok(())
+}
+
+fn stop_workspace_instances(workspace: &Path) -> Result<()> {
+    let desktop = desktop_processes(workspace);
+    let plugins = plugin_processes(workspace);
+    let mut running = desktop;
+    running.extend(plugins);
+    running.sort_unstable();
+    running.dedup();
+    if running.is_empty() {
+        return Ok(());
+    }
+
+    println!(
+        "Stopping the running Felrax development instance (PID {})...",
+        display_pids(&running)
+    );
+    stop_processes(&running)?;
+
+    let started = Instant::now();
+    while !desktop_processes(workspace).is_empty() || !plugin_processes(workspace).is_empty() {
+        if started.elapsed() >= Duration::from_secs(5) {
+            bail!("Felrax development processes did not stop within 5 seconds");
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+fn stop_plugin_instances(workspace: &Path) -> Result<()> {
+    let running = plugin_processes(workspace);
+    if running.is_empty() {
+        return Ok(());
+    }
+    println!("Stopping the previous development plugin...");
+    stop_processes(&running)?;
+    let started = Instant::now();
+    while !plugin_processes(workspace).is_empty() {
+        if started.elapsed() >= Duration::from_secs(5) {
+            bail!("development plugin did not stop within 5 seconds");
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+fn start_android(workspace: &Path) -> Result<()> {
+    let android = workspace.join("android");
+    run_step(
+        "Building and installing Felrax Android",
+        gradle(&android).arg(":app:installDebug"),
+    )?;
+    run_step(
+        "Starting Felrax Android",
+        Command::new("adb")
+            .args([
+                "shell",
+                "am",
+                "start",
+                "-n",
+                "ee.felrax.android/.FelraxActivity",
+            ])
+            .current_dir(workspace),
+    )?;
+    follow_android_logs(false)
+}
+
+fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
+    if id != "network" {
+        bail!("unknown workspace desktop plugin '{id}'");
+    }
+    if desktop_processes(workspace).is_empty() {
+        bail!(
+            "Felrax Desktop is not running; start it in another terminal with `felrax start`, then run this command again"
+        );
+    }
+    run_step(
+        "Building the desktop Plugin SDK",
+        Command::new("cargo")
+            .args(["build", "-p", "felrax-desktop-sdk"])
+            .current_dir(workspace),
+    )?;
+    run_step(
+        "Building the network development plugin",
+        Command::new("cargo")
+            .args(["build", "-p", "felrax-desktop-network-plugin"])
+            .current_dir(workspace),
+    )?;
+
+    stop_plugin_instances(workspace)?;
+
+    let source = workspace.join("desktop/plugins/felrax-desktop-network-plugin");
+    let target = workspace.join("desktop/_plugins/network");
+    let debug = workspace.join("target/debug");
+    fs::create_dir_all(&target)
+        .with_context(|| format!("failed to create {}", target.display()))?;
+    copy(&source.join("meta.json"), &target.join("meta.json"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        copy(
+            &debug.join("felrax-desktop-network-plugin.exe"),
+            &target.join("felrax-desktop-network-plugin.exe"),
+        )?;
+        copy(
+            &debug.join("felrax_desktop_sdk.dll"),
+            &target.join("felrax_desktop_sdk.dll"),
+        )?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        copy(
+            &debug.join("felrax-desktop-network-plugin"),
+            &target.join("felrax-desktop-network-plugin"),
+        )?;
+        copy(
+            &debug.join("libfelrax_desktop_sdk.so"),
+            &target.join("libfelrax_desktop_sdk.so"),
+        )?;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    bail!("desktop plugin development is not configured for this platform");
+
+    let executable = target.join(format!(
+        "felrax-desktop-network-plugin{}",
+        env::consts::EXE_SUFFIX
+    ));
+    println!("Development plugin started; press Ctrl+C to stop it.");
+    run_checked(
+        Command::new(executable)
+            .env("FELRAX_PLUGIN_ID", id)
+            .env("FELRAX_PLUGIN_TOKEN", format!("felrax-development-v1:{id}"))
+            .current_dir(target),
+    )
+}
+
+fn plugin_android_dev(workspace: &Path, id: &str) -> Result<()> {
+    if id != "network" {
+        bail!("unknown workspace Android plugin '{id}'");
+    }
+    let plugin = workspace.join("android/plugins/felrax-android-network-plugin");
+    run_step(
+        "Building and installing the Android network plugin",
+        gradle(&plugin).arg(":app:installDebug"),
+    )?;
+    println!(
+        "Android development plugin installed successfully. It will be enabled automatically by a running Felrax debug app."
+    );
+    follow_android_logs(true)
+}
+
+fn follow_android_logs(plugin_only: bool) -> Result<()> {
+    println!("Following Felrax Android logs; press Ctrl+C to stop.");
+    let mut command = Command::new("adb");
+    command.args(["logcat", "-v", "color"]);
+    if plugin_only {
+        command.args(["felrax-network:V", "felrax-sdk:V", "*:S"]);
+    } else {
+        command.args([
+            "felrax_core:V",
+            "felrax_egui:V",
+            "felrax_android:V",
+            "FelraxActivity:V",
+            "ee.felrax.android:V",
+            "felrax_service:V",
+            "felrax-camera:V",
+            "felrax-cam:V",
+            "felrax-camperm:V",
+            "felrax-hwdec:V",
+            "felrax_task_watch:V",
+            "felrax-network:V",
+            "felrax-sdk:V",
+            "*:S",
+        ]);
+    }
+    run_checked(&mut command)
+}
+
+fn gradle(directory: &Path) -> Command {
+    #[cfg(target_os = "windows")]
+    let executable = directory.join("gradlew.bat");
+    #[cfg(not(target_os = "windows"))]
+    let executable = directory.join("gradlew");
+    let mut command = Command::new(executable);
+    command.current_dir(directory);
+    command
+}
+
+fn copy(source: &Path, target: &Path) -> Result<()> {
+    fs::copy(source, target).with_context(|| {
+        format!(
+            "failed to copy {} to {}; stop a running plugin if Windows has locked the file",
+            source.display(),
+            target.display()
+        )
+    })?;
+    Ok(())
+}
+
+fn run_checked(command: &mut Command) -> Result<()> {
+    let display = format!("{command:?}");
+    let status: ExitStatus = command
+        .status()
+        .with_context(|| format!("failed to start {display}"))?;
+    if !status.success() {
+        bail!("{display} exited with {status}");
+    }
+    Ok(())
+}
+
+fn run_step(label: &str, command: &mut Command) -> Result<()> {
+    println!("{label}...");
+    run_checked(command).with_context(|| format!("{label} failed"))?;
+    println!("{label}: successful");
+    Ok(())
+}

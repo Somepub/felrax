@@ -121,7 +121,9 @@ pub fn boundary(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &m
 }
 
 fn arrow_radius(pts: &[Cp], opts: &MilGraphicOptions) -> f64 {
-    (line_length(pts) * 0.045).max(opts.stroke_width * 4.0).min(120.0)
+    (line_length(pts) * 0.045)
+        .max(opts.stroke_width * 4.0)
+        .min(120.0)
 }
 
 fn solid_arrow(

@@ -40,7 +40,7 @@ use galileo::Map;
 use galileo_egui::{EguiMap, EguiMapState};
 use parking_lot::RwLock;
 use std::{path::PathBuf, sync::Arc};
-use web_time::Instant;
+use web_time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
@@ -71,6 +71,7 @@ pub struct FelraxUi {
     pub(super) pending_camera_restore: Option<MapCamera>,
     pub(super) last_camera_save_at: Instant,
     pub(super) last_map_dpi: f32,
+    pub(super) last_plugin_refresh_at: Instant,
     pub(super) manual_location_placement: bool,
 
     pub(super) feature_tools: FeatureToolsPanel,
@@ -115,7 +116,7 @@ impl FelraxUi {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         ComponentIcons::install_fonts(&cc.egui_ctx);
 
-        let storage: AppStorage = cc
+        let mut storage: AppStorage = cc
             .storage
             .and_then(|storage| eframe::get_value(storage, STORAGE_KEY))
             .unwrap_or_default();
@@ -180,7 +181,15 @@ impl FelraxUi {
 
         let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, 16.0));
         for plugin in PluginManager::discover() {
-            if storage.is_plugin_enabled(&plugin.id) {
+            if plugin.development {
+                storage.enable_plugin(plugin.id.clone());
+                if let Err(error) = PluginManager::activate_development(&plugin) {
+                    log::error!(
+                        "Failed to prepare development plugin {}: {error}",
+                        plugin.id
+                    );
+                }
+            } else if storage.is_plugin_enabled(&plugin.id) {
                 if let Err(error) = PluginManager::start(&plugin) {
                     log::error!("Failed to start enabled plugin {}: {error}", plugin.id);
                     toasts.add(Toast::error(format!(
@@ -277,6 +286,7 @@ impl FelraxUi {
             pending_camera_restore: saved_camera,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
+            last_plugin_refresh_at: Instant::now(),
             manual_location_placement: false,
             feature_tools,
             plugins,
@@ -296,6 +306,11 @@ impl FelraxUi {
     }
 
     pub fn update_inner(&mut self, ui: &mut Ui, _frame: &mut Frame) {
+        if self.last_plugin_refresh_at.elapsed() >= Duration::from_secs(1) {
+            self.plugins.refresh_development(&mut self.storage);
+            self.last_plugin_refresh_at = Instant::now();
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
         polling::poll_and_schedule(ui.ctx(), &mut self.camera_feed);
 

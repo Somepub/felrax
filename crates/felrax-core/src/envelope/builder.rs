@@ -1,10 +1,11 @@
 use crate::{
-    envelope::{random_message_id, sign_encrypted_content},
+    envelope::{random_message_id, random_object_id},
     felrax_message::{
-        Ack, AddFeature, ChatMessage, Command, EncryptedEnvelopeContent, Envelope, Feature,
-        PliUpdate, Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage,
+        Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
+        CompactMilGraphic, CompactPoint, Envelope, Feature, MlsMessageKind, MlsPayload,
+        MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage,
         StreamAnnounce, Style, UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal,
-        command::Cmd, envelope::Body, feature::Geom,
+        command::Cmd, compact_feature, envelope::Body, feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
@@ -12,18 +13,35 @@ use crate::{
     profile::Identity,
     time::now_ts,
 };
-use short_uuid::short;
 
 pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
-    fn encrypted_content(sequence: u64, command: Command) -> EncryptedEnvelopeContent {
-        EncryptedEnvelopeContent {
+    pub fn mls(group: GroupId, kind: MlsMessageKind, epoch: u64, message: Vec<u8>) -> Envelope {
+        let group_id = if kind == MlsMessageKind::MlsApplication {
+            Vec::new()
+        } else {
+            encode_group_id(group)
+        };
+        Envelope {
+            version: Version::Version1.into(),
+            transport_uid: random_message_id(),
+            group_id,
+            body: Some(Body::Mls(MlsPayload {
+                kind: kind.into(),
+                epoch,
+                message,
+                target_device_id: String::new(),
+                welcome_metadata: None,
+            })),
+        }
+    }
+
+    fn application_content(sequence: u64, command: Command) -> ApplicationContent {
+        ApplicationContent {
             sent_at: now_ts().seconds.max(0) as u64,
-            signer_public_key: Vec::new(),
             sequence,
             command: Some(command),
-            signature: Vec::new(),
         }
     }
 
@@ -32,15 +50,9 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         command: Command,
-    ) -> EncryptedEnvelopeContent {
-        let mut content = Self::encrypted_content(sequence, command);
-        sign_encrypted_content(
-            &mut content,
-            Version::Version1.into(),
-            &encode_group_id(group),
-            identity,
-        );
-        content
+    ) -> ApplicationContent {
+        let _ = (identity, group);
+        Self::application_content(sequence, command)
     }
 
     fn command_cmd(
@@ -48,7 +60,7 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         cmd: Cmd,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command(identity, group, sequence, Command { cmd: Some(cmd) })
     }
 
@@ -66,7 +78,7 @@ impl EnvelopeBuilder {
 
     pub fn feature_build(pos: (f64, f64), geom: Geom, style: Option<Style>) -> Feature {
         Feature {
-            uid: short!().to_string(),
+            uid: random_object_id(),
             pos: Some(Point {
                 lat: pos.0,
                 lon: pos.1,
@@ -81,13 +93,13 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         feature: Feature,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
             sequence,
             Cmd::AddFeature(AddFeature {
-                feature: Some(feature),
+                feature: Some(compact_feature(feature)),
             }),
         )
     }
@@ -97,13 +109,33 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         feature: Feature,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
             sequence,
             Cmd::UpdateFeature(UpdateFeature {
-                feature: Some(feature),
+                feature: Some(compact_feature(feature)),
+            }),
+        )
+    }
+
+    pub fn move_feature_command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        uid: impl Into<String>,
+        latitude: f64,
+        longitude: f64,
+    ) -> ApplicationContent {
+        Self::command_cmd(
+            identity,
+            group,
+            sequence,
+            Cmd::MoveFeature(MoveFeature {
+                uid: uid.into(),
+                latitude_e7: coordinate_e7(latitude),
+                longitude_e7: coordinate_e7(longitude),
             }),
         )
     }
@@ -113,7 +145,7 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         uid: impl Into<String>,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
@@ -122,9 +154,8 @@ impl EnvelopeBuilder {
         )
     }
 
-    fn pli_location(identity: &Identity, location: &GpsLocation) -> PliUpdate {
+    fn pli_location(location: &GpsLocation) -> PliUpdate {
         PliUpdate {
-            callsign: identity.callsign.clone(),
             latitude_e7: coordinate_e7(location.latitude),
             longitude_e7: coordinate_e7(location.longitude),
             ts: location.timestamp,
@@ -136,13 +167,13 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         location: &GpsLocation,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
             sequence,
             Cmd::UpdatePli(UpdatePli {
-                location: Some(Self::pli_location(identity, location)),
+                location: Some(Self::pli_location(location)),
             }),
         )
     }
@@ -152,7 +183,7 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         message: ChatMessage,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
@@ -168,7 +199,7 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         stream: StreamAnnounce,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
@@ -184,7 +215,7 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         signal: WebRtcSignal,
-    ) -> EncryptedEnvelopeContent {
+    ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
@@ -247,6 +278,68 @@ impl EnvelopeBuilder {
                 fill_rgba: None,
             },
         }
+    }
+}
+
+pub fn compact_feature(feature: Feature) -> CompactFeature {
+    let geom = feature.geom.map(|geom| match geom {
+        Geom::Dot(value) => compact_feature::Geom::Dot(value),
+        Geom::Rectangle(value) => compact_feature::Geom::Rectangle(value),
+        Geom::Circle(value) => compact_feature::Geom::Circle(value),
+        Geom::Text(value) => compact_feature::Geom::Text(value),
+        Geom::Milsymbol(value) => compact_feature::Geom::Milsymbol(value),
+        Geom::Milgraphic(value) => compact_feature::Geom::Milgraphic(CompactMilGraphic {
+            sidc: value.sidc,
+            control_points: value
+                .control_points
+                .into_iter()
+                .map(compact_point)
+                .collect(),
+        }),
+        Geom::PhosphorIcon(value) => compact_feature::Geom::PhosphorIcon(value),
+    });
+    CompactFeature {
+        uid: feature.uid,
+        style: feature.style,
+        pos: feature.pos.map(compact_point),
+        geom,
+    }
+}
+
+pub fn expand_feature(feature: CompactFeature) -> Feature {
+    let geom = feature.geom.map(|geom| match geom {
+        compact_feature::Geom::Dot(value) => Geom::Dot(value),
+        compact_feature::Geom::Rectangle(value) => Geom::Rectangle(value),
+        compact_feature::Geom::Circle(value) => Geom::Circle(value),
+        compact_feature::Geom::Text(value) => Geom::Text(value),
+        compact_feature::Geom::Milsymbol(value) => Geom::Milsymbol(value),
+        compact_feature::Geom::Milgraphic(value) => {
+            Geom::Milgraphic(crate::felrax_message::MilGraphic {
+                sidc: value.sidc,
+                control_points: value.control_points.into_iter().map(expand_point).collect(),
+            })
+        }
+        compact_feature::Geom::PhosphorIcon(value) => Geom::PhosphorIcon(value),
+    });
+    Feature {
+        uid: feature.uid,
+        style: feature.style,
+        pos: feature.pos.map(expand_point),
+        geom,
+    }
+}
+
+fn compact_point(point: Point) -> CompactPoint {
+    CompactPoint {
+        latitude_e7: coordinate_e7(point.lat),
+        longitude_e7: coordinate_e7(point.lon),
+    }
+}
+
+fn expand_point(point: CompactPoint) -> Point {
+    Point {
+        lat: point.latitude_e7 as f64 / 10_000_000.0,
+        lon: point.longitude_e7 as f64 / 10_000_000.0,
     }
 }
 

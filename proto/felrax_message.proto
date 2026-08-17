@@ -1,7 +1,8 @@
 syntax = "proto3";
 package felrax_message;
 
-import "google/protobuf/timestamp.proto";
+import "felrax_command.proto";
+import "felrax_group.proto";
 
 option java_multiple_files = false;
 option java_outer_classname = "FelraxMessage";
@@ -18,26 +19,25 @@ message Envelope {
   bytes group_id = 3;
 
   oneof body {
-    EncryptedPayload encrypted = 10;
     Ack ack = 11;
     ReplayStatus replay_status = 12;
+    MlsPayload mls = 13;
   }
 }
 
-message EncryptedEnvelopeContent {
-  uint64 sent_at = 2;
-  bytes signer_public_key = 4;
-  uint64 sequence = 5;
-  Command command = 6;
-  bytes signature = 7;
+message MlsPayload {
+  MlsMessageKind kind = 1;
+  uint64 epoch = 2;
+  bytes message = 3;
+  string target_device_id = 4;
+  GroupWelcomeMetadata welcome_metadata = 5;
 }
 
-message EncryptedPayload {
-  bytes nonce = 1;
-  bytes ciphertext = 2;
-  bytes snapshot_key = 3;
-  bool snapshot_visible = 4;
-  uint64 expires_at = 5;
+enum MlsMessageKind {
+  MLS_MESSAGE_KIND_UNSPECIFIED = 0;
+  MLS_APPLICATION = 1;
+  MLS_COMMIT = 2;
+  MLS_WELCOME = 3;
 }
 
 message Ack {
@@ -50,196 +50,12 @@ message ReplayStatus {
   uint64 scanned = 2;
 }
 
-message Command {
-  oneof cmd {
-    AddFeature add_feature = 1;
-    UpdateFeature update_feature = 2;
-    RemoveFeature remove_feature = 3;
-    UpdatePli update_pli = 4;
-    SendChatMessage send_chat_message = 5;
-    SendPicture send_picture = 6;
-    UpdateStream update_stream = 7;
-    PublishWebRtcSignal publish_webrtc_signal = 8;
-  }
-}
-
-message Feature {
-  string uid = 1;
-  Style style = 2;
-  Point pos = 3;
-
-  oneof geom {
-    Dot dot = 10;
-    Rectangle rectangle = 11;
-    Circle circle = 12;
-    Text text = 13;
-    MilSymbol milsymbol = 14;
-    MilGraphic milgraphic = 15;
-    PhosphorIcon phosphor_icon = 16;
-  }
-}
-
-message AddFeature {
-  Feature feature = 1;
-}
-
-message UpdateFeature {
-  Feature feature = 1;
-}
-
-message RemoveFeature {
-  string uid = 1;
-}
-
-message Rgba {
-  uint32 r = 1;
-  uint32 g = 2;
-  uint32 b = 3;
-  uint32 a = 4;
-}
-
-message Style {
-  Rgba rgba = 1;
-  float stroke = 2;
-  float size = 3;
-  bool fill = 4;
-  Rgba fill_rgba = 5;
-}
-
-message Point {
-  double lat = 1;
-  double lon = 2;
-}
-
-message Dot {}
-
-message Rectangle {
-  double width_m = 1;
-  double height_m = 2;
-}
-
-message Circle {
-  double radius_m = 1;
-}
-
-message Text {
-  string value = 1;
-  uint32 size = 2;
-}
-
-message UpdatePli {
-  PliUpdate location = 1;
-}
-
-message PliUpdate {
-  string callsign = 1;
-  sint32 latitude_e7 = 2;
-  sint32 longitude_e7 = 3;
-  uint64 ts = 4;
-}
-
-message Pli {
-  string uid = 1;
-  string callsign = 2;
-  Point pos = 3;
-  uint64 ts = 4;
-}
-
-message MilSymbol {
-  string sidc = 1;
-  map<string, string> text_fields = 2;
-  uint32 standard = 3;
-}
-
-message MilGraphic {
-  string sidc = 1;
-  repeated Point control_points = 2;
-}
-
-message PhosphorIcon {
-  string name = 1;
-  string label = 2;
-  Rgba label_rgba = 3;
-  uint32 label_size = 4;
-}
-
-message SendChatMessage {
-  ChatMessage message = 1;
-}
-
-message UpdateStream {
-  StreamAnnounce stream = 1;
-}
-
-message PublishWebRtcSignal {
-  WebRtcSignal signal = 1;
-}
-
-message SendPicture {
-  Picture picture = 1;
-}
-
-message ChatMessage {
-  string uid = 1;
-  string recipient_uid = 2;
-  string message = 3;
-  google.protobuf.Timestamp ts = 4;
-}
-
-enum StreamTransport {
-  WEBRTC = 0;
-  RTP_UDP = 1;
-}
-
-message StreamAnnounce {
-  string stream_uid = 1;
-  bool active = 2;
-  StreamTransport transport = 3;
-  // WebRTC: stream_url points at the WHIP/player endpoint
-  string stream_url = 4;
-  // RTP/UDP: multicast group + port
-  string multicast_group = 5;
-  int32 rtp_port = 6;
-  // Sender LAN IP for unicast H.264 (viewers connect directly).
-  string sender_ip = 7;
-}
-
-message WebRtcSignal {
-  string from_uid = 1;
-  string to_uid = 2; // empty = broadcast
-  WebRtcSignalType type = 3;
-  string payload = 4;
-  int64 ts_ms = 5;
-}
-
-enum WebRtcSignalType {
-  OFFER = 0;
-  ANSWER = 1;
-  ICE_CANDIDATE = 2;
-  LEAVE = 3;
-}
-
-message Picture {
-  string uid = 1;
-  string sender_uid = 2;
-  string title = 3;
-  bytes avif_data = 4;
-  uint32 width = 5;
-  uint32 height = 6;
-  Point pos = 7;
-  google.protobuf.Timestamp ts = 8;
-}
-
-enum PictureFormat {
-  PICTURE_FORMAT_UNSPECIFIED = 0;
-  PICTURE_FORMAT_AVIF = 1;
-}
-
 message FetchRequest {
   uint64 after_cursor = 1;
   uint64 before_cursor = 2;
   uint32 limit = 3;
   bool newest_first = 4;
+  uint32 max_bytes = 5;
 }
 
 message StoredEnvelope {

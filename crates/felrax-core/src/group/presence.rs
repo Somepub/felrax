@@ -5,11 +5,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{GroupId, GroupMember, MemberStatus};
 
-pub const DEFAULT_PRESENCE_TTL_SECS: u64 = 90;
+pub const DEFAULT_PRESENCE_TTL_SECS: u64 = 180;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupPresence {
+    #[serde(with = "super::group_id_serde")]
     pub group_id: GroupId,
     pub device_id: String,
     pub display_name: String,
@@ -103,5 +104,25 @@ mod tests {
         assert!(presence.verify());
         presence.display_name.push_str(" tampered");
         assert!(!presence.verify());
+    }
+
+    #[test]
+    fn group_id_uses_a_string_on_json_boundaries() {
+        let group_id = u128::MAX - 42;
+        let json = serde_json::to_value(GroupPresence {
+            group_id,
+            device_id: "device".to_owned(),
+            display_name: "Device".to_owned(),
+            capabilities: Vec::new(),
+            app_version: "test".to_owned(),
+            observed_at: 1,
+            expires_at: 2,
+            invite_id: None,
+            signing_public_key: [0; 32],
+            encryption_public_key: [0; 32],
+            signature: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(json["groupId"], format!("{group_id:032x}"));
     }
 }

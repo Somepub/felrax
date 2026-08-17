@@ -1,12 +1,13 @@
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
-    envelope::{EnvelopeError, decrypt_group_envelope, verify_encrypted_content_signature},
+    envelope::EnvelopeError,
     felrax_message::{
-        EncryptedEnvelopeContent, Envelope, Feature, Pli, Point, command::Cmd, envelope::Body,
+        ApplicationContent, Envelope, Feature, MlsMessageKind, Pli, Point, command::Cmd,
+        envelope::Body,
     },
     group::{self, GroupId, decode_group_id, display_group_id},
     map::{
-        MapError, MapObjectInfo,
+        MapError, MapObjectInfo, MapObjectPayload,
         controller::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
@@ -14,13 +15,12 @@ use crate::{
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
-    profile::{ProfileHandle, uid_for_public_key},
+    profile::ProfileHandle,
     text::normalize_feature_text,
     time::now_ts,
 };
 use galileo::Map;
 use prost::Message as _;
-use zeroize::Zeroizing;
 
 pub trait NetworkReceiver {
     fn receive_network(
@@ -48,7 +48,13 @@ impl NetworkReceiver for MapController {
             });
         }
         let transport_size = env.encoded_len();
-        let Some(group_id) = decode_group_id(&env.group_id) else {
+        let group_id = decode_group_id(&env.group_id).or_else(|| {
+            let Body::Mls(payload) = env.body.as_ref()? else {
+                return None;
+            };
+            group::mls::message_group_id(&payload.message).ok()
+        });
+        let Some(group_id) = group_id else {
             log::warn!(
                 "Dropping network message={} with invalid group ID",
                 short_binary_id(&env.transport_uid)
@@ -57,14 +63,111 @@ impl NetworkReceiver for MapController {
         };
         let group_label = display_group_id(group_id);
 
+        if let Some(Body::Ack(ack)) = env.body.as_ref() {
+            if !ack.ok && group_id != group::UNSET {
+                let result = self.profile_store.edit(|profile| {
+                    group::mls::clear_pending_commit(&mut profile.identity, group_id)
+                });
+                if let Err(error) = result {
+                    log::error!("Unable to roll back rejected MLS commit: {error}");
+                } else {
+                    group::discovery::discard_pending_invites(group_id);
+                    log::warn!(
+                        "The network rejected a conflicting MLS commit; local pending state was rolled back"
+                    );
+                }
+            }
+            return Ok(ControllerResult::unchanged());
+        }
+
         if group_id == group::UNSET {
             return match env.body {
-                Some(Body::Ack(_)) => Ok(ControllerResult::unchanged()),
                 _ => {
                     log::warn!(
                         "Dropping invalid unset-group message={}",
                         short_binary_id(&env.transport_uid)
                     );
+                    Ok(ControllerResult::unchanged())
+                }
+            };
+        }
+
+        if let Some(Body::Mls(payload)) = env.body.as_ref()
+            && MlsMessageKind::try_from(payload.kind).ok() == Some(MlsMessageKind::MlsWelcome)
+        {
+            let local_device_id = self.profile.read().identity.device_id().to_owned();
+            if payload.target_device_id != local_device_id {
+                return Ok(ControllerResult::unchanged());
+            }
+            let metadata = payload
+                .welcome_metadata
+                .as_ref()
+                .ok_or(EnvelopeError::InvalidBody)?;
+            let joined = self.profile_store.edit(|profile| -> anyhow::Result<()> {
+                let state = group::mls::join_group(&mut profile.identity, &payload.message)?;
+                if state.group_id != group_id {
+                    anyhow::bail!("MLS Welcome Group ID mismatch");
+                }
+                let id =
+                    profile
+                        .groups
+                        .add_with_id(group_id, metadata.name.clone(), &profile.identity);
+                let joined = profile
+                    .groups
+                    .entries
+                    .values_mut()
+                    .find(|group| group.id == id)
+                    .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
+                joined.key_epoch = state.epoch;
+                joined.owner_device_id.clone_from(&metadata.owner_device_id);
+                joined.members.clear();
+                for member in &metadata.members {
+                    let signing_public_key: [u8; 32] = member
+                        .signing_public_key
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| anyhow::anyhow!("invalid signing key in Welcome metadata"))?;
+                    let encryption_public_key: [u8; 32] = member
+                        .encryption_public_key
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| {
+                            anyhow::anyhow!("invalid encryption key in Welcome metadata")
+                        })?;
+                    let role =
+                        match crate::felrax_message::GroupMemberRole::try_from(member.role).ok() {
+                            Some(crate::felrax_message::GroupMemberRole::GroupOwner) => {
+                                crate::group::MemberRole::Owner
+                            }
+                            Some(crate::felrax_message::GroupMemberRole::GroupAdmin) => {
+                                crate::group::MemberRole::Admin
+                            }
+                            Some(crate::felrax_message::GroupMemberRole::GroupObserver) => {
+                                crate::group::MemberRole::Observer
+                            }
+                            _ => crate::group::MemberRole::Member,
+                        };
+                    joined.add_or_update_member(crate::group::GroupMember {
+                        device_id: member.device_id.clone(),
+                        display_name: member.display_name.clone(),
+                        signing_public_key,
+                        encryption_public_key,
+                        role,
+                        status: crate::group::MemberStatus::Active,
+                        joined_at: member.joined_at,
+                        revoked_at: None,
+                        last_seen: None,
+                    });
+                }
+                Ok(())
+            });
+            return match joined {
+                Ok(()) => Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                }),
+                Err(error) => {
+                    log::warn!("Dropping invalid MLS Welcome: {error}");
                     Ok(ControllerResult::unchanged())
                 }
             };
@@ -81,22 +184,161 @@ impl NetworkReceiver for MapController {
         };
 
         let group_name = receive_group.name.clone();
-        if !matches!(env.body, Some(Body::Encrypted(_))) {
+        let Some(Body::Mls(payload)) = env.body.as_ref() else {
             log::warn!(
-                "Dropping plaintext network message={} group=\"{}\"",
+                "Dropping non-MLS group message={} group=\"{}\"",
                 short_binary_id(&env.transport_uid),
+                group_name
+            );
+            return Ok(ControllerResult::unchanged());
+        };
+        let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
+        drop(profile);
+
+        if kind == MlsMessageKind::MlsCommit {
+            let result = self.profile_store.edit(|profile| {
+                let authorized_managers = profile
+                    .groups
+                    .entries
+                    .values()
+                    .find(|group| group.id == group_id)
+                    .map(|group| {
+                        group
+                            .members
+                            .values()
+                            .filter(|member| {
+                                member.status == crate::group::MemberStatus::Active
+                                    && member.role.can_manage_members()
+                            })
+                            .map(|member| member.device_id.clone())
+                            .collect::<std::collections::BTreeSet<_>>()
+                    })
+                    .unwrap_or_default();
+                let state = group::mls::apply_commit(
+                    &mut profile.identity,
+                    group_id,
+                    &payload.message,
+                    |device_id| authorized_managers.contains(device_id),
+                )?;
+                if let Some(group) = profile
+                    .groups
+                    .entries
+                    .values_mut()
+                    .find(|group| group.id == group_id)
+                {
+                    group.key_epoch = state.epoch;
+                    if state.removed {
+                        group.enabled = false;
+                        group.send = false;
+                        group.receive = false;
+                    } else {
+                        let roster = state
+                            .member_device_ids
+                            .iter()
+                            .collect::<std::collections::BTreeSet<_>>();
+                        for member in group.members.values_mut() {
+                            if member.status == crate::group::MemberStatus::Active
+                                && !roster.contains(&member.device_id)
+                            {
+                                member.status = crate::group::MemberStatus::Revoked;
+                                member.revoked_at =
+                                    Some(crate::time::now_ts().seconds.max(0) as u64);
+                            }
+                        }
+                        for device_id in &state.member_device_ids {
+                            if !group.members.contains_key(device_id) {
+                                group.add_or_update_member(crate::group::GroupMember {
+                                    device_id: device_id.clone(),
+                                    display_name: device_id.chars().take(10).collect(),
+                                    signing_public_key: [0; 32],
+                                    encryption_public_key: [0; 32],
+                                    role: crate::group::MemberRole::Member,
+                                    status: crate::group::MemberStatus::Active,
+                                    joined_at: crate::time::now_ts().seconds.max(0) as u64,
+                                    revoked_at: None,
+                                    last_seen: None,
+                                });
+                            }
+                        }
+                    }
+                }
+                anyhow::Ok(state)
+            });
+            return match result {
+                Ok(state) => {
+                    let accepted_invites = group::discovery::commit_accepted(&payload.message);
+                    if !accepted_invites.is_empty() {
+                        self.profile_store.edit(|profile| {
+                            let Some(group) = profile
+                                .groups
+                                .entries
+                                .values_mut()
+                                .find(|group| group.id == group_id)
+                            else {
+                                return;
+                            };
+                            for invite in accepted_invites {
+                                for member in invite.members.into_values() {
+                                    group.add_or_update_member(member);
+                                }
+                            }
+                        });
+                    }
+                    log::info!(
+                        "Applied MLS commit group=\"{}\" epoch={} removed={}",
+                        group_name,
+                        state.epoch,
+                        state.removed
+                    );
+                    Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: true,
+                    })
+                }
+                Err(error) => {
+                    log::warn!(
+                        "Dropping invalid MLS commit group=\"{}\": {}",
+                        group_name,
+                        error
+                    );
+                    Ok(ControllerResult::unchanged())
+                }
+            };
+        }
+        if kind != MlsMessageKind::MlsApplication {
+            log::warn!(
+                "Dropping unexpected MLS message={} kind={:?} group=\"{}\"",
+                short_binary_id(&env.transport_uid),
+                kind,
                 group_name
             );
             return Ok(ControllerResult::unchanged());
         }
 
-        let passphrase = Zeroizing::new(receive_group.encryption_secret().to_owned());
-        drop(profile);
-        let content = match decrypt_group_envelope(&env, &passphrase) {
+        let application = self.profile_store.edit(|profile| {
+            group::mls::process_application_message(
+                &mut profile.identity,
+                group_id,
+                &payload.message,
+            )
+        });
+        let application = match application {
+            Ok(application) => application,
+            Err(error) => {
+                log::warn!(
+                    "Dropping network message={} group=\"{}\" after MLS processing failure: {}",
+                    short_binary_id(&env.transport_uid),
+                    group_name,
+                    error
+                );
+                return Ok(ControllerResult::unchanged());
+            }
+        };
+        let content = match ApplicationContent::decode(application.plaintext.as_slice()) {
             Ok(content) => content,
             Err(error) => {
                 log::warn!(
-                    "Dropping network message={} group=\"{}\" after decryption failure: {}",
+                    "Dropping network message={} group=\"{}\" with invalid application content: {}",
                     short_binary_id(&env.transport_uid),
                     group_name,
                     error
@@ -105,21 +347,25 @@ impl NetworkReceiver for MapController {
             }
         };
 
-        let signer = match verify_encrypted_content_signature(&content, env.version, &env.group_id)
-        {
-            Ok(signer) => signer,
-            Err(error) => {
-                log::warn!(
-                    "Dropping network message={} group=\"{}\" after signature verification failure: {}",
-                    short_binary_id(&env.transport_uid),
-                    group_name,
-                    error
-                );
-                return Ok(ControllerResult::unchanged());
-            }
-        };
-
-        let sender_uid = uid_for_public_key(&signer);
+        let signer = application.sender_public_key;
+        let sender_uid = application.sender_device_id.clone();
+        let sender_is_bound_to_mls = self.profile.read().groups.entries.values().any(|group| {
+            group.id == group_id
+                && group
+                    .members
+                    .get(&application.sender_device_id)
+                    .is_some_and(|member| {
+                        member.status == crate::group::MemberStatus::Active
+                            && member.signing_public_key == signer
+                    })
+        });
+        if !sender_is_bound_to_mls {
+            log::warn!(
+                "Dropping MLS application from device={} because its command signature is not bound to that group member",
+                application.sender_device_id
+            );
+            return Ok(ControllerResult::unchanged());
+        }
         let self_sender = self.profile.read().identity.owns_public_key(&signer);
         if !self.replay_guard.accept(group_id, signer, content.sequence) {
             log::warn!(
@@ -133,9 +379,42 @@ impl NetworkReceiver for MapController {
 
         let content_clone = content.clone();
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
-        match cmd.cmd {
+        let cmd = match cmd.cmd {
+            Some(Cmd::MoveFeature(moved)) => {
+                let feature = self
+                    .map_state
+                    .read()
+                    .object_info
+                    .read()
+                    .get(&moved.uid)
+                    .and_then(|info| match &info.payload {
+                        MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                        _ => None,
+                    });
+                let Some(mut feature) = feature else {
+                    log::debug!(
+                        "Ignoring move for unknown object={} sender={} group=\"{}\"",
+                        short_id(&moved.uid),
+                        short_id(&sender_uid),
+                        group_name
+                    );
+                    return Ok(ControllerResult::unchanged());
+                };
+                feature.pos = Some(Point {
+                    lat: moved.latitude_e7 as f64 / 10_000_000.0,
+                    lon: moved.longitude_e7 as f64 / 10_000_000.0,
+                });
+                Some(Cmd::UpdateFeature(crate::felrax_message::UpdateFeature {
+                    feature: Some(crate::envelope::builder::compact_feature(feature)),
+                }))
+            }
+            other => other,
+        };
+        match cmd {
             Some(Cmd::AddFeature(add)) => {
-                let mut feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
+                let mut feature = crate::envelope::builder::expand_feature(
+                    add.feature.ok_or(EnvelopeError::MissingFeature)?,
+                );
                 normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
@@ -184,7 +463,9 @@ impl NetworkReceiver for MapController {
             }
 
             Some(Cmd::UpdateFeature(update)) => {
-                let mut feature = update.feature.ok_or(EnvelopeError::MissingFeature)?;
+                let mut feature = crate::envelope::builder::expand_feature(
+                    update.feature.ok_or(EnvelopeError::MissingFeature)?,
+                );
                 normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
@@ -261,9 +542,20 @@ impl NetworkReceiver for MapController {
                 }
 
                 let location = update.location.ok_or(EnvelopeError::InvalidCommand)?;
+                let callsign = self
+                    .profile
+                    .read()
+                    .groups
+                    .entries
+                    .values()
+                    .find(|group| group.id == group_id)
+                    .and_then(|group| group.members.get(&sender_uid))
+                    .map(|member| member.display_name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| sender_uid.chars().take(10).collect());
                 let location = Pli {
                     uid: sender_uid.clone(),
-                    callsign: location.callsign,
+                    callsign,
                     pos: Some(Point {
                         lat: location.latitude_e7 as f64 / 10_000_000.0,
                         lon: location.longitude_e7 as f64 / 10_000_000.0,
@@ -377,8 +669,45 @@ impl NetworkReceiver for MapController {
                 self.receive_camera(map, CameraEvent::WebRtcSignal { group_id, signal })
             }
 
+            Some(Cmd::SetGroupMemberRole(cmd)) => {
+                let role = match crate::felrax_message::GroupMemberRole::try_from(cmd.role).ok() {
+                    Some(crate::felrax_message::GroupMemberRole::GroupAdmin) => {
+                        crate::group::MemberRole::Admin
+                    }
+                    Some(crate::felrax_message::GroupMemberRole::GroupObserver) => {
+                        crate::group::MemberRole::Observer
+                    }
+                    Some(crate::felrax_message::GroupMemberRole::GroupMember) => {
+                        crate::group::MemberRole::Member
+                    }
+                    _ => {
+                        log::warn!("Dropping invalid group member role update");
+                        return Ok(ControllerResult::unchanged());
+                    }
+                };
+                let updated = self.profile_store.edit(|profile| {
+                    let group = profile
+                        .groups
+                        .entries
+                        .values_mut()
+                        .find(|group| group.id == group_id)
+                        .ok_or(crate::group::MembershipError::MemberNotFound)?;
+                    group.set_member_role(&application.sender_device_id, &cmd.device_id, role)
+                });
+                if let Err(error) = updated {
+                    log::warn!("Dropping unauthorized group member role update: {error}");
+                    return Ok(ControllerResult::unchanged());
+                }
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+
+            Some(Cmd::MoveFeature(_)) => unreachable!("move was normalized to an update"),
+
             _ => {
-                log::error!("Unknown command: {:?}", cmd.cmd);
+                log::error!("Unknown command: {cmd:?}");
                 Err(EnvelopeError::InvalidCommand.into())
             }
         }
@@ -388,7 +717,7 @@ impl NetworkReceiver for MapController {
 fn body_kind(env: &Envelope) -> &'static str {
     match env.body.as_ref() {
         Some(Body::Ack(_)) => "ack",
-        Some(Body::Encrypted(_)) => "encrypted",
+        Some(Body::Mls(_)) => "mls",
         Some(Body::ReplayStatus(_)) => "replay-status",
         None => "none",
     }
@@ -407,7 +736,7 @@ impl MapController {
 
 fn network_feature_info(
     feature: Feature,
-    content: &EncryptedEnvelopeContent,
+    content: &ApplicationContent,
     group_id: GroupId,
     profile: &ProfileHandle,
     transport_size: usize,
@@ -424,6 +753,6 @@ fn network_feature_info(
     )
 }
 
-fn content_timestamp(content: &EncryptedEnvelopeContent) -> u64 {
+fn content_timestamp(content: &ApplicationContent) -> u64 {
     content.sent_at
 }

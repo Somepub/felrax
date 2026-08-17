@@ -3,8 +3,9 @@ use super::{
     require,
 };
 use crate::{
-    envelope::forget_group_key,
-    group::{Group, discovery::NearbyDevice, display_group_id, presence::GroupPresence},
+    envelope::EnvelopeBuilder,
+    felrax_message::MlsMessageKind,
+    group::{discovery::NearbyDevice, display_group_id, presence::GroupPresence},
 };
 use std::collections::BTreeSet;
 
@@ -40,10 +41,13 @@ impl PluginHost {
         if name.trim().is_empty() {
             return Err(plugin_error("invalidGroup", "group name is required"));
         }
-        let id = self.profile_store.edit(|profile| {
-            let identity = &profile.identity;
-            profile.groups.add(name, identity)
-        });
+        let id = self
+            .profile_store
+            .edit(|profile| {
+                let profile = &mut *profile;
+                profile.groups.add(name, &mut profile.identity)
+            })
+            .map_err(|error| plugin_error("groupCreateFailed", error.to_string()))?;
         self.refresh_groups_with_context(context(plugin_id, request_id));
         let group = self
             .state
@@ -162,7 +166,7 @@ impl PluginHost {
         Ok(PluginResult::Accepted)
     }
 
-    pub(super) fn rotate_group_traffic_key(
+    pub(super) fn update_group_epoch(
         &self,
         plugin_id: &str,
         request_id: &str,
@@ -175,19 +179,25 @@ impl PluginHost {
             let group = profile
                 .groups
                 .entries
-                .values_mut()
+                .values()
                 .find(|group| group.id == group_id)?;
-            let packages = group.rotate_for_active_members().ok()?;
-            Some((group.clone(), packages))
+            let group = group.clone();
+            let bundle =
+                crate::group::mls::prepare_epoch_update(&mut profile.identity, group_id).ok()?;
+            Some((group, bundle))
         });
-        let Some((updated, packages)) = updated else {
+        let Some((updated, bundle)) = updated else {
             return Err(plugin_error("groupNotFound", "group does not exist"));
         };
-        forget_group_key(group_id);
+        crate::network::publish(EnvelopeBuilder::mls(
+            group_id,
+            MlsMessageKind::MlsCommit,
+            bundle.epoch,
+            bundle.commit,
+        ));
         self.refresh_groups_with_context(context(plugin_id, request_id));
-        Ok(PluginResult::GroupKeyRotation {
+        Ok(PluginResult::Group {
             group: (&updated).into(),
-            packages,
         })
     }
 
@@ -226,22 +236,44 @@ impl PluginHost {
             let group = profile
                 .groups
                 .entries
-                .values_mut()
+                .values()
                 .find(|group| group.id == group_id)?;
-            let packages = group.remove_member(&actor, &device_id).ok()?;
-            Some((group.clone(), packages))
+            let actor_member = group.members.get(&actor)?;
+            if !actor_member.role.can_manage_members()
+                || actor_member.status != crate::group::MemberStatus::Active
+                || device_id == group.owner_device_id
+                || !group.members.contains_key(&device_id)
+            {
+                return None;
+            }
+            let bundle = crate::group::mls::prepare_remove_member(
+                &mut profile.identity,
+                group_id,
+                &device_id,
+            )
+            .ok()?;
+            let group = profile
+                .groups
+                .entries
+                .values()
+                .find(|group| group.id == group_id)?;
+            Some((group.clone(), bundle))
         });
-        let Some((group, packages)) = updated else {
+        let Some((group, bundle)) = updated else {
             return Err(plugin_error(
                 "memberRemovalFailed",
                 "member does not exist or the local device is not an administrator",
             ));
         };
-        forget_group_key(group_id);
+        crate::network::publish(EnvelopeBuilder::mls(
+            group_id,
+            MlsMessageKind::MlsCommit,
+            bundle.epoch,
+            bundle.commit,
+        ));
         self.refresh_groups_with_context(context(plugin_id, request_id));
-        Ok(PluginResult::GroupKeyRotation {
+        Ok(PluginResult::Group {
             group: (&group).into(),
-            packages,
         })
     }
 
@@ -256,75 +288,60 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_MEMBERS_MANAGE)?;
         let group_id = parse_group_id(&id)?;
-        let group = self.profile_store.edit(|profile| {
+        let authorized = self.profile_store.edit(|profile| {
             let actor = profile.identity.device_id().to_owned();
             let group = profile
                 .groups
                 .entries
-                .values_mut()
+                .values()
                 .find(|group| group.id == group_id)?;
-            group.set_member_role(&actor, &device_id, role).ok()?;
-            Some(group.clone())
+            let actor = group.members.get(&actor)?;
+            Some(
+                actor.status == crate::group::MemberStatus::Active
+                    && actor.role == crate::group::MemberRole::Owner
+                    && group.members.contains_key(&device_id)
+                    && device_id != group.owner_device_id,
+            )
         });
-        let group = group.ok_or_else(|| {
-            plugin_error(
+        if authorized != Some(true) {
+            return Err(plugin_error(
                 "memberRoleUpdateFailed",
                 "only the owner can change this member role",
+            ));
+        }
+        let role = match role {
+            crate::group::MemberRole::Admin => crate::felrax_message::GroupMemberRole::GroupAdmin,
+            crate::group::MemberRole::Observer => {
+                crate::felrax_message::GroupMemberRole::GroupObserver
+            }
+            crate::group::MemberRole::Member => crate::felrax_message::GroupMemberRole::GroupMember,
+            crate::group::MemberRole::Owner => {
+                return Err(plugin_error(
+                    "memberRoleUpdateFailed",
+                    "ownership transfer is not supported",
+                ));
+            }
+        };
+        crate::network::publish_group_command(
+            &self.profile_store,
+            group_id,
+            crate::felrax_message::Command {
+                cmd: Some(crate::felrax_message::command::Cmd::SetGroupMemberRole(
+                    crate::felrax_message::SetGroupMemberRole {
+                        device_id,
+                        role: role as i32,
+                    },
+                )),
+            },
+        )
+        .map_err(|error| {
+            plugin_error(
+                "memberRoleUpdateFailed",
+                format!("unable to publish member role update: {error}"),
             )
         })?;
         self.refresh_groups_with_context(context(plugin_id, request_id));
-        Ok(PluginResult::Group {
-            group: (&group).into(),
-        })
-    }
-
-    pub(super) fn list_pending_group_key_packages(
-        &self,
-        capabilities: &BTreeSet<String>,
-        id: String,
-    ) -> Result<PluginResult, PluginError> {
-        require(capabilities, capability::NETWORK_TRANSPORT)?;
-        let group_id = parse_group_id(&id)?;
-        let profile = self.profile_store.profile();
-        let profile = profile.read();
-        let packages = profile
-            .groups
-            .entries
-            .values()
-            .find(|group| group.id == group_id)
-            .map(Group::pending_key_packages);
-        packages
-            .map(|packages| PluginResult::GroupKeyPackages { packages })
-            .ok_or_else(|| plugin_error("groupNotFound", "group does not exist"))
-    }
-
-    pub(super) fn apply_group_key_package(
-        &self,
-        capabilities: &BTreeSet<String>,
-        id: String,
-        package: crate::group::MemberKeyPackage,
-    ) -> Result<PluginResult, PluginError> {
-        require(capabilities, capability::NETWORK_TRANSPORT)?;
-        let group_id = parse_group_id(&id)?;
-        let group = self.profile_store.edit(|profile| {
-            let group = profile
-                .groups
-                .entries
-                .values_mut()
-                .find(|group| group.id == group_id)?;
-            group.apply_key_package(&package, &profile.identity).ok()?;
-            Some(group.clone())
-        });
-        let group = group.ok_or_else(|| {
-            plugin_error(
-                "invalidGroupKeyPackage",
-                "key package is invalid for this device",
-            )
-        })?;
-        self.refresh_groups();
-        Ok(PluginResult::Group {
-            group: (&group).into(),
-        })
+        Ok(PluginResult::Accepted)
     }
 
     pub(super) fn list_nearby_devices(
@@ -354,19 +371,26 @@ impl PluginHost {
                 "discovery ID and an expiry within five minutes are required",
             ));
         }
-        let profile = self.profile_store.profile();
-        let profile = profile.read();
-        let mut device = NearbyDevice {
-            discovery_id,
-            device_id: profile.identity.device_id().to_owned(),
-            display_name: display_name.unwrap_or_else(|| profile.identity.callsign.clone()),
-            signing_public_key: profile.identity.signing_public_key(),
-            encryption_public_key: profile.identity.encryption_public_key(),
-            capabilities: device_capabilities,
-            expires_at,
-            signature: Vec::new(),
-        };
-        device.sign(&profile.identity);
+        let device = self
+            .profile_store
+            .edit(|profile| {
+                let mls_key_package =
+                    crate::group::mls::discovery_key_package(&mut profile.identity, now)?;
+                let mut device = NearbyDevice {
+                    discovery_id,
+                    device_id: profile.identity.device_id().to_owned(),
+                    display_name: display_name.unwrap_or_else(|| profile.identity.callsign.clone()),
+                    signing_public_key: profile.identity.signing_public_key(),
+                    encryption_public_key: profile.identity.encryption_public_key(),
+                    capabilities: device_capabilities,
+                    mls_key_package,
+                    expires_at,
+                    signature: Vec::new(),
+                };
+                device.sign(&profile.identity);
+                anyhow::Ok(device)
+            })
+            .map_err(|error| plugin_error("discoveryKeyPackageFailed", error.to_string()))?;
         Ok(PluginResult::DiscoveryAnnouncement { device })
     }
 
@@ -402,41 +426,41 @@ impl PluginHost {
     pub(super) fn accept_nearby_invite(
         &self,
         capabilities: &BTreeSet<String>,
-        encrypted_invite: String,
+        request: crate::group::discovery::NearbyInviteRequest,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
         require(capabilities, capability::GROUPS_CREATE)?;
-        let now = crate::time::now_ts().seconds.max(0) as u64;
-        let group = self.profile_store.edit(|profile| {
-            let credentials = crate::group::invite::decrypt_direct_invite(
-                &encrypted_invite,
-                &profile.identity,
-                now,
-            )
-            .ok()?;
-            let id = profile.groups.add_with_id(
-                credentials.group_id,
-                credentials.name,
-                &profile.identity,
-            );
+        if !request.verify() {
+            return Err(plugin_error(
+                "invalidInvite",
+                "nearby invite owner signature is invalid",
+            ));
+        }
+        let group = self.profile_store.edit(|profile| -> anyhow::Result<_> {
+            let state = crate::group::mls::join_group(&mut profile.identity, &request.welcome)?;
+            if state.group_id != request.group_id {
+                anyhow::bail!("MLS Welcome Group ID does not match invite");
+            }
+            let id =
+                profile
+                    .groups
+                    .add_with_id(request.group_id, request.group_name, &profile.identity);
             let group = profile
                 .groups
                 .entries
                 .values_mut()
-                .find(|group| group.id == id)?;
-            group.traffic_key = credentials.traffic_key;
-            group.key_epoch = credentials.key_epoch;
-            group.owner_device_id = credentials.owner_device_id;
-            group.members = credentials.members;
-            group.membership_invite_id = Some(credentials.invite_id);
+                .find(|group| group.id == id)
+                .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
+            group.key_epoch = state.epoch;
+            group.owner_device_id = request.owner_device_id;
+            group.members = request.members;
             group.add_or_update_member(crate::group::GroupMember::from_identity(
                 &profile.identity,
                 crate::group::MemberRole::Member,
             ));
-            Some(group.clone())
+            Ok(group.clone())
         });
-        let group = group
-            .ok_or_else(|| plugin_error("invalidInvite", "nearby invite is invalid or expired"))?;
+        let group = group.map_err(|error| plugin_error("invalidInvite", error.to_string()))?;
         self.refresh_groups();
         Ok(PluginResult::Group {
             group: (&group).into(),
@@ -490,12 +514,7 @@ impl PluginHost {
             app_version,
             observed_at: now,
             expires_at: now + ttl_secs.clamp(15, 300),
-            invite_id: profile
-                .groups
-                .entries
-                .values()
-                .find(|group| group.id == group_id)
-                .and_then(|group| group.membership_invite_id.clone()),
+            invite_id: None,
             signing_public_key: [0; 32],
             encryption_public_key: [0; 32],
             signature: Vec::new(),
@@ -530,31 +549,14 @@ impl PluginHost {
             else {
                 return false;
             };
-            if !group.members.contains_key(&presence.device_id) {
-                let Some(invite_id) = presence.invite_id.as_ref() else {
-                    return false;
-                };
-                let Some(invite_expiry) = group.pending_invites.remove(invite_id) else {
-                    return false;
-                };
-                if invite_expiry != 0 && presence.observed_at > invite_expiry {
-                    return false;
-                }
-                group.add_or_update_member(crate::group::GroupMember {
-                    device_id: presence.device_id.clone(),
-                    display_name: presence.display_name.clone(),
-                    signing_public_key: presence.signing_public_key,
-                    encryption_public_key: presence.encryption_public_key,
-                    role: crate::group::MemberRole::Member,
-                    status: crate::group::MemberStatus::Active,
-                    joined_at: presence.observed_at,
-                    revoked_at: None,
-                    last_seen: None,
-                });
-            }
             let Some(member) = group.members.get_mut(&presence.device_id) else {
                 return false;
             };
+            if member.signing_public_key == [0; 32] {
+                member.display_name.clone_from(&presence.display_name);
+                member.signing_public_key = presence.signing_public_key;
+                member.encryption_public_key = presence.encryption_public_key;
+            }
             if member.status != crate::group::MemberStatus::Active
                 || member.signing_public_key != presence.signing_public_key
             {

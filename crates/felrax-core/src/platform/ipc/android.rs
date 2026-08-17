@@ -81,11 +81,11 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             .unwrap_or_default();
 
         use crate::{
-            envelope::{EnvelopeBuilder, encrypt_group_envelope},
-            felrax_message::{Version, WebRtcSignal, WebRtcSignalType},
+            envelope::EnvelopeBuilder,
+            felrax_message::{MlsMessageKind, WebRtcSignal, WebRtcSignalType},
         };
+        use prost::Message as _;
         use web_time::{SystemTime, UNIX_EPOCH};
-        use zeroize::Zeroizing;
 
         let d = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -103,12 +103,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             let destinations = crate::camera::android::stream_groups()
                 .into_iter()
                 .filter_map(|group_id| {
-                    profile.groups.send_group(group_id).map(|group| {
-                        (
-                            group.id,
-                            Zeroizing::new(group.encryption_secret().to_owned()),
-                        )
-                    })
+                    profile
+                        .groups
+                        .send_group(group_id)
+                        .map(|group| (group.id, group.key_epoch))
                 })
                 .collect::<Vec<_>>();
             (identity, destinations)
@@ -121,12 +119,20 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             ts_ms: d.as_millis() as i64,
         };
 
-        for (group, passphrase) in destinations {
+        for (group, epoch) in destinations {
             let sequence = ctx.profile_store.next_sequence();
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, sequence, signal.clone());
-            match encrypt_group_envelope(content, Version::Version1.into(), group, &passphrase) {
-                Ok(envelope) => {
+            match ctx.profile_store.edit(|profile| {
+                crate::group::mls::encrypt_application_message(
+                    &mut profile.identity,
+                    group,
+                    &content.encode_to_vec(),
+                )
+            }) {
+                Ok(message) => {
+                    let envelope =
+                        EnvelopeBuilder::mls(group, MlsMessageKind::MlsApplication, epoch, message);
                     ctx.network.send_envelope(envelope);
                 }
                 Err(error) => {
