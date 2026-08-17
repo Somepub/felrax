@@ -181,15 +181,15 @@ impl AppState {
                 return false;
             };
             let mut epochs = self.mls_epochs.lock().await;
-            if let Some(current) = epochs.get(&env.group_id)
-                && payload.epoch != current.saturating_add(1)
-            {
-                log::warn!(
-                    "rejecting MLS commit for epoch {} (expected {})",
-                    payload.epoch,
-                    current.saturating_add(1)
-                );
-                return false;
+            if let Some(current) = epochs.get(&env.group_id) {
+                if payload.epoch != current.saturating_add(1) {
+                    log::warn!(
+                        "rejecting MLS commit for epoch {} (expected {})",
+                        payload.epoch,
+                        current.saturating_add(1)
+                    );
+                    return false;
+                }
             }
             epochs.insert(env.group_id.clone(), payload.epoch);
         }
