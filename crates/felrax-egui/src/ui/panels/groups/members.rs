@@ -100,13 +100,19 @@ pub(super) fn show_members_view(
     }
 
     ui.add_space(S12);
-    ComponentLayout::section_title(ui, theme, "NEARBY DEVICES");
+    ComponentLayout::section_title(ui, theme, "DISCOVERED DEVICES");
     ui.add_space(S8);
     let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-    let nearby = felrax_core::group::discovery::visible(now);
+    let nearby: Vec<_> = felrax_core::group::discovery::visible(now)
+        .into_iter()
+        .filter(|device| {
+            device.device_id != local_device_id
+                && !group.members.contains_key(&device.device_id)
+        })
+        .collect();
     if nearby.is_empty() {
         ui.label(
-            RichText::new("No discoverable Felrax devices nearby. Discovery plugins can announce devices here.")
+            RichText::new("No discovered Felrax devices are available to add to this group.")
                 .size(FS)
                 .color(theme.text_muted),
         );
@@ -117,7 +123,7 @@ pub(super) fn show_members_view(
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&device.display_name).color(theme.text));
                     ui.label(
-                        RichText::new(format!("{} · available to invite", device.discovery_id))
+                        RichText::new(format!("{} · available to add", device.device_id))
                             .size(FS)
                             .color(theme.text_muted),
                     );

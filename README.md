@@ -46,14 +46,6 @@ If something missing - add it
 
 # Develop
 
-Install the repository CLI once:
-
-```shell
-cargo install --path crates/felrax-cli
-```
-
-Run Felrax from anywhere inside the checkout:
-
 ```shell
 felrax start
 felrax start-android

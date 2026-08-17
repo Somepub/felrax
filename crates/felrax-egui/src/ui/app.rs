@@ -616,7 +616,7 @@ impl FelraxUi {
 
         self.plugins.show(ui, &mut self.storage, &mut self.toasts);
         self.settings.show(ui);
-        self.groups.show(ui);
+        self.groups.show(ui, &mut self.toasts);
         let bulk_deleted = self
             .map_objects
             .show(ui, &self.runtime, &mut self.map_state);

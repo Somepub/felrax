@@ -10,7 +10,9 @@ use crate::ui::{
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
+    toast::Toast,
 };
+use egui_toast::Toasts;
 use controls::*;
 use eframe::egui::{
     Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense, Stroke,
@@ -74,7 +76,7 @@ impl GroupsPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, toasts: &mut Toasts) {
         if !self.menu_state.read().show_groups {
             return;
         }
@@ -109,7 +111,7 @@ impl GroupsPanel {
                 },
                 |ui, theme| {
                     self.tab = tab.get();
-                    self.show_body(ui, theme);
+                    self.show_body(ui, theme, toasts);
                 },
             );
 
@@ -118,7 +120,7 @@ impl GroupsPanel {
         }
     }
 
-    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
         let mut changed = false;
 
         let profile_handle = self.profile_store.profile();
@@ -242,7 +244,13 @@ impl GroupsPanel {
                                     );
                                 }
                             }
-                            Err(error) => log::warn!("Unable to invite MLS group member: {error}"),
+                            Err(error) => {
+                                log::warn!("Unable to invite MLS group member: {error}");
+                                toasts.add(Toast::error(format!(
+                                    "Could not invite {}: {error}",
+                                    device.display_name
+                                )));
+                            }
                         }
                     }
                     MemberViewAction::None => {}

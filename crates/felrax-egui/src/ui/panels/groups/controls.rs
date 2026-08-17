@@ -147,7 +147,7 @@ pub(super) fn group_row(
         members_rect,
         UiIcon::Users,
         false,
-        "Members and nearby devices",
+        "Members and discovered devices",
     ) {
         action = Some(GroupRowAction::ShowMembers);
     }
