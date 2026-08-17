@@ -110,6 +110,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             match env.body.as_ref() {
                 Some(Body::Mls(_)) => "mls",
                 Some(Body::ReplayStatus(_)) => "replay-status",
+                Some(Body::Discovery(_)) => "discovery",
                 Some(Body::Ack(_)) => "ack",
                 None => "none",
             }

@@ -39,6 +39,7 @@ class NetworkPluginService : Service() {
     private var pluginId: String = "network"
     private var busConn: ServiceConnection? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var discoveryPublisher: DiscoveryPublisher? = null
     private val networkCallbackInitialized = AtomicBoolean(false)
     private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
     private val secureRandom = SecureRandom()
@@ -86,6 +87,7 @@ class NetworkPluginService : Service() {
 
         client.start()
         registerNetworkReconnect()
+        discoveryPublisher = DiscoveryPublisher { pluginClient }.also { it.start() }
 
         busConn = FelraxBusClient.connect(
             context = this,
@@ -142,7 +144,12 @@ class NetworkPluginService : Service() {
             FelraxPluginClient.connect(
                 bus = bus,
                 pluginId = pluginId,
-                capabilities = listOf("network.transport"),
+                capabilities = listOf(
+                    "network.transport",
+                    "discovery.nearby",
+                    "groups.presence",
+                    "groups.read"
+                ),
                 token = token
             )
         } catch (t: Throwable) {
@@ -161,8 +168,9 @@ class NetworkPluginService : Service() {
                 Log.e(TAG, "Invalid outbound transport event", t)
             }
         }
-        api.subscribe(network = true)
+        api.subscribe(network = true, presence = true, discovery = true)
         pluginClient = api
+        discoveryPublisher?.publishNow()
         Log.i(TAG, "Network transport registered with Plugin API")
     }
 
@@ -179,7 +187,7 @@ class NetworkPluginService : Service() {
     }
 
     private fun forwardToHost(envelope: FelraxMessage.Envelope) {
-        if (envelope.hasMls() || envelope.hasReplayStatus() || envelope.hasAck()) {
+        if (envelope.hasMls() || envelope.hasReplayStatus() || envelope.hasAck() || envelope.hasDiscovery()) {
             val api = pluginClient
             if (api != null) {
                 try {
@@ -607,6 +615,8 @@ class NetworkPluginService : Service() {
             }
         }
         networkCallback = null
+        discoveryPublisher?.close()
+        discoveryPublisher = null
 
         try {
             busConn?.let { unbindService(it) }

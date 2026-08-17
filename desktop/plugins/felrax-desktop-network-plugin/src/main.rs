@@ -17,7 +17,7 @@ use crate::felrax_discovery::{
     DeviceAnnouncement, DiscoveryGroupMember, DiscoveryPacket, GroupPresence, NearbyInvite,
     discovery_packet,
 };
-use crate::felrax_message::{Envelope, ReplayStatus, Version, envelope};
+use crate::felrax_message::{DiscoveryPayload, Envelope, ReplayStatus, Version, envelope};
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossbeam_channel::bounded;
@@ -26,8 +26,6 @@ use felrax_sdk::{
 };
 use prost::Message;
 use serde::{Deserialize, Serialize};
-use socket2::{Domain, Protocol, Socket, Type};
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::ptr;
 use std::sync::{
     Arc, Mutex,
@@ -40,7 +38,7 @@ use tokio::sync::mpsc;
 
 fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
     match env.body.as_ref() {
-        Some(envelope::Body::Mls(_) | envelope::Body::ReplayStatus(_)) => {
+        Some(envelope::Body::Mls(_) | envelope::Body::ReplayStatus(_) | envelope::Body::Discovery(_)) => {
             if to_sdk.send(env).is_err() {
                 log::error!("sdk receiver dropped");
             }
@@ -347,26 +345,16 @@ fn fixed_bytes<const N: usize>(bytes: Vec<u8>, label: &str) -> Result<[u8; N]> {
 }
 
 struct LanDiscovery {
-    socket: UdpSocket,
     discovery_id: String,
     last_announcement: Option<Instant>,
 }
 
 impl LanDiscovery {
-    const PORT: u16 = 43_991;
-    const MULTICAST: Ipv4Addr = Ipv4Addr::new(239, 255, 42, 99);
-
-    fn new() -> Result<Self> {
-        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-        socket.set_reuse_address(true)?;
-        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, Self::PORT).into())?;
-        socket.join_multicast_v4(&Self::MULTICAST, &Ipv4Addr::UNSPECIFIED)?;
-        socket.set_nonblocking(true)?;
-        Ok(Self {
-            socket: socket.into(),
+    fn new() -> Self {
+        Self {
             discovery_id: uuid::Uuid::new_v4().to_string(),
             last_announcement: None,
-        })
+        }
     }
 
     fn tick(&mut self, sdk: &mut Sdk) {
@@ -391,7 +379,7 @@ impl LanDiscovery {
             {
                 match serde_json::from_value::<PluginNearbyDevice>(device.clone()) {
                     Ok(device) => {
-                        self.broadcast(discovery_packet::Body::Announcement(device.into()))
+                        self.publish(sdk, discovery_packet::Body::Announcement(device.into()))
                     }
                     Err(error) => log::warn!("invalid discovery announcement from core: {error}"),
                 }
@@ -422,7 +410,7 @@ impl LanDiscovery {
                         {
                             match serde_json::from_value::<PluginGroupPresence>(presence.clone()) {
                                 Ok(presence) => self
-                                    .broadcast(discovery_packet::Body::Presence(presence.into())),
+                                    .publish(sdk, discovery_packet::Body::Presence(presence.into())),
                                 Err(error) => {
                                     log::warn!("invalid Group presence from core: {error}")
                                 }
@@ -433,23 +421,6 @@ impl LanDiscovery {
             }
         }
 
-        let mut buffer = [0u8; 65_507];
-        loop {
-            match self.socket.recv_from(&mut buffer) {
-                Ok((length, _)) => match DiscoveryPacket::decode(&buffer[..length]) {
-                    Ok(packet) if packet.version == 1 => self.handle_packet(sdk, packet),
-                    Ok(packet) => {
-                        log::debug!("ignoring discovery packet version {}", packet.version)
-                    }
-                    Err(error) => log::debug!("invalid discovery protobuf packet: {error}"),
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(error) => {
-                    log::warn!("LAN discovery receive failed: {error}");
-                    break;
-                }
-            }
-        }
     }
 
     fn handle_packet(&self, sdk: &mut Sdk, packet: DiscoveryPacket) {
@@ -507,16 +478,20 @@ impl LanDiscovery {
         }
     }
 
-    fn broadcast(&self, body: discovery_packet::Body) {
+    fn publish(&self, sdk: &mut Sdk, body: discovery_packet::Body) {
         let packet = DiscoveryPacket {
             version: 1,
             packet_id: uuid::Uuid::new_v4().as_bytes().to_vec(),
             body: Some(body),
         };
         let bytes = packet.encode_to_vec();
-        let _ = self
-            .socket
-            .send_to(&bytes, SocketAddrV4::new(Self::MULTICAST, Self::PORT));
+        let envelope = Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
+            group_id: vec![0; 16],
+            body: Some(envelope::Body::Discovery(DiscoveryPayload { packet: bytes })),
+        };
+        let _ = sdk.send(&envelope);
     }
 }
 
@@ -665,12 +640,7 @@ fn start_sdk_thread(
             let mut backoff = Duration::from_millis(200);
             let backoff_max = Duration::from_secs(5);
             let mut reconnect_attempts = 0u32;
-            let mut lan = LanDiscovery::new()
-                .map_err(|error| {
-                    log::warn!("LAN discovery unavailable: {error}");
-                    error
-                })
-                .ok();
+            let mut lan = LanDiscovery::new();
 
             loop {
                 while let Ok(cmd) = cmd_rx.try_recv() {
@@ -721,9 +691,7 @@ fn start_sdk_thread(
                 }
 
                 if let Some(s) = sdk.as_mut() {
-                    if let Some(lan) = lan.as_mut() {
-                        lan.tick(s);
-                    }
+                    lan.tick(s);
                     match s.poll() {
                         Ok(Some(SdkEvent::Network(evt))) => {
                             if to_grpc_tx.send(evt).is_err() {
@@ -732,11 +700,7 @@ fn start_sdk_thread(
                             did_work = true;
                         }
                         Ok(Some(SdkEvent::NearbyInvite(invite))) => {
-                            if let Some(lan) = lan.as_ref() {
-                                lan.broadcast(discovery_packet::Body::Invite(invite_to_proto(
-                                    invite,
-                                )));
-                            }
+                            lan.publish(s, discovery_packet::Body::Invite(invite_to_proto(invite)));
                             did_work = true;
                         }
                         Ok(Some(SdkEvent::Other)) => did_work = true,
@@ -851,6 +815,7 @@ async fn main() -> Result<()> {
                     match evt.body.as_ref() {
                         Some(envelope::Body::Mls(_)) => "mls",
                         Some(envelope::Body::ReplayStatus(_)) => "replay-status",
+                        Some(envelope::Body::Discovery(_)) => "discovery",
                         Some(envelope::Body::Ack(_)) => "ack",
                         None => "none",
                     }
