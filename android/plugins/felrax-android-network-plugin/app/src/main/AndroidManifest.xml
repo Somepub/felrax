@@ -27,7 +27,7 @@
             <meta-data android:name="felrax.plugin.development" android:value="true" />
             <meta-data
                 android:name="felrax.plugin.capabilities"
-                android:value="network.transport" />
+                android:value="network.transport,discovery.nearby,groups.presence,groups.read" />
         </service>
 
     </application>

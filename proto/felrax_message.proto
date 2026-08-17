@@ -22,7 +22,13 @@ message Envelope {
     Ack ack = 11;
     ReplayStatus replay_status = 12;
     MlsPayload mls = 13;
+    DiscoveryPayload discovery = 14;
   }
+}
+
+// Signed felrax_discovery.proto packet carried by any Felrax transport.
+message DiscoveryPayload {
+  bytes packet = 1;
 }
 
 message MlsPayload {

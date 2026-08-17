@@ -1,6 +1,7 @@
 use crate::{
     diagnostics::short_binary_id,
     envelope::{EnvelopeError, random_message_id},
+    felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{Ack, Envelope, ReplayStatus, Version, envelope},
     group::{GroupId, UNSET, encode_group_id},
     network::NetworkError,
@@ -201,6 +202,13 @@ impl NetworkBus {
             Some(envelope::Body::ReplayStatus(status)) => {
                 *self.inner.replay_status.write() = status.clone()
             }
+            Some(envelope::Body::Discovery(payload)) => {
+                if let Err(error) = receive_discovery_packet(&payload.packet) {
+                    log::warn!("Dropping invalid discovery packet: {error}");
+                    return self.encode_ack(&env.transport_uid, false);
+                }
+                return self.encode_ack(&env.transport_uid, true);
+            }
             _ => {
                 log::error!("Invalid envelope body: {:?}", env.body);
                 return self.encode_ack(&env.transport_uid, false);
@@ -349,6 +357,32 @@ impl NetworkBus {
     }
 }
 
+fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
+    let packet = DiscoveryPacket::decode(bytes)?;
+    if packet.version != 1 {
+        anyhow::bail!("unsupported discovery packet version {}", packet.version);
+    }
+    let Some(discovery_packet::Body::Announcement(device)) = packet.body else {
+        return Ok(());
+    };
+    let device = crate::group::discovery::NearbyDevice {
+        discovery_id: device.discovery_id,
+        device_id: device.device_id,
+        display_name: device.display_name,
+        signing_public_key: device.signing_public_key.try_into().map_err(|_| anyhow::anyhow!("invalid signing key"))?,
+        encryption_public_key: device.encryption_public_key.try_into().map_err(|_| anyhow::anyhow!("invalid encryption key"))?,
+        capabilities: device.capabilities,
+        mls_key_package: device.mls_key_package,
+        expires_at: device.expires_at,
+        signature: device.signature,
+    };
+    if !device.verify() {
+        anyhow::bail!("invalid device announcement signature");
+    }
+    crate::group::discovery::announce(device);
+    Ok(())
+}
+
 fn queued_envelope(
     bytes: Vec<u8>,
     tracking: Option<(PublishObserver, crate::group::GroupId)>,
@@ -437,6 +471,7 @@ fn body_kind(env: &Envelope) -> &'static str {
         Some(envelope::Body::Ack(_)) => "ack",
         Some(envelope::Body::Mls(_)) => "mls",
         Some(envelope::Body::ReplayStatus(_)) => "replay_status",
+        Some(envelope::Body::Discovery(_)) => "discovery",
         None => "none",
     }
 }
