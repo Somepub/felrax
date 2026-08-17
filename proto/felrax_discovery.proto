@@ -1,8 +1,6 @@
 syntax = "proto3";
 package felrax_discovery;
 
-// Transport-neutral discovery and Group control packet. Protobuf defines the
-// wire shape only; signatures and encrypted fields provide the security.
 message DiscoveryPacket {
   uint32 version = 1;
   bytes packet_id = 2;

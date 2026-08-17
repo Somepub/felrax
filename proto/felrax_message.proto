@@ -26,7 +26,6 @@ message Envelope {
   }
 }
 
-// Signed felrax_discovery.proto packet carried by any Felrax transport.
 message DiscoveryPayload {
   bytes packet = 1;
 }
