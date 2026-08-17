@@ -27,6 +27,8 @@ struct PluginMetadata {
     api_version: u32,
     #[serde(default)]
     capabilities: Vec<String>,
+    #[serde(default)]
+    development: bool,
 }
 
 static RUNNING: OnceLock<RwLock<HashMap<String, RunningPlugin>>> = OnceLock::new();
@@ -125,6 +127,7 @@ pub fn discover() -> Vec<InstalledPlugin> {
             version: meta.version,
             api_version: meta.api_version,
             capabilities: meta.capabilities,
+            development: cfg!(debug_assertions) && meta.development,
             path: binary_path.to_string_lossy().to_string(),
         });
     }

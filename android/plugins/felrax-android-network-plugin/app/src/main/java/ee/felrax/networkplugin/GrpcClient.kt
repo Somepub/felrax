@@ -130,6 +130,7 @@ class GrpcClient(
                     .setBeforeCursor(beforeCursor)
                     .setLimit(limit)
                     .setNewestFirst(newestFirst)
+                    .setMaxBytes(256 * 1024)
                     .build()
 
                 stub.withDeadlineAfter(FETCH_DEADLINE_SECONDS, TimeUnit.SECONDS)

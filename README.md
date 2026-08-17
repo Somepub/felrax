@@ -44,19 +44,35 @@ If something missing - add it
 
 ``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/30.0.14904198/ ```
 
-``` cd android ```
-
-``` .\build-rust.ps1 -Release ```
-
-For an Android emulator use ``` .\build-rust.ps1 -Release -Abi x86_64 ```
-
-After that you can run the application from the Android Studio.
-
 # Develop
+
+Install the repository CLI once:
+
 ```shell
-cd .\dev\felrax\
-cargo run felrax-desktop
+cargo install --path crates/felrax-cli
 ```
+
+Run Felrax from anywhere inside the checkout:
+
+```shell
+felrax start
+felrax start-android
+felrax plugin dev
+felrax plugin android-dev
+```
+
+This is a one-time install. After it, run `felrax ...` directly from anywhere
+inside the repository. Without installing, the root-workspace equivalent is
+`cargo run -- <command>`; no package or binary selector is required.
+
+Start the desktop host in one terminal with `felrax start`, then use
+`felrax plugin dev` in another terminal. The latter builds, stages, and runs only
+the development plugin in the foreground so its logs remain visible. It does
+not launch the host. `plugin android-dev` builds and installs only the Android
+network plugin and then follows its filtered Logcat output. `start-android`
+builds, installs, and opens the Android host before following host logs.
+Development plugins are enabled automatically. The optional plugin ID currently
+defaults to `network`.
 
 # Features
 - Tiles switch

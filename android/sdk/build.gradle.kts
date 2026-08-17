@@ -39,6 +39,8 @@ tasks.register<Exec>("generateProto") {
         "--proto_path=${protoSrcDir}",
         "--java_out=lite:${generatedProtoJavaDir}",
         "${protoSrcDir}/felrax_message.proto",
+        "${protoSrcDir}/felrax_command.proto",
+        "${protoSrcDir}/felrax_group.proto",
         "${protoSrcDir}/felrax_discovery.proto"
     )
 }

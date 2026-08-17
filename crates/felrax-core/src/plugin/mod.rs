@@ -408,8 +408,8 @@ impl PluginHost {
             PluginCommand::RemoveGroup { id } => {
                 self.remove_group(&plugin_id, request_id, &capabilities, id)?
             }
-            PluginCommand::RotateGroupTrafficKey { id } => {
-                self.rotate_group_traffic_key(&plugin_id, request_id, &capabilities, id)?
+            PluginCommand::UpdateGroupEpoch { id } => {
+                self.update_group_epoch(&plugin_id, request_id, &capabilities, id)?
             }
             PluginCommand::ListGroupMembers { id } => self.list_group_members(&capabilities, id)?,
             PluginCommand::RemoveGroupMember { id, device_id } => {
@@ -427,12 +427,6 @@ impl PluginHost {
                 device_id,
                 role,
             )?,
-            PluginCommand::ListPendingGroupKeyPackages { id } => {
-                self.list_pending_group_key_packages(&capabilities, id)?
-            }
-            PluginCommand::ApplyGroupKeyPackage { id, package } => {
-                self.apply_group_key_package(&capabilities, id, package)?
-            }
             PluginCommand::ListNearbyDevices => self.list_nearby_devices(&capabilities)?,
             PluginCommand::CreateDiscoveryAnnouncement {
                 discovery_id,
@@ -452,11 +446,17 @@ impl PluginHost {
             PluginCommand::RemoveNearbyDevice { discovery_id } => {
                 self.remove_nearby_device(&capabilities, discovery_id)?
             }
-            PluginCommand::AcceptNearbyInvite { encrypted_invite } => {
-                self.accept_nearby_invite(&capabilities, encrypted_invite)?
+            PluginCommand::AcceptNearbyInvite { request } => {
+                self.accept_nearby_invite(&capabilities, request)?
             }
             PluginCommand::StageNearbyInvite { request } => {
                 require(&capabilities, capability::DISCOVERY)?;
+                if !request.verify() {
+                    return Err(plugin_error(
+                        "invalidInvite",
+                        "nearby invite owner signature is invalid",
+                    ));
+                }
                 crate::group::discovery::stage_inbound_invite(request);
                 PluginResult::Accepted
             }

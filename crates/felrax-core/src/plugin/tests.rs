@@ -30,6 +30,10 @@ fn connect_is_the_only_handshake_wire_name() {
     };
     let json = serde_json::to_value(request).unwrap();
     assert_eq!(json["type"], "connect");
+    assert_eq!(json["requestId"], "connect");
+    assert_eq!(json["pluginId"], "test.plugin");
+    assert_eq!(json["apiVersion"], PLUGIN_API_VERSION);
+    assert!(serde_json::from_value::<PluginRequestEnvelope>(json).is_ok());
     assert!(
         serde_json::from_value::<PluginRequestEnvelope>(serde_json::json!({
             "requestId": "old-handshake",
@@ -39,6 +43,21 @@ fn connect_is_the_only_handshake_wire_name() {
         }))
         .is_err()
     );
+}
+
+#[test]
+fn network_ack_and_event_use_camel_case_fields() {
+    let ack = serde_json::to_value(PluginResult::NetworkAck {
+        data_base64: "AQID".to_owned(),
+    })
+    .unwrap();
+    assert_eq!(ack["dataBase64"], "AQID");
+
+    let event = serde_json::to_value(PluginEvent::NetworkEnvelope {
+        data_base64: "BAUG".to_owned(),
+    })
+    .unwrap();
+    assert_eq!(event["dataBase64"], "BAUG");
 }
 
 #[test]
@@ -224,7 +243,7 @@ fn publish_returns_operation_id_and_emits_correlated_lifecycle_events() {
     ]);
     let group_id = host
         .profile_store
-        .edit(|profile| profile.groups.add("Alpha", &profile.identity));
+        .edit(|profile| profile.groups.add("Alpha", &mut profile.identity).unwrap());
     let object_id = "test.plugin:target".to_owned();
     let mut info = MapObjectInfo::feature(
         Feature {

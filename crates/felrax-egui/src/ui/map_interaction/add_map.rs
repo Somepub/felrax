@@ -297,7 +297,7 @@ impl FelraxUi {
             } => {
                 if min_points <= 1 {
                     let feature = felrax_core::felrax_message::Feature {
-                        uid: short_uuid::short!().to_string(),
+                        uid: felrax_core::envelope::random_object_id(),
                         pos: Some(FeaturePoint {
                             lat: context.latitude,
                             lon: context.longitude,
@@ -334,7 +334,11 @@ impl FelraxUi {
                         graphic_sidc: Some(g_sidc),
                         graphic_label: Some(g_label),
                         graphic_stroke: Some(g_stroke),
-                        graphic_fill: if g_fill.is_empty() { None } else { Some(g_fill) },
+                        graphic_fill: if g_fill.is_empty() {
+                            None
+                        } else {
+                            Some(g_fill)
+                        },
                         graphic_stroke_width: Some(g_sw),
                     });
                 }

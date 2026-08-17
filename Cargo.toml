@@ -1,9 +1,14 @@
 [workspace]
 resolver = "2"
 
+default-members = [
+    "crates/felrax-cli",
+]
+
 members = [
     "crates/felrax-egui",
     "crates/felrax-core",
+    "crates/felrax-cli",
     "crates/felrax-desktop-sdk",
     "crates/felrax-wasm-sdk",
     "server",

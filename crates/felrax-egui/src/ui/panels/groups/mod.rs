@@ -1,8 +1,6 @@
 use crate::ui::components::tokens::*;
 
 mod controls;
-mod export;
-mod join;
 mod members;
 
 use crate::ui::{
@@ -10,28 +8,18 @@ use crate::ui::{
         ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout, ComponentPanelControls,
         EmptyStateContent, PanelControlItem, PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
-    platform::invites as platform_invites,
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
 };
 use controls::*;
 use eframe::egui::{
-    Align, Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
-use export::*;
 use felrax_core::group::GroupId;
-use felrax_core::group::invite::{
-    InviteCredentials, InviteError, InviteKind, decrypt_invite, encrypt_invite, invite_kind,
-};
-use felrax_core::profile::ProfileStoreHandle;
-use join::*;
+use felrax_core::profile::{LocalProfile, ProfileStoreHandle};
 use members::*;
 use std::cell::Cell;
-use zeroize::{Zeroize, Zeroizing};
-
-const MIN_PASSPHRASE_LENGTH: usize = 16;
-const QR_INVITE_VALID_SECS: u64 = 10 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GroupRowAction {
@@ -41,14 +29,7 @@ enum GroupRowAction {
     SetEnabled(bool),
     SetAutoSend(bool),
     SetLocationSend(bool),
-    ShowQr,
     ShowMembers,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum JoinMode {
-    Qr,
-    File,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -75,22 +56,10 @@ impl GroupTab {
 pub struct GroupsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
-    qr_group_id: Option<GroupId>,
     member_group_id: Option<GroupId>,
-    join_mode: Option<JoinMode>,
-    join_payload: String,
-    join_password: String,
-    join_pin: String,
     join_error: Option<String>,
     pending_delete: Option<String>,
     tab: GroupTab,
-}
-
-impl Drop for GroupsPanel {
-    fn drop(&mut self) {
-        self.join_password.zeroize();
-        self.join_pin.zeroize();
-    }
 }
 
 impl GroupsPanel {
@@ -98,12 +67,7 @@ impl GroupsPanel {
         Self {
             menu_state,
             profile_store,
-            qr_group_id: None,
             member_group_id: None,
-            join_mode: None,
-            join_payload: String::new(),
-            join_password: String::new(),
-            join_pin: String::new(),
             join_error: None,
             pending_delete: None,
             tab: GroupTab::List,
@@ -159,31 +123,12 @@ impl GroupsPanel {
 
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
-        let identity = profile.identity.clone();
-        let groups = &mut profile.groups;
-
-        if let Some(group_id) = self.qr_group_id {
-            if let Some(group) = groups
-                .entries
-                .values_mut()
-                .find(|group| group.id == group_id)
-            {
-                let (back, credentials_changed) = show_qr_view(ui, theme, group);
-                if credentials_changed {
-                    self.qr_group_id = Some(group.id);
-                    changed = true;
-                }
-                if back {
-                    self.qr_group_id = None;
-                }
-                if changed {
-                    drop(profile);
-                    self.profile_store.save();
-                }
-                return;
-            }
-            self.qr_group_id = None;
-        }
+        let LocalProfile {
+            identity: stored_identity,
+            groups,
+            ..
+        } = &mut *profile;
+        let identity = stored_identity.clone();
 
         if let Some(group_id) = self.member_group_id {
             if let Some(group) = groups
@@ -192,71 +137,121 @@ impl GroupsPanel {
                 .find(|group| group.id == group_id)
             {
                 let local_device_id = identity.device_id().to_owned();
-                if show_members_view(ui, theme, group, &local_device_id) {
-                    self.member_group_id = None;
+                let action = show_members_view(ui, theme, group, &local_device_id);
+                match action {
+                    MemberViewAction::Back => self.member_group_id = None,
+                    MemberViewAction::SetRole(device_id, role) => {
+                        let role = match role {
+                            felrax_core::group::MemberRole::Admin => {
+                                felrax_core::felrax_message::GroupMemberRole::GroupAdmin
+                            }
+                            felrax_core::group::MemberRole::Observer => {
+                                felrax_core::felrax_message::GroupMemberRole::GroupObserver
+                            }
+                            _ => felrax_core::felrax_message::GroupMemberRole::GroupMember,
+                        };
+                        let command = felrax_core::felrax_message::Command {
+                            cmd: Some(
+                                felrax_core::felrax_message::command::Cmd::SetGroupMemberRole(
+                                    felrax_core::felrax_message::SetGroupMemberRole {
+                                        device_id,
+                                        role: role as i32,
+                                    },
+                                ),
+                            ),
+                        };
+                        let group_id = group.id;
+                        drop(profile);
+                        if let Err(error) = felrax_core::network::publish_group_command(
+                            &self.profile_store,
+                            group_id,
+                            command,
+                        ) {
+                            log::warn!("Unable to publish group member role: {error}");
+                        }
+                        self.profile_store.save();
+                        return;
+                    }
+                    MemberViewAction::Remove(device_id) => {
+                        match felrax_core::group::mls::prepare_remove_member(
+                            stored_identity,
+                            group.id,
+                            &device_id,
+                        ) {
+                            Ok(bundle) => {
+                                felrax_core::network::publish(
+                                    felrax_core::envelope::EnvelopeBuilder::mls(
+                                        group.id,
+                                        felrax_core::felrax_message::MlsMessageKind::MlsCommit,
+                                        bundle.epoch,
+                                        bundle.commit,
+                                    ),
+                                );
+                            }
+                            Err(error) => log::warn!("Unable to remove MLS group member: {error}"),
+                        }
+                    }
+                    MemberViewAction::Invite(device) => {
+                        match felrax_core::group::mls::prepare_add_member(
+                            stored_identity,
+                            group.id,
+                            &device.mls_key_package,
+                            &device.device_id,
+                        ) {
+                            Ok(bundle) => {
+                                let invited_member = felrax_core::group::GroupMember {
+                                    device_id: device.device_id.clone(),
+                                    display_name: device.display_name.clone(),
+                                    signing_public_key: device.signing_public_key,
+                                    encryption_public_key: device.encryption_public_key,
+                                    role: felrax_core::group::MemberRole::Member,
+                                    status: felrax_core::group::MemberStatus::Active,
+                                    joined_at: felrax_core::time::now_ts().seconds.max(0) as u64,
+                                    revoked_at: None,
+                                    last_seen: None,
+                                };
+                                let mut welcome_members = group.members.clone();
+                                welcome_members
+                                    .insert(invited_member.device_id.clone(), invited_member);
+                                felrax_core::network::publish(
+                                    felrax_core::envelope::EnvelopeBuilder::mls(
+                                        group.id,
+                                        felrax_core::felrax_message::MlsMessageKind::MlsCommit,
+                                        bundle.epoch,
+                                        bundle.commit.clone(),
+                                    ),
+                                );
+                                if let Some(welcome) = bundle.welcomes.into_iter().next() {
+                                    let mut request =
+                                        felrax_core::group::discovery::NearbyInviteRequest {
+                                            request_id: uuid::Uuid::new_v4().to_string(),
+                                            discovery_id: device.discovery_id,
+                                            group_id: group.id,
+                                            commit: bundle.commit,
+                                            welcome,
+                                            group_name: group.name.clone(),
+                                            owner_device_id: group.owner_device_id.clone(),
+                                            members: welcome_members,
+                                            sender_device_id: String::new(),
+                                            sender_signing_public_key: [0; 32],
+                                            signature: Vec::new(),
+                                        };
+                                    request.sign(stored_identity);
+                                    felrax_core::group::discovery::request_invite_after_commit(
+                                        request,
+                                    );
+                                }
+                            }
+                            Err(error) => log::warn!("Unable to invite MLS group member: {error}"),
+                        }
+                    }
+                    MemberViewAction::None => {}
                 }
                 drop(profile);
                 self.profile_store.save();
                 return;
             }
             self.member_group_id = None;
-        }
-
-        if let Some(mode) = self.join_mode {
-            let result = show_join_view(
-                ui,
-                theme,
-                mode,
-                &mut self.join_payload,
-                &mut self.join_password,
-                &mut self.join_pin,
-                &mut self.join_error,
-            );
-            match result {
-                JoinResult::Back => {
-                    self.join_mode = None;
-                    self.join_error = None;
-                }
-                JoinResult::Join {
-                    name,
-                    traffic_key,
-                    key_epoch,
-                    group_id,
-                    owner_device_id,
-                    members,
-                    invite_id,
-                } => {
-                    let group_id = groups.add_with_id(group_id, name, &identity);
-                    if let Some(group) = groups
-                        .entries
-                        .values_mut()
-                        .find(|group| group.id == group_id)
-                    {
-                        group.traffic_key = traffic_key;
-                        group.key_epoch = key_epoch;
-                        group.owner_device_id = owner_device_id;
-                        group.members = members;
-                        group.membership_invite_id = Some(invite_id);
-                        group.add_or_update_member(felrax_core::group::GroupMember::from_identity(
-                            &identity,
-                            felrax_core::group::MemberRole::Member,
-                        ));
-                    }
-                    self.join_mode = None;
-                    self.join_payload.clear();
-                    self.join_password.zeroize();
-                    self.join_pin.zeroize();
-                    self.join_error = None;
-                    self.tab = GroupTab::List;
-                    changed = true;
-                }
-                JoinResult::None => {}
-            }
-            if changed {
-                drop(profile);
-                self.profile_store.save();
-            }
-            return;
         }
 
         if self.tab == GroupTab::Add {
@@ -267,6 +262,11 @@ impl GroupsPanel {
                 .data(|data| data.get_temp(new_name_id).unwrap_or_default());
 
             ComponentLayout::section_title(ui, theme, "NEW GROUP");
+
+            if let Some(error) = self.join_error.as_deref() {
+                ui.add_space(S6);
+                ui.label(RichText::new(error).size(FS).color(theme.danger));
+            }
 
             ui.add_space(S8);
 
@@ -317,52 +317,29 @@ impl GroupsPanel {
                     input.key_pressed(Key::Enter) && input.modifiers == Modifiers::NONE && can_add
                 })
             {
-                let group_id = groups.add(&trimmed, &identity);
+                let group_id = match groups.add(&trimmed, stored_identity) {
+                    Ok(group_id) => group_id,
+                    Err(error) => {
+                        self.join_error = Some(format!("Unable to create MLS group: {error}"));
+                        return;
+                    }
+                };
 
                 new_name.clear();
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(new_name_id, new_name));
 
                 self.tab = GroupTab::List;
-                self.qr_group_id = Some(group_id);
+                self.member_group_id = Some(group_id);
                 changed = true;
             }
 
             ui.add_space(S8);
-            ui.horizontal(|ui| {
-                let has_camera = platform_invites::camera_available();
-                let width = if has_camera {
-                    ((ui.available_width() - S6) * 0.5).max(80.0)
-                } else {
-                    ui.available_width()
-                };
-                if has_camera
-                    && secondary_action_button(ui, theme, width, UiIcon::QrCode, "Scan QR")
-                {
-                    match platform_invites::start_qr_scan() {
-                        Ok(()) => {
-                            self.join_mode = Some(JoinMode::Qr);
-                            self.join_payload.clear();
-                            self.join_password.zeroize();
-                            self.join_pin.zeroize();
-                            self.join_error = None;
-                        }
-                        Err(error) => self.join_error = Some(error),
-                    }
-                }
-                if secondary_action_button(ui, theme, width, UiIcon::Upload, "Import file") {
-                    self.join_mode = Some(JoinMode::File);
-                    self.join_payload.clear();
-                    self.join_password.zeroize();
-                    self.join_pin.zeroize();
-                    self.join_error = None;
-                    match platform_invites::open_encfx_file() {
-                        Ok(Some(contents)) => self.join_payload = contents,
-                        Ok(None) => {}
-                        Err(error) => self.join_error = Some(error),
-                    }
-                }
-            });
+            ui.label(
+                RichText::new("Create the group, then invite signed nearby devices from Members.")
+                    .size(FS)
+                    .color(theme.text_muted),
+            );
 
             let pending_invites = felrax_core::group::discovery::pending_inbound_invites();
             if !pending_invites.is_empty() {
@@ -371,56 +348,50 @@ impl GroupsPanel {
                 ui.add_space(S6);
             }
             for invite in pending_invites {
-                let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-                let decoded = felrax_core::group::invite::decrypt_direct_invite(
-                    &invite.encrypted_invite,
-                    &identity,
-                    now,
-                );
                 ui.horizontal(|ui| {
-                    let label = decoded.as_ref().map_or_else(
-                        |_| "Invalid or expired nearby invitation".to_owned(),
-                        |credentials| {
-                            format!(
-                                "Join {} · owner {}",
-                                credentials.name,
-                                credentials
-                                    .owner_device_id
-                                    .chars()
-                                    .take(10)
-                                    .collect::<String>()
-                            )
-                        },
+                    let label = format!(
+                        "Join {} · owner {}",
+                        invite.group_name,
+                        invite.owner_device_id.chars().take(10).collect::<String>()
                     );
                     ui.label(RichText::new(label).color(theme.text));
-                    if ui
-                        .add_enabled(decoded.is_ok(), eframe::egui::Button::new("Join"))
-                        .clicked()
+                    if ui.button("Join").clicked()
                         && felrax_core::group::discovery::take_inbound_invite(&invite.request_id)
                             .is_some()
-                        && let Ok(credentials) = decoded
                     {
-                        let group_id =
-                            groups.add_with_id(credentials.group_id, credentials.name, &identity);
-                        if let Some(group) = groups
-                            .entries
-                            .values_mut()
-                            .find(|group| group.id == group_id)
+                        match felrax_core::group::mls::join_group(stored_identity, &invite.welcome)
                         {
-                            group.traffic_key = credentials.traffic_key;
-                            group.key_epoch = credentials.key_epoch;
-                            group.owner_device_id = credentials.owner_device_id;
-                            group.members = credentials.members;
-                            group.membership_invite_id = Some(credentials.invite_id);
-                            group.add_or_update_member(
-                                felrax_core::group::GroupMember::from_identity(
+                            Ok(state) if state.group_id == invite.group_id => {
+                                let group_id = groups.add_with_id(
+                                    invite.group_id,
+                                    invite.group_name.clone(),
                                     &identity,
-                                    felrax_core::group::MemberRole::Member,
-                                ),
-                            );
+                                );
+                                if let Some(group) = groups
+                                    .entries
+                                    .values_mut()
+                                    .find(|group| group.id == group_id)
+                                {
+                                    group.key_epoch = state.epoch;
+                                    group.owner_device_id.clone_from(&invite.owner_device_id);
+                                    group.members.clone_from(&invite.members);
+                                    group.add_or_update_member(
+                                        felrax_core::group::GroupMember::from_identity(
+                                            &identity,
+                                            felrax_core::group::MemberRole::Member,
+                                        ),
+                                    );
+                                }
+                                self.tab = GroupTab::List;
+                                changed = true;
+                            }
+                            Ok(_) => {
+                                self.join_error = Some("MLS invite Group ID mismatch".to_owned())
+                            }
+                            Err(error) => {
+                                self.join_error = Some(format!("Unable to join MLS group: {error}"))
+                            }
                         }
-                        self.tab = GroupTab::List;
-                        changed = true;
                     }
                 });
             }
@@ -511,9 +482,6 @@ impl GroupsPanel {
                                 group.location_send = value;
                                 changed = true;
                             }
-                        }
-                        GroupRowAction::ShowQr => {
-                            self.qr_group_id = groups.entries.get(&name).map(|group| group.id);
                         }
                         GroupRowAction::ShowMembers => {
                             self.member_group_id = groups.entries.get(&name).map(|group| group.id);

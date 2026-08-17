@@ -43,19 +43,13 @@ export class FelraxPlugin extends EventTarget {
   createGroup(name) { return this.request("createGroup", { name }); }
   updateGroup(id, changes) { return this.request("updateGroup", { id, ...changes }); }
   removeGroup(id) { return this.request("removeGroup", { id }); }
-  rotateGroupTrafficKey(id) { return this.request("rotateGroupTrafficKey", { id }); }
+  updateGroupEpoch(id) { return this.request("updateGroupEpoch", { id }); }
   listGroupMembers(id) { return this.request("listGroupMembers", { id }); }
   removeGroupMember(id, deviceId) {
     return this.request("removeGroupMember", { id, deviceId });
   }
   setGroupMemberRole(id, deviceId, role) {
     return this.request("setGroupMemberRole", { id, deviceId, role });
-  }
-  listPendingGroupKeyPackages(id) {
-    return this.request("listPendingGroupKeyPackages", { id });
-  }
-  applyGroupKeyPackage(id, keyPackage) {
-    return this.request("applyGroupKeyPackage", { id, package: keyPackage });
   }
   listNearbyDevices() { return this.request("listNearbyDevices"); }
   createDiscoveryAnnouncement(discoveryId, expiresAt, capabilities = [], displayName = undefined) {
@@ -67,8 +61,8 @@ export class FelraxPlugin extends EventTarget {
   removeNearbyDevice(discoveryId) {
     return this.request("removeNearbyDevice", { discoveryId });
   }
-  acceptNearbyInvite(encryptedInvite) {
-    return this.request("acceptNearbyInvite", { encryptedInvite });
+  acceptNearbyInvite(request) {
+    return this.request("acceptNearbyInvite", { request });
   }
   stageNearbyInvite(request) {
     return this.request("stageNearbyInvite", { request });

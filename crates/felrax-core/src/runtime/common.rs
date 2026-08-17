@@ -108,7 +108,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             "Runtime draining network message={} body={}",
             short_binary_id(&env.transport_uid),
             match env.body.as_ref() {
-                Some(Body::Encrypted(_)) => "encrypted",
+                Some(Body::Mls(_)) => "mls",
                 Some(Body::ReplayStatus(_)) => "replay-status",
                 Some(Body::Ack(_)) => "ack",
                 None => "none",

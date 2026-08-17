@@ -81,6 +81,12 @@ pub fn discover() -> Vec<InstalledPlugin> {
                     .filter(|value| !value.is_empty())
                     .map(str::to_owned)
                     .collect(),
+                development: cfg!(debug_assertions)
+                    && env
+                        .call_method(&object, "getDevelopment", "()Z", &[])
+                        .map_err(|e| format!("getDevelopment() failed: {e:?}"))?
+                        .z()
+                        .map_err(|e| format!("getDevelopment() returned invalid boolean: {e:?}"))?,
             });
         }
 

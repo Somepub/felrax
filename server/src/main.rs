@@ -43,6 +43,8 @@ impl MessageStore {
     fn fetch(&self, request: FetchRequest) -> FetchPage {
         const DEFAULT_PAGE_SIZE: usize = 1_000;
         const MAX_PAGE_SIZE: usize = 5_000;
+        const DEFAULT_PAGE_BYTES: usize = 256 * 1024;
+        const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
 
         let limit = if request.limit == 0 {
             DEFAULT_PAGE_SIZE
@@ -50,6 +52,12 @@ impl MessageStore {
             request.limit as usize
         }
         .min(MAX_PAGE_SIZE);
+        let max_bytes = if request.max_bytes == 0 {
+            DEFAULT_PAGE_BYTES
+        } else {
+            request.max_bytes as usize
+        }
+        .min(MAX_PAGE_BYTES);
         let high_watermark = self.messages.len() as u64;
         let lower = request.after_cursor.min(high_watermark);
         let upper = if request.before_cursor == 0 {
@@ -59,12 +67,19 @@ impl MessageStore {
         };
 
         let mut selected = Vec::with_capacity(limit);
+        let mut selected_bytes = 0usize;
         if lower < upper {
             if request.newest_first {
                 let start = upper.saturating_sub(1) as usize;
                 let end = lower as usize;
                 for message in self.messages[end..start].iter().rev().take(limit) {
+                    if !selected.is_empty()
+                        && selected_bytes.saturating_add(message.data.len()) > max_bytes
+                    {
+                        break;
+                    }
                     if let Ok(envelope) = Envelope::decode(&message.data[..]) {
+                        selected_bytes = selected_bytes.saturating_add(message.data.len());
                         selected.push(StoredEnvelope {
                             cursor: message.cursor,
                             envelope: Some(envelope),
@@ -75,7 +90,13 @@ impl MessageStore {
                 let start = lower as usize;
                 let end = upper.saturating_sub(1) as usize;
                 for message in self.messages[start..end].iter().take(limit) {
+                    if !selected.is_empty()
+                        && selected_bytes.saturating_add(message.data.len()) > max_bytes
+                    {
+                        break;
+                    }
                     if let Ok(envelope) = Envelope::decode(&message.data[..]) {
+                        selected_bytes = selected_bytes.saturating_add(message.data.len());
                         selected.push(StoredEnvelope {
                             cursor: message.cursor,
                             envelope: Some(envelope),
@@ -137,6 +158,7 @@ impl Broadcast {
 pub struct AppState {
     store: Mutex<MessageStore>,
     broadcast: Mutex<Broadcast>,
+    mls_epochs: Mutex<HashMap<Vec<u8>, u64>>,
 }
 
 impl AppState {
@@ -144,10 +166,33 @@ impl AppState {
         Arc::new(Self {
             store: Mutex::new(MessageStore::new()),
             broadcast: Mutex::new(Broadcast::new()),
+            mls_epochs: Mutex::new(HashMap::new()),
         })
     }
 
-    async fn store_and_broadcast(&self, env: Envelope, exclude_id: Option<SubscriberId>) {
+    async fn store_and_broadcast(&self, env: Envelope, exclude_id: Option<SubscriberId>) -> bool {
+        let is_mls_commit = matches!(
+            env.body.as_ref(),
+            Some(envelope::Body::Mls(payload))
+                if payload.kind == MlsMessageKind::MlsCommit as i32
+        );
+        if is_mls_commit {
+            let Some(envelope::Body::Mls(payload)) = env.body.as_ref() else {
+                return false;
+            };
+            let mut epochs = self.mls_epochs.lock().await;
+            if let Some(current) = epochs.get(&env.group_id)
+                && payload.epoch != current.saturating_add(1)
+            {
+                log::warn!(
+                    "rejecting MLS commit for epoch {} (expected {})",
+                    payload.epoch,
+                    current.saturating_add(1)
+                );
+                return false;
+            }
+            epochs.insert(env.group_id.clone(), payload.epoch);
+        }
         let data = env.encode_to_vec().into();
 
         {
@@ -156,8 +201,9 @@ impl AppState {
         }
 
         let mut broadcast = self.broadcast.lock().await;
-        let count = broadcast.send(&env, exclude_id);
+        let count = broadcast.send(&env, if is_mls_commit { None } else { exclude_id });
         log::info!("broadcast to {} subscribers", count);
+        true
     }
 }
 
@@ -171,6 +217,7 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
     ) -> Result<Response<Self::StreamStream>, Status> {
         let mut inbound = request.into_inner();
         let (tx, rx) = mpsc::unbounded_channel();
+        let response_tx = tx.clone();
 
         let subscriber_id = {
             let mut b = self.broadcast.lock().await;
@@ -180,7 +227,21 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
         let state = self.clone();
         tokio::spawn(async move {
             while let Ok(Some(env)) = inbound.message().await {
-                state.store_and_broadcast(env, Some(subscriber_id)).await;
+                let uid = env.transport_uid.clone();
+                let is_mls_commit = matches!(
+                    env.body.as_ref(),
+                    Some(envelope::Body::Mls(payload))
+                        if payload.kind == MlsMessageKind::MlsCommit as i32
+                );
+                let ok = state.store_and_broadcast(env, Some(subscriber_id)).await;
+                if is_mls_commit && !ok {
+                    let _ = response_tx.send(Envelope {
+                        version: Version::Version1 as i32,
+                        transport_uid: uuid::Uuid::new_v4().as_bytes()[..8].to_vec(),
+                        group_id: vec![0; 16],
+                        body: Some(envelope::Body::Ack(Ack { uid, ok })),
+                    });
+                }
             }
             let mut b = state.broadcast.lock().await;
             b.remove(subscriber_id);
@@ -192,10 +253,10 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
 
     async fn send(&self, request: Request<Envelope>) -> Result<Response<Ack>, Status> {
         let env = request.into_inner();
-        self.store_and_broadcast(env, None).await;
+        let ok = self.store_and_broadcast(env, None).await;
         Ok(Response::new(Ack {
             uid: Vec::new(),
-            ok: true,
+            ok,
         }))
     }
 
@@ -238,6 +299,31 @@ mod tests {
         }
     }
 
+    fn mls_commit(epoch: u64) -> Envelope {
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: format!("commit-{epoch}").into_bytes(),
+            group_id: vec![9; 16],
+            body: Some(envelope::Body::Mls(MlsPayload {
+                kind: MlsMessageKind::MlsCommit as i32,
+                epoch,
+                message: vec![epoch as u8],
+                target_device_id: String::new(),
+                welcome_metadata: None,
+            })),
+        }
+    }
+
+    #[tokio::test]
+    async fn accepts_one_commit_per_next_group_epoch() {
+        let state = AppState::new();
+        assert!(state.store_and_broadcast(mls_commit(4), None).await);
+        assert!(!state.store_and_broadcast(mls_commit(4), None).await);
+        assert!(!state.store_and_broadcast(mls_commit(6), None).await);
+        assert!(state.store_and_broadcast(mls_commit(5), None).await);
+        assert_eq!(state.store.lock().await.messages.len(), 2);
+    }
+
     #[test]
     fn paged_fetch_has_stable_cursor_order_without_materializing_history() {
         let mut store = MessageStore::new();
@@ -250,6 +336,7 @@ mod tests {
             before_cursor: 0,
             limit: 1_000,
             newest_first: true,
+            max_bytes: 0,
         });
         assert_eq!(first.items.len(), 1_000);
         assert_eq!(first.items.first().unwrap().cursor, 2_500);
@@ -261,10 +348,34 @@ mod tests {
             before_cursor: 1_501,
             limit: 1_000,
             newest_first: true,
+            max_bytes: 0,
         });
         assert_eq!(second.items.first().unwrap().cursor, 1_500);
         assert_eq!(second.items.last().unwrap().cursor, 501);
         assert!(second.has_more);
+    }
+
+    #[test]
+    fn paged_fetch_honors_byte_budget() {
+        let mut store = MessageStore::new();
+        for index in 0..100 {
+            store.add(envelope(index).encode_to_vec().into());
+        }
+
+        let page = store.fetch(FetchRequest {
+            after_cursor: 0,
+            before_cursor: 0,
+            limit: 100,
+            newest_first: false,
+            max_bytes: 256,
+        });
+        let bytes: usize = page
+            .items
+            .iter()
+            .map(|item| item.envelope.as_ref().unwrap().encoded_len())
+            .sum();
+        assert!(bytes <= 256);
+        assert!(page.has_more);
     }
 
     #[test]
@@ -283,6 +394,7 @@ mod tests {
                 before_cursor: before,
                 limit: 1_000,
                 newest_first: true,
+                max_bytes: 0,
             });
             assert!(page.items.len() <= 1_000);
             fetched += page.items.len();

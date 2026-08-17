@@ -1,8 +1,8 @@
 use crate::group::{
+    Group, GroupMember,
     discovery::{NearbyDevice, NearbyInviteRequest},
     display_group_id,
     presence::GroupPresence,
-    Group, GroupMember, MemberKeyPackage,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -74,7 +74,11 @@ pub struct PluginRequestEnvelope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum PluginCommand {
     Connect {
         plugin_id: String,
@@ -120,7 +124,7 @@ pub enum PluginCommand {
     RemoveGroup {
         id: String,
     },
-    RotateGroupTrafficKey {
+    UpdateGroupEpoch {
         id: String,
     },
     ListGroupMembers {
@@ -134,13 +138,6 @@ pub enum PluginCommand {
         id: String,
         device_id: String,
         role: crate::group::MemberRole,
-    },
-    ListPendingGroupKeyPackages {
-        id: String,
-    },
-    ApplyGroupKeyPackage {
-        id: String,
-        package: MemberKeyPackage,
     },
     ListNearbyDevices,
     CreateDiscoveryAnnouncement {
@@ -158,7 +155,7 @@ pub enum PluginCommand {
         discovery_id: String,
     },
     AcceptNearbyInvite {
-        encrypted_invite: String,
+        request: NearbyInviteRequest,
     },
     StageNearbyInvite {
         request: NearbyInviteRequest,
@@ -218,7 +215,11 @@ pub struct PluginResponseEnvelope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum PluginResult {
     Welcome {
         api_version: u32,
@@ -240,13 +241,6 @@ pub enum PluginResult {
     },
     GroupMembers {
         members: Vec<GroupMember>,
-    },
-    GroupKeyRotation {
-        group: PluginGroup,
-        packages: Vec<MemberKeyPackage>,
-    },
-    GroupKeyPackages {
-        packages: Vec<MemberKeyPackage>,
     },
     NearbyDevices {
         devices: Vec<NearbyDevice>,
@@ -291,7 +285,11 @@ pub struct PluginEventEnvelope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum PluginEvent {
     GroupAdded {
         group: PluginGroup,

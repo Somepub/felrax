@@ -76,7 +76,7 @@ pub(super) fn group_row(
     );
     let button_size = vec2(36.0, 36.0);
     let gap = S4;
-    let controls_width = button_size.x * 6.0 + gap * 5.0;
+    let controls_width = button_size.x * 5.0 + gap * 4.0;
     let controls_left = top.right() - controls_width;
     let name_rect = Rect::from_min_max(
         top.min,
@@ -100,8 +100,6 @@ pub(super) fn group_row(
     let tx_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
     x += button_size.x + gap;
     let power_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
-    x += button_size.x + gap;
-    let qr_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
     x += button_size.x + gap;
     let members_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
     x += button_size.x + gap;
@@ -141,17 +139,6 @@ pub(super) fn group_row(
         "Enable group",
     ) {
         action = Some(GroupRowAction::SetEnabled(!enabled));
-    }
-    if rect_icon_button(
-        ui,
-        theme,
-        Id::new(("group_qr", name)),
-        qr_rect,
-        UiIcon::Share,
-        false,
-        "Invite members",
-    ) {
-        action = Some(GroupRowAction::ShowQr);
     }
     if rect_icon_button(
         ui,
@@ -341,47 +328,6 @@ pub(super) fn rect_wide_toggle(
     } else {
         response.clicked()
     }
-}
-
-pub(super) fn secondary_action_button(
-    ui: &mut Ui,
-    theme: UiTheme,
-    width: f32,
-    icon: UiIcon,
-    label: &str,
-) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        R7,
-        if response.hovered() {
-            theme.secondary_hover
-        } else {
-            theme.card
-        },
-    );
-    ui.painter()
-        .rect_stroke(rect, R7, Stroke::new(SW, theme.border), StrokeKind::Inside);
-    ComponentIcons::paint(
-        ui,
-        pos2(rect.center().x - 43.0, rect.center().y),
-        icon,
-        theme.text_muted,
-        14.0,
-    );
-    ui.painter().text(
-        pos2(rect.center().x - 28.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(FS),
-        theme.text,
-    );
-    response.clicked()
-}
-
-pub(super) fn generate_passphrase(length: usize) -> String {
-    let _ = length;
-    felrax_core::group::Group::generate_secret()
 }
 
 pub(super) fn back_to_groups_link(ui: &mut Ui, theme: UiTheme, _salt: &str) -> bool {

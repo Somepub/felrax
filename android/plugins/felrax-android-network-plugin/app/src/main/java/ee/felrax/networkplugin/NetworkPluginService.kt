@@ -179,7 +179,7 @@ class NetworkPluginService : Service() {
     }
 
     private fun forwardToHost(envelope: FelraxMessage.Envelope) {
-        if (envelope.hasEncrypted() || envelope.hasReplayStatus()) {
+        if (envelope.hasMls() || envelope.hasReplayStatus() || envelope.hasAck()) {
             val api = pluginClient
             if (api != null) {
                 try {
@@ -380,14 +380,9 @@ class NetworkPluginService : Service() {
                 page.itemsList.forEach { item ->
                     if (item.hasEnvelope()) {
                         val envelope = item.envelope
-                        if (envelope.hasEncrypted()) {
-                            val payload = envelope.encrypted
-                            val key = payload.snapshotKey
-                            if (!key.isEmpty && seen.add(key) &&
-                                payload.snapshotVisible && !expired(payload.expiresAt)
-                            ) {
-                                snapshot[key] = envelope
-                            }
+                        if (envelope.hasMls()) {
+                            val key = envelope.transportUid
+                            if (!key.isEmpty && seen.add(key)) snapshot[key] = envelope
                         }
                     }
                 }
@@ -503,16 +498,11 @@ class NetworkPluginService : Service() {
         page.itemsList.forEach { item ->
             if (!item.hasEnvelope()) return@forEach
             val envelope = item.envelope
-            if (!envelope.hasEncrypted()) return@forEach
-            val payload = envelope.encrypted
-            val key = payload.snapshotKey
+            if (!envelope.hasMls()) return@forEach
+            val key = envelope.transportUid
             if (key.isEmpty) return@forEach
             changes[key] = envelope
-            if (payload.snapshotVisible && !expired(payload.expiresAt)) {
-                snapshot[key] = envelope
-            } else {
-                snapshot.remove(key)
-            }
+            snapshot[key] = envelope
         }
     }
 
@@ -521,8 +511,8 @@ class NetworkPluginService : Service() {
     ): MutableMap<ByteString, FelraxMessage.Envelope> {
         val map = linkedMapOf<ByteString, FelraxMessage.Envelope>()
         envelopes.forEach { envelope ->
-            if (envelope.hasEncrypted() && !envelope.encrypted.snapshotKey.isEmpty) {
-                map[envelope.encrypted.snapshotKey] = envelope
+            if (envelope.hasMls() && !envelope.transportUid.isEmpty) {
+                map[envelope.transportUid] = envelope
             }
         }
         return map
@@ -531,25 +521,7 @@ class NetworkPluginService : Service() {
     private fun orderedReplay(
         envelopes: Collection<FelraxMessage.Envelope>
     ): List<FelraxMessage.Envelope> {
-        val plis = ArrayDeque<FelraxMessage.Envelope>()
-        val objects = ArrayDeque<FelraxMessage.Envelope>()
-        envelopes.forEach { envelope ->
-            if (envelope.hasEncrypted() && envelope.encrypted.expiresAt != 0L) {
-                plis.addLast(envelope)
-            } else {
-                objects.addLast(envelope)
-            }
-        }
-        val ordered = ArrayList<FelraxMessage.Envelope>(envelopes.size)
-        while (plis.isNotEmpty() || objects.isNotEmpty()) {
-            repeat(REPLAY_PAGE_SIZE) {
-                plis.removeFirstOrNull()?.let(ordered::add)
-            }
-            repeat(REPLAY_PAGE_SIZE) {
-                objects.removeFirstOrNull()?.let(ordered::add)
-            }
-        }
-        return ordered
+        return envelopes.toList()
     }
 
     private fun historySyncCurrent(
@@ -562,9 +534,6 @@ class NetworkPluginService : Service() {
             busGeneration == expectedBusGeneration &&
             grpcGeneration == expectedGrpcGeneration
     }
-
-    private fun expired(expiresAt: Long): Boolean =
-        expiresAt != 0L && System.currentTimeMillis() / 1000L > expiresAt
 
     private fun loadReplayCache(): FelraxMessage.ReplayCache? =
         try {

@@ -11,7 +11,6 @@ message DiscoveryPacket {
     DeviceAnnouncement announcement = 10;
     NearbyInvite invite = 11;
     GroupPresence presence = 12;
-    GroupKeyPackage key_package = 13;
   }
 }
 
@@ -24,11 +23,29 @@ message DeviceAnnouncement {
   repeated string capabilities = 6;
   uint64 expires_at = 7;
   bytes signature = 8;
+  bytes mls_key_package = 9;
 }
 
 message NearbyInvite {
   string discovery_id = 1;
-  string encrypted_invite = 2;
+  bytes group_id = 2;
+  bytes commit = 3;
+  bytes welcome = 4;
+  string group_name = 5;
+  string owner_device_id = 6;
+  repeated DiscoveryGroupMember members = 7;
+  string sender_device_id = 8;
+  bytes sender_signing_public_key = 9;
+  bytes signature = 10;
+}
+
+message DiscoveryGroupMember {
+  string device_id = 1;
+  string display_name = 2;
+  bytes signing_public_key = 3;
+  bytes encryption_public_key = 4;
+  uint32 role = 5;
+  uint64 joined_at = 6;
 }
 
 message GroupPresence {
@@ -43,13 +60,4 @@ message GroupPresence {
   bytes signing_public_key = 9;
   bytes encryption_public_key = 10;
   bytes signature = 11;
-}
-
-message GroupKeyPackage {
-  bytes group_id = 1;
-  string device_id = 2;
-  uint64 epoch = 3;
-  bytes ephemeral_public_key = 4;
-  bytes nonce = 5;
-  bytes ciphertext = 6;
 }

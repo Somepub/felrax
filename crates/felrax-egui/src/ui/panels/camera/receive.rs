@@ -18,7 +18,6 @@ use crate::ui::components::TextureFit;
 #[derive(Clone)]
 pub struct StreamInfo {
     pub stream_uid: String,
-    pub stream_url: String,
     pub is_rtp: bool,
     pub multicast_group: String,
     pub rtp_port: i32,
@@ -34,8 +33,6 @@ struct StreamTile {
     last_fps_time: Instant,
     last_fps_count: u64,
     display_fps: f64,
-    label: String,
-    callsign: String,
 }
 
 pub struct StreamPanel {
@@ -48,6 +45,10 @@ pub struct StreamPanel {
     pub fullscreen_uid: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "stream announcements and IROH offers are injected by platform integrations"
+)]
 impl StreamPanel {
     pub fn new() -> Self {
         Self {
@@ -69,7 +70,7 @@ impl StreamPanel {
         }
     }
 
-    pub fn open_rtp(&mut self, uid: &str, group: &str, port: u16, callsign: &str) {
+    pub fn open_rtp(&mut self, uid: &str, group: &str, port: u16) {
         let transport = Box::new(RtpStream::new(group, port));
         let viewer = StreamViewer::start(transport, uid);
 
@@ -84,13 +85,11 @@ impl StreamPanel {
                 last_fps_time: Instant::now(),
                 last_fps_count: 0,
                 display_fps: 0.0,
-                label: "RTP".to_owned(),
-                callsign: callsign.to_owned(),
             },
         );
     }
 
-    pub fn open_iroh(&mut self, ticket_bytes: Vec<u8>, sender_uid: &str, callsign: &str) {
+    pub fn open_iroh(&mut self, ticket_bytes: Vec<u8>, sender_uid: &str) {
         let transport = Box::new(IrohStream::new(ticket_bytes, sender_uid.to_owned()));
         let viewer = StreamViewer::start(transport, sender_uid);
 
@@ -105,8 +104,6 @@ impl StreamPanel {
                 last_fps_time: Instant::now(),
                 last_fps_count: 0,
                 display_fps: 0.0,
-                label: "IROH".to_owned(),
-                callsign: callsign.to_owned(),
             },
         );
     }
@@ -186,7 +183,7 @@ impl StreamPanel {
         self.callsigns
             .insert(from_uid.to_owned(), callsign.to_owned());
 
-        self.open_iroh(ticket_bytes, from_uid, callsign);
+        self.open_iroh(ticket_bytes, from_uid);
     }
 
     pub fn tick_removals(&mut self) {
@@ -266,7 +263,6 @@ impl StreamPanel {
             stream.stream_uid.clone(),
             StreamInfo {
                 stream_uid: stream.stream_uid.clone(),
-                stream_url: stream.stream_url.clone(),
                 is_rtp,
                 multicast_group: multicast_group.clone(),
                 rtp_port,
@@ -300,12 +296,7 @@ impl StreamPanel {
         {
             self.start_attempted.insert(stream.stream_uid.clone());
 
-            self.open_rtp(
-                &stream.stream_uid,
-                &multicast_group,
-                rtp_port as u16,
-                &callsign,
-            );
+            self.open_rtp(&stream.stream_uid, &multicast_group, rtp_port as u16);
         }
     }
 
@@ -421,7 +412,6 @@ impl StreamPanel {
                     &stream.stream_uid,
                     &stream.multicast_group,
                     stream.rtp_port as u16,
-                    &stream.callsign,
                 );
             }
 
@@ -441,7 +431,6 @@ impl StreamPanel {
                 &stream.stream_uid,
                 &stream.multicast_group,
                 stream.rtp_port as u16,
-                &stream.callsign,
             );
         }
     }

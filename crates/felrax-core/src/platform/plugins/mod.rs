@@ -12,12 +12,24 @@ use crate::{
 use android_activity::AndroidApp;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+#[cfg(all(
+    debug_assertions,
+    not(any(target_os = "android", target_arch = "wasm32"))
+))]
+use std::collections::HashSet;
 use std::{collections::HashMap, sync::OnceLock};
 use web_time::{Duration, Instant};
 
 const PLUGIN_START_GRACE: Duration = Duration::from_secs(15);
 
 static STARTED_AT: OnceLock<RwLock<HashMap<String, Instant>>> = OnceLock::new();
+#[cfg(all(
+    debug_assertions,
+    not(any(target_os = "android", target_arch = "wasm32"))
+))]
+static PREPARED_DEVELOPMENT: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
+
+const DEVELOPMENT_TOKEN_PREFIX: &str = "felrax-development-v1:";
 
 fn started_at() -> &'static RwLock<HashMap<String, Instant>> {
     STARTED_AT.get_or_init(|| RwLock::new(HashMap::new()))
@@ -55,6 +67,8 @@ pub struct InstalledPlugin {
     pub api_version: u32,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub development: bool,
 
     #[cfg(not(target_os = "android"))]
     pub path: String,
@@ -73,6 +87,41 @@ fn default_plugin_api_version() -> u32 {
 }
 
 impl PluginManager {
+    pub fn development_token(plugin_id: &str) -> String {
+        format!("{DEVELOPMENT_TOKEN_PREFIX}{plugin_id}")
+    }
+
+    pub fn activate_development(plugin: &InstalledPlugin) -> Result<(), String> {
+        if !plugin.development {
+            return Err(format!("plugin {} is not a development plugin", plugin.id));
+        }
+
+        #[cfg(all(
+            debug_assertions,
+            not(any(target_os = "android", target_arch = "wasm32"))
+        ))]
+        {
+            let prepared = PREPARED_DEVELOPMENT.get_or_init(Default::default);
+            if prepared.write().insert(plugin.id.clone()) {
+                let context = try_get_platform_context()
+                    .ok_or_else(|| "platform context is not initialized".to_owned())?;
+                context.plugins.disconnect_plugin(&plugin.id);
+                context.plugins.register_plugin(
+                    plugin.id.clone(),
+                    plugin.capabilities.clone(),
+                    Some(Self::development_token(&plugin.id)),
+                );
+            }
+            return Ok(());
+        }
+
+        #[cfg(target_os = "android")]
+        return Self::start(plugin);
+
+        #[allow(unreachable_code)]
+        Err("development plugins are unavailable on this build".to_owned())
+    }
+
     #[cfg(target_os = "android")]
     pub fn init(app: &AndroidApp) -> Result<(), String> {
         android::init(app)
@@ -158,6 +207,27 @@ impl PluginManager {
             .unwrap_or_default();
         let session_count = sessions.len();
 
+        if sessions
+            .iter()
+            .any(|session| session.health == PluginSessionHealth::Healthy)
+        {
+            return PluginLifecycleStatus {
+                state: PluginLifecycleState::Running,
+                detail: None,
+                sessions: session_count,
+            };
+        }
+        if sessions
+            .iter()
+            .any(|session| session.health == PluginSessionHealth::Unresponsive)
+        {
+            return PluginLifecycleStatus {
+                state: PluginLifecycleState::Unresponsive,
+                detail: Some("heartbeat timed out".to_owned()),
+                sessions: session_count,
+            };
+        }
+
         match backend {
             BackendPluginStatus::Stopped => PluginLifecycleStatus {
                 state: PluginLifecycleState::Stopped,
@@ -176,27 +246,6 @@ impl PluginManager {
                 }
             }
             BackendPluginStatus::Alive => {
-                if sessions
-                    .iter()
-                    .any(|session| session.health == PluginSessionHealth::Healthy)
-                {
-                    return PluginLifecycleStatus {
-                        state: PluginLifecycleState::Running,
-                        detail: None,
-                        sessions: session_count,
-                    };
-                }
-                if sessions
-                    .iter()
-                    .any(|session| session.health == PluginSessionHealth::Unresponsive)
-                {
-                    return PluginLifecycleStatus {
-                        state: PluginLifecycleState::Unresponsive,
-                        detail: Some("heartbeat timed out".to_owned()),
-                        sessions: session_count,
-                    };
-                }
-
                 let within_grace = started_at()
                     .read()
                     .get(&plugin.id)

@@ -56,7 +56,9 @@ Supported capabilities:
 - `network.transport`
 
 Group snapshots never contain passphrases, traffic keys, or verification PINs.
-`groups.credentials.write` is required to rotate a Group traffic key.
+Felrax core owns MLS state, credentials, commits, and Welcome processing.
+`groups.credentials.write` permits a plugin to request a new MLS epoch; plugins
+never receive group secrets.
 `map.objects.write.own` restricts local changes to IDs owned by
 the connected plugin; transmitting them additionally requires `map.objects.publish`.
 
@@ -77,16 +79,19 @@ Every request is a UTF-8 JSON object containing `requestId`, optional `sessionId
 
 The host returns the granted subset and a numeric session ID. Native launch tokens are supplied through `FELRAX_PLUGIN_TOKEN`; Android receives the same token in the plugin service bind intent.
 
-In a source checkout, run the desktop network plugin with:
+Install the repository developer CLI once:
 
-```powershell
-./desktop/plugins/felrax-desktop-network-plugin/run-dev.ps1
+```shell
+cargo install --path crates/felrax-cli
 ```
 
-The script builds and stages the plugin under `desktop/_plugins`, then starts the
-Felrax host. Enable **Felrax Network Transport** from the Plugins panel. Once it
-has been enabled, later host starts launch it automatically. Running the plugin
-binary directly cannot authenticate because only the host issues launch tokens.
+Start the desktop host with `felrax start`, then run `felrax plugin dev` from a
+second terminal. It builds, stages, and runs only the development plugin in the
+foreground, with plugin logs attached to that terminal. Development plugins use
+a debug-build launch policy and are enabled automatically; release plugins still
+receive random host-issued launch tokens. `felrax plugin android-dev` installs
+only the Android plugin and follows its filtered Logcat output.
+`felrax start-android` installs and opens the Android host and follows host logs.
 
 Subscribe before consuming events:
 
@@ -119,19 +124,22 @@ death is reported as a crash.
 Commands:
 
 - `listGroups`
-- `createGroup { name }` (core always generates the traffic secret)
+- `createGroup { name }` (core creates and persists the MLS group)
 - `updateGroup { id, ...changes }`
 - `removeGroup { id }`
-- `rotateGroupTrafficKey { id }`
+- `updateGroupEpoch { id }`
 - `listGroupMembers { id }`
 - `removeGroupMember { id, deviceId }`
 - `setGroupMemberRole { id, deviceId, role }`
-- `listPendingGroupKeyPackages { id }`
-- `applyGroupKeyPackage { id, package }`
 - `createGroupPresence`, `observeGroupPresence`, and `listGroupPresence`
 - `createDiscoveryAnnouncement`, `announceNearbyDevice`, and `listNearbyDevices`
 - `stageNearbyInvite` for transport delivery and `acceptNearbyInvite` for an
   explicitly user-approved join
+
+Discovery announcements include a signed, cached MLS KeyPackage. Adding a
+nearby member creates an MLS Add commit and Welcome. Removal creates an MLS
+Remove commit. Network plugins carry opaque protobuf MLS application, commit,
+and Welcome bytes; they do not implement group cryptography.
 
 Events:
 
@@ -229,7 +237,8 @@ Events:
 Plugins with `network.transport` register themselves as active transports by
 subscribing with `network: true`. The core owns publishing, signing, encryption, and
 the pending outbox. With no registered transport, encrypted envelopes remain in a
-bounded outbox; object snapshots are coalesced by Group and snapshot key. When a
+bounded outbox; transient PLI, move, stream, and signaling updates are coalesced by
+Group and object/stream key, and stale entries expire before reconnect drain. When a
 transport registers, the core drains that outbox before delivering live envelopes as
 base64-encoded `networkEnvelope` events. To inject an inbound envelope, send:
 
@@ -249,6 +258,8 @@ can call `sendNetworkEnvelope(Uint8Array)` and Android plugins can call
 Unsubscribing or disconnecting unregisters the transport. Merely opening native IPC
 does not make a transport available.
 
+The transport schema is split into `felrax_message.proto`, `felrax_command.proto`,
+and `felrax_group.proto`; all three share the `felrax_message` protobuf package.
 LAN discovery/control datagrams use `proto/felrax_discovery.proto`. The typed
 protobuf packet carries signed device announcements, encrypted invitations,
 signed Group presence, and per-device encrypted key packages. Protobuf is the

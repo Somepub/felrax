@@ -34,6 +34,20 @@ impl PluginsPanel {
         }
     }
 
+    pub fn refresh_development(&mut self, storage: &mut AppStorage) {
+        let plugins = PluginManager::discover();
+        for plugin in plugins.iter().filter(|plugin| plugin.development) {
+            storage.enable_plugin(plugin.id.clone());
+            if let Err(error) = PluginManager::activate_development(plugin) {
+                log::error!(
+                    "Failed to activate development plugin {}: {error}",
+                    plugin.id
+                );
+            }
+        }
+        self.plugins = plugins;
+    }
+
     pub fn show(&mut self, ui: &mut Ui, storage: &mut AppStorage, toasts: &mut Toasts) {
         if !self.menu_state.read().show_plugins_selection {
             return;
@@ -84,7 +98,7 @@ impl PluginsPanel {
                 },
                 |ui, theme| {
                     if refresh_requested.get() {
-                        self.plugins = PluginManager::discover();
+                        self.refresh_development(storage);
                     }
                     if self.plugins.is_empty() {
                         ComponentDisplay::empty_state(
