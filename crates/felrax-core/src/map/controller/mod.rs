@@ -9,10 +9,10 @@ use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeBuilder, ReplayGuard},
     felrax_message::{
-        ApplicationContent, ChatMessage, Feature, MlsMessageKind, StreamAnnounce, StreamTransport,
-        WebRtcSignal, command::Cmd,
+        ApplicationContent, ChatMessage, DiscoveryPayload, Feature, MlsMessageKind, StreamAnnounce,
+        StreamTransport, WebRtcSignal, command::Cmd,
     },
-    group::{self, GroupId},
+    group::{self, GroupId, display_group_id},
     map::{
         LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
@@ -487,6 +487,276 @@ impl MapController {
             }
         }
         envelope_size
+    }
+
+    fn receive_discovery(
+        &mut self,
+        payload: &DiscoveryPayload,
+    ) -> Result<ControllerResult, MapError> {
+        use crate::felrax_discovery::{DiscoveryPacket, discovery_packet};
+
+        let packet = match DiscoveryPacket::decode(payload.packet.as_slice()) {
+            Ok(packet) => packet,
+
+            Err(error) => {
+                log::warn!("Dropping malformed discovery packet: {}", error);
+
+                return Ok(ControllerResult::unchanged());
+            }
+        };
+
+        if packet.version != 1 {
+            log::warn!(
+                "Dropping unsupported discovery packet version={}",
+                packet.version
+            );
+
+            return Ok(ControllerResult::unchanged());
+        }
+
+        let Some(body) = packet.body else {
+            return Ok(ControllerResult::unchanged());
+        };
+
+        match body {
+            discovery_packet::Body::Invite(invite) => {
+                //
+                // The invite is addressed to a rotating/local discovery ID.
+                //
+                if !group::discovery::is_local_discovery_id(&invite.discovery_id) {
+                    log::debug!(
+                        "Ignoring discovery invite for non-local discovery_id={}",
+                        invite.discovery_id
+                    );
+
+                    return Ok(ControllerResult::unchanged());
+                }
+
+                let group_bytes: [u8; 16] = match invite.group_id.as_slice().try_into() {
+                    Ok(group_id) => group_id,
+
+                    Err(_) => {
+                        log::warn!("Dropping discovery invite with invalid group ID");
+
+                        return Ok(ControllerResult::unchanged());
+                    }
+                };
+
+                let group_id = u128::from_be_bytes(group_bytes);
+
+                //
+                // Convert discovery member metadata to the normal core
+                // GroupMember representation.
+                //
+                let mut members = std::collections::BTreeMap::<String, group::GroupMember>::new();
+
+                for member in invite.members {
+                    let signing_public_key: [u8; 32] = match member.signing_public_key.try_into() {
+                        Ok(key) => key,
+
+                        Err(_) => {
+                            log::warn!(
+                                "Dropping discovery invite with invalid \
+                                         member signing key"
+                            );
+
+                            return Ok(ControllerResult::unchanged());
+                        }
+                    };
+
+                    let encryption_public_key: [u8; 32] =
+                        match member.encryption_public_key.try_into() {
+                            Ok(key) => key,
+
+                            Err(_) => {
+                                log::warn!(
+                                    "Dropping discovery invite with invalid \
+                                         member encryption key"
+                                );
+
+                                return Ok(ControllerResult::unchanged());
+                            }
+                        };
+
+                    let role = match member.role {
+                        1 => group::MemberRole::Owner,
+                        2 => group::MemberRole::Admin,
+                        4 => group::MemberRole::Observer,
+                        _ => group::MemberRole::Member,
+                    };
+
+                    let device_id = member.device_id.clone();
+
+                    members.insert(
+                        device_id.clone(),
+                        group::GroupMember {
+                            device_id,
+                            display_name: member.display_name,
+                            signing_public_key,
+                            encryption_public_key,
+                            role,
+                            status: group::MemberStatus::Active,
+                            joined_at: member.joined_at,
+                            revoked_at: None,
+                            last_seen: None,
+                        },
+                    );
+                }
+
+                //
+                // Rebuild the signed request so we verify exactly the same
+                // metadata that the sender signed.
+                //
+                let request = group::discovery::NearbyInviteRequest {
+                    request_id: format!("network-invite-{}", uuid::Uuid::new_v4()),
+
+                    discovery_id: invite.discovery_id,
+
+                    group_id,
+
+                    commit: invite.commit,
+
+                    welcome: invite.welcome,
+
+                    group_name: invite.group_name,
+
+                    owner_device_id: invite.owner_device_id,
+
+                    members,
+
+                    sender_device_id: invite.sender_device_id,
+
+                    sender_signing_public_key: match invite.sender_signing_public_key.try_into() {
+                        Ok(key) => key,
+
+                        Err(_) => {
+                            log::warn!(
+                                "Dropping discovery invite with \
+                                             invalid sender signing key"
+                            );
+
+                            return Ok(ControllerResult::unchanged());
+                        }
+                    },
+
+                    signature: invite.signature,
+                };
+
+                if !request.verify() {
+                    log::warn!(
+                        "Dropping discovery invite group={} \
+                             because signature verification failed",
+                        display_group_id(group_id)
+                    );
+
+                    return Ok(ControllerResult::unchanged());
+                }
+
+                let group_name = request.group_name.clone();
+                let owner_device_id = request.owner_device_id.clone();
+
+                let welcome = request.welcome.clone();
+                let members = request.members.clone();
+
+                log::info!(
+                    "Accepting discovery MLS invite group=\"{}\" id={} \
+                         sender={}",
+                    group_name,
+                    display_group_id(group_id),
+                    request.sender_device_id
+                );
+
+                //
+                // The Welcome already contains the post-commit MLS state
+                // for the invited member.
+                //
+                // Therefore the invited device joins from Welcome.
+                // It does NOT need to apply request.commit separately.
+                //
+                let joined = self.profile_store.edit(|profile| -> anyhow::Result<u64> {
+                    let state = group::mls::join_group(&mut profile.identity, &welcome)?;
+
+                    if state.group_id != group_id {
+                        anyhow::bail!(
+                            "MLS Welcome Group ID mismatch: \
+                                         expected {}, got {}",
+                            display_group_id(group_id),
+                            display_group_id(state.group_id)
+                        );
+                    }
+
+                    let id =
+                        profile
+                            .groups
+                            .add_with_id(group_id, group_name.clone(), &profile.identity);
+
+                    let joined = profile
+                        .groups
+                        .entries
+                        .values_mut()
+                        .find(|group| group.id == id)
+                        .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
+
+                    joined.key_epoch = state.epoch;
+
+                    joined.owner_device_id = owner_device_id.clone();
+
+                    joined.enabled = true;
+                    joined.send = true;
+                    joined.receive = true;
+
+                    joined.members.clear();
+
+                    for member in members.values() {
+                        joined.add_or_update_member(member.clone());
+                    }
+
+                    Ok(state.epoch)
+                });
+
+                match joined {
+                    Ok(epoch) => {
+                        log::info!(
+                            "Joined discovery MLS invite \
+                                 group=\"{}\" id={} epoch={}",
+                            group_name,
+                            display_group_id(group_id),
+                            epoch
+                        );
+
+                        Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        })
+                    }
+
+                    Err(error) => {
+                        log::warn!(
+                            "Failed to join discovery MLS invite \
+                                 group=\"{}\" id={}: {}",
+                            group_name,
+                            display_group_id(group_id),
+                            error
+                        );
+
+                        Ok(ControllerResult::unchanged())
+                    }
+                }
+            }
+
+            //
+            // Announcements are already registered by NetworkBus.
+            //
+            // Presence can continue being handled by the existing
+            // discovery/plugin path.
+            //
+            discovery_packet::Body::Announcement(_) => Ok(ControllerResult {
+                map_changed: false,
+                ui_changed: true,
+            }),
+
+            _ => Ok(ControllerResult::unchanged()),
+        }
     }
 }
 

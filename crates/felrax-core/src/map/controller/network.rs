@@ -41,26 +41,43 @@ impl NetworkReceiver for MapController {
             short_binary_id(&env.transport_uid),
             body_kind(&env)
         );
+
         if matches!(env.body, Some(Body::ReplayStatus(_))) {
             return Ok(ControllerResult {
                 map_changed: false,
                 ui_changed: true,
             });
         }
+
+        //
+        // Discovery is network traffic but it does NOT belong to an
+        // existing MLS group.
+        //
+        // Handle it before group ID validation / receive_group().
+        //
+        if let Some(Body::Discovery(payload)) = env.body.as_ref() {
+            return self.receive_discovery(payload);
+        }
+
         let transport_size = env.encoded_len();
+
         let group_id = decode_group_id(&env.group_id).or_else(|| {
             let Body::Mls(payload) = env.body.as_ref()? else {
                 return None;
             };
+
             group::mls::message_group_id(&payload.message).ok()
         });
+
         let Some(group_id) = group_id else {
             log::warn!(
                 "Dropping network message={} with invalid group ID",
                 short_binary_id(&env.transport_uid)
             );
+
             return Ok(ControllerResult::unchanged());
         };
+
         let group_label = display_group_id(group_id);
 
         if let Some(Body::Ack(ack)) = env.body.as_ref() {
@@ -68,28 +85,29 @@ impl NetworkReceiver for MapController {
                 let result = self.profile_store.edit(|profile| {
                     group::mls::clear_pending_commit(&mut profile.identity, group_id)
                 });
+
                 if let Err(error) = result {
                     log::error!("Unable to roll back rejected MLS commit: {error}");
                 } else {
                     group::discovery::discard_pending_invites(group_id);
+
                     log::warn!(
-                        "The network rejected a conflicting MLS commit; local pending state was rolled back"
+                        "The network rejected a conflicting MLS commit; \
+                     local pending state was rolled back"
                     );
                 }
             }
+
             return Ok(ControllerResult::unchanged());
         }
 
         if group_id == group::UNSET {
-            return match env.body {
-                _ => {
-                    log::warn!(
-                        "Dropping invalid unset-group message={}",
-                        short_binary_id(&env.transport_uid)
-                    );
-                    Ok(ControllerResult::unchanged())
-                }
-            };
+            log::warn!(
+                "Dropping invalid unset-group message={}",
+                short_binary_id(&env.transport_uid)
+            );
+
+            return Ok(ControllerResult::unchanged());
         }
 
         if let Some(Body::Mls(payload)) = env.body.as_ref()
@@ -717,7 +735,14 @@ impl NetworkReceiver for MapController {
 fn body_kind(env: &Envelope) -> &'static str {
     match env.body.as_ref() {
         Some(Body::Ack(_)) => "ack",
-        Some(Body::Mls(_)) => "mls",
+
+        Some(Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
+            Some(MlsMessageKind::MlsApplication) => "mls-application",
+            Some(MlsMessageKind::MlsCommit) => "mls-commit",
+            Some(MlsMessageKind::MlsWelcome) => "mls-welcome",
+            _ => "mls-unknown",
+        },
+
         Some(Body::ReplayStatus(_)) => "replay-status",
         Some(Body::Discovery(_)) => "discovery",
         None => "none",

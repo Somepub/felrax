@@ -211,9 +211,27 @@ impl NetworkBus {
             }
             Some(envelope::Body::Discovery(payload)) => {
                 if let Err(error) = receive_discovery_packet(&payload.packet) {
-                    log::warn!("Dropping invalid discovery packet: {error}");
+                    log::warn!(
+                        "Dropping invalid discovery message={}: {}",
+                        short_binary_id(&env.transport_uid),
+                        error
+                    );
+            
                     return self.encode_ack(&env.transport_uid, false);
                 }
+            
+                log::debug!(
+                    "BUS QUEUE inbound discovery message={}",
+                    short_binary_id(&env.transport_uid)
+                );
+            
+                if self.inner.tx_inbound.send(env.clone()).is_err() {
+                    log::warn!(
+                        "Unable to queue inbound discovery message={}",
+                        short_binary_id(&env.transport_uid)
+                    );
+                }
+            
                 return self.encode_ack(&env.transport_uid, true);
             }
             _ => {
@@ -370,9 +388,14 @@ impl NetworkBus {
 
 fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
     let packet = DiscoveryPacket::decode(bytes)?;
+
     if packet.version != 1 {
-        anyhow::bail!("unsupported discovery packet version {}", packet.version);
+        anyhow::bail!(
+            "unsupported discovery packet version {}",
+            packet.version
+        );
     }
+
     match packet.body {
         Some(discovery_packet::Body::Announcement(device)) => {
             let device = crate::group::discovery::NearbyDevice {
@@ -392,91 +415,25 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
                 expires_at: device.expires_at,
                 signature: device.signature,
             };
+
             if !device.verify() {
                 anyhow::bail!("invalid device announcement signature");
             }
+
             crate::group::discovery::announce(device);
         }
-        Some(discovery_packet::Body::Invite(invite)) => {
-            log::debug!(
-                "DISCOVERY INVITE received discovery_id={} local={}",
-                invite.discovery_id,
-                crate::group::discovery::is_local_discovery_id(&invite.discovery_id)
-            );
-            
-            if !crate::group::discovery::is_local_discovery_id(&invite.discovery_id) {
-                log::warn!(
-                    "Ignoring discovery invite for non-local discovery_id={}",
-                    invite.discovery_id
-                );
-                return Ok(());
-            }
-            let invite_clone = invite.clone();
-            let members = invite
-                .members
-                .into_iter()
-                .map(|member| {
-                    let id = member.device_id.clone();
-                    let role = match member.role {
-                        1 => crate::group::MemberRole::Owner,
-                        2 => crate::group::MemberRole::Admin,
-                        4 => crate::group::MemberRole::Observer,
-                        _ => crate::group::MemberRole::Member,
-                    };
-                    Ok((
-                        id,
-                        crate::group::GroupMember {
-                            device_id: member.device_id,
-                            display_name: member.display_name,
-                            signing_public_key: member
-                                .signing_public_key
-                                .try_into()
-                                .map_err(|_| anyhow::anyhow!("invalid member signing key"))?,
-                            encryption_public_key: member
-                                .encryption_public_key
-                                .try_into()
-                                .map_err(|_| anyhow::anyhow!("invalid member encryption key"))?,
-                            role,
-                            status: crate::group::MemberStatus::Active,
-                            joined_at: member.joined_at,
-                            revoked_at: None,
-                            last_seen: None,
-                        },
-                    ))
-                })
-                .collect::<anyhow::Result<std::collections::BTreeMap<_, _>>>()?;
-            let request = crate::group::discovery::NearbyInviteRequest {
-                request_id: format!("transport-invite-{}", uuid::Uuid::new_v4()),
-                discovery_id: invite.discovery_id,
-                group_id: u128::from_be_bytes(
-                    invite
-                        .group_id
-                        .try_into()
-                        .map_err(|_| anyhow::anyhow!("invalid group ID"))?,
-                ),
-                commit: invite.commit,
-                welcome: invite.welcome,
-                group_name: invite.group_name,
-                owner_device_id: invite.owner_device_id,
-                members,
-                sender_device_id: invite.sender_device_id,
-                sender_signing_public_key: invite
-                    .sender_signing_public_key
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("invalid sender signing key"))?,
-                signature: invite.signature,
-            };
-            log::debug!(
-                 "DISCOVERY INVITE staging group={:?} name={} sender={}",
-                 invite_clone.group_id,
-                 invite_clone.group_name,
-                 invite_clone.sender_device_id
-             );
-             
-            crate::group::discovery::stage_inbound_invite(request);
-        }
+
+        // IMPORTANT:
+        //
+        // Do not stage the invite here anymore.
+        // The complete Envelope is queued to MapController and the
+        // controller joins the MLS group from the Welcome.
+        Some(discovery_packet::Body::Invite(_)) => {}
+
+        // Leave any other discovery message to its existing owner.
         _ => {}
     }
+
     Ok(())
 }
 
