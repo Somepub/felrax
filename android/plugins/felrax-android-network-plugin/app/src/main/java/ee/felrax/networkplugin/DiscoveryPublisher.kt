@@ -2,7 +2,6 @@ package com.felrax.networkplugin
 
 import android.util.Base64
 import ee.felrax.sdk.FelraxPluginClient
-import felrax_message.FelraxMessage
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -31,14 +30,9 @@ internal class DiscoveryPublisher(private val api: () -> FelraxPluginClient?) : 
         val packet = ProtoWriter().apply {
             uint(1, 1); bytes(2, ByteArray(16).also(SecureRandom()::nextBytes)); bytes(10, announcement(device))
         }.toByteArray()
-        val envelope = FelraxMessage.Envelope.newBuilder()
-            .setVersion(FelraxMessage.Version.VERSION_1)
-            .setTransportUid(com.google.protobuf.ByteString.copyFrom(ByteArray(16).also(SecureRandom()::nextBytes)))
-            .setGroupId(com.google.protobuf.ByteString.copyFrom(ByteArray(16)))
-            .setDiscovery(FelraxMessage.DiscoveryPayload.newBuilder()
-                .setPacket(com.google.protobuf.ByteString.copyFrom(packet)))
-            .build()
-        client.sendNetworkEnvelope(envelope.toByteArray())
+        client.request("publishDiscoveryPacket", JSONObject().put(
+            "packetBase64", Base64.encodeToString(packet, Base64.NO_WRAP)
+        ))
     }
 
     override fun close() { task?.cancel(true); executor.shutdownNow() }

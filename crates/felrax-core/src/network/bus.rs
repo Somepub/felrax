@@ -362,9 +362,8 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
     if packet.version != 1 {
         anyhow::bail!("unsupported discovery packet version {}", packet.version);
     }
-    let Some(discovery_packet::Body::Announcement(device)) = packet.body else {
-        return Ok(());
-    };
+    match packet.body {
+    Some(discovery_packet::Body::Announcement(device)) => {
     let device = crate::group::discovery::NearbyDevice {
         discovery_id: device.discovery_id,
         device_id: device.device_id,
@@ -380,6 +379,19 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
         anyhow::bail!("invalid device announcement signature");
     }
     crate::group::discovery::announce(device);
+    }
+    Some(discovery_packet::Body::Invite(invite)) => {
+        if !crate::group::discovery::is_local_discovery_id(&invite.discovery_id) { return Ok(()); }
+        let members = invite.members.into_iter().map(|member| {
+            let id = member.device_id.clone();
+            let role = match member.role { 1 => crate::group::MemberRole::Owner, 2 => crate::group::MemberRole::Admin, 4 => crate::group::MemberRole::Observer, _ => crate::group::MemberRole::Member };
+            Ok((id, crate::group::GroupMember { device_id: member.device_id, display_name: member.display_name, signing_public_key: member.signing_public_key.try_into().map_err(|_| anyhow::anyhow!("invalid member signing key"))?, encryption_public_key: member.encryption_public_key.try_into().map_err(|_| anyhow::anyhow!("invalid member encryption key"))?, role, status: crate::group::MemberStatus::Active, joined_at: member.joined_at, revoked_at: None, last_seen: None }))
+        }).collect::<anyhow::Result<std::collections::BTreeMap<_, _>>>()?;
+        let request = crate::group::discovery::NearbyInviteRequest { request_id: format!("transport-invite-{}", uuid::Uuid::new_v4()), discovery_id: invite.discovery_id, group_id: u128::from_be_bytes(invite.group_id.try_into().map_err(|_| anyhow::anyhow!("invalid group ID"))?), commit: invite.commit, welcome: invite.welcome, group_name: invite.group_name, owner_device_id: invite.owner_device_id, members, sender_device_id: invite.sender_device_id, sender_signing_public_key: invite.sender_signing_public_key.try_into().map_err(|_| anyhow::anyhow!("invalid sender signing key"))?, signature: invite.signature };
+        crate::group::discovery::stage_inbound_invite(request);
+    }
+    _ => {}
+    }
     Ok(())
 }
 

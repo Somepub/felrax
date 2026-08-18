@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{collections::{BTreeMap, BTreeSet}, sync::LazyLock};
 
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use parking_lot::Mutex;
@@ -162,6 +162,16 @@ static PENDING_INVITE_REQUESTS: LazyLock<Mutex<Vec<NearbyInviteRequest>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 static INBOUND_INVITES: LazyLock<Mutex<Vec<NearbyInviteRequest>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
+static LOCAL_DISCOVERY_IDS: LazyLock<Mutex<BTreeSet<String>>> =
+    LazyLock::new(|| Mutex::new(BTreeSet::new()));
+
+pub fn register_local_discovery_id(discovery_id: String) {
+    LOCAL_DISCOVERY_IDS.lock().insert(discovery_id);
+}
+
+pub fn is_local_discovery_id(discovery_id: &str) -> bool {
+    LOCAL_DISCOVERY_IDS.lock().contains(discovery_id)
+}
 
 pub fn announce(device: NearbyDevice) {
     NEARBY_DEVICES.lock().announce(device);
