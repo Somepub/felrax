@@ -36,7 +36,7 @@ impl NetworkReceiver for MapController {
         map: &mut Map,
         env: Envelope,
     ) -> Result<ControllerResult, MapError> {
-        log::trace!(
+        log::debug!(
             "Network receive entered message={} body={}",
             short_binary_id(&env.transport_uid),
             body_kind(&env)

@@ -38,6 +38,10 @@ impl DispatcherHandle {
     }
 
     pub fn dispatch_network(&self, envelope: Envelope) -> bool {
+        log::debug!(
+            "DISPATCH network uid={}",
+            crate::diagnostics::short_binary_id(&envelope.transport_uid)
+        );
         self.dispatch(DispatcherEvent::Network(envelope))
     }
 
