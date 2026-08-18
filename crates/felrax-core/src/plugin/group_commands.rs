@@ -391,6 +391,7 @@ impl PluginHost {
                 anyhow::Ok(device)
             })
             .map_err(|error| plugin_error("discoveryKeyPackageFailed", error.to_string()))?;
+        crate::group::discovery::register_local_discovery_id(device.discovery_id.clone());
         Ok(PluginResult::DiscoveryAnnouncement { device })
     }
 

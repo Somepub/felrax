@@ -154,6 +154,9 @@ pub enum PluginCommand {
     RemoveNearbyDevice {
         discovery_id: String,
     },
+    PublishDiscoveryPacket {
+        packet_base64: String,
+    },
     AcceptNearbyInvite {
         request: NearbyInviteRequest,
     },

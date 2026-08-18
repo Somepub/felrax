@@ -446,6 +446,21 @@ impl PluginHost {
             PluginCommand::RemoveNearbyDevice { discovery_id } => {
                 self.remove_nearby_device(&capabilities, discovery_id)?
             }
+            PluginCommand::PublishDiscoveryPacket { packet_base64 } => {
+                require(&capabilities, capability::DISCOVERY)?;
+                let packet = BASE64.decode(packet_base64).map_err(|error| {
+                    plugin_error("invalidDiscoveryPacket", error.to_string())
+                })?;
+                crate::network::publish(crate::felrax_message::Envelope {
+                    version: crate::felrax_message::Version::Version1 as i32,
+                    transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
+                    group_id: vec![0; 16],
+                    body: Some(crate::felrax_message::envelope::Body::Discovery(
+                        crate::felrax_message::DiscoveryPayload { packet },
+                    )),
+                });
+                PluginResult::Accepted
+            }
             PluginCommand::AcceptNearbyInvite { request } => {
                 self.accept_nearby_invite(&capabilities, request)?
             }

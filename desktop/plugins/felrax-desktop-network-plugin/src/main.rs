@@ -485,13 +485,12 @@ impl LanDiscovery {
             body: Some(body),
         };
         let bytes = packet.encode_to_vec();
-        let envelope = Envelope {
-            version: Version::Version1 as i32,
-            transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
-            group_id: vec![0; 16],
-            body: Some(envelope::Body::Discovery(DiscoveryPayload { packet: bytes })),
-        };
-        let _ = sdk.send(&envelope);
+        let _ = sdk.request(serde_json::json!({
+            "requestId": format!("publish-discovery-{}", uuid::Uuid::new_v4()),
+            "sessionId": sdk.session_id,
+            "type": "publishDiscoveryPacket",
+            "packetBase64": BASE64.encode(bytes),
+        }));
     }
 }
 
