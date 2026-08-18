@@ -9,7 +9,29 @@ message DiscoveryPacket {
     DeviceAnnouncement announcement = 10;
     NearbyInvite invite = 11;
     GroupPresence presence = 12;
+    KeyPackageRequest key_package_request = 13;
+    KeyPackageResponse key_package_response = 14;
   }
+}
+
+message KeyPackageRequest {
+  bytes request_id = 1;
+  string target_discovery_id = 2;
+  string requester_device_id = 3;
+  bytes group_id = 4;
+  uint64 expires_at = 5;
+  bytes requester_signing_public_key = 6;
+  bytes signature = 7;
+}
+
+message KeyPackageResponse {
+  bytes request_id = 1;
+  string requester_device_id = 2;
+  string responder_device_id = 3;
+  bytes key_package = 4;
+  uint64 expires_at = 5;
+  bytes responder_signing_public_key = 6;
+  bytes signature = 7;
 }
 
 message DeviceAnnouncement {
@@ -21,7 +43,6 @@ message DeviceAnnouncement {
   repeated string capabilities = 6;
   uint64 expires_at = 7;
   bytes signature = 8;
-  bytes mls_key_package = 9;
 }
 
 message NearbyInvite {

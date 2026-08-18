@@ -216,22 +216,22 @@ impl NetworkBus {
                         short_binary_id(&env.transport_uid),
                         error
                     );
-            
+
                     return self.encode_ack(&env.transport_uid, false);
                 }
-            
+
                 log::debug!(
                     "BUS QUEUE inbound discovery message={}",
                     short_binary_id(&env.transport_uid)
                 );
-            
+
                 if self.inner.tx_inbound.send(env.clone()).is_err() {
                     log::warn!(
                         "Unable to queue inbound discovery message={}",
                         short_binary_id(&env.transport_uid)
                     );
                 }
-            
+
                 return self.encode_ack(&env.transport_uid, true);
             }
             _ => {
@@ -390,10 +390,7 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
     let packet = DiscoveryPacket::decode(bytes)?;
 
     if packet.version != 1 {
-        anyhow::bail!(
-            "unsupported discovery packet version {}",
-            packet.version
-        );
+        anyhow::bail!("unsupported discovery packet version {}", packet.version);
     }
 
     match packet.body {
@@ -411,13 +408,17 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
                     .try_into()
                     .map_err(|_| anyhow::anyhow!("invalid encryption key"))?,
                 capabilities: device.capabilities,
-                mls_key_package: device.mls_key_package,
                 expires_at: device.expires_at,
                 signature: device.signature,
             };
 
             if !device.verify() {
                 anyhow::bail!("invalid device announcement signature");
+            }
+
+            let now = now_ts().seconds.max(0) as u64;
+            if device.expires_at <= now || device.expires_at > now.saturating_add(900) {
+                anyhow::bail!("invalid device announcement expiry");
             }
 
             crate::group::discovery::announce(device);

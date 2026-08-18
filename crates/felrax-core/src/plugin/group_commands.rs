@@ -365,32 +365,26 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
         let now = crate::time::now_ts().seconds.max(0) as u64;
-        if discovery_id.trim().is_empty() || expires_at <= now || expires_at > now + 300 {
+        if discovery_id.trim().is_empty() || expires_at <= now || expires_at > now + 900 {
             return Err(plugin_error(
                 "invalidDiscoveryAnnouncement",
-                "discovery ID and an expiry within five minutes are required",
+                "discovery ID and an expiry within fifteen minutes are required",
             ));
         }
-        let device = self
-            .profile_store
-            .edit(|profile| {
-                let mls_key_package =
-                    crate::group::mls::discovery_key_package(&mut profile.identity, now)?;
-                let mut device = NearbyDevice {
-                    discovery_id,
-                    device_id: profile.identity.device_id().to_owned(),
-                    display_name: display_name.unwrap_or_else(|| profile.identity.callsign.clone()),
-                    signing_public_key: profile.identity.signing_public_key(),
-                    encryption_public_key: profile.identity.encryption_public_key(),
-                    capabilities: device_capabilities,
-                    mls_key_package,
-                    expires_at,
-                    signature: Vec::new(),
-                };
-                device.sign(&profile.identity);
-                anyhow::Ok(device)
-            })
-            .map_err(|error| plugin_error("discoveryKeyPackageFailed", error.to_string()))?;
+        let device = self.profile_store.edit(|profile| {
+            let mut device = NearbyDevice {
+                discovery_id,
+                device_id: profile.identity.device_id().to_owned(),
+                display_name: display_name.unwrap_or_else(|| profile.identity.callsign.clone()),
+                signing_public_key: profile.identity.signing_public_key(),
+                encryption_public_key: profile.identity.encryption_public_key(),
+                capabilities: device_capabilities,
+                expires_at,
+                signature: Vec::new(),
+            };
+            device.sign(&profile.identity);
+            device
+        });
         crate::group::discovery::register_local_discovery_id(device.discovery_id.clone());
         Ok(PluginResult::DiscoveryAnnouncement { device })
     }
@@ -402,7 +396,7 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
         let now = crate::time::now_ts().seconds.max(0) as u64;
-        if !device.verify() || device.expires_at <= now || device.expires_at > now + 300 {
+        if !device.verify() || device.expires_at <= now || device.expires_at > now + 900 {
             return Err(plugin_error(
                 "invalidDiscoveryAnnouncement",
                 "nearby announcement signature or expiry is invalid",

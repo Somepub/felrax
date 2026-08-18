@@ -37,6 +37,7 @@ pub enum MemberStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GroupMember {
     pub device_id: String,
     pub display_name: String,

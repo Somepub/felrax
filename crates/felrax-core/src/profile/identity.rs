@@ -16,10 +16,6 @@ pub struct Identity {
     #[serde(default)]
     #[zeroize(skip)]
     pub(crate) mls_storage: crate::group::mls::MlsStorageData,
-    #[serde(default)]
-    pub(crate) discovery_mls_key_package: Vec<u8>,
-    #[serde(default)]
-    pub(crate) discovery_mls_key_package_expires_at: u64,
 }
 
 impl Identity {
@@ -38,8 +34,6 @@ impl Identity {
             encryption_secret: generate_encryption_secret(),
             sequence_reservation: initial_sequence_reservation(),
             mls_storage: Default::default(),
-            discovery_mls_key_package: Vec::new(),
-            discovery_mls_key_package_expires_at: 0,
         }
     }
 

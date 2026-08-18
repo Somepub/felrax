@@ -519,6 +519,118 @@ impl MapController {
         };
 
         match body {
+            discovery_packet::Body::KeyPackageRequest(request) => {
+                let now = now_ts().seconds.max(0) as u64;
+                match group::discovery::key_package_response(&self.profile_store, &request, now) {
+                    Ok(Some(response)) => {
+                        log::debug!(
+                            "Answering targeted MLS key-package request requester={}",
+                            request.requester_device_id
+                        );
+                        group::discovery::publish_packet(
+                            discovery_packet::Body::KeyPackageResponse(response),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("Unable to create MLS key-package response: {error}");
+                    }
+                }
+                Ok(ControllerResult::unchanged())
+            }
+
+            discovery_packet::Body::KeyPackageResponse(response) => {
+                let now = now_ts().seconds.max(0) as u64;
+                let Some(pending) = group::discovery::take_key_package_response(&response, now)
+                else {
+                    return Ok(ControllerResult::unchanged());
+                };
+
+                let result = self.profile_store.edit(|profile| {
+                    let group = profile
+                        .groups
+                        .entries
+                        .values()
+                        .find(|group| group.id == pending.group_id)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("group no longer exists"))?;
+                    let local_member = group
+                        .members
+                        .get(profile.identity.device_id())
+                        .ok_or_else(|| anyhow::anyhow!("local member metadata is missing"))?;
+                    if !local_member.role.can_manage_members() {
+                        anyhow::bail!("local member cannot invite group members");
+                    }
+
+                    let bundle = group::mls::prepare_add_member(
+                        &mut profile.identity,
+                        group.id,
+                        &response.key_package,
+                        &pending.device.device_id,
+                    )?;
+                    let welcome = bundle
+                        .welcomes
+                        .first()
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("MLS add produced no Welcome"))?;
+                    let invited_member = group::GroupMember {
+                        device_id: pending.device.device_id.clone(),
+                        display_name: pending.device.display_name.clone(),
+                        signing_public_key: pending.device.signing_public_key,
+                        encryption_public_key: pending.device.encryption_public_key,
+                        role: group::MemberRole::Member,
+                        status: group::MemberStatus::Active,
+                        joined_at: now,
+                        revoked_at: None,
+                        last_seen: None,
+                    };
+                    let mut members = group.members.clone();
+                    members.insert(invited_member.device_id.clone(), invited_member);
+                    let mut invite = group::discovery::NearbyInviteRequest {
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                        discovery_id: pending.device.discovery_id,
+                        group_id: group.id,
+                        commit: bundle.commit.clone(),
+                        welcome,
+                        group_name: group.name.clone(),
+                        owner_device_id: group.owner_device_id.clone(),
+                        members,
+                        sender_device_id: String::new(),
+                        sender_signing_public_key: [0; 32],
+                        signature: Vec::new(),
+                    };
+                    invite.sign(&profile.identity);
+                    anyhow::Ok((bundle, invite))
+                });
+
+                match result {
+                    Ok((bundle, invite)) => {
+                        group::discovery::request_invite_after_commit(invite);
+                        crate::network::publish(EnvelopeBuilder::mls(
+                            pending.group_id,
+                            MlsMessageKind::MlsCommit,
+                            bundle.epoch,
+                            bundle.commit,
+                        ));
+                        log::info!(
+                            "Requested MLS invite after targeted key-package response group={} device={}",
+                            display_group_id(pending.group_id),
+                            pending.device.device_id
+                        );
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "Unable to prepare MLS invite after key-package response: {error}"
+                        );
+                    }
+                }
+
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+
             discovery_packet::Body::Invite(invite) => {
                 //
                 // The invite is addressed to a rotating/local discovery ID.
@@ -652,96 +764,18 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 }
 
-                let group_name = request.group_name.clone();
-                let owner_device_id = request.owner_device_id.clone();
-
-                let welcome = request.welcome.clone();
-                let members = request.members.clone();
-
                 log::info!(
-                    "Accepting discovery MLS invite group=\"{}\" id={} \
+                    "Staging discovery MLS invite group=\"{}\" id={} \
                          sender={}",
-                    group_name,
+                    request.group_name,
                     display_group_id(group_id),
                     request.sender_device_id
                 );
-
-                //
-                // The Welcome already contains the post-commit MLS state
-                // for the invited member.
-                //
-                // Therefore the invited device joins from Welcome.
-                // It does NOT need to apply request.commit separately.
-                //
-                let joined = self.profile_store.edit(|profile| -> anyhow::Result<u64> {
-                    let state = group::mls::join_group(&mut profile.identity, &welcome)?;
-
-                    if state.group_id != group_id {
-                        anyhow::bail!(
-                            "MLS Welcome Group ID mismatch: \
-                                         expected {}, got {}",
-                            display_group_id(group_id),
-                            display_group_id(state.group_id)
-                        );
-                    }
-
-                    let id =
-                        profile
-                            .groups
-                            .add_with_id(group_id, group_name.clone(), &profile.identity);
-
-                    let joined = profile
-                        .groups
-                        .entries
-                        .values_mut()
-                        .find(|group| group.id == id)
-                        .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
-
-                    joined.key_epoch = state.epoch;
-
-                    joined.owner_device_id = owner_device_id.clone();
-
-                    joined.enabled = true;
-                    joined.send = true;
-                    joined.receive = true;
-
-                    joined.members.clear();
-
-                    for member in members.values() {
-                        joined.add_or_update_member(member.clone());
-                    }
-
-                    Ok(state.epoch)
-                });
-
-                match joined {
-                    Ok(epoch) => {
-                        log::info!(
-                            "Joined discovery MLS invite \
-                                 group=\"{}\" id={} epoch={}",
-                            group_name,
-                            display_group_id(group_id),
-                            epoch
-                        );
-
-                        Ok(ControllerResult {
-                            map_changed: false,
-                            ui_changed: true,
-                        })
-                    }
-
-                    Err(error) => {
-                        log::warn!(
-                            "Failed to join discovery MLS invite \
-                                 group=\"{}\" id={}: {}",
-                            group_name,
-                            display_group_id(group_id),
-                            error
-                        );
-
-                        Ok(ControllerResult::unchanged())
-                    }
-                }
+                group::discovery::stage_inbound_invite(request);
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
             }
 
             //
