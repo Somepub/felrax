@@ -314,12 +314,30 @@ fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
         env::consts::EXE_SUFFIX
     ));
     println!("Development plugin started; press Ctrl+C to stop it.");
-    run_checked(
-        Command::new(executable)
-            .env("FELRAX_PLUGIN_ID", id)
-            .env("FELRAX_PLUGIN_TOKEN", format!("felrax-development-v1:{id}"))
-            .current_dir(target),
-    )
+    let mut command = Command::new(executable);
+    
+    command
+        .env("FELRAX_PLUGIN_ID", id)
+        .env(
+            "FELRAX_PLUGIN_TOKEN",
+            format!("felrax-development-v1:{id}"),
+        )
+        .current_dir(&target);
+    
+    #[cfg(target_os = "linux")]
+    {
+        let existing = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+    
+        let mut paths = vec![target.clone()];
+        paths.extend(env::split_paths(&existing));
+    
+        command.env(
+            "LD_LIBRARY_PATH",
+            env::join_paths(paths).context("failed to build LD_LIBRARY_PATH")?,
+        );
+    }
+    
+    run_checked(&mut command)
 }
 
 fn plugin_android_dev(workspace: &Path, id: &str) -> Result<()> {
@@ -367,8 +385,29 @@ fn follow_android_logs(plugin_only: bool) -> Result<()> {
 fn gradle(directory: &Path) -> Command {
     #[cfg(target_os = "windows")]
     let executable = directory.join("gradlew.bat");
+
     #[cfg(not(target_os = "windows"))]
-    let executable = directory.join("gradlew");
+    let executable = {
+        use std::os::unix::fs::PermissionsExt;
+
+        let executable = directory.join("gradlew");
+
+        if let Ok(metadata) = fs::metadata(&executable) {
+            let mut permissions = metadata.permissions();
+
+            let mode = permissions.mode();
+
+            if mode & 0o111 == 0 {
+                permissions.set_mode(mode | 0o755);
+
+                fs::set_permissions(&executable, permissions)
+                    .expect("failed to make gradlew executable");
+            }
+        }
+
+        executable
+    };
+
     let mut command = Command::new(executable);
     command.current_dir(directory);
     command
