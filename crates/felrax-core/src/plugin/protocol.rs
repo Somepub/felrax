@@ -349,9 +349,6 @@ pub enum PluginEvent {
     NearbyDeviceRemoved {
         discovery_id: String,
     },
-    NearbyInviteRequested {
-        request: NearbyInviteRequest,
-    },
     GroupPresenceUpdated {
         presence: GroupPresence,
     },

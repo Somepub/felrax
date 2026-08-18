@@ -384,6 +384,18 @@ impl NetworkReceiver for MapController {
             );
             return Ok(ControllerResult::unchanged());
         }
+        let seen_at = now_ts().seconds.max(0) as u64;
+        self.profile_store.edit(|profile| {
+            if let Some(member) = profile
+                .groups
+                .entries
+                .values_mut()
+                .find(|group| group.id == group_id)
+                .and_then(|group| group.members.get_mut(&application.sender_device_id))
+            {
+                member.last_seen = Some(seen_at);
+            }
+        });
         let self_sender = self.profile.read().identity.owns_public_key(&signer);
         if !self.replay_guard.accept(group_id, signer, content.sequence) {
             log::warn!(

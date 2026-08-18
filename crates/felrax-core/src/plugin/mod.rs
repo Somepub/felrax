@@ -206,8 +206,11 @@ impl PluginHost {
         self.refresh_groups();
         self.refresh_map_objects();
         self.refresh_publications();
-        for request in crate::group::discovery::drain_invite_requests() {
-            self.publish(PluginEvent::NearbyInviteRequested { request });
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        for request in crate::group::discovery::retry_key_package_requests(now) {
+            crate::group::discovery::publish_packet(
+                crate::felrax_discovery::discovery_packet::Body::KeyPackageRequest(request),
+            );
         }
     }
 
@@ -448,9 +451,9 @@ impl PluginHost {
             }
             PluginCommand::PublishDiscoveryPacket { packet_base64 } => {
                 require(&capabilities, capability::DISCOVERY)?;
-                let packet = BASE64.decode(packet_base64).map_err(|error| {
-                    plugin_error("invalidDiscoveryPacket", error.to_string())
-                })?;
+                let packet = BASE64
+                    .decode(packet_base64)
+                    .map_err(|error| plugin_error("invalidDiscoveryPacket", error.to_string()))?;
                 crate::network::publish(crate::felrax_message::Envelope {
                     version: crate::felrax_message::Version::Version1 as i32,
                     transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),

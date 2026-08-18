@@ -248,21 +248,6 @@ pub fn generate_key_package(identity: &mut Identity) -> anyhow::Result<Vec<u8>> 
     Ok(bytes)
 }
 
-pub fn discovery_key_package(identity: &mut Identity, now: u64) -> anyhow::Result<Vec<u8>> {
-    const LIFETIME_SECONDS: u64 = 15 * 60;
-    const REFRESH_BEFORE_SECONDS: u64 = 60;
-    if !identity.discovery_mls_key_package.is_empty()
-        && identity.discovery_mls_key_package_expires_at
-            > now.saturating_add(REFRESH_BEFORE_SECONDS)
-    {
-        return Ok(identity.discovery_mls_key_package.clone());
-    }
-    let package = generate_key_package(identity)?;
-    identity.discovery_mls_key_package.clone_from(&package);
-    identity.discovery_mls_key_package_expires_at = now.saturating_add(LIFETIME_SECONDS);
-    Ok(package)
-}
-
 pub fn prepare_add_member(
     identity: &mut Identity,
     group_id: u128,
@@ -419,8 +404,6 @@ pub fn join_group(identity: &mut Identity, welcome: &[u8]) -> anyhow::Result<Mls
     drop(group);
     drop(client);
     identity.mls_storage = storage.snapshot();
-    identity.discovery_mls_key_package.zeroize();
-    identity.discovery_mls_key_package_expires_at = 0;
     Ok(state)
 }
 

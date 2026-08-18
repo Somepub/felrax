@@ -1,5 +1,5 @@
 use crate::felrax_message::{
-    Envelope, FetchPage, FetchRequest, ReplayCache, felrax_bus_client::FelraxBusClient,
+    Envelope, FetchPage, FetchRequest, ReplayCache, envelope, felrax_bus_client::FelraxBusClient,
 };
 
 use anyhow::{Context, Result};
@@ -70,7 +70,11 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
 
             loop {
                 scanned += page.items.len();
-                replay.extend(page.items.iter().filter_map(|item| item.envelope.clone()));
+                replay.extend(page.items.iter().filter_map(|item| {
+                    item.envelope
+                        .clone()
+                        .filter(|env| matches!(env.body.as_ref(), Some(envelope::Body::Mls(_))))
+                }));
                 after = page.items.last().map(|item| item.cursor).unwrap_or(after);
                 if !page.has_more {
                     break;
@@ -106,7 +110,11 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
             high_watermark = page.high_watermark;
         }
         scanned += page.items.len();
-        replay.extend(page.items.iter().filter_map(|item| item.envelope.clone()));
+        replay.extend(page.items.iter().filter_map(|item| {
+            item.envelope
+                .clone()
+                .filter(|env| matches!(env.body.as_ref(), Some(envelope::Body::Mls(_))))
+        }));
         after = page.items.last().map(|item| item.cursor).unwrap_or(after);
         if !page.has_more {
             break;

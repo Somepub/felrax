@@ -13,6 +13,7 @@ import ee.felrax.networkplugin.GrpcClient
 import ee.felrax.networkplugin.shortLogId
 import ee.felrax.sdk.FelraxBusClient
 import ee.felrax.sdk.FelraxPluginClient
+import felrax_discovery.FelraxDiscovery
 import felrax_message.FelraxMessage
 import com.google.protobuf.ByteString
 import java.io.File
@@ -158,14 +159,18 @@ class NetworkPluginService : Service() {
             return
         }
         api.addEventListener { event ->
-            if (event.optString("type") != "networkEnvelope") return@addEventListener
-            try {
-                val bytes = Base64.decode(event.getString("dataBase64"), Base64.NO_WRAP)
-                val envelope = FelraxMessage.Envelope.parseFrom(bytes)
-                Log.d(TAG, "Core outbound message=${envelope.transportUid.shortLogId()}")
-                client.sendEnvelope(envelope)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Invalid outbound transport event", t)
+            when (event.optString("type")) {
+                "networkEnvelope" -> {
+                    try {
+                        val bytes = Base64.decode(event.getString("dataBase64"), Base64.NO_WRAP)
+                        val envelope = FelraxMessage.Envelope.parseFrom(bytes)
+                        Log.d(TAG, "Core outbound message=${envelope.transportUid.shortLogId()}")
+                        client.sendEnvelope(envelope)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Invalid outbound transport event", t)
+                    }
+                }
+
             }
         }
         api.subscribe(network = true, presence = true, discovery = true)
@@ -466,6 +471,20 @@ class NetworkPluginService : Service() {
     }
 
     private fun handleLiveEnvelope(envelope: FelraxMessage.Envelope) {
+        if (envelope.hasDiscovery()) {
+            try {
+                val packet = FelraxDiscovery.DiscoveryPacket.parseFrom(
+                    envelope.discovery.packet
+                )
+                if (packet.bodyCase == FelraxDiscovery.DiscoveryPacket.BodyCase.ANNOUNCEMENT) {
+                    discoveryPublisher?.observeAnnouncement(
+                        packet.announcement.discoveryId
+                    )
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Unable to inspect live discovery envelope", t)
+            }
+        }
         val buffer = synchronized(this) {
             if (historySyncInProgress) {
                 pendingLive.addLast(envelope)

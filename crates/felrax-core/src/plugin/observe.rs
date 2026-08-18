@@ -237,8 +237,7 @@ impl PluginHost {
                 | PluginEvent::MapObjectPublishFailed { .. } => session.map_objects,
                 PluginEvent::NetworkEnvelope { .. } => session.network,
                 PluginEvent::NearbyDeviceUpdated { .. }
-                | PluginEvent::NearbyDeviceRemoved { .. }
-                | PluginEvent::NearbyInviteRequested { .. } => session.discovery,
+                | PluginEvent::NearbyDeviceRemoved { .. } => session.discovery,
                 PluginEvent::GroupPresenceUpdated { .. } => session.presence,
                 PluginEvent::Overflow { .. } => true,
             };

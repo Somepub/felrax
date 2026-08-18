@@ -2,15 +2,18 @@ package com.felrax.networkplugin
 
 import android.util.Base64
 import android.util.Log
+import com.google.protobuf.ByteString
 import ee.felrax.sdk.FelraxPluginClient
-import felrax_message.FelraxMessage
+import felrax_discovery.FelraxDiscovery
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Publishes signed discovery records through the active Felrax transport. */
 internal class DiscoveryPublisher(
@@ -26,6 +29,11 @@ internal class DiscoveryPublisher(
 
     private val secureRandom = SecureRandom()
     private val discoveryId = UUID.randomUUID().toString()
+    private val seenDiscoveryIds = ConcurrentHashMap.newKeySet<String>()
+    private val responseScheduled = AtomicBoolean(false)
+
+    @Volatile
+    private var lastPublishedAtMillis = 0L
 
     private var task: ScheduledFuture<*>? = null
 
@@ -33,7 +41,7 @@ internal class DiscoveryPublisher(
         task = executor.scheduleWithFixedDelay(
             ::publish,
             0,
-            60,
+            360,
             TimeUnit.SECONDS
         )
     }
@@ -42,49 +50,30 @@ internal class DiscoveryPublisher(
         executor.execute(::publish)
     }
 
-    fun publishInvite(request: JSONObject) {
-        executor.execute {
-            try {
-                val client = api() ?: return@execute
+    fun observeAnnouncement(remoteDiscoveryId: String) {
+        if (
+            remoteDiscoveryId.isEmpty() ||
+            remoteDiscoveryId == discoveryId ||
+            !seenDiscoveryIds.add(remoteDiscoveryId) ||
+            !responseScheduled.compareAndSet(false, true)
+        ) return
+        executor.execute(::publishResponseWhenDue)
+    }
 
-                val invite = buildInvite(request)
-
-                val packet =
-                    FelraxMessage.DiscoveryPacket.newBuilder()
-                        .setVersion(1)
-                        .setPacketId(
-                            com.google.protobuf.ByteString.copyFrom(
-                                ByteArray(16).also(secureRandom::nextBytes)
-                            )
-                        )
-                        .setInvite(invite)
-                        .build()
-
-                client.request(
-                    "publishDiscoveryPacket",
-                    JSONObject().put(
-                        "packetBase64",
-                        Base64.encodeToString(
-                            packet.toByteArray(),
-                            Base64.NO_WRAP
-                        )
-                    )
-                )
-
-                Log.i(
-                    TAG,
-                    "Discovery invite published " +
-                        "group=${request.optString("groupId")} " +
-                        "discovery=${request.optString("discoveryId")}"
-                )
-            } catch (t: Throwable) {
-                Log.e(
-                    TAG,
-                    "Failed to publish discovery invite",
-                    t
-                )
-            }
+    private fun publishResponseWhenDue() {
+        val remaining =
+            MIN_RESPONSE_INTERVAL_MILLIS -
+                (System.currentTimeMillis() - lastPublishedAtMillis)
+        if (remaining > 0) {
+            executor.schedule(
+                ::publishResponseWhenDue,
+                remaining,
+                TimeUnit.MILLISECONDS
+            )
+            return
         }
+        responseScheduled.set(false)
+        publish()
     }
 
     private fun publish() {
@@ -107,12 +96,12 @@ internal class DiscoveryPublisher(
                                 )
                             )
                         )
-                        .put("expiresAt", now + 75)
+                        .put("expiresAt", now + 600)
                 )
                     .getJSONObject("device")
 
             val device =
-                FelraxMessage.NearbyDevice.newBuilder()
+                FelraxDiscovery.DeviceAnnouncement.newBuilder()
                     .setDiscoveryId(
                         deviceJson.getString("discoveryId")
                     )
@@ -153,20 +142,13 @@ internal class DiscoveryPublisher(
                             )
                         )
                     )
-                    .setMlsKeyPackage(
-                        byteString(
-                            deviceJson.getJSONArray(
-                                "mlsKeyPackage"
-                            )
-                        )
-                    )
                     .build()
 
             val packet =
-                FelraxMessage.DiscoveryPacket.newBuilder()
+                FelraxDiscovery.DiscoveryPacket.newBuilder()
                     .setVersion(1)
                     .setPacketId(
-                        com.google.protobuf.ByteString.copyFrom(
+                        ByteString.copyFrom(
                             ByteArray(16).also(secureRandom::nextBytes)
                         )
                     )
@@ -183,6 +165,7 @@ internal class DiscoveryPublisher(
                     )
                 )
             )
+            lastPublishedAtMillis = System.currentTimeMillis()
         } catch (t: Throwable) {
             Log.w(
                 TAG,
@@ -192,137 +175,14 @@ internal class DiscoveryPublisher(
         }
     }
 
-    private fun buildInvite(
-        request: JSONObject
-    ): FelraxMessage.NearbyInvite {
-        val builder =
-            FelraxMessage.NearbyInvite.newBuilder()
-                .setDiscoveryId(
-                    request.getString("discoveryId")
-                )
-                .setGroupId(
-                    com.google.protobuf.ByteString.copyFrom(
-                        parseGroupId(
-                            request.getString("groupId")
-                        )
-                    )
-                )
-                .setCommit(
-                    jsonByteString(
-                        request.get("commit")
-                    )
-                )
-                .setWelcome(
-                    jsonByteString(
-                        request.get("welcome")
-                    )
-                )
-                .setGroupName(
-                    request.getString("groupName")
-                )
-                .setOwnerDeviceId(
-                    request.getString("ownerDeviceId")
-                )
-                .setSenderDeviceId(
-                    request.getString("senderDeviceId")
-                )
-                .setSenderSigningPublicKey(
-                    jsonByteString(
-                        request.get(
-                            "senderSigningPublicKey"
-                        )
-                    )
-                )
-                .setSignature(
-                    jsonByteString(
-                        request.get("signature")
-                    )
-                )
-
-        val members =
-            request.getJSONObject("members")
-
-        val keys = members.keys()
-
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val member = members.getJSONObject(key)
-
-            builder.addMembers(
-                FelraxMessage.NearbyGroupMember
-                    .newBuilder()
-                    .setDeviceId(
-                        member.getString("deviceId")
-                    )
-                    .setDisplayName(
-                        member.getString("displayName")
-                    )
-                    .setSigningPublicKey(
-                        jsonByteString(
-                            member.get(
-                                "signingPublicKey"
-                            )
-                        )
-                    )
-                    .setEncryptionPublicKey(
-                        jsonByteString(
-                            member.get(
-                                "encryptionPublicKey"
-                            )
-                        )
-                    )
-                    .setRole(
-                        when (
-                            member.optString(
-                                "role",
-                                "member"
-                            )
-                        ) {
-                            "owner" -> 1
-                            "admin" -> 2
-                            "observer" -> 4
-                            else -> 3
-                        }
-                    )
-                    .setJoinedAt(
-                        member.getLong("joinedAt")
-                    )
-                    .build()
-            )
-        }
-
-        return builder.build()
-    }
-
     private fun byteString(
         array: JSONArray
-    ): com.google.protobuf.ByteString =
-        com.google.protobuf.ByteString.copyFrom(
+    ): ByteString =
+        ByteString.copyFrom(
             ByteArray(array.length()) {
                 array.getInt(it).toByte()
             }
         )
-
-    private fun jsonByteString(
-        value: Any
-    ): com.google.protobuf.ByteString {
-        return when (value) {
-            is JSONArray -> byteString(value)
-
-            is String ->
-                com.google.protobuf.ByteString.copyFrom(
-                    Base64.decode(
-                        value,
-                        Base64.DEFAULT
-                    )
-                )
-
-            else ->
-                throw IllegalArgumentException(
-                    "Unsupported byte value type: ${value::class.java.name}"
-                )
-        }
-    }
 
     private fun stringList(
         array: JSONArray
@@ -330,28 +190,6 @@ internal class DiscoveryPublisher(
         List(array.length()) {
             array.getString(it)
         }
-
-    private fun parseGroupId(
-        value: String
-    ): ByteArray {
-        val hex =
-            value
-                .removePrefix("0x")
-                .replace("-", "")
-
-        require(hex.length == 32) {
-            "invalid group ID: $value"
-        }
-
-        return ByteArray(16) { index ->
-            hex.substring(
-                index * 2,
-                index * 2 + 2
-            )
-                .toInt(16)
-                .toByte()
-        }
-    }
 
     override fun close() {
         task?.cancel(true)
@@ -361,5 +199,6 @@ internal class DiscoveryPublisher(
 
     private companion object {
         const val TAG = "felrax-network"
+        const val MIN_RESPONSE_INTERVAL_MILLIS = 30_000L
     }
 }

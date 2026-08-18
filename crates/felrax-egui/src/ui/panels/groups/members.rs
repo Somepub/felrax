@@ -48,22 +48,33 @@ pub(super) fn show_members_view(
                                 .strong()
                                 .color(theme.text),
                         );
-                        let activity = if member.device_id == local_device_id {
-                            format!("{role} · this device")
+                        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+                        let (activity, activity_color) = if member.device_id == local_device_id {
+                            (format!("{role} · this device · live"), theme.accent_green)
                         } else if member.status == MemberStatus::Revoked {
-                            format!("{role} · removed")
+                            (format!("{role} · removed"), theme.danger)
                         } else {
                             member.last_seen.map_or_else(
-                                || format!("{role} · not seen recently"),
+                                || (format!("{role} · offline · never seen"), theme.danger),
                                 |last_seen| {
                                     let (age, repaint) =
                                         felrax_core::time::format_device_last_report(last_seen);
                                     ui.ctx().request_repaint_after(repaint);
-                                    format!("{role} · active {age}")
+                                    let elapsed = now.saturating_sub(last_seen);
+                                    if elapsed <= 90 {
+                                        (format!("{role} · live · {age}"), theme.accent_green)
+                                    } else if elapsed <= 600 {
+                                        (
+                                            format!("{role} · away · {age}"),
+                                            Color32::from_rgb(235, 184, 74),
+                                        )
+                                    } else {
+                                        (format!("{role} · offline · {age}"), theme.danger)
+                                    }
                                 },
                             )
                         };
-                        ui.label(RichText::new(activity).size(FS).color(theme.text_muted));
+                        ui.label(RichText::new(activity).size(FS).color(activity_color));
                     });
                     if can_manage
                         && member.device_id != group.owner_device_id
@@ -106,8 +117,7 @@ pub(super) fn show_members_view(
     let nearby: Vec<_> = felrax_core::group::discovery::visible(now)
         .into_iter()
         .filter(|device| {
-            device.device_id != local_device_id
-                && !group.members.contains_key(&device.device_id)
+            device.device_id != local_device_id && !group.members.contains_key(&device.device_id)
         })
         .collect();
     if nearby.is_empty() {
@@ -119,6 +129,10 @@ pub(super) fn show_members_view(
     } else {
         let mut invite = None;
         for device in nearby {
+            let pending = felrax_core::group::discovery::invite_workflow_pending(
+                &device.discovery_id,
+                group.id,
+            );
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&device.display_name).color(theme.text));
@@ -128,7 +142,14 @@ pub(super) fn show_members_view(
                             .color(theme.text_muted),
                     );
                 });
-                if can_manage && ui.button("Invite").clicked() {
+                if can_manage
+                    && ui
+                        .add_enabled(
+                            !pending,
+                            Button::new(if pending { "Inviting…" } else { "Invite" }),
+                        )
+                        .clicked()
+                {
                     invite = Some(device.clone());
                 }
             });

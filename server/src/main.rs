@@ -11,7 +11,6 @@ use tonic::{Request, Response, Status, Streaming, transport::Server};
 pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
 }
-
 use felrax_message::*;
 
 type SubscriberId = u64;
@@ -66,9 +65,7 @@ impl MessageStore {
         let upper = if request.before_cursor == 0 {
             high_watermark.saturating_add(1)
         } else {
-            request
-                .before_cursor
-                .min(high_watermark.saturating_add(1))
+            request.before_cursor.min(high_watermark.saturating_add(1))
         };
 
         let mut selected = Vec::with_capacity(limit);
@@ -87,8 +84,7 @@ impl MessageStore {
                     }
 
                     if let Ok(envelope) = Envelope::decode(&message.data[..]) {
-                        selected_bytes =
-                            selected_bytes.saturating_add(message.data.len());
+                        selected_bytes = selected_bytes.saturating_add(message.data.len());
 
                         selected.push(StoredEnvelope {
                             cursor: message.cursor,
@@ -108,8 +104,7 @@ impl MessageStore {
                     }
 
                     if let Ok(envelope) = Envelope::decode(&message.data[..]) {
-                        selected_bytes =
-                            selected_bytes.saturating_add(message.data.len());
+                        selected_bytes = selected_bytes.saturating_add(message.data.len());
 
                         selected.push(StoredEnvelope {
                             cursor: message.cursor,
@@ -198,11 +193,7 @@ impl Broadcast {
 
     /// Broadcast an envelope and return the number of subscribers that
     /// actually accepted it.
-    fn send(
-        &mut self,
-        env: &Envelope,
-        exclude_id: Option<SubscriberId>,
-    ) -> usize {
+    fn send(&mut self, env: &Envelope, exclude_id: Option<SubscriberId>) -> usize {
         let mut delivered = 0usize;
 
         self.subscribers.retain(|&id, tx| {
@@ -251,17 +242,12 @@ impl AppState {
         })
     }
 
-    async fn store_and_broadcast(
-        &self,
-        env: Envelope,
-        exclude_id: Option<SubscriberId>,
-    ) -> bool {
+    async fn store_and_broadcast(&self, env: Envelope, exclude_id: Option<SubscriberId>) -> bool {
         let is_mls_commit = matches!(
             env.body.as_ref(),
             Some(envelope::Body::Mls(payload))
                 if payload.kind == MlsMessageKind::MlsCommit as i32
         );
-
         if is_mls_commit {
             let Some(envelope::Body::Mls(payload)) = env.body.as_ref() else {
                 return false;
@@ -296,10 +282,9 @@ impl AppState {
 
         let data = env.encode_to_vec().into();
 
-        {
-            let mut store = self.store.lock().await;
-            store.add(data);
-        }
+        let mut store = self.store.lock().await;
+        store.add(data);
+        drop(store);
 
         let mut broadcast = self.broadcast.lock().await;
 
@@ -307,11 +292,7 @@ impl AppState {
         // can observe/apply the server-accepted commit.
         //
         // Normal messages are not echoed back to the stream that sent them.
-        let excluded = if is_mls_commit {
-            None
-        } else {
-            exclude_id
-        };
+        let excluded = if is_mls_commit { None } else { exclude_id };
 
         let delivered = broadcast.send(&env, excluded);
 
@@ -372,12 +353,7 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
                                     == MlsMessageKind::MlsCommit as i32
                         );
 
-                        let ok = state
-                            .store_and_broadcast(
-                                env,
-                                Some(subscriber_id),
-                            )
-                            .await;
+                        let ok = state.store_and_broadcast(env, Some(subscriber_id)).await;
 
                         if is_mls_commit && !ok {
                             log::warn!(
@@ -388,23 +364,15 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
 
                             let _ = response_tx.send(Envelope {
                                 version: Version::Version1 as i32,
-                                transport_uid: uuid::Uuid::new_v4()
-                                    .as_bytes()[..8]
-                                    .to_vec(),
+                                transport_uid: uuid::Uuid::new_v4().as_bytes()[..8].to_vec(),
                                 group_id: vec![0; 16],
-                                body: Some(envelope::Body::Ack(Ack {
-                                    uid,
-                                    ok: false,
-                                })),
+                                body: Some(envelope::Body::Ack(Ack { uid, ok: false })),
                             });
                         }
                     }
 
                     Ok(None) => {
-                        log::info!(
-                            "stream ended normally subscriber={}",
-                            subscriber_id
-                        );
+                        log::info!("stream ended normally subscriber={}", subscriber_id);
                         break;
                     }
 
@@ -428,10 +396,7 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
         Ok(Response::new(Box::pin(outbound)))
     }
 
-    async fn send(
-        &self,
-        request: Request<Envelope>,
-    ) -> Result<Response<Ack>, Status> {
+    async fn send(&self, request: Request<Envelope>) -> Result<Response<Ack>, Status> {
         let env = request.into_inner();
 
         log::info!(
@@ -444,16 +409,10 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
         let uid = env.transport_uid.clone();
         let ok = self.store_and_broadcast(env, None).await;
 
-        Ok(Response::new(Ack {
-            uid,
-            ok,
-        }))
+        Ok(Response::new(Ack { uid, ok }))
     }
 
-    async fn fetch(
-        &self,
-        request: Request<FetchRequest>,
-    ) -> Result<Response<FetchPage>, Status> {
+    async fn fetch(&self, request: Request<FetchRequest>) -> Result<Response<FetchPage>, Status> {
         let request = request.into_inner();
 
         log::info!(
@@ -479,10 +438,7 @@ fn short_binary_id(bytes: &[u8]) -> String {
     }
 
     if bytes.len() <= EDGE_BYTES * 2 {
-        return bytes
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        return bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     }
 
     format!(
@@ -500,14 +456,12 @@ fn short_binary_id(bytes: &[u8]) -> String {
 
 fn body_kind(env: &Envelope) -> &'static str {
     match env.body.as_ref() {
-        Some(envelope::Body::Mls(payload)) => {
-            match MlsMessageKind::try_from(payload.kind).ok() {
-                Some(MlsMessageKind::MlsApplication) => "mls-application",
-                Some(MlsMessageKind::MlsCommit) => "mls-commit",
-                Some(MlsMessageKind::MlsWelcome) => "mls-welcome",
-                _ => "mls",
-            }
-        }
+        Some(envelope::Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
+            Some(MlsMessageKind::MlsApplication) => "mls-application",
+            Some(MlsMessageKind::MlsCommit) => "mls-commit",
+            Some(MlsMessageKind::MlsWelcome) => "mls-welcome",
+            _ => "mls",
+        },
 
         Some(envelope::Body::Ack(_)) => "ack",
         Some(envelope::Body::ReplayStatus(_)) => "replay-status",
@@ -518,25 +472,18 @@ fn body_kind(env: &Envelope) -> &'static str {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("info"),
-    )
-    .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    let port =
-        std::env::var("PORT").unwrap_or_else(|_| "50051".to_string());
+    let port = std::env::var("PORT").unwrap_or_else(|_| "50051".to_string());
 
-    let addr: std::net::SocketAddr =
-        format!("0.0.0.0:{port}").parse()?;
+    let addr: std::net::SocketAddr = format!("0.0.0.0:{port}").parse()?;
 
     let state = AppState::new();
 
     log::info!("Felrax bus server starting on {addr}");
 
     Server::builder()
-        .add_service(
-            felrax_bus_server::FelraxBusServer::new(state),
-        )
+        .add_service(felrax_bus_server::FelraxBusServer::new(state))
         .serve(addr)
         .await?;
 
@@ -575,29 +522,13 @@ mod tests {
     async fn accepts_one_commit_per_next_group_epoch() {
         let state = AppState::new();
 
-        assert!(
-            state
-                .store_and_broadcast(mls_commit(4), None)
-                .await
-        );
+        assert!(state.store_and_broadcast(mls_commit(4), None).await);
 
-        assert!(
-            !state
-                .store_and_broadcast(mls_commit(4), None)
-                .await
-        );
+        assert!(!state.store_and_broadcast(mls_commit(4), None).await);
 
-        assert!(
-            !state
-                .store_and_broadcast(mls_commit(6), None)
-                .await
-        );
+        assert!(!state.store_and_broadcast(mls_commit(6), None).await);
 
-        assert!(
-            state
-                .store_and_broadcast(mls_commit(5), None)
-                .await
-        );
+        assert!(state.store_and_broadcast(mls_commit(5), None).await);
 
         assert_eq!(state.store.lock().await.messages.len(), 2);
     }
@@ -678,15 +609,9 @@ mod tests {
             max_bytes: 0,
         });
 
-        assert_eq!(
-            second.items.first().unwrap().cursor,
-            1_500
-        );
+        assert_eq!(second.items.first().unwrap().cursor, 1_500);
 
-        assert_eq!(
-            second.items.last().unwrap().cursor,
-            501
-        );
+        assert_eq!(second.items.last().unwrap().cursor, 501);
 
         assert!(second.has_more);
     }
@@ -710,12 +635,7 @@ mod tests {
         let bytes: usize = page
             .items
             .iter()
-            .map(|item| {
-                item.envelope
-                    .as_ref()
-                    .unwrap()
-                    .encoded_len()
-            })
+            .map(|item| item.envelope.as_ref().unwrap().encoded_len())
             .sum();
 
         assert!(bytes <= 256);
@@ -747,11 +667,7 @@ mod tests {
 
             fetched += page.items.len();
 
-            before = page
-                .items
-                .last()
-                .map(|item| item.cursor)
-                .unwrap_or(before);
+            before = page.items.last().map(|item| item.cursor).unwrap_or(before);
 
             if !page.has_more {
                 break;
