@@ -330,6 +330,160 @@ pub(super) fn rect_wide_toggle(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Invitation card — v0 redesign
+// ---------------------------------------------------------------------------
+
+pub(super) fn invitation_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    group_name: &str,
+    inviter_hex: &str,
+    request_id: &str,
+) -> Option<bool> {
+    let width = ui.available_width();
+    let card_h = 52.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, card_h), Sense::hover());
+
+    ui.painter().rect_filled(rect, R10, theme.card);
+    ui.painter().rect_stroke(
+        rect,
+        R10,
+        Stroke::new(SW, theme.group_row_active_border),
+        StrokeKind::Inside,
+    );
+
+    // Avatar circle
+    let avatar_center = pos2(rect.left() + 22.0, rect.center().y);
+    draw_avatar_circle(ui.painter(), avatar_center, 16.0, group_name);
+
+    // Text
+    let text_left = rect.left() + 44.0;
+    ui.painter().text(
+        pos2(text_left, rect.top() + 16.0),
+        Align2::LEFT_CENTER,
+        group_name,
+        FontId::proportional(FM),
+        theme.text,
+    );
+
+    // "Invited by" with envelope icon
+    ComponentIcons::paint(
+        ui,
+        pos2(text_left, rect.top() + 36.0),
+        UiIcon::Envelope,
+        theme.text_muted,
+        10.0,
+    );
+    ui.painter().text(
+        pos2(text_left + 14.0, rect.top() + 36.0),
+        Align2::LEFT_CENTER,
+        format!("Invited by {inviter_hex}"),
+        FontId::proportional(FS),
+        theme.text_muted,
+    );
+
+    // Decline button
+    let decline_rect = Rect::from_min_size(
+        pos2(rect.right() - 130.0, rect.center().y - 14.0),
+        vec2(56.0, 28.0),
+    );
+    let decline_response = ui.interact(
+        decline_rect,
+        Id::new(("invite_decline", request_id)),
+        Sense::click(),
+    );
+    let d_fill = if decline_response.hovered() {
+        theme.secondary_hover
+    } else {
+        theme.secondary
+    };
+    ui.painter().rect_filled(decline_rect, R6, d_fill);
+    ui.painter().rect_stroke(
+        decline_rect,
+        R6,
+        Stroke::new(SW, theme.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        decline_rect.center(),
+        Align2::CENTER_CENTER,
+        "Decline",
+        FontId::proportional(FS),
+        theme.text_muted,
+    );
+
+    // Join button
+    let join_rect = Rect::from_min_size(
+        pos2(rect.right() - 68.0, rect.center().y - 14.0),
+        vec2(56.0, 28.0),
+    );
+    let join_response = ui.interact(
+        join_rect,
+        Id::new(("invite_join", request_id)),
+        Sense::click(),
+    );
+    let j_fill = if join_response.hovered() {
+        theme.primary_hover
+    } else {
+        theme.primary
+    };
+    ui.painter().rect_filled(join_rect, R6, j_fill);
+    ui.painter().text(
+        join_rect.center(),
+        Align2::CENTER_CENTER,
+        "Join",
+        FontId::proportional(FS),
+        theme.primary_text,
+    );
+
+    if decline_response.clicked() {
+        Some(false)
+    } else if join_response.clicked() {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Avatar helper (shared with members.rs)
+// ---------------------------------------------------------------------------
+
+fn avatar_palette(seed: &str) -> (Color32, Color32, Color32) {
+    let mut h: u32 = 0;
+    for b in seed.as_bytes() {
+        h = h.wrapping_mul(31).wrapping_add(*b as u32);
+    }
+    AVATAR_PALETTES[(h as usize) % AVATAR_PALETTES.len()]
+}
+
+pub(super) fn draw_avatar_circle(
+    painter: &eframe::egui::Painter,
+    center: eframe::egui::Pos2,
+    radius: f32,
+    name: &str,
+) {
+    let (bg, text, ring) = avatar_palette(name);
+    painter.circle_filled(center, radius, bg);
+    painter.circle_stroke(center, radius, Stroke::new(SW, ring));
+
+    let initials: String = name
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    let font_size = (radius * 0.85).max(8.0);
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        initials,
+        FontId::proportional(font_size),
+        text,
+    );
+}
+
 pub(super) fn back_to_groups_link(ui: &mut Ui, theme: UiTheme, _salt: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(118.0, 24.0), Sense::click());
     ComponentIcons::paint(
