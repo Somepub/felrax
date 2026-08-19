@@ -61,6 +61,11 @@ pub enum UiIcon {
     CloudOff,
     Pencil,
     Move,
+    Envelope,
+    Crown,
+    ShieldCheck,
+    WifiHigh,
+    UserPlus,
 }
 
 impl UiIcon {
@@ -119,6 +124,11 @@ impl UiIcon {
             Self::CloudOff => icons::CLOUD_SLASH.regular(),
             Self::Pencil => icons::PENCIL_SIMPLE.regular(),
             Self::Move => icons::ARROWS_OUT_CARDINAL.regular(),
+            Self::Envelope => icons::ENVELOPE.regular(),
+            Self::Crown => icons::CROWN.regular(),
+            Self::ShieldCheck => icons::SHIELD_CHECK.regular(),
+            Self::WifiHigh => icons::WIFI_HIGH.regular(),
+            Self::UserPlus => icons::USER_PLUS.regular(),
         }
     }
 }

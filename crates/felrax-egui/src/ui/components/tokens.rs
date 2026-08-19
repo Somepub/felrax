@@ -1,3 +1,5 @@
+use eframe::egui::Color32;
+
 pub(crate) const R8: f32 = 8.0;
 pub(crate) const R10: f32 = 10.0;
 pub(crate) const R7: f32 = 7.0;
@@ -70,3 +72,25 @@ pub(crate) const MAP_CHOOSER_ADD_ROW_H: f32 = 56.0;
 pub(crate) const MAP_CHOOSER_PREVIEW_SIZE: f32 = 42.0;
 pub(crate) const MAP_CHOOSER_PREVIEW_BORDER_W: f32 = 1.5;
 pub(crate) const MAP_CHOOSER_BADGE_SIZE: (f32, f32) = (38.0, 17.0);
+
+/// Stable avatar palette colors (background, text, ring).
+pub(crate) const AVATAR_PALETTES: [(Color32, Color32, Color32); 3] = [
+    // primary / green
+    (
+        Color32::from_rgba_premultiplied(235, 184, 100, 50),
+        Color32::from_rgb(235, 184, 100),
+        Color32::from_rgba_premultiplied(235, 184, 100, 60),
+    ),
+    // sky
+    (
+        Color32::from_rgba_premultiplied(56, 189, 248, 50),
+        Color32::from_rgb(56, 189, 248),
+        Color32::from_rgba_premultiplied(56, 189, 248, 60),
+    ),
+    // amber
+    (
+        Color32::from_rgba_premultiplied(251, 191, 36, 50),
+        Color32::from_rgb(251, 191, 36),
+        Color32::from_rgba_premultiplied(251, 191, 36, 60),
+    ),
+];
