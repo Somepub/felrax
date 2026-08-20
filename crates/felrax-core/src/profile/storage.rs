@@ -1,15 +1,19 @@
-use crate::profile::ProfileHandle;
-
 use super::LocalProfile;
+use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
 use std::sync::Arc;
-use zeroize::Zeroizing;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::secure_storage::{protect, unprotect};
+
+#[cfg(not(target_arch = "wasm32"))]
+use zeroize::Zeroizing;
 
 pub type ProfileStoreHandle = Arc<ProfileStore>;
 
@@ -63,7 +67,7 @@ impl ProfileStore {
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
         let (mut profile, writable) = if let Ok(protected) = fs::read(&protected_path) {
-            match crate::platform::secure_storage::unprotect(&protected).and_then(|plaintext| {
+            match unprotect(&protected).and_then(|plaintext| {
                 let plaintext = Zeroizing::new(plaintext);
                 serde_json::from_slice::<LocalProfile>(&plaintext)
                     .map_err(|error| format!("Protected profile is invalid: {error}"))
@@ -181,7 +185,7 @@ impl ProfileStore {
                 if let Some(parent) = protected_path.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                match crate::platform::secure_storage::protect(json.as_bytes()) {
+                match protect(json.as_bytes()) {
                     Ok(protected) => {
                         if let Err(error) = fs::write(protected_path, protected) {
                             log::error!(

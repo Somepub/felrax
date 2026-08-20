@@ -2,6 +2,7 @@ use crate::{
     felrax_message::{LocalMapBatch, LocalMapObject, local_map_object},
     group::{decode_group_id, encode_group_id},
     map::{MapObjectInfo, MapObjectPayload},
+    text,
 };
 use parking_lot::RwLock;
 use prost::Message as _;
@@ -11,6 +12,9 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::secure_storage;
 
 const CACHE_VERSION: u32 = 1;
 const COMPACT_MIN_BYTES: u64 = 64 * 1024;
@@ -239,7 +243,8 @@ fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> 
 #[cfg(not(target_arch = "wasm32"))]
 fn append_record(path: &Path, batch: &LocalMapBatch) -> Result<(), String> {
     use std::io::Write as _;
-    let protected = crate::platform::secure_storage::protect(&batch.encode_to_vec())
+
+    let protected = secure_storage::protect(&batch.encode_to_vec())
         .map_err(|error| format!("unable to protect local map batch before writing: {error}"))?;
     let length: u32 = protected
         .len()
@@ -314,7 +319,7 @@ fn load_records(path: &Path) -> HashMap<String, MapObjectInfo> {
         if file.read_exact(&mut protected).is_err() {
             break;
         }
-        let batch = crate::platform::secure_storage::unprotect(&protected)
+        let batch = secure_storage::unprotect(&protected)
             .ok()
             .and_then(|bytes| LocalMapBatch::decode(bytes.as_slice()).ok());
         let Some(batch) = batch.filter(|batch| batch.version == CACHE_VERSION) else {
@@ -360,7 +365,7 @@ fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         .collect();
     let payload = match object.payload? {
         local_map_object::Payload::Feature(mut feature) => {
-            crate::text::normalize_feature_text(&mut feature);
+            text::normalize_feature_text(&mut feature);
             MapObjectPayload::Feature(feature)
         }
         local_map_object::Payload::Pli(pli) => MapObjectPayload::Pli(pli),

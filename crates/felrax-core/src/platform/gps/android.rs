@@ -1,6 +1,5 @@
-use android_activity::AndroidApp;
-
 use crate::dispatcher::DispatcherHandle;
+use android_activity::AndroidApp;
 
 pub struct AndroidGpsManager;
 
@@ -27,20 +26,17 @@ impl AndroidGpsManager {
 }
 
 mod android_gps {
+    use super::*;
     use crate::{
         dispatcher::DispatcherEvent,
         platform::gps::{GpsLocation, GpsOrigin},
     };
-
-    use super::*;
-
-    use std::sync::OnceLock;
-
     use jni::{
         JNIEnv,
         objects::{JClass, JValue},
         sys::jdouble,
     };
+    use std::sync::OnceLock;
 
     static DISPATCHER: OnceLock<DispatcherHandle> = OnceLock::new();
 
@@ -49,9 +45,8 @@ mod android_gps {
     }
 
     pub fn start_location_updates() -> Result<(), String> {
-        crate::platform::jni::with_activity(|env, activity| {
-            let class =
-                crate::platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
+        platform::jni::with_activity(|env, activity| {
+            let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
             env.call_static_method(
                 class,
                 "startFromContext",
@@ -64,9 +59,8 @@ mod android_gps {
     }
 
     pub fn stop_location_updates() -> Result<(), String> {
-        crate::platform::jni::with_env(|env| {
-            let class =
-                crate::platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
+        platform::jni::with_env(|env| {
+            let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
             env.call_static_method(class, "stop", "()V", &[])
                 .map_err(|e| format!("LocationProvider.stop failed: {e:?}"))?;
             Ok(())
@@ -74,9 +68,8 @@ mod android_gps {
     }
 
     pub fn apply_settings(enabled: bool, interval_ms: i64, source: i32) -> Result<(), String> {
-        crate::platform::jni::with_env(|env| {
-            let class =
-                crate::platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
+        platform::jni::with_env(|env| {
+            let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
             env.call_static_method(&class, "setEnabled", "(Z)V", &[JValue::Bool(enabled as u8)])
                 .map_err(|e| format!("LocationProvider.setEnabled failed: {e:?}"))?;
             env.call_static_method(

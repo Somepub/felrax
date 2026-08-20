@@ -1,5 +1,4 @@
 use std::ptr;
-
 use windows_sys::Win32::{
     Foundation::{GetLastError, HLOCAL, LocalFree},
     Security::Cryptography::{

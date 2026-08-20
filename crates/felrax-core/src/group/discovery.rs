@@ -1,21 +1,21 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::LazyLock,
-};
-
-use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
-use parking_lot::Mutex;
-use prost::Message;
-use serde::{Deserialize, Serialize};
-
 use crate::{
     felrax_discovery::{
         DiscoveryGroupMember, DiscoveryPacket, KeyPackageRequest, KeyPackageResponse, NearbyInvite,
         discovery_packet,
     },
     felrax_message::{DiscoveryPayload, Envelope, Version, envelope},
-    group::{self, GroupId, GroupMember},
+    group::{self, GroupId, GroupMember, MemberRole, MemberStatus},
+    network,
     profile::{Identity, ProfileStoreHandle, uid_for_public_key},
+    time,
+};
+use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
+use parking_lot::Mutex;
+use prost::Message;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
 };
 
 const KEY_PACKAGE_REQUEST_TTL_SECONDS: u64 = 60;
@@ -114,7 +114,7 @@ impl NearbyInviteRequest {
         };
 
         if !sender.role.can_manage_members()
-            || sender.status != crate::group::MemberStatus::Active
+            || sender.status != MemberStatus::Active
             || sender.signing_public_key != self.sender_signing_public_key
         {
             return false;
@@ -139,7 +139,7 @@ impl NearbyInviteRequest {
             display_name: &'a str,
             signing_public_key: &'a [u8; 32],
             encryption_public_key: &'a [u8; 32],
-            role: crate::group::MemberRole,
+            role: MemberRole,
             joined_at: u64,
         }
 
@@ -200,10 +200,10 @@ impl NearbyInviteRequest {
                     signing_public_key: member.signing_public_key.to_vec(),
                     encryption_public_key: member.encryption_public_key.to_vec(),
                     role: match member.role {
-                        crate::group::MemberRole::Owner => 1,
-                        crate::group::MemberRole::Admin => 2,
-                        crate::group::MemberRole::Member => 3,
-                        crate::group::MemberRole::Observer => 4,
+                        MemberRole::Owner => 1,
+                        MemberRole::Admin => 2,
+                        MemberRole::Member => 3,
+                        MemberRole::Observer => 4,
                     },
                     joined_at: member.joined_at,
                 })
@@ -242,7 +242,7 @@ pub fn publish_packet(body: discovery_packet::Body) {
         packet_id: uuid::Uuid::new_v4().as_bytes().to_vec(),
         body: Some(body),
     };
-    crate::network::publish(Envelope {
+    network::publish(Envelope {
         version: Version::Version1 as i32,
         transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
         group_id: vec![0; 16],
@@ -428,7 +428,7 @@ pub fn retry_key_package_requests(now: u64) -> Vec<KeyPackageRequest> {
 }
 
 pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
-    let now = crate::time::now_ts().seconds.max(0) as u64;
+    let now = time::now_ts().seconds.max(0) as u64;
     let awaiting_key_package = PENDING_KEY_PACKAGES.lock().values().any(|request| {
         request.request.expires_at >= now
             && request.group_id == group_id
@@ -522,11 +522,6 @@ pub fn take_inbound_invite(request_id: &str) -> Option<NearbyInviteRequest> {
     Some(invites.remove(index))
 }
 
-/// Accepts a previously staged discovery invite.
-///
-/// This consumes the invite, joins the MLS group using the Welcome contained
-/// inside the invite, creates the corresponding local Felrax group, enables
-/// send/receive, and restores the member metadata carried by the invite.
 pub fn accept_inbound_invite(
     profile_store: &ProfileStoreHandle,
     request_id: &str,
@@ -771,7 +766,7 @@ mod tests {
     fn invite_signature_binds_welcome_and_group_metadata() {
         let identity = Identity::generate();
 
-        let owner = GroupMember::from_identity(&identity, crate::group::MemberRole::Owner);
+        let owner = GroupMember::from_identity(&identity, MemberRole::Owner);
 
         let mut invite = NearbyInviteRequest {
             request_id: "local-request".to_owned(),

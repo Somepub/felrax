@@ -1,7 +1,6 @@
+use super::frame::{read_frame, write_frame};
 use crate::platform::ipc::SOCKET_PATH;
 use crate::platform::ipc::linux_socket::SocketStream;
-
-use super::frame::{read_frame, write_frame};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::VecDeque;
 use std::io;

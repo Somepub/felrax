@@ -4,8 +4,14 @@ use super::{
 };
 use crate::{
     envelope::EnvelopeBuilder,
-    felrax_message::MlsMessageKind,
-    group::{discovery::NearbyDevice, display_group_id, presence::GroupPresence},
+    felrax_message::{Command, GroupMemberRole, MlsMessageKind, SetGroupMemberRole, command::Cmd},
+    group::{
+        GroupMember, MemberRole, MemberStatus,
+        discovery::{self, NearbyDevice},
+        display_group_id, mls,
+        presence::GroupPresence,
+    },
+    network, profile, time,
 };
 use std::collections::BTreeSet;
 
@@ -182,14 +188,13 @@ impl PluginHost {
                 .values()
                 .find(|group| group.id == group_id)?;
             let group = group.clone();
-            let bundle =
-                crate::group::mls::prepare_epoch_update(&mut profile.identity, group_id).ok()?;
+            let bundle = mls::prepare_epoch_update(&mut profile.identity, group_id).ok()?;
             Some((group, bundle))
         });
         let Some((updated, bundle)) = updated else {
             return Err(plugin_error("groupNotFound", "group does not exist"));
         };
-        crate::network::publish(EnvelopeBuilder::mls(
+        network::publish(EnvelopeBuilder::mls(
             group_id,
             MlsMessageKind::MlsCommit,
             bundle.epoch,
@@ -240,18 +245,14 @@ impl PluginHost {
                 .find(|group| group.id == group_id)?;
             let actor_member = group.members.get(&actor)?;
             if !actor_member.role.can_manage_members()
-                || actor_member.status != crate::group::MemberStatus::Active
+                || actor_member.status != MemberStatus::Active
                 || device_id == group.owner_device_id
                 || !group.members.contains_key(&device_id)
             {
                 return None;
             }
-            let bundle = crate::group::mls::prepare_remove_member(
-                &mut profile.identity,
-                group_id,
-                &device_id,
-            )
-            .ok()?;
+            let bundle =
+                mls::prepare_remove_member(&mut profile.identity, group_id, &device_id).ok()?;
             let group = profile
                 .groups
                 .entries
@@ -265,7 +266,7 @@ impl PluginHost {
                 "member does not exist or the local device is not an administrator",
             ));
         };
-        crate::network::publish(EnvelopeBuilder::mls(
+        network::publish(EnvelopeBuilder::mls(
             group_id,
             MlsMessageKind::MlsCommit,
             bundle.epoch,
@@ -284,7 +285,7 @@ impl PluginHost {
         capabilities: &BTreeSet<String>,
         id: String,
         device_id: String,
-        role: crate::group::MemberRole,
+        role: MemberRole,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_MEMBERS_MANAGE)?;
         let group_id = parse_group_id(&id)?;
@@ -297,8 +298,8 @@ impl PluginHost {
                 .find(|group| group.id == group_id)?;
             let actor = group.members.get(&actor)?;
             Some(
-                actor.status == crate::group::MemberStatus::Active
-                    && actor.role == crate::group::MemberRole::Owner
+                actor.status == MemberStatus::Active
+                    && actor.role == MemberRole::Owner
                     && group.members.contains_key(&device_id)
                     && device_id != group.owner_device_id,
             )
@@ -310,28 +311,24 @@ impl PluginHost {
             ));
         }
         let role = match role {
-            crate::group::MemberRole::Admin => crate::felrax_message::GroupMemberRole::GroupAdmin,
-            crate::group::MemberRole::Observer => {
-                crate::felrax_message::GroupMemberRole::GroupObserver
-            }
-            crate::group::MemberRole::Member => crate::felrax_message::GroupMemberRole::GroupMember,
-            crate::group::MemberRole::Owner => {
+            MemberRole::Admin => GroupMemberRole::GroupAdmin,
+            MemberRole::Observer => GroupMemberRole::GroupObserver,
+            MemberRole::Member => GroupMemberRole::GroupMember,
+            MemberRole::Owner => {
                 return Err(plugin_error(
                     "memberRoleUpdateFailed",
                     "ownership transfer is not supported",
                 ));
             }
         };
-        crate::network::publish_group_command(
+        network::publish_group_command(
             &self.profile_store,
             group_id,
-            crate::felrax_message::Command {
-                cmd: Some(crate::felrax_message::command::Cmd::SetGroupMemberRole(
-                    crate::felrax_message::SetGroupMemberRole {
-                        device_id,
-                        role: role as i32,
-                    },
-                )),
+            Command {
+                cmd: Some(Cmd::SetGroupMemberRole(SetGroupMemberRole {
+                    device_id,
+                    role: role as i32,
+                })),
             },
         )
         .map_err(|error| {
@@ -349,9 +346,9 @@ impl PluginHost {
         capabilities: &BTreeSet<String>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = time::now_ts().seconds.max(0) as u64;
         Ok(PluginResult::NearbyDevices {
-            devices: crate::group::discovery::visible(now),
+            devices: discovery::visible(now),
         })
     }
 
@@ -364,7 +361,7 @@ impl PluginHost {
         expires_at: u64,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = time::now_ts().seconds.max(0) as u64;
         if discovery_id.trim().is_empty() || expires_at <= now || expires_at > now + 900 {
             return Err(plugin_error(
                 "invalidDiscoveryAnnouncement",
@@ -385,7 +382,7 @@ impl PluginHost {
             device.sign(&profile.identity);
             device
         });
-        crate::group::discovery::register_local_discovery_id(device.discovery_id.clone());
+        discovery::register_local_discovery_id(device.discovery_id.clone());
         Ok(PluginResult::DiscoveryAnnouncement { device })
     }
 
@@ -395,14 +392,14 @@ impl PluginHost {
         device: NearbyDevice,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = time::now_ts().seconds.max(0) as u64;
         if !device.verify() || device.expires_at <= now || device.expires_at > now + 900 {
             return Err(plugin_error(
                 "invalidDiscoveryAnnouncement",
                 "nearby announcement signature or expiry is invalid",
             ));
         }
-        crate::group::discovery::announce(device.clone());
+        discovery::announce(device.clone());
         self.publish(super::PluginEvent::NearbyDeviceUpdated { device });
         Ok(PluginResult::Accepted)
     }
@@ -413,7 +410,7 @@ impl PluginHost {
         discovery_id: String,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
-        crate::group::discovery::remove(&discovery_id);
+        discovery::remove(&discovery_id);
         self.publish(super::PluginEvent::NearbyDeviceRemoved { discovery_id });
         Ok(PluginResult::Accepted)
     }
@@ -421,7 +418,7 @@ impl PluginHost {
     pub(super) fn accept_nearby_invite(
         &self,
         capabilities: &BTreeSet<String>,
-        request: crate::group::discovery::NearbyInviteRequest,
+        request: discovery::NearbyInviteRequest,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::DISCOVERY)?;
         require(capabilities, capability::GROUPS_CREATE)?;
@@ -432,7 +429,7 @@ impl PluginHost {
             ));
         }
         let group = self.profile_store.edit(|profile| -> anyhow::Result<_> {
-            let state = crate::group::mls::join_group(&mut profile.identity, &request.welcome)?;
+            let state = mls::join_group(&mut profile.identity, &request.welcome)?;
             if state.group_id != request.group_id {
                 anyhow::bail!("MLS Welcome Group ID does not match invite");
             }
@@ -449,9 +446,9 @@ impl PluginHost {
             group.key_epoch = state.epoch;
             group.owner_device_id = request.owner_device_id;
             group.members = request.members;
-            group.add_or_update_member(crate::group::GroupMember::from_identity(
+            group.add_or_update_member(GroupMember::from_identity(
                 &profile.identity,
-                crate::group::MemberRole::Member,
+                MemberRole::Member,
             ));
             Ok(group.clone())
         });
@@ -469,7 +466,7 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_PRESENCE)?;
         let group_id = parse_group_id(&id)?;
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = time::now_ts().seconds.max(0) as u64;
         Ok(PluginResult::GroupPresence {
             presence: self.state.lock().presence.active(group_id, now),
         })
@@ -485,7 +482,7 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_PRESENCE)?;
         let group_id = parse_group_id(&id)?;
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = time::now_ts().seconds.max(0) as u64;
         let profile = self.profile_store.profile();
         let profile = profile.read();
         let active = profile
@@ -494,7 +491,7 @@ impl PluginHost {
             .values()
             .find(|group| group.id == group_id)
             .and_then(|group| group.members.get(profile.identity.device_id()))
-            .is_some_and(|member| member.status == crate::group::MemberStatus::Active);
+            .is_some_and(|member| member.status == MemberStatus::Active);
         if !active {
             return Err(plugin_error(
                 "notGroupMember",
@@ -527,8 +524,7 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_PRESENCE)?;
         if !presence.verify()
-            || crate::profile::uid_for_public_key(&presence.signing_public_key)
-                != presence.device_id
+            || profile::uid_for_public_key(&presence.signing_public_key) != presence.device_id
         {
             return Err(plugin_error(
                 "invalidPresence",
@@ -552,7 +548,7 @@ impl PluginHost {
                 member.signing_public_key = presence.signing_public_key;
                 member.encryption_public_key = presence.encryption_public_key;
             }
-            if member.status != crate::group::MemberStatus::Active
+            if member.status != MemberStatus::Active
                 || member.signing_public_key != presence.signing_public_key
             {
                 return false;

@@ -1,3 +1,4 @@
+use crate::platform;
 use jni::objects::{JByteArray, JObject, JValue};
 
 pub(super) fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
@@ -9,7 +10,7 @@ pub(super) fn unprotect(protected: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn call_activity(method: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
-    crate::platform::jni::with_activity(|env, activity| {
+    platform::jni::with_activity(|env, activity| {
         let input = env
             .byte_array_from_slice(bytes)
             .map_err(|error| format!("{method}: unable to allocate input: {error:?}"))?;

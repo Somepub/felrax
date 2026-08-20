@@ -9,9 +9,7 @@ use jni::objects::*;
 use jni::signature::{Primitive, ReturnType};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM, NativeMethod};
-
 use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, const_mutex};
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut, Range};

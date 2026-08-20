@@ -8,17 +8,19 @@ use crate::{
     platform::try_get_platform_context,
     plugin::{PLUGIN_API_VERSION, PluginSessionHealth},
 };
-#[cfg(target_os = "android")]
-use android_activity::AndroidApp;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, sync::OnceLock};
+use web_time::{Duration, Instant};
+
 #[cfg(all(
     debug_assertions,
     not(any(target_os = "android", target_arch = "wasm32"))
 ))]
 use std::collections::HashSet;
-use std::{collections::HashMap, sync::OnceLock};
-use web_time::{Duration, Instant};
+
+#[cfg(target_os = "android")]
+use android_activity::AndroidApp;
 
 const PLUGIN_START_GRACE: Duration = Duration::from_secs(15);
 

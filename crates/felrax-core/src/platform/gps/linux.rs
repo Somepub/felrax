@@ -2,11 +2,8 @@ use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     platform::gps::{GpsLocation, GpsSettings},
 };
-
 use chrono::{DateTime, Utc};
-
 use gpsd_client::{GPS, GPSData};
-
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},

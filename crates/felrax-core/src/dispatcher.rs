@@ -1,4 +1,5 @@
 use crate::{
+    diagnostics::short_binary_id,
     felrax_message::Envelope,
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
@@ -40,7 +41,7 @@ impl DispatcherHandle {
     pub fn dispatch_network(&self, envelope: Envelope) -> bool {
         log::debug!(
             "DISPATCH network uid={}",
-            crate::diagnostics::short_binary_id(&envelope.transport_uid)
+            short_binary_id(&envelope.transport_uid)
         );
         self.dispatch(DispatcherEvent::Network(envelope))
     }

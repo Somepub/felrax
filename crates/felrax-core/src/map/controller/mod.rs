@@ -7,7 +7,8 @@ mod network;
 
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
-    envelope::{EnvelopeBuilder, ReplayGuard},
+    envelope::{EnvelopeBuilder, ReplayGuard, builder},
+    felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, MlsMessageKind, StreamAnnounce,
         StreamTransport, WebRtcSignal, command::Cmd,
@@ -19,7 +20,7 @@ use crate::{
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
-    network::bus::{PublishObserver, PublishUpdateKind},
+    network::bus::{PublishObserver, PublishPolicy, PublishUpdateKind},
     platform::gps::{GpsLocation, GpsOrigin},
     profile::{Identity, ProfileHandle, ProfileStoreHandle},
     time::now_ts,
@@ -493,8 +494,6 @@ impl MapController {
         &mut self,
         payload: &DiscoveryPayload,
     ) -> Result<ControllerResult, MapError> {
-        use crate::felrax_discovery::{DiscoveryPacket, discovery_packet};
-
         let packet = match DiscoveryPacket::decode(payload.packet.as_slice()) {
             Ok(packet) => packet,
 
@@ -794,12 +793,7 @@ impl MapController {
     }
 }
 
-fn command_publish_policy(
-    content: &ApplicationContent,
-    group_id: GroupId,
-) -> crate::network::bus::PublishPolicy {
-    use crate::network::bus::PublishPolicy;
-
+fn command_publish_policy(content: &ApplicationContent, group_id: GroupId) -> PublishPolicy {
     let Some(cmd) = content
         .command
         .as_ref()
@@ -807,7 +801,7 @@ fn command_publish_policy(
     else {
         return PublishPolicy::default();
     };
-    let group = crate::group::encode_group_id(group_id);
+    let group = group::encode_group_id(group_id);
     match cmd {
         Cmd::UpdatePli(update) => PublishPolicy {
             coalesce_key: Some((group, b"pli".to_vec())),
@@ -852,7 +846,7 @@ fn command_log_summary(content: &ApplicationContent) -> String {
             |feature| {
                 format!(
                     "action=add kind={} object={}",
-                    feature_kind(&crate::envelope::builder::expand_feature(feature.clone())),
+                    feature_kind(&builder::expand_feature(feature.clone())),
                     short_id(&feature.uid)
                 )
             },
@@ -862,7 +856,7 @@ fn command_log_summary(content: &ApplicationContent) -> String {
             |feature| {
                 format!(
                     "action=update kind={} object={}",
-                    feature_kind(&crate::envelope::builder::expand_feature(feature.clone())),
+                    feature_kind(&builder::expand_feature(feature.clone())),
                     short_id(&feature.uid)
                 )
             },

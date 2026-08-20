@@ -1,7 +1,7 @@
 use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Command, Envelope, MlsMessageKind},
-    group::GroupId,
+    group::{GroupId, mls},
     platform::get_platform_context,
     profile::ProfileStoreHandle,
 };
@@ -49,11 +49,7 @@ pub fn publish_group_command(
     };
     let content = EnvelopeBuilder::command(&identity, group_id, sequence, command);
     let message = profile_store.edit(|profile| {
-        crate::group::mls::encrypt_application_message(
-            &mut profile.identity,
-            group_id,
-            &content.encode_to_vec(),
-        )
+        mls::encrypt_application_message(&mut profile.identity, group_id, &content.encode_to_vec())
     })?;
     publish(EnvelopeBuilder::mls(
         group_id,
@@ -67,7 +63,7 @@ pub fn publish_group_command(
 pub fn publish_tracked(
     env: Envelope,
     observer: bus::PublishObserver,
-    group_id: crate::group::GroupId,
+    group_id: GroupId,
 ) -> bus::PublishDisposition {
     let ctx = get_platform_context();
     ctx.network
@@ -77,7 +73,7 @@ pub fn publish_tracked(
 pub fn publish_tracked_with_policy(
     env: Envelope,
     observer: bus::PublishObserver,
-    group_id: crate::group::GroupId,
+    group_id: GroupId,
     policy: bus::PublishPolicy,
 ) -> bus::PublishDisposition {
     let ctx = get_platform_context();

@@ -10,6 +10,9 @@ use crate::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::profile::load_profile_store;
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::platform::ipc;
+
 #[cfg(target_arch = "wasm32")]
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
@@ -156,7 +159,7 @@ fn init_platform_with_store(
 
     if config.ipc {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        std::thread::spawn(move || match crate::platform::ipc::run_host_ipc(plugins) {
+        std::thread::spawn(move || match ipc::run_host_ipc(plugins) {
             Ok(_) => log::info!("Host IPC started"),
             Err(e) => log::error!("Failed to run host IPC: {}", e),
         });

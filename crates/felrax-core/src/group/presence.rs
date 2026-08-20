@@ -1,9 +1,8 @@
-use std::collections::BTreeMap;
-
+use super::{GroupId, GroupMember, MemberStatus};
+use crate::profile;
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use serde::{Deserialize, Serialize};
-
-use super::{GroupId, GroupMember, MemberStatus};
+use std::collections::BTreeMap;
 
 pub const DEFAULT_PRESENCE_TTL_SECS: u64 = 180;
 
@@ -31,7 +30,7 @@ impl GroupPresence {
         now <= self.expires_at
     }
 
-    pub fn sign(&mut self, identity: &crate::profile::Identity) {
+    pub fn sign(&mut self, identity: &profile::Identity) {
         self.signing_public_key = identity.signing_public_key();
         self.encryption_public_key = identity.encryption_public_key();
         self.signature = identity.sign_bytes(&self.signing_bytes()).to_vec();
@@ -86,7 +85,7 @@ mod tests {
 
     #[test]
     fn presence_is_bound_to_device_identity_and_contents() {
-        let identity = crate::profile::Identity::generate();
+        let identity = profile::Identity::generate();
         let mut presence = GroupPresence {
             group_id: 42,
             device_id: identity.device_id().to_owned(),

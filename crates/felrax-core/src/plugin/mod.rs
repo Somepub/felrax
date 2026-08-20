@@ -1,10 +1,15 @@
 use crate::{
     dispatcher::DispatcherHandle,
-    group::{GroupId, presence::PresenceRegistry},
+    felrax_discovery::discovery_packet::Body,
+    felrax_message::{DiscoveryPayload, Envelope, Version, envelope},
+    group::{GroupId, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
-    network::bus::{NetworkBus, PublishUpdate},
+    network::{
+        self,
+        bus::{NetworkBus, PublishUpdate},
+    },
     profile::ProfileStoreHandle,
-    time::now_ts,
+    time::{self, now_ts},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use parking_lot::Mutex;
@@ -206,11 +211,9 @@ impl PluginHost {
         self.refresh_groups();
         self.refresh_map_objects();
         self.refresh_publications();
-        let now = crate::time::now_ts().seconds.max(0) as u64;
-        for request in crate::group::discovery::retry_key_package_requests(now) {
-            crate::group::discovery::publish_packet(
-                crate::felrax_discovery::discovery_packet::Body::KeyPackageRequest(request),
-            );
+        let now = time::now_ts().seconds.max(0) as u64;
+        for request in discovery::retry_key_package_requests(now) {
+            discovery::publish_packet(Body::KeyPackageRequest(request));
         }
     }
 
@@ -454,13 +457,11 @@ impl PluginHost {
                 let packet = BASE64
                     .decode(packet_base64)
                     .map_err(|error| plugin_error("invalidDiscoveryPacket", error.to_string()))?;
-                crate::network::publish(crate::felrax_message::Envelope {
-                    version: crate::felrax_message::Version::Version1 as i32,
+                network::publish(Envelope {
+                    version: Version::Version1 as i32,
                     transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
                     group_id: vec![0; 16],
-                    body: Some(crate::felrax_message::envelope::Body::Discovery(
-                        crate::felrax_message::DiscoveryPayload { packet },
-                    )),
+                    body: Some(envelope::Body::Discovery(DiscoveryPayload { packet })),
                 });
                 PluginResult::Accepted
             }
@@ -475,7 +476,7 @@ impl PluginHost {
                         "nearby invite owner signature is invalid",
                     ));
                 }
-                crate::group::discovery::stage_inbound_invite(request);
+                discovery::stage_inbound_invite(request);
                 PluginResult::Accepted
             }
             PluginCommand::ListGroupPresence { id } => {
