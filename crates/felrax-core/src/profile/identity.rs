@@ -1,3 +1,4 @@
+use crate::group::mls::MlsStorageData;
 use ed25519_dalek::{Signer as _, SigningKey};
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ pub struct Identity {
     pub(crate) sequence_reservation: u64,
     #[serde(default)]
     #[zeroize(skip)]
-    pub(crate) mls_storage: crate::group::mls::MlsStorageData,
+    pub(crate) mls_storage: MlsStorageData,
 }
 
 impl Identity {
@@ -86,36 +87,6 @@ fn initial_sequence_reservation() -> u64 {
         .min(u64::MAX as u128) as u64
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_sequence_reservation_migrates_above_zero() {
-        let identity = Identity::generate();
-        let json = serde_json::json!({
-            "uid": identity.uid,
-            "callsign": identity.callsign,
-            "signing_secret": identity.signing_secret,
-        });
-
-        let migrated: Identity = serde_json::from_value(json).unwrap();
-        assert!(migrated.sequence_reservation > 0);
-        assert_ne!(migrated.encryption_secret, [0; 32]);
-    }
-
-    #[test]
-    fn normalize_uid_derives_it_from_the_signing_key() {
-        let mut identity = Identity::generate();
-        let expected = identity.canonical_uid();
-        identity.uid = "incorrect-stored-uid".to_owned();
-
-        assert!(identity.normalize_uid());
-        assert_eq!(identity.uid, expected);
-        assert!(!identity.normalize_uid());
-    }
-}
-
 fn generate_callsign(uid: &str) -> String {
     const PREFIXES: &[&str] = &[
         "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "Galileo",
@@ -145,4 +116,34 @@ pub(crate) fn uid_for_public_key(public_key: &[u8; 32]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_sequence_reservation_migrates_above_zero() {
+        let identity = Identity::generate();
+        let json = serde_json::json!({
+            "uid": identity.uid,
+            "callsign": identity.callsign,
+            "signing_secret": identity.signing_secret,
+        });
+
+        let migrated: Identity = serde_json::from_value(json).unwrap();
+        assert!(migrated.sequence_reservation > 0);
+        assert_ne!(migrated.encryption_secret, [0; 32]);
+    }
+
+    #[test]
+    fn normalize_uid_derives_it_from_the_signing_key() {
+        let mut identity = Identity::generate();
+        let expected = identity.canonical_uid();
+        identity.uid = "incorrect-stored-uid".to_owned();
+
+        assert!(identity.normalize_uid());
+        assert_eq!(identity.uid, expected);
+        assert!(!identity.normalize_uid());
+    }
 }

@@ -2,8 +2,8 @@ use crate::{
     diagnostics::short_binary_id,
     envelope::{EnvelopeError, random_message_id},
     felrax_discovery::{DiscoveryPacket, discovery_packet},
-    felrax_message::{Ack, Envelope, ReplayStatus, Version, envelope},
-    group::{GroupId, UNSET, encode_group_id},
+    felrax_message::{Ack, Envelope, MlsMessageKind, ReplayStatus, Version, envelope},
+    group::{self, GroupId, UNSET, encode_group_id},
     network::NetworkError,
     time::now_ts,
 };
@@ -102,7 +102,7 @@ struct QueuedEnvelope {
     bytes: Vec<u8>,
     snapshot_key: Option<(Vec<u8>, Vec<u8>)>,
     expires_at: u64,
-    tracking: Option<(PublishObserver, crate::group::GroupId)>,
+    tracking: Option<(PublishObserver, GroupId)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -325,7 +325,7 @@ impl NetworkBus {
     pub fn send_envelope_tracked(
         &self,
         env: Envelope,
-        tracking: Option<(PublishObserver, crate::group::GroupId)>,
+        tracking: Option<(PublishObserver, GroupId)>,
     ) -> PublishDisposition {
         self.send_envelope_with_policy(env, tracking, PublishPolicy::default())
     }
@@ -333,13 +333,13 @@ impl NetworkBus {
     pub fn send_envelope_with_policy(
         &self,
         env: Envelope,
-        tracking: Option<(PublishObserver, crate::group::GroupId)>,
+        tracking: Option<(PublishObserver, GroupId)>,
         policy: PublishPolicy,
     ) -> PublishDisposition {
         if matches!(
             env.body.as_ref(),
             Some(envelope::Body::Mls(payload))
-                if payload.kind == crate::felrax_message::MlsMessageKind::MlsCommit as i32
+                if payload.kind == MlsMessageKind::MlsCommit as i32
         ) {
             self.inner
                 .pending_mls_commits
@@ -395,7 +395,7 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
 
     match packet.body {
         Some(discovery_packet::Body::Announcement(device)) => {
-            let device = crate::group::discovery::NearbyDevice {
+            let device = group::discovery::NearbyDevice {
                 discovery_id: device.discovery_id,
                 device_id: device.device_id,
                 display_name: device.display_name,
@@ -421,7 +421,7 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
                 anyhow::bail!("invalid device announcement expiry");
             }
 
-            crate::group::discovery::announce(device);
+            group::discovery::announce(device);
         }
 
         // IMPORTANT:
@@ -440,7 +440,7 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
 
 fn queued_envelope(
     bytes: Vec<u8>,
-    tracking: Option<(PublishObserver, crate::group::GroupId)>,
+    tracking: Option<(PublishObserver, GroupId)>,
     policy: PublishPolicy,
 ) -> QueuedEnvelope {
     QueuedEnvelope {
@@ -500,22 +500,19 @@ fn remove_expired(outbox: &mut VecDeque<QueuedEnvelope>) {
     *outbox = retained;
 }
 
-fn notify_queued(tracking: Option<&(PublishObserver, crate::group::GroupId)>) {
+fn notify_queued(tracking: Option<&(PublishObserver, GroupId)>) {
     if let Some((observer, group_id)) = tracking {
         observer.update(*group_id, PublishUpdateKind::Queued);
     }
 }
 
-fn notify_dispatched(
-    tracking: Option<(PublishObserver, crate::group::GroupId)>,
-    transports: usize,
-) {
+fn notify_dispatched(tracking: Option<(PublishObserver, GroupId)>, transports: usize) {
     if let Some((observer, group_id)) = tracking {
         observer.update(group_id, PublishUpdateKind::Dispatched { transports });
     }
 }
 
-fn notify_failed(tracking: Option<(PublishObserver, crate::group::GroupId)>, reason: String) {
+fn notify_failed(tracking: Option<(PublishObserver, GroupId)>, reason: String) {
     if let Some((observer, group_id)) = tracking {
         observer.update(group_id, PublishUpdateKind::Failed { reason });
     }

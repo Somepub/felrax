@@ -1,11 +1,14 @@
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
-    envelope::EnvelopeError,
+    envelope::{EnvelopeError, builder},
     felrax_message::{
-        ApplicationContent, Envelope, Feature, MlsMessageKind, Pli, Point, command::Cmd,
-        envelope::Body,
+        ApplicationContent, Envelope, Feature, GroupMemberRole, MlsMessageKind, Pli, Point,
+        UpdateFeature, command::Cmd, envelope::Body,
     },
-    group::{self, GroupId, decode_group_id, display_group_id},
+    group::{
+        self, GroupId, GroupMember, MemberRole, MemberStatus, MembershipError, decode_group_id,
+        display_group_id, mls,
+    },
     map::{
         MapError, MapObjectInfo, MapObjectPayload,
         controller::{
@@ -17,7 +20,7 @@ use crate::{
     },
     profile::ProfileHandle,
     text::normalize_feature_text,
-    time::now_ts,
+    time::{self, now_ts},
 };
 use galileo::Map;
 use prost::Message as _;
@@ -49,12 +52,6 @@ impl NetworkReceiver for MapController {
             });
         }
 
-        //
-        // Discovery is network traffic but it does NOT belong to an
-        // existing MLS group.
-        //
-        // Handle it before group ID validation / receive_group().
-        //
         if let Some(Body::Discovery(payload)) = env.body.as_ref() {
             return self.receive_discovery(payload);
         }
@@ -66,7 +63,7 @@ impl NetworkReceiver for MapController {
                 return None;
             };
 
-            group::mls::message_group_id(&payload.message).ok()
+            mls::message_group_id(&payload.message).ok()
         });
 
         let Some(group_id) = group_id else {
@@ -82,9 +79,9 @@ impl NetworkReceiver for MapController {
 
         if let Some(Body::Ack(ack)) = env.body.as_ref() {
             if !ack.ok && group_id != group::UNSET {
-                let result = self.profile_store.edit(|profile| {
-                    group::mls::clear_pending_commit(&mut profile.identity, group_id)
-                });
+                let result = self
+                    .profile_store
+                    .edit(|profile| mls::clear_pending_commit(&mut profile.identity, group_id));
 
                 if let Err(error) = result {
                     log::error!("Unable to roll back rejected MLS commit: {error}");
@@ -122,7 +119,7 @@ impl NetworkReceiver for MapController {
                 .as_ref()
                 .ok_or(EnvelopeError::InvalidBody)?;
             let joined = self.profile_store.edit(|profile| -> anyhow::Result<()> {
-                let state = group::mls::join_group(&mut profile.identity, &payload.message)?;
+                let state = mls::join_group(&mut profile.identity, &payload.message)?;
                 if state.group_id != group_id {
                     anyhow::bail!("MLS Welcome Group ID mismatch");
                 }
@@ -152,26 +149,19 @@ impl NetworkReceiver for MapController {
                         .map_err(|_| {
                             anyhow::anyhow!("invalid encryption key in Welcome metadata")
                         })?;
-                    let role =
-                        match crate::felrax_message::GroupMemberRole::try_from(member.role).ok() {
-                            Some(crate::felrax_message::GroupMemberRole::GroupOwner) => {
-                                crate::group::MemberRole::Owner
-                            }
-                            Some(crate::felrax_message::GroupMemberRole::GroupAdmin) => {
-                                crate::group::MemberRole::Admin
-                            }
-                            Some(crate::felrax_message::GroupMemberRole::GroupObserver) => {
-                                crate::group::MemberRole::Observer
-                            }
-                            _ => crate::group::MemberRole::Member,
-                        };
-                    joined.add_or_update_member(crate::group::GroupMember {
+                    let role = match GroupMemberRole::try_from(member.role).ok() {
+                        Some(GroupMemberRole::GroupOwner) => MemberRole::Owner,
+                        Some(GroupMemberRole::GroupAdmin) => MemberRole::Admin,
+                        Some(GroupMemberRole::GroupObserver) => MemberRole::Observer,
+                        _ => MemberRole::Member,
+                    };
+                    joined.add_or_update_member(GroupMember {
                         device_id: member.device_id.clone(),
                         display_name: member.display_name.clone(),
                         signing_public_key,
                         encryption_public_key,
                         role,
-                        status: crate::group::MemberStatus::Active,
+                        status: MemberStatus::Active,
                         joined_at: member.joined_at,
                         revoked_at: None,
                         last_seen: None,
@@ -225,14 +215,14 @@ impl NetworkReceiver for MapController {
                             .members
                             .values()
                             .filter(|member| {
-                                member.status == crate::group::MemberStatus::Active
+                                member.status == MemberStatus::Active
                                     && member.role.can_manage_members()
                             })
                             .map(|member| member.device_id.clone())
                             .collect::<std::collections::BTreeSet<_>>()
                     })
                     .unwrap_or_default();
-                let state = group::mls::apply_commit(
+                let state = mls::apply_commit(
                     &mut profile.identity,
                     group_id,
                     &payload.message,
@@ -255,24 +245,23 @@ impl NetworkReceiver for MapController {
                             .iter()
                             .collect::<std::collections::BTreeSet<_>>();
                         for member in group.members.values_mut() {
-                            if member.status == crate::group::MemberStatus::Active
+                            if member.status == MemberStatus::Active
                                 && !roster.contains(&member.device_id)
                             {
-                                member.status = crate::group::MemberStatus::Revoked;
-                                member.revoked_at =
-                                    Some(crate::time::now_ts().seconds.max(0) as u64);
+                                member.status = MemberStatus::Revoked;
+                                member.revoked_at = Some(time::now_ts().seconds.max(0) as u64);
                             }
                         }
                         for device_id in &state.member_device_ids {
                             if !group.members.contains_key(device_id) {
-                                group.add_or_update_member(crate::group::GroupMember {
+                                group.add_or_update_member(GroupMember {
                                     device_id: device_id.clone(),
                                     display_name: device_id.chars().take(10).collect(),
                                     signing_public_key: [0; 32],
                                     encryption_public_key: [0; 32],
-                                    role: crate::group::MemberRole::Member,
-                                    status: crate::group::MemberStatus::Active,
-                                    joined_at: crate::time::now_ts().seconds.max(0) as u64,
+                                    role: MemberRole::Member,
+                                    status: MemberStatus::Active,
+                                    joined_at: time::now_ts().seconds.max(0) as u64,
                                     revoked_at: None,
                                     last_seen: None,
                                 });
@@ -334,11 +323,7 @@ impl NetworkReceiver for MapController {
         }
 
         let application = self.profile_store.edit(|profile| {
-            group::mls::process_application_message(
-                &mut profile.identity,
-                group_id,
-                &payload.message,
-            )
+            mls::process_application_message(&mut profile.identity, group_id, &payload.message)
         });
         let application = match application {
             Ok(application) => application,
@@ -373,8 +358,7 @@ impl NetworkReceiver for MapController {
                     .members
                     .get(&application.sender_device_id)
                     .is_some_and(|member| {
-                        member.status == crate::group::MemberStatus::Active
-                            && member.signing_public_key == signer
+                        member.status == MemberStatus::Active && member.signing_public_key == signer
                     })
         });
         if !sender_is_bound_to_mls {
@@ -434,17 +418,16 @@ impl NetworkReceiver for MapController {
                     lat: moved.latitude_e7 as f64 / 10_000_000.0,
                     lon: moved.longitude_e7 as f64 / 10_000_000.0,
                 });
-                Some(Cmd::UpdateFeature(crate::felrax_message::UpdateFeature {
-                    feature: Some(crate::envelope::builder::compact_feature(feature)),
+                Some(Cmd::UpdateFeature(UpdateFeature {
+                    feature: Some(builder::compact_feature(feature)),
                 }))
             }
             other => other,
         };
         match cmd {
             Some(Cmd::AddFeature(add)) => {
-                let mut feature = crate::envelope::builder::expand_feature(
-                    add.feature.ok_or(EnvelopeError::MissingFeature)?,
-                );
+                let mut feature =
+                    builder::expand_feature(add.feature.ok_or(EnvelopeError::MissingFeature)?);
                 normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
@@ -493,9 +476,8 @@ impl NetworkReceiver for MapController {
             }
 
             Some(Cmd::UpdateFeature(update)) => {
-                let mut feature = crate::envelope::builder::expand_feature(
-                    update.feature.ok_or(EnvelopeError::MissingFeature)?,
-                );
+                let mut feature =
+                    builder::expand_feature(update.feature.ok_or(EnvelopeError::MissingFeature)?);
                 normalize_feature_text(&mut feature);
                 if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
                     return Ok(ControllerResult::unchanged());
@@ -700,16 +682,10 @@ impl NetworkReceiver for MapController {
             }
 
             Some(Cmd::SetGroupMemberRole(cmd)) => {
-                let role = match crate::felrax_message::GroupMemberRole::try_from(cmd.role).ok() {
-                    Some(crate::felrax_message::GroupMemberRole::GroupAdmin) => {
-                        crate::group::MemberRole::Admin
-                    }
-                    Some(crate::felrax_message::GroupMemberRole::GroupObserver) => {
-                        crate::group::MemberRole::Observer
-                    }
-                    Some(crate::felrax_message::GroupMemberRole::GroupMember) => {
-                        crate::group::MemberRole::Member
-                    }
+                let role = match GroupMemberRole::try_from(cmd.role).ok() {
+                    Some(GroupMemberRole::GroupAdmin) => MemberRole::Admin,
+                    Some(GroupMemberRole::GroupObserver) => MemberRole::Observer,
+                    Some(GroupMemberRole::GroupMember) => MemberRole::Member,
                     _ => {
                         log::warn!("Dropping invalid group member role update");
                         return Ok(ControllerResult::unchanged());
@@ -721,7 +697,7 @@ impl NetworkReceiver for MapController {
                         .entries
                         .values_mut()
                         .find(|group| group.id == group_id)
-                        .ok_or(crate::group::MembershipError::MemberNotFound)?;
+                        .ok_or(MembershipError::MemberNotFound)?;
                     group.set_member_role(&application.sender_device_id, &cmd.device_id, role)
                 });
                 if let Err(error) = updated {

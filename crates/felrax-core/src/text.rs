@@ -1,3 +1,4 @@
+use crate::felrax_message::{Feature, feature::Geom};
 use galileo::render::text::{RustybuzzRasterizer, text_service::TextService};
 use resvg::usvg::fontdb::Database;
 use std::sync::{Arc, OnceLock};
@@ -33,9 +34,7 @@ pub fn ellipsize(value: &str, max_chars: usize) -> String {
     display
 }
 
-pub fn normalize_feature_text(feature: &mut crate::felrax_message::Feature) -> bool {
-    use crate::felrax_message::feature::Geom;
-
+pub fn normalize_feature_text(feature: &mut Feature) -> bool {
     match feature.geom.as_mut() {
         Some(Geom::Text(text)) => truncate_chars(&mut text.value, FEATURE_TEXT_MAX_CHARS),
         Some(Geom::PhosphorIcon(icon)) => truncate_chars(&mut icon.label, FEATURE_TEXT_MAX_CHARS),

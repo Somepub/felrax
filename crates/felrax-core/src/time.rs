@@ -1,8 +1,7 @@
-use web_time::Duration;
-use web_time::{SystemTime, UNIX_EPOCH};
-
 use chrono::{DateTime, Local};
 use prost_types::Timestamp;
+use web_time::Duration;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 pub fn format_device_last_report(unix_secs: u64) -> (String, Duration) {
     let now = SystemTime::now()
@@ -39,20 +38,6 @@ fn compact_age(elapsed: u64, unit_secs: u64, suffix: &str) -> (String, Duration)
     (format!("{}{suffix} ago", elapsed / unit_secs), until_next)
 }
 
-#[cfg(test)]
-mod age_tests {
-    use super::format_elapsed_age;
-
-    #[test]
-    fn formats_elapsed_age_in_compact_human_units() {
-        assert_eq!(format_elapsed_age(59).0, "55s ago");
-        assert_eq!(format_elapsed_age(60).0, "1m ago");
-        assert_eq!(format_elapsed_age(3_600).0, "1h ago");
-        assert_eq!(format_elapsed_age(86_400).0, "1d ago");
-        assert_eq!(format_elapsed_age(31_536_000).0, "1y ago");
-    }
-}
-
 pub fn format_msg_time(ts: u64) -> String {
     let h = (ts % 86400) / 3600;
     let m = (ts % 3600) / 60;
@@ -77,5 +62,19 @@ pub fn now_ts() -> Timestamp {
     Timestamp {
         seconds: d.as_secs() as i64,
         nanos: 0,
+    }
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::format_elapsed_age;
+
+    #[test]
+    fn formats_elapsed_age_in_compact_human_units() {
+        assert_eq!(format_elapsed_age(59).0, "55s ago");
+        assert_eq!(format_elapsed_age(60).0, "1m ago");
+        assert_eq!(format_elapsed_age(3_600).0, "1h ago");
+        assert_eq!(format_elapsed_age(86_400).0, "1d ago");
+        assert_eq!(format_elapsed_age(31_536_000).0, "1y ago");
     }
 }

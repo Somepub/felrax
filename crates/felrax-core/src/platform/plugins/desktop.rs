@@ -1,3 +1,7 @@
+use crate::{
+    platform::plugins::{BackendPluginStatus, InstalledPlugin},
+    plugin::PLUGIN_API_VERSION,
+};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -6,11 +10,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::OnceLock,
-};
-
-use crate::{
-    platform::plugins::{BackendPluginStatus, InstalledPlugin},
-    plugin::PLUGIN_API_VERSION,
 };
 
 struct RunningPlugin {

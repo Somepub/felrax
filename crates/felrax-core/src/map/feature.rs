@@ -1,7 +1,7 @@
 use crate::{
     bbox::BBox,
     envelope::{EnvelopeBuilder, EnvelopeError},
-    felrax_message::{Feature as FeatureProto, feature as proto_feature},
+    felrax_message::{Feature as FeatureProto, Rgba, Style, feature as proto_feature},
     map::{
         MapError, MapSymbolSize, lat_lon_to_web_mercator, rasterize_symbol_svg,
         renderer::{LayerType, ShapeFeature, ShapeStyle},
@@ -269,9 +269,9 @@ impl ShapeFeatureBuilder {
     }
 }
 
-fn milgraphic_identity_rgba(sidc: &str) -> crate::felrax_message::Rgba {
+fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
     if sidc.starts_with("TG:") || sidc.starts_with("tg:") {
-        return crate::felrax_message::Rgba {
+        return Rgba {
             r: 0,
             g: 0,
             b: 0,
@@ -285,7 +285,7 @@ fn milgraphic_identity_rgba(sidc: &str) -> crate::felrax_message::Rgba {
         'N' | 'L' => (0, 200, 105),
         _ => (255, 205, 0),
     };
-    crate::felrax_message::Rgba { r, g, b, a: 255 }
+    Rgba { r, g, b, a: 255 }
 }
 
 pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError> {
@@ -301,10 +301,7 @@ pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError>
     }
 }
 
-fn polygon_style(
-    style_msg: &crate::felrax_message::Style,
-    rgba_msg: &crate::felrax_message::Rgba,
-) -> ShapeStyle {
+fn polygon_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
     let outline = Color::rgba(
         rgba_msg.r as u8,
         rgba_msg.g as u8,

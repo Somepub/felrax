@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::{feature_kind, short_id},
-    envelope::EnvelopeBuilder,
+    envelope::{self, EnvelopeBuilder},
     felrax_message::Feature,
     group::GroupId,
     map::{
@@ -14,7 +14,7 @@ use crate::{
         renderer::{RenderEvent, RenderReceiver as _},
     },
     network::bus::{PublishObserver, PublishUpdateKind},
-    text::normalize_feature_text,
+    text::{self, normalize_feature_text},
     time::now_ts,
 };
 use galileo::Map;
@@ -332,7 +332,7 @@ impl MapController {
         map: &mut Map,
         mut feature: Feature,
     ) -> Result<ControllerResult, MapError> {
-        crate::text::normalize_feature_text(&mut feature);
+        text::normalize_feature_text(&mut feature);
         let groups = self
             .map_state
             .read()
@@ -639,7 +639,7 @@ impl MapController {
 
             ChatInput::SendMessage { to_uid, text } => {
                 let msg = ChatMessage {
-                    uid: crate::envelope::random_object_id(),
+                    uid: envelope::random_object_id(),
                     text: text.clone(),
                     ts: now_ts().seconds as u64,
                     from_self: true,

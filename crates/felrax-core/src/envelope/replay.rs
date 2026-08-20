@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
 use crate::group::GroupId;
+use std::collections::HashMap;
 
 const REPLAY_WINDOW_BITS: u64 = 128;
 

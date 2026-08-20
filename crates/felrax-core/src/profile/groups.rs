@@ -1,10 +1,8 @@
 use crate::{
-    group::{Group, GroupId},
+    group::{Group, GroupId, mls, random_group_id},
     profile::Identity,
 };
-
 use serde::{Deserialize, Serialize};
-
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,12 +25,12 @@ impl Groups {
         name: impl Into<String>,
         identity: &mut Identity,
     ) -> anyhow::Result<GroupId> {
-        let mut id = crate::group::random_group_id();
+        let mut id = random_group_id();
         while self.is_in_group(id) {
-            id = crate::group::random_group_id();
+            id = random_group_id();
         }
         let name = name.into();
-        let epoch = crate::group::mls::create_group(identity, id)?;
+        let epoch = mls::create_group(identity, id)?;
         let id = self.add_with_id(id, name.clone(), identity);
         if let Some(group) = self.entries.get_mut(&name) {
             group.key_epoch = epoch;

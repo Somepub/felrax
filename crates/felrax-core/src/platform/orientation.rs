@@ -1,7 +1,6 @@
+use super::jni::with_activity;
 use crate::profile::ScreenOrientation;
 use jni::objects::{JObject, JValue};
-
-use super::jni::with_activity;
 
 pub fn set_orientation(orientation: ScreenOrientation) {
     let value = match orientation {
