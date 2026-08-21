@@ -1,13 +1,14 @@
 use crate::{
     diagnostics::short_binary_id,
     felrax_discovery::{
-        DiscoveryGroupMember, DiscoveryPacket, InviteDecision, KeyPackageRequest,
-        KeyPackageResponse, NearbyInvite, discovery_packet,
+        DeviceAnnouncement, DiscoveryGroupMember, DiscoveryPacket,
+        GroupPresence as WireGroupPresence, InviteDecision, KeyPackageRequest, KeyPackageResponse,
+        NearbyInvite, discovery_packet,
     },
     felrax_message::{DiscoveryPayload, Envelope, Version, envelope},
-    group::{self, GroupId, GroupMember, MemberRole, MemberStatus},
+    group::{self, GroupId, GroupMember, MemberRole, MemberStatus, presence::GroupPresence},
     network,
-    profile::{Identity, ProfileStoreHandle, uid_for_public_key},
+    profile::{Groups, Identity, ProfileStoreHandle, uid_for_public_key},
     time,
 };
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
@@ -274,6 +275,115 @@ static OUTBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, PendingOutboundInvite>>
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static RESOLVED_INBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static LOCAL_DISCOVERY: LazyLock<Mutex<LocalDiscoverySchedule>> =
+    LazyLock::new(|| Mutex::new(LocalDiscoverySchedule::default()));
+
+#[derive(Default)]
+struct LocalDiscoverySchedule {
+    discovery_id: String,
+    device_id: String,
+    last_announcement_at: u64,
+    response_pending: bool,
+    last_response_at: u64,
+    answered_discovery_ids: BTreeSet<String>,
+}
+
+pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
+    let mut schedule = LOCAL_DISCOVERY.lock();
+    schedule.device_id = identity.device_id().to_owned();
+    if schedule.discovery_id.is_empty() {
+        schedule.discovery_id = uuid::Uuid::new_v4().to_string();
+    }
+    let periodic_due = now.saturating_sub(schedule.last_announcement_at) >= 360;
+    let response_due =
+        schedule.response_pending && now.saturating_sub(schedule.last_response_at) >= 2;
+    if !(periodic_due || response_due) {
+        return;
+    }
+    let mut announcement = NearbyDevice {
+        discovery_id: schedule.discovery_id.clone(),
+        device_id: identity.device_id().to_owned(),
+        display_name: identity.callsign.clone(),
+        signing_public_key: identity.signing_public_key(),
+        encryption_public_key: identity.encryption_public_key(),
+        capabilities: vec!["network".to_owned(), "presence".to_owned()],
+        expires_at: now + 600,
+        signature: Vec::new(),
+    };
+    announcement.sign(identity);
+    register_local_discovery_id(announcement.discovery_id.clone());
+    publish_packet(discovery_packet::Body::Announcement(DeviceAnnouncement {
+        discovery_id: announcement.discovery_id,
+        device_id: announcement.device_id,
+        display_name: announcement.display_name,
+        signing_public_key: announcement.signing_public_key.to_vec(),
+        encryption_public_key: announcement.encryption_public_key.to_vec(),
+        capabilities: announcement.capabilities,
+        expires_at: announcement.expires_at,
+        signature: announcement.signature,
+    }));
+    schedule.last_announcement_at = now;
+    if response_due {
+        schedule.last_response_at = now;
+        schedule.response_pending = false;
+    }
+    if periodic_due {
+        for group in groups.entries.values() {
+            let Some(member) = group.members.get(identity.device_id()) else {
+                continue;
+            };
+            if member.status != MemberStatus::Active {
+                continue;
+            }
+            let mut presence = GroupPresence {
+                group_id: group.id,
+                device_id: identity.device_id().to_owned(),
+                display_name: identity.callsign.clone(),
+                capabilities: vec!["network".to_owned()],
+                app_version: env!("CARGO_PKG_VERSION").to_owned(),
+                observed_at: now,
+                expires_at: now + 75,
+                invite_id: None,
+                signing_public_key: [0; 32],
+                encryption_public_key: [0; 32],
+                signature: Vec::new(),
+            };
+            presence.sign(identity);
+            publish_packet(discovery_packet::Body::Presence(WireGroupPresence {
+                group_id: presence.group_id.to_be_bytes().to_vec(),
+                device_id: presence.device_id,
+                display_name: presence.display_name,
+                capabilities: presence.capabilities,
+                app_version: presence.app_version,
+                observed_at: presence.observed_at,
+                expires_at: presence.expires_at,
+                invite_id: presence.invite_id,
+                signing_public_key: presence.signing_public_key.to_vec(),
+                encryption_public_key: presence.encryption_public_key.to_vec(),
+                signature: presence.signature,
+            }));
+        }
+    }
+}
+
+pub fn observe_remote_announcement(discovery_id: &str, device_id: &str) {
+    let mut schedule = LOCAL_DISCOVERY.lock();
+    if !discovery_id.is_empty()
+        && discovery_id != schedule.discovery_id
+        && device_id != schedule.device_id
+        && schedule
+            .answered_discovery_ids
+            .insert(discovery_id.to_owned())
+    {
+        if schedule.answered_discovery_ids.len() > 1_024 {
+            schedule.answered_discovery_ids.clear();
+            schedule
+                .answered_discovery_ids
+                .insert(discovery_id.to_owned());
+        }
+        schedule.response_pending = true;
+    }
+}
 
 pub fn publish_packet(body: discovery_packet::Body) {
     let kind = match &body {
@@ -686,7 +796,7 @@ pub fn stage_inbound_invite(request: NearbyInviteRequest) {
             return;
         }
         drop(resolved);
-        log::info!(
+        log::trace!(
             "Staging inbound MLS invite group={} name=\"{}\" sender={}",
             group::display_group_id(request.group_id),
             request.group_name,
@@ -730,7 +840,7 @@ pub fn accept_inbound_invite(
 
     let group_id = request.group_id;
 
-    log::info!(
+    log::trace!(
         "Accepting inbound MLS invite group={} name=\"{}\" request={}",
         group::display_group_id(group_id),
         request.group_name,
@@ -780,7 +890,7 @@ pub fn accept_inbound_invite(
 
     match result {
         Ok((epoch, identity)) => {
-            log::info!(
+            log::trace!(
                 "Accepted inbound MLS invite group={} epoch={}",
                 group::display_group_id(group_id),
                 epoch

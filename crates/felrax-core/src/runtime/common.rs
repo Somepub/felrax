@@ -1,18 +1,20 @@
 use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
-use crate::felrax_message::envelope::Body;
+use crate::felrax_message::{MlsMessageKind, envelope::Body};
+use crate::group::{GroupId, decode_group_id, mls};
 use crate::map::{ControllerResult, MapError};
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
+use std::collections::HashSet;
 use web_time::Duration;
 use web_time::Instant;
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const LOCATION_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
-const NETWORK_DRAIN_BUDGET: usize = 200;
-const DISPATCH_BUDGET: usize = 200;
-const LOCAL_RESTORE_BUDGET: usize = 200;
-const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(8);
+const NETWORK_DRAIN_BUDGET: usize = 64;
+const DISPATCH_BUDGET: usize = 64;
+const LOCAL_RESTORE_BUDGET: usize = 64;
+const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
@@ -47,7 +49,10 @@ pub(crate) fn process_runtime_once(
         return;
     }
 
+    let map_wait_started = Instant::now();
     let mut map_guard = map.write();
+    let map_wait = map_wait_started.elapsed();
+    let map_work_started = Instant::now();
 
     let result = (|| {
         let mut result = ControllerResult::unchanged();
@@ -89,7 +94,17 @@ pub(crate) fn process_runtime_once(
         }
     };
 
+    let map_work = map_work_started.elapsed();
     drop(map_guard);
+    if map_wait >= Duration::from_millis(16) || map_work >= Duration::from_millis(16) {
+        log::warn!(
+            "Runtime slow map pass wait={}ms work={}ms queued={}",
+            map_wait.as_millis(),
+            map_work.as_millis(),
+            platform.dispatcher.has_queued()
+        );
+    }
+    platform.dispatcher.flush_deferred_network();
     if observed_state_changed {
         platform.context.plugins.refresh_observed_state();
     }
@@ -99,16 +114,39 @@ pub(crate) fn process_runtime_once(
         || platform.dispatcher.has_local_restore()
     {
         let _ = shared.wake_tx.try_send(());
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::yield_now();
     }
 }
 
 fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let dispatcher = platform.dispatcher.handle();
+    let profile = platform.dispatcher.profile();
+    let profile = profile.read();
+    let known_groups = profile
+        .groups
+        .entries
+        .values()
+        .map(|group| group.id)
+        .collect::<HashSet<_>>();
+    let receive_groups = profile
+        .groups
+        .active_receive_groups()
+        .into_iter()
+        .collect::<HashSet<_>>();
+    drop(profile);
 
     for _ in 0..NETWORK_DRAIN_BUDGET {
         let Some(env) = platform.context.network.try_recv_inbound() else {
             break;
         };
+        if !should_dispatch_network(&env, &known_groups, &receive_groups) {
+            log::trace!(
+                "Runtime dropped network message={} before dispatch reason=unknown-or-disabled-group",
+                short_binary_id(&env.transport_uid)
+            );
+            continue;
+        }
         log::trace!(
             "Runtime draining network message={} body={}",
             short_binary_id(&env.transport_uid),
@@ -121,9 +159,44 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
         );
 
+        let group_state_barrier = matches!(
+            env.body.as_ref(),
+            Some(Body::Mls(payload))
+                if matches!(
+                    MlsMessageKind::try_from(payload.kind).ok(),
+                    Some(MlsMessageKind::MlsCommit | MlsMessageKind::MlsWelcome)
+                )
+        );
         dispatcher.dispatch(DispatcherEvent::Network(env));
+        if group_state_barrier {
+            break;
+        }
     }
     platform.context.network.has_inbound()
+}
+
+fn should_dispatch_network(
+    envelope: &crate::felrax_message::Envelope,
+    known_groups: &HashSet<GroupId>,
+    receive_groups: &HashSet<GroupId>,
+) -> bool {
+    let Some(Body::Mls(payload)) = envelope.body.as_ref() else {
+        return true;
+    };
+    let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
+    if kind == MlsMessageKind::MlsWelcome {
+        return true;
+    }
+    let group_id = decode_group_id(&envelope.group_id)
+        .or_else(|| mls::message_group_id(&payload.message).ok());
+    let Some(group_id) = group_id else {
+        return false;
+    };
+    match kind {
+        MlsMessageKind::MlsApplication => receive_groups.contains(&group_id),
+        MlsMessageKind::MlsCommit => known_groups.contains(&group_id),
+        _ => false,
+    }
 }
 
 fn update_snapshot(shared: &RuntimeShared, local_restore_remaining: usize) {
@@ -132,4 +205,38 @@ fn update_snapshot(shared: &RuntimeShared, local_restore_remaining: usize) {
     snapshot.tick = snapshot.tick.saturating_add(1);
     snapshot.last_tick_ms = shared.started_at.elapsed().as_millis();
     snapshot.local_restore_remaining = local_restore_remaining;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{envelope::EnvelopeBuilder, profile::Identity};
+
+    #[test]
+    fn application_is_filtered_before_dispatch_by_receive_group() {
+        let group_id = 42;
+        let mut identity = Identity::generate();
+        mls::create_group(&mut identity, group_id).unwrap();
+        let encrypted =
+            mls::encrypt_application_message(&mut identity, group_id, b"payload").unwrap();
+        let envelope = EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 0, encrypted);
+        let known = HashSet::from([group_id]);
+
+        assert!(!should_dispatch_network(&envelope, &known, &HashSet::new()));
+        assert!(should_dispatch_network(
+            &envelope,
+            &known,
+            &HashSet::from([group_id])
+        ));
+    }
+
+    #[test]
+    fn unknown_commit_is_filtered_but_welcome_is_not() {
+        let known = HashSet::new();
+        let commit = EnvelopeBuilder::mls(42, MlsMessageKind::MlsCommit, 1, vec![1]);
+        let welcome = EnvelopeBuilder::mls(42, MlsMessageKind::MlsWelcome, 1, vec![1]);
+
+        assert!(!should_dispatch_network(&commit, &known, &HashSet::new()));
+        assert!(should_dispatch_network(&welcome, &known, &HashSet::new()));
+    }
 }

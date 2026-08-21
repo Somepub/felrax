@@ -59,10 +59,6 @@ fn default_api_version() -> u32 {
     PLUGIN_API_VERSION
 }
 
-fn default_presence_ttl() -> u64 {
-    90
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRequestEnvelope {
@@ -140,22 +136,11 @@ pub enum PluginCommand {
         role: MemberRole,
     },
     ListNearbyDevices,
-    CreateDiscoveryAnnouncement {
-        discovery_id: String,
-        #[serde(default)]
-        display_name: Option<String>,
-        #[serde(default)]
-        capabilities: Vec<String>,
-        expires_at: u64,
-    },
     AnnounceNearbyDevice {
         device: NearbyDevice,
     },
     RemoveNearbyDevice {
         discovery_id: String,
-    },
-    PublishDiscoveryPacket {
-        packet_base64: String,
     },
     AcceptNearbyInvite {
         request: NearbyInviteRequest,
@@ -165,14 +150,6 @@ pub enum PluginCommand {
     },
     ListGroupPresence {
         id: String,
-    },
-    CreateGroupPresence {
-        id: String,
-        #[serde(default)]
-        capabilities: Vec<String>,
-        app_version: String,
-        #[serde(default = "default_presence_ttl")]
-        ttl_secs: u64,
     },
     ObserveGroupPresence {
         presence: GroupPresence,

@@ -89,4 +89,11 @@ impl ClientInner {
     pub fn poll_plugin_event(&mut self) -> std::io::Result<Option<Vec<u8>>> {
         self.imp.poll_plugin_event()
     }
+
+    pub fn wait_plugin_event(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<Option<Vec<u8>>> {
+        self.imp.wait_plugin_event(timeout)
+    }
 }

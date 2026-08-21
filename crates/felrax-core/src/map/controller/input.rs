@@ -228,7 +228,7 @@ impl MapController {
             Ok(result) => {
                 self.map_state.read().object_info.write().upsert(info);
                 self.persist_object(&feature_uid);
-                log::debug!(
+                log::trace!(
                     "Map object created source=local kind={} object={} groups=[{}] sharing={}",
                     kind,
                     short_id(&feature_uid),
@@ -322,7 +322,7 @@ impl MapController {
             .write()
             .add_groups(uid, &valid_groups, envelope_size);
         self.persist_object(uid);
-        log::debug!(
+        log::trace!(
             "Map object shared source=local object={} groups=[{}] bytes={}",
             short_id(uid),
             group_names,
@@ -426,7 +426,7 @@ impl MapController {
                         .as_ref()
                         .map(|info| info.groups.as_slice())
                         .unwrap_or_default();
-                    self.broadcast_feature_removed_to(uid.clone(), groups);
+                    self.defer_feature_removed_to(uid.clone(), groups);
                 } else {
                     self.map_state
                         .read()
@@ -498,7 +498,7 @@ impl MapController {
                 screen_position,
                 coordinates,
             } => {
-                log::info!(
+                log::trace!(
                     "Applying map selection uids={uids:?}, screen_position={screen_position:?}"
                 );
                 let state = self.map_state.read();

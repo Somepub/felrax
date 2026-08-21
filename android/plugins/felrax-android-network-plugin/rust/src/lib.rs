@@ -1,0 +1,193 @@
+use felrax_network_engine::proto::message::Envelope;
+use felrax_network_plugin::{NetworkRuntime, RuntimeSink};
+use jni::{
+    JNIEnv, JavaVM,
+    objects::{GlobalRef, JByteArray, JObject, JString, JValue},
+    sys::jlong,
+};
+use parking_lot::Mutex;
+use prost::Message as _;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicI64, Ordering},
+        mpsc,
+    },
+    thread,
+};
+use tokio::sync::oneshot;
+
+static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
+static ENGINES: LazyLock<Mutex<HashMap<i64, Engine>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct Callback {
+    vm: Arc<JavaVM>,
+    object: GlobalRef,
+}
+
+impl Clone for Callback {
+    fn clone(&self) -> Self {
+        Self {
+            vm: self.vm.clone(),
+            object: self.object.clone(),
+        }
+    }
+}
+
+impl Callback {
+    fn call_bytes(&self, method: &str, bytes: Vec<u8>) {
+        let Ok(mut env) = self.vm.attach_current_thread_as_daemon() else {
+            return;
+        };
+        let Ok(value) = env.byte_array_from_slice(&bytes) else {
+            return;
+        };
+        let value = JObject::from(value);
+        let _ = env.call_method(
+            self.object.as_obj(),
+            method,
+            "([B)V",
+            &[JValue::Object(&value)],
+        );
+    }
+
+    fn call_generation(&self, method: &str, generation: u64) {
+        let Ok(mut env) = self.vm.attach_current_thread_as_daemon() else {
+            return;
+        };
+        let _ = env.call_method(
+            self.object.as_obj(),
+            method,
+            "(J)V",
+            &[JValue::Long(generation as i64)],
+        );
+    }
+}
+
+impl RuntimeSink for Callback {
+    fn deliver(&self, envelope: Envelope) {
+        self.call_bytes("onInbound", envelope.encode_to_vec());
+    }
+
+    fn stream_connected(&self, generation: u64) {
+        self.call_generation("onConnected", generation);
+    }
+
+    fn stream_disconnected(&self, generation: u64) {
+        self.call_generation("onDisconnected", generation);
+    }
+}
+
+struct Engine {
+    runtime: NetworkRuntime,
+    stop: oneshot::Sender<()>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeStart(
+    mut env: JNIEnv,
+    _class: JObject,
+    address: JString,
+    cache_path: JString,
+    callback: JObject,
+) -> jlong {
+    let (Ok(address), Ok(cache_path), Ok(vm), Ok(object)) = (
+        env.get_string(&address),
+        env.get_string(&cache_path),
+        env.get_java_vm(),
+        env.new_global_ref(callback),
+    ) else {
+        return 0;
+    };
+    let address: String = address.into();
+    let cache_path: String = cache_path.into();
+    let callback = Callback {
+        vm: Arc::new(vm),
+        object,
+    };
+    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+    let _ = thread::Builder::new()
+        .name("felrax-network-plugin".to_owned())
+        .spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async move {
+                let store =
+                    felrax_network_engine::grpc::ReplayCacheStore::at(PathBuf::from(cache_path));
+                let plugin = NetworkRuntime::start(address, Some(store), Arc::new(callback)).await;
+                let Ok(plugin) = plugin else {
+                    return;
+                };
+                let (stop_tx, stop_rx) = oneshot::channel();
+                let _ = ready_tx.send((plugin, stop_tx));
+                let _ = stop_rx.await;
+            });
+        });
+    let Ok((runtime, stop)) = ready_rx.recv() else {
+        return 0;
+    };
+    let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed).max(1);
+    ENGINES.lock().insert(handle, Engine { runtime, stop });
+    handle
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSend(
+    env: JNIEnv,
+    _class: JObject,
+    handle: jlong,
+    bytes: JByteArray,
+) {
+    let Ok(bytes) = env.convert_byte_array(&bytes) else {
+        return;
+    };
+    let Ok(envelope) = Envelope::decode(bytes.as_slice()) else {
+        return;
+    };
+    if let Some(runtime) = ENGINES
+        .lock()
+        .get(&(handle as i64))
+        .map(|engine| engine.runtime.clone())
+    {
+        runtime.send(envelope);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSetHostAvailable(
+    _env: JNIEnv,
+    _class: JObject,
+    handle: jlong,
+    available: bool,
+) {
+    if let Some(runtime) = ENGINES
+        .lock()
+        .get(&(handle as i64))
+        .map(|engine| engine.runtime.clone())
+    {
+        if available {
+            runtime.host_available();
+        } else {
+            runtime.host_unavailable();
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeStop(
+    _env: JNIEnv,
+    _class: JObject,
+    handle: jlong,
+) {
+    if let Some(engine) = ENGINES.lock().remove(&(handle as i64)) {
+        engine.runtime.stop();
+        let _ = engine.stop.send(());
+    }
+}

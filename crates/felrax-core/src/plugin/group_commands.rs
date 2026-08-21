@@ -352,40 +352,6 @@ impl PluginHost {
         })
     }
 
-    pub(super) fn create_discovery_announcement(
-        &self,
-        capabilities: &BTreeSet<String>,
-        discovery_id: String,
-        display_name: Option<String>,
-        device_capabilities: Vec<String>,
-        expires_at: u64,
-    ) -> Result<PluginResult, PluginError> {
-        require(capabilities, capability::DISCOVERY)?;
-        let now = time::now_ts().seconds.max(0) as u64;
-        if discovery_id.trim().is_empty() || expires_at <= now || expires_at > now + 900 {
-            return Err(plugin_error(
-                "invalidDiscoveryAnnouncement",
-                "discovery ID and an expiry within fifteen minutes are required",
-            ));
-        }
-        let device = self.profile_store.edit(|profile| {
-            let mut device = NearbyDevice {
-                discovery_id,
-                device_id: profile.identity.device_id().to_owned(),
-                display_name: display_name.unwrap_or_else(|| profile.identity.callsign.clone()),
-                signing_public_key: profile.identity.signing_public_key(),
-                encryption_public_key: profile.identity.encryption_public_key(),
-                capabilities: device_capabilities,
-                expires_at,
-                signature: Vec::new(),
-            };
-            device.sign(&profile.identity);
-            device
-        });
-        discovery::register_local_discovery_id(device.discovery_id.clone());
-        Ok(PluginResult::DiscoveryAnnouncement { device })
-    }
-
     pub(super) fn announce_nearby_device(
         &self,
         capabilities: &BTreeSet<String>,
@@ -479,51 +445,6 @@ impl PluginHost {
         let now = time::now_ts().seconds.max(0) as u64;
         Ok(PluginResult::GroupPresence {
             presence: self.state.lock().presence.active(group_id, now),
-        })
-    }
-
-    pub(super) fn create_group_presence(
-        &self,
-        capabilities: &BTreeSet<String>,
-        id: String,
-        presence_capabilities: Vec<String>,
-        app_version: String,
-        ttl_secs: u64,
-    ) -> Result<PluginResult, PluginError> {
-        require(capabilities, capability::GROUPS_PRESENCE)?;
-        let group_id = parse_group_id(&id)?;
-        let now = time::now_ts().seconds.max(0) as u64;
-        let profile = self.profile_store.profile();
-        let profile = profile.read();
-        let active = profile
-            .groups
-            .entries
-            .values()
-            .find(|group| group.id == group_id)
-            .and_then(|group| group.members.get(profile.identity.device_id()))
-            .is_some_and(|member| member.status == MemberStatus::Active);
-        if !active {
-            return Err(plugin_error(
-                "notGroupMember",
-                "local device is not an active member",
-            ));
-        }
-        let mut presence = GroupPresence {
-            group_id,
-            device_id: profile.identity.device_id().to_owned(),
-            display_name: profile.identity.callsign.clone(),
-            capabilities: presence_capabilities,
-            app_version,
-            observed_at: now,
-            expires_at: now + ttl_secs.clamp(15, 300),
-            invite_id: None,
-            signing_public_key: [0; 32],
-            encryption_public_key: [0; 32],
-            signature: Vec::new(),
-        };
-        presence.sign(&profile.identity);
-        Ok(PluginResult::GroupPresence {
-            presence: vec![presence],
         })
     }
 

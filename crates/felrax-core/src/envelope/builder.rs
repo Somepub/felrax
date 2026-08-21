@@ -3,7 +3,7 @@ use crate::{
     felrax_message::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
         CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
-        MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage,
+        MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
         StreamAnnounce, Style, UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal,
         command::Cmd, compact_feature, envelope::Body, feature::Geom,
     },
@@ -140,17 +140,17 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn remove_feature_command(
+    pub fn remove_features_command(
         identity: &Identity,
         group: GroupId,
         sequence: u64,
-        uid: impl Into<String>,
+        uids: Vec<String>,
     ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
             sequence,
-            Cmd::RemoveFeature(RemoveFeature { uid: uid.into() }),
+            Cmd::RemoveFeatures(RemoveFeatures { uids }),
         )
     }
 

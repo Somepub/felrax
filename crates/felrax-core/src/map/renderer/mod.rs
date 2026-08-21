@@ -192,7 +192,7 @@ impl MapRenderer {
                 .map_changed;
         }
 
-        log::debug!(
+        log::trace!(
             "Milsymbol display scale refreshed dpi={:.2} milsymbols={}",
             map.view().dpi_scale_factor(),
             milsymbols.len()

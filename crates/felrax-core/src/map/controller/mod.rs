@@ -13,7 +13,7 @@ use crate::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, MlsMessageKind, StreamAnnounce,
         StreamTransport, WebRtcSignal, command::Cmd,
     },
-    group::{self, GroupId, display_group_id},
+    group::{self, GroupId, discovery, display_group_id, mls},
     map::{
         LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
@@ -36,7 +36,9 @@ pub use gps::GpsReceiver;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, MaintenanceInput};
 pub use network::NetworkReceiver;
 use prost::Message as _;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+const REMOVE_BATCH_MAX_IDS: usize = 3;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -88,6 +90,7 @@ pub struct MapController {
     camera_stream_groups: Vec<GroupId>,
     local_map_store: LocalMapStore,
     local_restore: VecDeque<MapObjectInfo>,
+    pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
 }
 
 impl MapController {
@@ -105,6 +108,7 @@ impl MapController {
             camera_stream_groups: Vec::new(),
             local_map_store,
             local_restore: VecDeque::new(),
+            pending_feature_removals: BTreeMap::new(),
         }
     }
 
@@ -338,15 +342,51 @@ impl MapController {
         })
     }
 
-    pub fn broadcast_feature_removed(&self, uid: String) {
-        let groups = self.profile.read().groups.active_send_groups();
-        self.broadcast_feature_removed_to(uid, &groups);
+    fn defer_feature_removed_to(&mut self, uid: String, groups: &[GroupId]) {
+        for group in groups {
+            self.pending_feature_removals
+                .entry(*group)
+                .or_default()
+                .insert(uid.clone());
+        }
     }
 
-    pub fn broadcast_feature_removed_to(&self, uid: String, groups: &[GroupId]) {
-        self.broadcast_to(groups, |identity, group, sequence| {
-            EnvelopeBuilder::remove_feature_command(identity, group, sequence, uid.clone())
-        });
+    pub(crate) fn flush_deferred_network(&mut self) -> usize {
+        let pending = std::mem::take(&mut self.pending_feature_removals);
+        let object_count = pending
+            .values()
+            .flat_map(|uids| uids.iter())
+            .collect::<BTreeSet<_>>()
+            .len();
+        if object_count == 0 {
+            return 0;
+        }
+
+        let started = web_time::Instant::now();
+        let group_count = pending.len();
+        let mut envelopes = 0;
+        for (group, uids) in pending {
+            let uids = uids.into_iter().collect::<Vec<_>>();
+            for chunk in uids.chunks(REMOVE_BATCH_MAX_IDS) {
+                let sent = self.broadcast_to(&[group], |identity, group, sequence| {
+                    EnvelopeBuilder::remove_features_command(
+                        identity,
+                        group,
+                        sequence,
+                        chunk.to_vec(),
+                    )
+                });
+                envelopes += usize::from(sent > 0);
+            }
+        }
+        log::trace!(
+            "APP TX deferred remove objects={} groups={} envelopes={} elapsed={}ms",
+            object_count,
+            group_count,
+            envelopes,
+            started.elapsed().as_millis()
+        );
+        envelopes
     }
 
     pub fn broadcast_pli(&self, gps: &GpsLocation) -> usize {
@@ -464,11 +504,8 @@ impl MapController {
                 .iter()
                 .map(|(group, _, _, _, _, _, plaintext)| {
                     let encryption_started = web_time::Instant::now();
-                    let result = group::mls::encrypt_application_message(
-                        &mut profile.identity,
-                        *group,
-                        plaintext,
-                    );
+                    let result =
+                        mls::encrypt_application_message(&mut profile.identity, *group, plaintext);
                     (result, encryption_started.elapsed())
                 })
                 .collect::<Vec<_>>()
@@ -575,15 +612,15 @@ impl MapController {
         match body {
             discovery_packet::Body::KeyPackageRequest(request) => {
                 let now = now_ts().seconds.max(0) as u64;
-                match group::discovery::key_package_response(&self.profile_store, &request, now) {
+                match discovery::key_package_response(&self.profile_store, &request, now) {
                     Ok(Some(response)) => {
-                        log::debug!(
+                        log::trace!(
                             "Answering targeted MLS key-package request requester={}",
                             request.requester_device_id
                         );
-                        group::discovery::publish_packet(
-                            discovery_packet::Body::KeyPackageResponse(response),
-                        );
+                        discovery::publish_packet(discovery_packet::Body::KeyPackageResponse(
+                            response,
+                        ));
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -595,8 +632,7 @@ impl MapController {
 
             discovery_packet::Body::KeyPackageResponse(response) => {
                 let now = now_ts().seconds.max(0) as u64;
-                let Some(pending) = group::discovery::take_key_package_response(&response, now)
-                else {
+                let Some(pending) = discovery::take_key_package_response(&response, now) else {
                     return Ok(ControllerResult::unchanged());
                 };
 
@@ -616,7 +652,7 @@ impl MapController {
                         anyhow::bail!("local member cannot invite group members");
                     }
 
-                    let bundle = group::mls::prepare_add_member(
+                    let bundle = mls::prepare_add_member(
                         &mut profile.identity,
                         group.id,
                         &response.key_package,
@@ -642,7 +678,7 @@ impl MapController {
                     };
                     let mut members = group.members.clone();
                     members.insert(invited_member.device_id.clone(), invited_member);
-                    let mut invite = group::discovery::NearbyInviteRequest {
+                    let mut invite = discovery::NearbyInviteRequest {
                         request_id: invite_id.clone(),
                         invite_id,
                         discovery_id: pending.device.discovery_id,
@@ -662,14 +698,14 @@ impl MapController {
 
                 match result {
                     Ok((bundle, invite)) => {
-                        group::discovery::request_invite_after_commit(invite);
+                        discovery::request_invite_after_commit(invite);
                         publish(EnvelopeBuilder::mls(
                             pending.group_id,
                             MlsMessageKind::MlsCommit,
                             bundle.epoch,
                             bundle.commit,
                         ));
-                        log::info!(
+                        log::trace!(
                             "Requested MLS invite after targeted key-package response group={} device={}",
                             display_group_id(pending.group_id),
                             pending.device.device_id
@@ -690,7 +726,7 @@ impl MapController {
 
             discovery_packet::Body::InviteDecision(decision) => {
                 let now = now_ts().seconds.max(0) as u64;
-                if !group::discovery::verify_invite_decision(&decision, now) {
+                if !discovery::verify_invite_decision(&decision, now) {
                     log::warn!("Dropping invalid or expired invite decision");
                     return Ok(ControllerResult::unchanged());
                 }
@@ -733,10 +769,10 @@ impl MapController {
                 let Some((changed, should_remove_from_mls)) = transition else {
                     return Ok(ControllerResult::unchanged());
                 };
-                group::discovery::complete_outbound_invite(&decision.invite_id);
+                discovery::complete_outbound_invite(&decision.invite_id);
                 if should_remove_from_mls {
                     let removal = self.profile_store.edit(|profile| {
-                        group::mls::prepare_remove_member(
+                        mls::prepare_remove_member(
                             &mut profile.identity,
                             group_id,
                             &decision.device_id,
@@ -843,7 +879,7 @@ impl MapController {
                 // Rebuild the signed request so we verify exactly the same
                 // metadata that the sender signed.
                 //
-                let request = group::discovery::NearbyInviteRequest {
+                let request = discovery::NearbyInviteRequest {
                     request_id: invite.invite_id.clone(),
 
                     invite_id: invite.invite_id,
@@ -918,21 +954,21 @@ impl MapController {
                     true
                 });
 
-                if !group::discovery::is_local_discovery_id(&request.discovery_id) {
+                if !discovery::is_local_discovery_id(&request.discovery_id) {
                     return Ok(ControllerResult {
                         map_changed: false,
                         ui_changed: metadata_applied,
                     });
                 }
 
-                log::info!(
+                log::trace!(
                     "Staging discovery MLS invite group=\"{}\" id={} \
                          sender={}",
                     request.group_name,
                     display_group_id(group_id),
                     request.sender_device_id
                 );
-                group::discovery::stage_inbound_invite(request);
+                discovery::stage_inbound_invite(request);
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,
@@ -1023,8 +1059,8 @@ fn command_log_summary(content: &ApplicationContent) -> String {
                 )
             },
         ),
-        Some(Cmd::RemoveFeature(remove)) => {
-            format!("action=remove object={}", short_id(&remove.uid))
+        Some(Cmd::RemoveFeatures(remove)) => {
+            format!("action=remove objects={}", remove.uids.len())
         }
         Some(Cmd::UpdatePli(update)) => update.location.as_ref().map_or_else(
             || "action=update kind=pli location=missing".to_owned(),

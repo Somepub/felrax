@@ -78,6 +78,33 @@ pub unsafe extern "C" fn felrax_plugin_poll_event(
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_plugin_wait_event(
+    client: *mut Client,
+    timeout_ms: u64,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if client.is_null() || out_ptr.is_null() || out_len.is_null() {
+        return FELRAX_ERR;
+    }
+    unsafe {
+        match std::panic::catch_unwind(|| {
+            (*client)
+                .inner
+                .wait_plugin_event(std::time::Duration::from_millis(timeout_ms))
+        }) {
+            Ok(Ok(Some(event))) => write_output(event, out_ptr, out_len),
+            Ok(Ok(None)) => FELRAX_NO_MSG,
+            Ok(Err(error)) => {
+                log::error!("plugin event wait error: {error}");
+                FELRAX_ERR
+            }
+            Err(_) => FELRAX_ERR,
+        }
+    }
+}
+
 unsafe fn write_output(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) -> i32 {
     let boxed = bytes.into_boxed_slice();
     unsafe {

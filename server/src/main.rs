@@ -1,17 +1,14 @@
+use felrax_network_engine::proto::message::*;
 use futures::Stream;
 use prost::Message;
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::{Request, Response, Status, Streaming, transport::Server};
-
-pub mod felrax_message {
-    include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
-}
-use felrax_message::*;
 
 type SubscriberId = u64;
 type ResponseStream = Pin<Box<dyn Stream<Item = Result<Envelope, Status>> + Send>>;
@@ -134,10 +131,6 @@ impl MessageStore {
 
 struct Broadcast {
     subscribers: HashMap<SubscriberId, mpsc::UnboundedSender<Envelope>>,
-
-    // Never derive IDs from subscribers.len().
-    // Connections may disappear in arbitrary order, so len()+1 can collide
-    // with an existing subscriber and silently replace its sender.
     next_subscriber_id: SubscriberId,
 }
 
@@ -191,8 +184,6 @@ impl Broadcast {
         }
     }
 
-    /// Broadcast an envelope and return the number of subscribers that
-    /// actually accepted it.
     fn send(&mut self, env: &Envelope, exclude_id: Option<SubscriberId>) -> usize {
         let mut delivered = 0usize;
 
@@ -230,7 +221,16 @@ impl Broadcast {
 pub struct AppState {
     store: Mutex<MessageStore>,
     broadcast: Mutex<Broadcast>,
-    mls_epochs: Mutex<HashMap<Vec<u8>, u64>>,
+}
+
+struct FelraxBusService(Arc<AppState>);
+
+impl Deref for FelraxBusService {
+    type Target = AppState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl AppState {
@@ -238,40 +238,10 @@ impl AppState {
         Arc::new(Self {
             store: Mutex::new(MessageStore::new()),
             broadcast: Mutex::new(Broadcast::new()),
-            mls_epochs: Mutex::new(HashMap::new()),
         })
     }
 
     async fn store_and_broadcast(&self, env: Envelope, exclude_id: Option<SubscriberId>) -> bool {
-        let is_mls_commit = matches!(
-            env.body.as_ref(),
-            Some(envelope::Body::Mls(payload))
-                if payload.kind == MlsMessageKind::MlsCommit as i32
-        );
-        if is_mls_commit {
-            let Some(envelope::Body::Mls(payload)) = env.body.as_ref() else {
-                return false;
-            };
-
-            let mut epochs = self.mls_epochs.lock().await;
-
-            if let Some(current) = epochs.get(&env.group_id) {
-                if payload.epoch != current.saturating_add(1) {
-                    log::warn!(
-                        "rejecting MLS commit message={} group={} epoch={} expected={}",
-                        short_binary_id(&env.transport_uid),
-                        short_binary_id(&env.group_id),
-                        payload.epoch,
-                        current.saturating_add(1)
-                    );
-
-                    return false;
-                }
-            }
-
-            epochs.insert(env.group_id.clone(), payload.epoch);
-        }
-
         log::debug!(
             "storing message={} group={} body={} sender={:?}",
             short_binary_id(&env.transport_uid),
@@ -288,20 +258,14 @@ impl AppState {
 
         let mut broadcast = self.broadcast.lock().await;
 
-        // MLS commits are intentionally echoed to their sender so the sender
-        // can observe/apply the server-accepted commit.
-        //
-        // Normal messages are not echoed back to the stream that sent them.
-        let excluded = if is_mls_commit { None } else { exclude_id };
-
-        let delivered = broadcast.send(&env, excluded);
+        let delivered = broadcast.send(&env, exclude_id);
 
         log::info!(
             "broadcast message={} body={} sender={:?} excluded={:?} delivered={} subscribers={}",
             short_binary_id(&env.transport_uid),
             body_kind(&env),
             exclude_id,
-            excluded,
+            exclude_id,
             delivered,
             broadcast.len()
         );
@@ -311,7 +275,7 @@ impl AppState {
 }
 
 #[tonic::async_trait]
-impl felrax_bus_server::FelraxBus for Arc<AppState> {
+impl felrax_bus_server::FelraxBus for FelraxBusService {
     type StreamStream = ResponseStream;
 
     async fn stream(
@@ -321,7 +285,6 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
         let mut inbound = request.into_inner();
 
         let (tx, rx) = mpsc::unbounded_channel();
-        let response_tx = tx.clone();
 
         let subscriber_id = {
             let mut broadcast = self.broadcast.lock().await;
@@ -330,14 +293,12 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
 
         log::info!("stream opened subscriber={subscriber_id}");
 
-        let state = self.clone();
+        let state = self.0.clone();
 
         tokio::spawn(async move {
             loop {
                 match inbound.message().await {
                     Ok(Some(env)) => {
-                        let uid = env.transport_uid.clone();
-
                         log::info!(
                             "stream RX subscriber={} message={} group={} body={}",
                             subscriber_id,
@@ -346,29 +307,7 @@ impl felrax_bus_server::FelraxBus for Arc<AppState> {
                             body_kind(&env)
                         );
 
-                        let is_mls_commit = matches!(
-                            env.body.as_ref(),
-                            Some(envelope::Body::Mls(payload))
-                                if payload.kind
-                                    == MlsMessageKind::MlsCommit as i32
-                        );
-
-                        let ok = state.store_and_broadcast(env, Some(subscriber_id)).await;
-
-                        if is_mls_commit && !ok {
-                            log::warn!(
-                                "sending rejected MLS commit ack subscriber={} message={}",
-                                subscriber_id,
-                                short_binary_id(&uid)
-                            );
-
-                            let _ = response_tx.send(Envelope {
-                                version: Version::Version1 as i32,
-                                transport_uid: uuid::Uuid::new_v4().as_bytes()[..8].to_vec(),
-                                group_id: vec![0; 16],
-                                body: Some(envelope::Body::Ack(Ack { uid, ok: false })),
-                            });
-                        }
+                        state.store_and_broadcast(env, Some(subscriber_id)).await;
                     }
 
                     Ok(None) => {
@@ -483,7 +422,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::info!("Felrax bus server starting on {addr}");
 
     Server::builder()
-        .add_service(felrax_bus_server::FelraxBusServer::new(state))
+        .add_service(felrax_bus_server::FelraxBusServer::new(FelraxBusService(
+            state,
+        )))
         .serve(addr)
         .await?;
 
@@ -519,18 +460,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accepts_one_commit_per_next_group_epoch() {
+    async fn relays_commits_without_group_state() {
         let state = AppState::new();
 
         assert!(state.store_and_broadcast(mls_commit(4), None).await);
+        assert!(state.store_and_broadcast(mls_commit(4), None).await);
+        assert!(state.store_and_broadcast(mls_commit(6), None).await);
 
-        assert!(!state.store_and_broadcast(mls_commit(4), None).await);
-
-        assert!(!state.store_and_broadcast(mls_commit(6), None).await);
-
-        assert!(state.store_and_broadcast(mls_commit(5), None).await);
-
-        assert_eq!(state.store.lock().await.messages.len(), 2);
+        assert_eq!(state.store.lock().await.messages.len(), 3);
     }
 
     #[test]

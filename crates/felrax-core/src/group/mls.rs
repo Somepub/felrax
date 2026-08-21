@@ -615,7 +615,12 @@ mod tests {
             ),
             (
                 "remove",
-                EnvelopeBuilder::remove_feature_command(&identity, group_id, 2, "abc12345"),
+                EnvelopeBuilder::remove_features_command(
+                    &identity,
+                    group_id,
+                    2,
+                    (0..3).map(|index| format!("obj{index:08}")).collect(),
+                ),
             ),
             (
                 "pli",

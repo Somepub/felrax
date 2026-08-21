@@ -9,7 +9,7 @@ pub(super) fn online_tile_card(
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 82.0), Sense::click());
 
     let fill = if active {
-        theme.card
+        theme.primary_soft
     } else if response.hovered() {
         theme.card_hover
     } else {
@@ -33,11 +33,7 @@ pub(super) fn online_tile_card(
     ui.painter().rect_filled(
         icon_rect,
         R8,
-        if active {
-            Color32::from_rgb(232, 234, 236)
-        } else {
-            theme.input
-        },
+        if active { theme.primary } else { theme.input },
     );
     phosphor_icon(
         ui,
@@ -48,7 +44,7 @@ pub(super) fn online_tile_card(
             UiIcon::NetworkWeb
         },
         if active {
-            Color32::from_rgb(20, 23, 26)
+            theme.primary_text
         } else {
             theme.text_muted
         },

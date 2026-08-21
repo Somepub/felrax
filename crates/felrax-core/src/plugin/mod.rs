@@ -1,12 +1,15 @@
+mod geometry;
+mod group_commands;
+mod map_object_commands;
+mod observe;
+mod protocol;
+
 use crate::{
-    diagnostics::short_binary_id,
     dispatcher::DispatcherHandle,
     felrax_discovery::discovery_packet::Body,
-    felrax_message::{DiscoveryPayload, Envelope, Version, envelope},
     group::{GroupId, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::{
-        self,
         bus::{NetworkBus, PublishUpdate},
     },
     profile::ProfileStoreHandle,
@@ -14,7 +17,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use parking_lot::{Condvar, Mutex};
-use prost::Message as _;
+pub use protocol::*;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     sync::{
@@ -23,14 +26,6 @@ use std::{
     },
 };
 use web_time::{Duration, Instant};
-
-mod geometry;
-mod group_commands;
-mod map_object_commands;
-mod observe;
-mod protocol;
-
-pub use protocol::*;
 
 const MAX_SESSION_EVENTS: usize = 4_096;
 const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(30);
@@ -227,6 +222,10 @@ impl PluginHost {
         serde_json::to_vec(&event).ok()
     }
 
+    pub fn has_session(&self, session_id: u64) -> bool {
+        self.state.lock().sessions.contains_key(&session_id)
+    }
+
     pub fn wait_json(&self, session_id: u64, timeout: std::time::Duration) -> Option<Vec<u8>> {
         let (event_signal, observed) = {
             let mut state = self.state.lock();
@@ -283,6 +282,12 @@ impl PluginHost {
     pub(crate) fn maintain(&self) {
         self.refresh_publications();
         let now = time::now_ts().seconds.max(0) as u64;
+        #[cfg(not(test))]
+        {
+            let profile = self.profile_store.profile();
+            let profile = profile.read();
+            discovery::maintain_local(&profile.identity, &profile.groups, now);
+        }
         for request in discovery::retry_key_package_requests(now) {
             discovery::publish_packet(Body::KeyPackageRequest(request));
         }
@@ -524,44 +529,11 @@ impl PluginHost {
                 role,
             )?,
             PluginCommand::ListNearbyDevices => self.list_nearby_devices(&capabilities)?,
-            PluginCommand::CreateDiscoveryAnnouncement {
-                discovery_id,
-                display_name,
-                capabilities: device_capabilities,
-                expires_at,
-            } => self.create_discovery_announcement(
-                &capabilities,
-                discovery_id,
-                display_name,
-                device_capabilities,
-                expires_at,
-            )?,
             PluginCommand::AnnounceNearbyDevice { device } => {
                 self.announce_nearby_device(&capabilities, device)?
             }
             PluginCommand::RemoveNearbyDevice { discovery_id } => {
                 self.remove_nearby_device(&capabilities, discovery_id)?
-            }
-            PluginCommand::PublishDiscoveryPacket { packet_base64 } => {
-                require(&capabilities, capability::DISCOVERY)?;
-                let packet = BASE64
-                    .decode(packet_base64)
-                    .map_err(|error| plugin_error("invalidDiscoveryPacket", error.to_string()))?;
-                let payload_size = packet.len();
-                let envelope = Envelope {
-                    version: Version::Version1 as i32,
-                    transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
-                    group_id: vec![0; 16],
-                    body: Some(envelope::Body::Discovery(DiscoveryPayload { packet })),
-                };
-                log::debug!(
-                    "APP TX discovery=announcement message={} payload={}B env={}B",
-                    short_binary_id(&envelope.transport_uid),
-                    payload_size,
-                    envelope.encoded_len()
-                );
-                network::publish(envelope);
-                PluginResult::Accepted
             }
             PluginCommand::AcceptNearbyInvite { request } => {
                 self.accept_nearby_invite(&capabilities, request)?
@@ -580,18 +552,6 @@ impl PluginHost {
             PluginCommand::ListGroupPresence { id } => {
                 self.list_group_presence(&capabilities, id)?
             }
-            PluginCommand::CreateGroupPresence {
-                id,
-                capabilities: presence_capabilities,
-                app_version,
-                ttl_secs,
-            } => self.create_group_presence(
-                &capabilities,
-                id,
-                presence_capabilities,
-                app_version,
-                ttl_secs,
-            )?,
             PluginCommand::ObserveGroupPresence { presence } => {
                 self.observe_group_presence(&capabilities, presence)?
             }
