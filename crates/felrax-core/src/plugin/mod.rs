@@ -1,4 +1,5 @@
 use crate::{
+    diagnostics::short_binary_id,
     dispatcher::DispatcherHandle,
     felrax_discovery::discovery_packet::Body,
     felrax_message::{DiscoveryPayload, Envelope, Version, envelope},
@@ -13,6 +14,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use parking_lot::Mutex;
+use prost::Message as _;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     sync::Arc,
@@ -28,7 +30,7 @@ mod protocol;
 pub use protocol::*;
 
 const MAX_SESSION_EVENTS: usize = 4_096;
-const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(15);
+const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 struct PluginPolicy {
@@ -46,6 +48,8 @@ struct Session {
     presence: bool,
     discovery: bool,
     network_events: Option<crossbeam_channel::Receiver<Vec<u8>>>,
+    event_signal_tx: crossbeam_channel::Sender<()>,
+    event_signal_rx: crossbeam_channel::Receiver<()>,
     events: VecDeque<PluginEventEnvelope>,
     dropped: u64,
     connected_at: u64,
@@ -159,31 +163,58 @@ impl PluginHost {
     }
 
     pub fn poll_json(&self, session_id: u64) -> Option<Vec<u8>> {
-        self.refresh();
         let network_events = {
             let mut state = self.state.lock();
             let session = state.sessions.get_mut(&session_id)?;
             session.last_seen = now_seconds();
             session.last_seen_at = Instant::now();
-            if let Some(event) = session.events.pop_front() {
-                return serde_json::to_vec(&event).ok();
-            }
             session.network_events.clone()
         };
-        let receiver = network_events?;
-        self.network.flush_transport(session_id);
-        let bytes = receiver.try_recv().ok()?;
+        if let Some(receiver) = network_events {
+            self.network.flush_transport(session_id);
+            if let Ok(bytes) = receiver.try_recv() {
+                let event = {
+                    let mut state = self.state.lock();
+                    state.cursor = state.cursor.saturating_add(1);
+                    PluginEventEnvelope {
+                        cursor: state.cursor,
+                        event: PluginEvent::NetworkEnvelope {
+                            data_base64: BASE64.encode(bytes),
+                        },
+                    }
+                };
+                return serde_json::to_vec(&event).ok();
+            }
+        }
+
         let event = {
             let mut state = self.state.lock();
-            state.cursor = state.cursor.saturating_add(1);
-            PluginEventEnvelope {
-                cursor: state.cursor,
-                event: PluginEvent::NetworkEnvelope {
-                    data_base64: BASE64.encode(bytes),
-                },
-            }
+            let session = state.sessions.get_mut(&session_id)?;
+            let event = session.events.pop_front();
+            let _ = session.event_signal_rx.try_recv();
+            event?
         };
         serde_json::to_vec(&event).ok()
+    }
+
+    pub fn wait_json(&self, session_id: u64, timeout: std::time::Duration) -> Option<Vec<u8>> {
+        if let Some(event) = self.poll_json(session_id) {
+            return Some(event);
+        }
+
+        let event_signal = {
+            let mut state = self.state.lock();
+            let session = state.sessions.get_mut(&session_id)?;
+            session.last_seen = now_seconds();
+            session.last_seen_at = Instant::now();
+            session.event_signal_rx.clone()
+        };
+
+        if event_signal.recv_timeout(timeout).is_err() {
+            return None;
+        }
+
+        self.poll_json(session_id)
     }
 
     pub fn statuses(&self) -> Vec<PluginSessionStatus> {
@@ -208,17 +239,31 @@ impl PluginHost {
     }
 
     pub fn refresh(&self) {
+        self.refresh_observed_state();
+        self.maintain();
+    }
+
+    pub(crate) fn refresh_observed_state(&self) {
         self.refresh_groups();
         self.refresh_map_objects();
+    }
+
+    pub(crate) fn maintain(&self) {
         self.refresh_publications();
         let now = time::now_ts().seconds.max(0) as u64;
         for request in discovery::retry_key_package_requests(now) {
             discovery::publish_packet(Body::KeyPackageRequest(request));
         }
+        for invite in discovery::retry_outbound_invites(now) {
+            discovery::publish_packet(Body::Invite(invite));
+        }
+        for decision in discovery::retry_invite_decisions(now) {
+            discovery::publish_packet(Body::InviteDecision(decision));
+        }
     }
 
     fn handle(&self, request: PluginRequestEnvelope) -> PluginResponseEnvelope {
-        self.refresh();
+        self.maintain();
         let request_id = request.request_id.clone();
         let session_id = request.session_id;
         let result = match request.command {
@@ -291,6 +336,7 @@ impl PluginHost {
         let session_id = state.next_session_id;
         let connected_at = now_seconds();
         let connected_at_instant = Instant::now();
+        let (event_signal_tx, event_signal_rx) = crossbeam_channel::bounded(1);
         state.sessions.insert(
             session_id,
             Session {
@@ -302,6 +348,8 @@ impl PluginHost {
                 presence: false,
                 discovery: false,
                 network_events: None,
+                event_signal_tx,
+                event_signal_rx,
                 events: VecDeque::new(),
                 dropped: 0,
                 connected_at,
@@ -372,13 +420,17 @@ impl PluginHost {
                 session.groups = groups;
                 session.map_objects = map_objects;
                 if network && session.network_events.is_none() {
-                    session.network_events = Some(self.network.register_transport(session_id));
+                    session.network_events = Some(self.network.register_transport_with_wake(
+                        session_id,
+                        Some(session.event_signal_tx.clone()),
+                    ));
                 } else if !network && session.network_events.take().is_some() {
                     self.network.unregister_transport(session_id);
                 }
                 session.network = network;
                 session.presence = presence;
                 session.discovery = discovery;
+                let _ = session.event_signal_tx.try_send(());
                 PluginResult::Subscribed {
                     cursor,
                     groups: snapshot_groups,
@@ -457,12 +509,20 @@ impl PluginHost {
                 let packet = BASE64
                     .decode(packet_base64)
                     .map_err(|error| plugin_error("invalidDiscoveryPacket", error.to_string()))?;
-                network::publish(Envelope {
+                let payload_size = packet.len();
+                let envelope = Envelope {
                     version: Version::Version1 as i32,
                     transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
                     group_id: vec![0; 16],
                     body: Some(envelope::Body::Discovery(DiscoveryPayload { packet })),
-                });
+                };
+                log::debug!(
+                    "APP TX discovery=announcement message={} payload={}B env={}B",
+                    short_binary_id(&envelope.transport_uid),
+                    payload_size,
+                    envelope.encoded_len()
+                );
+                network::publish(envelope);
                 PluginResult::Accepted
             }
             PluginCommand::AcceptNearbyInvite { request } => {
@@ -596,6 +656,11 @@ impl PluginHost {
     }
 
     pub fn disconnect_plugin(&self, plugin_id: &str) {
+        self.disconnect_plugin_sessions(plugin_id);
+        self.state.lock().policies.remove(plugin_id);
+    }
+
+    pub fn disconnect_plugin_sessions(&self, plugin_id: &str) {
         let sessions = self
             .state
             .lock()
@@ -607,7 +672,6 @@ impl PluginHost {
         for session_id in sessions {
             self.disconnect(session_id);
         }
-        self.state.lock().policies.remove(plugin_id);
     }
 }
 

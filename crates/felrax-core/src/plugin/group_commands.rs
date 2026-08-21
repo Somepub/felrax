@@ -428,6 +428,8 @@ impl PluginHost {
                 "nearby invite owner signature is invalid",
             ));
         }
+        let invite_id = request.invite_id.clone();
+        let invited_group_id = request.group_id;
         let group = self.profile_store.edit(|profile| -> anyhow::Result<_> {
             let state = mls::join_group(&mut profile.identity, &request.welcome)?;
             if state.group_id != request.group_id {
@@ -450,9 +452,17 @@ impl PluginHost {
                 &profile.identity,
                 MemberRole::Member,
             ));
-            Ok(group.clone())
+            Ok((group.clone(), profile.identity.clone()))
         });
-        let group = group.map_err(|error| plugin_error("invalidInvite", error.to_string()))?;
+        let (group, identity) =
+            group.map_err(|error| plugin_error("invalidInvite", error.to_string()))?;
+        discovery::publish_invite_decision(
+            &identity,
+            &invite_id,
+            invited_group_id,
+            true,
+            time::now_ts().seconds.max(0) as u64,
+        );
         self.refresh_groups();
         Ok(PluginResult::Group {
             group: (&group).into(),

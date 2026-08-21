@@ -99,7 +99,10 @@ impl ToolbarMetrics {
 }
 
 impl MenuToolbar {
-    pub fn new(ui_state: UiStateHandle,#[cfg(not(target_arch = "wasm32"))] active_streams: usize) -> Self {
+    pub fn new(
+        ui_state: UiStateHandle,
+        #[cfg(not(target_arch = "wasm32"))] active_streams: usize,
+    ) -> Self {
         Self {
             ui_state,
             #[cfg(not(target_arch = "wasm32"))]

@@ -163,6 +163,7 @@ impl NetworkReceiver for MapController {
                         role,
                         status: MemberStatus::Active,
                         joined_at: member.joined_at,
+                        invite_id: None,
                         revoked_at: None,
                         last_seen: None,
                     });
@@ -245,7 +246,7 @@ impl NetworkReceiver for MapController {
                             .iter()
                             .collect::<std::collections::BTreeSet<_>>();
                         for member in group.members.values_mut() {
-                            if member.status == MemberStatus::Active
+                            if member.status != MemberStatus::Revoked
                                 && !roster.contains(&member.device_id)
                             {
                                 member.status = MemberStatus::Revoked;
@@ -260,8 +261,9 @@ impl NetworkReceiver for MapController {
                                     signing_public_key: [0; 32],
                                     encryption_public_key: [0; 32],
                                     role: MemberRole::Member,
-                                    status: MemberStatus::Active,
+                                    status: MemberStatus::Pending,
                                     joined_at: time::now_ts().seconds.max(0) as u64,
+                                    invite_id: None,
                                     revoked_at: None,
                                     last_seen: None,
                                 });
@@ -328,6 +330,17 @@ impl NetworkReceiver for MapController {
         let application = match application {
             Ok(application) => application,
             Err(error) => {
+                if matches!(
+                    error.downcast_ref::<mls_rs::error::MlsError>(),
+                    Some(mls_rs::error::MlsError::CantProcessMessageFromSelf)
+                ) {
+                    log::debug!(
+                        "Ignoring echoed/replayed local MLS application message={} group=\"{}\"",
+                        short_binary_id(&env.transport_uid),
+                        group_name
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
                 log::warn!(
                     "Dropping network message={} group=\"{}\" after MLS processing failure: {}",
                     short_binary_id(&env.transport_uid),

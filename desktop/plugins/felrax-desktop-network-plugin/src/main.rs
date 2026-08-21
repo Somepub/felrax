@@ -39,6 +39,12 @@ use tokio::sync::mpsc;
 static OBSERVED_DISCOVERY_IDS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
+#[derive(Clone)]
+struct SdkIngress {
+    normal: crossbeam_channel::Sender<Envelope>,
+    priority: crossbeam_channel::Sender<Envelope>,
+}
+
 fn observe_discovery_announcement(env: &Envelope) {
     let Some(envelope::Body::Discovery(payload)) = env.body.as_ref() else {
         return;
@@ -57,13 +63,18 @@ fn observe_discovery_announcement(env: &Envelope) {
     }
 }
 
-fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
+fn process_envelope(env: Envelope, to_sdk: &SdkIngress) {
     observe_discovery_announcement(&env);
     match env.body.as_ref() {
         Some(
             envelope::Body::Mls(_) | envelope::Body::ReplayStatus(_) | envelope::Body::Discovery(_),
         ) => {
-            if to_sdk.send(env).is_err() {
+            let sender = if matches!(env.body.as_ref(), Some(envelope::Body::Discovery(_))) {
+                &to_sdk.priority
+            } else {
+                &to_sdk.normal
+            };
+            if sender.send(env).is_err() {
                 log::error!("sdk receiver dropped");
             }
         }
@@ -91,6 +102,24 @@ fn short_message_id(bytes: &[u8]) -> String {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
+    )
+}
+
+fn envelope_summary(env: &Envelope) -> String {
+    let (kind, payload_bytes) = match env.body.as_ref() {
+        Some(envelope::Body::Mls(value)) => ("mls", value.encoded_len()),
+        Some(envelope::Body::Discovery(value)) => ("discovery", value.encoded_len()),
+        Some(envelope::Body::ReplayStatus(value)) => ("replay-status", value.encoded_len()),
+        Some(envelope::Body::Ack(value)) => ("ack", value.encoded_len()),
+        None => ("none", 0),
+    };
+    format!(
+        "id={} group={} type={} payload={}B env={}B",
+        short_message_id(&env.transport_uid),
+        short_message_id(&env.group_id),
+        kind,
+        payload_bytes,
+        env.encoded_len()
     )
 }
 
@@ -412,6 +441,7 @@ impl Sdk {
     }
 
     pub fn send(&mut self, env: &Envelope) -> Result<Envelope> {
+        log::debug!("PLUGIN→APP {}", envelope_summary(env));
         let mut buf = Vec::with_capacity(env.encoded_len());
         env.encode(&mut buf).context("failed to encode envelope")?;
 
@@ -492,6 +522,7 @@ impl Sdk {
 
 fn start_sdk_thread(
     cmd_rx: crossbeam_channel::Receiver<Envelope>,
+    priority_rx: crossbeam_channel::Receiver<Envelope>,
     to_grpc_tx: mpsc::UnboundedSender<Envelope>,
     connected_tx: mpsc::UnboundedSender<()>,
 ) {
@@ -503,6 +534,7 @@ fn start_sdk_thread(
             log::info!("sdk thread started");
             let mut sdk: Option<Sdk> = None;
             let mut pending: VecDeque<Envelope> = VecDeque::new();
+            let mut priority_pending: VecDeque<Envelope> = VecDeque::new();
 
             let mut backoff = Duration::from_millis(200);
             let backoff_max = Duration::from_secs(5);
@@ -510,6 +542,9 @@ fn start_sdk_thread(
             let mut discovery = DiscoveryPublisher::new();
 
             loop {
+                while let Ok(cmd) = priority_rx.try_recv() {
+                    priority_pending.push_back(cmd);
+                }
                 while let Ok(cmd) = cmd_rx.try_recv() {
                     pending.push_back(cmd);
                 }
@@ -542,11 +577,28 @@ fn start_sdk_thread(
                 let mut did_work = false;
 
                 if let Some(s) = sdk.as_mut() {
-                    while let Some(cmd) = pending.pop_front() {
+                    while let Some(cmd) = priority_pending.pop_front() {
                         match s.send(&cmd) {
                             Ok(_) => {
                                 did_work = true;
                             }
+                            Err(e) => {
+                                log::error!("sdk send failed: {:#}", e);
+                                priority_pending.push_front(cmd);
+                                sdk = None;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some(s) = sdk.as_mut() {
+                    for _ in 0..32 {
+                        let Some(cmd) = pending.pop_front() else {
+                            break;
+                        };
+                        match s.send(&cmd) {
+                            Ok(_) => did_work = true,
                             Err(e) => {
                                 log::error!("sdk send failed: {:#}", e);
                                 pending.push_front(cmd);
@@ -561,6 +613,7 @@ fn start_sdk_thread(
                     discovery.tick(s);
                     match s.poll() {
                         Ok(Some(SdkEvent::Network(evt))) => {
+                            log::debug!("APP→PLUGIN {}", envelope_summary(&evt));
                             if to_grpc_tx.send(evt).is_err() {
                                 log::error!("grpc receiver dropped");
                             }
@@ -585,7 +638,10 @@ fn start_sdk_thread(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,felrax_desktop_network_plugin=debug"),
+    )
+    .init();
 
     log::info!("desktop_network_plugin starting");
 
@@ -596,13 +652,18 @@ async fn main() -> Result<()> {
     }
 
     let (to_sdk_tx, to_sdk_rx) = bounded::<Envelope>(2_000);
+    let (priority_to_sdk_tx, priority_to_sdk_rx) = bounded::<Envelope>(256);
+    let sdk_ingress = SdkIngress {
+        normal: to_sdk_tx,
+        priority: priority_to_sdk_tx,
+    };
     let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
     let (sdk_connected_tx, mut sdk_connected_rx) = mpsc::unbounded_channel::<()>();
     let (grpc_connected_tx, mut grpc_connected_rx) = mpsc::unbounded_channel::<u64>();
     let history_syncing = Arc::new(AtomicBool::new(false));
     let pending_live = Arc::new(Mutex::new(std::collections::VecDeque::<Envelope>::new()));
 
-    start_sdk_thread(to_sdk_rx, from_sdk_tx, sdk_connected_tx);
+    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, from_sdk_tx, sdk_connected_tx);
 
     //let server_addr = "192.168.3.11:50051";
     let server_addr = "212.227.39.208:50051";
@@ -610,14 +671,17 @@ async fn main() -> Result<()> {
     let grpc = grpc::GrpcClient::start(
         server_addr,
         {
-            let to_sdk_tx = to_sdk_tx.clone();
+            let ingress = sdk_ingress.clone();
             let history_syncing = history_syncing.clone();
             let pending_live = pending_live.clone();
             move |env| {
-                if history_syncing.load(Ordering::SeqCst) {
+                log::debug!("GRPC→PLUGIN {}", envelope_summary(&env));
+                if matches!(env.body.as_ref(), Some(envelope::Body::Discovery(_))) {
+                    process_envelope(env, &ingress);
+                } else if history_syncing.load(Ordering::SeqCst) {
                     pending_live.lock().unwrap().push_back(env);
                 } else {
-                    process_envelope(env, &to_sdk_tx);
+                    process_envelope(env, &ingress);
                 }
             }
         },
@@ -672,17 +736,7 @@ async fn main() -> Result<()> {
                     log::warn!("sdk event channel closed");
                     break;
                 };
-                log::debug!(
-                    "Host outbound message={} body={}",
-                    short_message_id(&evt.transport_uid),
-                    match evt.body.as_ref() {
-                        Some(envelope::Body::Mls(_)) => "mls",
-                        Some(envelope::Body::ReplayStatus(_)) => "replay-status",
-                        Some(envelope::Body::Discovery(_)) => "discovery",
-                        Some(envelope::Body::Ack(_)) => "ack",
-                        None => "none",
-                    }
-                );
+                log::debug!("PLUGIN→GRPC {}", envelope_summary(&evt));
                 grpc.send(evt).await;
             }
         }
@@ -694,14 +748,14 @@ async fn main() -> Result<()> {
             && fetched_pair != Some(connection_pair)
         {
             let replay_id = replay_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            process_envelope(replay_status(true, 0), &to_sdk_tx);
+            process_envelope(replay_status(true, 0), &sdk_ingress);
             if cache_replayed_sdk_generation != sdk_generation {
                 if let Some(cache) = replay_cache.as_ref() {
                     replay_history(
                         grpc::ordered_replay(cache.snapshot.clone()),
                         replay_id,
                         replay_epoch.clone(),
-                        to_sdk_tx.clone(),
+                        sdk_ingress.clone(),
                     )
                     .await;
                 }
@@ -722,16 +776,16 @@ async fn main() -> Result<()> {
                         sync.replay,
                         replay_id,
                         replay_epoch.clone(),
-                        to_sdk_tx.clone(),
+                        sdk_ingress.clone(),
                     )
                     .await;
-                    finish_history_sync(&history_syncing, &pending_live, &to_sdk_tx);
-                    process_envelope(replay_status(false, sync.scanned), &to_sdk_tx);
+                    finish_history_sync(&history_syncing, &pending_live, &sdk_ingress);
+                    process_envelope(replay_status(false, sync.scanned), &sdk_ingress);
                 }
                 Err(e) => {
                     log::warn!("history refetch failed: {:#}", e);
-                    finish_history_sync(&history_syncing, &pending_live, &to_sdk_tx);
-                    process_envelope(replay_status(false, 0), &to_sdk_tx);
+                    finish_history_sync(&history_syncing, &pending_live, &sdk_ingress);
+                    process_envelope(replay_status(false, 0), &sdk_ingress);
                 }
             }
         }
@@ -742,7 +796,7 @@ async fn main() -> Result<()> {
 fn finish_history_sync(
     history_syncing: &AtomicBool,
     pending_live: &Mutex<std::collections::VecDeque<Envelope>>,
-    to_sdk_tx: &crossbeam_channel::Sender<Envelope>,
+    to_sdk_tx: &SdkIngress,
 ) {
     history_syncing.store(false, Ordering::SeqCst);
     let mut pending = pending_live.lock().unwrap();
@@ -755,7 +809,7 @@ async fn replay_history(
     messages: Vec<Envelope>,
     replay_id: u64,
     replay_epoch: Arc<AtomicU64>,
-    to_sdk_tx: crossbeam_channel::Sender<Envelope>,
+    to_sdk_tx: SdkIngress,
 ) {
     for page in messages.chunks(100) {
         if replay_epoch.load(Ordering::SeqCst) != replay_id {

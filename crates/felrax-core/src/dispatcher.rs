@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::short_binary_id,
-    felrax_message::Envelope,
+    felrax_message::{Envelope, envelope},
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
@@ -26,12 +26,24 @@ pub enum DispatcherEvent {
 #[derive(Clone)]
 pub struct DispatcherHandle {
     tx: Sender<DispatcherEvent>,
+    priority_tx: Sender<DispatcherEvent>,
     runtime_waker: RuntimeWaker,
 }
 
 impl DispatcherHandle {
     pub fn dispatch(&self, event: DispatcherEvent) -> bool {
-        let accepted = self.tx.send(event).is_ok();
+        let sender = if matches!(
+            &event,
+            DispatcherEvent::Network(Envelope {
+                body: Some(envelope::Body::Discovery(_)),
+                ..
+            })
+        ) {
+            &self.priority_tx
+        } else {
+            &self.tx
+        };
+        let accepted = sender.send(event).is_ok();
         if accepted {
             self.wake_runtime();
         }
@@ -92,18 +104,25 @@ impl DispatcherHandle {
 pub struct Dispatcher {
     handle: DispatcherHandle,
     rx: Receiver<DispatcherEvent>,
+    priority_rx: Receiver<DispatcherEvent>,
     controller: MapController,
 }
 
 impl Dispatcher {
     pub fn new(controller: MapController) -> Self {
         let (tx, rx) = crossbeam_channel::bounded(8_192);
+        let (priority_tx, priority_rx) = crossbeam_channel::bounded(1_024);
 
         let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
 
         Self {
-            handle: DispatcherHandle { tx, runtime_waker },
+            handle: DispatcherHandle {
+                tx,
+                priority_tx,
+                runtime_waker,
+            },
             rx,
+            priority_rx,
             controller,
         }
     }
@@ -137,7 +156,7 @@ impl Dispatcher {
     }
 
     pub fn has_queued(&self) -> bool {
-        !self.rx.is_empty()
+        !self.priority_rx.is_empty() || !self.rx.is_empty()
     }
 
     pub fn has_local_restore(&self) -> bool {
@@ -181,7 +200,8 @@ impl Dispatcher {
         let started = web_time::Instant::now();
 
         for _ in 0..limit {
-            let Ok(event) = self.rx.try_recv() else {
+            let event = self.priority_rx.try_recv().or_else(|_| self.rx.try_recv());
+            let Ok(event) = event else {
                 break;
             };
             let current = self.process(map, event)?;

@@ -1,5 +1,6 @@
 use crate::{
     dispatcher::DispatcherHandle,
+    envelope::random_object_id,
     felrax_message::{Feature, MilGraphic, Point, feature::Geom},
     map::{
         controller::{FeatureInput, InteractionInput},
@@ -180,7 +181,7 @@ pub fn finish_graphic_placement(
     };
     dispatcher.dispatch_feature(FeatureInput::Add {
         feature: Feature {
-            uid: crate::envelope::random_object_id(),
+            uid: random_object_id(),
             pos: Some(first_point),
             geom: Some(Geom::Milgraphic(MilGraphic {
                 sidc,

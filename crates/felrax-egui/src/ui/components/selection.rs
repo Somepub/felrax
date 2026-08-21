@@ -1,5 +1,5 @@
 use super::tokens::*;
-use super::{UiIcon, UiTheme, phosphor_icon};
+use super::{ButtonContent, ButtonVariant, ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, Debug)]
@@ -113,74 +113,20 @@ impl ComponentSelection {
         active: bool,
     ) -> bool {
         let (rect, _) = ui.allocate_exact_size(vec2(chip.width, chip.height), Sense::hover());
-        let response = ui.interact(rect, Id::new(id), Sense::click());
-
-        let fill = if active {
-            theme.primary
-        } else if response.hovered() {
-            theme.secondary_hover
-        } else {
-            theme.secondary
-        };
-
-        let text = if active {
-            theme.primary_text
-        } else {
-            theme.text
-        };
-
-        let stroke = if active {
-            Stroke::new(SW, theme.primary)
-        } else {
-            Stroke::new(SW, theme.border)
-        };
-
-        ui.painter().rect_filled(rect, R8, fill);
-
-        ui.painter()
-            .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
-
-        let icon_color = if icon == UiIcon::MilSymbolInfantry {
-            if active {
-                theme.primary_text
-            } else {
-                theme.text
-            }
-        } else {
-            text
-        };
-        phosphor_icon(
+        ComponentButtons::button(
             ui,
-            pos2(rect.left() + S16, rect.center().y),
-            icon,
-            icon_color,
-            FS,
-        );
-
-        let text_rect = Rect::from_min_max(
-            pos2(rect.left() + 36.0, rect.top()),
-            pos2(rect.right() - S8, rect.bottom()),
-        );
-
-        if text_rect.width() > 0.0 {
-            let galley = ui.painter().layout(
-                label.to_owned(),
-                FontId::proportional(FS),
-                text,
-                text_rect.width(),
-            );
-
-            let text_pos = pos2(
-                text_rect.left(),
-                text_rect.center().y - galley.size().y * 0.5,
-            );
-
-            ui.painter()
-                .with_clip_rect(text_rect)
-                .galley(text_pos, galley, text);
-        }
-
-        response.clicked()
+            rect,
+            theme,
+            label,
+            Id::new(id),
+            if active {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonContent::IconLeading(icon),
+            true,
+        )
     }
 
     fn segment_button(
@@ -192,37 +138,19 @@ impl ComponentSelection {
         label: &str,
         active: bool,
     ) -> bool {
-        let response = ui.interact(rect, id, Sense::click());
-
-        let fill = if active {
-            theme.primary
-        } else if response.hovered() {
-            theme.secondary_hover
-        } else {
-            Color32::TRANSPARENT
-        };
-
-        let text = if active {
-            theme.primary_text
-        } else {
-            theme.text_muted
-        };
-
-        ui.painter().rect_filled(rect, R7, fill);
-
-        let text_pos = pos2(rect.center().x - S8, rect.center().y);
-        let icon_pos = pos2(text_pos.x - 24.0, rect.center().y);
-
-        phosphor_icon(ui, icon_pos, icon, text, FM);
-
-        ui.painter().text(
-            text_pos,
-            Align2::LEFT_CENTER,
+        ComponentButtons::button(
+            ui,
+            rect,
+            theme,
             label,
-            FontId::proportional(FM),
-            text,
-        );
-
-        response.clicked()
+            id,
+            if active {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Ghost
+            },
+            ButtonContent::IconLeading(icon),
+            true,
+        )
     }
 }

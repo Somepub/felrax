@@ -2,7 +2,7 @@ use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
-        CompactMilGraphic, CompactPoint, Envelope, Feature, MlsMessageKind, MlsPayload,
+        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
         MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeature, Rgba, SendChatMessage,
         StreamAnnounce, Style, UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal,
         command::Cmd, compact_feature, envelope::Body, feature::Geom,
@@ -313,12 +313,10 @@ pub fn expand_feature(feature: CompactFeature) -> Feature {
         compact_feature::Geom::Circle(value) => Geom::Circle(value),
         compact_feature::Geom::Text(value) => Geom::Text(value),
         compact_feature::Geom::Milsymbol(value) => Geom::Milsymbol(value),
-        compact_feature::Geom::Milgraphic(value) => {
-            Geom::Milgraphic(crate::felrax_message::MilGraphic {
-                sidc: value.sidc,
-                control_points: value.control_points.into_iter().map(expand_point).collect(),
-            })
-        }
+        compact_feature::Geom::Milgraphic(value) => Geom::Milgraphic(MilGraphic {
+            sidc: value.sidc,
+            control_points: value.control_points.into_iter().map(expand_point).collect(),
+        }),
         compact_feature::Geom::PhosphorIcon(value) => Geom::PhosphorIcon(value),
     });
     Feature {

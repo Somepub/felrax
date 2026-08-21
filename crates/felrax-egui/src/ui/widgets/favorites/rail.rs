@@ -273,13 +273,15 @@ impl SmartSidebar {
                         });
                         ui.add_space(S4);
 
-                        if ui
-                            .add_sized(
-                                [settings.rail_width, 24.0],
-                                Button::new(if selection_mode { "Cancel" } else { "Close" }),
-                            )
-                            .clicked()
-                        {
+                        let (button_rect, _) = ui.allocate_exact_size(
+                            vec2(settings.rail_width, 28.0), Sense::hover(),
+                        );
+                        if ComponentButtons::button(
+                            ui, button_rect, theme,
+                            if selection_mode { "Cancel" } else { "Close" },
+                            self.id.with("close"), ButtonVariant::Secondary,
+                            ButtonContent::Text, true,
+                        ) {
                             ui.ctx().data_mut(|data| data.insert_temp(open_id, false));
                             selection.clicked = true;
                             selection.open_changed = true;

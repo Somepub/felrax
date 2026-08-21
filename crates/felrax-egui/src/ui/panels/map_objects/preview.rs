@@ -121,7 +121,7 @@ pub(crate) fn paint_object_preview(
                     );
                 }
                 Some(Geom::PhosphorIcon(icon)) => {
-                    crate::ui::components::paint_named_phosphor_icon(
+                    paint_named_phosphor_icon(
                         ui,
                         rect.center(),
                         &icon.name,

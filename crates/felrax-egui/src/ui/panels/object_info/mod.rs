@@ -6,8 +6,8 @@ use details::*;
 
 use crate::ui::{
     components::{
-        ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentLayout,
-        PanelShell, SectionHeader, UiIcon, UiTheme,
+        ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
+        ComponentIcons, ComponentLayout, PanelShell, SectionHeader, UiIcon, UiTheme, tokens::*,
     },
     format::{format_sidc, short_object_id},
     state::{Panel, UiStateHandle},

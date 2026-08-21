@@ -51,6 +51,17 @@ impl FpsCounter {
 
         let text = format!("{} fps", self.current_fps);
 
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let (min_width, font_size, horizontal_padding, radius) = (
+            FPS_MIN_W_COMPACT,
+            FPS_FONT_COMPACT,
+            FPS_PADDING_COMPACT,
+            FPS_RADIUS_COMPACT,
+        );
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        let (min_width, font_size, horizontal_padding, radius) =
+            (FPS_MIN_W, FS, FPS_PADDING, FPS_RADIUS);
+
         ui.ctx().request_repaint();
 
         Area::new(Id::new("fps_counter"))
@@ -63,14 +74,14 @@ impl FpsCounter {
             .show(ui.ctx(), |ui| {
                 Frame::new()
                     .fill(theme.fps_bg)
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(8, 3))
+                    .corner_radius(CornerRadius::same(radius))
+                    .inner_margin(Margin::symmetric(horizontal_padding, 2))
                     .show(ui, |ui| {
-                        ui.set_min_width(72.0);
+                        ui.set_min_width(min_width);
                         ui.label(
                             RichText::new(text)
                                 .color(theme.fps_text)
-                                .size(FS)
+                                .size(font_size)
                                 .monospace(),
                         );
                     });

@@ -3,16 +3,11 @@ package ee.felrax.android
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
-import android.os.Process
 import android.util.Log
 
 /**
- * Watches task removal from a process that NativeActivity cannot block.
- *
- * winit supports one event loop per process. Some Android builds time out the
- * main NativeActivity during a recent-apps dismissal and retain that unusable
- * process because the location service is still active. Resetting the main
- * process here guarantees that the next launcher tap starts a fresh event loop.
+ * Compatibility shell for older installs. Task removal must not kill Felrax:
+ * the foreground service is expected to continue when its UI card is dismissed.
  */
 class FelraxTaskWatchService : Service() {
     private var mainPid = -1
@@ -25,12 +20,8 @@ class FelraxTaskWatchService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.i(TAG, "Felrax task removed; resetting main pid=$mainPid")
-        val pid = mainPid
+        Log.i(TAG, "Felrax task removed; foreground runtime remains active")
         stopSelf()
-        if (pid > 0 && pid != Process.myPid()) {
-            Process.killProcess(pid)
-        }
         super.onTaskRemoved(rootIntent)
     }
 

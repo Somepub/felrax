@@ -4,8 +4,8 @@ mod preview;
 use crate::ui::widgets::{Confirmation, ConfirmationResult};
 use crate::ui::{
     components::{
-        ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentMedia,
-        ComponentPanelControls, PanelShell, UiIcon, UiTheme,
+        BulkAction, ComponentButtons, ComponentIcons, ComponentMedia, ComponentPanelControls,
+        PanelShell, UiIcon, UiTheme, paint_named_phosphor_icon,
     },
     format::short_object_id,
     state::{Panel, UiStateHandle},
@@ -171,12 +171,7 @@ impl MapObjectsPanel {
             .filter(|info| is_drawing(info))
             .collect::<Vec<_>>();
         let total_items = pli.len() + markers.len() + drawings.len();
-        let feature_bytes = objects
-            .iter()
-            .filter_map(|info| {
-                matches!(info.payload, MapObjectPayload::Feature(_)).then_some(info.encoded_size)
-            })
-            .sum::<usize>();
+        let feature_bytes = objects.iter().map(|info| info.encoded_size).sum::<usize>();
         let deletable_uids = objects
             .iter()
             .filter(|info| !matches!(info.payload, MapObjectPayload::SelfMarker(_)))
@@ -194,7 +189,7 @@ impl MapObjectsPanel {
         let request_delete = Cell::new(false);
 
         let response = PanelShell::new("map_objects_panel")
-            .title("Overlay Manager")
+            .title("Overlay")
             .subtitle(subtitle)
             .icon(UiIcon::Stack)
             .show_with_header_actions(
@@ -257,20 +252,21 @@ impl MapObjectsPanel {
                     if deleting.get() {
                         let all_selected = !deletable_uids.is_empty()
                             && deletable_uids.iter().all(|uid| selected.contains(uid));
-                        let mut select_all = all_selected;
-                        if ui
-                            .checkbox(
-                                &mut select_all,
-                                format!("Select all ({})", deletable_uids.len()),
-                            )
-                            .changed()
-                        {
-                            if select_all {
-                                selected.extend(deletable_uids.iter().cloned());
-                            } else {
-                                selected.clear();
+                        ui.vertical_centered(|ui| {
+                            if ComponentButtons::select_all_button(
+                                ui,
+                                theme,
+                                all_selected,
+                                deletable_uids.len(),
+                                Id::new("map_objects_select_all"),
+                            ) {
+                                if !all_selected {
+                                    selected.extend(deletable_uids.iter().cloned());
+                                } else {
+                                    selected.clear();
+                                }
                             }
-                        }
+                        });
                         ui.add_space(8.0);
                     }
 
@@ -350,46 +346,21 @@ impl MapObjectsPanel {
                     });
                     if deleting.get() {
                         ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            let gap = 8.0;
-                            let button_width = ((ui.available_width() - gap) * 0.5).max(72.0);
-                            let (cancel_rect, _) =
-                                ui.allocate_exact_size(vec2(button_width, 38.0), Sense::hover());
-                            if ComponentButtons::button(
-                                ui,
-                                cancel_rect,
-                                theme,
-                                "Cancel",
-                                Id::new("map_objects_delete_cancel"),
-                                ButtonVariant::Secondary,
-                                ButtonContent::Text,
-                                true,
-                            ) {
+                        match ComponentButtons::bulk_action_row(
+                            ui,
+                            theme,
+                            selected.len(),
+                            Id::new("map_objects_bulk"),
+                        ) {
+                            BulkAction::Cancel => {
                                 deleting.set(false);
                                 selected.clear();
                             }
-                            ui.add_space(gap);
-                            let count = selected.len();
-                            let (delete_rect, _) =
-                                ui.allocate_exact_size(vec2(button_width, 38.0), Sense::hover());
-                            if ComponentButtons::button(
-                                ui,
-                                delete_rect,
-                                theme,
-                                &format!("Delete {count}"),
-                                Id::new("map_objects_delete_confirm"),
-                                if count > 0 {
-                                    ButtonVariant::Danger
-                                } else {
-                                    ButtonVariant::Secondary
-                                },
-                                ButtonContent::IconLeading(UiIcon::Trash),
-                                count > 0,
-                            ) {
+                            BulkAction::Delete => {
                                 request_delete.set(true);
                             }
-                        });
+                            BulkAction::None => {}
+                        }
                     }
                 },
             );

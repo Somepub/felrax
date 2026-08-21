@@ -30,6 +30,9 @@ class FelraxBusClient private constructor(
     fun pollPluginEvent(sessionId: Long): String? =
         bus.pollPluginEvent(busHandle, sessionId)?.toString(Charsets.UTF_8)
 
+    fun waitPluginEvent(sessionId: Long, timeoutMillis: Long): String? =
+        bus.waitPluginEvent(busHandle, sessionId, timeoutMillis)?.toString(Charsets.UTF_8)
+
     companion object {
         private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 

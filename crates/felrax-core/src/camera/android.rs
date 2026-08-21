@@ -1,4 +1,8 @@
-use crate::group::GroupId;
+use crate::{
+    camera::push_preview_nal,
+    group::GroupId,
+    platform::jni::{find_app_class, with_activity},
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -378,7 +382,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_pushPreviewNal(
         Ok(v) => v,
         Err(_) => return,
     };
-    crate::camera::push_preview_nal(bytes);
+    push_preview_nal(bytes);
 }
 
 #[cfg(target_os = "android")]
@@ -525,8 +529,8 @@ pub fn stop_capture(mode: &str) {
 
 #[cfg(target_os = "android")]
 fn call_capture(method: &str, args: Option<(&str, &str)>) -> Result<(), String> {
-    crate::platform::jni::with_activity(|env, activity| {
-        let class = crate::platform::jni::find_app_class(env, "ee.felrax.android.CameraCapture")?;
+    with_activity(|env, activity| {
+        let class = find_app_class(env, "ee.felrax.android.CameraCapture")?;
         match args {
             Some((uid_or_mode, mode)) if method == "start" => {
                 let mode_jstr = env.new_string(mode).map_err(|e| format!("{e:?}"))?;

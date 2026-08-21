@@ -11,6 +11,7 @@ use mls_rs::{
         SigningIdentity,
         basic::{BasicCredential, BasicIdentityProvider},
     },
+    time::MlsTime,
 };
 use mls_rs_core::{
     crypto::HpkeSecretKey,
@@ -240,8 +241,13 @@ pub fn create_group(identity: &mut Identity, group_id: u128) -> anyhow::Result<u
 pub fn generate_key_package(identity: &mut Identity) -> anyhow::Result<Vec<u8>> {
     let storage = MlsStorage::new(identity.mls_storage.clone());
     let client = client(identity, storage.clone())?;
-    let key_package =
-        client.generate_key_package_message(Default::default(), Default::default(), None)?;
+    let now = MlsTime::now().seconds_since_epoch();
+    let not_before = MlsTime::from(now.saturating_sub(60));
+    let key_package = client.generate_key_package_message(
+        Default::default(),
+        Default::default(),
+        Some(not_before),
+    )?;
     let bytes = key_package.to_bytes()?;
     drop(client);
     identity.mls_storage = storage.snapshot();

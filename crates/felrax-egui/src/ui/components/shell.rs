@@ -356,12 +356,15 @@ impl PanelShell {
                 self.id.with("close"),
             )
         } else {
-            ComponentButtons::icon_button(
+            ComponentButtons::button(
                 &mut header_ui,
                 close_rect,
                 theme,
-                UiIcon::Close,
+                "",
                 self.id.with("close"),
+                super::ButtonVariant::Secondary,
+                super::ButtonContent::IconOnly(UiIcon::Close),
+                true,
             )
         }
     }

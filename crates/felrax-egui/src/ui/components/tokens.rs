@@ -43,7 +43,10 @@ pub(crate) const FL: f32 = 16.0;
 pub(crate) const FMONO: f32 = 10.0;
 pub(crate) const FMS: f32 = 12.5;
 pub(crate) const FHEADER: f32 = 15.0;
+pub(crate) const F8: f32 = 8.0;
 pub(crate) const F9: f32 = 9.0;
+pub(crate) const F10: f32 = 10.0;
+pub(crate) const F11: f32 = 11.0;
 pub(crate) const F13: f32 = 13.0;
 pub(crate) const HEADER_ICON: f32 = 15.0;
 pub(crate) const SHIELD_ICON: f32 = 15.0;
@@ -52,7 +55,17 @@ pub(crate) const FXL: f32 = 18.0;
 pub(crate) const SW: f32 = 1.0;
 pub(crate) const S2: f32 = 2.0;
 
-// Map overlays and object chooser.
+pub(crate) const BUTTON_H_COMPACT: f32 = 28.0;
+pub(crate) const BUTTON_H_REGULAR: f32 = 34.0;
+pub(crate) const BUTTON_H_LARGE: f32 = 40.0;
+pub(crate) const FPS_MIN_W_COMPACT: f32 = 44.0;
+pub(crate) const FPS_MIN_W: f32 = 72.0;
+pub(crate) const FPS_FONT_COMPACT: f32 = F9;
+pub(crate) const FPS_PADDING_COMPACT: i8 = 5;
+pub(crate) const FPS_PADDING: i8 = 8;
+pub(crate) const FPS_RADIUS_COMPACT: u8 = 7;
+pub(crate) const FPS_RADIUS: u8 = 10;
+
 pub(crate) const MAP_SELECTION_HALO_W: f32 = 5.0;
 pub(crate) const MAP_SELECTION_STROKE_W: f32 = 2.0;
 pub(crate) const MAP_POINT_SELECTION_HALO_W: f32 = 6.0;
@@ -73,24 +86,20 @@ pub(crate) const MAP_CHOOSER_PREVIEW_SIZE: f32 = 42.0;
 pub(crate) const MAP_CHOOSER_PREVIEW_BORDER_W: f32 = 1.5;
 pub(crate) const MAP_CHOOSER_BADGE_SIZE: (f32, f32) = (38.0, 17.0);
 
-/// Stable avatar palette colors (background, text, ring).
 pub(crate) const AVATAR_PALETTES: [(Color32, Color32, Color32); 3] = [
-    // primary / green
     (
-        Color32::from_rgba_premultiplied(235, 184, 100, 50),
+        Color32::from_rgba_premultiplied(46, 36, 20, 50),
         Color32::from_rgb(235, 184, 100),
-        Color32::from_rgba_premultiplied(235, 184, 100, 60),
+        Color32::from_rgba_premultiplied(55, 43, 24, 60),
     ),
-    // sky
     (
-        Color32::from_rgba_premultiplied(56, 189, 248, 50),
+        Color32::from_rgba_premultiplied(11, 37, 49, 50),
         Color32::from_rgb(56, 189, 248),
-        Color32::from_rgba_premultiplied(56, 189, 248, 60),
+        Color32::from_rgba_premultiplied(13, 44, 58, 60),
     ),
-    // amber
     (
-        Color32::from_rgba_premultiplied(251, 191, 36, 50),
+        Color32::from_rgba_premultiplied(49, 37, 7, 50),
         Color32::from_rgb(251, 191, 36),
-        Color32::from_rgba_premultiplied(251, 191, 36, 60),
+        Color32::from_rgba_premultiplied(59, 45, 8, 60),
     ),
 ];

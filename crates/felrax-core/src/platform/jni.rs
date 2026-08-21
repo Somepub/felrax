@@ -68,8 +68,18 @@ pub fn with_env<R>(f: impl for<'a> FnOnce(&mut JNIEnv<'a>) -> JniResult<R>) -> J
     let mut env = vm
         .attach_current_thread()
         .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
+
+    env.push_local_frame(64)
+        .map_err(|e| format!("push_local_frame failed: {e:?}"))?;
     let result = f(&mut env);
     clear_pending_exception(&mut env);
+
+    let pop_result = unsafe { env.pop_local_frame(&JObject::null()) };
+    if result.is_ok() {
+        if let Err(error) = pop_result {
+            return Err(format!("pop_local_frame failed: {error:?}"));
+        }
+    }
     result
 }
 

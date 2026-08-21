@@ -10,27 +10,16 @@ use felrax_core::{
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
-    MapBuilder,
-    control::UserEventHandler,
-    layer::raster_tile_layer::RasterTileLayerBuilder,
+    MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
 use galileo_egui::InitBuilder;
-use std::{
-    cell::RefCell,
-    path::PathBuf,
-    rc::Rc,
-};
-use wasm_bindgen::{
-    JsCast,
-    closure::Closure,
-    prelude::*,
-};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
 fn start_runtime_loop(runtime: WasmRuntime) {
     let runtime = Rc::new(RefCell::new(runtime));
 
-    let callback: Rc<RefCell<Option<Closure<dyn FnMut()>>>> =
-        Rc::new(RefCell::new(None));
+    let callback: Rc<RefCell<Option<Closure<dyn FnMut()>>>> = Rc::new(RefCell::new(None));
 
     let callback_for_loop = callback.clone();
     let runtime_for_loop = runtime.clone();
@@ -70,16 +59,12 @@ pub fn start_map() -> Result<(), JsValue> {
 
     let _ = init_fonts();
 
-    let platform = init_platform_wasm(PlatformConfig::default())
-        .map_err(|err| JsValue::from_str(&err))?;
+    let platform =
+        init_platform_wasm(PlatformConfig::default()).map_err(|err| JsValue::from_str(&err))?;
 
     let mut tile = RasterTileLayerBuilder::new_osm()
         .build()
-        .map_err(|err| {
-            JsValue::from_str(&format!(
-                "failed to create OSM tile layer: {err}"
-            ))
-        })?;
+        .map_err(|err| JsValue::from_str(&format!("failed to create OSM tile layer: {err}")))?;
 
     tile.set_fade_in_duration(web_time::Duration::ZERO);
 
@@ -92,8 +77,7 @@ pub fn start_map() -> Result<(), JsValue> {
     let shared_map = map.into_shared();
 
     let (runtime, handle) =
-        WasmRuntime::start(platform, shared_map.clone())
-            .map_err(|err| JsValue::from_str(&err))?;
+        WasmRuntime::start(platform, shared_map.clone()).map_err(|err| JsValue::from_str(&err))?;
 
     let core_state = handle.map_state();
     let renderer_handle = handle.renderer();
@@ -111,10 +95,7 @@ pub fn start_map() -> Result<(), JsValue> {
     };
 
     let handlers: Vec<Box<dyn UserEventHandler>> = vec![
-        Box::new(create_draw_handler(
-            dispatcher_handle.clone(),
-            drawing,
-        )),
+        Box::new(create_draw_handler(dispatcher_handle.clone(), drawing)),
         Box::new(create_graphic_handler(
             dispatcher_handle.clone(),
             graphic_meta,
@@ -154,9 +135,7 @@ pub fn start_map() -> Result<(), JsValue> {
         })
         .init()
         .map_err(|err| {
-            JsValue::from_str(&format!(
-                "failed to start Felrax WASM application: {err:?}"
-            ))
+            JsValue::from_str(&format!("failed to start Felrax WASM application: {err:?}"))
         })?;
 
     Ok(())

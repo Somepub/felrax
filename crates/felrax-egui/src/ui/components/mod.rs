@@ -16,7 +16,7 @@ mod theme;
 pub(crate) mod tokens;
 mod windows;
 
-pub use buttons::{ButtonContent, ButtonVariant, ComponentButtons};
+pub use buttons::{BulkAction, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons};
 pub use display::{ComponentDisplay, EmptyStateContent, PillState};
 pub use icons::{ComponentIcons, UiIcon, paint_named_phosphor_icon, phosphor_icon};
 pub use inputs::{ComponentInputs, InputKind, InputWidth, TextInputSpec};

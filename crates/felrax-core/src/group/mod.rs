@@ -13,6 +13,17 @@ pub mod presence;
 pub type GroupId = u128;
 pub const UNSET: GroupId = 0;
 pub const GROUP_ID_LEN: usize = 16;
+pub const GROUP_NAME_MAX_CHARS: usize = 48;
+
+pub fn validate_group_name(name: &str) -> anyhow::Result<&str> {
+    let name = name.trim();
+    anyhow::ensure!(!name.is_empty(), "group name cannot be empty");
+    anyhow::ensure!(
+        name.chars().count() <= GROUP_NAME_MAX_CHARS,
+        "group name cannot exceed {GROUP_NAME_MAX_CHARS} characters"
+    );
+    Ok(name)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +43,7 @@ impl MemberRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MemberStatus {
+    Pending,
     Active,
     Revoked,
 }
@@ -39,16 +51,23 @@ pub enum MemberStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupMember {
+    #[serde(alias = "device_id")]
     pub device_id: String,
+    #[serde(alias = "display_name")]
     pub display_name: String,
+    #[serde(alias = "signing_public_key")]
     pub signing_public_key: [u8; 32],
+    #[serde(alias = "encryption_public_key")]
     pub encryption_public_key: [u8; 32],
     pub role: MemberRole,
     pub status: MemberStatus,
+    #[serde(alias = "joined_at")]
     pub joined_at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "invite_id", skip_serializing_if = "Option::is_none")]
+    pub invite_id: Option<String>,
+    #[serde(default, alias = "revoked_at", skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "last_seen", skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
 }
 
@@ -62,6 +81,7 @@ impl GroupMember {
             role,
             status: MemberStatus::Active,
             joined_at: now_ts().seconds.max(0) as u64,
+            invite_id: None,
             revoked_at: None,
             last_seen: None,
         }
@@ -225,6 +245,22 @@ pub mod group_id_serde {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_member_accepts_persisted_snake_case_fields() {
+        let identity = Identity::generate();
+        let value = serde_json::json!({
+            "device_id": identity.device_id(),
+            "display_name": identity.callsign,
+            "signing_public_key": identity.signing_public_key(),
+            "encryption_public_key": identity.encryption_public_key(),
+            "role": "member",
+            "status": "active",
+            "joined_at": 1
+        });
+        let member: GroupMember = serde_json::from_value(value).unwrap();
+        assert_eq!(member.device_id, identity.device_id());
+    }
 
     #[test]
     fn groups_with_same_name_still_have_independent_ids() {

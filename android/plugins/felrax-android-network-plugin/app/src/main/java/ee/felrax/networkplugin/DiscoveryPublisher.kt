@@ -198,7 +198,7 @@ internal class DiscoveryPublisher(
     }
 
     private companion object {
-        const val TAG = "felrax-network"
+        const val TAG = "felrax-plugin-network"
         const val MIN_RESPONSE_INTERVAL_MILLIS = 30_000L
     }
 }

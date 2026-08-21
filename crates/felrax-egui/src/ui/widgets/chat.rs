@@ -1,5 +1,8 @@
 use crate::ui::components::tokens::*;
-use crate::ui::components::{ComponentInputs, ComponentWindows, FloatingWindowSpec, UiTheme};
+use crate::ui::components::{
+    ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentWindows,
+    FloatingWindowSpec, UiIcon, UiTheme,
+};
 use eframe::egui::{
     Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, pos2,
 };
@@ -154,9 +157,18 @@ impl Chat {
                 },
             );
 
-            let send_clicked = ui
-                .add_sized(Vec2::new(30.0, 30.0), eframe::egui::Button::new("➤"))
-                .clicked();
+            let (send_rect, _) =
+                ui.allocate_exact_size(Vec2::new(30.0, 30.0), eframe::egui::Sense::hover());
+            let send_clicked = ComponentButtons::button(
+                ui,
+                send_rect,
+                theme,
+                "",
+                Id::new("chat_send"),
+                ButtonVariant::Primary,
+                ButtonContent::IconOnly(UiIcon::Send),
+                true,
+            );
 
             let enter_pressed = ui.input(|input| input.key_pressed(eframe::egui::Key::Enter));
 

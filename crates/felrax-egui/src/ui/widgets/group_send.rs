@@ -1,5 +1,8 @@
 use crate::ui::{
-    components::{ComponentIcons, UiIcon, UiTheme, tokens::*},
+    components::{
+        ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
+        ComponentIcons, UiIcon, UiTheme, tokens::*,
+    },
     state::UiStateHandle,
 };
 use eframe::egui::{
@@ -115,7 +118,16 @@ impl GroupSendWidget {
                                             .color(theme.text_muted),
                                     );
                                     ui.add_space(S12);
-                                    if ui.button("Open Groups").clicked() {
+                                    if ComponentButtons::action_button(
+                                        ui,
+                                        theme,
+                                        "Open Groups",
+                                        Id::new("group_send_open_groups"),
+                                        ButtonVariant::Secondary,
+                                        ButtonContent::IconLeading(UiIcon::Users),
+                                        ButtonSize::Regular,
+                                        true,
+                                    ) {
                                         open_groups = true;
                                         close = true;
                                     }
@@ -136,21 +148,40 @@ impl GroupSendWidget {
                                     ui.add_space(S12);
                                 });
                             } else {
-                                for group in &groups {
-                                    let disabled_reason = group_disabled_reason(
-                                        group,
-                                        sent_groups.contains(&group.id),
-                                    );
-                                    let can_send = disabled_reason.is_none();
-                                    let active = self.selected.contains(&group.id);
-                                    let response =
-                                        group_row(ui, theme, group, active, disabled_reason);
-                                    if can_send && response.clicked() {
-                                        if !self.selected.insert(group.id) {
-                                            self.selected.remove(&group.id);
+                                #[cfg(any(target_os = "android", feature = "android-preview"))]
+                                let group_list_max_h = (screen.height() * 0.34).clamp(132.0, 280.0);
+                                #[cfg(not(any(
+                                    target_os = "android",
+                                    feature = "android-preview"
+                                )))]
+                                let group_list_max_h = (screen.height() * 0.48).clamp(176.0, 420.0);
+
+                                eframe::egui::ScrollArea::vertical()
+                                    .id_salt("group_send_groups")
+                                    .max_height(group_list_max_h)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        for group in &groups {
+                                            let disabled_reason = group_disabled_reason(
+                                                group,
+                                                sent_groups.contains(&group.id),
+                                            );
+                                            let can_send = disabled_reason.is_none();
+                                            let active = self.selected.contains(&group.id);
+                                            let response = group_row(
+                                                ui,
+                                                theme,
+                                                group,
+                                                active,
+                                                disabled_reason,
+                                            );
+                                            if can_send && response.clicked() {
+                                                if !self.selected.insert(group.id) {
+                                                    self.selected.remove(&group.id);
+                                                }
+                                            }
                                         }
-                                    }
-                                }
+                                    });
 
                                 ui.add_space(S8);
                                 ui.separator();
@@ -310,12 +341,26 @@ fn group_row(
     } else {
         theme.text_muted.gamma_multiply(0.45)
     };
-    ui.painter().text(
+    let name_rect = eframe::egui::Rect::from_min_max(
+        rect.left_top() + vec2(40.0, 0.0),
+        rect.right_bottom() - vec2(72.0, 0.0),
+    );
+    let display_name = felrax_core::text::ellipsize(
+        &group.name,
+        ((name_rect.width() / 7.5).floor() as usize).max(2),
+    );
+    ui.painter().with_clip_rect(name_rect).text(
         rect.left_center() + vec2(40.0, 0.0),
         Align2::LEFT_CENTER,
-        &group.name,
+        display_name,
         eframe::egui::FontId::proportional(FM),
         content_color,
+    );
+    ComponentDisplay::hover_or_tap_tooltip(
+        ui,
+        &response,
+        Id::new(("group_send_name", group.id)),
+        &group.name,
     );
 
     let tx_rect = eframe::egui::Rect::from_center_size(
@@ -382,7 +427,7 @@ fn paint_badge(ui: &Ui, rect: eframe::egui::Rect, text: &str, fill: Color32, col
         rect.center(),
         Align2::CENTER_CENTER,
         text,
-        eframe::egui::FontId::proportional(10.0),
+        eframe::egui::FontId::proportional(F10),
         color,
     );
 }
@@ -395,80 +440,23 @@ fn action_button(
     enabled: bool,
     primary: bool,
 ) -> eframe::egui::Response {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (allocated_rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 40.0), sense);
+    let (allocated_rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
     let rect = allocated_rect.shrink2(vec2(S10, 0.0));
-
-    let (fill, stroke, text_color) = if primary {
-        if enabled {
-            (
-                if response.hovered() {
-                    theme.primary_hover
-                } else {
-                    theme.primary
-                },
-                Stroke::NONE,
-                theme.primary_text,
-            )
-        } else {
-            (
-                theme.input,
-                Stroke::NONE,
-                theme.text_muted.gamma_multiply(0.42),
-            )
-        }
-    } else {
-        (
-            if enabled && response.hovered() {
-                theme.primary.gamma_multiply(0.06)
-            } else {
-                Color32::TRANSPARENT
-            },
-            Stroke::new(
-                SW,
-                if enabled && response.hovered() {
-                    theme.primary.gamma_multiply(0.32)
-                } else {
-                    theme.border
-                },
-            ),
-            if enabled {
-                if response.hovered() {
-                    theme.primary
-                } else {
-                    theme.text_muted
-                }
-            } else {
-                theme.text_muted.gamma_multiply(0.4)
-            },
-        )
-    };
-    ui.painter().rect_filled(rect, R12, fill);
-    if stroke != Stroke::NONE {
-        ui.painter()
-            .rect_stroke(rect, R12, stroke, StrokeKind::Inside);
-    }
-
-    let font = eframe::egui::FontId::proportional(FM);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), text_color);
-    let total_width = 17.0 + S8 + galley.size().x;
-    let icon_center = rect.center() - vec2(total_width * 0.5 - 8.0, 0.0);
-    ComponentIcons::paint(ui, icon_center, icon, text_color, 15.0);
-    ui.painter().text(
-        icon_center + vec2(15.0, 0.0),
-        Align2::LEFT_CENTER,
+    ComponentButtons::button_response(
+        ui,
+        rect,
+        theme,
         label,
-        font,
-        text_color,
-    );
-    response
+        Id::new(("group_send_action", label)),
+        if primary {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Secondary
+        },
+        ButtonContent::IconLeading(icon),
+        enabled,
+    )
 }
 
 fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
@@ -498,16 +486,17 @@ fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(S8);
-                if ui
-                    .add_sized(
-                        vec2(28.0, 28.0),
-                        eframe::egui::Button::new(
-                            RichText::new("×").size(20.0).color(theme.text_muted),
-                        )
-                        .frame(false),
-                    )
-                    .clicked()
-                {
+                let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                if ComponentButtons::button(
+                    ui,
+                    rect,
+                    theme,
+                    "",
+                    Id::new("group_send_close"),
+                    ButtonVariant::Ghost,
+                    ButtonContent::IconOnly(UiIcon::Close),
+                    true,
+                ) {
                     *close = true;
                 }
             });

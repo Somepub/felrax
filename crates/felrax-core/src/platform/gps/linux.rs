@@ -1,6 +1,6 @@
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{GpsLocation, GpsSettings},
+    platform::gps::{GpsLocation, GpsOrigin, GpsSettings},
 };
 use chrono::{DateTime, Utc};
 use gpsd_client::{GPS, GPSData};
@@ -123,7 +123,7 @@ fn run_gpsd(
             heading_deg: Some(data.track as f64),
             accuracy: 100.0,
             timestamp: gps_time_to_epoch(&data.time).unwrap_or_default() as u64,
-            origin: crate::platform::gps::GpsOrigin::Device,
+            origin: GpsOrigin::Device,
         };
 
         dispatcher.dispatch(DispatcherEvent::Gps(location));

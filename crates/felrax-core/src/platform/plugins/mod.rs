@@ -13,24 +13,12 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::OnceLock};
 use web_time::{Duration, Instant};
 
-#[cfg(all(
-    debug_assertions,
-    not(any(target_os = "android", target_arch = "wasm32"))
-))]
-use std::collections::HashSet;
-
 #[cfg(target_os = "android")]
 use android_activity::AndroidApp;
 
 const PLUGIN_START_GRACE: Duration = Duration::from_secs(15);
 
 static STARTED_AT: OnceLock<RwLock<HashMap<String, Instant>>> = OnceLock::new();
-#[cfg(all(
-    debug_assertions,
-    not(any(target_os = "android", target_arch = "wasm32"))
-))]
-static PREPARED_DEVELOPMENT: OnceLock<RwLock<HashSet<String>>> = OnceLock::new();
-
 const DEVELOPMENT_TOKEN_PREFIX: &str = "felrax-development-v1:";
 
 fn started_at() -> &'static RwLock<HashMap<String, Instant>> {
@@ -103,17 +91,13 @@ impl PluginManager {
             not(any(target_os = "android", target_arch = "wasm32"))
         ))]
         {
-            let prepared = PREPARED_DEVELOPMENT.get_or_init(Default::default);
-            if prepared.write().insert(plugin.id.clone()) {
-                let context = try_get_platform_context()
-                    .ok_or_else(|| "platform context is not initialized".to_owned())?;
-                context.plugins.disconnect_plugin(&plugin.id);
-                context.plugins.register_plugin(
-                    plugin.id.clone(),
-                    plugin.capabilities.clone(),
-                    Some(Self::development_token(&plugin.id)),
-                );
-            }
+            let context = try_get_platform_context()
+                .ok_or_else(|| "platform context is not initialized".to_owned())?;
+            context.plugins.register_plugin(
+                plugin.id.clone(),
+                plugin.capabilities.clone(),
+                Some(Self::development_token(&plugin.id)),
+            );
             return Ok(());
         }
 

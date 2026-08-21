@@ -1,5 +1,5 @@
 use crate::{
-    felrax_message::{Feature, MilGraphic, Point},
+    felrax_message::{Feature, MilGraphic, Point, feature::Geom as FeatureGeom},
     map::{
         MapSymbolSize,
         feature::ShapeFeatureBuilder,
@@ -121,12 +121,10 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
     ShapeFeatureBuilder::from_proto(
         Feature {
             pos: Some(first_point),
-            geom: Some(crate::felrax_message::feature::Geom::Milgraphic(
-                MilGraphic {
-                    sidc: sidc.to_owned(),
-                    control_points,
-                },
-            )),
+            geom: Some(FeatureGeom::Milgraphic(MilGraphic {
+                sidc: sidc.to_owned(),
+                control_points,
+            })),
             ..Default::default()
         },
         map,

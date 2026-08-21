@@ -192,96 +192,45 @@ pub(super) fn form_primary_button(
     enabled: bool,
     width: f32,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
-
-    let fill = if enabled {
-        if response.hovered() {
-            theme.primary_hover
-        } else {
-            theme.primary
-        }
-    } else {
-        theme.secondary
-    };
-
-    let text = if enabled {
-        theme.primary_text
-    } else {
-        theme.text_muted
-    };
-
-    ui.painter().rect_filled(rect, R8, fill);
-
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+    ComponentButtons::button(
+        ui,
+        rect,
+        theme,
         label,
-        FontId::proportional(FM),
-        text,
-    );
-
-    enabled && response.clicked()
+        Id::new(("tile_form_primary", label)),
+        ButtonVariant::Primary,
+        ButtonContent::Text,
+        enabled,
+    )
 }
 
 pub(super) fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-
-    let fill = if response.hovered() {
-        theme.secondary_hover
-    } else {
-        theme.secondary
-    };
-
-    ui.painter().rect_filled(rect, R8, fill);
-
-    ui.painter()
-        .rect_stroke(rect, 8.0, Stroke::new(SW, theme.border), StrokeKind::Inside);
-
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    ComponentButtons::button(
+        ui,
+        rect,
+        theme,
         label,
-        FontId::proportional(FM),
-        theme.text,
-    );
-
-    response.clicked()
+        Id::new(("tile_form_secondary", label)),
+        ButtonVariant::Secondary,
+        ButtonContent::Text,
+        true,
+    )
 }
 
 pub(super) fn source_picker_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        R8,
-        if response.hovered() {
-            theme.secondary_hover
-        } else {
-            theme.input
-        },
-    );
-    ui.painter()
-        .rect_stroke(rect, R8, Stroke::new(SW, theme.border), StrokeKind::Inside);
-    phosphor_icon(
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    ComponentButtons::button(
         ui,
-        pos2(rect.left() + 18.0, rect.center().y),
-        UiIcon::Local,
-        theme.text_muted,
-        15.0,
-    );
-    ui.painter()
-        .with_clip_rect(rect.shrink2(vec2(38.0, 0.0)))
-        .text(
-            pos2(rect.left() + 34.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(FS),
-            if label.starts_with("Choose ") {
-                theme.text_muted
-            } else {
-                theme.text
-            },
-        );
-    response.clicked()
+        rect,
+        theme,
+        label,
+        Id::new(("tile_source_picker", label)),
+        ButtonVariant::Secondary,
+        ButtonContent::IconLeading(UiIcon::Local),
+        true,
+    )
 }
 
 pub(super) fn begin_source_selection(

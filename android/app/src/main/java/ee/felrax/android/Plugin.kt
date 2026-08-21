@@ -6,5 +6,7 @@ object PluginNative {
     }
     external fun pluginRequest(handle: Long, request: ByteArray): ByteArray
     external fun pollPluginEvent(handle: Long, sessionId: Long): ByteArray?
+    external fun waitPluginEvent(handle: Long, sessionId: Long, timeoutMillis: Long): ByteArray?
+    external fun pluginDisconnected(pluginId: String)
     external fun isReady(): Boolean
 }

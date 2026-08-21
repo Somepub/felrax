@@ -1,4 +1,7 @@
-use crate::ui::components::{ComponentIcons, UiIcon, UiTheme};
+use crate::ui::components::{
+    ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme,
+    tokens::*,
+};
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{
     Align, Area, CornerRadius, Frame, Id, Layout, Margin, Order, Rect, RichText, Sense, Stroke, Ui,
@@ -47,18 +50,27 @@ impl MovingObjectIndicator {
                                 ui.vertical(|ui| {
                                     ui.label(
                                         RichText::new(format!("MOVING {object_name}"))
-                                            .size(10.0)
+                                            .size(F10)
                                             .strong()
                                             .color(theme.text),
                                     );
                                     ui.label(
                                         RichText::new("Click the map to place")
-                                            .size(9.0)
+                                            .size(F9)
                                             .color(theme.text_muted),
                                     );
                                 });
                                 ui.add_space(8.0);
-                                if ui.small_button("Cancel").clicked() {
+                                if ComponentButtons::action_button(
+                                    ui,
+                                    theme,
+                                    "Cancel",
+                                    Id::new("moving_object_cancel"),
+                                    ButtonVariant::Secondary,
+                                    ButtonContent::Text,
+                                    ButtonSize::Compact,
+                                    true,
+                                ) {
                                     cancelled = true;
                                 }
                             });

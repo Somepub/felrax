@@ -1,13 +1,13 @@
 package ee.felrax.sdk
 
 import android.util.Base64
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -21,13 +21,13 @@ class FelraxPluginClient private constructor(
     private val sequence = AtomicLong(0)
     private val closed = AtomicBoolean(false)
     private val listeners = CopyOnWriteArrayList<(JSONObject) -> Unit>()
-    private val eventExecutor: ScheduledExecutorService =
-        Executors.newSingleThreadScheduledExecutor { runnable ->
+    private val eventExecutor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "felrax-plugin-events-$pluginId").apply { isDaemon = true }
         }
 
     init {
-        eventExecutor.scheduleWithFixedDelay(::drainEvents, 0, 16, TimeUnit.MILLISECONDS)
+        eventExecutor.execute(::receiveEvents)
     }
 
     fun addEventListener(listener: (JSONObject) -> Unit) {
@@ -136,14 +136,29 @@ class FelraxPluginClient private constructor(
         return Base64.decode(result.getString("dataBase64"), Base64.NO_WRAP)
     }
 
-    private fun drainEvents() {
-        if (closed.get()) return
+    private fun receiveEvents() {
         while (!closed.get()) {
-            val json = try { bus.pollPluginEvent(sessionId) } catch (_: Throwable) { return }
-                ?: return
-            val event = try { JSONObject(json) } catch (_: Throwable) { continue }
+            val json = try {
+                bus.waitPluginEvent(sessionId, EVENT_WAIT_MILLIS)
+            } catch (t: Throwable) {
+                if (!closed.get()) {
+                    Log.w(TAG, "Plugin event wait failed; retrying", t)
+                    Thread.sleep(EVENT_RETRY_MILLIS)
+                }
+                continue
+            } ?: continue
+            val event = try {
+                JSONObject(json)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Ignoring malformed plugin event", t)
+                continue
+            }
             listeners.forEach { listener ->
-                try { listener(event) } catch (_: Throwable) {}
+                try {
+                    listener(event)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Plugin event listener failed", t)
+                }
             }
         }
     }
@@ -163,6 +178,10 @@ class FelraxPluginClient private constructor(
     }
 
     companion object {
+        private const val TAG = "felrax-sdk"
+        private const val EVENT_WAIT_MILLIS = 250L
+        private const val EVENT_RETRY_MILLIS = 250L
+
         fun connect(
             bus: FelraxBusClient,
             pluginId: String,

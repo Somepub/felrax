@@ -3,18 +3,17 @@ use crate::{
     storage::AppStorage,
     ui::{
         components::{
-            ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
-            EmptyStateContent, PanelShell, PillState, UiIcon, UiTheme,
+            ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons,
+            ComponentPanelControls, EmptyStateContent, PanelShell, UiIcon, UiTheme,
         },
         state::UiStateHandle,
-        toast::Toast,
+        toast::{Toast, Toasts},
         widgets::{Confirmation, ConfirmationResult},
     },
 };
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use egui_toast::Toasts;
 use felrax_core::platform::{
-    plugins::{InstalledPlugin, PluginLifecycleState, PluginLifecycleStatus, PluginManager},
+    plugins::{InstalledPlugin, PluginLifecycleStatus, PluginManager},
     try_get_platform_context,
 };
 use std::cell::Cell;
@@ -23,26 +22,38 @@ pub struct PluginsPanel {
     plugins: Vec<InstalledPlugin>,
     menu_state: UiStateHandle,
     pending_uninstall: Option<InstalledPlugin>,
+    known_plugin_ids: std::collections::BTreeSet<String>,
+    expanded_plugin: Option<String>,
 }
 
 impl PluginsPanel {
     pub fn new(menu_state: UiStateHandle) -> Self {
+        let plugins = PluginManager::discover();
+        let known_plugin_ids = plugins.iter().map(|plugin| plugin.id.clone()).collect();
         Self {
-            plugins: PluginManager::discover(),
+            plugins,
             menu_state,
             pending_uninstall: None,
+            known_plugin_ids,
+            expanded_plugin: None,
         }
     }
 
     pub fn refresh_development(&mut self, storage: &mut AppStorage) {
         let plugins = PluginManager::discover();
         for plugin in plugins.iter().filter(|plugin| plugin.development) {
-            storage.enable_plugin(plugin.id.clone());
-            if let Err(error) = PluginManager::activate_development(plugin) {
-                log::error!(
-                    "Failed to activate development plugin {}: {error}",
-                    plugin.id
-                );
+            if self.known_plugin_ids.insert(plugin.id.clone())
+                && !storage.plugin_has_saved_choice(&plugin.id)
+            {
+                storage.enable_plugin(plugin.id.clone());
+            }
+            if storage.is_plugin_enabled(&plugin.id) {
+                if let Err(error) = PluginManager::activate_development(plugin) {
+                    log::error!(
+                        "Failed to activate development plugin {}: {error}",
+                        plugin.id
+                    );
+                }
             }
         }
         self.plugins = plugins;
@@ -118,7 +129,8 @@ impl PluginsPanel {
                         let enabled = storage.is_plugin_enabled(&plugin.id);
                         let status = PluginManager::status(plugin);
 
-                        match plugin_row(ui, plugin, enabled, &status, theme) {
+                        let expanded = self.expanded_plugin.as_deref() == Some(plugin.id.as_str());
+                        match plugin_row(ui, plugin, enabled, &status, theme, expanded) {
                             PluginRowAction::Toggle => {
                                 if enabled {
                                     match PluginManager::stop(plugin) {
@@ -134,7 +146,12 @@ impl PluginsPanel {
                                         }
                                     }
                                 } else {
-                                    match PluginManager::start(plugin) {
+                                    let result = if plugin.development {
+                                        PluginManager::activate_development(plugin)
+                                    } else {
+                                        PluginManager::start(plugin)
+                                    };
+                                    match result {
                                         Ok(()) => {
                                             storage.enable_plugin(plugin.id.clone());
                                             toasts.add(Toast::success(format!(
@@ -150,6 +167,9 @@ impl PluginsPanel {
                             }
                             PluginRowAction::Uninstall => {
                                 self.pending_uninstall = Some(plugin.clone());
+                            }
+                            PluginRowAction::Details => {
+                                self.expanded_plugin = (!expanded).then(|| plugin.id.clone());
                             }
                             PluginRowAction::None => {}
                         }
@@ -211,6 +231,7 @@ enum PluginRowAction {
     None,
     Toggle,
     Uninstall,
+    Details,
 }
 
 fn plugin_row(
@@ -219,8 +240,9 @@ fn plugin_row(
     enabled: bool,
     status: &PluginLifecycleStatus,
     theme: UiTheme,
+    expanded: bool,
 ) -> PluginRowAction {
-    let row_h = 64.0;
+    let row_h = if expanded { 126.0 } else { 64.0 };
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
 
@@ -243,30 +265,31 @@ fn plugin_row(
     ui.painter()
         .rect_stroke(rect, R8, stroke, StrokeKind::Inside);
 
-    let power_rect = Rect::from_min_size(
+    let icon_rect = Rect::from_min_size(
         pos2(rect.left() + 12.0, rect.top() + 19.0),
-        vec2(20.0, 20.0),
+        vec2(28.0, 28.0),
     );
-
-    let checkbox_clicked = ComponentButtons::checkbox_tile(
+    ui.painter().rect_filled(
+        icon_rect,
+        R7,
+        if enabled {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        },
+    );
+    ComponentIcons::paint(
         ui,
-        power_rect,
-        theme,
-        enabled,
-        Id::new(("plugin_power", plugin.id.clone())),
+        icon_rect.center(),
+        UiIcon::Puzzle,
+        if enabled {
+            theme.primary
+        } else {
+            theme.text_muted
+        },
+        15.0,
     );
-
-    if enabled {
-        ComponentIcons::paint(
-            ui,
-            power_rect.center(),
-            UiIcon::Power,
-            theme.primary_text,
-            12.0,
-        );
-    }
-
-    let text_left = power_rect.right() + 12.0;
+    let text_left = icon_rect.right() + 10.0;
 
     let trash_rect = Rect::from_min_size(
         pos2(rect.right() - 38.0, rect.top() + 17.0),
@@ -280,8 +303,8 @@ fn plugin_row(
         Id::new(("plugin_uninstall", plugin.id.clone())),
     );
     let status_rect = Rect::from_min_size(
-        pos2(trash_rect.left() - 72.0, rect.top() + 21.0),
-        vec2(34.0, 20.0),
+        pos2(trash_rect.left() - 46.0, rect.top() + 18.0),
+        vec2(40.0, 28.0),
     );
 
     let title_clip = Rect::from_min_max(
@@ -289,29 +312,30 @@ fn plugin_row(
         pos2(status_rect.left() - 10.0, rect.top() + 30.0),
     );
 
+    let title_response = ui.interact(
+        title_clip,
+        Id::new(("plugin_name", plugin.id.clone())),
+        Sense::hover(),
+    );
+    let display_name = felrax_core::text::ellipsize(
+        &plugin.name,
+        ((title_clip.width() / 7.5).floor() as usize).max(2),
+    );
     ui.painter().with_clip_rect(title_clip).text(
         pos2(text_left, rect.top() + 20.0),
         Align2::LEFT_CENTER,
-        plugin.name.to_string(),
+        display_name,
         FontId::proportional(FM),
         theme.text,
     );
+    ComponentDisplay::hover_or_tap_tooltip(
+        ui,
+        &title_response,
+        Id::new(("plugin_name_tooltip", plugin.id.clone())),
+        &plugin.name,
+    );
 
     let version_text = format!("v{}", plugin.version);
-
-    let version_rect =
-        Rect::from_min_size(pos2(text_left + 138.0, rect.top() + 12.0), vec2(58.0, 17.0));
-
-    ui.painter()
-        .rect_filled(version_rect, 4.0, theme.version_badge_bg);
-
-    ui.painter().text(
-        version_rect.center(),
-        Align2::CENTER_CENTER,
-        version_text,
-        FontId::monospace(10.0),
-        theme.text_muted,
-    );
 
     let desc_clip = Rect::from_min_max(
         pos2(text_left, rect.top() + 32.0),
@@ -319,21 +343,17 @@ fn plugin_row(
     );
 
     let detail = if let Some(detail) = &status.detail {
-        format!("{detail} · {} capabilities", plugin.capabilities.len())
+        format!("{version_text} · {detail}")
     } else if status.sessions > 0 {
         format!(
-            "{} session{} · {} capabilities",
+            "{version_text} · {} session{}",
             status.sessions,
             if status.sessions == 1 { "" } else { "s" },
-            plugin.capabilities.len()
         )
     } else if plugin.capabilities.is_empty() {
-        "No Plugin API capabilities declared".to_owned()
+        format!("{version_text} · no declared capabilities")
     } else {
-        format!(
-            "{} capabilities · waiting for connection",
-            plugin.capabilities.len()
-        )
+        format!("{version_text} · waiting for connection",)
     };
     ui.painter().with_clip_rect(desc_clip).text(
         pos2(text_left, rect.top() + 43.0),
@@ -343,19 +363,54 @@ fn plugin_row(
         theme.text_muted,
     );
 
-    let (status_label, pill_state) = match status.state {
-        PluginLifecycleState::Stopped => ("OFF", PillState::Inactive),
-        PluginLifecycleState::Starting => ("START", PillState::Active),
-        PluginLifecycleState::Running => ("ON", PillState::Active),
-        PluginLifecycleState::Unresponsive => ("WAIT", PillState::Inactive),
-        PluginLifecycleState::Crashed => ("FAIL", PillState::Inactive),
-    };
-    ComponentDisplay::status_pill(ui, status_rect, theme, status_label, pill_state);
+    let status_label = if enabled { "ON" } else { "OFF" };
+    let toggle_clicked = ComponentButtons::button(
+        ui,
+        status_rect,
+        theme,
+        status_label,
+        Id::new(("plugin_power", plugin.id.clone())),
+        if enabled {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Secondary
+        },
+        ButtonContent::Text,
+        true,
+    );
+
+    if expanded {
+        let detail_rect = Rect::from_min_max(
+            pos2(text_left, rect.top() + 68.0),
+            pos2(rect.right() - 12.0, rect.bottom() - 10.0),
+        );
+        ui.painter().with_clip_rect(detail_rect).text(
+            detail_rect.left_top(),
+            Align2::LEFT_TOP,
+            if plugin.capabilities.is_empty() {
+                "Capabilities: none declared".to_owned()
+            } else {
+                format!(
+                    "Capabilities: {}",
+                    plugin
+                        .capabilities
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                )
+            },
+            FontId::proportional(FS),
+            theme.text_muted,
+        );
+    }
 
     if uninstall_clicked {
         PluginRowAction::Uninstall
-    } else if response.clicked() || checkbox_clicked {
+    } else if toggle_clicked {
         PluginRowAction::Toggle
+    } else if response.clicked() {
+        PluginRowAction::Details
     } else {
         PluginRowAction::None
     }

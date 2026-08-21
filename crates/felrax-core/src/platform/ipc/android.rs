@@ -1,4 +1,7 @@
-use crate::platform::try_get_platform_context;
+use crate::{
+    camera::android::stream_groups, group::mls::encrypt_application_message,
+    platform::try_get_platform_context,
+};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString},
@@ -6,6 +9,22 @@ use jni::{
 };
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginDisconnected(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+) {
+    let Ok(plugin_id) = env.get_string(&plugin_id) else {
+        return;
+    };
+    if let Some(context) = try_get_platform_context() {
+        context
+            .plugins
+            .disconnect_plugin_sessions(&plugin_id.to_string_lossy());
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
@@ -58,6 +77,26 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pollPluginEvent(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_waitPluginEvent(
+    env: JNIEnv,
+    _class: JClass,
+    _bus_handle: i64,
+    session_id: i64,
+    timeout_millis: i64,
+) -> jbyteArray {
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
+    let Some(output) = context.plugins.wait_json(session_id as u64, timeout) else {
+        return std::ptr::null_mut();
+    };
+    env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
     mut env: JNIEnv,
     _class: JClass,
@@ -100,7 +139,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
         let (identity, destinations) = {
             let profile = ctx.profile.read();
             let identity = profile.identity.clone();
-            let destinations = crate::camera::android::stream_groups()
+            let destinations = stream_groups()
                 .into_iter()
                 .filter_map(|group_id| {
                     profile
@@ -124,11 +163,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, sequence, signal.clone());
             match ctx.profile_store.edit(|profile| {
-                crate::group::mls::encrypt_application_message(
-                    &mut profile.identity,
-                    group,
-                    &content.encode_to_vec(),
-                )
+                encrypt_application_message(&mut profile.identity, group, &content.encode_to_vec())
             }) {
                 Ok(message) => {
                     let envelope =

@@ -113,7 +113,7 @@ class FelraxActivity : NativeActivity() {
             PackageManager.DONT_KILL_APP,
         )
         super.onCreate(savedInstanceState)
-        startTaskWatchdog()
+        stopService(Intent(this, FelraxTaskWatchService::class.java))
         ensureLocationService()
     }
 
@@ -349,19 +349,6 @@ class FelraxActivity : NativeActivity() {
         }
     }
 
-    private fun startTaskWatchdog() {
-        try {
-            startService(
-                Intent(this, FelraxTaskWatchService::class.java).putExtra(
-                    FelraxTaskWatchService.EXTRA_MAIN_PID,
-                    Process.myPid(),
-                ),
-            )
-        } catch (t: Throwable) {
-            Log.w("FelraxActivity", "Unable to start task watchdog: ${t.message}", t)
-        }
-    }
-
     @Deprecated("Android's legacy back callback is required by NativeActivity")
     override fun onBackPressed() {
         // Keep the single native winit event loop alive. Finishing a
@@ -371,16 +358,7 @@ class FelraxActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
-        val mustResetNativeProcess = !isChangingConfigurations
         super.onDestroy()
-
-        if (mustResetNativeProcess) {
-            Log.i(
-                "FelraxActivity",
-                "NativeActivity destroyed; resetting process for a clean next launch",
-            )
-            Process.killProcess(Process.myPid())
-        }
     }
 
     /** Called by Rust when winit has already owned an event loop in this process. */
@@ -388,7 +366,7 @@ class FelraxActivity : NativeActivity() {
         Log.w("FelraxActivity", "Stale native process detected; relaunching cleanly")
         startActivity(
             Intent(this, FelraxRestartActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
             ),
         )
 

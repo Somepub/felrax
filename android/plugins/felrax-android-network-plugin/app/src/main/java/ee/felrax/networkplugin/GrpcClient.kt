@@ -1,13 +1,14 @@
 package ee.felrax.networkplugin
 
 import android.util.Log
+import com.felrax.networkplugin.BoundedEnvelopeQueue
 import felrax_message.FelraxMessage
 import felrax_message.FelraxBusGrpc
 import io.grpc.ManagedChannel
 import io.grpc.ManagedChannelBuilder
 import io.grpc.stub.StreamObserver
-import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,7 +22,8 @@ class GrpcClient(
     private val onStreamDisconnected: (Long) -> Unit = {}
 ) {
 
-    private val TAG = "felrax-network"
+    private val TAG = "felrax-plugin-network"
+    private var transportExecutor: ExecutorService = Executors.newFixedThreadPool(2)
     private var executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var channel: ManagedChannel? = null
     @Volatile private var requestObserver: StreamObserver<FelraxMessage.Envelope>? = null
@@ -29,7 +31,10 @@ class GrpcClient(
     @Volatile private var stopped = false
     private val reconnectScheduled = AtomicBoolean(false)
     private val streamGeneration = AtomicLong(0)
-    private val pendingOutbound = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
+    private val pendingOutbound = BoundedEnvelopeQueue(
+        MAX_PENDING_OUTBOUND,
+        MAX_PENDING_OUTBOUND_BYTES
+    )
     @Volatile private var streamOpenedAtNanos = 0L
     @Volatile private var lastInboundAtNanos = 0L
 
@@ -37,6 +42,10 @@ class GrpcClient(
         if (executor.isShutdown || executor.isTerminated) {
             executor = Executors.newSingleThreadScheduledExecutor()
             Log.i(TAG, "executor recreated")
+        }
+        if (transportExecutor.isShutdown || transportExecutor.isTerminated) {
+            transportExecutor = Executors.newFixedThreadPool(2)
+            Log.i(TAG, "gRPC transport executor recreated")
         }
     }
 
@@ -56,7 +65,7 @@ class GrpcClient(
 
         channel = ManagedChannelBuilder.forAddress(host, port)
             .usePlaintext()
-            .executor(executor)
+            .executor(transportExecutor)
             .keepAliveTime(KEEPALIVE_TIME_SECONDS, TimeUnit.SECONDS)
             .keepAliveTimeout(KEEPALIVE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .keepAliveWithoutCalls(true)
@@ -71,7 +80,7 @@ class GrpcClient(
         val responseObserver = object : StreamObserver<FelraxMessage.Envelope> {
             override fun onNext(value: FelraxMessage.Envelope) {
                 lastInboundAtNanos = System.nanoTime()
-                Log.d(TAG, "gRPC received message=${value.transportUid.shortLogId()}")
+                Log.d(TAG, "GRPC→PLUGIN ${value.compactLog()}")
                 try {
                     listener(value)
                 } catch (t: Throwable) {
@@ -158,24 +167,35 @@ class GrpcClient(
 
     fun sendEnvelope(env: FelraxMessage.Envelope) {
         if (stopped) return
+        val queuedAtNanos = System.nanoTime()
         ensureExecutor()
         executor.execute {
+            val queueDelayMillis = TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - queuedAtNanos
+            )
+            if (queueDelayMillis >= OUTBOUND_DELAY_WARNING_MILLIS) {
+                Log.w(
+                    TAG,
+                    "Outbound ${env.bodyCase.name.lowercase()} waited ${queueDelayMillis}ms before gRPC write"
+                )
+            }
             val ro = requestObserver
             if (ro == null) {
-                pendingOutbound.addLast(env)
+                queueOutbound(env)
                 scheduleReconnect()
                 return@execute
             }
             if (streamHasBeenUnconfirmedTooLong()) {
-                pendingOutbound.addLast(env)
+                queueOutbound(env)
                 resetTransport("stream received nothing for ${STREAM_CONFIRMATION_TIMEOUT_MINUTES}m")
                 return@execute
             }
             try {
+                Log.d(TAG, "PLUGIN→GRPC ${env.compactLog()}")
                 ro.onNext(env)
             } catch (t: Throwable) {
                 Log.e(TAG, "sendEnvelope failed; queueing for reconnect", t)
-                pendingOutbound.addFirst(env)
+                queueOutbound(env, atFront = true)
                 requestObserver = null
                 scheduleReconnect()
             }
@@ -188,7 +208,7 @@ class GrpcClient(
             try {
                 observer.onNext(env)
             } catch (t: Throwable) {
-                pendingOutbound.addFirst(env)
+                queueOutbound(env, atFront = true)
                 requestObserver = null
                 scheduleReconnect()
                 break
@@ -267,7 +287,27 @@ class GrpcClient(
         try { channel?.shutdown()?.awaitTermination(3, TimeUnit.SECONDS) } catch (_: Throwable) {}
         channel = null
         asyncStub = null
+        pendingOutbound.clear()
         executor.shutdownNow()
+        transportExecutor.shutdownNow()
+    }
+
+    private fun queueOutbound(
+        envelope: FelraxMessage.Envelope,
+        atFront: Boolean = false
+    ) {
+        val result = if (atFront) {
+            pendingOutbound.addFirst(envelope)
+        } else {
+            pendingOutbound.addLast(envelope)
+        }
+        when {
+            !result.accepted -> Log.e(TAG, "Dropping outbound envelope larger than queue limit")
+            result.dropped > 0 -> Log.w(
+                TAG,
+                "Outbound queue reached its memory limit; dropped ${result.dropped} oldest envelope(s)"
+            )
+        }
     }
 
     private companion object {
@@ -275,5 +315,8 @@ class GrpcClient(
         const val KEEPALIVE_TIME_SECONDS = 30L
         const val KEEPALIVE_TIMEOUT_SECONDS = 10L
         const val STREAM_CONFIRMATION_TIMEOUT_MINUTES = 10L
+        const val OUTBOUND_DELAY_WARNING_MILLIS = 250L
+        const val MAX_PENDING_OUTBOUND = 2_048
+        const val MAX_PENDING_OUTBOUND_BYTES = 8L * 1024 * 1024
     }
 }

@@ -3,14 +3,14 @@ pub mod receive;
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
-        ComponentInputs, ComponentLayout, ComponentPanelControls, ComponentSelection, InputWidth,
-        PanelControlItem, PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
+        ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout,
+        ComponentPanelControls, ComponentSelection, InputWidth, PanelControlItem, PanelShell,
+        SectionHeader, Segment, UiIcon, UiTheme,
     },
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Align2, Color32, ColorImage, Context, FontId, RichText, Sense, TextureHandle, TextureOptions,
-    Ui, vec2,
+    Color32, ColorImage, Context, Id, RichText, Sense, TextureHandle, TextureOptions, Ui, vec2,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -19,7 +19,7 @@ use felrax_core::{
     map::CameraInput,
     profile::ProfileStoreHandle,
 };
-use receive::{RgbaFrame, StreamPanel};
+use receive::{RgbaFrame, StreamPanel, decode_loop_software};
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -485,10 +485,24 @@ impl CameraPanel {
     fn camera_source_controls(&mut self, ui: &mut Ui, theme: UiTheme) {
         #[cfg(target_os = "android")]
         {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.front, false, "Back");
-                ui.selectable_value(&mut self.front, true, "Front");
-            });
+            ComponentSelection::segmented_control(
+                ui,
+                theme,
+                "camera_facing",
+                &mut self.front,
+                &[
+                    Segment {
+                        value: false,
+                        icon: UiIcon::Camera,
+                        label: "Back",
+                    },
+                    Segment {
+                        value: true,
+                        icon: UiIcon::Camera,
+                        label: "Front",
+                    },
+                ],
+            );
         }
 
         #[cfg(not(target_os = "android"))]
@@ -626,12 +640,7 @@ impl CameraPanel {
         let thread_stop = stop.clone();
 
         std::thread::spawn(move || {
-            crate::ui::panels::camera::receive::decode_loop_software(
-                nal_rx,
-                frame_tx,
-                &uid,
-                thread_stop,
-            );
+            decode_loop_software(nal_rx, frame_tx, &uid, thread_stop);
         });
 
         self.preview_frames = Some(frame_rx);
@@ -675,35 +684,20 @@ fn camera_group_available(group: &Group) -> bool {
     group.enabled && group.send
 }
 
-fn stream_button(ui: &mut Ui, _theme: UiTheme, label: &str, color: Color32, enabled: bool) -> bool {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), sense);
-
-    let fill = if !enabled {
-        color.gamma_multiply(0.3)
-    } else if response.hovered() {
-        Color32::from_rgb(
-            (color.r() as f32 * 0.85) as u8,
-            (color.g() as f32 * 0.85) as u8,
-            (color.b() as f32 * 0.85) as u8,
-        )
-    } else {
-        color
-    };
-
-    ui.painter().rect_filled(rect, 8.0, fill);
-
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
+fn stream_button(ui: &mut Ui, theme: UiTheme, label: &str, _color: Color32, enabled: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    ComponentButtons::button(
+        ui,
+        rect,
+        theme,
         label,
-        FontId::proportional(FM),
-        Color32::WHITE,
-    );
-
-    enabled && response.clicked()
+        Id::new(("camera_stream", label)),
+        if label.contains("Stop") {
+            ButtonVariant::Danger
+        } else {
+            ButtonVariant::Primary
+        },
+        ButtonContent::Text,
+        enabled,
+    )
 }

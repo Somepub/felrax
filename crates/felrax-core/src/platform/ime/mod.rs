@@ -5,6 +5,7 @@
 // - Routes IME operations to the currently focused editable and notifies app code.
 // Most of the code from https://github.com/MatrixDev/android-ime-rs
 
+use crate::platform::jni::with_activity;
 use jni::objects::*;
 use jni::signature::{Primitive, ReturnType};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jstring};
@@ -34,7 +35,7 @@ pub fn with_ime<R>(f: impl FnOnce(&mut ImeManager) -> R) -> Option<R> {
 }
 
 pub fn keyboard_inset_bottom_px() -> u32 {
-    crate::platform::jni::with_activity(|env, activity| {
+    with_activity(|env, activity| {
         env.call_method(activity, "imeInsetBottom", "()I", &[])
             .map_err(|error| format!("FelraxActivity.imeInsetBottom failed: {error:?}"))?
             .i()

@@ -1,5 +1,5 @@
 use crate::{
-    group::{Group, GroupId, mls, random_group_id},
+    group::{GROUP_NAME_MAX_CHARS, Group, GroupId, mls, random_group_id, validate_group_name},
     profile::Identity,
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ impl Groups {
             id = random_group_id();
         }
         let name = name.into();
+        let name = validate_group_name(&name)?.to_owned();
         let epoch = mls::create_group(identity, id)?;
         let id = self.add_with_id(id, name.clone(), identity);
         if let Some(group) = self.entries.get_mut(&name) {
@@ -57,6 +58,13 @@ impl Groups {
     ) -> GroupId {
         let had_one_group = self.entries.len() == 1;
         let name = name.into();
+        let name = name.trim();
+        let name = if name.is_empty() {
+            "Unnamed group"
+        } else {
+            name
+        };
+        let name: String = name.chars().take(GROUP_NAME_MAX_CHARS).collect();
         let mut group = Group::new_with_id(id, &name, identity);
         group.auto_send = self.entries.is_empty();
         let id = group.id;
@@ -190,5 +198,16 @@ mod tests {
         assert!(groups.send_group(alpha).is_none());
         groups.entries.get_mut("Alpha").unwrap().send = true;
         assert_eq!(groups.send_group(alpha).map(|group| group.id), Some(alpha));
+    }
+
+    #[test]
+    fn rejects_group_names_over_the_protocol_limit() {
+        let mut identity = Identity::generate();
+        let mut groups = Groups::default();
+        let error = groups
+            .add("x".repeat(GROUP_NAME_MAX_CHARS + 1), &mut identity)
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot exceed"));
+        assert!(groups.entries.is_empty());
     }
 }

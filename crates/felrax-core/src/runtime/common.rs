@@ -19,7 +19,7 @@ pub(crate) fn process_runtime_once(
     map: &SharedMap,
     shared: &RuntimeShared,
 ) {
-    platform.context.plugins.refresh();
+    platform.context.plugins.maintain();
     let network_remaining = drain_network_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
 
@@ -74,20 +74,25 @@ pub(crate) fn process_runtime_once(
         Ok::<_, MapError>(result)
     })();
 
-    match result {
+    let observed_state_changed = match result {
         Ok(result) => {
             if result.map_changed || result.ui_changed {
                 map_guard.redraw();
                 update_snapshot(shared, platform.dispatcher.local_restore_remaining());
             }
+            result.map_changed || result.ui_changed
         }
 
         Err(err) => {
             log::error!("Runtime dispatcher error: {err}");
+            false
         }
-    }
+    };
 
-    platform.context.plugins.refresh();
+    drop(map_guard);
+    if observed_state_changed {
+        platform.context.plugins.refresh_observed_state();
+    }
 
     if network_remaining
         || platform.dispatcher.has_queued()

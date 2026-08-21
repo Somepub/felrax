@@ -1,5 +1,6 @@
 use crate::{
     felrax_message::{StreamAnnounce, StreamTransport, WebRtcSignal},
+    group::GroupId,
     map::{
         MapError,
         controller::{CameraEvent, ControllerResult, MapController},
@@ -10,7 +11,7 @@ use galileo::Map;
 #[derive(Debug, Clone)]
 pub enum CameraInput {
     StartStreaming {
-        groups: Vec<crate::group::GroupId>,
+        groups: Vec<GroupId>,
         transport: StreamTransport,
         width: u32,
         height: u32,
@@ -52,7 +53,7 @@ impl CameraReceiver for MapController {
 impl MapController {
     fn receive_stream(
         &mut self,
-        group_id: crate::group::GroupId,
+        group_id: GroupId,
         stream: StreamAnnounce,
     ) -> Result<ControllerResult, MapError> {
         let key = (group_id, stream.stream_uid.clone());
@@ -70,7 +71,7 @@ impl MapController {
     }
     fn receive_webrtc(
         &mut self,
-        group_id: crate::group::GroupId,
+        group_id: GroupId,
         signal: WebRtcSignal,
     ) -> Result<ControllerResult, MapError> {
         let profile = self.profile.read();

@@ -17,6 +17,15 @@ class FelraxBusService : Service() {
             return PluginNative.pollPluginEvent(busHandle, sessionId)
         }
 
+        override fun waitPluginEvent(
+            busHandle: Long,
+            sessionId: Long,
+            timeoutMillis: Long
+        ): ByteArray? {
+            if (!PluginNative.isReady()) return null
+            return PluginNative.waitPluginEvent(busHandle, sessionId, timeoutMillis)
+        }
+
     }
 
     override fun onBind(intent: Intent): IBinder = binder

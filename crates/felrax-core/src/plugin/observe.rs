@@ -245,6 +245,7 @@ impl PluginHost {
                 continue;
             }
             push_event(session, cursor, event.clone());
+            let _ = session.event_signal_tx.try_send(());
         }
     }
 }

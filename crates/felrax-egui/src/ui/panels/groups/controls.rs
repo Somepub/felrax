@@ -1,43 +1,17 @@
 use super::*;
 
 pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-
-    let fill = if enabled {
-        if response.hovered() {
-            theme.primary_hover
-        } else {
-            theme.primary
-        }
-    } else {
-        theme.secondary
-    };
-
-    let text = if enabled {
-        theme.primary_text
-    } else {
-        theme.text_muted
-    };
-
-    ui.painter().rect_filled(rect, R7, fill);
-
-    ui.painter().text(
-        pos2(rect.center().x - 54.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        "+",
-        FontId::proportional(FXL),
-        text,
-    );
-
-    ui.painter().text(
-        pos2(rect.center().x - 34.0, rect.center().y),
-        Align2::LEFT_CENTER,
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    ComponentButtons::button(
+        ui,
+        rect,
+        theme,
         "Create group",
-        FontId::proportional(FM),
-        text,
-    );
-
-    enabled && response.clicked()
+        Id::new("create_group"),
+        ButtonVariant::Primary,
+        ButtonContent::IconLeading(UiIcon::Plus),
+        enabled,
+    )
 }
 
 pub(super) fn group_row(
@@ -51,6 +25,8 @@ pub(super) fn group_row(
     auto_send: bool,
     location_send: bool,
     group_count: usize,
+    delete_mode: bool,
+    selected_for_delete: bool,
 ) -> Option<GroupRowAction> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 102.0), Sense::hover());
@@ -82,10 +58,13 @@ pub(super) fn group_row(
         top.min,
         pos2((controls_left - S8).max(top.left()), top.bottom()),
     );
-    ui.painter().text(
+    let name_response = ui.interact(name_rect, Id::new(("group_name", name)), Sense::hover());
+    let display_name =
+        felrax_core::text::ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
+    ui.painter().with_clip_rect(name_rect).text(
         name_rect.left_center(),
         Align2::LEFT_CENTER,
-        name,
+        display_name,
         FontId::proportional(FM),
         if enabled {
             theme.text
@@ -93,6 +72,7 @@ pub(super) fn group_row(
             theme.text_muted
         },
     );
+    name_response.on_hover_text(name);
 
     let mut x = controls_left;
     let rx_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
@@ -156,11 +136,23 @@ pub(super) fn group_row(
         theme,
         Id::new(("group_delete", name)),
         delete_rect,
-        UiIcon::Trash,
-        false,
-        "Remove group",
+        if selected_for_delete {
+            UiIcon::Check
+        } else {
+            UiIcon::Trash
+        },
+        selected_for_delete,
+        if delete_mode {
+            "Select group for deletion"
+        } else {
+            "Remove group"
+        },
     ) {
-        action = Some(GroupRowAction::Delete);
+        action = Some(if delete_mode {
+            GroupRowAction::SelectForDelete(!selected_for_delete)
+        } else {
+            GroupRowAction::Delete
+        });
     }
 
     let bottom = Rect::from_min_max(
@@ -233,7 +225,7 @@ pub(super) fn rect_toggle_badge(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(11.0),
+        FontId::proportional(F11),
         text,
     );
 
@@ -249,26 +241,22 @@ pub(super) fn rect_icon_button(
     active: bool,
     hover: &str,
 ) -> bool {
-    let response = ui.interact(rect, id, Sense::click());
-    let fill = if active {
-        theme.create_btn_bg
-    } else if response.hovered() {
-        theme.secondary_hover
-    } else {
-        Color32::TRANSPARENT
-    };
-
-    let color = if active {
-        theme.create_btn_text
-    } else {
-        theme.text_muted
-    };
-
-    ui.painter().rect_filled(rect, R7, fill);
-
-    ComponentIcons::paint(ui, rect.center(), icon, color, 16.0);
-
-    response.on_hover_text(hover).clicked()
+    ComponentButtons::button_response(
+        ui,
+        rect,
+        theme,
+        "",
+        id,
+        if active {
+            ButtonVariant::Selected
+        } else {
+            ButtonVariant::Secondary
+        },
+        ButtonContent::IconOnly(icon),
+        true,
+    )
+    .on_hover_text(hover)
+    .clicked()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -282,45 +270,19 @@ pub(super) fn rect_wide_toggle(
     active: bool,
     locked: bool,
 ) -> bool {
-    let response = ui.interact(
-        rect,
-        id,
-        if locked {
-            Sense::hover()
-        } else {
-            Sense::click()
-        },
-    );
-    let color = if active {
-        theme.toggle_tx_text
-    } else {
-        theme.text_muted
-    };
-    ui.painter().rect_filled(
-        rect,
-        R8,
-        if active {
-            theme.toggle_tx_bg
-        } else if response.hovered() {
-            theme.secondary_hover
-        } else {
-            theme.input
-        },
-    );
-    let content_center = rect.center();
-    ComponentIcons::paint(
+    let response = ComponentButtons::button_response(
         ui,
-        pos2(content_center.x - 42.0, content_center.y),
-        icon,
-        color,
-        16.0,
-    );
-    ui.painter().text(
-        pos2(content_center.x - 27.0, content_center.y),
-        Align2::LEFT_CENTER,
+        rect,
+        theme,
         label,
-        FontId::proportional(FM),
-        color,
+        id,
+        if active {
+            ButtonVariant::Accent
+        } else {
+            ButtonVariant::Secondary
+        },
+        ButtonContent::IconLeading(icon),
+        !locked,
     );
     if locked {
         response.on_hover_text("Auto send is always enabled when this is the only group.");
@@ -342,41 +304,56 @@ pub(super) fn invitation_card(
     request_id: &str,
 ) -> Option<bool> {
     let width = ui.available_width();
-    let card_h = 52.0;
+    let card_h = 62.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, card_h), Sense::hover());
 
-    ui.painter().rect_filled(rect, R10, theme.card);
+    ui.painter()
+        .rect_filled(rect, R10, Color32::from_rgba_unmultiplied(74, 222, 128, 10));
     ui.painter().rect_stroke(
         rect,
         R10,
-        Stroke::new(SW, theme.group_row_active_border),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(126, 210, 150, 125)),
         StrokeKind::Inside,
     );
 
     // Avatar circle
-    let avatar_center = pos2(rect.left() + 22.0, rect.center().y);
-    draw_avatar_circle(ui.painter(), avatar_center, 16.0, group_name);
+    let avatar_center = pos2(rect.left() + 26.0, rect.center().y);
+    draw_avatar_circle(ui.painter(), avatar_center, 18.0, group_name);
 
     // Text
-    let text_left = rect.left() + 44.0;
-    ui.painter().text(
-        pos2(text_left, rect.top() + 16.0),
-        Align2::LEFT_CENTER,
+    let text_left = rect.left() + 52.0;
+    let text_clip = Rect::from_min_max(
+        pos2(text_left, rect.top() + 7.0),
+        pos2(rect.right() - 138.0, rect.bottom() - 7.0),
+    );
+    let name_response = ui.interact(
+        text_clip,
+        Id::new(("invite_name", request_id)),
+        Sense::hover(),
+    );
+    let display_group_name = felrax_core::text::ellipsize(
         group_name,
+        ((text_clip.width() / 7.5).floor() as usize).max(2),
+    );
+    ui.painter().with_clip_rect(text_clip).text(
+        pos2(text_left, rect.top() + 21.0),
+        Align2::LEFT_CENTER,
+        display_group_name,
         FontId::proportional(FM),
         theme.text,
     );
+    name_response.on_hover_text(group_name);
 
     // "Invited by" with envelope icon
     ComponentIcons::paint(
         ui,
-        pos2(text_left, rect.top() + 36.0),
+        pos2(text_left, rect.top() + 43.0),
         UiIcon::Envelope,
         theme.text_muted,
         10.0,
     );
-    ui.painter().text(
-        pos2(text_left + 14.0, rect.top() + 36.0),
+    ui.painter().with_clip_rect(text_clip).text(
+        pos2(text_left + 14.0, rect.top() + 43.0),
         Align2::LEFT_CENTER,
         format!("Invited by {inviter_hex}"),
         FontId::proportional(FS),

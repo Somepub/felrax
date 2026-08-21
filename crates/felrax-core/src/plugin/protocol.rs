@@ -1,5 +1,5 @@
 use crate::group::{
-    Group, GroupMember,
+    Group, GroupMember, MemberRole, MemberStatus,
     discovery::{NearbyDevice, NearbyInviteRequest},
     display_group_id,
     presence::GroupPresence,
@@ -137,7 +137,7 @@ pub enum PluginCommand {
     SetGroupMemberRole {
         id: String,
         device_id: String,
-        role: crate::group::MemberRole,
+        role: MemberRole,
     },
     ListNearbyDevices,
     CreateDiscoveryAnnouncement {
@@ -397,7 +397,7 @@ impl From<&Group> for PluginGroup {
             active_members: group
                 .members
                 .values()
-                .filter(|member| member.status == crate::group::MemberStatus::Active)
+                .filter(|member| member.status == MemberStatus::Active)
                 .count(),
         }
     }
