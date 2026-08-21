@@ -439,17 +439,56 @@ impl MapController {
         let identity = profile.identity.clone();
         drop(profile);
 
+        let started = web_time::Instant::now();
+        let outbound = destinations
+            .into_iter()
+            .map(|(group, group_name, epoch)| {
+                let sequence = self.profile_store.next_sequence();
+                let content = build(&identity, group, sequence);
+                let summary = command_log_summary(&content);
+                let policy = command_publish_policy(&content, group);
+                let plaintext = content.encode_to_vec();
+                (
+                    group, group_name, epoch, sequence, summary, policy, plaintext,
+                )
+            })
+            .collect::<Vec<_>>();
+        if outbound.is_empty() {
+            return 0;
+        }
+        let group_count = outbound.len();
+
+        let transaction_started = web_time::Instant::now();
+        let encrypted = self.profile_store.edit(|profile| {
+            outbound
+                .iter()
+                .map(|(group, _, _, _, _, _, plaintext)| {
+                    let encryption_started = web_time::Instant::now();
+                    let result = group::mls::encrypt_application_message(
+                        &mut profile.identity,
+                        *group,
+                        plaintext,
+                    );
+                    (result, encryption_started.elapsed())
+                })
+                .collect::<Vec<_>>()
+        });
+        let transaction_elapsed = transaction_started.elapsed();
+
         let mut envelope_size = 0;
-        for (group, group_name, epoch) in destinations {
-            let sequence = self.profile_store.next_sequence();
-            let content = build(&identity, group, sequence);
-            let summary = command_log_summary(&content);
-            let policy = command_publish_policy(&content, group);
-            let plaintext = content.encode_to_vec();
+        for (
+            (group, group_name, epoch, sequence, summary, policy, plaintext),
+            (encrypted, elapsed),
+        ) in outbound.into_iter().zip(encrypted)
+        {
             let payload_size = plaintext.len();
-            let encrypted = self.profile_store.edit(|profile| {
-                group::mls::encrypt_application_message(&mut profile.identity, group, &plaintext)
-            });
+            if elapsed.as_millis() > 250 {
+                log::warn!(
+                    "APP TX slow stage=mls-encrypt group=\"{}\" elapsed={}ms",
+                    group_name,
+                    elapsed.as_millis()
+                );
+            }
             match encrypted {
                 Ok(message) => {
                     let envelope =
@@ -486,6 +525,22 @@ impl MapController {
                     }
                 }
             }
+        }
+        let total_elapsed = started.elapsed();
+        if total_elapsed.as_millis() > 1_000 {
+            log::warn!(
+                "APP TX batch groups={} crypto+persist={}ms total={}ms",
+                group_count,
+                transaction_elapsed.as_millis(),
+                total_elapsed.as_millis()
+            );
+        } else {
+            log::debug!(
+                "APP TX batch groups={} crypto+persist={}ms total={}ms",
+                group_count,
+                transaction_elapsed.as_millis(),
+                total_elapsed.as_millis()
+            );
         }
         envelope_size
     }

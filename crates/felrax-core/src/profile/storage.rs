@@ -169,7 +169,7 @@ impl ProfileStore {
     pub fn save(&self) {
         let profile = self.profile.read();
 
-        let Ok(json) = serde_json::to_string_pretty(&*profile).map(Zeroizing::new) else {
+        let Ok(json) = serde_json::to_string(&*profile).map(Zeroizing::new) else {
             return;
         };
 

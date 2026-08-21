@@ -107,9 +107,22 @@ impl MlsStorage {
         }
     }
 
-    pub fn snapshot(&self) -> MlsStorageData {
-        self.inner.lock().expect("MLS storage poisoned").clone()
+    fn into_data(self) -> MlsStorageData {
+        match Arc::try_unwrap(self.inner) {
+            Ok(inner) => inner.into_inner().expect("MLS storage poisoned"),
+            Err(inner) => inner.lock().expect("MLS storage poisoned").clone(),
+        }
     }
+}
+
+fn with_storage<T>(
+    identity: &mut Identity,
+    operation: impl FnOnce(&Identity, MlsStorage) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let storage = MlsStorage::new(std::mem::take(&mut identity.mls_storage));
+    let result = operation(identity, storage.clone());
+    identity.mls_storage = storage.into_data();
+    result
 }
 
 impl GroupStateStorage for MlsStorage {
@@ -224,34 +237,29 @@ impl KeyPackageStorage for MlsStorage {
 }
 
 pub fn create_group(identity: &mut Identity, group_id: u128) -> anyhow::Result<u64> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client
-        .group_builder()?
-        .with_group_id(group_id.to_be_bytes().to_vec())
-        .build()?;
-    group.write_to_storage()?;
-    let epoch = group.current_epoch();
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(epoch)
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client
+            .group_builder()?
+            .with_group_id(group_id.to_be_bytes().to_vec())
+            .build()?;
+        group.write_to_storage()?;
+        Ok(group.current_epoch())
+    })
 }
 
 pub fn generate_key_package(identity: &mut Identity) -> anyhow::Result<Vec<u8>> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let now = MlsTime::now().seconds_since_epoch();
-    let not_before = MlsTime::from(now.saturating_sub(60));
-    let key_package = client.generate_key_package_message(
-        Default::default(),
-        Default::default(),
-        Some(not_before),
-    )?;
-    let bytes = key_package.to_bytes()?;
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(bytes)
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let now = MlsTime::now().seconds_since_epoch();
+        let not_before = MlsTime::from(now.saturating_sub(60));
+        let key_package = client.generate_key_package_message(
+            Default::default(),
+            Default::default(),
+            Some(not_before),
+        )?;
+        Ok(key_package.to_bytes()?)
+    })
 }
 
 pub fn prepare_add_member(
@@ -260,27 +268,25 @@ pub fn prepare_add_member(
     key_package: &[u8],
     expected_device_id: &str,
 ) -> anyhow::Result<MlsCommitBundle> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client.load_group(&group_id.to_be_bytes())?;
-    let key_package = MlsMessage::from_bytes(key_package)?;
-    let key_package_public_key = key_package
-        .as_key_package()
-        .and_then(|package| package.signing_identity().credential.as_basic())
-        .and_then(|credential| credential.identifier.as_slice().try_into().ok())
-        .ok_or_else(|| anyhow::anyhow!("MLS KeyPackage has an invalid device identity"))?;
-    let key_package_device_id = uid_for_public_key(&key_package_public_key);
-    anyhow::ensure!(
-        key_package_device_id == expected_device_id,
-        "MLS KeyPackage identity does not match the signed discovery device"
-    );
-    let output = group.commit_builder().add_member(key_package)?.build()?;
-    let bundle = commit_bundle(group_id, group.current_epoch(), &output)?;
-    group.write_to_storage()?;
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(bundle)
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client.load_group(&group_id.to_be_bytes())?;
+        let key_package = MlsMessage::from_bytes(key_package)?;
+        let key_package_public_key = key_package
+            .as_key_package()
+            .and_then(|package| package.signing_identity().credential.as_basic())
+            .and_then(|credential| credential.identifier.as_slice().try_into().ok())
+            .ok_or_else(|| anyhow::anyhow!("MLS KeyPackage has an invalid device identity"))?;
+        let key_package_device_id = uid_for_public_key(&key_package_public_key);
+        anyhow::ensure!(
+            key_package_device_id == expected_device_id,
+            "MLS KeyPackage identity does not match the signed discovery device"
+        );
+        let output = group.commit_builder().add_member(key_package)?.build()?;
+        let bundle = commit_bundle(group_id, group.current_epoch(), &output)?;
+        group.write_to_storage()?;
+        Ok(bundle)
+    })
 }
 
 pub fn prepare_remove_member(
@@ -288,43 +294,40 @@ pub fn prepare_remove_member(
     group_id: u128,
     device_id: &str,
 ) -> anyhow::Result<MlsCommitBundle> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client.load_group(&group_id.to_be_bytes())?;
-    let member = group
-        .roster()
-        .members()
-        .into_iter()
-        .find(|member| {
-            device_id_from_signing_identity(&member.signing_identity).as_deref() == Some(device_id)
-        })
-        .ok_or_else(|| anyhow::anyhow!("MLS member {device_id} was not found"))?;
-    let output = group
-        .commit_builder()
-        .remove_member(member.index)?
-        .build()?;
-    let bundle = commit_bundle(group_id, group.current_epoch(), &output)?;
-    group.write_to_storage()?;
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(bundle)
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client.load_group(&group_id.to_be_bytes())?;
+        let member = group
+            .roster()
+            .members()
+            .into_iter()
+            .find(|member| {
+                device_id_from_signing_identity(&member.signing_identity).as_deref()
+                    == Some(device_id)
+            })
+            .ok_or_else(|| anyhow::anyhow!("MLS member {device_id} was not found"))?;
+        let output = group
+            .commit_builder()
+            .remove_member(member.index)?
+            .build()?;
+        let bundle = commit_bundle(group_id, group.current_epoch(), &output)?;
+        group.write_to_storage()?;
+        Ok(bundle)
+    })
 }
 
 pub fn prepare_epoch_update(
     identity: &mut Identity,
     group_id: u128,
 ) -> anyhow::Result<MlsCommitBundle> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client.load_group(&group_id.to_be_bytes())?;
-    let output = group.commit_builder().build()?;
-    let bundle = commit_bundle(group_id, group.current_epoch(), &output)?;
-    group.write_to_storage()?;
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(bundle)
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client.load_group(&group_id.to_be_bytes())?;
+        let output = group.commit_builder().build()?;
+        let bundle = commit_bundle(group_id, group.current_epoch(), &output)?;
+        group.write_to_storage()?;
+        Ok(bundle)
+    })
 }
 
 pub fn apply_commit<F>(
@@ -336,81 +339,72 @@ pub fn apply_commit<F>(
 where
     F: FnOnce(&str) -> bool,
 {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client.load_group(&group_id.to_be_bytes())?;
-    let prior_member_device_ids = roster_device_ids(&group);
-    let prior_members = group.roster().members();
-    let received = group.process_incoming_message(MlsMessage::from_bytes(commit)?)?;
-    let mls_rs::group::ReceivedMessage::Commit(description) = received else {
-        anyhow::bail!("MLS payload is not a commit");
-    };
-    let committer = prior_members
-        .iter()
-        .find(|member| member.index == description.committer)
-        .ok_or_else(|| anyhow::anyhow!("MLS committer is not in the prior group roster"))?;
-    let committer_device_id = device_id_from_signing_identity(&committer.signing_identity)
-        .ok_or_else(|| anyhow::anyhow!("MLS committer has an invalid device identity"))?;
-    let removed = matches!(
-        description.effect,
-        mls_rs::group::CommitEffect::Removed { .. }
-    );
-    let member_device_ids = roster_device_ids(&group);
-    let membership_changed = removed || prior_member_device_ids != member_device_ids;
-    anyhow::ensure!(
-        !description.is_external,
-        "external MLS commits are not enabled for Felrax groups"
-    );
-    anyhow::ensure!(
-        !membership_changed || can_manage_members(&committer_device_id),
-        "device {committer_device_id} is not authorized to change group membership"
-    );
-    group.write_to_storage()?;
-    let epoch = group.current_epoch();
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(MlsEpochState {
-        group_id,
-        epoch,
-        removed,
-        committer_device_id,
-        membership_changed,
-        member_device_ids,
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client.load_group(&group_id.to_be_bytes())?;
+        let prior_member_device_ids = roster_device_ids(&group);
+        let prior_members = group.roster().members();
+        let received = group.process_incoming_message(MlsMessage::from_bytes(commit)?)?;
+        let mls_rs::group::ReceivedMessage::Commit(description) = received else {
+            anyhow::bail!("MLS payload is not a commit");
+        };
+        let committer = prior_members
+            .iter()
+            .find(|member| member.index == description.committer)
+            .ok_or_else(|| anyhow::anyhow!("MLS committer is not in the prior group roster"))?;
+        let committer_device_id = device_id_from_signing_identity(&committer.signing_identity)
+            .ok_or_else(|| anyhow::anyhow!("MLS committer has an invalid device identity"))?;
+        let removed = matches!(
+            description.effect,
+            mls_rs::group::CommitEffect::Removed { .. }
+        );
+        let member_device_ids = roster_device_ids(&group);
+        let membership_changed = removed || prior_member_device_ids != member_device_ids;
+        anyhow::ensure!(
+            !description.is_external,
+            "external MLS commits are not enabled for Felrax groups"
+        );
+        anyhow::ensure!(
+            !membership_changed || can_manage_members(&committer_device_id),
+            "device {committer_device_id} is not authorized to change group membership"
+        );
+        group.write_to_storage()?;
+        Ok(MlsEpochState {
+            group_id,
+            epoch: group.current_epoch(),
+            removed,
+            committer_device_id,
+            membership_changed,
+            member_device_ids,
+        })
     })
 }
 
 pub fn clear_pending_commit(identity: &mut Identity, group_id: u128) -> anyhow::Result<()> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client.load_group(&group_id.to_be_bytes())?;
-    group.clear_pending_commit();
-    group.write_to_storage()?;
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(())
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client.load_group(&group_id.to_be_bytes())?;
+        group.clear_pending_commit();
+        group.write_to_storage()?;
+        Ok(())
+    })
 }
 
 pub fn join_group(identity: &mut Identity, welcome: &[u8]) -> anyhow::Result<MlsEpochState> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let welcome = MlsMessage::from_bytes(welcome)?;
-    let (mut group, _) = client.join_group(None, &welcome, None)?;
-    group.write_to_storage()?;
-    let group_id = group_id_from_bytes(group.group_id())?;
-    let state = MlsEpochState {
-        group_id,
-        epoch: group.current_epoch(),
-        removed: false,
-        committer_device_id: identity.device_id().to_owned(),
-        membership_changed: true,
-        member_device_ids: roster_device_ids(&group),
-    };
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(state)
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let welcome = MlsMessage::from_bytes(welcome)?;
+        let (mut group, _) = client.join_group(None, &welcome, None)?;
+        group.write_to_storage()?;
+        Ok(MlsEpochState {
+            group_id: group_id_from_bytes(group.group_id())?,
+            epoch: group.current_epoch(),
+            removed: false,
+            committer_device_id: identity.device_id().to_owned(),
+            membership_changed: true,
+            member_device_ids: roster_device_ids(&group),
+        })
+    })
 }
 
 fn roster_device_ids<C: MlsConfig>(group: &mls_rs::Group<C>) -> Vec<String> {
@@ -426,16 +420,13 @@ pub fn encrypt_application_message(
     group_id: u128,
     plaintext: &[u8],
 ) -> anyhow::Result<Vec<u8>> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client.load_group(&group_id.to_be_bytes())?;
-    let message = group.encrypt_application_message(plaintext, Default::default())?;
-    group.write_to_storage()?;
-    let bytes = message.to_bytes()?;
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(bytes)
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client.load_group(&group_id.to_be_bytes())?;
+        let message = group.encrypt_application_message(plaintext, Default::default())?;
+        group.write_to_storage()?;
+        Ok(message.to_bytes()?)
+    })
 }
 
 pub fn process_application_message(
@@ -443,30 +434,29 @@ pub fn process_application_message(
     group_id: u128,
     message: &[u8],
 ) -> anyhow::Result<MlsApplicationMessage> {
-    let storage = MlsStorage::new(identity.mls_storage.clone());
-    let client = client(identity, storage.clone())?;
-    let mut group = client.load_group(&group_id.to_be_bytes())?;
-    let members = group.roster().members();
-    let received = group.process_incoming_message(MlsMessage::from_bytes(message)?)?;
-    let mls_rs::group::ReceivedMessage::ApplicationMessage(application) = received else {
-        anyhow::bail!("MLS message does not contain application data");
-    };
-    let sender = members
-        .iter()
-        .find(|member| member.index == application.sender_index)
-        .ok_or_else(|| anyhow::anyhow!("MLS application sender is not in the group roster"))?;
-    let sender_public_key = signing_public_key(&sender.signing_identity)
-        .ok_or_else(|| anyhow::anyhow!("MLS application sender has an invalid device identity"))?;
-    let sender_device_id = uid_for_public_key(&sender_public_key);
-    let plaintext = application.data().to_vec();
-    group.write_to_storage()?;
-    drop(group);
-    drop(client);
-    identity.mls_storage = storage.snapshot();
-    Ok(MlsApplicationMessage {
-        sender_device_id,
-        sender_public_key,
-        plaintext,
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut group = client.load_group(&group_id.to_be_bytes())?;
+        let members = group.roster().members();
+        let received = group.process_incoming_message(MlsMessage::from_bytes(message)?)?;
+        let mls_rs::group::ReceivedMessage::ApplicationMessage(application) = received else {
+            anyhow::bail!("MLS message does not contain application data");
+        };
+        let sender = members
+            .iter()
+            .find(|member| member.index == application.sender_index)
+            .ok_or_else(|| anyhow::anyhow!("MLS application sender is not in the group roster"))?;
+        let sender_public_key = signing_public_key(&sender.signing_identity).ok_or_else(|| {
+            anyhow::anyhow!("MLS application sender has an invalid device identity")
+        })?;
+        let sender_device_id = uid_for_public_key(&sender_public_key);
+        let plaintext = application.data().to_vec();
+        group.write_to_storage()?;
+        Ok(MlsApplicationMessage {
+            sender_device_id,
+            sender_public_key,
+            plaintext,
+        })
     })
 }
 
