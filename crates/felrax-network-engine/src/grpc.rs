@@ -41,11 +41,11 @@ impl ReplayCacheStore {
     }
 
     pub fn save(&self, cache: &ReplayCache) {
-        if let Some(parent) = self.path.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            log::warn!("failed to create replay cache directory: {error}");
-            return;
+        if let Some(parent) = self.path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                log::warn!("failed to create replay cache directory: {error}");
+                return;
+            }
         }
         let temp = self.path.with_extension("tmp");
         if let Err(error) = std::fs::write(&temp, cache.encode_to_vec()) {
@@ -345,11 +345,11 @@ impl GrpcClient {
                     generation = generation.saturating_add(1);
                     on_connected(generation);
                     reconnect_delay = Duration::from_millis(250);
-                    if let Some(envelope) = pending.take()
-                        && let Err(error) = stream_tx.send(envelope).await
-                    {
-                        pending = Some(error.0);
-                        continue;
+                    if let Some(envelope) = pending.take() {
+                        if let Err(error) = stream_tx.send(envelope).await {
+                            pending = Some(error.0);
+                            continue;
+                        }
                     }
                     loop {
                         tokio::select! {
