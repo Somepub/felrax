@@ -4,16 +4,16 @@ mod rail;
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
-        ComponentIcons, ComponentMedia, MilSymbolDragPayload, UiIcon, UiTheme,
-        landscape_panel_width,
+        ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentMedia,
+        MilSymbolDragPayload, UiIcon, UiTheme, landscape_panel_width, paint_named_phosphor_icon,
     },
     platform::margin::safe_insets,
     widget_margin::MapWidget,
-    widgets::AddMapAction,
+    widgets::{AddMapAction, AddMapDrawing},
 };
 use eframe::egui::{
-    Align2, Area, Button, Color32, FontId, Frame, Id, Order, Rect, Sense, Spinner, Stroke,
-    StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
+    Align2, Area, Color32, FontId, Frame, Id, Order, Rect, Sense, Spinner, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
 use felrax_core::{
     map::{MarkerLabelSize, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba_contained},

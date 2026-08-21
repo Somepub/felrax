@@ -300,7 +300,7 @@ pub(super) fn paint_feature_preview(
             label_size,
             ..
         } => {
-            crate::ui::components::paint_named_phosphor_icon(
+            paint_named_phosphor_icon(
                 ui,
                 rect.center(),
                 name,
@@ -365,13 +365,13 @@ pub(super) fn paint_feature_preview(
             );
         }
         AddMapAction::DrawingPreset { drawing, fill, .. } => match drawing {
-            crate::ui::widgets::AddMapDrawing::Rectangle => {
+            AddMapDrawing::Rectangle => {
                 if *fill {
                     painter.rect_filled(rect.shrink(3.0), 1.0, color.gamma_multiply(0.2));
                 }
                 painter.rect_stroke(rect.shrink(3.0), 1.0, stroke, egui::StrokeKind::Inside);
             }
-            crate::ui::widgets::AddMapDrawing::Circle => {
+            AddMapDrawing::Circle => {
                 let radius = extent * 0.36;
                 if *fill {
                     painter.circle_filled(rect.center(), radius, color.gamma_multiply(0.2));

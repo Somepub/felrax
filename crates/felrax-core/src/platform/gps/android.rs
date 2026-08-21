@@ -29,7 +29,10 @@ mod android_gps {
     use super::*;
     use crate::{
         dispatcher::DispatcherEvent,
-        platform::gps::{GpsLocation, GpsOrigin},
+        platform::{
+            self,
+            gps::{GpsLocation, GpsOrigin},
+        },
     };
     use jni::{
         JNIEnv,

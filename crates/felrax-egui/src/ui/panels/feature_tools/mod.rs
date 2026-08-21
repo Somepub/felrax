@@ -8,9 +8,10 @@ mod preview;
 use crate::{
     UiStateHandle,
     ui::components::{
-        ComponentButtons, ComponentIcons, ComponentLayout, ComponentMedia, ComponentPanelControls,
-        DEFAULT_HEADER_H, PanelControlItem, ResponsivePanel, UiIcon, UiTheme,
-        paint_portrait_handle,
+        ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentLayout,
+        ComponentMedia, ComponentPanelControls, DEFAULT_HEADER_H, PANEL_CONTROL_GAP,
+        PANEL_CONTROL_SIZE, PanelControlItem, ResponsivePanel, UiIcon, UiTheme,
+        paint_named_phosphor_icon, paint_portrait_handle,
     },
     ui::widgets::{AddMapAction, AddMapDrawing},
 };
@@ -334,7 +335,7 @@ impl FeatureToolsPanel {
         if let Some(status) = active_status {
             self.show_active_status(ui, status_rect, theme, &status);
         }
-        self.show_body(ui, body_rect, theme, *tab, keyboard_compact);
+        self.show_body(ui, body_rect, theme, tab, keyboard_compact);
         if add_map_picker {
             self.show_picker_footer(ui, footer_rect, theme);
         }
@@ -361,8 +362,8 @@ impl FeatureToolsPanel {
             theme,
             "Cancel",
             Id::new("feature_tools_picker_cancel"),
-            crate::ui::components::ButtonVariant::Secondary,
-            crate::ui::components::ButtonContent::Text,
+            ButtonVariant::Secondary,
+            ButtonContent::Text,
             true,
         ) {
             self.finish_picker(FeatureToolsPickerResult::Cancelled);
@@ -381,8 +382,8 @@ impl FeatureToolsPanel {
             theme,
             commit_label,
             Id::new("feature_tools_picker_save"),
-            crate::ui::components::ButtonVariant::Primary,
-            crate::ui::components::ButtonContent::Text,
+            ButtonVariant::Primary,
+            ButtonContent::Text,
             selected.is_some(),
         ) && let Some(action) = selected
         {
@@ -416,7 +417,7 @@ impl FeatureToolsPanel {
                 pos2(rect.left() + 14.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 status,
-                FontId::proportional(9.0),
+                FontId::proportional(F9),
                 alert,
             );
         if ComponentButtons::button(
@@ -425,8 +426,8 @@ impl FeatureToolsPanel {
             theme,
             "Cancel",
             Id::new("feature_tools_cancel_placement"),
-            crate::ui::components::ButtonVariant::Secondary,
-            crate::ui::components::ButtonContent::Text,
+            ButtonVariant::Secondary,
+            ButtonContent::Text,
             true,
         ) {
             self.cancel_active_placement();
@@ -456,7 +457,7 @@ impl FeatureToolsPanel {
             Stroke::new(SW, theme.border_soft),
         );
 
-        let icon_size = if compact { 26.0 } else { 34.0 };
+        let icon_size = if compact { 28.0 } else { 34.0 };
         let icon_rect = Rect::from_min_size(
             pos2(
                 rect.left() + 16.0,
@@ -483,16 +484,18 @@ impl FeatureToolsPanel {
         ComponentIcons::paint(
             &mut header_ui,
             icon_rect.center(),
-            UiIcon::Shield,
+            UiIcon::Crosshair,
             theme.text,
-            if compact { 13.0 } else { 15.0 },
+            if compact { F13 } else { HEADER_ICON },
         );
 
-        let controls_width = PANEL_CONTROLS.len() as f32
-            * crate::ui::components::PANEL_CONTROL_SIZE
-            + PANEL_CONTROLS.len().saturating_sub(1) as f32
-                * crate::ui::components::PANEL_CONTROL_GAP;
-        let close_left = rect.right() - if compact { 42.0 } else { 52.0 };
+        let controls_width = if compact {
+            0.0
+        } else {
+            PANEL_CONTROLS.len() as f32 * PANEL_CONTROL_SIZE
+                + PANEL_CONTROLS.len().saturating_sub(1) as f32 * PANEL_CONTROL_GAP
+        };
+        let close_left = rect.right() - if compact { 48.0 } else { 52.0 };
         let title_clip = Rect::from_min_max(
             pos2(icon_rect.right() + 10.0, rect.top()),
             pos2(
@@ -514,7 +517,7 @@ impl FeatureToolsPanel {
             if add_map_picker {
                 "Choose Item"
             } else {
-                "Add to Map"
+                "Feature Tools"
             },
             FontId::proportional(FHEADER),
             theme.text,
@@ -536,15 +539,15 @@ impl FeatureToolsPanel {
 
         let close_rect = Rect::from_min_size(
             pos2(
-                rect.right() - if compact { 42.0 } else { 52.0 },
+                rect.right() - if compact { 48.0 } else { 52.0 },
                 if compact {
-                    rect.center().y - 15.0
+                    rect.center().y - 16.0
                 } else {
                     rect.top() + 22.0
                 },
             ),
             if compact {
-                vec2(30.0, 30.0)
+                vec2(32.0, 32.0)
             } else {
                 vec2(36.0, 36.0)
             },
@@ -555,32 +558,37 @@ impl FeatureToolsPanel {
                 close_rect.left() - 8.0 - controls_width * 0.5,
                 rect.center().y,
             ),
-            vec2(controls_width, crate::ui::components::PANEL_CONTROL_SIZE),
+            vec2(controls_width, PANEL_CONTROL_SIZE),
         );
         let mut controls_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(controls_rect)
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        if ComponentPanelControls::selection(
-            &mut controls_ui,
-            theme,
-            "feature_tools_tab",
-            tab,
-            &PANEL_CONTROLS,
-        ) {
+        if !compact
+            && ComponentPanelControls::selection(
+                &mut controls_ui,
+                theme,
+                "feature_tools_tab",
+                tab,
+                &PANEL_CONTROLS,
+            )
+        {
             self.cancel_drawing();
             self.marker_meta.write().cancel();
             self.cancel_graphic();
             self.set_tab_flags(*tab);
         }
 
-        if ComponentButtons::icon_button(
+        if ComponentButtons::button(
             &mut header_ui,
             close_rect,
             theme,
-            UiIcon::Close,
+            "",
             Id::new("feature_tools_close"),
+            ButtonVariant::Secondary,
+            ButtonContent::IconOnly(UiIcon::Close),
+            true,
         ) {
             if add_map_picker {
                 self.finish_picker(FeatureToolsPickerResult::Cancelled);
@@ -595,7 +603,7 @@ impl FeatureToolsPanel {
         ui: &mut Ui,
         rect: Rect,
         theme: UiTheme,
-        tab: FeatureType,
+        tab: &mut FeatureType,
         compact: bool,
     ) {
         let mut body_ui = ui.new_child(
@@ -636,7 +644,24 @@ impl FeatureToolsPanel {
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
 
-                                match tab {
+                                if compact
+                                    && ComponentPanelControls::selection(
+                                        ui,
+                                        theme,
+                                        "feature_tools_tab_compact",
+                                        tab,
+                                        &PANEL_CONTROLS,
+                                    )
+                                {
+                                    self.cancel_drawing();
+                                    self.marker_meta.write().cancel();
+                                    self.cancel_graphic();
+                                    self.set_tab_flags(*tab);
+                                }
+                                if compact {
+                                    ui.add_space(S10);
+                                }
+                                match *tab {
                                     FeatureType::Points => self.points_body(ui, theme),
                                     FeatureType::Lines => self.lines_body(ui, theme),
                                     FeatureType::Areas => self.areas_body(ui, theme),

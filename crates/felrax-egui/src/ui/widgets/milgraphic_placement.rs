@@ -1,4 +1,7 @@
-use crate::ui::{components::UiTheme, widget_margin::MapWidget};
+use crate::ui::{
+    components::{ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, UiIcon, UiTheme},
+    widget_margin::MapWidget,
+};
 use eframe::egui::{
     Align, Area, CornerRadius, Frame, Id, Layout, Margin, Order, Rect, RichText, Stroke, Ui, pos2,
 };
@@ -62,25 +65,40 @@ impl MilGraphicPlacementIndicator {
                                     );
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("Cancel").clicked() {
+                                    if ComponentButtons::action_button(
+                                        ui,
+                                        theme,
+                                        "Cancel",
+                                        Id::new("milgraphic_cancel"),
+                                        ButtonVariant::Secondary,
+                                        ButtonContent::Text,
+                                        ButtonSize::Compact,
+                                        true,
+                                    ) {
                                         action = MilGraphicPlacementAction::Cancel;
                                     }
-                                    if ui
-                                        .add_enabled(
-                                            can_finish,
-                                            eframe::egui::Button::new("Finish"),
-                                        )
-                                        .clicked()
-                                    {
+                                    if ComponentButtons::action_button(
+                                        ui,
+                                        theme,
+                                        "Finish",
+                                        Id::new("milgraphic_finish"),
+                                        ButtonVariant::Primary,
+                                        ButtonContent::IconLeading(UiIcon::Check),
+                                        ButtonSize::Compact,
+                                        can_finish,
+                                    ) {
                                         action = MilGraphicPlacementAction::Finish;
                                     }
-                                    if ui
-                                        .add_enabled(
-                                            point_count > 0,
-                                            eframe::egui::Button::new("Undo"),
-                                        )
-                                        .clicked()
-                                    {
+                                    if ComponentButtons::action_button(
+                                        ui,
+                                        theme,
+                                        "Undo",
+                                        Id::new("milgraphic_undo"),
+                                        ButtonVariant::Secondary,
+                                        ButtonContent::Text,
+                                        ButtonSize::Compact,
+                                        point_count > 0,
+                                    ) {
                                         action = MilGraphicPlacementAction::Undo;
                                     }
                                 });

@@ -11,6 +11,7 @@ import android.util.Log
 import android.util.Base64
 import ee.felrax.networkplugin.GrpcClient
 import ee.felrax.networkplugin.shortLogId
+import ee.felrax.networkplugin.compactLog
 import ee.felrax.sdk.FelraxBusClient
 import ee.felrax.sdk.FelraxPluginClient
 import felrax_discovery.FelraxDiscovery
@@ -19,7 +20,6 @@ import com.google.protobuf.ByteString
 import java.io.File
 import java.io.FileOutputStream
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class NetworkPluginService : Service() {
 
-    private val TAG = "felrax-network"
+    private val TAG = "felrax-plugin-network"
 
     private lateinit var client: GrpcClient
     @Volatile
@@ -42,11 +42,22 @@ class NetworkPluginService : Service() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var discoveryPublisher: DiscoveryPublisher? = null
     private val networkCallbackInitialized = AtomicBoolean(false)
-    private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
+    private val pendingCommands = BoundedEnvelopeQueue(
+        MAX_PENDING_COMMANDS,
+        MAX_PENDING_COMMAND_BYTES
+    )
     private val secureRandom = SecureRandom()
-    private val pendingHistory = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
-    private val pendingLive = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
+    private val pendingHistory = BoundedEnvelopeQueue(
+        MAX_PENDING_HISTORY,
+        MAX_PENDING_HISTORY_BYTES
+    )
+    private val pendingLive = BoundedEnvelopeQueue(
+        MAX_PENDING_LIVE,
+        MAX_PENDING_LIVE_BYTES
+    )
     private val historyReplayExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor()
+    private val pluginMaintenanceExecutor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor()
     private val historyReplayScheduled = AtomicBoolean(false)
     private val pluginConnectScheduled = AtomicBoolean(false)
@@ -55,7 +66,6 @@ class NetworkPluginService : Service() {
     private var grpcGeneration = 0L
     private var fetchedBusGeneration = -1L
     private var fetchedGrpcGeneration = -1L
-    private var replayedCacheBusGeneration = -1L
     private var historySyncToken = 0L
     private var historySyncInProgress = false
     private var replayCache: FelraxMessage.ReplayCache? = null
@@ -89,6 +99,12 @@ class NetworkPluginService : Service() {
         client.start()
         registerNetworkReconnect()
         discoveryPublisher = DiscoveryPublisher { pluginClient }.also { it.start() }
+        pluginMaintenanceExecutor.scheduleAtFixedRate(
+            { maintainPluginHeartbeat() },
+            PLUGIN_HEARTBEAT_SECONDS,
+            PLUGIN_HEARTBEAT_SECONDS,
+            TimeUnit.SECONDS
+        )
 
         busConn = FelraxBusClient.connect(
             context = this,
@@ -112,7 +128,7 @@ class NetworkPluginService : Service() {
                             ?: throw IllegalStateException("Plugin API is not connected")
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to send queued env", t)
-                        pendingCommands.addFirst(env)
+                        queuePendingCommand(env, atFront = true)
                         busClient = null
                         break
                     }
@@ -164,7 +180,7 @@ class NetworkPluginService : Service() {
                     try {
                         val bytes = Base64.decode(event.getString("dataBase64"), Base64.NO_WRAP)
                         val envelope = FelraxMessage.Envelope.parseFrom(bytes)
-                        Log.d(TAG, "Core outbound message=${envelope.transportUid.shortLogId()}")
+                        Log.d(TAG, "APP→PLUGIN ${envelope.compactLog()}")
                         client.sendEnvelope(envelope)
                     } catch (t: Throwable) {
                         Log.e(TAG, "Invalid outbound transport event", t)
@@ -191,26 +207,43 @@ class NetworkPluginService : Service() {
         )
     }
 
+    private fun maintainPluginHeartbeat() {
+        if (destroyed.get()) return
+        val api = pluginClient ?: run {
+            connectPluginApi()
+            return
+        }
+        try {
+            api.heartbeat()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Plugin API heartbeat failed; reconnecting", t)
+            pluginClient?.close()
+            pluginClient = null
+            connectPluginApi()
+        }
+    }
+
     private fun forwardToHost(envelope: FelraxMessage.Envelope) {
         if (envelope.hasMls() || envelope.hasReplayStatus() || envelope.hasAck() || envelope.hasDiscovery()) {
             val api = pluginClient
             if (api != null) {
                 try {
+                    Log.d(TAG, "PLUGIN→APP ${envelope.compactLog()}")
                     api.sendNetworkEnvelope(envelope.toByteArray())
                 } catch (t: android.os.DeadObjectException) {
                     Log.w(TAG, "Dead binder; requeueing message=${envelope.transportUid.shortLogId()}")
                     busClient = null
-                    if (!envelope.hasReplayStatus()) pendingCommands.addLast(envelope)
+                    if (!envelope.hasReplayStatus()) queuePendingCommand(envelope)
                 } catch (t: Throwable) {
                     Log.e(TAG, "Host send failed; requeueing message=${envelope.transportUid.shortLogId()}", t)
-                    if (!envelope.hasReplayStatus()) pendingCommands.addLast(envelope)
+                    if (!envelope.hasReplayStatus()) queuePendingCommand(envelope)
                 }
             } else {
                 if (envelope.hasReplayStatus()) {
                     Log.d(TAG, "Dropping ephemeral replay status while bus is disconnected")
                 } else {
                     Log.w(TAG, "Host bus unavailable; queueing message=${envelope.transportUid.shortLogId()}")
-                    pendingCommands.addLast(envelope)
+                    queuePendingCommand(envelope)
                 }
             }
         } else {
@@ -263,10 +296,6 @@ class NetworkPluginService : Service() {
         pendingHistory.clear()
         historySyncInProgress = true
         sendReplayStatus(true)
-        if (replayedCacheBusGeneration != busGeneration) {
-            replayCache?.let { enqueueHistorical(orderedReplay(it.snapshotList)) }
-            replayedCacheBusGeneration = busGeneration
-        }
         fetchedBusGeneration = busGeneration
         fetchedGrpcGeneration = grpcGeneration
         val fetchBusGeneration = busGeneration
@@ -281,9 +310,7 @@ class NetworkPluginService : Service() {
         if (cached == null) {
             syncFull(
                 firstPage = null,
-                beforeCursor = 0L,
-                seen = hashSetOf(),
-                snapshot = linkedMapOf(),
+                afterCursor = 0L,
                 syncToken = syncToken,
                 fetchBusGeneration = fetchBusGeneration,
                 fetchGrpcGeneration = fetchGrpcGeneration
@@ -300,11 +327,8 @@ class NetworkPluginService : Service() {
                     return@fetchPage
                 }
                 if (firstPage.storeId == cached.storeId) {
-                    val snapshot = snapshotMap(cached.snapshotList)
                     syncDelta(
                         firstPage,
-                        snapshot,
-                        linkedMapOf(),
                         syncToken,
                         fetchBusGeneration,
                         fetchGrpcGeneration,
@@ -314,9 +338,7 @@ class NetworkPluginService : Service() {
                     Log.i(TAG, "Server store changed; rebuilding replay cache")
                     syncFull(
                         firstPage = null,
-                        beforeCursor = 0L,
-                        seen = hashSetOf(),
-                        snapshot = linkedMapOf(),
+                        afterCursor = 0L,
                         syncToken = syncToken,
                         fetchBusGeneration = fetchBusGeneration,
                         fetchGrpcGeneration = fetchGrpcGeneration
@@ -332,15 +354,13 @@ class NetworkPluginService : Service() {
 
     private fun syncDelta(
         page: FelraxMessage.FetchPage,
-        snapshot: MutableMap<ByteString, FelraxMessage.Envelope>,
-        changes: MutableMap<ByteString, FelraxMessage.Envelope>,
         syncToken: Long,
         fetchBusGeneration: Long,
         fetchGrpcGeneration: Long,
         targetHighWatermark: Long
     ) {
         if (!historySyncCurrent(syncToken, fetchBusGeneration, fetchGrpcGeneration)) return
-        applyForwardPage(page, snapshot, changes)
+        enqueueMlsPage(page)
         if (page.hasMore) {
             val after = page.itemsList.lastOrNull()?.cursor
             if (after == null) {
@@ -356,8 +376,6 @@ class NetworkPluginService : Service() {
                 onPage = {
                     syncDelta(
                         it,
-                        snapshot,
-                        changes,
                         syncToken,
                         fetchBusGeneration,
                         fetchGrpcGeneration,
@@ -371,14 +389,12 @@ class NetworkPluginService : Service() {
             )
             return
         }
-        finishHistorySync(page.storeId, targetHighWatermark, snapshot, changes.values)
+        finishHistorySync(page.storeId, targetHighWatermark)
     }
 
     private fun syncFull(
         firstPage: FelraxMessage.FetchPage?,
-        beforeCursor: Long,
-        seen: MutableSet<ByteString>,
-        snapshot: MutableMap<ByteString, FelraxMessage.Envelope>,
+        afterCursor: Long,
         syncToken: Long,
         fetchBusGeneration: Long,
         fetchGrpcGeneration: Long,
@@ -390,15 +406,7 @@ class NetworkPluginService : Service() {
                 val stableStoreId = if (storeId.isEmpty()) page.storeId else storeId
                 val stableHighWatermark =
                     if (targetHighWatermark == 0L) page.highWatermark else targetHighWatermark
-                page.itemsList.forEach { item ->
-                    if (item.hasEnvelope()) {
-                        val envelope = item.envelope
-                        if (envelope.hasMls()) {
-                            val key = envelope.transportUid
-                            if (!key.isEmpty && seen.add(key)) snapshot[key] = envelope
-                        }
-                    }
-                }
+                enqueueMlsPage(page)
                 if (page.hasMore) {
                     val nextCursor = page.itemsList.lastOrNull()?.cursor
                     if (nextCursor == null) {
@@ -412,9 +420,7 @@ class NetworkPluginService : Service() {
                     }
                     syncFull(
                         firstPage = null,
-                        beforeCursor = nextCursor,
-                        seen = seen,
-                        snapshot = snapshot,
+                        afterCursor = nextCursor,
                         syncToken = syncToken,
                         fetchBusGeneration = fetchBusGeneration,
                         fetchGrpcGeneration = fetchGrpcGeneration,
@@ -424,9 +430,7 @@ class NetworkPluginService : Service() {
                 } else {
                     finishHistorySync(
                         stableStoreId,
-                        stableHighWatermark,
-                        snapshot,
-                        snapshot.values
+                        stableHighWatermark
                     )
                 }
             }
@@ -435,10 +439,10 @@ class NetworkPluginService : Service() {
             consume(firstPage)
         } else {
             client.fetchPage(
-                afterCursor = 0L,
-                beforeCursor = beforeCursor,
+                afterCursor = afterCursor,
+                beforeCursor = targetHighWatermark.takeIf { it != 0L }?.plus(1L) ?: 0L,
                 limit = FETCH_PAGE_SIZE,
-                newestFirst = true,
+                newestFirst = false,
                 onPage = consume,
                 onError = {
                     Log.e(TAG, "Full history page failed", it)
@@ -450,23 +454,19 @@ class NetworkPluginService : Service() {
 
     private fun finishHistorySync(
         storeId: String,
-        highWatermark: Long,
-        snapshot: MutableMap<ByteString, FelraxMessage.Envelope>,
-        replay: Collection<FelraxMessage.Envelope>
+        highWatermark: Long
     ) {
         val cache = FelraxMessage.ReplayCache.newBuilder()
             .setStoreId(storeId)
             .setCursor(highWatermark)
-            .addAllSnapshot(snapshot.values)
             .build()
         replayCache = cache
         saveReplayCache(cache)
-        enqueueHistorical(orderedReplay(replay))
         finishBufferedLive()
         enqueueHistorical(replayStatusEnvelope(false))
         Log.i(
             TAG,
-            "History sync complete: current=${snapshot.size}, replaying=${replay.size}"
+            "History sync complete: cursor=$highWatermark"
         )
     }
 
@@ -484,10 +484,13 @@ class NetworkPluginService : Service() {
             } catch (t: Throwable) {
                 Log.w(TAG, "Unable to inspect live discovery envelope", t)
             }
+            forwardToHost(envelope)
+            return
         }
         val buffer = synchronized(this) {
             if (historySyncInProgress) {
-                pendingLive.addLast(envelope)
+                val result = pendingLive.addLast(envelope)
+                logQueuePressure("live sync", result)
                 true
             } else {
                 false
@@ -499,9 +502,7 @@ class NetworkPluginService : Service() {
     private fun finishBufferedLive() {
         val buffered = synchronized(this) {
             historySyncInProgress = false
-            buildList {
-                while (true) add(pendingLive.pollFirst() ?: break)
-            }
+            pendingLive.drain()
         }
         enqueueHistorical(buffered)
     }
@@ -517,38 +518,12 @@ class NetworkPluginService : Service() {
         }
     }
 
-    private fun applyForwardPage(
-        page: FelraxMessage.FetchPage,
-        snapshot: MutableMap<ByteString, FelraxMessage.Envelope>,
-        changes: MutableMap<ByteString, FelraxMessage.Envelope>
-    ) {
+    private fun enqueueMlsPage(page: FelraxMessage.FetchPage) {
         page.itemsList.forEach { item ->
-            if (!item.hasEnvelope()) return@forEach
-            val envelope = item.envelope
-            if (!envelope.hasMls()) return@forEach
-            val key = envelope.transportUid
-            if (key.isEmpty) return@forEach
-            changes[key] = envelope
-            snapshot[key] = envelope
-        }
-    }
-
-    private fun snapshotMap(
-        envelopes: List<FelraxMessage.Envelope>
-    ): MutableMap<ByteString, FelraxMessage.Envelope> {
-        val map = linkedMapOf<ByteString, FelraxMessage.Envelope>()
-        envelopes.forEach { envelope ->
-            if (envelope.hasMls() && !envelope.transportUid.isEmpty) {
-                map[envelope.transportUid] = envelope
+            if (item.hasEnvelope() && item.envelope.hasMls()) {
+                enqueueHistorical(item.envelope)
             }
         }
-        return map
-    }
-
-    private fun orderedReplay(
-        envelopes: Collection<FelraxMessage.Envelope>
-    ): List<FelraxMessage.Envelope> {
-        return envelopes.toList()
     }
 
     private fun historySyncCurrent(
@@ -565,7 +540,14 @@ class NetworkPluginService : Service() {
     private fun loadReplayCache(): FelraxMessage.ReplayCache? =
         try {
             val file = File(filesDir, REPLAY_CACHE_FILE)
-            if (file.exists()) FelraxMessage.ReplayCache.parseFrom(file.readBytes()) else null
+            if (!file.exists()) {
+                null
+            } else if (file.length() > MAX_REPLAY_CACHE_BYTES) {
+                Log.w(TAG, "Ignoring oversized legacy replay cache (${file.length()} bytes)")
+                null
+            } else {
+                file.inputStream().use(FelraxMessage.ReplayCache::parseFrom)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to load replay cache", t)
             null
@@ -586,14 +568,18 @@ class NetworkPluginService : Service() {
     }
 
     private fun enqueueHistorical(envelope: FelraxMessage.Envelope) {
-        pendingHistory.addLast(envelope)
+        val result = pendingHistory.addLast(envelope)
+        logQueuePressure("history replay", result)
+        if (!result.accepted) return
         if (historyReplayScheduled.compareAndSet(false, true)) {
             historyReplayExecutor.execute { replayNextHistorical() }
         }
     }
 
     private fun enqueueHistorical(envelopes: List<FelraxMessage.Envelope>) {
-        envelopes.forEach(pendingHistory::addLast)
+        envelopes.forEach { envelope ->
+            logQueuePressure("history replay", pendingHistory.addLast(envelope))
+        }
         if (historyReplayScheduled.compareAndSet(false, true)) {
             historyReplayExecutor.execute { replayNextHistorical() }
         }
@@ -617,6 +603,31 @@ class NetworkPluginService : Service() {
         historyReplayScheduled.set(false)
         if (pendingHistory.isNotEmpty() && historyReplayScheduled.compareAndSet(false, true)) {
             historyReplayExecutor.execute { replayNextHistorical() }
+        }
+    }
+
+    private fun queuePendingCommand(
+        envelope: FelraxMessage.Envelope,
+        atFront: Boolean = false
+    ) {
+        val result = if (atFront) {
+            pendingCommands.addFirst(envelope)
+        } else {
+            pendingCommands.addLast(envelope)
+        }
+        logQueuePressure("host command", result)
+    }
+
+    private fun logQueuePressure(
+        queue: String,
+        result: BoundedEnvelopeQueue.AddResult
+    ) {
+        when {
+            !result.accepted -> Log.e(TAG, "Dropping envelope larger than the $queue queue limit")
+            result.dropped > 0 -> Log.w(
+                TAG,
+                "$queue queue reached its memory limit; dropped ${result.dropped} oldest envelope(s)"
+            )
         }
     }
 
@@ -649,6 +660,7 @@ class NetworkPluginService : Service() {
         pendingHistory.clear()
         pendingLive.clear()
         historyReplayExecutor.shutdownNow()
+        pluginMaintenanceExecutor.shutdownNow()
 
         client.stop()
 
@@ -667,7 +679,15 @@ class NetworkPluginService : Service() {
         const val FETCH_PAGE_SIZE = 1_000
         const val REPLAY_PAGE_SIZE = 100
         const val HISTORY_REPLAY_DELAY_MS = 1L
+        const val PLUGIN_HEARTBEAT_SECONDS = 5L
         const val REPLAY_CACHE_FILE = "map-replay.pb"
+        const val MAX_REPLAY_CACHE_BYTES = 1L * 1024 * 1024
+        const val MAX_PENDING_COMMANDS = 2_048
+        const val MAX_PENDING_COMMAND_BYTES = 8L * 1024 * 1024
+        const val MAX_PENDING_HISTORY = 8_192
+        const val MAX_PENDING_HISTORY_BYTES = 24L * 1024 * 1024
+        const val MAX_PENDING_LIVE = 4_096
+        const val MAX_PENDING_LIVE_BYTES = 12L * 1024 * 1024
     }
 
 }

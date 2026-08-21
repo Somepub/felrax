@@ -98,7 +98,15 @@ object PluginDiscovery {
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 synchronized(this@PluginDiscovery) {
-                    connections[key]?.state = RUNNING
+                    val active = connections[key]
+                    if (active?.connection !== this) {
+                        try {
+                            appCtx.unbindService(this)
+                        } catch (_: Throwable) {
+                        }
+                        return
+                    }
+                    active.state = RUNNING
                     states[pluginId] = RUNNING
                 }
                 Log.d(TAG, "Plugin connected: ${name.packageName}/${name.className}")
@@ -106,22 +114,54 @@ object PluginDiscovery {
 
             override fun onServiceDisconnected(name: ComponentName) {
                 Log.w(TAG, "Plugin disconnected: ${name.packageName}/${name.className}")
-                synchronized(this@PluginDiscovery) {
-                    if (connections.remove(key) != null) states[pluginId] = CRASHED
+                val disconnected = synchronized(this@PluginDiscovery) {
+                    val active = connections[key]
+                    if (active?.connection === this) {
+                        active.state = STARTING
+                        states[pluginId] = STARTING
+                        true
+                    } else {
+                        false
+                    }
                 }
+                if (disconnected) PluginNative.pluginDisconnected(pluginId)
             }
 
             override fun onBindingDied(name: ComponentName) {
                 Log.e(TAG, "Plugin binding died: ${name.packageName}/${name.className}")
-                synchronized(this@PluginDiscovery) {
-                    if (connections.remove(key) != null) states[pluginId] = CRASHED
+                val disconnected = synchronized(this@PluginDiscovery) {
+                    if (connections[key]?.connection === this) {
+                        connections.remove(key)
+                        states[pluginId] = CRASHED
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (disconnected) PluginNative.pluginDisconnected(pluginId)
+                try {
+                    appCtx.unbindService(this)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to release dead plugin binding: $key", t)
                 }
             }
 
             override fun onNullBinding(name: ComponentName) {
                 Log.e(TAG, "Plugin returned a null binding: ${name.packageName}/${name.className}")
-                synchronized(this@PluginDiscovery) {
-                    if (connections.remove(key) != null) states[pluginId] = CRASHED
+                val disconnected = synchronized(this@PluginDiscovery) {
+                    if (connections[key]?.connection === this) {
+                        connections.remove(key)
+                        states[pluginId] = CRASHED
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (disconnected) PluginNative.pluginDisconnected(pluginId)
+                try {
+                    appCtx.unbindService(this)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to release null plugin binding: $key", t)
                 }
             }
         }

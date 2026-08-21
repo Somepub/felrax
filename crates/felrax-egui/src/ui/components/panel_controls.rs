@@ -1,5 +1,8 @@
 use super::tokens::*;
-use super::{ComponentIcons, UiIcon, UiTheme};
+use super::{
+    ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons, UiIcon,
+    UiTheme,
+};
 use eframe::egui::{Align2, FontId, Id, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 pub const PANEL_CONTROL_SIZE: f32 = 36.0;
@@ -67,9 +70,21 @@ impl ComponentPanelControls {
     ) -> bool {
         let (rect, _) =
             ui.allocate_exact_size(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE), Sense::hover());
-        let response = ui.interact(rect, Id::new(id), Sense::click());
-        Self::paint(ui, rect, theme, icon, active, response.hovered());
-
+        let control_id = Id::new(id);
+        let response = ComponentButtons::button_response(
+            ui,
+            rect,
+            theme,
+            "",
+            control_id,
+            if active {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonContent::IconOnly(icon),
+            true,
+        );
         response.on_hover_text(tooltip).clicked()
     }
 
@@ -91,17 +106,17 @@ impl ComponentPanelControls {
     ) {
         let width = width.max(PANEL_CONTROL_SIZE);
         let (rect, response) =
-            ui.allocate_exact_size(vec2(width, PANEL_CONTROL_SIZE), Sense::hover());
+            ui.allocate_exact_size(vec2(width, PANEL_CONTROL_SIZE), Sense::click());
         Self::paint_container(ui, rect, theme, true, response.hovered());
 
         if width < 72.0 {
-            ComponentIcons::paint(ui, rect.center(), icon, theme.primary, 15.0);
-            response.on_hover_text(tooltip);
+            ComponentIcons::paint(ui, rect.center(), icon, theme.primary, HEADER_ICON);
+            ComponentDisplay::hover_or_tap_tooltip(ui, &response, response.id, tooltip);
             return;
         }
 
         let icon_center = pos2(rect.left() + 20.0, rect.center().y);
-        ComponentIcons::paint(ui, icon_center, icon, theme.primary, 15.0);
+        ComponentIcons::paint(ui, icon_center, icon, theme.primary, HEADER_ICON);
 
         let text_left = rect.left() + 38.0;
         let text_clip = Rect::from_min_max(
@@ -109,22 +124,31 @@ impl ComponentPanelControls {
             pos2(rect.right() - 8.0, rect.bottom() - 3.0),
         );
         let painter = ui.painter().with_clip_rect(text_clip);
-        painter.text(
-            pos2(text_left, rect.center().y - 7.0),
-            Align2::LEFT_CENTER,
-            eyebrow.to_uppercase(),
-            FontId::proportional(8.0),
-            theme.text_muted,
-        );
-        painter.text(
-            pos2(text_left, rect.center().y + 7.0),
-            Align2::LEFT_CENTER,
+        let display_label = felrax_core::text::ellipsize(
             label,
-            FontId::proportional(11.0),
+            ((text_clip.width() / 6.5).floor() as usize).max(2),
+        );
+        if !eyebrow.is_empty() {
+            painter.text(
+                pos2(text_left, rect.center().y - 7.0),
+                Align2::LEFT_CENTER,
+                eyebrow.to_uppercase(),
+                FontId::proportional(F8),
+                theme.text_muted,
+            );
+        }
+        painter.text(
+            pos2(
+                text_left,
+                rect.center().y + if eyebrow.is_empty() { 0.0 } else { 7.0 },
+            ),
+            Align2::LEFT_CENTER,
+            display_label,
+            FontId::proportional(F11),
             theme.text,
         );
 
-        response.on_hover_text(tooltip);
+        ComponentDisplay::hover_or_tap_tooltip(ui, &response, response.id, tooltip);
     }
 
     fn paint(ui: &mut Ui, rect: Rect, theme: UiTheme, icon: UiIcon, active: bool, hovered: bool) {

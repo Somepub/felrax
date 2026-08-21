@@ -1,10 +1,12 @@
 use super::tokens::*;
-use super::{UiIcon, UiTheme, phosphor_icon};
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2};
+use super::{ComponentDisplay, UiIcon, UiTheme, phosphor_icon};
+use eframe::egui::{Align2, Color32, FontId, Id, Rect, Response, Sense, Stroke, Ui, pos2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonVariant {
     Primary,
+    Selected,
+    Accent,
     Secondary,
     Ghost,
     Danger,
@@ -17,9 +19,128 @@ pub enum ButtonContent {
     IconOnly(UiIcon),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonSize {
+    Compact,
+    Regular,
+    Large,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulkAction {
+    None,
+    Cancel,
+    Delete,
+}
+
+impl ButtonSize {
+    pub const fn height(self) -> f32 {
+        match self {
+            Self::Compact => BUTTON_H_COMPACT,
+            Self::Regular => BUTTON_H_REGULAR,
+            Self::Large => BUTTON_H_LARGE,
+        }
+    }
+}
+
 pub struct ComponentButtons;
 
 impl ComponentButtons {
+    pub fn action_button(
+        ui: &mut Ui,
+        theme: UiTheme,
+        label: &str,
+        id: Id,
+        variant: ButtonVariant,
+        content: ButtonContent,
+        size: ButtonSize,
+        enabled: bool,
+    ) -> bool {
+        let text_width = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), FontId::proportional(FM), theme.text)
+            .size()
+            .x;
+        let min_width = match content {
+            ButtonContent::IconOnly(_) => size.height(),
+            ButtonContent::IconLeading(_) => 24.0 + BTN_ICON + S8 + text_width,
+            ButtonContent::Text => 24.0 + text_width,
+        };
+        let width = min_width.min(ui.available_width().max(size.height()));
+        let (rect, _) =
+            ui.allocate_exact_size(eframe::egui::vec2(width, size.height()), Sense::click());
+        Self::button(ui, rect, theme, label, id, variant, content, enabled)
+    }
+
+    pub fn select_all_button(
+        ui: &mut Ui,
+        theme: UiTheme,
+        all_selected: bool,
+        total: usize,
+        id: Id,
+    ) -> bool {
+        Self::action_button(
+            ui,
+            theme,
+            if all_selected {
+                "Clear all"
+            } else {
+                "Select all"
+            },
+            id,
+            ButtonVariant::Secondary,
+            ButtonContent::IconLeading(if all_selected {
+                UiIcon::Close
+            } else {
+                UiIcon::Check
+            }),
+            ButtonSize::Regular,
+            total > 0,
+        )
+    }
+
+    pub fn bulk_action_row(ui: &mut Ui, theme: UiTheme, selected: usize, id: Id) -> BulkAction {
+        let available = ui.available_width();
+        let gap = S8;
+        let width = ((available - gap) * 0.5).max(1.0);
+        let mut action = BulkAction::None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let (cancel_rect, _) = ui.allocate_exact_size(
+                eframe::egui::vec2(width, ButtonSize::Large.height()),
+                Sense::hover(),
+            );
+            if Self::button(
+                ui,
+                cancel_rect,
+                theme,
+                "Cancel",
+                id.with("cancel"),
+                ButtonVariant::Secondary,
+                ButtonContent::Text,
+                true,
+            ) {
+                action = BulkAction::Cancel;
+            }
+            let (delete_rect, _) = ui.allocate_exact_size(
+                eframe::egui::vec2(width, ButtonSize::Large.height()),
+                Sense::hover(),
+            );
+            if Self::button(
+                ui,
+                delete_rect,
+                theme,
+                &format!("Delete {selected}"),
+                id.with("delete"),
+                ButtonVariant::Danger,
+                ButtonContent::IconLeading(UiIcon::Trash),
+                selected > 0,
+            ) {
+                action = BulkAction::Delete;
+            }
+        });
+        action
+    }
     pub fn toolbar_button(
         ui: &mut Ui,
         rect: Rect,
@@ -28,56 +149,29 @@ impl ComponentButtons {
         label: &str,
         id: Id,
     ) -> bool {
-        let response = ui.interact(rect, id, Sense::click());
-
-        let fill = if response.hovered() {
-            theme.secondary_hover
-        } else {
-            theme.secondary
-        };
-
-        ui.painter().rect_filled(rect, R7, fill);
-
-        ui.painter().rect_stroke(
-            rect,
-            R7,
-            Stroke::new(SW, theme.border),
-            eframe::egui::StrokeKind::Inside,
-        );
-
-        phosphor_icon(
+        Self::button(
             ui,
-            pos2(rect.left() + 20.0, rect.center().y),
-            icon,
-            theme.text,
-            BTN_ICON,
-        );
-
-        ui.painter().text(
-            pos2(rect.left() + 36.0, rect.center().y),
-            Align2::LEFT_CENTER,
+            rect,
+            theme,
             label,
-            FontId::proportional(FMS),
-            theme.text,
-        );
-
-        response.clicked()
+            id,
+            ButtonVariant::Secondary,
+            ButtonContent::IconLeading(icon),
+            true,
+        )
     }
 
     pub fn icon_button(ui: &mut Ui, rect: Rect, theme: UiTheme, icon: UiIcon, id: Id) -> bool {
-        let response = ui.interact(rect, id, Sense::click());
-
-        let fill = if response.hovered() {
-            theme.secondary_hover
-        } else {
-            Color32::TRANSPARENT
-        };
-
-        ui.painter().rect_filled(rect, R7, fill);
-
-        phosphor_icon(ui, rect.center(), icon, theme.text_muted, SECTION_ICON);
-
-        response.clicked()
+        Self::button(
+            ui,
+            rect,
+            theme,
+            "",
+            id,
+            ButtonVariant::Ghost,
+            ButtonContent::IconOnly(icon),
+            true,
+        )
     }
 
     pub fn primary_button(ui: &mut Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) -> bool {
@@ -129,12 +223,34 @@ impl ComponentButtons {
         content: ButtonContent,
         enabled: bool,
     ) -> bool {
+        let response = Self::button_response(ui, rect, theme, label, id, variant, content, enabled);
+        enabled && response.clicked()
+    }
+
+    pub fn button_response(
+        ui: &mut Ui,
+        rect: Rect,
+        theme: UiTheme,
+        label: &str,
+        id: Id,
+        variant: ButtonVariant,
+        content: ButtonContent,
+        enabled: bool,
+    ) -> Response {
         let response = ui.interact(rect, id, Sense::click());
 
         let fill = match variant {
             ButtonVariant::Primary if enabled && response.hovered() => theme.primary_hover,
             ButtonVariant::Primary if enabled => theme.primary,
             ButtonVariant::Primary => theme.secondary,
+
+            ButtonVariant::Selected if response.hovered() => {
+                theme.primary_soft.gamma_multiply(1.18)
+            }
+            ButtonVariant::Selected => theme.primary_soft,
+
+            ButtonVariant::Accent if response.hovered() => theme.toggle_tx_bg.gamma_multiply(1.18),
+            ButtonVariant::Accent => theme.toggle_tx_bg,
 
             ButtonVariant::Secondary if response.hovered() => theme.secondary_hover,
             ButtonVariant::Secondary => theme.secondary,
@@ -148,6 +264,8 @@ impl ComponentButtons {
 
         let text = match variant {
             ButtonVariant::Primary if enabled => theme.primary_text,
+            ButtonVariant::Selected if enabled => theme.primary,
+            ButtonVariant::Accent if enabled => theme.toggle_tx_text,
             ButtonVariant::Danger => theme.danger,
             _ if enabled => theme.text,
             _ => theme.text_muted,
@@ -155,9 +273,17 @@ impl ComponentButtons {
 
         ui.painter().rect_filled(rect, R8, fill);
 
-        if matches!(variant, ButtonVariant::Secondary | ButtonVariant::Danger) {
+        if matches!(
+            variant,
+            ButtonVariant::Selected
+                | ButtonVariant::Accent
+                | ButtonVariant::Secondary
+                | ButtonVariant::Danger
+        ) {
             let stroke = match variant {
                 ButtonVariant::Danger => Stroke::new(SW, theme.danger_border),
+                ButtonVariant::Selected => Stroke::new(SW, theme.border_active),
+                ButtonVariant::Accent => Stroke::new(SW, theme.toggle_tx_text),
                 _ => Stroke::new(SW, theme.border),
             };
 
@@ -165,30 +291,41 @@ impl ComponentButtons {
                 .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
         }
 
+        let clip = rect.shrink2(eframe::egui::vec2(S8, 1.0));
+        let painter = ui.painter().with_clip_rect(clip);
+        let mut truncated = false;
         match content {
             ButtonContent::Text => {
-                ui.painter().text(
+                let display = fit_label(ui, label, clip.width(), FM);
+                truncated = display != label;
+                painter.text(
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    label,
+                    display,
                     FontId::proportional(FM),
                     text,
                 );
             }
             ButtonContent::IconLeading(icon) => {
-                phosphor_icon(
-                    ui,
-                    pos2(rect.left() + 21.0, rect.center().y),
-                    icon,
-                    text,
-                    BTN_ICON,
+                let font = FontId::proportional(FM);
+                let label_width = (clip.width() - BTN_ICON - S8).max(1.0);
+                let display = fit_label(ui, label, label_width, FM);
+                truncated = display != label;
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(display.clone(), font.clone(), text);
+                let content_width = BTN_ICON + S8 + galley.size().x;
+                let icon_center = pos2(
+                    rect.center().x - content_width * 0.5 + BTN_ICON * 0.5,
+                    rect.center().y,
                 );
+                phosphor_icon(ui, icon_center, icon, text, BTN_ICON);
 
-                ui.painter().text(
-                    pos2(rect.left() + 39.0, rect.center().y),
+                painter.text(
+                    pos2(icon_center.x + BTN_ICON * 0.5 + S8, rect.center().y),
                     Align2::LEFT_CENTER,
-                    label,
-                    FontId::proportional(FM),
+                    display,
+                    font,
                     text,
                 );
             }
@@ -197,7 +334,11 @@ impl ComponentButtons {
             }
         }
 
-        enabled && response.clicked()
+        if truncated {
+            ComponentDisplay::hover_or_tap_tooltip(ui, &response, id.with("full_label"), label);
+        }
+
+        response
     }
 
     pub fn checkbox_tile(ui: &mut Ui, rect: Rect, theme: UiTheme, checked: bool, id: Id) -> bool {
@@ -228,4 +369,34 @@ impl ComponentButtons {
 
         response.clicked()
     }
+}
+
+fn fit_label(ui: &Ui, label: &str, max_width: f32, font_size: f32) -> String {
+    let font = FontId::proportional(font_size);
+    if ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE)
+        .size()
+        .x
+        <= max_width
+    {
+        return label.to_owned();
+    }
+
+    let mut chars = label.chars().collect::<Vec<_>>();
+    while !chars.is_empty() {
+        chars.pop();
+        let candidate = format!("{}…", chars.iter().collect::<String>());
+        if ui
+            .painter()
+            .layout_no_wrap(candidate.clone(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= max_width
+        {
+            return candidate;
+        }
+    }
+
+    "…".to_owned()
 }

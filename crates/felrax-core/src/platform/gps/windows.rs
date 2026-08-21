@@ -1,6 +1,6 @@
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{GpsLocation, GpsSettings},
+    platform::gps::{GpsLocation, GpsOrigin, GpsSettings},
 };
 use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
 use std::{
@@ -170,6 +170,6 @@ fn windows_coord_to_location(windows_coord: &WindowsCoordinate) -> Option<GpsLoc
         speed,
         heading_deg,
         timestamp,
-        origin: crate::platform::gps::GpsOrigin::Device,
+        origin: GpsOrigin::Device,
     })
 }

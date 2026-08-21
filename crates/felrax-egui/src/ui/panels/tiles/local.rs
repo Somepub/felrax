@@ -150,94 +150,15 @@ pub(super) fn local_tile_row(
 }
 
 pub(super) fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
-
-    let fill = if response.hovered() {
-        Color32::from_rgba_unmultiplied(235, 236, 238, 12)
-    } else {
-        Color32::TRANSPARENT
-    };
-
-    ui.painter().rect_filled(rect, 12.0, fill);
-
-    paint_dashed_rect(ui, rect.shrink(0.5), 12.0, Stroke::new(SW, theme.border));
-
-    let label = "Add local tile source";
-    let font = FontId::proportional(FM);
-    let label_galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), font.clone(), theme.text_muted);
-    let group_width = 13.0 + 10.0 + label_galley.size().x;
-    let plus_center = pos2(rect.center().x - group_width * 0.5 + 6.5, rect.center().y);
-    ui.painter().text(
-        plus_center,
-        Align2::CENTER_CENTER,
-        "+",
-        FontId::proportional(19.0),
-        theme.text_muted,
-    );
-    ui.painter().galley(
-        pos2(
-            plus_center.x + 13.0,
-            rect.center().y - label_galley.size().y * 0.5,
-        ),
-        label_galley,
-        theme.text_muted,
-    );
-
-    response.clicked()
-}
-
-pub(super) fn paint_dashed_rect(ui: &Ui, rect: Rect, radius: f32, stroke: Stroke) {
-    let dash = 4.0;
-    let gap = 4.0;
-    let horizontal_start = rect.left() + radius;
-    let horizontal_end = rect.right() - radius;
-    let vertical_start = rect.top() + radius;
-    let vertical_end = rect.bottom() - radius;
-
-    let mut x = horizontal_start;
-    while x < horizontal_end {
-        let end = (x + dash).min(horizontal_end);
-        ui.painter()
-            .line_segment([pos2(x, rect.top()), pos2(end, rect.top())], stroke);
-        ui.painter()
-            .line_segment([pos2(x, rect.bottom()), pos2(end, rect.bottom())], stroke);
-        x += dash + gap;
-    }
-
-    let mut y = vertical_start;
-    while y < vertical_end {
-        let end = (y + dash).min(vertical_end);
-        ui.painter()
-            .line_segment([pos2(rect.left(), y), pos2(rect.left(), end)], stroke);
-        ui.painter()
-            .line_segment([pos2(rect.right(), y), pos2(rect.right(), end)], stroke);
-        y += dash + gap;
-    }
-
-    let corners = [
-        (
-            pos2(rect.left() + radius, rect.top() + radius),
-            std::f32::consts::PI,
-        ),
-        (
-            pos2(rect.right() - radius, rect.top() + radius),
-            std::f32::consts::FRAC_PI_2 * 3.0,
-        ),
-        (pos2(rect.right() - radius, rect.bottom() - radius), 0.0),
-        (
-            pos2(rect.left() + radius, rect.bottom() - radius),
-            std::f32::consts::FRAC_PI_2,
-        ),
-    ];
-    for (center, start) in corners {
-        let mut previous = center + vec2(start.cos(), start.sin()) * radius;
-        for step in 1..=5 {
-            let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 5.0;
-            let next = center + vec2(angle.cos(), angle.sin()) * radius;
-            ui.painter().line_segment([previous, next], stroke);
-            previous = next;
-        }
-    }
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    ComponentButtons::button(
+        ui,
+        rect,
+        theme,
+        "Add local tile source",
+        Id::new("add_local_tile_source"),
+        ButtonVariant::Secondary,
+        ButtonContent::IconLeading(UiIcon::Plus),
+        true,
+    )
 }

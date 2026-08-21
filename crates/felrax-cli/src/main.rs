@@ -315,28 +315,25 @@ fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
     ));
     println!("Development plugin started; press Ctrl+C to stop it.");
     let mut command = Command::new(executable);
-    
+
     command
         .env("FELRAX_PLUGIN_ID", id)
-        .env(
-            "FELRAX_PLUGIN_TOKEN",
-            format!("felrax-development-v1:{id}"),
-        )
+        .env("FELRAX_PLUGIN_TOKEN", format!("felrax-development-v1:{id}"))
         .current_dir(&target);
-    
+
     #[cfg(target_os = "linux")]
     {
         let existing = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
-    
+
         let mut paths = vec![target.clone()];
         paths.extend(env::split_paths(&existing));
-    
+
         command.env(
             "LD_LIBRARY_PATH",
             env::join_paths(paths).context("failed to build LD_LIBRARY_PATH")?,
         );
     }
-    
+
     run_checked(&mut command)
 }
 
@@ -360,9 +357,10 @@ fn follow_android_logs(plugin_only: bool) -> Result<()> {
     let mut command = Command::new("adb");
     command.args(["logcat", "-v", "color"]);
     if plugin_only {
-        command.args(["felrax-network:V", "felrax-sdk:V", "*:S"]);
+        command.args(["felrax-plugin-network:V", "felrax-sdk:V", "*:S"]);
     } else {
         command.args([
+            "felrax-app:V",
             "felrax_core:V",
             "felrax_egui:V",
             "felrax_android:V",
@@ -374,8 +372,6 @@ fn follow_android_logs(plugin_only: bool) -> Result<()> {
             "felrax-camperm:V",
             "felrax-hwdec:V",
             "felrax_task_watch:V",
-            "felrax-network:V",
-            "felrax-sdk:V",
             "*:S",
         ]);
     }

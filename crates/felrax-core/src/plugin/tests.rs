@@ -1,11 +1,11 @@
 use super::*;
 use crate::{
     dispatcher::Dispatcher,
-    felrax_message::{Dot, Feature, Point, feature},
+    felrax_message::{Ack, Dot, Envelope, Feature, Point, Version, envelope, feature},
     group::{Group, display_group_id},
     map::{MapController, MapObjectInfo, MapStateHandle},
-    network::bus::{NetworkBus, PublishUpdateKind},
-    profile::load_profile_store,
+    network::bus::{NetworkBus, PublishDisposition, PublishUpdateKind},
+    profile::{Identity, load_profile_store},
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -62,7 +62,7 @@ fn network_ack_and_event_use_camel_case_fields() {
 
 #[test]
 fn group_snapshot_does_not_serialize_secrets() {
-    let identity = crate::profile::Identity::generate();
+    let identity = Identity::generate();
     let json = serde_json::to_string(&PluginGroup::from(&Group::new("Alpha", &identity))).unwrap();
     assert!(!json.contains("secret"));
     assert!(!json.contains("passphrase"));
@@ -231,6 +231,166 @@ fn heartbeat_and_poll_refresh_session_health() {
         response.result,
         Some(PluginResult::Heartbeat { server_time }) if server_time > 0
     ));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn network_envelopes_bypass_ordinary_plugin_events() {
+    let (host, _, session_id, directory, _dispatcher) = test_host(&[
+        capability::NETWORK_TRANSPORT,
+        capability::GROUPS_READ,
+        capability::GROUPS_CREATE,
+        capability::GROUPS_CREDENTIALS_WRITE,
+    ]);
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe".to_owned(),
+            session_id: Some(session_id),
+            command: PluginCommand::Subscribe {
+                groups: true,
+                map_objects: false,
+                network: true,
+                presence: false,
+                discovery: false,
+                include_snapshot: false,
+            },
+        })
+        .ok
+    );
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "create".to_owned(),
+            session_id: Some(session_id),
+            command: PluginCommand::CreateGroup {
+                name: "Alpha".to_owned()
+            },
+        })
+        .ok
+    );
+    host.network.send_envelope(Envelope {
+        version: Version::Version1 as i32,
+        transport_uid: vec![7; 16],
+        group_id: vec![0; 16],
+        body: Some(envelope::Body::Ack(Ack {
+            uid: vec![1],
+            ok: true,
+        })),
+    });
+
+    let first: PluginEventEnvelope =
+        serde_json::from_slice(&host.poll_json(session_id).unwrap()).unwrap();
+    assert!(matches!(first.event, PluginEvent::NetworkEnvelope { .. }));
+    let second: PluginEventEnvelope =
+        serde_json::from_slice(&host.poll_json(session_id).unwrap()).unwrap();
+    assert!(matches!(second.event, PluginEvent::GroupAdded { .. }));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn waiting_plugin_event_wakes_for_network_data() {
+    let (host, _, session_id, directory, _dispatcher) = test_host(&[capability::NETWORK_TRANSPORT]);
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe".to_owned(),
+            session_id: Some(session_id),
+            command: PluginCommand::Subscribe {
+                groups: false,
+                map_objects: false,
+                network: true,
+                presence: false,
+                discovery: false,
+                include_snapshot: false,
+            },
+        })
+        .ok
+    );
+    assert!(host.poll_json(session_id).is_none());
+
+    let waiting_host = host.clone();
+    let waiter = std::thread::spawn(move || {
+        waiting_host.wait_json(session_id, std::time::Duration::from_secs(2))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    host.network.send_envelope(Envelope {
+        version: Version::Version1 as i32,
+        transport_uid: vec![8; 16],
+        group_id: vec![0; 16],
+        body: Some(envelope::Body::Ack(Ack {
+            uid: vec![2],
+            ok: true,
+        })),
+    });
+
+    let bytes = waiter.join().unwrap().expect("event wait timed out");
+    let event: PluginEventEnvelope = serde_json::from_slice(&bytes).unwrap();
+    assert!(matches!(event.event, PluginEvent::NetworkEnvelope { .. }));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn reconnect_keeps_policy_and_drains_transport_outbox() {
+    let (host, _, session_id, directory, _dispatcher) = test_host(&[capability::NETWORK_TRANSPORT]);
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe-old".to_owned(),
+            session_id: Some(session_id),
+            command: PluginCommand::Subscribe {
+                groups: false,
+                map_objects: false,
+                network: true,
+                presence: false,
+                discovery: false,
+                include_snapshot: false,
+            },
+        })
+        .ok
+    );
+
+    host.disconnect_plugin_sessions("test.plugin");
+    assert_eq!(host.network.transport_status().active_transports, 0);
+    assert_eq!(
+        host.network.send_envelope(Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: vec![9; 16],
+            group_id: vec![0; 16],
+            body: Some(envelope::Body::Ack(Ack {
+                uid: vec![3],
+                ok: true,
+            })),
+        }),
+        PublishDisposition::Queued
+    );
+
+    let connected = host.handle(PluginRequestEnvelope {
+        request_id: "reconnect".to_owned(),
+        session_id: None,
+        command: PluginCommand::Connect {
+            plugin_id: "test.plugin".to_owned(),
+            api_version: PLUGIN_API_VERSION,
+            token: Some("token".to_owned()),
+            capabilities: vec![capability::NETWORK_TRANSPORT.to_owned()],
+        },
+    });
+    assert!(connected.ok, "{:?}", connected.error);
+    let new_session_id = connected.session_id.unwrap();
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe-new".to_owned(),
+            session_id: Some(new_session_id),
+            command: PluginCommand::Subscribe {
+                groups: false,
+                map_objects: false,
+                network: true,
+                presence: false,
+                discovery: false,
+                include_snapshot: false,
+            },
+        })
+        .ok
+    );
+    let event: PluginEventEnvelope =
+        serde_json::from_slice(&host.poll_json(new_session_id).unwrap()).unwrap();
+    assert!(matches!(event.event, PluginEvent::NetworkEnvelope { .. }));
     let _ = std::fs::remove_dir_all(directory);
 }
 

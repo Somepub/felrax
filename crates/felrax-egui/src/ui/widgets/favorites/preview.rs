@@ -8,8 +8,8 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
         AddMapAction::PhosphorIconPreset { name, .. } => name,
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
-            crate::ui::widgets::AddMapDrawing::Rectangle => "Rectangle",
-            crate::ui::widgets::AddMapDrawing::Circle => "Circle",
+            AddMapDrawing::Rectangle => "Rectangle",
+            AddMapDrawing::Circle => "Circle",
         },
         AddMapAction::MilGraphicPreset { label, .. } => label,
     }
@@ -39,10 +39,10 @@ pub(super) fn paint_sidebar_action_preview(
             ComponentIcons::paint(ui, rect.center(), UiIcon::Text, color, 20.0);
         }
         AddMapAction::PhosphorIconPreset { name, .. } => {
-            crate::ui::components::paint_named_phosphor_icon(ui, rect.center(), name, color, 20.0);
+            paint_named_phosphor_icon(ui, rect.center(), name, color, 20.0);
         }
         AddMapAction::DrawingPreset { drawing, fill, .. } => match drawing {
-            crate::ui::widgets::AddMapDrawing::Rectangle => {
+            AddMapDrawing::Rectangle => {
                 if *fill {
                     ui.painter()
                         .rect_filled(rect.shrink(2.0), 1.0, color.gamma_multiply(0.25));
@@ -54,7 +54,7 @@ pub(super) fn paint_sidebar_action_preview(
                     StrokeKind::Inside,
                 );
             }
-            crate::ui::widgets::AddMapDrawing::Circle => {
+            AddMapDrawing::Circle => {
                 let radius = rect.height().min(rect.width()) * 0.38;
                 if *fill {
                     ui.painter()

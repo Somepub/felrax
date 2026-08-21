@@ -2,6 +2,7 @@ mod add_map_radial;
 mod chat;
 mod confirmation;
 pub mod favorites;
+mod fps_counter;
 mod group_send;
 mod info;
 mod loading;
@@ -11,12 +12,12 @@ mod milgraphic_placement;
 mod moving_object;
 mod radial_menu;
 mod scale_bar;
-mod fps_counter;
 
 pub use add_map_radial::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu};
 pub use chat::Chat;
 pub use confirmation::{Confirmation, ConfirmationResult};
 pub use favorites::{FavoritesWidget, FavoritesWidgetResult};
+pub use fps_counter::FpsCounter;
 pub use group_send::GroupSendWidget;
 pub use info::Info;
 pub use loading::LoadingIndicator;
@@ -26,4 +27,3 @@ pub use milgraphic_placement::{MilGraphicPlacementAction, MilGraphicPlacementInd
 pub use moving_object::MovingObjectIndicator;
 pub use radial_menu::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
 pub use scale_bar::ScaleBar;
-pub use fps_counter::FpsCounter;

@@ -1,3 +1,4 @@
+use crate::milgraphics::Cp;
 use euclid::{Point2D, Rect, Size2D, UnknownUnit};
 
 type EuclidRect = Rect<f64, UnknownUnit>;
@@ -73,7 +74,7 @@ impl BBox {
         }
     }
 
-    pub fn expand_pts(&mut self, pts: &[crate::milgraphics::Cp]) {
+    pub fn expand_pts(&mut self, pts: &[Cp]) {
         for p in pts {
             self.expand(p.x, p.y);
         }

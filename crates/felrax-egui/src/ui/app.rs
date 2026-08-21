@@ -10,7 +10,7 @@ use crate::{
             ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
-        toast::Toast,
+        toast::{Toast, Toasts},
         widgets::{
             Chat, FavoritesWidget, FavoritesWidgetResult, FpsCounter, GroupSendWidget, Info,
             LoadingIndicator, MapControls, MenuToolbar, MilGraphicPlacementAction,
@@ -22,7 +22,6 @@ use eframe::{
     CreationContext, Frame,
     egui::{Align2, CentralPanel, Id, Rect, Ui, pos2},
 };
-use egui_toast::Toasts;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::Point,
@@ -181,8 +180,10 @@ impl FelraxUi {
 
         let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, 16.0));
         for plugin in PluginManager::discover() {
-            if plugin.development {
+            if plugin.development && !storage.plugin_has_saved_choice(&plugin.id) {
                 storage.enable_plugin(plugin.id.clone());
+            }
+            if plugin.development && storage.is_plugin_enabled(&plugin.id) {
                 if let Err(error) = PluginManager::activate_development(&plugin) {
                     log::error!(
                         "Failed to prepare development plugin {}: {error}",

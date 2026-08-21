@@ -8,8 +8,9 @@ use crate::{
     map::{BaseTile, LocalTileFormat, LocalTileSource},
     ui::{
         components::{
-            ComponentInputs, ComponentLayout, ComponentPanelControls, InputWidth, PanelControlItem,
-            PanelShell, TextInputSpec, UiIcon, UiTheme, phosphor_icon,
+            ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout,
+            ComponentPanelControls, InputWidth, PanelControlItem, PanelShell, TextInputSpec,
+            UiIcon, UiTheme, phosphor_icon,
         },
         platform::tiles as platform_tiles,
         state::UiStateHandle,
@@ -315,35 +316,46 @@ where
         );
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
-            .subtitle("Choose an online or offline basemap")
             .icon(UiIcon::Map)
-            .header_actions_width(246.0)
+            .header_actions_width(70.0)
             .show_with_header_actions(
                 ui,
                 |ui, theme| {
                     let (selected_name, selected_icon) =
                         active_tile_info(ui, current, current_local.as_deref());
-                    let current_map_width = (ui.available_width() - 86.0).clamp(36.0, 158.0);
                     ComponentPanelControls::labeled_indicator(
                         ui,
                         theme,
                         selected_icon,
-                        "Current map",
+                        "",
                         &selected_name,
                         &format!("Selected map: {selected_name}"),
-                        current_map_width,
+                        66.0,
                     );
-                    let mut selected_source = source.get();
-                    ComponentPanelControls::selection(
-                        ui,
-                        theme,
-                        "tiles_panel_source",
-                        &mut selected_source,
-                        &TileSource::CONTROLS,
-                    );
-                    source.set(selected_source);
                 },
                 |ui, theme| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            eframe::egui::RichText::new("Source")
+                                .size(FS)
+                                .color(theme.text_muted),
+                        );
+                        ui.with_layout(
+                            eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                            |ui| {
+                                let mut selected_source = source.get();
+                                ComponentPanelControls::selection(
+                                    ui,
+                                    theme,
+                                    "tiles_panel_source",
+                                    &mut selected_source,
+                                    &TileSource::CONTROLS,
+                                );
+                                source.set(selected_source);
+                            },
+                        );
+                    });
+                    ui.add_space(S10);
                     selected_online_tile = self.show_body(ui, theme, source.get());
                 },
             );

@@ -1,8 +1,8 @@
 use crate::ui::components::tokens::*;
 pub use decode::decode_loop_software;
 use eframe::egui::{
-    Align, Area, Button, Color32, ColorImage, Context, Frame, Layout, Order, RichText,
-    TextureHandle, TextureOptions, Ui,
+    Align, Area, Color32, ColorImage, Context, Frame, Layout, Order, RichText, TextureHandle,
+    TextureOptions, Ui,
 };
 pub use felrax_core::camera::RgbaFrame;
 pub use felrax_core::camera::decode;
@@ -12,8 +12,10 @@ use felrax_core::camera::viewer::StreamViewer;
 use std::collections::{HashMap, HashSet};
 use web_time::Instant;
 
-use crate::ui::components::ComponentMedia;
-use crate::ui::components::TextureFit;
+use crate::ui::components::{
+    ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia, TextureFit, UiIcon,
+    UiTheme,
+};
 
 #[derive(Clone)]
 pub struct StreamInfo {
@@ -306,6 +308,7 @@ impl StreamPanel {
         };
 
         let screen = ui.ctx().content_rect();
+        let theme = UiTheme::tactical_dark();
 
         Area::new("fullscreen_stream".into())
             .fixed_pos(screen.min)
@@ -320,10 +323,16 @@ impl StreamPanel {
 
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .button(RichText::new("Close").color(Color32::WHITE))
-                                .clicked()
-                            {
+                            if ComponentButtons::action_button(
+                                ui,
+                                theme,
+                                "Close",
+                                eframe::egui::Id::new("camera_fullscreen_close"),
+                                ButtonVariant::Secondary,
+                                ButtonContent::IconLeading(UiIcon::Close),
+                                ButtonSize::Regular,
+                                true,
+                            ) {
                                 self.fullscreen_uid = None;
                             }
                         });
@@ -349,6 +358,7 @@ impl StreamPanel {
     }
 
     fn show_stream_group(&mut self, ui: &mut Ui, stream: &StreamInfo) {
+        let theme = UiTheme::tactical_dark();
         let display_name = if stream.callsign != stream.stream_uid {
             format!("{} Stream", stream.callsign)
         } else {
@@ -365,11 +375,16 @@ impl StreamPanel {
                 ui.label(RichText::new(&display_name).strong());
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .small_button("Fullscreen")
-                        .on_hover_text("Fullscreen")
-                        .clicked()
-                    {
+                    if ComponentButtons::action_button(
+                        ui,
+                        theme,
+                        "Fullscreen",
+                        eframe::egui::Id::new(("camera_fullscreen", &stream.stream_uid)),
+                        ButtonVariant::Secondary,
+                        ButtonContent::Text,
+                        ButtonSize::Compact,
+                        true,
+                    ) {
                         self.fullscreen_uid = Some(stream.stream_uid.clone());
                     }
 
@@ -392,6 +407,7 @@ impl StreamPanel {
     }
 
     fn show_rtp_stream(&mut self, ui: &mut Ui, stream: &StreamInfo) {
+        let theme = UiTheme::tactical_dark();
         if let Some(tile) = self.tiles.get(&stream.stream_uid) {
             show_tile_texture(ui, tile, "active");
             return;
@@ -404,7 +420,16 @@ impl StreamPanel {
                     .color(Color32::from_rgb(220, 80, 80)),
             );
 
-            if ui.button("Retry").clicked() {
+            if ComponentButtons::action_button(
+                ui,
+                theme,
+                "Retry",
+                eframe::egui::Id::new(("camera_retry", &stream.stream_uid)),
+                ButtonVariant::Secondary,
+                ButtonContent::IconLeading(UiIcon::Refresh),
+                ButtonSize::Regular,
+                true,
+            ) {
                 self.start_attempted.remove(&stream.stream_uid);
                 self.start_failed.remove(&stream.stream_uid);
 
@@ -418,13 +443,16 @@ impl StreamPanel {
             return;
         }
 
-        if ui
-            .add(
-                Button::new(RichText::new("Watch").color(Color32::WHITE))
-                    .fill(Color32::from_rgb(40, 120, 200)),
-            )
-            .clicked()
-        {
+        if ComponentButtons::action_button(
+            ui,
+            theme,
+            "Watch",
+            eframe::egui::Id::new(("camera_watch", &stream.stream_uid)),
+            ButtonVariant::Primary,
+            ButtonContent::IconLeading(UiIcon::Eye),
+            ButtonSize::Regular,
+            true,
+        ) {
             self.start_attempted.insert(stream.stream_uid.clone());
 
             self.open_rtp(

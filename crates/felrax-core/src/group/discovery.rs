@@ -1,7 +1,8 @@
 use crate::{
+    diagnostics::short_binary_id,
     felrax_discovery::{
-        DiscoveryGroupMember, DiscoveryPacket, KeyPackageRequest, KeyPackageResponse, NearbyInvite,
-        discovery_packet,
+        DiscoveryGroupMember, DiscoveryPacket, InviteDecision, KeyPackageRequest,
+        KeyPackageResponse, NearbyInvite, discovery_packet,
     },
     felrax_message::{DiscoveryPayload, Envelope, Version, envelope},
     group::{self, GroupId, GroupMember, MemberRole, MemberStatus},
@@ -19,7 +20,11 @@ use std::{
 };
 
 const KEY_PACKAGE_REQUEST_TTL_SECONDS: u64 = 60;
-const KEY_PACKAGE_RETRY_DELAYS_SECONDS: [u64; 3] = [5, 15, 30];
+const KEY_PACKAGE_RETRY_DELAYS_SECONDS: [u64; 5] = [1, 3, 7, 15, 30];
+const INVITE_DECISION_TTL_SECONDS: u64 = 60;
+const INVITE_DECISION_RETRY_DELAYS_SECONDS: [u64; 4] = [2, 5, 10, 20];
+const OUTBOUND_INVITE_TTL_SECONDS: u64 = 600;
+const OUTBOUND_INVITE_RETRY_DELAYS_SECONDS: [u64; 6] = [2, 5, 10, 20, 30, 60];
 
 #[derive(Debug, Clone)]
 pub struct PendingKeyPackageRequest {
@@ -80,6 +85,7 @@ impl NearbyDevice {
 #[serde(rename_all = "camelCase")]
 pub struct NearbyInviteRequest {
     pub request_id: String,
+    pub invite_id: String,
     pub discovery_id: String,
 
     #[serde(with = "super::group_id_serde")]
@@ -105,6 +111,9 @@ impl NearbyInviteRequest {
     }
 
     pub fn verify(&self) -> bool {
+        if self.invite_id.is_empty() {
+            return false;
+        }
         if self.sender_device_id != uid_for_public_key(&self.sender_signing_public_key) {
             return false;
         }
@@ -145,6 +154,7 @@ impl NearbyInviteRequest {
 
         #[derive(Serialize)]
         struct SignedInvite<'a> {
+            invite_id: &'a str,
             discovery_id: &'a str,
             group_id: u128,
             commit: &'a [u8],
@@ -170,6 +180,7 @@ impl NearbyInviteRequest {
             .collect();
 
         serde_json::to_vec(&SignedInvite {
+            invite_id: &self.invite_id,
             discovery_id: &self.discovery_id,
             group_id: self.group_id,
             commit: &self.commit,
@@ -206,13 +217,35 @@ impl NearbyInviteRequest {
                         MemberRole::Observer => 4,
                     },
                     joined_at: member.joined_at,
+                    status: match member.status {
+                        MemberStatus::Pending => 1,
+                        MemberStatus::Active => 2,
+                        MemberStatus::Revoked => 3,
+                    },
+                    invite_id: member.invite_id.clone().unwrap_or_default(),
                 })
                 .collect(),
             sender_device_id: self.sender_device_id.clone(),
             sender_signing_public_key: self.sender_signing_public_key.to_vec(),
             signature: self.signature.clone(),
+            invite_id: self.invite_id.clone(),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+struct PendingInviteDecision {
+    decision: InviteDecision,
+    attempts: usize,
+    next_retry_at: u64,
+}
+
+#[derive(Debug, Clone)]
+struct PendingOutboundInvite {
+    request: NearbyInviteRequest,
+    expires_at: u64,
+    attempts: usize,
+    next_retry_at: u64,
 }
 
 #[derive(Debug, Default)]
@@ -235,21 +268,43 @@ static PENDING_KEY_PACKAGES: LazyLock<Mutex<BTreeMap<Vec<u8>, PendingKeyPackageR
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static KEY_PACKAGE_RESPONSES: LazyLock<Mutex<BTreeMap<Vec<u8>, KeyPackageResponse>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static OUTBOUND_INVITE_DECISIONS: LazyLock<Mutex<BTreeMap<String, PendingInviteDecision>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static OUTBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, PendingOutboundInvite>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static RESOLVED_INBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, u64>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
 pub fn publish_packet(body: discovery_packet::Body) {
+    let kind = match &body {
+        discovery_packet::Body::Announcement(_) => "announcement",
+        discovery_packet::Body::Invite(_) => "invite",
+        discovery_packet::Body::Presence(_) => "presence",
+        discovery_packet::Body::KeyPackageRequest(_) => "key-package-request",
+        discovery_packet::Body::KeyPackageResponse(_) => "key-package-response",
+        discovery_packet::Body::InviteDecision(_) => "invite-decision",
+    };
     let packet = DiscoveryPacket {
         version: 1,
         packet_id: uuid::Uuid::new_v4().as_bytes().to_vec(),
         body: Some(body),
     };
-    network::publish(Envelope {
+    let packet = packet.encode_to_vec();
+    let payload_size = packet.len();
+    let envelope = Envelope {
         version: Version::Version1 as i32,
         transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
         group_id: vec![0; 16],
-        body: Some(envelope::Body::Discovery(DiscoveryPayload {
-            packet: packet.encode_to_vec(),
-        })),
-    });
+        body: Some(envelope::Body::Discovery(DiscoveryPayload { packet })),
+    };
+    log::debug!(
+        "APP TX discovery={} message={} payload={}B env={}B",
+        kind,
+        short_binary_id(&envelope.transport_uid),
+        payload_size,
+        envelope.encoded_len()
+    );
+    network::publish(envelope);
 }
 
 pub fn begin_key_package_request(
@@ -427,6 +482,125 @@ pub fn retry_key_package_requests(now: u64) -> Vec<KeyPackageRequest> {
     retries
 }
 
+pub fn publish_invite_decision(
+    identity: &Identity,
+    invite_id: &str,
+    group_id: GroupId,
+    accepted: bool,
+    now: u64,
+) {
+    RESOLVED_INBOUND_INVITES.lock().insert(
+        invite_id.to_owned(),
+        now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+    );
+    let mut decision = InviteDecision {
+        invite_id: invite_id.to_owned(),
+        group_id: group_id.to_be_bytes().to_vec(),
+        device_id: identity.device_id().to_owned(),
+        accepted,
+        decided_at: now,
+        expires_at: now.saturating_add(INVITE_DECISION_TTL_SECONDS),
+        signing_public_key: identity.signing_public_key().to_vec(),
+        signature: Vec::new(),
+    };
+    sign_invite_decision(identity, &mut decision);
+    OUTBOUND_INVITE_DECISIONS.lock().insert(
+        invite_id.to_owned(),
+        PendingInviteDecision {
+            decision: decision.clone(),
+            attempts: 1,
+            next_retry_at: now.saturating_add(INVITE_DECISION_RETRY_DELAYS_SECONDS[0]),
+        },
+    );
+    publish_packet(discovery_packet::Body::InviteDecision(decision));
+}
+
+fn sign_invite_decision(identity: &Identity, decision: &mut InviteDecision) {
+    decision.device_id = identity.device_id().to_owned();
+    decision.signing_public_key = identity.signing_public_key().to_vec();
+    decision.signature.clear();
+    decision.signature = identity.sign_bytes(&decision.encode_to_vec()).to_vec();
+}
+
+pub fn verify_invite_decision(decision: &InviteDecision, now: u64) -> bool {
+    if decision.invite_id.is_empty()
+        || decision.group_id.len() != group::GROUP_ID_LEN
+        || decision.decided_at > now.saturating_add(30)
+        || decision.expires_at < now
+        || decision.expires_at
+            > decision
+                .decided_at
+                .saturating_add(INVITE_DECISION_TTL_SECONDS)
+    {
+        return false;
+    }
+    let Ok(key): Result<[u8; 32], _> = decision.signing_public_key.as_slice().try_into() else {
+        return false;
+    };
+    if uid_for_public_key(&key) != decision.device_id {
+        return false;
+    }
+    let Ok(verifying) = VerifyingKey::from_bytes(&key) else {
+        return false;
+    };
+    let Ok(signature): Result<[u8; 64], _> = decision.signature.as_slice().try_into() else {
+        return false;
+    };
+    let mut unsigned = decision.clone();
+    unsigned.signature.clear();
+    verifying
+        .verify(
+            &unsigned.encode_to_vec(),
+            &Signature::from_bytes(&signature),
+        )
+        .is_ok()
+}
+
+pub fn retry_invite_decisions(now: u64) -> Vec<InviteDecision> {
+    let mut pending = OUTBOUND_INVITE_DECISIONS.lock();
+    pending.retain(|_, decision| decision.decision.expires_at >= now);
+    let mut retries = Vec::new();
+    for decision in pending.values_mut() {
+        if decision.attempts > INVITE_DECISION_RETRY_DELAYS_SECONDS.len()
+            || now < decision.next_retry_at
+        {
+            continue;
+        }
+        retries.push(decision.decision.clone());
+        decision.attempts += 1;
+        decision.next_retry_at = decision.next_retry_at.saturating_add(
+            INVITE_DECISION_RETRY_DELAYS_SECONDS
+                .get(decision.attempts - 1)
+                .copied()
+                .unwrap_or(INVITE_DECISION_TTL_SECONDS),
+        );
+    }
+    retries
+}
+
+pub fn retry_outbound_invites(now: u64) -> Vec<NearbyInvite> {
+    let mut pending = OUTBOUND_INVITES.lock();
+    pending.retain(|_, invite| invite.expires_at >= now);
+    let mut retries = Vec::new();
+    for invite in pending.values_mut() {
+        if now < invite.next_retry_at {
+            continue;
+        }
+        retries.push(invite.request.to_proto());
+        invite.attempts += 1;
+        let delay = OUTBOUND_INVITE_RETRY_DELAYS_SECONDS
+            .get(invite.attempts - 1)
+            .copied()
+            .unwrap_or(60);
+        invite.next_retry_at = now.saturating_add(delay);
+    }
+    retries
+}
+
+pub fn complete_outbound_invite(invite_id: &str) {
+    OUTBOUND_INVITES.lock().remove(invite_id);
+}
+
 pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
     let now = time::now_ts().seconds.max(0) as u64;
     let awaiting_key_package = PENDING_KEY_PACKAGES.lock().values().any(|request| {
@@ -480,7 +654,17 @@ pub fn commit_accepted(commit: &[u8]) -> Vec<NearbyInviteRequest> {
 
     drop(pending);
 
+    let now = time::now_ts().seconds.max(0) as u64;
     for request in &ready {
+        OUTBOUND_INVITES.lock().insert(
+            request.invite_id.clone(),
+            PendingOutboundInvite {
+                request: request.clone(),
+                expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+                attempts: 1,
+                next_retry_at: now.saturating_add(OUTBOUND_INVITE_RETRY_DELAYS_SECONDS[0]),
+            },
+        );
         publish_packet(discovery_packet::Body::Invite(request.to_proto()));
     }
 
@@ -495,6 +679,13 @@ pub fn discard_pending_invites(group_id: u128) {
 
 pub fn stage_inbound_invite(request: NearbyInviteRequest) {
     if request.verify() {
+        let now = time::now_ts().seconds.max(0) as u64;
+        let mut resolved = RESOLVED_INBOUND_INVITES.lock();
+        resolved.retain(|_, expires_at| *expires_at >= now);
+        if resolved.contains_key(&request.invite_id) {
+            return;
+        }
+        drop(resolved);
         log::info!(
             "Staging inbound MLS invite group={} name=\"{}\" sender={}",
             group::display_group_id(request.group_id),
@@ -502,7 +693,15 @@ pub fn stage_inbound_invite(request: NearbyInviteRequest) {
             request.sender_device_id
         );
 
-        INBOUND_INVITES.lock().push(request);
+        let mut invites = INBOUND_INVITES.lock();
+        if let Some(existing) = invites
+            .iter_mut()
+            .find(|existing| existing.invite_id == request.invite_id)
+        {
+            *existing = request;
+        } else {
+            invites.push(request);
+        }
     } else {
         log::warn!("Dropping nearby invite with an invalid owner signature");
     }
@@ -538,7 +737,7 @@ pub fn accept_inbound_invite(
         request_id
     );
 
-    let result = profile_store.edit(|profile| -> anyhow::Result<u64> {
+    let result = profile_store.edit(|profile| -> anyhow::Result<(u64, Identity)> {
         let state = group::mls::join_group(&mut profile.identity, &request.welcome)?;
 
         if state.group_id != group_id {
@@ -549,6 +748,7 @@ pub fn accept_inbound_invite(
             );
         }
 
+        let local_member = GroupMember::from_identity(&profile.identity, MemberRole::Member);
         let local_group_id =
             profile
                 .groups
@@ -573,16 +773,24 @@ pub fn accept_inbound_invite(
         for member in request.members.values() {
             joined.add_or_update_member(member.clone());
         }
+        joined.add_or_update_member(local_member);
 
-        Ok(state.epoch)
+        Ok((state.epoch, profile.identity.clone()))
     });
 
     match result {
-        Ok(epoch) => {
+        Ok((epoch, identity)) => {
             log::info!(
                 "Accepted inbound MLS invite group={} epoch={}",
                 group::display_group_id(group_id),
                 epoch
+            );
+            publish_invite_decision(
+                &identity,
+                &request.invite_id,
+                group_id,
+                true,
+                time::now_ts().seconds.max(0) as u64,
             );
 
             Ok(group_id)
@@ -770,6 +978,7 @@ mod tests {
 
         let mut invite = NearbyInviteRequest {
             request_id: "local-request".to_owned(),
+            invite_id: "invite-alpha".to_owned(),
             discovery_id: "recipient".to_owned(),
             group_id: 42,
             commit: vec![1, 2],
@@ -798,5 +1007,29 @@ mod tests {
         invite.group_name = "Tampered".to_owned();
 
         assert!(!invite.verify());
+    }
+
+    #[test]
+    fn invite_decision_is_small_and_binds_the_result() {
+        let identity = Identity::generate();
+        let mut decision = InviteDecision {
+            invite_id: "invite-alpha".to_owned(),
+            group_id: 42_u128.to_be_bytes().to_vec(),
+            device_id: String::new(),
+            accepted: true,
+            decided_at: 100,
+            expires_at: 160,
+            signing_public_key: Vec::new(),
+            signature: Vec::new(),
+        };
+        sign_invite_decision(&identity, &mut decision);
+
+        assert!(verify_invite_decision(&decision, 101));
+        let (_, envelope_size) =
+            encoded_sizes(discovery_packet::Body::InviteDecision(decision.clone()));
+        assert!(envelope_size <= 320);
+
+        decision.accepted = false;
+        assert!(!verify_invite_decision(&decision, 101));
     }
 }

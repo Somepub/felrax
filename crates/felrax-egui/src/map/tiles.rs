@@ -353,7 +353,13 @@ pub fn build_tile_layer(
             let mut builder = RasterTileLayerBuilder::new_osm();
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(cache_dir) = tile_cache_dir {
-                builder = builder.with_file_cache_checked(cache_dir);
+                builder = builder.with_file_cache_modifier_checked(
+                    cache_dir,
+                    Box::new(galileo::layer::data_provider::remove_parameters_modifier),
+                );
+            }
+            if let Some(messenger) = messenger {
+                builder = builder.with_messenger(messenger);
             }
             let mut layer = builder.build()?;
 
@@ -368,7 +374,10 @@ pub fn build_tile_layer(
             });
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(cache_dir) = tile_cache_dir {
-                builder = builder.with_file_cache_checked(cache_dir);
+                builder = builder.with_file_cache_modifier_checked(
+                    cache_dir,
+                    Box::new(galileo::layer::data_provider::remove_parameters_modifier),
+                );
             }
 
             if let Some(messenger) = messenger {

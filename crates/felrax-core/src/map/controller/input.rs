@@ -1,3 +1,10 @@
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::camera::desktop::{start_capture, stop_capture};
+#[cfg(target_os = "android")]
+use crate::{
+    camera::android::{configure_camera, set_stream_groups, start_capture, stop_capture},
+    felrax_message::StreamTransport,
+};
 use crate::{
     diagnostics::{feature_kind, short_id},
     envelope::{self, EnvelopeBuilder},
@@ -740,12 +747,7 @@ impl MapController {
 
                 #[cfg(target_os = "android")]
                 {
-                    use crate::{
-                        camera::android::{GRPC_HOST, GRPC_PORT},
-                        felrax_message::StreamTransport,
-                    };
-
-                    crate::camera::android::configure_camera(
+                    configure_camera(
                         fps as i32,
                         bitrate as i32,
                         width as i32,
@@ -753,15 +755,14 @@ impl MapController {
                         front,
                         iframe as i32,
                     );
-                    crate::camera::android::set_stream_groups(&self.camera_stream_groups);
+                    set_stream_groups(&self.camera_stream_groups);
 
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
                         StreamTransport::Webrtc => "IROH",
-                        _ => "IROH",
                     };
 
-                    crate::camera::android::start_capture(&device_uid, mode_str);
+                    start_capture(&device_uid, mode_str);
 
                     self.broadcast_stream_announce_to(
                         &device_uid,
@@ -773,7 +774,7 @@ impl MapController {
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
-                    crate::camera::desktop::start_capture(camera_device, width, height, fps);
+                    start_capture(camera_device, width, height, fps);
 
                     self.broadcast_stream_announce_to(
                         &device_uid,
@@ -795,23 +796,20 @@ impl MapController {
 
                 #[cfg(target_os = "android")]
                 {
-                    use crate::felrax_message::StreamTransport;
-
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
                         StreamTransport::Webrtc => "IROH",
-                        _ => "IROH",
                     };
 
-                    crate::camera::android::stop_capture(mode_str);
-                    crate::camera::android::set_stream_groups(&[]);
+                    stop_capture(mode_str);
+                    set_stream_groups(&[]);
 
                     self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
                 }
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
-                    crate::camera::desktop::stop_capture();
+                    stop_capture();
 
                     self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
                 }

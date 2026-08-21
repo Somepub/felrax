@@ -84,6 +84,8 @@ pub struct NetworkBus {
 }
 
 struct Inner {
+    tx_inbound_priority: Sender<Envelope>,
+    rx_inbound_priority: Receiver<Envelope>,
     tx_inbound: Sender<Envelope>,
     rx_inbound: Receiver<Envelope>,
     transports: Mutex<TransportState>,
@@ -94,8 +96,24 @@ struct Inner {
 
 #[derive(Default)]
 struct TransportState {
-    active: HashMap<u64, Sender<Vec<u8>>>,
+    active: HashMap<u64, TransportSink>,
     outbox: VecDeque<QueuedEnvelope>,
+}
+
+#[derive(Clone)]
+struct TransportSink {
+    envelopes: Sender<Vec<u8>>,
+    wake: Option<Sender<()>>,
+}
+
+impl TransportSink {
+    fn try_send(&self, bytes: Vec<u8>) -> Result<(), TrySendError<Vec<u8>>> {
+        self.envelopes.try_send(bytes)?;
+        if let Some(wake) = &self.wake {
+            let _ = wake.try_send(());
+        }
+        Ok(())
+    }
 }
 
 struct QueuedEnvelope {
@@ -113,9 +131,12 @@ pub struct PublishPolicy {
 
 impl NetworkBus {
     pub fn new() -> Self {
+        let (tx_inbound_priority, rx_inbound_priority) = bounded::<Envelope>(INBOUND_CAPACITY);
         let (tx_inbound, rx_inbound) = bounded::<Envelope>(INBOUND_CAPACITY);
         Self {
             inner: Arc::new(Inner {
+                tx_inbound_priority,
+                rx_inbound_priority,
                 tx_inbound,
                 rx_inbound,
                 transports: Mutex::new(TransportState::default()),
@@ -170,10 +191,11 @@ impl NetworkBus {
         };
 
         log::debug!(
-            "BUS RX message={} group={} body={}",
+            "APP RX message={} group={} type={} env={}B",
             short_binary_id(&env.transport_uid),
             short_binary_id(&env.group_id),
-            body_kind(&env)
+            body_kind(&env),
+            bytes.len()
         );
 
         if let Some(envelope::Body::ReplayStatus(status)) = env.body.as_ref() {
@@ -181,13 +203,6 @@ impl NetworkBus {
                 "Received local history status active={} scanned={}",
                 status.active,
                 status.scanned
-            );
-        } else {
-            log::debug!(
-                "Transport received message={} group={} body={}",
-                short_binary_id(&env.transport_uid),
-                short_binary_id(&env.group_id),
-                body_kind(&env)
             );
         }
 
@@ -220,18 +235,14 @@ impl NetworkBus {
                     return self.encode_ack(&env.transport_uid, false);
                 }
 
-                log::debug!(
-                    "BUS QUEUE inbound discovery message={}",
-                    short_binary_id(&env.transport_uid)
-                );
-
-                if self.inner.tx_inbound.send(env.clone()).is_err() {
+                if self.inner.tx_inbound_priority.send(env.clone()).is_err() {
                     log::warn!(
                         "Unable to queue inbound discovery message={}",
                         short_binary_id(&env.transport_uid)
                     );
                 }
 
+                self.wake();
                 return self.encode_ack(&env.transport_uid, true);
             }
             _ => {
@@ -239,11 +250,6 @@ impl NetworkBus {
                 return self.encode_ack(&env.transport_uid, false);
             }
         }
-        log::debug!(
-            "BUS QUEUE inbound message={}",
-            short_binary_id(&env.transport_uid)
-        );
-
         if self.inner.tx_inbound.send(env.clone()).is_err() {
             log::error!("Failed to queue inbound envelope");
             return self.encode_ack(&env.transport_uid, false);
@@ -253,11 +259,15 @@ impl NetworkBus {
     }
 
     pub fn try_recv_inbound(&self) -> Option<Envelope> {
-        self.inner.rx_inbound.try_recv().ok()
+        self.inner
+            .rx_inbound_priority
+            .try_recv()
+            .or_else(|_| self.inner.rx_inbound.try_recv())
+            .ok()
     }
 
     pub fn has_inbound(&self) -> bool {
-        !self.inner.rx_inbound.is_empty()
+        !self.inner.rx_inbound_priority.is_empty() || !self.inner.rx_inbound.is_empty()
     }
 
     pub fn replay_status(&self) -> ReplayStatus {
@@ -265,11 +275,23 @@ impl NetworkBus {
     }
 
     pub fn register_transport(&self, transport_id: u64) -> Receiver<Vec<u8>> {
+        self.register_transport_with_wake(transport_id, None)
+    }
+
+    pub(crate) fn register_transport_with_wake(
+        &self,
+        transport_id: u64,
+        wake: Option<Sender<()>>,
+    ) -> Receiver<Vec<u8>> {
         let (tx, rx) = bounded(TRANSPORT_CAPACITY);
+        let transport = TransportSink {
+            envelopes: tx,
+            wake,
+        };
         let mut state = self.inner.transports.lock();
         remove_expired(&mut state.outbox);
         while let Some(mut queued) = state.outbox.pop_front() {
-            match tx.try_send(queued.bytes) {
+            match transport.try_send(queued.bytes) {
                 Ok(()) => notify_dispatched(queued.tracking.take(), 1),
                 Err(TrySendError::Full(bytes)) | Err(TrySendError::Disconnected(bytes)) => {
                     queued.bytes = bytes;
@@ -278,7 +300,7 @@ impl NetworkBus {
                 }
             }
         }
-        state.active.insert(transport_id, tx);
+        state.active.insert(transport_id, transport);
         rx
     }
 
@@ -531,7 +553,11 @@ fn body_kind(env: &Envelope) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::felrax_message::{MlsMessageKind, MlsPayload, Version};
+    use crate::{
+        felrax_discovery::{DiscoveryPacket, KeyPackageRequest, discovery_packet},
+        felrax_message::{DiscoveryPayload, MlsMessageKind, MlsPayload, Version},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn mls(uid: &str, marker: u8) -> Envelope {
         Envelope {
@@ -548,6 +574,24 @@ mod tests {
         }
     }
 
+    fn discovery(uid: &str) -> Envelope {
+        let packet = DiscoveryPacket {
+            version: 1,
+            packet_id: uid.as_bytes().to_vec(),
+            body: Some(discovery_packet::Body::KeyPackageRequest(
+                KeyPackageRequest::default(),
+            )),
+        };
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: uid.as_bytes().to_vec(),
+            group_id: encode_group_id(UNSET),
+            body: Some(envelope::Body::Discovery(DiscoveryPayload {
+                packet: packet.encode_to_vec(),
+            })),
+        }
+    }
+
     #[test]
     fn mls_plugin_envelope_reaches_inbound_queue() {
         let bus = NetworkBus::new();
@@ -559,6 +603,30 @@ mod tests {
             Some(envelope::Body::Ack(Ack { ok: true, .. }))
         ));
         assert_eq!(bus.try_recv_inbound().unwrap(), envelope);
+    }
+
+    #[test]
+    fn discovery_wakes_runtime_and_bypasses_normal_backlog() {
+        let bus = NetworkBus::new();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_counter = wakes.clone();
+        bus.set_wake_hook(move || {
+            wake_counter.fetch_add(1, Ordering::Relaxed);
+        });
+
+        let historical = mls("history", 1);
+        let control = discovery("discovery");
+        bus.receive_bytes(&historical.encode_to_vec());
+        let wakes_before_discovery = wakes.load(Ordering::Relaxed);
+        let ack = Envelope::decode(bus.receive_bytes(&control.encode_to_vec()).as_slice()).unwrap();
+
+        assert!(matches!(
+            ack.body,
+            Some(envelope::Body::Ack(Ack { ok: true, .. }))
+        ));
+        assert_eq!(wakes.load(Ordering::Relaxed), wakes_before_discovery + 1);
+        assert_eq!(bus.try_recv_inbound().unwrap(), control);
+        assert_eq!(bus.try_recv_inbound().unwrap(), historical);
     }
 
     #[test]

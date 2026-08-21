@@ -1,7 +1,7 @@
 use super::tokens::*;
 use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{
-    Align2, Color32, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, Ui, vec2,
+    Align2, Color32, FontId, Frame, Id, Margin, Rect, Response, RichText, Sense, Stroke, Ui, vec2,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +20,28 @@ pub struct EmptyStateContent {
 pub struct ComponentDisplay;
 
 impl ComponentDisplay {
+    pub fn hover_or_tap_tooltip(ui: &mut Ui, response: &Response, id: Id, text: &str) {
+        let until_id = id.with("tooltip_until");
+        let now = ui.input(|input| input.time);
+        if response.clicked() {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(until_id, now + 3.0));
+        }
+        let tapped = ui.ctx().data(|data| {
+            data.get_temp::<f64>(until_id)
+                .is_some_and(|until| now < until)
+        });
+        response.clone().on_hover_text(text);
+        if tapped {
+            eframe::egui::Tooltip::for_widget(response).show(|ui| {
+                ui.set_max_width(260.0);
+                ui.label(text);
+            });
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
     pub fn status_pill(ui: &Ui, rect: Rect, theme: UiTheme, text: &str, state: PillState) {
         let active = state == PillState::Active;
 

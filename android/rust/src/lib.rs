@@ -8,9 +8,10 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        plugins::android as android_plugins,
         ime::{init_global, with_ime, AndroidImeContext, AndroidImeEditableHandler},
-        init_platform, jni as platform_jni, PlatformConfig,
+        init_platform, jni as platform_jni,
+        plugins::android as android_plugins,
+        PlatformConfig,
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
@@ -86,6 +87,7 @@ pub fn android_main(app: AndroidApp) {
     let startup_started = web_time::Instant::now();
     android_logger::init_once(
         android_logger::Config::default()
+            .with_tag("felrax-app")
             .with_max_level(LevelFilter::Debug)
             .with_filter(
                 android_logger::FilterBuilder::new()
@@ -94,7 +96,7 @@ pub fn android_main(app: AndroidApp) {
             ),
     );
     log::set_max_level(LevelFilter::Trace);
-    
+
     log::debug!(
         "Android startup logger ready elapsed={:?}",
         startup_started.elapsed()
@@ -216,7 +218,10 @@ fn ensure_android_runtime(app: &AndroidApp) -> RuntimeHandle {
 
 fn create_map(tile_cache_dir: std::path::PathBuf) -> Map {
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
-        .with_file_cache_checked(tile_cache_dir)
+        .with_file_cache_modifier_checked(
+            tile_cache_dir,
+            Box::new(galileo::layer::data_provider::remove_parameters_modifier),
+        )
         .build()
         .expect("failed to create raster tile layer");
 

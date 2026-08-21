@@ -20,7 +20,10 @@ use crate::{
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
-    network::bus::{PublishObserver, PublishPolicy, PublishUpdateKind},
+    network::{
+        bus::{PublishObserver, PublishPolicy, PublishUpdateKind},
+        publish, publish_tracked_with_policy, publish_with_policy,
+    },
     platform::gps::{GpsLocation, GpsOrigin},
     profile::{Identity, ProfileHandle, ProfileStoreHandle},
     time::now_ts,
@@ -443,6 +446,7 @@ impl MapController {
             let summary = command_log_summary(&content);
             let policy = command_publish_policy(&content, group);
             let plaintext = content.encode_to_vec();
+            let payload_size = plaintext.len();
             let encrypted = self.profile_store.edit(|profile| {
                 group::mls::encrypt_application_message(&mut profile.identity, group, &plaintext)
             });
@@ -452,22 +456,18 @@ impl MapController {
                         EnvelopeBuilder::mls(group, MlsMessageKind::MlsApplication, epoch, message);
                     envelope_size = envelope.encoded_len();
                     log::debug!(
-                        "Network send direction=outbound {} group=\"{}\" message={} sequence={} bytes={}",
+                        "APP TX {} group=\"{}\" message={} sequence={} payload={}B env={}B",
                         summary,
                         group_name,
                         short_binary_id(&envelope.transport_uid),
                         sequence,
+                        payload_size,
                         envelope_size
                     );
                     if let Some(publication) = publication {
-                        crate::network::publish_tracked_with_policy(
-                            envelope,
-                            publication.clone(),
-                            group,
-                            policy,
-                        );
+                        publish_tracked_with_policy(envelope, publication.clone(), group, policy);
                     } else {
-                        crate::network::publish_with_policy(envelope, policy);
+                        publish_with_policy(envelope, policy);
                     }
                 }
                 Err(error) => {
@@ -572,21 +572,24 @@ impl MapController {
                         .first()
                         .cloned()
                         .ok_or_else(|| anyhow::anyhow!("MLS add produced no Welcome"))?;
+                    let invite_id = uuid::Uuid::new_v4().to_string();
                     let invited_member = group::GroupMember {
                         device_id: pending.device.device_id.clone(),
                         display_name: pending.device.display_name.clone(),
                         signing_public_key: pending.device.signing_public_key,
                         encryption_public_key: pending.device.encryption_public_key,
                         role: group::MemberRole::Member,
-                        status: group::MemberStatus::Active,
+                        status: group::MemberStatus::Pending,
                         joined_at: now,
+                        invite_id: Some(invite_id.clone()),
                         revoked_at: None,
                         last_seen: None,
                     };
                     let mut members = group.members.clone();
                     members.insert(invited_member.device_id.clone(), invited_member);
                     let mut invite = group::discovery::NearbyInviteRequest {
-                        request_id: uuid::Uuid::new_v4().to_string(),
+                        request_id: invite_id.clone(),
+                        invite_id,
                         discovery_id: pending.device.discovery_id,
                         group_id: group.id,
                         commit: bundle.commit.clone(),
@@ -605,7 +608,7 @@ impl MapController {
                 match result {
                     Ok((bundle, invite)) => {
                         group::discovery::request_invite_after_commit(invite);
-                        crate::network::publish(EnvelopeBuilder::mls(
+                        publish(EnvelopeBuilder::mls(
                             pending.group_id,
                             MlsMessageKind::MlsCommit,
                             bundle.epoch,
@@ -630,19 +633,80 @@ impl MapController {
                 })
             }
 
-            discovery_packet::Body::Invite(invite) => {
-                //
-                // The invite is addressed to a rotating/local discovery ID.
-                //
-                if !group::discovery::is_local_discovery_id(&invite.discovery_id) {
-                    log::debug!(
-                        "Ignoring discovery invite for non-local discovery_id={}",
-                        invite.discovery_id
-                    );
-
+            discovery_packet::Body::InviteDecision(decision) => {
+                let now = now_ts().seconds.max(0) as u64;
+                if !group::discovery::verify_invite_decision(&decision, now) {
+                    log::warn!("Dropping invalid or expired invite decision");
                     return Ok(ControllerResult::unchanged());
                 }
+                let Some(group_id) = group::decode_group_id(&decision.group_id) else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                let transition = self.profile_store.edit(|profile| {
+                    let local_device_id = profile.identity.device_id().to_owned();
+                    let Some(existing) = profile
+                        .groups
+                        .entries
+                        .values_mut()
+                        .find(|group| group.id == group_id)
+                    else {
+                        return None;
+                    };
+                    let local_is_owner = existing.owner_device_id == local_device_id;
+                    let Some(member) = existing.members.get_mut(&decision.device_id) else {
+                        return None;
+                    };
+                    if member.status != group::MemberStatus::Pending
+                        || member.invite_id.as_deref() != Some(decision.invite_id.as_str())
+                        || member.signing_public_key.as_slice()
+                            != decision.signing_public_key.as_slice()
+                    {
+                        return None;
+                    }
+                    member.invite_id = None;
+                    if decision.accepted {
+                        member.status = group::MemberStatus::Active;
+                        member.last_seen = Some(decision.decided_at);
+                        Some((true, false))
+                    } else {
+                        member.status = group::MemberStatus::Revoked;
+                        member.revoked_at = Some(decision.decided_at);
+                        Some((true, local_is_owner))
+                    }
+                });
 
+                let Some((changed, should_remove_from_mls)) = transition else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                group::discovery::complete_outbound_invite(&decision.invite_id);
+                if should_remove_from_mls {
+                    let removal = self.profile_store.edit(|profile| {
+                        group::mls::prepare_remove_member(
+                            &mut profile.identity,
+                            group_id,
+                            &decision.device_id,
+                        )
+                    });
+                    match removal {
+                        Ok(bundle) => publish(EnvelopeBuilder::mls(
+                            group_id,
+                            MlsMessageKind::MlsCommit,
+                            bundle.epoch,
+                            bundle.commit,
+                        )),
+                        Err(error) => log::warn!(
+                            "Unable to remove declined invite from MLS group={}: {error}",
+                            display_group_id(group_id)
+                        ),
+                    }
+                }
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: changed,
+                })
+            }
+
+            discovery_packet::Body::Invite(invite) => {
                 let group_bytes: [u8; 16] = match invite.group_id.as_slice().try_into() {
                     Ok(group_id) => group_id,
 
@@ -697,6 +761,11 @@ impl MapController {
                     };
 
                     let device_id = member.device_id.clone();
+                    let status = match member.status {
+                        1 => group::MemberStatus::Pending,
+                        3 => group::MemberStatus::Revoked,
+                        _ => group::MemberStatus::Active,
+                    };
 
                     members.insert(
                         device_id.clone(),
@@ -706,8 +775,9 @@ impl MapController {
                             signing_public_key,
                             encryption_public_key,
                             role,
-                            status: group::MemberStatus::Active,
+                            status,
                             joined_at: member.joined_at,
+                            invite_id: (!member.invite_id.is_empty()).then_some(member.invite_id),
                             revoked_at: None,
                             last_seen: None,
                         },
@@ -719,7 +789,9 @@ impl MapController {
                 // metadata that the sender signed.
                 //
                 let request = group::discovery::NearbyInviteRequest {
-                    request_id: format!("network-invite-{}", uuid::Uuid::new_v4()),
+                    request_id: invite.invite_id.clone(),
+
+                    invite_id: invite.invite_id,
 
                     discovery_id: invite.discovery_id,
 
@@ -761,6 +833,41 @@ impl MapController {
                     );
 
                     return Ok(ControllerResult::unchanged());
+                }
+
+                let metadata_applied = self.profile_store.edit(|profile| {
+                    let Some(existing) = profile
+                        .groups
+                        .entries
+                        .values_mut()
+                        .find(|group| group.id == group_id)
+                    else {
+                        return false;
+                    };
+                    let sender_authorized = existing
+                        .members
+                        .get(&request.sender_device_id)
+                        .is_some_and(|member| {
+                            member.status == group::MemberStatus::Active
+                                && member.role.can_manage_members()
+                                && member.signing_public_key == request.sender_signing_public_key
+                        });
+                    if !sender_authorized {
+                        return false;
+                    }
+                    for member in request.members.values().filter(|member| {
+                        member.invite_id.as_deref() == Some(request.invite_id.as_str())
+                    }) {
+                        existing.add_or_update_member(member.clone());
+                    }
+                    true
+                });
+
+                if !group::discovery::is_local_discovery_id(&request.discovery_id) {
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: metadata_applied,
+                    });
                 }
 
                 log::info!(

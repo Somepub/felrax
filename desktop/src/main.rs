@@ -10,7 +10,9 @@ use felrax_core::{
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
-    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
+    Map, MapBuilder,
+    control::UserEventHandler,
+    layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
 use std::path::PathBuf;
 
@@ -35,7 +37,7 @@ fn load_icon() -> IconData {
 
 fn create_map(tile_cache_dir: PathBuf) -> Map {
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
-        .with_file_cache_checked(tile_cache_dir)
+        .with_file_cache_modifier_checked(tile_cache_dir, Box::new(remove_parameters_modifier))
         .build()
         .expect("failed to create layer");
 
@@ -83,6 +85,36 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     ]
 }
 
+fn felrax_data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Some(root) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(root).join("Felrax");
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Felrax");
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if let Some(root) = std::env::var_os("XDG_DATA_HOME") {
+            return PathBuf::from(root).join("felrax");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("felrax");
+        }
+    }
+
+    std::env::temp_dir().join("felrax")
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
@@ -91,13 +123,25 @@ fn main() {
 
     let _ = init_fonts();
 
-    #[cfg(debug_assertions)]
-    let cache_path = PathBuf::from(".tile_cache");
-
-    #[cfg(not(debug_assertions))]
-    let cache_path = std::env::temp_dir().join("felrax_tile_cache");
-
-    let profile_dir = PathBuf::from("./");
+    let profile_dir = felrax_data_dir();
+    std::fs::create_dir_all(&profile_dir).expect("Failed to create Felrax data directory");
+    let stable_profile = profile_dir.join("profile.enc");
+    let legacy_profile = PathBuf::from("profile.enc");
+    if !stable_profile.exists() && legacy_profile.is_file() {
+        match std::fs::copy(&legacy_profile, &stable_profile) {
+            Ok(_) => log::info!(
+                "Migrated Desktop profile from {} to {}",
+                legacy_profile.display(),
+                stable_profile.display()
+            ),
+            Err(error) => log::warn!(
+                "Unable to migrate Desktop profile from {}: {error}",
+                legacy_profile.display()
+            ),
+        }
+    }
+    let cache_path = profile_dir.join("tile_cache");
+    log::info!("Using Felrax data directory {}", profile_dir.display());
 
     let platform = init_platform(
         profile_dir,

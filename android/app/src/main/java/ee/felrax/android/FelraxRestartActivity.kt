@@ -16,10 +16,12 @@ class FelraxRestartActivity : Activity() {
         Handler(Looper.getMainLooper()).postDelayed({
             startActivity(
                 Intent(this, FelraxActivity::class.java).addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
                 ),
             )
-            finishAndRemoveTask()
+            finish()
         }, 500L)
     }
 }

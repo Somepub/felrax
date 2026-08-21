@@ -62,7 +62,7 @@ pub(super) fn show_object_info(
             });
         }
         detail_row(ui, theme, "Groups", |ui| {
-            group_chips(ui, theme, &info.groups, group_names);
+            group_chips(ui, theme, &info.object_id, &info.groups, group_names);
         });
         value_row(
             ui,

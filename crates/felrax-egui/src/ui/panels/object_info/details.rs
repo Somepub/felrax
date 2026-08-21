@@ -13,7 +13,7 @@ pub(super) fn detail_row(
             ui.set_width(ui.available_width());
             if compact {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(label).size(11.0).color(theme.text_muted));
+                    ui.label(RichText::new(label).size(F11).color(theme.text_muted));
                     ui.add_space(1.0);
                     ui.set_width(ui.available_width());
                     add_value(ui);
@@ -27,7 +27,7 @@ pub(super) fn detail_row(
                         label_rect.left_center(),
                         Align2::LEFT_CENTER,
                         label,
-                        FontId::proportional(12.0),
+                        FontId::proportional(FS),
                         theme.text_muted,
                     );
                     ui.vertical(|ui| {
@@ -41,7 +41,7 @@ pub(super) fn detail_row(
 
 pub(super) fn value_row(ui: &mut Ui, theme: UiTheme, label: &str, value: &str, mono: bool) {
     detail_row(ui, theme, label, |ui| {
-        let mut text = RichText::new(value).size(12.0).color(theme.text);
+        let mut text = RichText::new(value).size(FS).color(theme.text);
         if mono {
             text = text.font(FontId::new(11.0, FontFamily::Monospace));
         }
@@ -67,7 +67,7 @@ pub(super) fn copy_row_display(
             let copied = copy_feedback_active(ui, copy_id);
             let feedback_width = if copied { 48.0 } else { 0.0 };
             let value_width = (ui.available_width() - feedback_width - 34.0).max(40.0);
-            let mut text = RichText::new(display_value).size(12.0).color(theme.text);
+            let mut text = RichText::new(display_value).size(FS).color(theme.text);
             if mono {
                 text = text.font(FontId::new(11.0, FontFamily::Monospace));
             }
@@ -79,7 +79,7 @@ pub(super) fn copy_row_display(
             if copied {
                 ui.label(
                     RichText::new("Copied")
-                        .size(10.0)
+                        .size(F10)
                         .strong()
                         .color(theme.accent_green),
                 );
@@ -102,25 +102,71 @@ pub(super) fn copy_row_display(
 pub(super) fn group_chips(
     ui: &mut Ui,
     theme: UiTheme,
+    object_id: &str,
     groups: &[GroupId],
     names: &[(GroupId, String)],
 ) {
     if groups.is_empty() {
-        ui.label(RichText::new("None").size(13.0).color(theme.text));
+        ui.label(RichText::new("None").size(F13).color(theme.text));
         return;
     }
 
+    let expanded_id = eframe::egui::Id::new(("object_groups_expanded", object_id));
+    let expanded = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(expanded_id).unwrap_or(false));
+    let visible_groups = if expanded || groups.len() <= 5 {
+        groups
+    } else {
+        &groups[..5]
+    };
     ui.horizontal_wrapped(|ui| {
-        for id in groups {
+        for id in visible_groups {
             let name = group_name(*id, names);
-            Frame::new()
-                .fill(theme.secondary)
-                .stroke(Stroke::new(1.0, theme.border))
-                .corner_radius(5.0)
-                .inner_margin(Margin::symmetric(8, 3))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(name).size(11.0).color(theme.text));
-                });
+            let max_width = ui.available_width().min(150.0).max(56.0);
+            let desired = (name.chars().count() as f32 * 6.5 + 18.0).min(max_width);
+            let (rect, response) = ui.allocate_exact_size(vec2(desired, 24.0), Sense::click());
+            ui.painter().rect_filled(rect, 5.0, theme.secondary);
+            ui.painter().rect_stroke(
+                rect,
+                5.0,
+                Stroke::new(1.0, theme.border),
+                eframe::egui::StrokeKind::Inside,
+            );
+            let text_rect = rect.shrink2(vec2(8.0, 0.0));
+            let display = felrax_core::text::ellipsize(
+                &name,
+                ((text_rect.width() / 6.5).floor() as usize).max(2),
+            );
+            ui.painter().with_clip_rect(text_rect).text(
+                text_rect.left_center(),
+                Align2::LEFT_CENTER,
+                display,
+                FontId::proportional(F11),
+                theme.text,
+            );
+            ComponentDisplay::hover_or_tap_tooltip(
+                ui,
+                &response,
+                Id::new(("object_group", object_id, id)),
+                &name,
+            );
+        }
+        if !expanded && groups.len() > visible_groups.len() {
+            let remaining = groups.len() - visible_groups.len();
+            if ComponentButtons::action_button(
+                ui,
+                theme,
+                &format!("+{remaining} more"),
+                expanded_id.with("more"),
+                ButtonVariant::Secondary,
+                ButtonContent::Text,
+                ButtonSize::Compact,
+                true,
+            ) {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(expanded_id, true));
+            }
         }
     });
 }
@@ -145,7 +191,7 @@ pub(super) fn badge(ui: &mut Ui, theme: UiTheme, text: &str, primary: bool) {
         .show(ui, |ui| {
             ui.label(
                 RichText::new(text.to_uppercase())
-                    .size(10.0)
+                    .size(F10)
                     .strong()
                     .color(if primary {
                         theme.text
