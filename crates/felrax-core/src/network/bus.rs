@@ -103,14 +103,14 @@ struct TransportState {
 #[derive(Clone)]
 struct TransportSink {
     envelopes: Sender<Vec<u8>>,
-    wake: Option<Sender<()>>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl TransportSink {
     fn try_send(&self, bytes: Vec<u8>) -> Result<(), TrySendError<Vec<u8>>> {
         self.envelopes.try_send(bytes)?;
         if let Some(wake) = &self.wake {
-            let _ = wake.try_send(());
+            wake();
         }
         Ok(())
     }
@@ -281,7 +281,7 @@ impl NetworkBus {
     pub(crate) fn register_transport_with_wake(
         &self,
         transport_id: u64,
-        wake: Option<Sender<()>>,
+        wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Receiver<Vec<u8>> {
         let (tx, rx) = bounded(TRANSPORT_CAPACITY);
         let transport = TransportSink {

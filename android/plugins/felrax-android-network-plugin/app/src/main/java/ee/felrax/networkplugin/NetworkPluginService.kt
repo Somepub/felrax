@@ -2,7 +2,6 @@ package com.felrax.networkplugin
 
 import android.app.Service
 import android.content.Intent
-import android.content.ServiceConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Binder
@@ -13,6 +12,7 @@ import ee.felrax.networkplugin.GrpcClient
 import ee.felrax.networkplugin.shortLogId
 import ee.felrax.networkplugin.compactLog
 import ee.felrax.sdk.FelraxBusClient
+import ee.felrax.sdk.FelraxBusConnection
 import ee.felrax.sdk.FelraxPluginClient
 import felrax_discovery.FelraxDiscovery
 import felrax_message.FelraxMessage
@@ -38,7 +38,7 @@ class NetworkPluginService : Service() {
     private var pluginToken: String? = null
     @Volatile
     private var pluginId: String = "network"
-    private var busConn: ServiceConnection? = null
+    private var busConn: FelraxBusConnection? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var discoveryPublisher: DiscoveryPublisher? = null
     private val networkCallbackInitialized = AtomicBoolean(false)
@@ -153,6 +153,7 @@ class NetworkPluginService : Service() {
 
     @Synchronized
     private fun connectPluginApi() {
+        if (destroyed.get()) return
         val bus = busClient ?: return
         val token = pluginToken ?: return
         pluginClient?.close()
@@ -648,11 +649,7 @@ class NetworkPluginService : Service() {
         discoveryPublisher?.close()
         discoveryPublisher = null
 
-        try {
-            busConn?.let { unbindService(it) }
-        } catch (_: Throwable) {
-        }
-
+        busConn?.close()
         busConn = null
         busClient = null
         pluginClient?.close()

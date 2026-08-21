@@ -13,11 +13,14 @@ use crate::{
     time::{self, now_ts},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use prost::Message as _;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use web_time::{Duration, Instant};
 
@@ -31,6 +34,36 @@ pub use protocol::*;
 
 const MAX_SESSION_EVENTS: usize = 4_096;
 const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Default)]
+struct EventSignal {
+    generation: AtomicU64,
+    wait_lock: Mutex<()>,
+    changed: Condvar,
+}
+
+impl EventSignal {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn notify(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+        self.changed.notify_all();
+    }
+
+    fn wait_for_change(&self, observed: u64, timeout: std::time::Duration) -> bool {
+        if self.generation() != observed {
+            return true;
+        }
+        let mut guard = self.wait_lock.lock();
+        if self.generation() != observed {
+            return true;
+        }
+        self.changed.wait_for(&mut guard, timeout);
+        self.generation() != observed
+    }
+}
 
 #[derive(Debug, Clone)]
 struct PluginPolicy {
@@ -48,8 +81,7 @@ struct Session {
     presence: bool,
     discovery: bool,
     network_events: Option<crossbeam_channel::Receiver<Vec<u8>>>,
-    event_signal_tx: crossbeam_channel::Sender<()>,
-    event_signal_rx: crossbeam_channel::Receiver<()>,
+    event_signal: Arc<EventSignal>,
     events: VecDeque<PluginEventEnvelope>,
     dropped: u64,
     connected_at: u64,
@@ -190,27 +222,27 @@ impl PluginHost {
         let event = {
             let mut state = self.state.lock();
             let session = state.sessions.get_mut(&session_id)?;
-            let event = session.events.pop_front();
-            let _ = session.event_signal_rx.try_recv();
-            event?
+            session.events.pop_front()?
         };
         serde_json::to_vec(&event).ok()
     }
 
     pub fn wait_json(&self, session_id: u64, timeout: std::time::Duration) -> Option<Vec<u8>> {
-        if let Some(event) = self.poll_json(session_id) {
-            return Some(event);
-        }
-
-        let event_signal = {
+        let (event_signal, observed) = {
             let mut state = self.state.lock();
             let session = state.sessions.get_mut(&session_id)?;
             session.last_seen = now_seconds();
             session.last_seen_at = Instant::now();
-            session.event_signal_rx.clone()
+            let signal = session.event_signal.clone();
+            let observed = signal.generation();
+            (signal, observed)
         };
 
-        if event_signal.recv_timeout(timeout).is_err() {
+        if let Some(event) = self.poll_json(session_id) {
+            return Some(event);
+        }
+
+        if !event_signal.wait_for_change(observed, timeout) {
             return None;
         }
 
@@ -314,13 +346,18 @@ impl PluginHost {
             ));
         }
 
-        let mut state = self.state.lock();
-        let policy = state.policies.get(&plugin_id).cloned().ok_or_else(|| {
-            plugin_error(
-                "pluginNotRegistered",
-                "plugin is not registered with the host",
-            )
-        })?;
+        let policy = self
+            .state
+            .lock()
+            .policies
+            .get(&plugin_id)
+            .cloned()
+            .ok_or_else(|| {
+                plugin_error(
+                    "pluginNotRegistered",
+                    "plugin is not registered with the host",
+                )
+            })?;
         if policy.token.is_some() && policy.token != token {
             return Err(plugin_error(
                 "authenticationFailed",
@@ -332,11 +369,12 @@ impl PluginHost {
             .intersection(&policy.capabilities)
             .cloned()
             .collect::<BTreeSet<_>>();
+        self.disconnect_plugin_sessions(&plugin_id);
+        let mut state = self.state.lock();
         state.next_session_id = state.next_session_id.saturating_add(1).max(1);
         let session_id = state.next_session_id;
         let connected_at = now_seconds();
         let connected_at_instant = Instant::now();
-        let (event_signal_tx, event_signal_rx) = crossbeam_channel::bounded(1);
         state.sessions.insert(
             session_id,
             Session {
@@ -348,8 +386,7 @@ impl PluginHost {
                 presence: false,
                 discovery: false,
                 network_events: None,
-                event_signal_tx,
-                event_signal_rx,
+                event_signal: Arc::new(EventSignal::default()),
                 events: VecDeque::new(),
                 dropped: 0,
                 connected_at,
@@ -420,9 +457,10 @@ impl PluginHost {
                 session.groups = groups;
                 session.map_objects = map_objects;
                 if network && session.network_events.is_none() {
+                    let signal = session.event_signal.clone();
                     session.network_events = Some(self.network.register_transport_with_wake(
                         session_id,
-                        Some(session.event_signal_tx.clone()),
+                        Some(Arc::new(move || signal.notify())),
                     ));
                 } else if !network && session.network_events.take().is_some() {
                     self.network.unregister_transport(session_id);
@@ -430,7 +468,7 @@ impl PluginHost {
                 session.network = network;
                 session.presence = presence;
                 session.discovery = discovery;
-                let _ = session.event_signal_tx.try_send(());
+                session.event_signal.notify();
                 PluginResult::Subscribed {
                     cursor,
                     groups: snapshot_groups,
@@ -621,15 +659,12 @@ impl PluginHost {
 
     pub fn disconnect(&self, session_id: u64) {
         self.network.unregister_transport(session_id);
-        let plugin_id = self
-            .state
-            .lock()
-            .sessions
-            .remove(&session_id)
-            .map(|session| session.plugin_id);
-        let Some(plugin_id) = plugin_id else {
+        let session = self.state.lock().sessions.remove(&session_id);
+        let Some(session) = session else {
             return;
         };
+        session.event_signal.notify();
+        let plugin_id = session.plugin_id;
         let session_objects = self
             .state
             .lock()

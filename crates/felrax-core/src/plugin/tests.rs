@@ -395,6 +395,77 @@ fn reconnect_keeps_policy_and_drains_transport_outbox() {
 }
 
 #[test]
+fn reconnect_replaces_stale_session_and_wakes_the_active_session() {
+    let (host, _, old_session_id, directory, _dispatcher) =
+        test_host(&[capability::NETWORK_TRANSPORT]);
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe-old".to_owned(),
+            session_id: Some(old_session_id),
+            command: PluginCommand::Subscribe {
+                groups: false,
+                map_objects: false,
+                network: true,
+                presence: false,
+                discovery: false,
+                include_snapshot: false,
+            },
+        })
+        .ok
+    );
+
+    let connected = host.handle(PluginRequestEnvelope {
+        request_id: "replace".to_owned(),
+        session_id: None,
+        command: PluginCommand::Connect {
+            plugin_id: "test.plugin".to_owned(),
+            api_version: PLUGIN_API_VERSION,
+            token: Some("token".to_owned()),
+            capabilities: vec![capability::NETWORK_TRANSPORT.to_owned()],
+        },
+    });
+    assert!(connected.ok, "{:?}", connected.error);
+    let active_session_id = connected.session_id.unwrap();
+    assert!(host.poll_json(old_session_id).is_none());
+    assert_eq!(host.network.transport_status().active_transports, 0);
+    assert!(
+        host.handle(PluginRequestEnvelope {
+            request_id: "subscribe-active".to_owned(),
+            session_id: Some(active_session_id),
+            command: PluginCommand::Subscribe {
+                groups: false,
+                map_objects: false,
+                network: true,
+                presence: false,
+                discovery: false,
+                include_snapshot: false,
+            },
+        })
+        .ok
+    );
+
+    let waiting_host = host.clone();
+    let waiter = std::thread::spawn(move || {
+        waiting_host.wait_json(active_session_id, std::time::Duration::from_secs(2))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    host.network.send_envelope(Envelope {
+        version: Version::Version1 as i32,
+        transport_uid: vec![10; 16],
+        group_id: vec![0; 16],
+        body: Some(envelope::Body::Ack(Ack {
+            uid: vec![4],
+            ok: true,
+        })),
+    });
+
+    let bytes = waiter.join().unwrap().expect("active session did not wake");
+    let event: PluginEventEnvelope = serde_json::from_slice(&bytes).unwrap();
+    assert!(matches!(event.event, PluginEvent::NetworkEnvelope { .. }));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
 fn publish_returns_operation_id_and_emits_correlated_lifecycle_events() {
     let (host, map_state, session_id, directory, _dispatcher) = test_host(&[
         capability::MAP_OBJECTS_READ,
