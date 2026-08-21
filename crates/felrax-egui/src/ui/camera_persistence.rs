@@ -27,7 +27,7 @@ impl FelraxUi {
             .clone()
             .with_position(&GeoPoint2d::latlon(camera.latitude, camera.longitude))
             .with_resolution(resolution);
-        log::info!(
+        log::debug!(
             "Restoring map camera lat={} lon={} zoom={}",
             camera.latitude,
             camera.longitude,

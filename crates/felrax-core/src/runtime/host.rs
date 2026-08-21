@@ -127,7 +127,7 @@ fn run_runtime_loop(
     map: SharedMap,
     shared: RuntimeShared,
 ) {
-    log::info!("{thread_name} started");
+    log::debug!("{thread_name} started");
 
     while shared.running.load(Ordering::SeqCst) {
         crossbeam_channel::select! {
@@ -155,5 +155,5 @@ fn run_runtime_loop(
         }
     }
 
-    log::info!("{thread_name} stopped");
+    log::debug!("{thread_name} stopped");
 }

@@ -51,7 +51,7 @@ impl FelraxUi {
         };
         let Some((uids, position, coordinates)) = selection else {
             if let Some(uid) = self.radial_menu_uid.take() {
-                log::info!("Radial menu closed for uid={uid}");
+                log::trace!("Radial menu closed for uid={uid}");
             }
             return;
         };
@@ -139,7 +139,7 @@ impl FelraxUi {
         });
 
         if self.radial_menu_uid.as_deref() != Some(uid.as_str()) {
-            log::info!(
+            log::trace!(
                 "Radial menu opened for uid={uid}, kind={}, screen_position={position:?}",
                 if is_self {
                     "self marker"
@@ -197,7 +197,7 @@ impl FelraxUi {
 
         let close = match result.clicked_action {
             Some(RadialAction::Info) => {
-                log::info!("Radial menu Info clicked for uid={uid}");
+                log::trace!("Radial menu Info clicked for uid={uid}");
                 self.object_info.open(uid);
                 true
             }
@@ -210,10 +210,10 @@ impl FelraxUi {
                 };
 
                 if chat_is_open {
-                    log::info!("Radial menu closing Chat for PLI uid={uid}");
+                    log::trace!("Radial menu closing Chat for PLI uid={uid}");
                     dispatcher.dispatch_chat(ChatInput::Close);
                 } else {
-                    log::info!("Radial menu opening Chat for PLI uid={uid}");
+                    log::trace!("Radial menu opening Chat for PLI uid={uid}");
                     dispatcher.dispatch_chat(ChatInput::Open { uid });
                 }
                 true
@@ -277,7 +277,7 @@ impl FelraxUi {
         };
 
         if close || result.close {
-            log::info!("Radial menu requested selection clear");
+            log::trace!("Radial menu requested selection clear");
             dispatcher.dispatch_interaction(InteractionInput::ClearSelection);
         }
     }
@@ -296,10 +296,10 @@ impl FelraxUi {
 
         if local_only {
             self.storage.deleted_feature_uids.insert(uid.to_owned());
-            log::info!("Radial menu locally deleting remote object uid={uid}");
+            log::trace!("Radial menu locally deleting remote object uid={uid}");
         } else {
             self.storage.deleted_feature_uids.remove(uid);
-            log::info!("Radial menu deleting owned feature uid={uid}");
+            log::trace!("Radial menu deleting owned feature uid={uid}");
         }
         dispatcher.dispatch_feature(FeatureInput::Remove {
             uid: uid.to_owned(),

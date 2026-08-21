@@ -16,7 +16,9 @@ pub(super) fn local_tile_row(
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width().max(1.0), row_h), Sense::click());
 
-    let fill = if response.hovered() {
+    let fill = if active {
+        theme.primary_soft
+    } else if response.hovered() {
         theme.card_hover
     } else {
         theme.card
@@ -40,11 +42,7 @@ pub(super) fn local_tile_row(
     ui.painter().rect_filled(
         icon_rect,
         R8,
-        if active {
-            Color32::from_rgb(232, 234, 236)
-        } else {
-            theme.input
-        },
+        if active { theme.primary } else { theme.input },
     );
 
     phosphor_icon(
@@ -52,7 +50,7 @@ pub(super) fn local_tile_row(
         icon_rect.center(),
         if active { UiIcon::Check } else { UiIcon::Rect },
         if active {
-            Color32::from_rgb(20, 23, 26)
+            theme.primary_text
         } else {
             theme.text_muted
         },

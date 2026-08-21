@@ -2592,6 +2592,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "felrax-android-network-engine"
+version = "1.0.0"
+dependencies = [
+ "felrax-network-engine",
+ "felrax-network-plugin",
+ "jni 0.21.1",
+ "parking_lot 0.12.5",
+ "prost 0.14.3",
+ "tokio",
+]
+
+[[package]]
 name = "felrax-core"
 version = "1.0.0"
 dependencies = [
@@ -2680,18 +2692,13 @@ dependencies = [
  "bindgen",
  "crossbeam-channel",
  "env_logger",
- "futures",
+ "felrax-network-engine",
+ "felrax-network-plugin",
  "log",
  "prost 0.14.3",
- "prost-types 0.14.3",
  "serde",
  "serde_json",
- "socket2 0.6.3",
  "tokio",
- "tokio-stream",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
  "uuid",
 ]
 
@@ -2758,13 +2765,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "felrax-server"
+name = "felrax-network-engine"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bytes",
- "env_logger",
- "futures",
  "log",
  "prost 0.14.3",
  "prost-types 0.14.3",
@@ -2773,6 +2777,35 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+]
+
+[[package]]
+name = "felrax-network-plugin"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "felrax-network-engine",
+ "log",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "felrax-server"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "env_logger",
+ "felrax-network-engine",
+ "futures",
+ "log",
+ "prost 0.14.3",
+ "prost-types 0.14.3",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
  "uuid",
 ]
 

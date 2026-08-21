@@ -441,7 +441,7 @@ impl FelraxUi {
             }
             dispatcher.dispatch_interaction(InteractionInput::ClearSelection);
         } else if let Some(uid) = chosen_uid {
-            log::info!("Map object chooser selected uid={uid}");
+            log::trace!("Map object chooser selected uid={uid}");
             let object_center = {
                 let map_state = self.runtime.map_state();
                 let state = map_state.read();

@@ -6,53 +6,19 @@ use super::frame::{read_frame, write_frame};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::io;
 use std::os::unix::net::UnixListener;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread;
-use web_time::Duration;
 
 type ClientId = u64;
-
-#[derive(Clone)]
-struct ClientHandle {
-    id: ClientId,
-    tx: Sender<Vec<u8>>,
-    plugin_sessions: Arc<Mutex<Vec<u64>>>,
-}
 
 pub fn run_host_ipc(plugins: Arc<PluginHost>) -> io::Result<()> {
     let _ = std::fs::remove_file(&SOCKET_PATH);
 
     let listener = UnixListener::bind(&SOCKET_PATH)?;
-    let clients: Arc<Mutex<Vec<ClientHandle>>> = Arc::new(Mutex::new(Vec::new()));
-
     log::debug!("IPC HOST starting on {}", SOCKET_PATH);
-
-    {
-        let clients = clients.clone();
-        let plugins = plugins.clone();
-        thread::Builder::new()
-            .name("ipc-host-plugin-events".into())
-            .spawn(move || {
-                loop {
-                    let snapshot = clients.lock().unwrap().clone();
-                    for client in snapshot {
-                        let sessions = client.plugin_sessions.lock().unwrap().clone();
-                        for session_id in sessions {
-                            while let Some(event) = plugins.poll_json(session_id) {
-                                let mut frame = Vec::with_capacity(1 + event.len());
-                                frame.push(0x12);
-                                frame.extend_from_slice(&event);
-                                if client.tx.send(frame).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
-            })
-            .expect("failed to spawn ipc-host-plugin-events");
-    }
 
     let mut next_id: ClientId = 1;
 
@@ -66,11 +32,10 @@ pub fn run_host_ipc(plugins: Arc<PluginHost>) -> io::Result<()> {
                 let reader = SocketStream::new(stream.try_clone()?);
                 let writer = SocketStream::new(stream);
 
-                let clients = clients.clone();
                 let plugins = plugins.clone();
                 thread::Builder::new()
                     .name(format!("ipc-host-client-{}", client_id))
-                    .spawn(move || handle_client(client_id, reader, writer, plugins, clients))
+                    .spawn(move || handle_client(client_id, reader, writer, plugins))
                     .expect("failed to spawn client handler");
             }
             Err(e) => {
@@ -87,17 +52,12 @@ fn handle_client(
     reader: SocketStream,
     writer: SocketStream,
     plugins: Arc<PluginHost>,
-    clients: Arc<Mutex<Vec<ClientHandle>>>,
 ) {
     log::debug!("IPC HOST handle_client {}", client_id);
 
     let (tx, rx) = unbounded::<Vec<u8>>();
     let plugin_sessions = Arc::new(Mutex::new(Vec::new()));
-    clients.lock().unwrap().push(ClientHandle {
-        id: client_id,
-        tx: tx.clone(),
-        plugin_sessions: plugin_sessions.clone(),
-    });
+    let alive = Arc::new(AtomicBool::new(true));
 
     let writer_handle = thread::Builder::new()
         .name(format!("ipc-host-writer-{}", client_id))
@@ -110,13 +70,14 @@ fn handle_client(
         plugins.clone(),
         plugin_sessions.clone(),
         tx,
+        alive.clone(),
     );
 
+    alive.store(false, Ordering::Release);
     for session_id in plugin_sessions.lock().unwrap().drain(..) {
         plugins.disconnect(session_id);
     }
 
-    clients.lock().unwrap().retain(|c| c.id != client_id);
     let _ = writer_handle.join();
     log::debug!("IPC HOST {} disconnected", client_id);
 }
@@ -127,6 +88,7 @@ fn host_read_loop(
     plugins: Arc<PluginHost>,
     plugin_sessions: Arc<Mutex<Vec<u64>>>,
     ack_tx: Sender<Vec<u8>>,
+    alive: Arc<AtomicBool>,
 ) {
     log::debug!("host read_loop {} started", client_id);
     loop {
@@ -144,11 +106,16 @@ fn host_read_loop(
         let out = match frame[0] {
             0x10 => {
                 let response = plugins.handle_json(&frame[1..]);
+                let mut new_session = None;
                 if let Ok(response) = serde_json::from_slice::<PluginResponseEnvelope>(&response)
                     && let Some(session_id) = response.session_id
                     && !plugin_sessions.lock().unwrap().contains(&session_id)
                 {
                     plugin_sessions.lock().unwrap().push(session_id);
+                    new_session = Some(session_id);
+                }
+                if let Some(session_id) = new_session {
+                    start_event_pump(session_id, plugins.clone(), ack_tx.clone(), alive.clone());
                 }
                 let mut out = Vec::with_capacity(1 + response.len());
                 out.push(0x11);
@@ -164,6 +131,31 @@ fn host_read_loop(
         }
     }
     log::debug!("host read_loop {} exited", client_id);
+}
+
+fn start_event_pump(
+    session_id: u64,
+    plugins: Arc<PluginHost>,
+    tx: Sender<Vec<u8>>,
+    alive: Arc<AtomicBool>,
+) {
+    thread::Builder::new()
+        .name(format!("ipc-host-plugin-events-{session_id}"))
+        .spawn(move || {
+            while alive.load(Ordering::Acquire) && plugins.has_session(session_id) {
+                let Some(event) = plugins.wait_json(session_id, std::time::Duration::from_secs(1))
+                else {
+                    continue;
+                };
+                let mut frame = Vec::with_capacity(1 + event.len());
+                frame.push(0x12);
+                frame.extend_from_slice(&event);
+                if tx.send(frame).is_err() {
+                    return;
+                }
+            }
+        })
+        .expect("failed to spawn ipc-host-plugin-events");
 }
 
 fn host_write_loop(client_id: ClientId, mut writer: SocketStream, rx: Receiver<Vec<u8>>) {

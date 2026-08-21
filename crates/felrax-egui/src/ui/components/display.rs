@@ -21,16 +21,23 @@ pub struct ComponentDisplay;
 
 impl ComponentDisplay {
     pub fn hover_or_tap_tooltip(ui: &mut Ui, response: &Response, id: Id, text: &str) {
+        Self::tooltip(ui, response, id, text, true);
+    }
+
+    pub fn tooltip(ui: &mut Ui, response: &Response, id: Id, text: &str, tap_enabled: bool) {
         let until_id = id.with("tooltip_until");
         let now = ui.input(|input| input.time);
-        if response.clicked() {
+        let touch_platform = cfg!(any(target_os = "android", feature = "android-preview"));
+        if tap_enabled && touch_platform && response.clicked() {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(until_id, now + 3.0));
         }
-        let tapped = ui.ctx().data(|data| {
-            data.get_temp::<f64>(until_id)
-                .is_some_and(|until| now < until)
-        });
+        let tapped = tap_enabled
+            && touch_platform
+            && ui.ctx().data(|data| {
+                data.get_temp::<f64>(until_id)
+                    .is_some_and(|until| now < until)
+            });
         response.clone().on_hover_text(text);
         if tapped {
             eframe::egui::Tooltip::for_widget(response).show(|ui| {

@@ -2,7 +2,7 @@ use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Command, Envelope, MlsMessageKind},
     group::{GroupId, mls},
-    platform::get_platform_context,
+    platform::{get_platform_context, try_get_platform_context},
     profile::ProfileStoreHandle,
 };
 use prost::Message as _;
@@ -22,9 +22,11 @@ pub enum NetworkError {
 }
 
 pub fn publish(env: Envelope) {
-    let ctx = get_platform_context();
-
-    ctx.network.send_envelope(env);
+    if let Some(ctx) = try_get_platform_context() {
+        ctx.network.send_envelope(env);
+    } else {
+        log::debug!("dropping outbound envelope before platform initialization");
+    }
 }
 
 pub fn publish_with_policy(env: Envelope, policy: bus::PublishPolicy) {

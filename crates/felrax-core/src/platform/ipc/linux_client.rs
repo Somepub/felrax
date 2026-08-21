@@ -5,13 +5,14 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::{os::unix::net::UnixStream, thread};
 use web_time::{Duration, Instant};
 
 pub struct ClientImpl {
     write_tx: Sender<Vec<u8>>,
     queued_plugin_events: Arc<Mutex<VecDeque<Vec<u8>>>>,
+    event_ready: Arc<Condvar>,
     plugin_response_rx: Receiver<Vec<u8>>,
     disconnected: Arc<AtomicBool>,
 }
@@ -23,12 +24,14 @@ impl ClientImpl {
         let writer = SocketStream::new(stream);
 
         let queued_plugin_events = Arc::new(Mutex::new(VecDeque::new()));
+        let event_ready = Arc::new(Condvar::new());
         let disconnected = Arc::new(AtomicBool::new(false));
         let (plugin_response_tx, plugin_response_rx) = unbounded::<Vec<u8>>();
         let (write_tx, write_rx) = unbounded::<Vec<u8>>();
 
         {
             let queued_plugin_events = queued_plugin_events.clone();
+            let event_ready = event_ready.clone();
             let disconnected = disconnected.clone();
             thread::Builder::new()
                 .name("ipc-client-reader".into())
@@ -36,6 +39,7 @@ impl ClientImpl {
                     read_loop(
                         reader,
                         queued_plugin_events,
+                        event_ready,
                         plugin_response_tx,
                         disconnected,
                     )
@@ -51,6 +55,7 @@ impl ClientImpl {
         Ok(Self {
             write_tx,
             queued_plugin_events,
+            event_ready,
             plugin_response_rx,
             disconnected,
         })
@@ -114,11 +119,24 @@ impl ClientImpl {
         }
         Ok(self.queued_plugin_events.lock().unwrap().pop_front())
     }
+
+    pub fn wait_plugin_event(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
+        if self.disconnected.load(Ordering::SeqCst) {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "disconnected"));
+        }
+        let mut events = self.queued_plugin_events.lock().unwrap();
+        if events.is_empty() {
+            let (guard, _) = self.event_ready.wait_timeout(events, timeout).unwrap();
+            events = guard;
+        }
+        Ok(events.pop_front())
+    }
 }
 
 fn read_loop(
     mut reader: SocketStream,
     queued_plugin_events: Arc<Mutex<VecDeque<Vec<u8>>>>,
+    event_ready: Arc<Condvar>,
     plugin_response_tx: Sender<Vec<u8>>,
     disconnected: Arc<AtomicBool>,
 ) {
@@ -135,6 +153,7 @@ fn read_loop(
                         .lock()
                         .unwrap()
                         .push_back(frame[1..].to_vec());
+                    event_ready.notify_one();
                 }
                 tag => log::warn!("read_loop: unknown tag 0x{:02x}", tag),
             },

@@ -443,17 +443,13 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
                 anyhow::bail!("invalid device announcement expiry");
             }
 
+            let discovery_id = device.discovery_id.clone();
+            let device_id = device.device_id.clone();
             group::discovery::announce(device);
+            group::discovery::observe_remote_announcement(&discovery_id, &device_id);
         }
 
-        // IMPORTANT:
-        //
-        // Do not stage the invite here anymore.
-        // The complete Envelope is queued to MapController and the
-        // controller joins the MLS group from the Welcome.
         Some(discovery_packet::Body::Invite(_)) => {}
-
-        // Leave any other discovery message to its existing owner.
         _ => {}
     }
 

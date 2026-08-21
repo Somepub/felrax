@@ -1,43 +1,33 @@
-mod grpc;
-
-pub mod felrax_message {
-    include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
-}
-
-pub mod felrax_discovery {
-    include!(concat!(env!("OUT_DIR"), "/felrax_discovery.rs"));
-}
-
 #[allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
 pub mod felrax_sdk {
     include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
 }
 
-use crate::felrax_discovery::{
-    DeviceAnnouncement, DiscoveryPacket, GroupPresence, discovery_packet,
-};
-use crate::felrax_message::{Envelope, ReplayStatus, Version, envelope};
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossbeam_channel::bounded;
+#[cfg(test)]
+use felrax_network_engine::proto::discovery::{
+    DeviceAnnouncement, DiscoveryPacket, GroupPresence, discovery_packet,
+};
+use felrax_network_engine::proto::message::{Envelope, envelope};
+use felrax_network_plugin::{NetworkRuntime, RuntimeSink};
 use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
 };
 use prost::Message;
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::HashSet;
 use std::ptr;
-use std::sync::{
-    Arc, LazyLock, Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
-};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
+#[cfg(test)]
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc;
-
-static OBSERVED_DISCOVERY_IDS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 #[derive(Clone)]
 struct SdkIngress {
@@ -45,26 +35,7 @@ struct SdkIngress {
     priority: crossbeam_channel::Sender<Envelope>,
 }
 
-fn observe_discovery_announcement(env: &Envelope) {
-    let Some(envelope::Body::Discovery(payload)) = env.body.as_ref() else {
-        return;
-    };
-    let Ok(packet) = DiscoveryPacket::decode(payload.packet.as_slice()) else {
-        return;
-    };
-    let Some(discovery_packet::Body::Announcement(announcement)) = packet.body else {
-        return;
-    };
-    if !announcement.discovery_id.is_empty() {
-        OBSERVED_DISCOVERY_IDS
-            .lock()
-            .unwrap()
-            .insert(announcement.discovery_id);
-    }
-}
-
 fn process_envelope(env: Envelope, to_sdk: &SdkIngress) {
-    observe_discovery_announcement(&env);
     match env.body.as_ref() {
         Some(
             envelope::Body::Mls(_) | envelope::Body::ReplayStatus(_) | envelope::Body::Discovery(_),
@@ -123,15 +94,20 @@ fn envelope_summary(env: &Envelope) -> String {
     )
 }
 
-fn replay_status(active: bool, scanned: usize) -> Envelope {
-    Envelope {
-        version: Version::Version1 as i32,
-        transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
-        group_id: vec![0; 16],
-        body: Some(envelope::Body::ReplayStatus(ReplayStatus {
-            active,
-            scanned: scanned as u64,
-        })),
+struct DesktopSink(SdkIngress);
+
+impl RuntimeSink for DesktopSink {
+    fn deliver(&self, envelope: Envelope) {
+        log::debug!("GRPC→PLUGIN {}", envelope_summary(&envelope));
+        process_envelope(envelope, &self.0);
+    }
+
+    fn stream_connected(&self, generation: u64) {
+        log::info!("gRPC stream connected generation={generation}");
+    }
+
+    fn stream_disconnected(&self, generation: u64) {
+        log::warn!("gRPC stream disconnected generation={generation}");
     }
 }
 
@@ -145,6 +121,7 @@ enum SdkEvent {
     Other,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginNearbyDevice {
@@ -158,6 +135,7 @@ struct PluginNearbyDevice {
     signature: Vec<u8>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginGroupPresence {
@@ -175,6 +153,7 @@ struct PluginGroupPresence {
     signature: Vec<u8>,
 }
 
+#[cfg(test)]
 mod group_id_serde {
     use serde::{Deserialize as _, Deserializer, Serializer, de::Error as _};
 
@@ -195,6 +174,7 @@ mod group_id_serde {
     }
 }
 
+#[cfg(test)]
 impl From<PluginNearbyDevice> for DeviceAnnouncement {
     fn from(device: PluginNearbyDevice) -> Self {
         Self {
@@ -210,6 +190,7 @@ impl From<PluginNearbyDevice> for DeviceAnnouncement {
     }
 }
 
+#[cfg(test)]
 impl TryFrom<DeviceAnnouncement> for PluginNearbyDevice {
     type Error = anyhow::Error;
 
@@ -230,6 +211,7 @@ impl TryFrom<DeviceAnnouncement> for PluginNearbyDevice {
     }
 }
 
+#[cfg(test)]
 impl From<PluginGroupPresence> for GroupPresence {
     fn from(presence: PluginGroupPresence) -> Self {
         Self {
@@ -248,6 +230,7 @@ impl From<PluginGroupPresence> for GroupPresence {
     }
 }
 
+#[cfg(test)]
 impl TryFrom<GroupPresence> for PluginGroupPresence {
     type Error = anyhow::Error;
 
@@ -271,12 +254,14 @@ impl TryFrom<GroupPresence> for PluginGroupPresence {
     }
 }
 
+#[cfg(test)]
 fn fixed_bytes<const N: usize>(bytes: Vec<u8>, label: &str) -> Result<[u8; N]> {
     bytes
         .try_into()
         .map_err(|_| anyhow!("invalid {label} length; expected {N} bytes"))
 }
 
+#[cfg(test)]
 struct DiscoveryPublisher {
     discovery_id: String,
     last_announcement: Option<Instant>,
@@ -284,6 +269,7 @@ struct DiscoveryPublisher {
     response_pending: bool,
 }
 
+#[cfg(test)]
 impl DiscoveryPublisher {
     fn new() -> Self {
         Self {
@@ -523,15 +509,14 @@ impl Sdk {
 fn start_sdk_thread(
     cmd_rx: crossbeam_channel::Receiver<Envelope>,
     priority_rx: crossbeam_channel::Receiver<Envelope>,
-    to_grpc_tx: mpsc::UnboundedSender<Envelope>,
-    connected_tx: mpsc::UnboundedSender<()>,
+    network: NetworkRuntime,
 ) {
     use std::collections::VecDeque;
 
     thread::Builder::new()
         .name("sdk-thread".into())
         .spawn(move || {
-            log::info!("sdk thread started");
+            log::debug!("sdk thread started");
             let mut sdk: Option<Sdk> = None;
             let mut pending: VecDeque<Envelope> = VecDeque::new();
             let mut priority_pending: VecDeque<Envelope> = VecDeque::new();
@@ -539,7 +524,6 @@ fn start_sdk_thread(
             let mut backoff = Duration::from_millis(200);
             let backoff_max = Duration::from_secs(5);
             let mut reconnect_attempts = 0u32;
-            let mut discovery = DiscoveryPublisher::new();
 
             loop {
                 while let Ok(cmd) = priority_rx.try_recv() {
@@ -554,7 +538,7 @@ fn start_sdk_thread(
                         Ok(s) => {
                             log::info!("sdk connected");
                             sdk = Some(s);
-                            let _ = connected_tx.send(());
+                            network.host_available();
                             backoff = Duration::from_millis(200);
                             reconnect_attempts = 0;
                         }
@@ -610,13 +594,10 @@ fn start_sdk_thread(
                 }
 
                 if let Some(s) = sdk.as_mut() {
-                    discovery.tick(s);
                     match s.poll() {
                         Ok(Some(SdkEvent::Network(evt))) => {
                             log::debug!("APP→PLUGIN {}", envelope_summary(&evt));
-                            if to_grpc_tx.send(evt).is_err() {
-                                log::error!("grpc receiver dropped");
-                            }
+                            network.send(evt);
                             did_work = true;
                         }
                         Ok(Some(SdkEvent::Other)) => did_work = true,
@@ -657,171 +638,25 @@ async fn main() -> Result<()> {
         normal: to_sdk_tx,
         priority: priority_to_sdk_tx,
     };
-    let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
-    let (sdk_connected_tx, mut sdk_connected_rx) = mpsc::unbounded_channel::<()>();
-    let (grpc_connected_tx, mut grpc_connected_rx) = mpsc::unbounded_channel::<u64>();
-    let history_syncing = Arc::new(AtomicBool::new(false));
-    let pending_live = Arc::new(Mutex::new(std::collections::VecDeque::<Envelope>::new()));
-
-    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, from_sdk_tx, sdk_connected_tx);
 
     //let server_addr = "192.168.3.11:50051";
     let server_addr = "212.227.39.208:50051";
-
-    let grpc = grpc::GrpcClient::start(
+    let network = NetworkRuntime::start(
         server_addr,
-        {
-            let ingress = sdk_ingress.clone();
-            let history_syncing = history_syncing.clone();
-            let pending_live = pending_live.clone();
-            move |env| {
-                log::debug!("GRPC→PLUGIN {}", envelope_summary(&env));
-                if matches!(env.body.as_ref(), Some(envelope::Body::Discovery(_))) {
-                    process_envelope(env, &ingress);
-                } else if history_syncing.load(Ordering::SeqCst) {
-                    pending_live.lock().unwrap().push_back(env);
-                } else {
-                    process_envelope(env, &ingress);
-                }
-            }
-        },
-        {
-            let history_syncing = history_syncing.clone();
-            move |generation| {
-                history_syncing.store(true, Ordering::SeqCst);
-                let _ = grpc_connected_tx.send(generation);
-            }
-        },
+        felrax_network_engine::grpc::default_replay_cache_store(),
+        Arc::new(DesktopSink(sdk_ingress)),
     )
     .await
-    .context("failed to start grpc client")?;
+    .context("failed to start shared network runtime")?;
+    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, network.clone());
 
     log::info!("plugin running");
-
-    let mut sdk_generation = 0_u64;
-    let mut grpc_generation = 0_u64;
-    let mut fetched_pair = None;
-    let replay_epoch = Arc::new(AtomicU64::new(0));
-    let mut replay_cache = grpc::load_replay_cache();
-    let mut cache_replayed_sdk_generation = 0_u64;
-
-    loop {
-        let mut connection_changed = false;
-        tokio::select! {
-            signal = tokio::signal::ctrl_c() => {
-                match signal {
-                    Ok(()) => log::info!("shutdown requested"),
-                    Err(error) => log::warn!("failed to listen for shutdown signal: {error}"),
-                }
-                break;
-            }
-            connected = sdk_connected_rx.recv() => {
-                let Some(()) = connected else {
-                    log::warn!("sdk connection notification channel closed");
-                    break;
-                };
-                sdk_generation = sdk_generation.saturating_add(1);
-                connection_changed = true;
-            }
-            connected = grpc_connected_rx.recv() => {
-                let Some(generation) = connected else {
-                    log::warn!("grpc connection notification channel closed");
-                    break;
-                };
-                grpc_generation = generation;
-                connection_changed = true;
-            }
-            event = from_sdk_rx.recv() => {
-                let Some(evt) = event else {
-                    log::warn!("sdk event channel closed");
-                    break;
-                };
-                log::debug!("PLUGIN→GRPC {}", envelope_summary(&evt));
-                grpc.send(evt).await;
-            }
-        }
-
-        let connection_pair = (sdk_generation, grpc_generation);
-        if connection_changed
-            && sdk_generation > 0
-            && grpc_generation > 0
-            && fetched_pair != Some(connection_pair)
-        {
-            let replay_id = replay_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            process_envelope(replay_status(true, 0), &sdk_ingress);
-            if cache_replayed_sdk_generation != sdk_generation {
-                if let Some(cache) = replay_cache.as_ref() {
-                    replay_history(
-                        grpc::ordered_replay(cache.snapshot.clone()),
-                        replay_id,
-                        replay_epoch.clone(),
-                        sdk_ingress.clone(),
-                    )
-                    .await;
-                }
-                cache_replayed_sdk_generation = sdk_generation;
-            }
-            log::info!(
-                "connections ready; syncing paged history (sdk={}, grpc={})",
-                sdk_generation,
-                grpc_generation
-            );
-            match grpc::sync_history(server_addr, replay_cache.clone()).await {
-                Ok(sync) => {
-                    fetched_pair = Some(connection_pair);
-                    grpc::save_replay_cache(&sync.cache);
-                    replay_cache = Some(sync.cache);
-                    log::info!("history sync scanned {} messages", sync.scanned);
-                    replay_history(
-                        sync.replay,
-                        replay_id,
-                        replay_epoch.clone(),
-                        sdk_ingress.clone(),
-                    )
-                    .await;
-                    finish_history_sync(&history_syncing, &pending_live, &sdk_ingress);
-                    process_envelope(replay_status(false, sync.scanned), &sdk_ingress);
-                }
-                Err(e) => {
-                    log::warn!("history refetch failed: {:#}", e);
-                    finish_history_sync(&history_syncing, &pending_live, &sdk_ingress);
-                    process_envelope(replay_status(false, 0), &sdk_ingress);
-                }
-            }
-        }
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        log::warn!("failed to listen for shutdown signal: {error}");
     }
+    log::info!("shutdown requested");
+    network.stop();
     Ok(())
-}
-
-fn finish_history_sync(
-    history_syncing: &AtomicBool,
-    pending_live: &Mutex<std::collections::VecDeque<Envelope>>,
-    to_sdk_tx: &SdkIngress,
-) {
-    history_syncing.store(false, Ordering::SeqCst);
-    let mut pending = pending_live.lock().unwrap();
-    while let Some(envelope) = pending.pop_front() {
-        process_envelope(envelope, to_sdk_tx);
-    }
-}
-
-async fn replay_history(
-    messages: Vec<Envelope>,
-    replay_id: u64,
-    replay_epoch: Arc<AtomicU64>,
-    to_sdk_tx: SdkIngress,
-) {
-    for page in messages.chunks(100) {
-        if replay_epoch.load(Ordering::SeqCst) != replay_id {
-            log::info!("superseded history replay stopped");
-            return;
-        }
-        for envelope in page {
-            process_envelope(envelope.clone(), &to_sdk_tx);
-        }
-        tokio::task::yield_now().await;
-    }
-    log::info!("history replay completed");
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ message Command {
   oneof cmd {
     AddFeature add_feature = 1;
     UpdateFeature update_feature = 2;
-    RemoveFeature remove_feature = 3;
+    RemoveFeatures remove_features = 3;
     UpdatePli update_pli = 4;
     SendChatMessage send_chat_message = 5;
     SendPicture send_picture = 6;
@@ -52,7 +52,7 @@ message Feature {
 
 message AddFeature { CompactFeature feature = 1; }
 message UpdateFeature { CompactFeature feature = 1; }
-message RemoveFeature { string uid = 1; }
+message RemoveFeatures { repeated string uids = 1; }
 message MoveFeature {
   string uid = 1;
   sint32 latitude_e7 = 2;

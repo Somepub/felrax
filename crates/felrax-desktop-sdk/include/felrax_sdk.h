@@ -31,6 +31,13 @@ int32_t felrax_plugin_poll_event(
     size_t* out_len
 );
 
+int32_t felrax_plugin_wait_event(
+    void* client,
+    uint64_t timeout_ms,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+
 void felrax_client_close(void* client);
 
 #ifdef __cplusplus

@@ -24,6 +24,9 @@ use crate::{
 };
 use galileo::Map;
 use prost::Message as _;
+use std::collections::BTreeSet;
+
+const MAX_REMOVE_IDS_PER_COMMAND: usize = 3;
 
 pub trait NetworkReceiver {
     fn receive_network(
@@ -39,7 +42,7 @@ impl NetworkReceiver for MapController {
         map: &mut Map,
         env: Envelope,
     ) -> Result<ControllerResult, MapError> {
-        log::debug!(
+        log::trace!(
             "Network receive entered message={} body={}",
             short_binary_id(&env.transport_uid),
             body_kind(&env)
@@ -293,7 +296,7 @@ impl NetworkReceiver for MapController {
                             }
                         });
                     }
-                    log::info!(
+                    log::trace!(
                         "Applied MLS commit group=\"{}\" epoch={} removed={}",
                         group_name,
                         state.epoch,
@@ -538,22 +541,41 @@ impl NetworkReceiver for MapController {
                 Ok(result)
             }
 
-            Some(Cmd::RemoveFeature(rem)) => {
-                if self.object_is_newer(&rem.uid, content_timestamp(&content_clone)) {
+            Some(Cmd::RemoveFeatures(rem)) => {
+                if rem.uids.is_empty() || rem.uids.len() > MAX_REMOVE_IDS_PER_COMMAND {
+                    log::warn!(
+                        "Dropping invalid remove batch group=\"{}\" objects={}",
+                        group_name,
+                        rem.uids.len()
+                    );
                     return Ok(ControllerResult::unchanged());
                 }
-                self.discard_pending_local(&rem.uid);
+
+                let timestamp = content_timestamp(&content_clone);
+                let mut result = ControllerResult::unchanged();
+                let mut removed = 0;
+                for uid in rem.uids.into_iter().collect::<BTreeSet<_>>() {
+                    if self.object_is_newer(&uid, timestamp) {
+                        continue;
+                    }
+                    self.discard_pending_local(&uid);
+                    let exists = self.map_state.read().object_info.read().get(&uid).is_some();
+                    if !exists {
+                        continue;
+                    }
+                    result.merge(self.remove_feature(map, uid.clone(), false)?);
+                    self.map_state.read().object_info.write().remove(&uid);
+                    self.remove_persisted_object(&uid);
+                    removed += 1;
+                }
                 log::debug!(
-                    "Network object accepted source=network action=remove object={} sender={} group=\"{}\" message={} bytes={}",
-                    short_id(&rem.uid),
+                    "Network objects accepted source=network action=remove objects={} sender={} group=\"{}\" message={} bytes={}",
+                    removed,
                     short_id(&sender_uid),
                     group_name,
                     short_binary_id(&env.transport_uid),
                     transport_size
                 );
-                let result = self.remove_feature(map, rem.uid.clone(), false)?;
-                self.map_state.read().object_info.write().remove(&rem.uid);
-                self.remove_persisted_object(&rem.uid);
                 Ok(result)
             }
 

@@ -317,7 +317,7 @@ where
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
             .icon(UiIcon::Map)
-            .header_actions_width(70.0)
+            .header_actions_width(150.0)
             .show_with_header_actions(
                 ui,
                 |ui, theme| {
@@ -330,16 +330,11 @@ where
                         "",
                         &selected_name,
                         &format!("Selected map: {selected_name}"),
-                        66.0,
+                        146.0,
                     );
                 },
                 |ui, theme| {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            eframe::egui::RichText::new("Source")
-                                .size(FS)
-                                .color(theme.text_muted),
-                        );
                         ui.with_layout(
                             eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                             |ui| {

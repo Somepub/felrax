@@ -674,7 +674,6 @@ impl FelraxUi {
                         profile.settings.active_map_tile =
                             Some(MapTilePreference::Online(encode_base_tile(tile)));
                     });
-                    log::debug!("Base layer switched to {tile}");
                 }
                 Err(err) => {
                     log::error!("Failed to switch base layer: {err}");

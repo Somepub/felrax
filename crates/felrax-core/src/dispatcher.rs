@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::short_binary_id,
-    felrax_message::{Envelope, envelope},
+    felrax_message::{Envelope, MlsMessageKind, envelope},
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
@@ -25,23 +25,31 @@ pub enum DispatcherEvent {
 
 #[derive(Clone)]
 pub struct DispatcherHandle {
-    tx: Sender<DispatcherEvent>,
+    network_tx: Sender<DispatcherEvent>,
+    interactive_tx: Sender<DispatcherEvent>,
     priority_tx: Sender<DispatcherEvent>,
     runtime_waker: RuntimeWaker,
 }
 
 impl DispatcherHandle {
     pub fn dispatch(&self, event: DispatcherEvent) -> bool {
-        let sender = if matches!(
-            &event,
+        let sender = match &event {
             DispatcherEvent::Network(Envelope {
                 body: Some(envelope::Body::Discovery(_)),
                 ..
-            })
-        ) {
-            &self.priority_tx
-        } else {
-            &self.tx
+            }) => &self.priority_tx,
+            DispatcherEvent::Network(Envelope {
+                body: Some(envelope::Body::Mls(payload)),
+                ..
+            }) if matches!(
+                MlsMessageKind::try_from(payload.kind).ok(),
+                Some(MlsMessageKind::MlsCommit | MlsMessageKind::MlsWelcome)
+            ) =>
+            {
+                &self.priority_tx
+            }
+            DispatcherEvent::Network(_) => &self.network_tx,
+            DispatcherEvent::Gps(_) | DispatcherEvent::Input(_) => &self.interactive_tx,
         };
         let accepted = sender.send(event).is_ok();
         if accepted {
@@ -51,7 +59,7 @@ impl DispatcherHandle {
     }
 
     pub fn dispatch_network(&self, envelope: Envelope) -> bool {
-        log::debug!(
+        log::trace!(
             "DISPATCH network uid={}",
             short_binary_id(&envelope.transport_uid)
         );
@@ -103,25 +111,29 @@ impl DispatcherHandle {
 
 pub struct Dispatcher {
     handle: DispatcherHandle,
-    rx: Receiver<DispatcherEvent>,
+    network_rx: Receiver<DispatcherEvent>,
+    interactive_rx: Receiver<DispatcherEvent>,
     priority_rx: Receiver<DispatcherEvent>,
     controller: MapController,
 }
 
 impl Dispatcher {
     pub fn new(controller: MapController) -> Self {
-        let (tx, rx) = crossbeam_channel::bounded(8_192);
+        let (network_tx, network_rx) = crossbeam_channel::bounded(8_192);
+        let (interactive_tx, interactive_rx) = crossbeam_channel::unbounded();
         let (priority_tx, priority_rx) = crossbeam_channel::bounded(1_024);
 
         let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
 
         Self {
             handle: DispatcherHandle {
-                tx,
+                network_tx,
+                interactive_tx,
                 priority_tx,
                 runtime_waker,
             },
-            rx,
+            network_rx,
+            interactive_rx,
             priority_rx,
             controller,
         }
@@ -156,7 +168,9 @@ impl Dispatcher {
     }
 
     pub fn has_queued(&self) -> bool {
-        !self.priority_rx.is_empty() || !self.rx.is_empty()
+        !self.priority_rx.is_empty()
+            || !self.interactive_rx.is_empty()
+            || !self.network_rx.is_empty()
     }
 
     pub fn has_local_restore(&self) -> bool {
@@ -181,6 +195,10 @@ impl Dispatcher {
         self.controller.local_restore_remaining()
     }
 
+    pub fn flush_deferred_network(&mut self) -> usize {
+        self.controller.flush_deferred_network()
+    }
+
     pub fn restore_local_page(
         &mut self,
         map: &mut Map,
@@ -200,7 +218,11 @@ impl Dispatcher {
         let started = web_time::Instant::now();
 
         for _ in 0..limit {
-            let event = self.priority_rx.try_recv().or_else(|_| self.rx.try_recv());
+            let event = self
+                .priority_rx
+                .try_recv()
+                .or_else(|_| self.interactive_rx.try_recv())
+                .or_else(|_| self.network_rx.try_recv());
             let Ok(event) = event else {
                 break;
             };

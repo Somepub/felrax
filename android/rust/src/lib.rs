@@ -95,7 +95,6 @@ pub fn android_main(app: AndroidApp) {
                     .build(),
             ),
     );
-    log::set_max_level(LevelFilter::Trace);
 
     log::debug!(
         "Android startup logger ready elapsed={:?}",
