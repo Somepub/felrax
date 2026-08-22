@@ -1,5 +1,8 @@
 use super::*;
-use felrax_core::group::{MemberRole, MemberStatus};
+use felrax_core::group::{
+    MemberRole, MemberStatus,
+    presence::{PRESENCE_LIVE_WINDOW_SECS, PRESENCE_OFFLINE_AFTER_SECS},
+};
 
 pub(super) enum MemberViewAction {
     None,
@@ -122,9 +125,9 @@ pub(super) fn show_members_view(
                     let (age, repaint) = felrax_core::time::format_device_last_report(last_seen);
                     ui.ctx().request_repaint_after(repaint);
                     let elapsed = now.saturating_sub(last_seen);
-                    if elapsed <= 90 {
+                    if elapsed <= PRESENCE_LIVE_WINDOW_SECS {
                         format!("Live · {age}")
-                    } else if elapsed <= 600 {
+                    } else if elapsed <= PRESENCE_OFFLINE_AFTER_SECS {
                         format!("Away · {age}")
                     } else {
                         format!("Offline · {age}")

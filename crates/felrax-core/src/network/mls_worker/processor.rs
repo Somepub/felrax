@@ -238,21 +238,24 @@ impl MlsProcessor {
         let (group_name, application, content, self_sender, member_activated) = match transaction {
             Ok(result) => result,
             Err(error) => {
-                if matches!(
-                    error.downcast_ref::<mls_rs::error::MlsError>(),
-                    Some(mls_rs::error::MlsError::CantProcessMessageFromSelf)
-                ) {
-                    log::debug!(
+                match error.downcast_ref::<mls_rs::error::MlsError>() {
+                    Some(mls_rs::error::MlsError::CantProcessMessageFromSelf) => log::trace!(
                         "Ignoring echoed local MLS application message={}",
                         short_binary_id(&envelope.transport_uid)
-                    );
-                } else {
-                    metrics.failed.fetch_add(1, Ordering::Relaxed);
-                    log::warn!(
-                        "Dropping MLS application message={} group={} error={error}",
+                    ),
+                    Some(mls_rs::error::MlsError::KeyMissing(generation)) => log::trace!(
+                        "Ignoring previously consumed MLS application message={} group={} generation={generation}",
                         short_binary_id(&envelope.transport_uid),
                         display_group_id(group_id)
-                    );
+                    ),
+                    _ => {
+                        metrics.failed.fetch_add(1, Ordering::Relaxed);
+                        log::warn!(
+                            "Dropping MLS application message={} group={} error={error}",
+                            short_binary_id(&envelope.transport_uid),
+                            display_group_id(group_id)
+                        );
+                    }
                 }
                 return None;
             }
@@ -364,6 +367,10 @@ impl MlsProcessor {
                         .map(|publication| (publication, message.group_id));
                     self.network
                         .send_envelope_with_policy(envelope, tracking, message.policy);
+                    group::discovery::observe_local_group_activity(
+                        message.group_id,
+                        now_ts().seconds.max(0) as u64,
+                    );
                     self.network.monitor().annotate_application(
                         &transport_uid,
                         message.group_id,

@@ -4,7 +4,10 @@ use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const DEFAULT_PRESENCE_TTL_SECS: u64 = 180;
+pub const PRESENCE_REFRESH_INTERVAL_SECS: u64 = 5 * 60;
+pub const PRESENCE_LIVE_WINDOW_SECS: u64 = 6 * 60;
+pub const PRESENCE_OFFLINE_AFTER_SECS: u64 = 15 * 60;
+pub const DEFAULT_PRESENCE_TTL_SECS: u64 = 11 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -54,6 +54,7 @@ pub struct PanelShell {
     right_margin: i8,
     header_actions_width: f32,
     body_scroll: bool,
+    footer_h: f32,
 }
 
 impl PanelShell {
@@ -72,6 +73,7 @@ impl PanelShell {
             right_margin: DEFAULT_RIGHT_MARGIN,
             header_actions_width: 156.0,
             body_scroll: true,
+            footer_h: DEFAULT_FOOTER_H,
         }
     }
 
@@ -135,6 +137,11 @@ impl PanelShell {
         self
     }
 
+    pub fn footer_height(mut self, value: f32) -> Self {
+        self.footer_h = value.max(0.0);
+        self
+    }
+
     pub fn show(self, ui: &mut Ui, add_body: impl FnOnce(&mut Ui, UiTheme)) -> PanelResponse {
         self.show_inner(
             ui,
@@ -177,6 +184,26 @@ impl PanelShell {
         self.show_inner(ui, add_body, Some(add_footer), Some(add_header_actions))
     }
 
+    pub fn show_with_header_actions_and_optional_footer(
+        self,
+        ui: &mut Ui,
+        footer_visible: bool,
+        add_header_actions: impl FnOnce(&mut Ui, UiTheme),
+        add_body: impl FnOnce(&mut Ui, UiTheme),
+        add_footer: impl FnOnce(&mut Ui, UiTheme),
+    ) -> PanelResponse {
+        if footer_visible {
+            self.show_inner(ui, add_body, Some(add_footer), Some(add_header_actions))
+        } else {
+            self.show_inner(
+                ui,
+                add_body,
+                None::<fn(&mut Ui, UiTheme)>,
+                Some(add_header_actions),
+            )
+        }
+    }
+
     fn show_inner<F, G, H>(
         self,
         ui: &mut Ui,
@@ -203,7 +230,7 @@ impl PanelShell {
                     paint_portrait_handle(ui, full, theme);
                 }
 
-                let footer_h = if has_footer { DEFAULT_FOOTER_H } else { 0.0 };
+                let footer_h = if has_footer { self.footer_h } else { 0.0 };
 
                 let header_rect =
                     Rect::from_min_max(full.min, pos2(full.right(), full.top() + self.header_h));
@@ -502,13 +529,14 @@ impl PanelShell {
             Stroke::new(SW, theme.border_soft),
         );
 
+        let vertical_margin = ((rect.height() - 34.0) * 0.5).clamp(4.0, 14.0) as i8;
         Frame::new()
             .fill(theme.header)
             .inner_margin(Margin {
                 left: 16,
                 right: self.right_margin,
-                top: 14,
-                bottom: 14,
+                top: vertical_margin,
+                bottom: vertical_margin,
             })
             .show(&mut footer_ui, |ui| {
                 let horizontal_margin = 16.0 + self.right_margin as f32;

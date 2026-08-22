@@ -56,6 +56,10 @@ pub(crate) const SW: f32 = 1.0;
 pub(crate) const S2: f32 = 2.0;
 
 pub(crate) const BUTTON_H_COMPACT: f32 = 28.0;
+#[cfg(any(target_os = "android", feature = "android-preview"))]
+pub(crate) const BUTTON_H_TINY: f32 = 20.0;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+pub(crate) const BUTTON_H_TINY: f32 = 24.0;
 pub(crate) const BUTTON_H_REGULAR: f32 = 34.0;
 pub(crate) const BUTTON_H_LARGE: f32 = 40.0;
 pub(crate) const FPS_MIN_W_COMPACT: f32 = 44.0;

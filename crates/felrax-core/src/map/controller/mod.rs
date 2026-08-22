@@ -497,7 +497,6 @@ impl MapController {
             .into_iter()
             .map(|group| group.id)
             .collect::<Vec<_>>();
-        discovery::observe_local_pli(&groups, now_ts().seconds.max(0) as u64);
         self.broadcast_to(&groups, |identity, group, sequence| {
             EnvelopeBuilder::pli_command(identity, group, sequence, gps)
         })
@@ -838,6 +837,10 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 };
                 discovery::complete_outbound_invite(&invite_id);
+                if decision.accepted {
+                    let identity = self.profile.read().identity.clone();
+                    let _ = discovery::publish_group_presence(&identity, group_id, now);
+                }
                 if should_remove_from_mls {
                     let removal = self.profile_store.edit(|profile| {
                         let bundle = mls::prepare_remove_member(
@@ -877,8 +880,8 @@ impl MapController {
 
             discovery_packet::Body::Presence(presence) => {
                 let now = now_ts().seconds.max(0) as u64;
-                let Some(group_id) = group::decode_group_id(&presence.group_id) else {
-                    log::warn!("Dropping group presence with invalid group ID");
+                let Some(group_ids) = discovery::decode_presence_group_ids(&presence) else {
+                    log::warn!("Dropping group presence with invalid group IDs");
                     return Ok(ControllerResult::unchanged());
                 };
                 let Ok(member_id): Result<[u8; 8], _> = presence.member_id.as_slice().try_into()
@@ -886,25 +889,35 @@ impl MapController {
                     log::warn!("Dropping group presence with invalid member ID");
                     return Ok(ControllerResult::unchanged());
                 };
-                if presence.observed_at > now.saturating_add(30)
-                    || presence.expires_at < now
-                    || presence.expires_at
-                        > presence
-                            .observed_at
-                            .saturating_add(DEFAULT_PRESENCE_TTL_SECS)
-                {
-                    log::warn!("Dropping invalid or expired group presence");
+                if presence.expires_at < now {
+                    log::trace!("Ignoring expired group presence");
                     return Ok(ControllerResult::unchanged());
                 }
-                let members = self
-                    .profile
-                    .read()
-                    .groups
-                    .entries
-                    .values()
-                    .find(|group| group.id == group_id)
-                    .map(|group| {
-                        group
+                if presence.observed_at > now.saturating_add(30) {
+                    log::warn!("Dropping group presence from a clock over 30 seconds ahead");
+                    return Ok(ControllerResult::unchanged());
+                }
+                if presence.expires_at
+                    > presence
+                        .observed_at
+                        .saturating_add(DEFAULT_PRESENCE_TTL_SECS)
+                {
+                    log::warn!("Dropping group presence with an invalid lifetime");
+                    return Ok(ControllerResult::unchanged());
+                }
+                let members = {
+                    let profile = self.profile.read();
+                    let mut members = Vec::new();
+                    for group_id in group_ids {
+                        let Some(group) = profile
+                            .groups
+                            .entries
+                            .values()
+                            .find(|group| group.id == group_id)
+                        else {
+                            continue;
+                        };
+                        let matches = group
                             .members
                             .values()
                             .filter(|member| {
@@ -912,33 +925,45 @@ impl MapController {
                                     && discovery::member_fingerprint(&member.signing_public_key)
                                         == member_id
                             })
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                if members.is_empty() {
-                    log::debug!(
-                        "Ignoring group presence for an unknown group member group={}",
-                        display_group_id(group_id)
-                    );
-                    return Ok(ControllerResult::unchanged());
-                }
-                let [member] = members.as_slice() else {
-                    log::warn!("Dropping group presence with ambiguous member ID");
+                            .collect::<Vec<_>>();
+                        match matches.as_slice() {
+                            [member] => members.push((group_id, (*member).clone())),
+                            [] => log::debug!(
+                                "Ignoring group presence for an unknown group member group={}",
+                                display_group_id(group_id)
+                            ),
+                            _ => log::warn!(
+                                "Ignoring group presence with ambiguous member ID group={}",
+                                display_group_id(group_id)
+                            ),
+                        }
+                    }
+                    members
+                };
+                let Some((_, signer)) = members.first() else {
                     return Ok(ControllerResult::unchanged());
                 };
-                if !discovery::verify_group_presence(&presence, &member.signing_public_key) {
+                if members
+                    .iter()
+                    .any(|(_, member)| member.signing_public_key != signer.signing_public_key)
+                    || !discovery::verify_group_presence(&presence, &signer.signing_public_key)
+                {
                     log::warn!("Dropping group presence with invalid signature");
                     return Ok(ControllerResult::unchanged());
                 }
-                let Some(ui_changed) = self.observe_group_member_activity(
-                    group_id,
-                    &member.device_id,
-                    member.signing_public_key,
-                    presence.observed_at,
-                ) else {
-                    return Ok(ControllerResult::unchanged());
-                };
+                let ui_changed = members
+                    .into_iter()
+                    .fold(false, |changed, (group_id, member)| {
+                        let member_changed = self
+                            .observe_group_member_activity(
+                                group_id,
+                                &member.device_id,
+                                member.signing_public_key,
+                                presence.observed_at,
+                            )
+                            .unwrap_or(false);
+                        changed || member_changed
+                    });
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed,

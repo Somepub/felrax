@@ -10,7 +10,8 @@ use crate::{
         DiscoveryPayload, Envelope, GroupMemberRole, GroupMemberStatus, Version, envelope,
     },
     group::{
-        self, GroupId, GroupMember, MemberRole, MemberStatus, presence::DEFAULT_PRESENCE_TTL_SECS,
+        self, GroupId, GroupMember, MemberRole, MemberStatus,
+        presence::{DEFAULT_PRESENCE_TTL_SECS, PRESENCE_REFRESH_INTERVAL_SECS},
     },
     network,
     profile::{Groups, Identity, ProfileStoreHandle, uid_for_public_key},
@@ -31,8 +32,7 @@ const INVITE_DECISION_TTL_SECONDS: u64 = 60;
 const OUTBOUND_INVITE_TTL_SECONDS: u64 = 600;
 const OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS: u64 = 60;
 const ANNOUNCEMENT_INTERVAL_SECONDS: u64 = 360;
-const PRESENCE_INTERVAL_SECONDS: u64 = 60;
-const PLI_PRESENCE_SUPPRESSION_SECONDS: u64 = 90;
+const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 const CAPABILITY_NETWORK: u32 = 1 << 0;
 const CAPABILITY_PRESENCE: u32 = 1 << 1;
 const MAX_DISPLAY_NAME_BYTES: usize = 64;
@@ -310,7 +310,7 @@ struct LocalDiscoverySchedule {
     response_pending: bool,
     last_response_at: u64,
     answered_discovery_ids: BTreeSet<String>,
-    last_group_pli: BTreeMap<GroupId, u64>,
+    last_group_activity: BTreeMap<GroupId, u64>,
 }
 
 pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
@@ -324,7 +324,8 @@ pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
     }
     let announcement_due = identity_changed
         || now.saturating_sub(schedule.last_announcement_at) >= ANNOUNCEMENT_INTERVAL_SECONDS;
-    let presence_due = now.saturating_sub(schedule.last_presence_at) >= PRESENCE_INTERVAL_SECONDS;
+    let presence_due =
+        now.saturating_sub(schedule.last_presence_at) >= PRESENCE_REFRESH_INTERVAL_SECS;
     let response_due =
         schedule.response_pending && now.saturating_sub(schedule.last_response_at) >= 2;
     if !(announcement_due || response_due || presence_due) {
@@ -344,20 +345,22 @@ pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
         announcement.sign(identity);
         register_local_discovery_id(announcement.discovery_id.clone());
         if let Some(announcement) = announcement.to_proto() {
-            publish_packet(discovery_packet::Body::Announcement(announcement));
+            if publish_packet(discovery_packet::Body::Announcement(announcement)) {
+                schedule.last_announcement_at = now;
+            }
         } else {
             log::error!("Unable to encode local discovery announcement ID");
         }
-        schedule.last_announcement_at = now;
     }
     if response_due {
         schedule.last_response_at = now;
         schedule.response_pending = false;
     }
     if presence_due {
-        schedule
-            .last_group_pli
-            .retain(|_, observed_at| now.saturating_sub(*observed_at) <= DEFAULT_PRESENCE_TTL_SECS);
+        schedule.last_group_activity.retain(|_, observed_at| {
+            now.saturating_sub(*observed_at) <= PRESENCE_REFRESH_INTERVAL_SECS
+        });
+        let mut presence_groups = Vec::new();
         for group in groups.entries.values() {
             let Some(member) = group.members.get(identity.device_id()) else {
                 continue;
@@ -366,39 +369,85 @@ pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
                 continue;
             }
             if schedule
-                .last_group_pli
+                .last_group_activity
                 .get(&group.id)
                 .is_some_and(|observed_at| {
-                    now.saturating_sub(*observed_at) < PLI_PRESENCE_SUPPRESSION_SECONDS
+                    now.saturating_sub(*observed_at) < PRESENCE_REFRESH_INTERVAL_SECS
                 })
             {
                 continue;
             }
-            publish_group_presence(identity, group.id, now);
+            presence_groups.push(group.id);
         }
-        schedule.last_presence_at = now;
+        if publish_group_presence_for_groups(identity, presence_groups, now) {
+            schedule.last_presence_at = now;
+        }
     }
 }
 
-pub fn observe_local_pli(groups: &[GroupId], now: u64) {
+pub fn observe_local_group_activity(group_id: GroupId, now: u64) {
     let mut schedule = LOCAL_DISCOVERY.lock();
-    for group in groups {
-        schedule.last_group_pli.insert(*group, now);
-    }
+    schedule.last_group_activity.insert(group_id, now);
 }
 
-pub fn publish_group_presence(identity: &Identity, group_id: GroupId, now: u64) {
-    let mut presence = WireGroupPresence {
-        group_id: group_id.to_be_bytes().to_vec(),
-        member_id: member_fingerprint(&identity.signing_public_key()).to_vec(),
-        observed_at: now,
-        expires_at: now + DEFAULT_PRESENCE_TTL_SECS,
-        signature: Vec::new(),
-    };
-    presence.signature = identity
-        .sign_bytes(&presence_signing_bytes(&presence))
-        .to_vec();
-    publish_packet(discovery_packet::Body::Presence(presence));
+pub fn publish_group_presence(identity: &Identity, group_id: GroupId, now: u64) -> bool {
+    publish_group_presence_for_groups(identity, [group_id], now)
+}
+
+pub fn publish_group_presence_for_groups(
+    identity: &Identity,
+    group_ids: impl IntoIterator<Item = GroupId>,
+    now: u64,
+) -> bool {
+    let packets = group_presence_packets(identity, group_ids, now);
+    let mut published = true;
+    for presence in packets {
+        published &= publish_packet(discovery_packet::Body::Presence(presence));
+    }
+    published
+}
+
+fn group_presence_packets(
+    identity: &Identity,
+    group_ids: impl IntoIterator<Item = GroupId>,
+    now: u64,
+) -> Vec<WireGroupPresence> {
+    let mut group_ids = group_ids.into_iter().collect::<Vec<_>>();
+    group_ids.sort_unstable();
+    group_ids.dedup();
+    group_ids
+        .chunks(PRESENCE_GROUPS_PER_PACKET)
+        .map(|group_ids| {
+            let mut presence = WireGroupPresence {
+                group_ids: group_ids
+                    .iter()
+                    .map(|group_id| group_id.to_be_bytes().to_vec())
+                    .collect(),
+                member_id: member_fingerprint(&identity.signing_public_key()).to_vec(),
+                observed_at: now,
+                expires_at: now + DEFAULT_PRESENCE_TTL_SECS,
+                signature: Vec::new(),
+            };
+            presence.signature = identity
+                .sign_bytes(&presence_signing_bytes(&presence))
+                .to_vec();
+            presence
+        })
+        .collect()
+}
+
+pub(crate) fn decode_presence_group_ids(presence: &WireGroupPresence) -> Option<Vec<GroupId>> {
+    if presence.group_ids.is_empty() || presence.group_ids.len() > PRESENCE_GROUPS_PER_PACKET {
+        return None;
+    }
+    let group_ids = presence
+        .group_ids
+        .iter()
+        .map(|group_id| group::decode_group_id(group_id))
+        .collect::<Option<Vec<_>>>()?;
+    (group_ids.iter().all(|group_id| *group_id != group::UNSET)
+        && group_ids.windows(2).all(|pair| pair[0] < pair[1]))
+    .then_some(group_ids)
 }
 
 pub(crate) fn member_fingerprint(signing_public_key: &[u8; 32]) -> [u8; 8] {
@@ -449,7 +498,7 @@ pub fn observe_remote_announcement(discovery_id: &str, device_id: &str) {
     }
 }
 
-pub fn publish_packet(body: discovery_packet::Body) {
+pub fn publish_packet(body: discovery_packet::Body) -> bool {
     let kind = match &body {
         discovery_packet::Body::Announcement(_) => "announcement",
         discovery_packet::Body::Invite(_) => "invite",
@@ -477,7 +526,7 @@ pub fn publish_packet(body: discovery_packet::Body) {
         payload_size,
         envelope.encoded_len()
     );
-    network::publish(envelope);
+    network::try_publish(envelope)
 }
 
 pub fn begin_key_package_request(
@@ -1112,7 +1161,7 @@ mod tests {
     fn fallback_presence_envelope_stays_radio_small() {
         let identity = Identity::generate();
         let mut presence = WireGroupPresence {
-            group_id: 42_u128.to_be_bytes().to_vec(),
+            group_ids: vec![42_u128.to_be_bytes().to_vec()],
             member_id: member_fingerprint(&identity.signing_public_key()).to_vec(),
             observed_at: 700,
             expires_at: 880,
@@ -1140,6 +1189,43 @@ mod tests {
         );
         assert!(packet_size <= 128);
         assert!(envelope_size <= 150);
+    }
+
+    #[test]
+    fn presence_batches_are_sorted_deduplicated_and_radio_bounded() {
+        let identity = Identity::generate();
+        let group_ids = (1_u128..=100).rev().chain([42, 42]);
+        let packets = group_presence_packets(&identity, group_ids, 1_787_432_849);
+
+        assert_eq!(packets.len(), 7);
+        let decoded = packets
+            .iter()
+            .flat_map(|presence| {
+                assert!(verify_group_presence(
+                    presence,
+                    &identity.signing_public_key()
+                ));
+                let (_, envelope_size) =
+                    encoded_sizes(discovery_packet::Body::Presence(presence.clone()));
+                assert!(envelope_size <= 420);
+                decode_presence_group_ids(presence).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(decoded, (1_u128..=100).collect::<Vec<_>>());
+
+        let batched_bytes = packets
+            .into_iter()
+            .map(|presence| encoded_sizes(discovery_packet::Body::Presence(presence)).1)
+            .sum::<usize>();
+        let individual_bytes = (1_u128..=100)
+            .map(|group_id| {
+                let presence = group_presence_packets(&identity, [group_id], 1_787_432_849)
+                    .pop()
+                    .unwrap();
+                encoded_sizes(discovery_packet::Body::Presence(presence)).1
+            })
+            .sum::<usize>();
+        assert!(batched_bytes * 3 < individual_bytes);
     }
 
     #[test]

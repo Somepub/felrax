@@ -75,7 +75,7 @@ message InviteDecision {
 }
 
 message GroupPresence {
-  bytes group_id = 1;
+  repeated bytes group_ids = 1;
   bytes member_id = 2;
   uint64 observed_at = 3;
   uint64 expires_at = 4;

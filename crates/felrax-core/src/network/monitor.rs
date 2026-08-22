@@ -50,6 +50,7 @@ pub struct NetworkEvent {
     pub status: NetworkEventStatus,
     pub message_type: String,
     pub group_id: Option<GroupId>,
+    pub group_ids: Vec<GroupId>,
     pub payload_bytes: usize,
     pub envelope_bytes: usize,
     pub self_sent: bool,
@@ -123,6 +124,7 @@ impl NetworkMonitor {
         {
             event.message_type.clone_from(&outbound.message_type);
             event.group_id = outbound.group_id;
+            event.group_ids.clone_from(&outbound.group_ids);
             event.protobuf_detail.clone_from(&outbound.protobuf_detail);
         }
         state.totals.inbound_count = state.totals.inbound_count.saturating_add(1);
@@ -144,6 +146,7 @@ impl NetworkMonitor {
             status: NetworkEventStatus::Failed,
             message_type: "invalid-envelope".to_owned(),
             group_id: None,
+            group_ids: Vec::new(),
             payload_bytes: envelope_bytes,
             envelope_bytes,
             self_sent: false,
@@ -199,6 +202,7 @@ impl NetworkMonitor {
             let event = Arc::make_mut(event);
             event.message_type.clone_from(&message_type);
             event.group_id = Some(group_id);
+            event.group_ids = vec![group_id];
             let outer = event
                 .protobuf_detail
                 .split("\n\nDecoded ApplicationContent:\n")
@@ -242,6 +246,7 @@ fn event_from_envelope(
         status,
         message_type: metadata.message_type,
         group_id: metadata.group_id,
+        group_ids: metadata.group_ids,
         payload_bytes: payload_bytes(envelope),
         envelope_bytes,
         self_sent,
@@ -253,11 +258,13 @@ fn event_from_envelope(
 struct EventMetadata {
     message_type: String,
     group_id: Option<GroupId>,
+    group_ids: Vec<GroupId>,
     protobuf_detail: String,
 }
 
 fn message_metadata(envelope: &Envelope) -> EventMetadata {
     let mut group_id = decode_group_id(&envelope.group_id).filter(|group_id| *group_id != UNSET);
+    let mut group_ids = group_id.into_iter().collect::<Vec<_>>();
     let mut decoded_detail = None;
     let message_type = match envelope.body.as_ref() {
         Some(envelope::Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
@@ -278,14 +285,21 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                             }
                             Some(discovery_packet::Body::Invite(invite)) => {
                                 group_id = decode_group_id(&invite.group_id);
+                                group_ids = group_id.into_iter().collect();
                                 "discovery/invite"
                             }
                             Some(discovery_packet::Body::Presence(presence)) => {
-                                group_id = decode_group_id(&presence.group_id);
+                                group_ids = presence
+                                    .group_ids
+                                    .iter()
+                                    .filter_map(|group_id| decode_group_id(group_id))
+                                    .collect();
+                                group_id = group_ids.first().copied();
                                 "discovery/presence"
                             }
                             Some(discovery_packet::Body::KeyPackageRequest(request)) => {
                                 group_id = decode_group_id(&request.group_id);
+                                group_ids = group_id.into_iter().collect();
                                 "discovery/key-request"
                             }
                             Some(discovery_packet::Body::KeyPackageResponse(_)) => {
@@ -293,6 +307,7 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                             }
                             Some(discovery_packet::Body::InviteDecision(decision)) => {
                                 group_id = decode_group_id(&decision.group_id);
+                                group_ids = group_id.into_iter().collect();
                                 "discovery/invite-decision"
                             }
                             None => "discovery/unknown",
@@ -312,6 +327,7 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
     EventMetadata {
         message_type,
         group_id,
+        group_ids,
         protobuf_detail,
     }
 }
@@ -577,10 +593,11 @@ mod tests {
     #[test]
     fn discovery_presence_reports_its_group_and_compacts_byte_fields() {
         let group_id = 77;
+        let second_group_id = 88;
         let packet = DiscoveryPacket {
             version: 1,
             body: Some(discovery_packet::Body::Presence(GroupPresence {
-                group_id: encode_group_id(group_id),
+                group_ids: vec![encode_group_id(group_id), encode_group_id(second_group_id)],
                 member_id: vec![0xbb; 8],
                 ..Default::default()
             })),
@@ -597,6 +614,7 @@ mod tests {
 
         assert_eq!(metadata.message_type, "discovery/presence");
         assert_eq!(metadata.group_id, Some(group_id));
+        assert_eq!(metadata.group_ids, vec![group_id, second_group_id]);
         assert!(
             metadata
                 .protobuf_detail

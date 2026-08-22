@@ -21,6 +21,7 @@ pub enum ButtonContent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonSize {
+    Tiny,
     Compact,
     Regular,
     Large,
@@ -36,9 +37,17 @@ pub enum BulkAction {
 impl ButtonSize {
     pub const fn height(self) -> f32 {
         match self {
+            Self::Tiny => BUTTON_H_TINY,
             Self::Compact => BUTTON_H_COMPACT,
             Self::Regular => BUTTON_H_REGULAR,
             Self::Large => BUTTON_H_LARGE,
+        }
+    }
+
+    const fn font_size(self) -> f32 {
+        match self {
+            Self::Tiny => F9,
+            _ => FM,
         }
     }
 }
@@ -56,15 +65,21 @@ impl ComponentButtons {
         size: ButtonSize,
         enabled: bool,
     ) -> bool {
+        let font_size = size.font_size();
         let text_width = ui
             .painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(FM), theme.text)
+            .layout_no_wrap(
+                label.to_owned(),
+                FontId::proportional(font_size),
+                theme.text,
+            )
             .size()
             .x;
+        let horizontal_padding = if size == ButtonSize::Tiny { S10 } else { 24.0 };
         let min_width = match content {
             ButtonContent::IconOnly(_) => size.height(),
-            ButtonContent::IconLeading(_) => 24.0 + BTN_ICON + S8 + text_width,
-            ButtonContent::Text => 24.0 + text_width,
+            ButtonContent::IconLeading(_) => horizontal_padding + BTN_ICON + S4 + text_width,
+            ButtonContent::Text => horizontal_padding + text_width,
         };
         let width = min_width.min(ui.available_width().max(size.height()));
         let (rect, _) =
@@ -291,25 +306,27 @@ impl ComponentButtons {
                 .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
         }
 
-        let clip = rect.shrink2(eframe::egui::vec2(S8, 1.0));
+        let tiny = rect.height() <= BUTTON_H_TINY + 0.5;
+        let font_size = if tiny { F9 } else { FM };
+        let clip = rect.shrink2(eframe::egui::vec2(if tiny { S4 } else { S8 }, 1.0));
         let painter = ui.painter().with_clip_rect(clip);
         let mut truncated = false;
         match content {
             ButtonContent::Text => {
-                let display = fit_label(ui, label, clip.width(), FM);
+                let display = fit_label(ui, label, clip.width(), font_size);
                 truncated = display != label;
                 painter.text(
                     rect.center(),
                     Align2::CENTER_CENTER,
                     display,
-                    FontId::proportional(FM),
+                    FontId::proportional(font_size),
                     text,
                 );
             }
             ButtonContent::IconLeading(icon) => {
-                let font = FontId::proportional(FM);
+                let font = FontId::proportional(font_size);
                 let label_width = (clip.width() - BTN_ICON - S8).max(1.0);
-                let display = fit_label(ui, label, label_width, FM);
+                let display = fit_label(ui, label, label_width, font_size);
                 truncated = display != label;
                 let galley = ui
                     .painter()
@@ -330,7 +347,13 @@ impl ComponentButtons {
                 );
             }
             ButtonContent::IconOnly(icon) => {
-                phosphor_icon(ui, rect.center(), icon, text, SECTION_ICON);
+                phosphor_icon(
+                    ui,
+                    rect.center(),
+                    icon,
+                    text,
+                    if tiny { BTN_ICON } else { SECTION_ICON },
+                );
             }
         }
 

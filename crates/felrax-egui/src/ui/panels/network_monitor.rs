@@ -32,6 +32,19 @@ use web_time::Duration;
 const EVENT_ROW_HEIGHT: f32 = 64.0;
 const HISTORY_BURST_WINDOW_MS: u64 = 2_000;
 const HISTORY_BURST_MIN_EVENTS: usize = 6;
+const PAGE_SIZE: usize = 120;
+#[cfg(any(target_os = "android", feature = "android-preview"))]
+const TOTAL_ROW_HEIGHT: f32 = 24.0;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+const TOTAL_ROW_HEIGHT: f32 = 30.0;
+#[cfg(any(target_os = "android", feature = "android-preview"))]
+const TOTAL_LABEL_FONT: f32 = F8;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+const TOTAL_LABEL_FONT: f32 = F9;
+#[cfg(any(target_os = "android", feature = "android-preview"))]
+const TOTAL_VALUE_FONT: f32 = F8;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+const TOTAL_VALUE_FONT: f32 = F10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DirectionFilter {
@@ -45,20 +58,33 @@ enum DirectionFilter {
 enum KindFilter {
     #[default]
     All,
-    App,
-    Stream,
-    Cache,
-    History,
+    Map,
+    Pli,
+    Chat,
+    Media,
+    Group,
+    Discovery,
+    Mls,
     Control,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EventKind {
-    App,
-    Stream,
-    Cache,
-    History,
+    Map,
+    Pli,
+    Chat,
+    Media,
+    Group,
+    Discovery,
+    Mls,
     Control,
+    History,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollTarget {
+    Top,
+    Bottom,
 }
 
 pub struct NetworkMonitorPanel {
@@ -74,6 +100,9 @@ pub struct NetworkMonitorPanel {
     paused_snapshot: Mutex<Option<NetworkMonitorSnapshot>>,
     open_bursts: Mutex<BTreeSet<u64>>,
     frame_snapshot: Mutex<Option<(u64, NetworkMonitorSnapshot)>>,
+    chrome_visible: Mutex<bool>,
+    page: Mutex<usize>,
+    scroll_target: Mutex<Option<ScrollTarget>>,
 }
 
 impl NetworkMonitorPanel {
@@ -96,6 +125,9 @@ impl NetworkMonitorPanel {
             paused_snapshot: Mutex::new(None),
             open_bursts: Mutex::new(BTreeSet::new()),
             frame_snapshot: Mutex::new(None),
+            chrome_visible: Mutex::new(true),
+            page: Mutex::new(0),
+            scroll_target: Mutex::new(Some(ScrollTarget::Bottom)),
         }
     }
 
@@ -120,6 +152,7 @@ impl NetworkMonitorPanel {
         let direction = *self.direction_filter.lock();
         let kind = *self.kind_filter.lock();
         let query = self.query.lock().clone();
+        let chrome_visible = *self.chrome_visible.lock();
         let filtered_totals = visible_totals(&snapshot.events, direction, kind, &query, &groups);
         let subtitle = format!(
             "{} · {} events · MLS q{} · {} ms · {} errors",
@@ -130,16 +163,42 @@ impl NetworkMonitorPanel {
             worker.failed
         );
 
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let header_actions_width = 128.0;
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        let header_actions_width = 88.0;
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let footer_height = 42.0;
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        let footer_height = 52.0;
+
         let response = PanelShell::new("network_monitor_panel")
             .title("Network monitor")
             .title_badge(if paused { "PAUSED" } else { "LIVE" })
             .subtitle(subtitle)
             .icon(UiIcon::Pulse)
-            .header_actions_width(88.0)
+            .header_actions_width(header_actions_width)
             .body_scroll(false)
-            .show_with_header_actions_and_footer(
+            .footer_height(footer_height)
+            .show_with_header_actions_and_optional_footer(
                 ui,
+                chrome_visible,
                 |ui, theme| {
+                    #[cfg(any(target_os = "android", feature = "android-preview"))]
+                    if ComponentPanelControls::button(
+                        ui,
+                        theme,
+                        "network_monitor_chrome",
+                        UiIcon::Funnel,
+                        chrome_visible,
+                        if chrome_visible {
+                            "Hide filters and totals"
+                        } else {
+                            "Show filters and totals"
+                        },
+                    ) {
+                        *self.chrome_visible.lock() = !chrome_visible;
+                    }
                     if ComponentPanelControls::button(
                         ui,
                         theme,
@@ -172,9 +231,11 @@ impl NetworkMonitorPanel {
                         *self.selected_event.lock() = None;
                         *self.paused_snapshot.lock() = None;
                         self.open_bursts.lock().clear();
+                        *self.page.lock() = 0;
+                        *self.scroll_target.lock() = Some(ScrollTarget::Bottom);
                     }
                 },
-                |ui, theme| self.show_body(ui, theme, &snapshot.events, &groups),
+                |ui, theme| self.show_body(ui, theme, &snapshot.events, &groups, chrome_visible),
                 |ui, theme| show_totals(ui, theme, filtered_totals),
             );
 
@@ -205,74 +266,113 @@ impl NetworkMonitorPanel {
         theme: UiTheme,
         events: &[Arc<NetworkEvent>],
         groups: &BTreeMap<GroupId, String>,
+        chrome_visible: bool,
     ) {
-        let mut query = self.query.lock();
-        ComponentInputs::text_input(
-            ui,
-            theme,
-            TextInputSpec::text("network_monitor.search", "Filter topic, device, group…")
-                .max_chars(100),
-            &mut query,
-        );
-        ui.add_space(S8);
-
-        let mut direction = self.direction_filter.lock();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = S4;
-            ui.label(
-                UiIcon::Funnel
-                    .rich_text()
-                    .size(BTN_ICON)
-                    .color(theme.text_muted),
+        if chrome_visible {
+            let mut query = self.query.lock();
+            let previous_query = query.clone();
+            ComponentInputs::text_input(
+                ui,
+                theme,
+                TextInputSpec::text("network_monitor.search", "Filter topic, device, group…")
+                    .max_chars(100),
+                &mut query,
             );
-            filter_button(ui, theme, "ALL", *direction == DirectionFilter::All, || {
-                *direction = DirectionFilter::All;
-            });
-            filter_button(ui, theme, "RX", *direction == DirectionFilter::Rx, || {
-                *direction = DirectionFilter::Rx;
-            });
-            filter_button(ui, theme, "TX", *direction == DirectionFilter::Tx, || {
-                *direction = DirectionFilter::Tx;
-            });
-        });
-        drop(direction);
+            if *query != previous_query {
+                *self.page.lock() = 0;
+                *self.scroll_target.lock() = Some(ScrollTarget::Bottom);
+            }
+            drop(query);
+            ui.add_space(S6);
 
-        let mut kind = self.kind_filter.lock();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(S4, S4);
-            kind_button(ui, theme, "ALL", *kind == KindFilter::All, || {
-                *kind = KindFilter::All;
+            let mut direction = self.direction_filter.lock();
+            let previous_direction = *direction;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = S4;
+                ui.label(
+                    UiIcon::Funnel
+                        .rich_text()
+                        .size(BTN_ICON)
+                        .color(theme.text_muted),
+                );
+                filter_button(ui, theme, "ALL", *direction == DirectionFilter::All, || {
+                    *direction = DirectionFilter::All;
+                    *self.page.lock() = 0;
+                });
+                filter_button(ui, theme, "RX", *direction == DirectionFilter::Rx, || {
+                    *direction = DirectionFilter::Rx;
+                    *self.page.lock() = 0;
+                });
+                filter_button(ui, theme, "TX", *direction == DirectionFilter::Tx, || {
+                    *direction = DirectionFilter::Tx;
+                    *self.page.lock() = 0;
+                });
             });
-            kind_button(ui, theme, "APP", *kind == KindFilter::App, || {
-                *kind = KindFilter::App;
+            if *direction != previous_direction {
+                *self.page.lock() = 0;
+                *self.scroll_target.lock() = Some(ScrollTarget::Bottom);
+            }
+            drop(direction);
+
+            let mut kind = self.kind_filter.lock();
+            let previous_kind = *kind;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(S4, S4);
+                kind_button(ui, theme, "ALL", *kind == KindFilter::All, || {
+                    *kind = KindFilter::All;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "MAP", *kind == KindFilter::Map, || {
+                    *kind = KindFilter::Map;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "PLI", *kind == KindFilter::Pli, || {
+                    *kind = KindFilter::Pli;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "CHAT", *kind == KindFilter::Chat, || {
+                    *kind = KindFilter::Chat;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "MEDIA", *kind == KindFilter::Media, || {
+                    *kind = KindFilter::Media;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "GROUP", *kind == KindFilter::Group, || {
+                    *kind = KindFilter::Group;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "DISC", *kind == KindFilter::Discovery, || {
+                    *kind = KindFilter::Discovery;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "MLS", *kind == KindFilter::Mls, || {
+                    *kind = KindFilter::Mls;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "CTRL", *kind == KindFilter::Control, || {
+                    *kind = KindFilter::Control;
+                    *self.page.lock() = 0;
+                });
             });
-            kind_button(ui, theme, "STREAM", *kind == KindFilter::Stream, || {
-                *kind = KindFilter::Stream
-            });
-            kind_button(ui, theme, "CACHE", *kind == KindFilter::Cache, || {
-                *kind = KindFilter::Cache
-            });
-            kind_button(ui, theme, "HISTORY", *kind == KindFilter::History, || {
-                *kind = KindFilter::History
-            });
-            kind_button(ui, theme, "CONTROL", *kind == KindFilter::Control, || {
-                *kind = KindFilter::Control
-            });
-        });
-        drop(kind);
-        ui.add_space(S8);
-        ui.separator();
-        ui.add_space(S8);
+            if *kind != previous_kind {
+                *self.page.lock() = 0;
+                *self.scroll_target.lock() = Some(ScrollTarget::Bottom);
+            }
+            drop(kind);
+            ui.add_space(S6);
+            ui.separator();
+            ui.add_space(S6);
+        }
 
         let direction = *self.direction_filter.lock();
         let kind = *self.kind_filter.lock();
+        let query = self.query.lock().clone();
         let filtered = events
             .iter()
-            .rev()
             .filter(|event| event_visible(event, direction, kind, &query, groups))
             .cloned()
             .collect::<Vec<_>>();
-        drop(query);
 
         if filtered.is_empty() {
             let rect = ui.available_rect_before_wrap();
@@ -290,10 +390,75 @@ impl NetworkMonitorPanel {
             return;
         }
 
+        let total = filtered.len();
+        let (_, _, max_page) = page_range(total, 0);
+        let page = {
+            let mut page = self.page.lock();
+            *page = (*page).min(max_page);
+            *page
+        };
+        let (start, end, _) = page_range(total, page);
+        self.show_page_navigation(ui, theme, start, end, total, page, max_page);
+        ui.add_space(S4);
+
+        let scroll_target = self.scroll_target.lock().take();
         ScrollArea::vertical()
             .id_salt("network_monitor_events")
             .auto_shrink([false, false])
-            .show(ui, |ui| self.show_stream(ui, theme, &filtered, groups));
+            .stick_to_bottom(page == 0)
+            .show(ui, |ui| {
+                let top = ui.allocate_space(vec2(1.0, 1.0)).1;
+                self.show_stream(ui, theme, &filtered[start..end], groups);
+                let bottom = ui.allocate_space(vec2(1.0, 1.0)).1;
+                match scroll_target {
+                    Some(ScrollTarget::Top) => ui.scroll_to_rect(top, Some(Align::TOP)),
+                    Some(ScrollTarget::Bottom) => ui.scroll_to_rect(bottom, Some(Align::BOTTOM)),
+                    None => {}
+                }
+            });
+    }
+
+    fn show_page_navigation(
+        &self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        start: usize,
+        end: usize,
+        total: usize,
+        page: usize,
+        max_page: usize,
+    ) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{}–{} of {total}", start + 1, end))
+                    .monospace()
+                    .size(F9)
+                    .color(theme.text_muted),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if tiny_icon_button(ui, theme, UiIcon::ArrowDown, "Latest") {
+                    *self.page.lock() = 0;
+                    *self.scroll_target.lock() = Some(ScrollTarget::Bottom);
+                }
+                if tiny_icon_button(ui, theme, UiIcon::ArrowUp, "Top") {
+                    *self.scroll_target.lock() = Some(ScrollTarget::Top);
+                }
+                if page > 0 && tiny_text_button(ui, theme, "Later", ButtonVariant::Secondary) {
+                    *self.page.lock() = page - 1;
+                    *self.scroll_target.lock() = Some(if page == 1 {
+                        ScrollTarget::Bottom
+                    } else {
+                        ScrollTarget::Top
+                    });
+                }
+                if page < max_page
+                    && tiny_text_button(ui, theme, "Earlier", ButtonVariant::Secondary)
+                {
+                    *self.page.lock() = page + 1;
+                    *self.scroll_target.lock() = Some(ScrollTarget::Top);
+                }
+            });
+        });
     }
 
     fn show_stream(
@@ -304,27 +469,34 @@ impl NetworkMonitorPanel {
         groups: &BTreeMap<GroupId, String>,
     ) {
         let mut index = 0;
+        let mut slot = 0;
         while index < events.len() {
             let first = &events[index];
             if is_history_rx(first) {
                 let mut end = index + 1;
                 while end < events.len()
                     && is_history_rx(&events[end])
-                    && first
+                    && events[end]
                         .observed_at_ms
-                        .saturating_sub(events[end].observed_at_ms)
+                        .saturating_sub(first.observed_at_ms)
                         <= HISTORY_BURST_WINDOW_MS
                 {
                     end += 1;
                 }
                 if end - index >= HISTORY_BURST_MIN_EVENTS {
-                    self.show_history_burst(ui, theme, &events[index..end], groups);
+                    ui.push_id(("network_monitor_slot", slot), |ui| {
+                        self.show_history_burst(ui, theme, &events[index..end], groups);
+                    });
                     index = end;
+                    slot += 1;
                     continue;
                 }
             }
-            self.show_event(ui, theme, first, groups);
+            ui.push_id(("network_monitor_slot", slot), |ui| {
+                self.show_event(ui, theme, first, groups);
+            });
             index += 1;
+            slot += 1;
         }
     }
 
@@ -342,7 +514,7 @@ impl NetworkMonitorPanel {
             .map(|event| event.envelope_bytes as u64)
             .sum::<u64>();
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
-        let response = ui.interact(rect, ui.id().with(("history_burst", id)), Sense::click());
+        let response = ui.interact(rect, ui.id().with("history_burst"), Sense::click());
         paint_card(ui, rect, theme, response.hovered(), open);
         paint_icon_box(
             ui,
@@ -363,8 +535,8 @@ impl NetworkMonitorPanel {
             Align2::LEFT_CENTER,
             format!(
                 "{}–{} · {} RX · {}",
-                format_event_time(events.last().expect("burst is non-empty").observed_at_ms),
                 format_event_time(events[0].observed_at_ms),
+                format_event_time(events.last().expect("burst is non-empty").observed_at_ms),
                 events.len(),
                 format_bytes(bytes)
             ),
@@ -398,8 +570,10 @@ impl NetworkMonitorPanel {
                 .corner_radius(R8)
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
-                    for event in events {
-                        self.show_event(ui, theme, event, groups);
+                    for (slot, event) in events.iter().enumerate() {
+                        ui.push_id(("history_event_slot", slot), |ui| {
+                            self.show_event(ui, theme, event, groups);
+                        });
                     }
                 });
             ui.add_space(S6);
@@ -436,7 +610,7 @@ fn filter_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, selec
             ButtonVariant::Ghost
         },
         ButtonContent::Text,
-        ButtonSize::Compact,
+        ButtonSize::Tiny,
         true,
     ) {
         select();
@@ -455,12 +629,38 @@ fn kind_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select:
             ButtonVariant::Ghost
         },
         ButtonContent::Text,
-        ButtonSize::Compact,
+        ButtonSize::Tiny,
         true,
     );
     if clicked {
         select();
     }
+}
+
+fn tiny_text_button(ui: &mut Ui, theme: UiTheme, label: &str, variant: ButtonVariant) -> bool {
+    ComponentButtons::action_button(
+        ui,
+        theme,
+        label,
+        ui.id().with(("network_page", label)),
+        variant,
+        ButtonContent::Text,
+        ButtonSize::Tiny,
+        true,
+    )
+}
+
+fn tiny_icon_button(ui: &mut Ui, theme: UiTheme, icon: UiIcon, label: &str) -> bool {
+    ComponentButtons::action_button(
+        ui,
+        theme,
+        label,
+        ui.id().with(("network_scroll", label)),
+        ButtonVariant::Secondary,
+        ButtonContent::IconOnly(icon),
+        ButtonSize::Tiny,
+        true,
+    )
 }
 
 fn show_event_row(
@@ -472,11 +672,7 @@ fn show_event_row(
 ) -> bool {
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), EVENT_ROW_HEIGHT), Sense::hover());
-    let response = ui.interact(
-        rect,
-        ui.id().with(("network_event", event.sequence)),
-        Sense::click(),
-    );
+    let response = ui.interact(rect, ui.id().with("network_event"), Sense::click());
     paint_card(ui, rect, theme, response.hovered(), selected);
     let direction_color = direction_color(theme, event.direction);
     paint_icon_box(
@@ -511,7 +707,7 @@ fn show_event_row(
 
     let kind = event_kind(event);
     let kind_label = event_kind_label(kind);
-    let group = group_label(event.group_id, groups);
+    let group = event_group_label(event, groups);
     let badge_width = kind_label.len() as f32 * 6.0 + S12;
     let badge = Rect::from_min_size(pos2(text_left, rect.top() + 34.0), vec2(badge_width, 18.0));
     painter.rect_filled(badge, R4, kind_color(theme, kind).gamma_multiply(0.18));
@@ -538,11 +734,7 @@ fn show_event_row(
     let meta = format!(
         "{} → {} · {} · {}",
         source_label(event),
-        if event.direction == NetworkDirection::Outbound {
-            group.as_str()
-        } else {
-            "app"
-        },
+        destination_label(event),
         format_bytes(event.envelope_bytes as u64),
         group
     );
@@ -570,7 +762,7 @@ fn show_event_row(
     response.clone().on_hover_text(format!(
         "{}\n{}\nMessage {}\nPayload {} · Envelope {}",
         event.message_type,
-        group_label(event.group_id, groups),
+        event_group_label(event, groups),
         event.message_id,
         format_bytes(event.payload_bytes as u64),
         format_bytes(event.envelope_bytes as u64)
@@ -742,10 +934,13 @@ fn event_visible(
     };
     let kind_matches = match kind {
         KindFilter::All => true,
-        KindFilter::App => event_kind(event) == EventKind::App,
-        KindFilter::Stream => event_kind(event) == EventKind::Stream,
-        KindFilter::Cache => event_kind(event) == EventKind::Cache,
-        KindFilter::History => event_kind(event) == EventKind::History,
+        KindFilter::Map => event_kind(event) == EventKind::Map,
+        KindFilter::Pli => event_kind(event) == EventKind::Pli,
+        KindFilter::Chat => event_kind(event) == EventKind::Chat,
+        KindFilter::Media => event_kind(event) == EventKind::Media,
+        KindFilter::Group => event_kind(event) == EventKind::Group,
+        KindFilter::Discovery => event_kind(event) == EventKind::Discovery,
+        KindFilter::Mls => event_kind(event) == EventKind::Mls,
         KindFilter::Control => event_kind(event) == EventKind::Control,
     };
     if !direction_matches || !kind_matches {
@@ -757,7 +952,7 @@ fn event_visible(
             "{} {} {} {} {}",
             event.message_type,
             event.message_id,
-            group_label(event.group_id, groups),
+            event_group_label(event, groups),
             source_label(event),
             status_label(event.status)
         )
@@ -766,18 +961,24 @@ fn event_visible(
 }
 
 fn event_kind(event: &NetworkEvent) -> EventKind {
-    if event.source == NetworkIngressSource::History {
-        EventKind::History
-    } else if event.source == NetworkIngressSource::Cache {
-        EventKind::Cache
-    } else if event.message_type.starts_with("app/") {
-        EventKind::App
-    } else if event.message_type.starts_with("discovery/")
-        || event.message_type.contains("stream")
-        || event.source == NetworkIngressSource::Stream
-            && event.message_type.starts_with("app/webrtc")
+    let message_type = event.message_type.as_str();
+    if message_type.starts_with("app/pli/") {
+        EventKind::Pli
+    } else if message_type.starts_with("app/chat/") {
+        EventKind::Chat
+    } else if message_type.starts_with("app/picture/")
+        || message_type.starts_with("app/stream/")
+        || message_type.starts_with("app/webrtc/")
     {
-        EventKind::Stream
+        EventKind::Media
+    } else if message_type.starts_with("app/group/") {
+        EventKind::Group
+    } else if message_type.starts_with("app/") {
+        EventKind::Map
+    } else if message_type.starts_with("discovery/") {
+        EventKind::Discovery
+    } else if message_type.starts_with("mls/") {
+        EventKind::Mls
     } else {
         EventKind::Control
     }
@@ -795,21 +996,29 @@ fn detail_title(event: &NetworkEvent) -> &'static str {
 
 fn event_kind_label(kind: EventKind) -> &'static str {
     match kind {
-        EventKind::App => "APP",
-        EventKind::Stream => "STREAM",
-        EventKind::Cache => "CACHE",
+        EventKind::Map => "MAP",
+        EventKind::Pli => "PLI",
+        EventKind::Chat => "CHAT",
+        EventKind::Media => "MEDIA",
+        EventKind::Group => "GROUP",
+        EventKind::Discovery => "DISC",
+        EventKind::Mls => "MLS",
+        EventKind::Control => "CTRL",
         EventKind::History => "HISTORY",
-        EventKind::Control => "CONTROL",
     }
 }
 
 fn kind_color(theme: UiTheme, kind: EventKind) -> Color32 {
     match kind {
-        EventKind::App => theme.accent_green,
-        EventKind::Stream => theme.public_badge,
-        EventKind::Cache => Color32::from_rgb(250, 204, 21),
-        EventKind::History => theme.section,
+        EventKind::Map => theme.accent_green,
+        EventKind::Pli => theme.primary,
+        EventKind::Chat => theme.public_badge,
+        EventKind::Media => theme.section,
+        EventKind::Group => theme.toggle_tx_text,
+        EventKind::Discovery => Color32::from_rgb(34, 211, 238),
+        EventKind::Mls => Color32::from_rgb(250, 204, 21),
         EventKind::Control => theme.danger,
+        EventKind::History => theme.section,
     }
 }
 
@@ -822,16 +1031,22 @@ fn event_metadata_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>)
         NetworkDirection::Inbound => "inbound",
         NetworkDirection::Outbound => "outbound",
     };
-    let group = event.group_id.map_or_else(
-        || "GLOBAL".to_owned(),
-        |group_id| {
-            format!(
-                "{} ({})",
-                group_label(Some(group_id), groups),
-                display_group_id(group_id)
-            )
-        },
-    );
+    let group = if event.group_ids.is_empty() {
+        "GLOBAL".to_owned()
+    } else {
+        event
+            .group_ids
+            .iter()
+            .map(|group_id| {
+                format!(
+                    "{} ({})",
+                    group_label(Some(*group_id), groups),
+                    display_group_id(*group_id)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     format!(
         "Observed: {}\nDirection: {} · Source: {} · Status: {}\nGroup: {}\nMessage: {} · Self: {}",
         format_event_time(event.observed_at_ms),
@@ -848,7 +1063,7 @@ fn full_event_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>) -> 
     format!(
         "{} · {} · {}\n{}\n\nPROTOBUF\n{}",
         event.message_type,
-        group_label(event.group_id, groups),
+        event_group_label(event, groups),
         event.message_id,
         event_metadata_text(event, groups),
         event.protobuf_detail
@@ -885,19 +1100,20 @@ fn show_totals(ui: &mut Ui, theme: UiTheme, totals: NetworkTotals) {
 }
 
 fn total_column(ui: &mut Ui, theme: UiTheme, label: &str, count: u64, bytes: u64, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), TOTAL_ROW_HEIGHT), Sense::hover());
     ui.painter().text(
         pos2(rect.left(), rect.top()),
         Align2::LEFT_TOP,
         label,
-        FontId::proportional(F10),
+        FontId::proportional(TOTAL_LABEL_FONT),
         color,
     );
     ui.painter().text(
-        pos2(rect.left(), rect.top() + 17.0),
-        Align2::LEFT_TOP,
+        pos2(rect.left(), rect.bottom()),
+        Align2::LEFT_BOTTOM,
         format!("{count} · {}", format_bytes(bytes)),
-        FontId::proportional(FS),
+        FontId::proportional(TOTAL_VALUE_FONT),
         theme.text_muted,
     );
 }
@@ -911,6 +1127,16 @@ fn group_names(profile_store: &ProfileStoreHandle) -> BTreeMap<GroupId, String> 
         .values()
         .map(|group| (group.id, group.name.clone()))
         .collect()
+}
+
+fn event_group_label(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>) -> String {
+    let first = event.group_ids.first().copied().or(event.group_id);
+    let label = group_label(first, groups);
+    if event.group_ids.len() > 1 {
+        format!("{label} +{} more", event.group_ids.len() - 1)
+    } else {
+        label
+    }
 }
 
 fn group_label(group_id: Option<GroupId>, groups: &BTreeMap<GroupId, String>) -> String {
@@ -942,13 +1168,20 @@ fn status_label(status: NetworkEventStatus) -> String {
 
 fn source_label(event: &NetworkEvent) -> &'static str {
     match event.direction {
-        NetworkDirection::Outbound => "app",
+        NetworkDirection::Outbound => "core",
         NetworkDirection::Inbound => match event.source {
             NetworkIngressSource::Stream => "stream",
             NetworkIngressSource::History => "history",
             NetworkIngressSource::Cache => "cache",
             NetworkIngressSource::Control => "control",
         },
+    }
+}
+
+fn destination_label(event: &NetworkEvent) -> &'static str {
+    match event.direction {
+        NetworkDirection::Inbound => "core",
+        NetworkDirection::Outbound => "transport",
     }
 }
 
@@ -971,5 +1204,26 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KiB", bytes as f64 / 1_024.0)
     } else {
         format!("{:.1} MiB", bytes as f64 / 1_048_576.0)
+    }
+}
+
+fn page_range(total: usize, page: usize) -> (usize, usize, usize) {
+    let latest_start = total.saturating_sub(PAGE_SIZE);
+    let max_page = latest_start.div_ceil(PAGE_SIZE);
+    let page = page.min(max_page);
+    let start = latest_start.saturating_sub(page.saturating_mul(PAGE_SIZE));
+    (start, (start + PAGE_SIZE).min(total), max_page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_pages_remain_full_when_the_oldest_remainder_is_small() {
+        assert_eq!(page_range(139, 0), (19, 139, 1));
+        assert_eq!(page_range(139, 1), (0, 120, 1));
+        assert_eq!(page_range(240, 0), (120, 240, 1));
+        assert_eq!(page_range(240, 1), (0, 120, 1));
     }
 }
