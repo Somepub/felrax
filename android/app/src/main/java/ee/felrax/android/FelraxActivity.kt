@@ -6,9 +6,12 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
@@ -30,6 +33,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 class FelraxActivity : NativeActivity() {
     private companion object {
+        const val TAG = "FelraxActivity"
         const val PROFILE_KEY_ALIAS = "felrax.profile.v1"
         const val PROFILE_NONCE_BYTES = 12
         const val REQ_LOCATION = 1001
@@ -38,10 +42,25 @@ class FelraxActivity : NativeActivity() {
         const val REQ_SAVE_ENCFX = 1004
         const val REQ_OPEN_LOCAL_TILE = 1005
         const val REQ_OPEN_XYZ_DIRECTORY = 1006
+        const val STARTUP_TIMEOUT_MS = 15_000L
+        val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
     }
 
     @Volatile
     private var cachedProfileProtectionKey: SecretKey? = null
+    private val redrawHandler = Handler(Looper.getMainLooper())
+    private val redrawRunnable = Runnable { requestFelraxRedrawNow() }
+    private val startupWatchdog = Runnable {
+        if (activityResumed && !nativeUiReady) {
+            Log.e(TAG, "Native UI startup timed out while visible")
+            recoverNativeRecreation()
+        }
+    }
+    @Volatile private var nativeUiReady = false
+    @Volatile private var activityResumed = false
+    @Volatile private var nativeRecoveryStarted = false
+    private var locationServiceStartRequested = false
+    private var taskWatcherStartRequested = false
 
     fun protectProfile(plaintext: ByteArray): ByteArray {
         return try {
@@ -105,43 +124,88 @@ class FelraxActivity : NativeActivity() {
     @Volatile private var localTileSelectionResult: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Explicit Exit disables the exported bus so an external plugin cannot
-        // immediately resurrect this process. Launching the UI opts back in.
+        Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")
         packageManager.setComponentEnabledSetting(
             ComponentName(this, ee.felrax.android.ipc.FelraxBusService::class.java),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP,
         )
         super.onCreate(savedInstanceState)
-        stopService(Intent(this, FelraxTaskWatchService::class.java))
+        ensureTaskWatcher()
         ensureLocationService()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Log.d(TAG, "onStart")
+        ensureTaskWatcher()
     }
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
+        Log.d(TAG, "onResume")
         ensureLocationService()
-        requestFelraxRedraw()
+        scheduleFelraxRedraws()
+        if (!nativeUiReady) {
+            redrawHandler.removeCallbacks(startupWatchdog)
+            redrawHandler.postDelayed(startupWatchdog, STARTUP_TIMEOUT_MS)
+        }
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        redrawHandler.removeCallbacks(redrawRunnable)
+        redrawHandler.removeCallbacks(startupWatchdog)
+        Log.d(TAG, "onPause")
+        super.onPause()
+    }
+
+    override fun onStop() {
+        Log.d(TAG, "onStop")
+        super.onStop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            requestFelraxRedraw()
+            scheduleFelraxRedraws()
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Log.d(TAG, "onConfigurationChanged")
+        scheduleFelraxRedraws()
     }
 
     private external fun nativeRequestRedraw()
 
-    private fun requestFelraxRedraw() {
-        window.decorView.post {
-            window.decorView.requestLayout()
-            window.decorView.invalidate()
-            window.decorView.postInvalidateOnAnimation()
-            try {
-                nativeRequestRedraw()
-            } catch (error: UnsatisfiedLinkError) {
-                Log.e("FelraxActivity", "Native redraw entry point is unavailable", error)
-            }
+    fun markNativeUiReady() {
+        nativeUiReady = true
+        redrawHandler.removeCallbacks(startupWatchdog)
+        runOnUiThread { scheduleFelraxRedraws() }
+    }
+
+    private fun scheduleFelraxRedraws() {
+        redrawHandler.removeCallbacks(redrawRunnable)
+        REDRAW_DELAYS_MS.forEach { delay ->
+            redrawHandler.postDelayed(redrawRunnable, delay)
+        }
+    }
+
+    private fun requestFelraxRedrawNow() {
+        val decor = window.decorView
+        if (!decor.isAttachedToWindow) {
+            return
+        }
+        decor.requestLayout()
+        decor.invalidate()
+        decor.postInvalidateOnAnimation()
+        try {
+            nativeRequestRedraw()
+        } catch (error: UnsatisfiedLinkError) {
+            Log.e(TAG, "Native redraw entry point is unavailable", error)
         }
     }
 
@@ -339,7 +403,7 @@ class FelraxActivity : NativeActivity() {
                 localTileSelectionResult = try {
                     contentResolver.takePersistableUriPermission(
                         uri,
-                        data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
                     uri.toString()
                 } catch (error: Throwable) {
@@ -358,22 +422,26 @@ class FelraxActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        redrawHandler.removeCallbacks(redrawRunnable)
+        redrawHandler.removeCallbacks(startupWatchdog)
+        Log.i(
+            TAG,
+            "onDestroy finishing=$isFinishing changingConfiguration=$isChangingConfigurations",
+        )
         super.onDestroy()
     }
 
-    /** Called by Rust when winit has already owned an event loop in this process. */
     fun recoverNativeRecreation() {
-        Log.w("FelraxActivity", "Stale native process detected; relaunching cleanly")
+        if (nativeRecoveryStarted) {
+            return
+        }
+        nativeRecoveryStarted = true
+        Log.w(TAG, "Stale native process detected; relaunching cleanly")
         startActivity(
-            Intent(this, FelraxRestartActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
-            ),
+            Intent(this, FelraxRestartActivity::class.java)
+                .putExtra(FelraxRestartActivity.EXTRA_FORCE_RESTART, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         )
-
-        Thread {
-            Thread.sleep(150L)
-            Process.killProcess(Process.myPid())
-        }.start()
     }
 
     private fun ensureLocationService() {
@@ -394,6 +462,22 @@ class FelraxActivity : NativeActivity() {
         }
 
         ensureLocationPermissionAndStartService()
+    }
+
+    private fun ensureTaskWatcher() {
+        if (taskWatcherStartRequested) {
+            return
+        }
+        taskWatcherStartRequested = true
+        try {
+            startService(
+                Intent(this, FelraxTaskWatchService::class.java)
+                    .putExtra(FelraxTaskWatchService.EXTRA_MAIN_PID, Process.myPid()),
+            )
+        } catch (error: Throwable) {
+            taskWatcherStartRequested = false
+            Log.e(TAG, "Unable to start task watcher", error)
+        }
     }
 
     private fun ensureLocationPermissionAndStartService() {
@@ -445,6 +529,10 @@ class FelraxActivity : NativeActivity() {
     }
 
     private fun startFelraxService() {
+        if (locationServiceStartRequested) {
+            return
+        }
+        locationServiceStartRequested = true
         try {
             ContextCompat.startForegroundService(
                 this,
@@ -452,6 +540,7 @@ class FelraxActivity : NativeActivity() {
             )
             requestBatteryExemptionOnce()
         } catch (t: Throwable) {
+            locationServiceStartRequested = false
             Log.e("FelraxActivity", "Unable to start location service", t)
         }
     }

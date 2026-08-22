@@ -184,6 +184,13 @@ pub fn android_main(app: AndroidApp) {
                 tile_cache_dir_for_app.clone(),
                 menu_state.clone(),
             );
+            if let Err(err) = platform_jni::with_activity(|env, activity| {
+                env.call_method(activity, "markNativeUiReady", "()V", &[])
+                    .map_err(|e| format!("FelraxActivity.markNativeUiReady failed: {e:?}"))?;
+                Ok(())
+            }) {
+                log::warn!("Unable to mark Android UI ready: {err}");
+            }
             log::debug!(
                 "Android startup UI ready elapsed={:?}",
                 startup_started.elapsed()

@@ -1,9 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    convert::Infallible,
-    sync::{Arc, Mutex},
-};
-
+use crate::profile::{Identity, uid_for_public_key};
 use mls_rs::{
     CipherSuite, Client, GroupStateStorage, KeyPackageStorage, MlsMessage,
     client_builder::MlsConfig,
@@ -20,9 +15,12 @@ use mls_rs_core::{
 };
 use mls_rs_crypto_rustcrypto::RustCryptoProvider;
 use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    sync::{Arc, Mutex},
+};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
-
-use crate::profile::{Identity, uid_for_public_key};
 
 const CIPHER_SUITE: CipherSuite = CipherSuite::CURVE25519_AES128;
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -3,12 +3,9 @@ package ee.felrax.android
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import android.os.Process
 import android.util.Log
 
-/**
- * Compatibility shell for older installs. Task removal must not kill Felrax:
- * the foreground service is expected to continue when its UI card is dismissed.
- */
 class FelraxTaskWatchService : Service() {
     private var mainPid = -1
 
@@ -20,8 +17,12 @@ class FelraxTaskWatchService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.i(TAG, "Felrax task removed; foreground runtime remains active")
+        val pid = mainPid
+        Log.i(TAG, "Felrax task removed; retiring UI process pid=$pid")
         stopSelf()
+        if (pid > 0 && pid != Process.myPid()) {
+            Process.killProcess(pid)
+        }
         super.onTaskRemoved(rootIntent)
     }
 

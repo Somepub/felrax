@@ -238,6 +238,8 @@ fn start_android(workspace: &Path) -> Result<()> {
         "Building and installing Felrax Android",
         gradle(&android).arg(":app:installDebug"),
     )?;
+    adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
+    adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
     run_step(
         "Starting Felrax Android",
         Command::new("adb")
@@ -245,12 +247,61 @@ fn start_android(workspace: &Path) -> Result<()> {
                 "shell",
                 "am",
                 "start",
+                "-W",
                 "-n",
-                "ee.felrax.android/.FelraxActivity",
+                "ee.felrax.android/.FelraxRestartActivity",
             ])
             .current_dir(workspace),
     )?;
+    wait_for_android_ui(workspace)?;
     follow_android_logs(false)
+}
+
+fn adb_best_effort(workspace: &Path, args: &[&str]) {
+    let result = Command::new("adb")
+        .args(args)
+        .current_dir(workspace)
+        .output();
+    if let Ok(output) = result {
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stderr);
+            eprintln!("Android device command was skipped: {}", detail.trim());
+        }
+    }
+}
+
+fn wait_for_android_ui(workspace: &Path) -> Result<()> {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(15) {
+        let output = Command::new("adb")
+            .args(["shell", "dumpsys", "activity", "activities"])
+            .current_dir(workspace)
+            .output()
+            .context("failed to inspect Felrax Android startup")?;
+        if output.status.success() {
+            let state = String::from_utf8_lossy(&output.stdout);
+            if state.lines().any(|line| {
+                line.contains("ResumedActivity")
+                    && line.contains("ee.felrax.android/.FelraxActivity")
+            }) {
+                let window = Command::new("adb")
+                    .args(["shell", "dumpsys", "window"])
+                    .current_dir(workspace)
+                    .output()
+                    .context("failed to inspect the Android lock screen")?;
+                if String::from_utf8_lossy(&window.stdout).contains("isKeyguardShowing=true") {
+                    println!("Felrax Android launched; unlock the device to show its UI");
+                } else {
+                    println!("Felrax Android UI is ready");
+                }
+                return Ok(());
+            }
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    bail!(
+        "Felrax Android did not reach its UI within 15 seconds; unlock the device and inspect `adb logcat -s felrax_launcher FelraxActivity felrax-app AndroidRuntime`"
+    )
 }
 
 fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
@@ -364,6 +415,8 @@ fn follow_android_logs(plugin_only: bool) -> Result<()> {
             "felrax_core:V",
             "felrax_egui:V",
             "felrax_android:V",
+            "felrax_app:V",
+            "felrax_launcher:V",
             "FelraxActivity:V",
             "ee.felrax.android:V",
             "felrax_service:V",
