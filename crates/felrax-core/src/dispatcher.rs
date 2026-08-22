@@ -1,11 +1,11 @@
 use crate::{
-    diagnostics::short_binary_id,
-    felrax_message::{Envelope, MlsMessageKind, envelope},
+    felrax_message::{Envelope, envelope},
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
-        NetworkReceiver, RendererHandle,
+        NetworkApplicationReceiver, RendererHandle,
     },
+    network::mls_worker::{DecodedMlsApplication, OutboundObjectUpdate},
     platform::gps::{GpsLocation, GpsOrigin},
     profile::ProfileHandle,
 };
@@ -18,7 +18,10 @@ type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
 
 #[derive(Debug, Clone)]
 pub enum DispatcherEvent {
-    Network(Envelope),
+    NetworkControl(Envelope),
+    MlsApplication(DecodedMlsApplication),
+    ProfileChanged,
+    OutboundCompleted(Vec<OutboundObjectUpdate>),
     Gps(GpsLocation),
     Input(InputEvent),
 }
@@ -34,21 +37,14 @@ pub struct DispatcherHandle {
 impl DispatcherHandle {
     pub fn dispatch(&self, event: DispatcherEvent) -> bool {
         let sender = match &event {
-            DispatcherEvent::Network(Envelope {
+            DispatcherEvent::NetworkControl(Envelope {
                 body: Some(envelope::Body::Discovery(_)),
                 ..
             }) => &self.priority_tx,
-            DispatcherEvent::Network(Envelope {
-                body: Some(envelope::Body::Mls(payload)),
-                ..
-            }) if matches!(
-                MlsMessageKind::try_from(payload.kind).ok(),
-                Some(MlsMessageKind::MlsCommit | MlsMessageKind::MlsWelcome)
-            ) =>
-            {
-                &self.priority_tx
-            }
-            DispatcherEvent::Network(_) => &self.network_tx,
+            DispatcherEvent::NetworkControl(_) => &self.network_tx,
+            DispatcherEvent::MlsApplication(_)
+            | DispatcherEvent::ProfileChanged
+            | DispatcherEvent::OutboundCompleted { .. } => &self.network_tx,
             DispatcherEvent::Gps(_) | DispatcherEvent::Input(_) => &self.interactive_tx,
         };
         let accepted = sender.send(event).is_ok();
@@ -56,14 +52,6 @@ impl DispatcherHandle {
             self.wake_runtime();
         }
         accepted
-    }
-
-    pub fn dispatch_network(&self, envelope: Envelope) -> bool {
-        log::trace!(
-            "DISPATCH network uid={}",
-            short_binary_id(&envelope.transport_uid)
-        );
-        self.dispatch(DispatcherEvent::Network(envelope))
     }
 
     pub fn dispatch_gps(&self, gps: GpsLocation) -> bool {
@@ -251,8 +239,25 @@ impl Dispatcher {
     ) -> Result<ControllerResult, MapError> {
         match event {
             DispatcherEvent::Gps(gps) => self.controller.receive_gps(map, gps),
-            DispatcherEvent::Network(env) => self.controller.receive_network(map, env),
+            DispatcherEvent::NetworkControl(env) => self.controller.receive_network_control(env),
+            DispatcherEvent::MlsApplication(application) => {
+                self.controller.receive_mls_application(map, application)
+            }
+            DispatcherEvent::ProfileChanged => Ok(ControllerResult {
+                map_changed: false,
+                ui_changed: true,
+            }),
+            DispatcherEvent::OutboundCompleted(updates) => {
+                Ok(self.controller.observe_outbound_completed(&updates))
+            }
             DispatcherEvent::Input(input) => self.controller.receive_input(map, input),
         }
+    }
+
+    pub fn process_network_control(
+        &mut self,
+        envelope: Envelope,
+    ) -> Result<ControllerResult, MapError> {
+        self.controller.receive_network_control(envelope)
     }
 }

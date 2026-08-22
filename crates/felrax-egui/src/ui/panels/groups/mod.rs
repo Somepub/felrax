@@ -18,7 +18,7 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
-use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId};
+use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId, discovery};
 use felrax_core::profile::{LocalProfile, ProfileStoreHandle};
 use members::*;
 use std::{cell::Cell, collections::BTreeSet};
@@ -184,15 +184,27 @@ impl GroupsPanel {
                             &device_id,
                         ) {
                             Ok(bundle) => {
-                                profile_changed = true;
-                                felrax_core::network::publish(
-                                    felrax_core::envelope::EnvelopeBuilder::mls(
-                                        group.id,
-                                        felrax_core::felrax_message::MlsMessageKind::MlsCommit,
-                                        bundle.epoch,
-                                        bundle.commit,
+                                match felrax_core::group::mls::apply_pending_commit(
+                                    stored_identity,
+                                    group.id,
+                                ) {
+                                    Ok(state) => {
+                                        group.key_epoch = state.epoch;
+                                        let _ = group.remove_member(&local_device_id, &device_id);
+                                        profile_changed = true;
+                                        felrax_core::network::publish(
+                                            felrax_core::envelope::EnvelopeBuilder::mls(
+                                                group.id,
+                                                felrax_core::felrax_message::MlsMessageKind::MlsCommit,
+                                                bundle.epoch,
+                                                bundle.commit,
+                                            ),
+                                        );
+                                    }
+                                    Err(error) => log::warn!(
+                                        "Unable to apply local MLS member removal: {error}"
                                     ),
-                                );
+                                }
                             }
                             Err(error) => log::warn!("Unable to remove MLS group member: {error}"),
                         }
@@ -220,7 +232,7 @@ impl GroupsPanel {
             self.member_group_id = None;
         }
 
-        let invites = felrax_core::group::discovery::pending_inbound_invites();
+        let invites = discovery::pending_inbound_invites();
         if !invites.is_empty() {
             ComponentLayout::section_title(ui, theme, "INVITATIONS");
             ui.add_space(S8);
@@ -240,59 +252,29 @@ impl GroupsPanel {
                 );
                 match result {
                     Some(true) => {
-                        match felrax_core::group::mls::join_group(stored_identity, &invite.welcome)
-                        {
-                            Ok(state) if state.group_id == invite.group_id => {
-                                let group_id = groups.add_with_id(
-                                    invite.group_id,
-                                    invite.group_name.clone(),
-                                    &identity,
-                                );
-                                if let Some(group) = groups
-                                    .entries
-                                    .values_mut()
-                                    .find(|group| group.id == group_id)
-                                {
-                                    group.key_epoch = state.epoch;
-                                    group.owner_device_id.clone_from(&invite.owner_device_id);
-                                    group.members.clone_from(&invite.members);
-                                    group.add_or_update_member(
-                                        felrax_core::group::GroupMember::from_identity(
-                                            &identity,
-                                            felrax_core::group::MemberRole::Member,
-                                        ),
-                                    );
-                                }
-                                felrax_core::group::discovery::take_inbound_invite(
-                                    &invite.request_id,
-                                );
-                                felrax_core::group::discovery::publish_invite_decision(
-                                    &identity,
-                                    &invite.invite_id,
-                                    invite.group_id,
-                                    true,
-                                    felrax_core::time::now_ts().seconds.max(0) as u64,
-                                );
-                                changed = true;
+                        let request_id = invite.request_id.clone();
+                        drop(profile);
+                        match discovery::accept_inbound_invite(&self.profile_store, &request_id) {
+                            Ok(_) => {
+                                self.join_error = None;
                                 self.tab = GroupTab::List;
                             }
-                            Ok(_) => {
-                                self.join_error = Some("MLS invite Group ID mismatch".to_owned())
-                            }
                             Err(error) => {
-                                self.join_error = Some(format!("Unable to join MLS group: {error}"))
+                                self.join_error =
+                                    Some(format!("Unable to join MLS group: {error}"));
                             }
                         }
+                        return;
                     }
                     Some(false) => {
-                        felrax_core::group::discovery::publish_invite_decision(
+                        discovery::publish_invite_decision(
                             &identity,
                             &invite.invite_id,
                             invite.group_id,
                             false,
                             felrax_core::time::now_ts().seconds.max(0) as u64,
                         );
-                        felrax_core::group::discovery::take_inbound_invite(&invite.request_id);
+                        discovery::take_inbound_invite(&invite.request_id);
                     }
                     None => {}
                 }

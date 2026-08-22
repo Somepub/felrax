@@ -2,13 +2,24 @@ package ee.felrax.networkplugin
 
 import felrax_message.FelraxMessage
 
+enum class NetworkIngressSource(val wireName: String) {
+    STREAM("stream"),
+    HISTORY("history"),
+    CACHE("cache"),
+    CONTROL("control");
+
+    companion object {
+        fun fromNative(value: Int): NetworkIngressSource = entries.getOrElse(value) { CONTROL }
+    }
+}
+
 class NativeNetworkEngine(
     private val address: String,
     private val cachePath: String,
     private val listener: Listener
 ) : AutoCloseable {
     interface Listener {
-        fun onInbound(envelope: FelraxMessage.Envelope)
+        fun onInbound(envelope: FelraxMessage.Envelope, source: NetworkIngressSource)
         fun onConnected(generation: Long)
         fun onDisconnected(generation: Long)
     }
@@ -30,9 +41,12 @@ class NativeNetworkEngine(
         handle.takeIf { it != 0L }?.let { nativeSetHostAvailable(it, available) }
     }
 
-    private fun onInbound(bytes: ByteArray) {
+    private fun onInbound(bytes: ByteArray, source: Int) {
         try {
-            listener.onInbound(FelraxMessage.Envelope.parseFrom(bytes))
+            listener.onInbound(
+                FelraxMessage.Envelope.parseFrom(bytes),
+                NetworkIngressSource.fromNative(source)
+            )
         } catch (error: Throwable) {
             android.util.Log.e(TAG, "Ignoring malformed native inbound envelope", error)
         }

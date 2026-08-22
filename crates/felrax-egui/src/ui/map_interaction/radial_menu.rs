@@ -285,16 +285,16 @@ impl FelraxUi {
     pub(crate) fn delete_map_object(&mut self, uid: &str, dispatcher: &DispatcherHandle) {
         let self_uid = self.runtime.profile().read().identity.uid.clone();
         let map_state = self.runtime.map_state();
-        let local_only = {
+        let hide_remote_feature = {
             let state = map_state.read();
             state
                 .object_info
                 .read()
                 .get(uid)
-                .is_some_and(|info| info.sender_uid != self_uid)
+                .is_some_and(|info| info.is_remote_feature(&self_uid))
         };
 
-        if local_only {
+        if hide_remote_feature {
             self.storage.deleted_feature_uids.insert(uid.to_owned());
             log::trace!("Radial menu locally deleting remote object uid={uid}");
         } else {

@@ -6,9 +6,29 @@ use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::mpsc;
 
 pub trait RuntimeSink: Send + Sync + 'static {
-    fn deliver(&self, envelope: Envelope);
+    fn deliver(&self, envelope: Envelope, source: DeliverySource);
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum DeliverySource {
+    Stream = 0,
+    History = 1,
+    Cache = 2,
+    Control = 3,
+}
+
+impl DeliverySource {
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::History => "history",
+            Self::Cache => "cache",
+            Self::Control => "control",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -98,11 +118,11 @@ impl NetworkRuntime {
                     Command::Outbound(envelope) => grpc.send(envelope).await,
                     Command::Inbound(envelope) => {
                         if is_discovery(&envelope) {
-                            sink.deliver(envelope);
+                            sink.deliver(envelope, DeliverySource::Stream);
                         } else if state.history_syncing {
                             state.pending_live.push_back(envelope);
                         } else {
-                            sink.deliver(envelope);
+                            sink.deliver(envelope, DeliverySource::Stream);
                         }
                     }
                     Command::StreamConnected(generation) => {
@@ -141,9 +161,12 @@ impl NetworkRuntime {
                                 }
                                 state.replay_cache = Some(sync.cache);
                                 for envelope in sync.replay {
-                                    sink.deliver(envelope);
+                                    sink.deliver(envelope, DeliverySource::History);
                                 }
-                                sink.deliver(replay_status(false, sync.scanned));
+                                sink.deliver(
+                                    replay_status(false, sync.scanned),
+                                    DeliverySource::Control,
+                                );
                                 log::info!(
                                     "network history sync complete: {} message(s)",
                                     sync.scanned
@@ -151,7 +174,7 @@ impl NetworkRuntime {
                             }
                             Err(error) => {
                                 log::warn!("network history sync failed: {error}");
-                                sink.deliver(replay_status(false, 0));
+                                sink.deliver(replay_status(false, 0), DeliverySource::Control);
                             }
                         }
                         state.history_syncing = false;
@@ -198,10 +221,10 @@ fn start_history_if_ready(
     }
     state.synced = Some(pair);
     state.history_syncing = true;
-    sink.deliver(replay_status(true, 0));
+    sink.deliver(replay_status(true, 0), DeliverySource::Control);
     if let Some(cache) = state.replay_cache.as_ref() {
         for envelope in grpc::ordered_replay(cache.snapshot.clone()) {
-            sink.deliver(envelope);
+            sink.deliver(envelope, DeliverySource::Cache);
         }
     }
     let cached = state.replay_cache.clone();
@@ -224,7 +247,7 @@ fn start_history_if_ready(
 
 fn flush_live(state: &mut State, sink: &Arc<dyn RuntimeSink>) {
     while let Some(envelope) = state.pending_live.pop_front() {
-        sink.deliver(envelope);
+        sink.deliver(envelope, DeliverySource::Stream);
     }
 }
 

@@ -58,6 +58,10 @@ impl RuntimeHost {
 
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
+        platform
+            .mls_worker
+            .handle()
+            .set_runtime_waker(wake_tx.clone());
 
         {
             let wake_tx = wake_tx.clone();
@@ -155,5 +159,6 @@ fn run_runtime_loop(
         }
     }
 
+    platform.mls_worker.shutdown();
     log::debug!("{thread_name} stopped");
 }

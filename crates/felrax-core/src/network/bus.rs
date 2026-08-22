@@ -2,9 +2,12 @@ use crate::{
     diagnostics::short_binary_id,
     envelope::{EnvelopeError, random_message_id},
     felrax_discovery::{DiscoveryPacket, discovery_packet},
-    felrax_message::{Ack, Envelope, MlsMessageKind, ReplayStatus, Version, envelope},
+    felrax_message::{Ack, Envelope, ReplayStatus, Version, envelope},
     group::{self, GroupId, UNSET, encode_group_id},
-    network::NetworkError,
+    network::{
+        NetworkError,
+        monitor::{NetworkEventStatus, NetworkIngressSource, NetworkMonitor},
+    },
     time::now_ts,
 };
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
@@ -91,7 +94,7 @@ struct Inner {
     transports: Mutex<TransportState>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
-    pending_mls_commits: Mutex<HashMap<Vec<u8>, Vec<u8>>>,
+    monitor: NetworkMonitor,
 }
 
 #[derive(Default)]
@@ -142,7 +145,7 @@ impl NetworkBus {
                 transports: Mutex::new(TransportState::default()),
                 on_wake: RwLock::new(None),
                 replay_status: RwLock::new(ReplayStatus::default()),
-                pending_mls_commits: Mutex::new(HashMap::new()),
+                monitor: NetworkMonitor::default(),
             }),
         }
     }
@@ -181,14 +184,19 @@ impl NetworkBus {
         .unwrap_or_default()
     }
 
-    pub fn receive_bytes(&self, bytes: &[u8]) -> Vec<u8> {
-        let mut env = match self.decode_envelope(bytes) {
+    pub fn receive_bytes(&self, bytes: &[u8], source: NetworkIngressSource) -> Vec<u8> {
+        let env = match self.decode_envelope(bytes) {
             Ok(env) => env,
             Err(err) => {
+                self.inner
+                    .monitor
+                    .record_invalid_inbound(bytes.len(), source);
                 log::error!("Failed to decode envelope: {err}");
                 return self.encode_ack(&[], false);
             }
         };
+
+        self.inner.monitor.record_inbound(&env, bytes.len(), source);
 
         log::debug!(
             "APP RX message={} group={} type={} env={}B",
@@ -206,21 +214,11 @@ impl NetworkBus {
             );
         }
 
-        if let Some(envelope::Body::Ack(ack)) = env.body.as_ref()
-            && let Some(group_id) = self.inner.pending_mls_commits.lock().remove(&ack.uid)
-        {
-            env.group_id = group_id;
-        }
-        if matches!(env.body.as_ref(), Some(envelope::Body::Mls(_))) {
-            self.inner
-                .pending_mls_commits
-                .lock()
-                .remove(&env.transport_uid);
-        }
-
         match env.body.as_ref() {
             Some(envelope::Body::Mls(_)) => {}
-            Some(envelope::Body::Ack(_)) => {}
+            Some(envelope::Body::Ack(_)) => {
+                return self.encode_ack(&env.transport_uid, true);
+            }
             Some(envelope::Body::ReplayStatus(status)) => {
                 *self.inner.replay_status.write() = status.clone()
             }
@@ -272,6 +270,10 @@ impl NetworkBus {
 
     pub fn replay_status(&self) -> ReplayStatus {
         self.inner.replay_status.read().clone()
+    }
+
+    pub fn monitor(&self) -> NetworkMonitor {
+        self.inner.monitor.clone()
     }
 
     pub fn register_transport(&self, transport_id: u64) -> Receiver<Vec<u8>> {
@@ -358,16 +360,6 @@ impl NetworkBus {
         tracking: Option<(PublishObserver, GroupId)>,
         policy: PublishPolicy,
     ) -> PublishDisposition {
-        if matches!(
-            env.body.as_ref(),
-            Some(envelope::Body::Mls(payload))
-                if payload.kind == MlsMessageKind::MlsCommit as i32
-        ) {
-            self.inner
-                .pending_mls_commits
-                .lock()
-                .insert(env.transport_uid.clone(), env.group_id.clone());
-        }
         log::trace!(
             "Core publishing message={} group={} body={}",
             short_binary_id(&env.transport_uid),
@@ -382,6 +374,11 @@ impl NetworkBus {
                     short_binary_id(&env.transport_uid)
                 );
                 notify_failed(tracking, format!("envelope encoding failed: {err}"));
+                self.inner.monitor.record_outbound(
+                    &env,
+                    env.encoded_len(),
+                    NetworkEventStatus::Failed,
+                );
                 return PublishDisposition::Failed;
             }
         };
@@ -398,13 +395,27 @@ impl NetworkBus {
                 Err(TrySendError::Full(_)) => true,
                 Err(TrySendError::Disconnected(_)) => false,
             });
-        if delivered > 0 {
+        let disposition = if delivered > 0 {
             notify_dispatched(queued.tracking, delivered);
-            return PublishDisposition::Delivered {
+            PublishDisposition::Delivered {
                 transports: delivered,
-            };
-        }
-        enqueue_smart(&mut state.outbox, queued)
+            }
+        } else {
+            enqueue_smart(&mut state.outbox, queued)
+        };
+        drop(state);
+        let status = match disposition {
+            PublishDisposition::Delivered { transports } => {
+                NetworkEventStatus::Delivered { transports }
+            }
+            PublishDisposition::Queued => NetworkEventStatus::Queued,
+            PublishDisposition::Coalesced => NetworkEventStatus::Coalesced,
+            PublishDisposition::Failed => NetworkEventStatus::Failed,
+        };
+        self.inner
+            .monitor
+            .record_outbound(&env, bytes.len(), status);
+        disposition
     }
 }
 
@@ -417,14 +428,15 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
 
     match packet.body {
         Some(discovery_packet::Body::Announcement(device)) => {
+            let signing_public_key = device
+                .signing_public_key
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("invalid signing key"))?;
             let device = group::discovery::NearbyDevice {
                 discovery_id: device.discovery_id,
-                device_id: device.device_id,
+                device_id: crate::profile::uid_for_public_key(&signing_public_key),
                 display_name: device.display_name,
-                signing_public_key: device
-                    .signing_public_key
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("invalid signing key"))?,
+                signing_public_key,
                 encryption_public_key: device
                     .encryption_public_key
                     .try_into()
@@ -592,8 +604,11 @@ mod tests {
     fn mls_plugin_envelope_reaches_inbound_queue() {
         let bus = NetworkBus::new();
         let envelope = mls("mls-test", 3);
-        let ack =
-            Envelope::decode(bus.receive_bytes(&envelope.encode_to_vec()).as_slice()).unwrap();
+        let ack = Envelope::decode(
+            bus.receive_bytes(&envelope.encode_to_vec(), NetworkIngressSource::Stream)
+                .as_slice(),
+        )
+        .unwrap();
         assert!(matches!(
             ack.body,
             Some(envelope::Body::Ack(Ack { ok: true, .. }))
@@ -612,9 +627,13 @@ mod tests {
 
         let historical = mls("history", 1);
         let control = discovery("discovery");
-        bus.receive_bytes(&historical.encode_to_vec());
+        bus.receive_bytes(&historical.encode_to_vec(), NetworkIngressSource::History);
         let wakes_before_discovery = wakes.load(Ordering::Relaxed);
-        let ack = Envelope::decode(bus.receive_bytes(&control.encode_to_vec()).as_slice()).unwrap();
+        let ack = Envelope::decode(
+            bus.receive_bytes(&control.encode_to_vec(), NetworkIngressSource::Control)
+                .as_slice(),
+        )
+        .unwrap();
 
         assert!(matches!(
             ack.body,

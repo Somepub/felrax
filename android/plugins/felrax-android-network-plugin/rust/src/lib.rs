@@ -1,5 +1,5 @@
 use felrax_network_engine::proto::message::Envelope;
-use felrax_network_plugin::{NetworkRuntime, RuntimeSink};
+use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
 use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JByteArray, JObject, JString, JValue},
@@ -38,7 +38,7 @@ impl Clone for Callback {
 }
 
 impl Callback {
-    fn call_bytes(&self, method: &str, bytes: Vec<u8>) {
+    fn call_inbound(&self, bytes: Vec<u8>, source: DeliverySource) {
         let Ok(mut env) = self.vm.attach_current_thread_as_daemon() else {
             return;
         };
@@ -48,9 +48,9 @@ impl Callback {
         let value = JObject::from(value);
         let _ = env.call_method(
             self.object.as_obj(),
-            method,
-            "([B)V",
-            &[JValue::Object(&value)],
+            "onInbound",
+            "([BI)V",
+            &[JValue::Object(&value), JValue::Int(source as i32)],
         );
     }
 
@@ -68,8 +68,8 @@ impl Callback {
 }
 
 impl RuntimeSink for Callback {
-    fn deliver(&self, envelope: Envelope) {
-        self.call_bytes("onInbound", envelope.encode_to_vec());
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) {
+        self.call_inbound(envelope.encode_to_vec(), source);
     }
 
     fn stream_connected(&self, generation: u64) {

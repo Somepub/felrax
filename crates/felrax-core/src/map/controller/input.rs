@@ -406,9 +406,9 @@ impl MapController {
             Some(MapObjectPayload::Pli(_)) => {
                 self.map_state
                     .read()
-                    .hidden_object_uids
+                    .hidden_feature_uids
                     .write()
-                    .insert(uid.clone());
+                    .remove(&uid);
                 let render = self.renderer.write().render(
                     map,
                     &self.map_state,
@@ -430,7 +430,7 @@ impl MapController {
                 } else {
                     self.map_state
                         .read()
-                        .hidden_object_uids
+                        .hidden_feature_uids
                         .write()
                         .insert(uid.clone());
                 }

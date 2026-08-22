@@ -218,13 +218,14 @@ fn discovery_snapshot_key(envelope: &Envelope, now: u64) -> Option<String> {
     };
     let packet = DiscoveryPacket::decode(payload.packet.as_slice()).ok()?;
     match packet.body? {
-        discovery_packet::Body::Announcement(value) if value.expires_at >= now => {
-            Some(format!("announcement:{}", value.device_id))
-        }
+        discovery_packet::Body::Announcement(value) if value.expires_at >= now => Some(format!(
+            "announcement:{}",
+            binary_id(&value.signing_public_key)
+        )),
         discovery_packet::Body::Presence(value) if value.expires_at >= now => Some(format!(
             "presence:{}:{}",
             binary_id(&value.group_id),
-            value.device_id
+            binary_id(&value.member_id)
         )),
         discovery_packet::Body::Invite(value) if !value.invite_id.is_empty() => {
             Some(format!("invite:{}", value.invite_id))
@@ -469,7 +470,6 @@ mod tests {
                 packet_id: vec![transport_uid; 16],
                 body: Some(discovery_packet::Body::Announcement(DeviceAnnouncement {
                     discovery_id: format!("discovery-{transport_uid}"),
-                    device_id: "device-a".to_owned(),
                     display_name: name.to_owned(),
                     signing_public_key: vec![1; 32],
                     encryption_public_key: vec![2; 32],

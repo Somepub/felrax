@@ -1,8 +1,11 @@
-use crate::group::{
-    Group, GroupMember, MemberRole, MemberStatus,
-    discovery::{NearbyDevice, NearbyInviteRequest},
-    display_group_id,
-    presence::GroupPresence,
+use crate::{
+    group::{
+        Group, GroupMember, MemberRole, MemberStatus,
+        discovery::{NearbyDevice, NearbyInviteRequest},
+        display_group_id,
+        presence::GroupPresence,
+    },
+    network::monitor::NetworkIngressSource,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -176,6 +179,7 @@ pub enum PluginCommand {
     },
     SendNetworkEnvelope {
         data_base64: String,
+        source: NetworkIngressSource,
     },
     Heartbeat,
     Disconnect,

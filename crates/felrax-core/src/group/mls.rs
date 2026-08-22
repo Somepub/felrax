@@ -380,13 +380,30 @@ where
     })
 }
 
-pub fn clear_pending_commit(identity: &mut Identity, group_id: u128) -> anyhow::Result<()> {
+pub fn apply_pending_commit(
+    identity: &mut Identity,
+    group_id: u128,
+) -> anyhow::Result<MlsEpochState> {
     with_storage(identity, |identity, storage| {
         let client = client(identity, storage)?;
         let mut group = client.load_group(&group_id.to_be_bytes())?;
-        group.clear_pending_commit();
+        let prior_member_device_ids = roster_device_ids(&group);
+        let description = group.apply_pending_commit()?;
+        let removed = matches!(
+            description.effect,
+            mls_rs::group::CommitEffect::Removed { .. }
+        );
+        let member_device_ids = roster_device_ids(&group);
+        let membership_changed = removed || prior_member_device_ids != member_device_ids;
         group.write_to_storage()?;
-        Ok(())
+        Ok(MlsEpochState {
+            group_id,
+            epoch: group.current_epoch(),
+            removed,
+            committer_device_id: identity.device_id().to_owned(),
+            membership_changed,
+            member_device_ids,
+        })
     })
 }
 
@@ -559,12 +576,12 @@ mod tests {
         let bob_package = generate_key_package(&mut bob).unwrap();
         assert!(prepare_add_member(&mut alice, group_id, &bob_package, "wrong-device").is_err());
         let add = prepare_add_member(&mut alice, group_id, &bob_package, bob.device_id()).unwrap();
-        let alice_added = apply_commit(&mut alice, group_id, &add.commit, |_| true).unwrap();
+        let alice_added = apply_pending_commit(&mut alice, group_id).unwrap();
         let bob_joined = join_group(&mut bob, &add.welcomes[0]).unwrap();
         assert_eq!(alice_added.epoch, bob_joined.epoch);
 
         let update = prepare_epoch_update(&mut alice, group_id).unwrap();
-        let alice_updated = apply_commit(&mut alice, group_id, &update.commit, |_| true).unwrap();
+        let alice_updated = apply_pending_commit(&mut alice, group_id).unwrap();
         let bob_updated = apply_commit(&mut bob, group_id, &update.commit, |_| true).unwrap();
         assert_eq!(alice_updated.epoch, bob_updated.epoch);
         assert!(!alice_updated.membership_changed);
@@ -586,8 +603,7 @@ mod tests {
         );
 
         let removal = prepare_remove_member(&mut alice, group_id, bob.device_id()).unwrap();
-        let alice_after_removal =
-            apply_commit(&mut alice, group_id, &removal.commit, |_| true).unwrap();
+        let alice_after_removal = apply_pending_commit(&mut alice, group_id).unwrap();
         let bob_after_removal =
             apply_commit(&mut bob, group_id, &removal.commit, |_| true).unwrap();
         assert!(!alice_after_removal.removed);
@@ -597,6 +613,37 @@ mod tests {
 
         let encrypted = encrypt_application_message(&mut alice, group_id, b"after").unwrap();
         assert!(process_application_message(&mut bob, group_id, &encrypted).is_err());
+    }
+
+    #[test]
+    fn committer_advances_locally_without_a_transport_echo() {
+        let group_id = 84;
+        let mut owner = Identity::generate();
+        let mut invited = Identity::generate();
+        create_group(&mut owner, group_id).unwrap();
+
+        let key_package = generate_key_package(&mut invited).unwrap();
+        let add =
+            prepare_add_member(&mut owner, group_id, &key_package, invited.device_id()).unwrap();
+        let owner_state = apply_pending_commit(&mut owner, group_id).unwrap();
+        let invited_state = join_group(&mut invited, &add.welcomes[0]).unwrap();
+
+        assert_eq!(owner_state.epoch, add.epoch);
+        assert_eq!(owner_state.epoch, invited_state.epoch);
+        assert!(
+            owner_state
+                .member_device_ids
+                .iter()
+                .any(|device_id| device_id == invited.device_id())
+        );
+
+        let encrypted = encrypt_application_message(&mut owner, group_id, b"after-invite").unwrap();
+        assert_eq!(
+            process_application_message(&mut invited, group_id, &encrypted)
+                .unwrap()
+                .plaintext,
+            b"after-invite"
+        );
     }
 
     #[test]

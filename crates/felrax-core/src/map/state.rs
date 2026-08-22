@@ -67,7 +67,7 @@ pub struct MapState {
     pub empty_map_click: Arc<RwLock<Option<MapClickContext>>>,
     pub manual_location_mode: Arc<AtomicBool>,
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
-    pub hidden_object_uids: Arc<RwLock<HashSet<String>>>,
+    pub hidden_feature_uids: Arc<RwLock<HashSet<String>>>,
     pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
 }
 
@@ -90,7 +90,7 @@ impl MapState {
             empty_map_click: Arc::new(RwLock::new(None)),
             manual_location_mode: Arc::new(AtomicBool::new(false)),
             object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
-            hidden_object_uids: Arc::new(RwLock::new(HashSet::default())),
+            hidden_feature_uids: Arc::new(RwLock::new(HashSet::default())),
             pending_feature_shares: Arc::new(RwLock::new(VecDeque::new())),
         }
     }

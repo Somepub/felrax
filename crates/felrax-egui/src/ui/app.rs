@@ -7,7 +7,7 @@ use crate::{
         get_main_frame,
         panels::{
             ACTIVE_LOCAL_TILE_ID, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID, MapObjectsPanel,
-            ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
+            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
         toast::{Toast, Toasts},
@@ -79,6 +79,7 @@ pub struct FelraxUi {
     pub(super) groups: GroupsPanel,
     pub(super) object_info: ObjectInfoPanel,
     pub(super) map_objects: MapObjectsPanel,
+    pub(super) network_monitor: NetworkMonitorPanel,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
@@ -213,7 +214,7 @@ impl FelraxUi {
         {
             let state = map_state_handle.read();
             state
-                .hidden_object_uids
+                .hidden_feature_uids
                 .write()
                 .extend(storage.deleted_feature_uids.iter().cloned());
         }
@@ -252,6 +253,12 @@ impl FelraxUi {
         let groups = GroupsPanel::new(menu_state.clone(), platform.profile_store.clone());
         let object_info = ObjectInfoPanel::new(menu_state.clone());
         let map_objects = MapObjectsPanel::new(menu_state.clone());
+        let network_monitor = NetworkMonitorPanel::new(
+            menu_state.clone(),
+            platform.network.monitor(),
+            platform.profile_store.clone(),
+            platform.mls_worker.clone(),
+        );
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
 
@@ -295,6 +302,7 @@ impl FelraxUi {
             groups,
             object_info,
             map_objects,
+            network_monitor,
             favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
             loading_indicator: LoadingIndicator::default(),
@@ -318,6 +326,14 @@ impl FelraxUi {
         let dispatcher = self.runtime.dispatcher();
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
+
+        {
+            let state = map_state_handle.read();
+            let hidden = state.hidden_feature_uids.read();
+            self.storage
+                .deleted_feature_uids
+                .retain(|uid| hidden.contains(uid));
+        }
 
         let (identity, show_map_grid) = {
             let profile = profile.read();
@@ -628,6 +644,7 @@ impl FelraxUi {
             }
         }
         self.object_info.show(ui, &self.runtime);
+        self.network_monitor.show(ui);
 
         if self.chat.is_open() {
             let mut map = self.map_state.map_mut();

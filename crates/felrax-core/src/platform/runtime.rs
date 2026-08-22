@@ -2,7 +2,10 @@ use crate::platform::gps;
 use crate::{
     dispatcher::Dispatcher,
     map::MapController,
-    network::bus::NetworkBus,
+    network::{
+        bus::NetworkBus,
+        mls_worker::{MlsWorker, MlsWorkerHandle},
+    },
     plugin::PluginHost,
     profile::{LocationSource, ProfileHandle, ProfileStoreHandle},
 };
@@ -47,6 +50,7 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
+    pub mls_worker: MlsWorkerHandle,
     pub plugins: Arc<PluginHost>,
     pub gps: Option<Arc<gps::GpsManager>>,
 }
@@ -56,6 +60,7 @@ pub type PlatformContextHandle = Arc<PlatformContext>;
 pub struct PlatformRuntime {
     pub context: PlatformContextHandle,
     pub dispatcher: Dispatcher,
+    pub mls_worker: MlsWorker,
 }
 
 static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
@@ -98,8 +103,9 @@ fn init_platform_with_store(
 ) -> Result<PlatformRuntime, String> {
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
+    let mls_worker = MlsWorker::start(profile_store.clone(), network.clone());
 
-    let controller = MapController::new(profile_store.clone());
+    let controller = MapController::new(profile_store.clone(), mls_worker.handle());
     let dispatcher = Dispatcher::new(controller);
     let plugins = PluginHost::new(
         profile_store.clone(),
@@ -151,6 +157,7 @@ fn init_platform_with_store(
         profile_store,
         profile,
         network: network.clone(),
+        mls_worker: mls_worker.handle(),
         plugins: plugins.clone(),
         gps,
     });
@@ -168,5 +175,6 @@ fn init_platform_with_store(
     Ok(PlatformRuntime {
         context,
         dispatcher,
+        mls_worker,
     })
 }

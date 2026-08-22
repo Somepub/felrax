@@ -52,6 +52,7 @@ pub struct PanelShell {
     labeled_close_button: bool,
     right_margin: i8,
     header_actions_width: f32,
+    body_scroll: bool,
 }
 
 impl PanelShell {
@@ -68,6 +69,7 @@ impl PanelShell {
             labeled_close_button: false,
             right_margin: DEFAULT_RIGHT_MARGIN,
             header_actions_width: 156.0,
+            body_scroll: true,
         }
     }
 
@@ -118,6 +120,11 @@ impl PanelShell {
 
     pub fn header_actions_width(mut self, value: f32) -> Self {
         self.header_actions_width = value.max(0.0);
+        self
+    }
+
+    pub fn body_scroll(mut self, value: bool) -> Self {
+        self.body_scroll = value;
         self
     }
 
@@ -400,26 +407,32 @@ impl PanelShell {
                 ui.set_min_width(body_width);
                 ui.set_max_width(body_width);
 
-                ScrollArea::vertical()
-                    .id_salt(self.id.with("scroll"))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        add_body(ui, theme);
-                        #[cfg(target_os = "android")]
-                        {
-                            if felrax_core::platform::ime::keyboard_inset_bottom_px() > 0
-                                && let Some(focused_id) = ui.memory(|memory| memory.focused())
-                                && let Some(focused) = ui.ctx().read_response(focused_id)
-                                && ui.min_rect().intersects(focused.rect)
+                if self.body_scroll {
+                    ScrollArea::vertical()
+                        .id_salt(self.id.with("scroll"))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            add_body(ui, theme);
+                            #[cfg(target_os = "android")]
                             {
-                                ui.scroll_to_rect(
-                                    focused.rect.expand2(vec2(0.0, 16.0)),
-                                    Some(Align::Center),
-                                );
+                                if felrax_core::platform::ime::keyboard_inset_bottom_px() > 0
+                                    && let Some(focused_id) = ui.memory(|memory| memory.focused())
+                                    && let Some(focused) = ui.ctx().read_response(focused_id)
+                                    && ui.min_rect().intersects(focused.rect)
+                                {
+                                    ui.scroll_to_rect(
+                                        focused.rect.expand2(vec2(0.0, 16.0)),
+                                        Some(Align::Center),
+                                    );
+                                }
                             }
-                        }
-                    });
+                        });
+                } else {
+                    ui.set_width(ui.available_width());
+                    ui.set_height(ui.available_height());
+                    add_body(ui, theme);
+                }
             });
     }
 
