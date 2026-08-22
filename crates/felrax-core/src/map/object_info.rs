@@ -354,22 +354,10 @@ mod tests {
 
     #[test]
     fn only_remote_features_are_persistently_hidden() {
-        let remote_feature = MapObjectInfo::feature(
-            Feature::default(),
-            1,
-            "remote".to_owned(),
-            vec![],
-            false,
-            0,
-        );
-        let remote_pli = MapObjectInfo::pli(
-            Pli::default(),
-            1,
-            "remote".to_owned(),
-            vec![],
-            false,
-            0,
-        );
+        let remote_feature =
+            MapObjectInfo::feature(Feature::default(), 1, "remote".to_owned(), vec![], false, 0);
+        let remote_pli =
+            MapObjectInfo::pli(Pli::default(), 1, "remote".to_owned(), vec![], false, 0);
 
         assert!(remote_feature.is_remote_feature("local"));
         assert!(!remote_feature.is_remote_feature("remote"));

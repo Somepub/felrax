@@ -398,7 +398,6 @@ fn body_kind(env: &Envelope) -> &'static str {
         Some(envelope::Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
             Some(MlsMessageKind::MlsApplication) => "mls-application",
             Some(MlsMessageKind::MlsCommit) => "mls-commit",
-            Some(MlsMessageKind::MlsWelcome) => "mls-welcome",
             _ => "mls",
         },
 
@@ -453,8 +452,6 @@ mod tests {
                 kind: MlsMessageKind::MlsCommit as i32,
                 epoch,
                 message: vec![epoch as u8],
-                target_device_id: String::new(),
-                welcome_metadata: None,
             })),
         }
     }

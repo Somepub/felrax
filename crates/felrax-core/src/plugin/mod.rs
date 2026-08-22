@@ -289,12 +289,6 @@ impl PluginHost {
         for request in discovery::retry_key_package_requests(now) {
             discovery::publish_packet(Body::KeyPackageRequest(request));
         }
-        for invite in discovery::retry_outbound_invites(now) {
-            discovery::publish_packet(Body::Invite(invite));
-        }
-        for decision in discovery::retry_invite_decisions(now) {
-            discovery::publish_packet(Body::InviteDecision(decision));
-        }
     }
 
     fn handle(&self, request: PluginRequestEnvelope) -> PluginResponseEnvelope {

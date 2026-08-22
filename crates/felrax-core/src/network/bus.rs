@@ -428,27 +428,8 @@ fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
 
     match packet.body {
         Some(discovery_packet::Body::Announcement(device)) => {
-            let signing_public_key = device
-                .signing_public_key
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("invalid signing key"))?;
-            let device = group::discovery::NearbyDevice {
-                discovery_id: device.discovery_id,
-                device_id: crate::profile::uid_for_public_key(&signing_public_key),
-                display_name: device.display_name,
-                signing_public_key,
-                encryption_public_key: device
-                    .encryption_public_key
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("invalid encryption key"))?,
-                capabilities: device.capabilities,
-                expires_at: device.expires_at,
-                signature: device.signature,
-            };
-
-            if !device.verify() {
-                anyhow::bail!("invalid device announcement signature");
-            }
+            let device = group::discovery::device_from_announcement(device)
+                .ok_or_else(|| anyhow::anyhow!("invalid device announcement"))?;
 
             let now = now_ts().seconds.max(0) as u64;
             if device.expires_at <= now || device.expires_at > now.saturating_add(900) {
@@ -576,8 +557,6 @@ mod tests {
                 kind: MlsMessageKind::MlsApplication as i32,
                 epoch: 1,
                 message: vec![marker],
-                target_device_id: String::new(),
-                welcome_metadata: None,
             })),
         }
     }
@@ -585,7 +564,6 @@ mod tests {
     fn discovery(uid: &str) -> Envelope {
         let packet = DiscoveryPacket {
             version: 1,
-            packet_id: uid.as_bytes().to_vec(),
             body: Some(discovery_packet::Body::KeyPackageRequest(
                 KeyPackageRequest::default(),
             )),

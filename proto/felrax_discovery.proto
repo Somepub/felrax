@@ -1,84 +1,77 @@
 syntax = "proto3";
 package felrax_discovery;
 
+import "felrax_group.proto";
+
 message DiscoveryPacket {
   uint32 version = 1;
-  bytes packet_id = 2;
 
   oneof body {
-    DeviceAnnouncement announcement = 10;
-    NearbyInvite invite = 11;
-    GroupPresence presence = 12;
-    KeyPackageRequest key_package_request = 13;
-    KeyPackageResponse key_package_response = 14;
-    InviteDecision invite_decision = 15;
+    DeviceAnnouncement announcement = 2;
+    GroupPresence presence = 3;
+    KeyPackageRequest key_package_request = 4;
+    KeyPackageResponse key_package_response = 5;
+    GroupInvite invite = 6;
+    InviteDecision invite_decision = 7;
   }
 }
 
 message KeyPackageRequest {
   bytes request_id = 1;
-  string target_discovery_id = 2;
-  string requester_device_id = 3;
-  bytes group_id = 4;
-  uint64 expires_at = 5;
-  bytes requester_signing_public_key = 6;
-  bytes signature = 7;
+  bytes target_discovery_id = 2;
+  bytes group_id = 3;
+  uint64 expires_at = 4;
+  bytes requester_signing_public_key = 5;
+  bytes signature = 6;
 }
 
 message KeyPackageResponse {
   bytes request_id = 1;
-  string requester_device_id = 2;
-  string responder_device_id = 3;
-  bytes key_package = 4;
-  uint64 expires_at = 5;
-  bytes responder_signing_public_key = 6;
-  bytes signature = 7;
+  bytes key_package = 2;
+  uint64 expires_at = 3;
+  bytes responder_signing_public_key = 4;
+  bytes signature = 5;
 }
 
 message DeviceAnnouncement {
-  string discovery_id = 1;
-  string display_name = 3;
-  bytes signing_public_key = 4;
-  bytes encryption_public_key = 5;
-  repeated string capabilities = 6;
-  uint64 expires_at = 7;
-  bytes signature = 8;
-}
-
-message NearbyInvite {
-  string discovery_id = 1;
-  bytes group_id = 2;
-  bytes commit = 3;
-  bytes welcome = 4;
-  string group_name = 5;
-  string owner_device_id = 6;
-  repeated DiscoveryGroupMember members = 7;
-  string sender_device_id = 8;
-  bytes sender_signing_public_key = 9;
-  bytes signature = 10;
-  string invite_id = 11;
-}
-
-message DiscoveryGroupMember {
-  string device_id = 1;
+  bytes discovery_id = 1;
   string display_name = 2;
   bytes signing_public_key = 3;
   bytes encryption_public_key = 4;
-  uint32 role = 5;
-  uint64 joined_at = 6;
-  uint32 status = 7;
-  string invite_id = 8;
+  uint32 capability_flags = 5;
+  uint64 expires_at = 6;
+  bytes signature = 7;
+}
+
+message GroupInvite {
+  bytes group_id = 1;
+  bytes welcome = 2;
+  string group_name = 3;
+  repeated GroupMemberSnapshot members = 4;
+  bytes sender_signing_public_key = 5;
+  bytes signature = 6;
+  bytes invite_id = 7;
+  uint64 expires_at = 8;
+  bytes target_signing_public_key = 9;
+}
+
+message GroupMemberSnapshot {
+  string display_name = 1;
+  bytes signing_public_key = 2;
+  bytes encryption_public_key = 3;
+  felrax_message.GroupMemberRole role = 4;
+  uint64 joined_at = 5;
+  felrax_message.GroupMemberStatus status = 6;
 }
 
 message InviteDecision {
-  string invite_id = 1;
+  bytes invite_id = 1;
   bytes group_id = 2;
-  string device_id = 3;
-  bool accepted = 4;
-  uint64 decided_at = 5;
-  uint64 expires_at = 6;
-  bytes signing_public_key = 7;
-  bytes signature = 8;
+  bool accepted = 3;
+  uint64 decided_at = 4;
+  uint64 expires_at = 5;
+  bytes signing_public_key = 6;
+  bytes signature = 7;
 }
 
 message GroupPresence {
