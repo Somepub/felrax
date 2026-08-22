@@ -916,8 +916,15 @@ impl MapController {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
+                if members.is_empty() {
+                    log::debug!(
+                        "Ignoring group presence for an unknown group member group={}",
+                        display_group_id(group_id)
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
                 let [member] = members.as_slice() else {
-                    log::warn!("Dropping group presence with unknown or ambiguous member ID");
+                    log::warn!("Dropping group presence with ambiguous member ID");
                     return Ok(ControllerResult::unchanged());
                 };
                 if !discovery::verify_group_presence(&presence, &member.signing_public_key) {

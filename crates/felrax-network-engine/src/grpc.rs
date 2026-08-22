@@ -18,8 +18,10 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
+const REPLAY_CACHE_SCHEMA_VERSION: u32 = 1;
 
 pub struct HistorySync {
+    pub cached_replay: Vec<Envelope>,
     pub replay: Vec<Envelope>,
     pub cache: ReplayCache,
     pub scanned: usize,
@@ -37,7 +39,16 @@ impl ReplayCacheStore {
 
     pub fn load(&self) -> Option<ReplayCache> {
         let bytes = std::fs::read(&self.path).ok()?;
-        ReplayCache::decode(bytes.as_slice()).ok()
+        let cache = ReplayCache::decode(bytes.as_slice()).ok()?;
+        if cache.schema_version != REPLAY_CACHE_SCHEMA_VERSION {
+            log::info!(
+                "ignoring network replay cache schema={} expected={}",
+                cache.schema_version,
+                REPLAY_CACHE_SCHEMA_VERSION
+            );
+            return None;
+        }
+        Some(cache)
     }
 
     pub fn save(&self, cache: &ReplayCache) {
@@ -110,7 +121,8 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
     let mut client = FelraxBusClient::new(channel);
 
     if let Some(cache) = cached {
-        let mut discovery_snapshot = cache.snapshot;
+        let cached_replay = compact_discovery(cache.snapshot);
+        let mut discovery_snapshot = cached_replay.clone();
         let first = fetch_page(&mut client, cache.cursor, 0, false).await?;
         if first.store_id == cache.store_id {
             let mut replay = Vec::new();
@@ -132,11 +144,13 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
                     fetch_page(&mut client, after, high_watermark.saturating_add(1), false).await?;
             }
             return Ok(HistorySync {
+                cached_replay,
                 replay,
                 cache: ReplayCache {
                     store_id: page.store_id,
                     cursor: high_watermark,
                     snapshot: compact_discovery(discovery_snapshot),
+                    schema_version: REPLAY_CACHE_SCHEMA_VERSION,
                 },
                 scanned,
             });
@@ -166,11 +180,13 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
         }
     }
     Ok(HistorySync {
+        cached_replay: Vec::new(),
         replay,
         cache: ReplayCache {
             store_id,
             cursor: high_watermark,
             snapshot: compact_discovery(discovery_snapshot),
+            schema_version: REPLAY_CACHE_SCHEMA_VERSION,
         },
         scanned,
     })
@@ -178,12 +194,15 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
 
 fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
     page.items.iter().filter_map(|item| {
-        item.envelope.clone().filter(|env| {
-            matches!(
-                env.body.as_ref(),
-                Some(envelope::Body::Mls(_) | envelope::Body::Discovery(_))
-            )
-        })
+        item.envelope
+            .clone()
+            .filter(|envelope| match envelope.body.as_ref() {
+                Some(envelope::Body::Mls(_)) => true,
+                Some(envelope::Body::Discovery(_)) => {
+                    discovery_snapshot_key(envelope, unix_seconds()).is_some()
+                }
+                _ => false,
+            })
     })
 }
 
@@ -192,10 +211,7 @@ fn is_discovery(envelope: &Envelope) -> bool {
 }
 
 fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = unix_seconds();
     let mut positions = HashMap::new();
     let mut compact: Vec<Option<Envelope>> = Vec::new();
 
@@ -210,6 +226,13 @@ fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envel
     }
 
     compact.into_iter().flatten().collect()
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn discovery_snapshot_key(envelope: &Envelope, now: u64) -> Option<String> {
@@ -496,5 +519,46 @@ mod tests {
 
         assert_eq!(snapshot.len(), 1);
         assert_eq!(snapshot[0].transport_uid, vec![2; 16]);
+    }
+
+    #[test]
+    fn discovery_snapshot_drops_packets_from_an_incompatible_schema() {
+        let envelope = Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: vec![1; 8],
+            group_id: Vec::new(),
+            body: Some(envelope::Body::Discovery(DiscoveryPayload {
+                packet: vec![8, 1, 82, 1, 63],
+            })),
+        };
+
+        assert!(compact_discovery([envelope]).is_empty());
+    }
+
+    #[test]
+    fn replay_cache_store_rejects_an_incompatible_schema() {
+        let path = std::env::temp_dir().join(format!(
+            "felrax-replay-cache-{}-{}.pb",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = ReplayCacheStore::at(path.clone());
+        std::fs::write(
+            &path,
+            ReplayCache {
+                store_id: "store".to_owned(),
+                cursor: 1,
+                snapshot: Vec::new(),
+                schema_version: 0,
+            }
+            .encode_to_vec(),
+        )
+        .unwrap();
+
+        assert!(store.load().is_none());
+        std::fs::remove_file(path).unwrap();
     }
 }

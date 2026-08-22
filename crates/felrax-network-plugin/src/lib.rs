@@ -160,6 +160,9 @@ impl NetworkRuntime {
                                     store.save(&sync.cache);
                                 }
                                 state.replay_cache = Some(sync.cache);
+                                for envelope in sync.cached_replay {
+                                    sink.deliver(envelope, DeliverySource::Cache);
+                                }
                                 for envelope in sync.replay {
                                     sink.deliver(envelope, DeliverySource::History);
                                 }
@@ -222,11 +225,6 @@ fn start_history_if_ready(
     state.synced = Some(pair);
     state.history_syncing = true;
     sink.deliver(replay_status(true, 0), DeliverySource::Control);
-    if let Some(cache) = state.replay_cache.as_ref() {
-        for envelope in grpc::ordered_replay(cache.snapshot.clone()) {
-            sink.deliver(envelope, DeliverySource::Cache);
-        }
-    }
     let cached = state.replay_cache.clone();
     let address = address.to_owned();
     let commands = commands.clone();
