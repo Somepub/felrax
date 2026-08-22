@@ -1,6 +1,6 @@
 use eframe::egui::{
-    Color32, Context, FontDefinitions, Pos2, Rect, RichText, Stroke, StrokeKind, TextStyle,
-    TextWrapMode, Ui, WidgetText, vec2,
+    Color32, Context, FontDefinitions, FontFamily, Pos2, Rect, RichText, Stroke, StrokeKind,
+    TextStyle, TextWrapMode, Ui, WidgetText, vec2,
 };
 use egui_phosphor_icons::{Icon, add_fonts, icons};
 
@@ -58,6 +58,8 @@ pub enum UiIcon {
     Key,
     Share,
     ArrowLeft,
+    ArrowUp,
+    ArrowDown,
     CloudOff,
     Pencil,
     Move,
@@ -125,6 +127,8 @@ impl UiIcon {
             Self::Key => icons::KEY.regular(),
             Self::Share => icons::SHARE_NETWORK.regular(),
             Self::ArrowLeft => icons::ARROW_LEFT.regular(),
+            Self::ArrowUp => icons::ARROW_UP.regular(),
+            Self::ArrowDown => icons::ARROW_DOWN.regular(),
             Self::CloudOff => icons::CLOUD_SLASH.regular(),
             Self::Pencil => icons::PENCIL_SIMPLE.regular(),
             Self::Move => icons::ARROWS_OUT_CARDINAL.regular(),
@@ -146,7 +150,25 @@ pub struct ComponentIcons;
 impl ComponentIcons {
     pub fn install_fonts(ctx: &Context) {
         let mut fonts = FontDefinitions::default();
+        let text_fallbacks = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
         add_fonts(&mut fonts);
+        for (family, font_names) in &mut fonts.families {
+            let FontFamily::Name(name) = family else {
+                continue;
+            };
+            if !name.starts_with("phosphor-") {
+                continue;
+            }
+            for fallback in &text_fallbacks {
+                if !font_names.contains(fallback) {
+                    font_names.push(fallback.clone());
+                }
+            }
+        }
         ctx.set_fonts(fonts);
     }
 

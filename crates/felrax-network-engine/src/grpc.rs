@@ -18,7 +18,8 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
-const REPLAY_CACHE_SCHEMA_VERSION: u32 = 1;
+const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
+const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
 pub struct HistorySync {
     pub cached_replay: Vec<Envelope>,
@@ -39,14 +40,15 @@ impl ReplayCacheStore {
 
     pub fn load(&self) -> Option<ReplayCache> {
         let bytes = std::fs::read(&self.path).ok()?;
-        let cache = ReplayCache::decode(bytes.as_slice()).ok()?;
-        if cache.schema_version != REPLAY_CACHE_SCHEMA_VERSION {
+        let mut cache = ReplayCache::decode(bytes.as_slice()).ok()?;
+        if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
             log::info!(
-                "ignoring network replay cache schema={} expected={}",
-                cache.schema_version,
-                REPLAY_CACHE_SCHEMA_VERSION
+                "resetting discovery replay snapshot schema={} expected={}",
+                cache.discovery_schema_version,
+                DISCOVERY_CACHE_SCHEMA_VERSION
             );
-            return None;
+            cache.snapshot.clear();
+            cache.discovery_schema_version = DISCOVERY_CACHE_SCHEMA_VERSION;
         }
         Some(cache)
     }
@@ -150,7 +152,7 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
                     store_id: page.store_id,
                     cursor: high_watermark,
                     snapshot: compact_discovery(discovery_snapshot),
-                    schema_version: REPLAY_CACHE_SCHEMA_VERSION,
+                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
                 },
                 scanned,
             });
@@ -186,7 +188,7 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
             store_id,
             cursor: high_watermark,
             snapshot: compact_discovery(discovery_snapshot),
-            schema_version: REPLAY_CACHE_SCHEMA_VERSION,
+            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
         },
         scanned,
     })
@@ -199,7 +201,7 @@ fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
             .filter(|envelope| match envelope.body.as_ref() {
                 Some(envelope::Body::Mls(_)) => true,
                 Some(envelope::Body::Discovery(_)) => {
-                    discovery_snapshot_key(envelope, unix_seconds()).is_some()
+                    !discovery_snapshot_keys(envelope, unix_seconds()).is_empty()
                 }
                 _ => false,
             })
@@ -213,19 +215,28 @@ fn is_discovery(envelope: &Envelope) -> bool {
 fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
     let now = unix_seconds();
     let mut positions = HashMap::new();
-    let mut compact: Vec<Option<Envelope>> = Vec::new();
+    let mut compact = Vec::new();
 
     for envelope in envelopes {
-        let Some(key) = discovery_snapshot_key(&envelope, now) else {
+        let keys = discovery_snapshot_keys(&envelope, now);
+        if keys.is_empty() {
             continue;
-        };
-        if let Some(index) = positions.insert(key, compact.len()) {
-            compact[index] = None;
         }
-        compact.push(Some(envelope));
+        let index = compact.len();
+        for key in keys {
+            positions.insert(key, index);
+        }
+        compact.push(envelope);
     }
 
-    compact.into_iter().flatten().collect()
+    let latest = positions
+        .into_values()
+        .collect::<std::collections::HashSet<_>>();
+    compact
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, envelope)| latest.contains(&index).then_some(envelope))
+        .collect()
 }
 
 fn unix_seconds() -> u64 {
@@ -235,38 +246,66 @@ fn unix_seconds() -> u64 {
         .as_secs()
 }
 
-fn discovery_snapshot_key(envelope: &Envelope, now: u64) -> Option<String> {
+fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
     let Some(envelope::Body::Discovery(payload)) = envelope.body.as_ref() else {
-        return None;
+        return Vec::new();
     };
-    let packet = DiscoveryPacket::decode(payload.packet.as_slice()).ok()?;
-    match packet.body? {
-        discovery_packet::Body::Announcement(value) if value.expires_at >= now => Some(format!(
-            "announcement:{}",
-            binary_id(&value.signing_public_key)
-        )),
-        discovery_packet::Body::Presence(value) if value.expires_at >= now => Some(format!(
-            "presence:{}:{}",
-            binary_id(&value.group_id),
-            binary_id(&value.member_id)
-        )),
-        discovery_packet::Body::Invite(value)
+    let Ok(packet) = DiscoveryPacket::decode(payload.packet.as_slice()) else {
+        return Vec::new();
+    };
+    match packet.body {
+        Some(discovery_packet::Body::Announcement(value)) if value.expires_at >= now => {
+            vec![format!(
+                "announcement:{}",
+                binary_id(&value.signing_public_key)
+            )]
+        }
+        Some(discovery_packet::Body::Presence(value))
+            if value.expires_at >= now
+                && !value.group_ids.is_empty()
+                && value.group_ids.len() <= PRESENCE_GROUPS_PER_PACKET
+                && value.group_ids.iter().all(|group_id| {
+                    group_id.len() == 16 && group_id.iter().any(|byte| *byte != 0)
+                })
+                && value.group_ids.windows(2).all(|pair| pair[0] < pair[1]) =>
+        {
+            value
+                .group_ids
+                .iter()
+                .map(|group_id| {
+                    format!(
+                        "presence:{}:{}",
+                        binary_id(group_id),
+                        binary_id(&value.member_id)
+                    )
+                })
+                .collect()
+        }
+        Some(discovery_packet::Body::Invite(value))
             if value.invite_id.len() == 16 && value.expires_at >= now =>
         {
-            Some(format!("invite:{}", binary_id(&value.invite_id)))
+            vec![format!("invite:{}", binary_id(&value.invite_id))]
         }
-        discovery_packet::Body::KeyPackageRequest(value) if value.expires_at >= now => Some(
-            format!("key-package-request:{}", binary_id(&value.request_id)),
-        ),
-        discovery_packet::Body::KeyPackageResponse(value) if value.expires_at >= now => Some(
-            format!("key-package-response:{}", binary_id(&value.request_id)),
-        ),
-        discovery_packet::Body::InviteDecision(value) if value.expires_at >= now => Some(format!(
-            "invite-decision:{}:{}",
-            binary_id(&value.invite_id),
-            binary_id(&value.signing_public_key)
-        )),
-        _ => None,
+        Some(discovery_packet::Body::KeyPackageRequest(value)) if value.expires_at >= now => {
+            vec![format!(
+                "key-package-request:{}",
+                binary_id(&value.request_id)
+            )]
+        }
+        Some(discovery_packet::Body::KeyPackageResponse(value)) if value.expires_at >= now => {
+            vec![format!(
+                "key-package-response:{}",
+                binary_id(&value.request_id)
+            )]
+        }
+        Some(discovery_packet::Body::InviteDecision(value)) if value.expires_at >= now => {
+            vec![format!(
+                "invite-decision:{}:{}",
+                binary_id(&value.invite_id),
+                binary_id(&value.signing_public_key)
+            )]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -460,7 +499,7 @@ fn configured_endpoint(url: String) -> Result<Endpoint> {
 mod tests {
     use super::*;
     use crate::proto::{
-        discovery::DeviceAnnouncement,
+        discovery::{DeviceAnnouncement, GroupPresence},
         message::{DiscoveryPayload, MlsMessageKind, MlsPayload, Version},
     };
 
@@ -522,6 +561,51 @@ mod tests {
     }
 
     #[test]
+    fn discovery_snapshot_compacts_overlapping_presence_batches_per_group() {
+        let now = unix_seconds();
+        let presence = |transport_uid: u8, group_ids: &[u8]| {
+            let packet = DiscoveryPacket {
+                version: 1,
+                body: Some(discovery_packet::Body::Presence(GroupPresence {
+                    group_ids: group_ids
+                        .iter()
+                        .map(|group_id| vec![*group_id; 16])
+                        .collect(),
+                    member_id: vec![9; 8],
+                    observed_at: now,
+                    expires_at: now + 600,
+                    signature: vec![3; 64],
+                })),
+            };
+            Envelope {
+                version: Version::Version1 as i32,
+                transport_uid: vec![transport_uid; 8],
+                group_id: Vec::new(),
+                body: Some(envelope::Body::Discovery(DiscoveryPayload {
+                    packet: packet.encode_to_vec(),
+                })),
+            }
+        };
+
+        let compact = compact_discovery([
+            presence(1, &[1, 2]),
+            presence(2, &[2, 3]),
+            presence(3, &[1]),
+        ]);
+        assert_eq!(compact.len(), 2);
+        assert_eq!(compact[0].transport_uid, vec![2; 8]);
+        assert_eq!(compact[1].transport_uid, vec![3; 8]);
+
+        let compact = compact_discovery([
+            presence(1, &[1, 2]),
+            presence(2, &[2, 3]),
+            presence(4, &[1, 2, 3]),
+        ]);
+        assert_eq!(compact.len(), 1);
+        assert_eq!(compact[0].transport_uid, vec![4; 8]);
+    }
+
+    #[test]
     fn discovery_snapshot_drops_packets_from_an_incompatible_schema() {
         let envelope = Envelope {
             version: Version::Version1 as i32,
@@ -536,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_cache_store_rejects_an_incompatible_schema() {
+    fn replay_cache_store_keeps_cursor_but_resets_an_incompatible_discovery_snapshot() {
         let path = std::env::temp_dir().join(format!(
             "felrax-replay-cache-{}-{}.pb",
             std::process::id(),
@@ -552,13 +636,20 @@ mod tests {
                 store_id: "store".to_owned(),
                 cursor: 1,
                 snapshot: Vec::new(),
-                schema_version: 0,
+                discovery_schema_version: 0,
             }
             .encode_to_vec(),
         )
         .unwrap();
 
-        assert!(store.load().is_none());
+        let cache = store.load().unwrap();
+        assert_eq!(cache.store_id, "store");
+        assert_eq!(cache.cursor, 1);
+        assert!(cache.snapshot.is_empty());
+        assert_eq!(
+            cache.discovery_schema_version,
+            DISCOVERY_CACHE_SCHEMA_VERSION
+        );
         std::fs::remove_file(path).unwrap();
     }
 }

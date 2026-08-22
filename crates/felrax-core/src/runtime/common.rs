@@ -17,6 +17,7 @@ const MLS_RESULT_DRAIN_BUDGET: usize = 64;
 const DISPATCH_BUDGET: usize = 64;
 const LOCAL_RESTORE_BUDGET: usize = 64;
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
+const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
@@ -100,13 +101,27 @@ pub(crate) fn process_runtime_once(
 
     let map_work = map_work_started.elapsed();
     drop(map_guard);
-    if map_wait >= Duration::from_millis(16) || map_work >= Duration::from_millis(16) {
+    if map_work >= Duration::from_millis(16) {
         log::warn!(
-            "Runtime slow map pass wait={}ms work={}ms queued={}",
+            "Runtime slow map work wait={}ms work={}ms queued={}",
             map_wait.as_millis(),
             map_work.as_millis(),
             platform.dispatcher.has_queued()
         );
+    } else if map_wait >= Duration::from_millis(16) {
+        if shared.started_at.elapsed() < STARTUP_CONTENTION_WINDOW {
+            log::debug!(
+                "Runtime startup map lock contention wait={}ms queued={}",
+                map_wait.as_millis(),
+                platform.dispatcher.has_queued()
+            );
+        } else {
+            log::warn!(
+                "Runtime map lock contention wait={}ms queued={}",
+                map_wait.as_millis(),
+                platform.dispatcher.has_queued()
+            );
+        }
     }
     platform.dispatcher.flush_deferred_network();
     if observed_state_changed {

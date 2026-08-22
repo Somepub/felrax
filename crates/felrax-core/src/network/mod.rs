@@ -23,10 +23,18 @@ pub enum NetworkError {
 }
 
 pub fn publish(env: Envelope) {
+    let _ = try_publish(env);
+}
+
+pub fn try_publish(env: Envelope) -> bool {
     if let Some(ctx) = try_get_platform_context() {
-        ctx.network.send_envelope(env);
+        !matches!(
+            ctx.network.send_envelope(env),
+            bus::PublishDisposition::Failed
+        )
     } else {
         log::debug!("dropping outbound envelope before platform initialization");
+        false
     }
 }
 

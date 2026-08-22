@@ -75,7 +75,7 @@ message ReplayCache {
   string store_id = 1;
   uint64 cursor = 2;
   repeated Envelope snapshot = 3;
-  uint32 schema_version = 4;
+  uint32 discovery_schema_version = 4;
 }
 
 message LocalMapObject {
