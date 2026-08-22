@@ -37,7 +37,6 @@ message KeyPackageResponse {
 
 message DeviceAnnouncement {
   string discovery_id = 1;
-  string device_id = 2;
   string display_name = 3;
   bytes signing_public_key = 4;
   bytes encryption_public_key = 5;
@@ -84,14 +83,8 @@ message InviteDecision {
 
 message GroupPresence {
   bytes group_id = 1;
-  string device_id = 2;
-  string display_name = 3;
-  repeated string capabilities = 4;
-  string app_version = 5;
-  uint64 observed_at = 6;
-  uint64 expires_at = 7;
-  optional string invite_id = 8;
-  bytes signing_public_key = 9;
-  bytes encryption_public_key = 10;
-  bytes signature = 11;
+  bytes member_id = 2;
+  uint64 observed_at = 3;
+  uint64 expires_at = 4;
+  bytes signature = 5;
 }

@@ -1,7 +1,4 @@
-use crate::{
-    camera::android::stream_groups, group::mls::encrypt_application_message,
-    platform::try_get_platform_context,
-};
+use crate::{camera::android::stream_groups, platform::try_get_platform_context};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString},
@@ -121,9 +118,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
 
         use crate::{
             envelope::EnvelopeBuilder,
-            felrax_message::{MlsMessageKind, WebRtcSignal, WebRtcSignalType},
+            felrax_message::{WebRtcSignal, WebRtcSignalType},
+            network::{bus::PublishPolicy, mls_worker::OutboundMlsMessage},
         };
-        use prost::Message as _;
         use web_time::{SystemTime, UNIX_EPOCH};
 
         let d = SystemTime::now()
@@ -158,22 +155,29 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             ts_ms: d.as_millis() as i64,
         };
 
+        let mut messages = Vec::with_capacity(destinations.len());
         for (group, epoch) in destinations {
-            let sequence = ctx.profile_store.next_sequence();
             let content =
-                EnvelopeBuilder::webrtc_signal_command(&identity, group, sequence, signal.clone());
-            match ctx.profile_store.edit(|profile| {
-                encrypt_application_message(&mut profile.identity, group, &content.encode_to_vec())
-            }) {
-                Ok(message) => {
-                    let envelope =
-                        EnvelopeBuilder::mls(group, MlsMessageKind::MlsApplication, epoch, message);
-                    ctx.network.send_envelope(envelope);
-                }
-                Err(error) => {
-                    log::error!("Failed to encrypt WebRTC signal for group {group}: {error}");
-                }
-            }
+                EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
+            messages.push(OutboundMlsMessage {
+                group_id: group,
+                group_name: ctx
+                    .profile
+                    .read()
+                    .groups
+                    .name_for_id(group)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| group.to_string()),
+                epoch,
+                summary: "action=send kind=webrtc-signal".to_owned(),
+                content,
+                policy: PublishPolicy::default(),
+                publication: None,
+                object_id: None,
+            });
+        }
+        if !ctx.mls_worker.submit_outbound(messages) {
+            log::error!("Failed to queue WebRTC signaling MLS batch");
         }
     }));
 

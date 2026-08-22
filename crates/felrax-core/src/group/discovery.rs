@@ -1,12 +1,15 @@
 use crate::{
     diagnostics::short_binary_id,
+    envelope::random_message_id,
     felrax_discovery::{
         DeviceAnnouncement, DiscoveryGroupMember, DiscoveryPacket,
         GroupPresence as WireGroupPresence, InviteDecision, KeyPackageRequest, KeyPackageResponse,
         NearbyInvite, discovery_packet,
     },
     felrax_message::{DiscoveryPayload, Envelope, Version, envelope},
-    group::{self, GroupId, GroupMember, MemberRole, MemberStatus, presence::GroupPresence},
+    group::{
+        self, GroupId, GroupMember, MemberRole, MemberStatus, presence::DEFAULT_PRESENCE_TTL_SECS,
+    },
     network,
     profile::{Groups, Identity, ProfileStoreHandle, uid_for_public_key},
     time,
@@ -26,6 +29,9 @@ const INVITE_DECISION_TTL_SECONDS: u64 = 60;
 const INVITE_DECISION_RETRY_DELAYS_SECONDS: [u64; 4] = [2, 5, 10, 20];
 const OUTBOUND_INVITE_TTL_SECONDS: u64 = 600;
 const OUTBOUND_INVITE_RETRY_DELAYS_SECONDS: [u64; 6] = [2, 5, 10, 20, 30, 60];
+const ANNOUNCEMENT_INTERVAL_SECONDS: u64 = 360;
+const PRESENCE_INTERVAL_SECONDS: u64 = 60;
+const PLI_PRESENCE_SUPPRESSION_SECONDS: u64 = 90;
 
 #[derive(Debug, Clone)]
 pub struct PendingKeyPackageRequest {
@@ -257,9 +263,6 @@ pub struct DiscoveryRegistry {
 static NEARBY_DEVICES: LazyLock<Mutex<DiscoveryRegistry>> =
     LazyLock::new(|| Mutex::new(DiscoveryRegistry::default()));
 
-static PENDING_INVITE_REQUESTS: LazyLock<Mutex<Vec<NearbyInviteRequest>>> =
-    LazyLock::new(|| Mutex::new(Vec::new()));
-
 static INBOUND_INVITES: LazyLock<Mutex<Vec<NearbyInviteRequest>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -283,9 +286,11 @@ struct LocalDiscoverySchedule {
     discovery_id: String,
     device_id: String,
     last_announcement_at: u64,
+    last_presence_at: u64,
     response_pending: bool,
     last_response_at: u64,
     answered_discovery_ids: BTreeSet<String>,
+    last_group_pli: BTreeMap<GroupId, u64>,
 }
 
 pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
@@ -294,40 +299,46 @@ pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
     if schedule.discovery_id.is_empty() {
         schedule.discovery_id = uuid::Uuid::new_v4().to_string();
     }
-    let periodic_due = now.saturating_sub(schedule.last_announcement_at) >= 360;
+    let announcement_due =
+        now.saturating_sub(schedule.last_announcement_at) >= ANNOUNCEMENT_INTERVAL_SECONDS;
+    let presence_due = now.saturating_sub(schedule.last_presence_at) >= PRESENCE_INTERVAL_SECONDS;
     let response_due =
         schedule.response_pending && now.saturating_sub(schedule.last_response_at) >= 2;
-    if !(periodic_due || response_due) {
+    if !(announcement_due || response_due || presence_due) {
         return;
     }
-    let mut announcement = NearbyDevice {
-        discovery_id: schedule.discovery_id.clone(),
-        device_id: identity.device_id().to_owned(),
-        display_name: identity.callsign.clone(),
-        signing_public_key: identity.signing_public_key(),
-        encryption_public_key: identity.encryption_public_key(),
-        capabilities: vec!["network".to_owned(), "presence".to_owned()],
-        expires_at: now + 600,
-        signature: Vec::new(),
-    };
-    announcement.sign(identity);
-    register_local_discovery_id(announcement.discovery_id.clone());
-    publish_packet(discovery_packet::Body::Announcement(DeviceAnnouncement {
-        discovery_id: announcement.discovery_id,
-        device_id: announcement.device_id,
-        display_name: announcement.display_name,
-        signing_public_key: announcement.signing_public_key.to_vec(),
-        encryption_public_key: announcement.encryption_public_key.to_vec(),
-        capabilities: announcement.capabilities,
-        expires_at: announcement.expires_at,
-        signature: announcement.signature,
-    }));
-    schedule.last_announcement_at = now;
+    if announcement_due || response_due {
+        let mut announcement = NearbyDevice {
+            discovery_id: schedule.discovery_id.clone(),
+            device_id: identity.device_id().to_owned(),
+            display_name: identity.callsign.clone(),
+            signing_public_key: identity.signing_public_key(),
+            encryption_public_key: identity.encryption_public_key(),
+            capabilities: vec!["network".to_owned(), "presence".to_owned()],
+            expires_at: now + 600,
+            signature: Vec::new(),
+        };
+        announcement.sign(identity);
+        register_local_discovery_id(announcement.discovery_id.clone());
+        publish_packet(discovery_packet::Body::Announcement(DeviceAnnouncement {
+            discovery_id: announcement.discovery_id,
+            display_name: announcement.display_name,
+            signing_public_key: announcement.signing_public_key.to_vec(),
+            encryption_public_key: announcement.encryption_public_key.to_vec(),
+            capabilities: announcement.capabilities,
+            expires_at: announcement.expires_at,
+            signature: announcement.signature,
+        }));
+        schedule.last_announcement_at = now;
+    }
     if response_due {
         schedule.last_response_at = now;
         schedule.response_pending = false;
     }
-    if periodic_due {
+    if presence_due {
+        schedule
+            .last_group_pli
+            .retain(|_, observed_at| now.saturating_sub(*observed_at) <= DEFAULT_PRESENCE_TTL_SECS);
         for group in groups.entries.values() {
             let Some(member) = group.members.get(identity.device_id()) else {
                 continue;
@@ -335,35 +346,69 @@ pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
             if member.status != MemberStatus::Active {
                 continue;
             }
-            let mut presence = GroupPresence {
-                group_id: group.id,
-                device_id: identity.device_id().to_owned(),
-                display_name: identity.callsign.clone(),
-                capabilities: vec!["network".to_owned()],
-                app_version: env!("CARGO_PKG_VERSION").to_owned(),
-                observed_at: now,
-                expires_at: now + 75,
-                invite_id: None,
-                signing_public_key: [0; 32],
-                encryption_public_key: [0; 32],
-                signature: Vec::new(),
-            };
-            presence.sign(identity);
-            publish_packet(discovery_packet::Body::Presence(WireGroupPresence {
-                group_id: presence.group_id.to_be_bytes().to_vec(),
-                device_id: presence.device_id,
-                display_name: presence.display_name,
-                capabilities: presence.capabilities,
-                app_version: presence.app_version,
-                observed_at: presence.observed_at,
-                expires_at: presence.expires_at,
-                invite_id: presence.invite_id,
-                signing_public_key: presence.signing_public_key.to_vec(),
-                encryption_public_key: presence.encryption_public_key.to_vec(),
-                signature: presence.signature,
-            }));
+            if schedule
+                .last_group_pli
+                .get(&group.id)
+                .is_some_and(|observed_at| {
+                    now.saturating_sub(*observed_at) < PLI_PRESENCE_SUPPRESSION_SECONDS
+                })
+            {
+                continue;
+            }
+            publish_group_presence(identity, group.id, now);
         }
+        schedule.last_presence_at = now;
     }
+}
+
+pub fn observe_local_pli(groups: &[GroupId], now: u64) {
+    let mut schedule = LOCAL_DISCOVERY.lock();
+    for group in groups {
+        schedule.last_group_pli.insert(*group, now);
+    }
+}
+
+pub fn publish_group_presence(identity: &Identity, group_id: GroupId, now: u64) {
+    let mut presence = WireGroupPresence {
+        group_id: group_id.to_be_bytes().to_vec(),
+        member_id: member_fingerprint(&identity.signing_public_key()).to_vec(),
+        observed_at: now,
+        expires_at: now + DEFAULT_PRESENCE_TTL_SECS,
+        signature: Vec::new(),
+    };
+    presence.signature = identity
+        .sign_bytes(&presence_signing_bytes(&presence))
+        .to_vec();
+    publish_packet(discovery_packet::Body::Presence(presence));
+}
+
+pub(crate) fn member_fingerprint(signing_public_key: &[u8; 32]) -> [u8; 8] {
+    signing_public_key[..8]
+        .try_into()
+        .expect("signing public key prefix is always eight bytes")
+}
+
+pub(crate) fn verify_group_presence(
+    presence: &WireGroupPresence,
+    signing_public_key: &[u8; 32],
+) -> bool {
+    let Ok(key) = VerifyingKey::from_bytes(signing_public_key) else {
+        return false;
+    };
+    let Ok(signature): Result<[u8; 64], _> = presence.signature.as_slice().try_into() else {
+        return false;
+    };
+    key.verify(
+        &presence_signing_bytes(presence),
+        &Signature::from_bytes(&signature),
+    )
+    .is_ok()
+}
+
+fn presence_signing_bytes(presence: &WireGroupPresence) -> Vec<u8> {
+    let mut unsigned = presence.clone();
+    unsigned.signature.clear();
+    unsigned.encode_to_vec()
 }
 
 pub fn observe_remote_announcement(discovery_id: &str, device_id: &str) {
@@ -403,8 +448,8 @@ pub fn publish_packet(body: discovery_packet::Body) {
     let payload_size = packet.len();
     let envelope = Envelope {
         version: Version::Version1 as i32,
-        transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
-        group_id: vec![0; 16],
+        transport_uid: random_message_id(),
+        group_id: Vec::new(),
         body: Some(envelope::Body::Discovery(DiscoveryPayload { packet })),
     };
     log::debug!(
@@ -719,10 +764,11 @@ pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
             && request.device.discovery_id == discovery_id
     });
     awaiting_key_package
-        || PENDING_INVITE_REQUESTS
-            .lock()
-            .iter()
-            .any(|request| request.group_id == group_id && request.discovery_id == discovery_id)
+        || OUTBOUND_INVITES.lock().values().any(|invite| {
+            invite.expires_at >= now
+                && invite.request.group_id == group_id
+                && invite.request.discovery_id == discovery_id
+        })
 }
 
 pub fn register_local_discovery_id(discovery_id: String) {
@@ -745,46 +791,18 @@ pub fn remove(discovery_id: &str) -> Option<NearbyDevice> {
     NEARBY_DEVICES.lock().remove(discovery_id)
 }
 
-pub fn request_invite_after_commit(request: NearbyInviteRequest) {
-    PENDING_INVITE_REQUESTS.lock().push(request);
-}
-
-pub fn commit_accepted(commit: &[u8]) -> Vec<NearbyInviteRequest> {
-    let mut pending = PENDING_INVITE_REQUESTS.lock();
-    let mut ready = Vec::new();
-    let mut index = 0;
-
-    while index < pending.len() {
-        if pending[index].commit == commit {
-            ready.push(pending.remove(index));
-        } else {
-            index += 1;
-        }
-    }
-
-    drop(pending);
-
+pub fn start_outbound_invite(request: NearbyInviteRequest) {
     let now = time::now_ts().seconds.max(0) as u64;
-    for request in &ready {
-        OUTBOUND_INVITES.lock().insert(
-            request.invite_id.clone(),
-            PendingOutboundInvite {
-                request: request.clone(),
-                expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
-                attempts: 1,
-                next_retry_at: now.saturating_add(OUTBOUND_INVITE_RETRY_DELAYS_SECONDS[0]),
-            },
-        );
-        publish_packet(discovery_packet::Body::Invite(request.to_proto()));
-    }
-
-    ready
-}
-
-pub fn discard_pending_invites(group_id: u128) {
-    PENDING_INVITE_REQUESTS
-        .lock()
-        .retain(|request| request.group_id != group_id);
+    OUTBOUND_INVITES.lock().insert(
+        request.invite_id.clone(),
+        PendingOutboundInvite {
+            request: request.clone(),
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+            attempts: 1,
+            next_retry_at: now.saturating_add(OUTBOUND_INVITE_RETRY_DELAYS_SECONDS[0]),
+        },
+    );
+    publish_packet(discovery_packet::Body::Invite(request.to_proto()));
 }
 
 pub fn stage_inbound_invite(request: NearbyInviteRequest) {
@@ -838,13 +856,28 @@ pub fn accept_inbound_invite(
     let request = take_inbound_invite(request_id)
         .ok_or_else(|| anyhow::anyhow!("inbound invite not found: {request_id}"))?;
 
+    match accept_invite(profile_store, &request) {
+        Ok(group_id) => Ok(group_id),
+        Err(error) => {
+            INBOUND_INVITES.lock().push(request);
+            Err(error)
+        }
+    }
+}
+
+pub fn accept_invite(
+    profile_store: &ProfileStoreHandle,
+    request: &NearbyInviteRequest,
+) -> anyhow::Result<u128> {
+    anyhow::ensure!(request.verify(), "nearby invite owner signature is invalid");
+
     let group_id = request.group_id;
 
     log::trace!(
         "Accepting inbound MLS invite group={} name=\"{}\" request={}",
         group::display_group_id(group_id),
         request.group_name,
-        request_id
+        request.request_id
     );
 
     let result = profile_store.edit(|profile| -> anyhow::Result<(u64, Identity)> {
@@ -858,11 +891,11 @@ pub fn accept_inbound_invite(
             );
         }
 
-        let local_member = GroupMember::from_identity(&profile.identity, MemberRole::Member);
+        let identity = profile.identity.clone();
         let local_group_id =
             profile
                 .groups
-                .add_with_id(group_id, request.group_name.clone(), &profile.identity);
+                .add_with_id(group_id, request.group_name.clone(), &identity);
 
         let joined = profile
             .groups
@@ -883,9 +916,9 @@ pub fn accept_inbound_invite(
         for member in request.members.values() {
             joined.add_or_update_member(member.clone());
         }
-        joined.add_or_update_member(local_member);
+        joined.activate_identity_member(&identity, MemberRole::Member);
 
-        Ok((state.epoch, profile.identity.clone()))
+        Ok((state.epoch, identity))
     });
 
     match result {
@@ -902,15 +935,12 @@ pub fn accept_inbound_invite(
                 true,
                 time::now_ts().seconds.max(0) as u64,
             );
+            publish_group_presence(&identity, group_id, time::now_ts().seconds.max(0) as u64);
 
             Ok(group_id)
         }
 
         Err(error) => {
-            // Put the invite back so a transient/profile/MLS failure does not
-            // permanently consume the user's invitation.
-            INBOUND_INVITES.lock().push(request);
-
             log::warn!(
                 "Failed to accept inbound MLS invite group={}: {}",
                 group::display_group_id(group_id),
@@ -967,8 +997,8 @@ mod tests {
         };
         let envelope = Envelope {
             version: Version::Version1 as i32,
-            transport_uid: vec![8; 16],
-            group_id: vec![0; 16],
+            transport_uid: vec![8; 8],
+            group_id: Vec::new(),
             body: Some(envelope::Body::Discovery(DiscoveryPayload {
                 packet: packet.encode_to_vec(),
             })),
@@ -1033,7 +1063,6 @@ mod tests {
         let (packet_size, envelope_size) =
             encoded_sizes(discovery_packet::Body::Announcement(DeviceAnnouncement {
                 discovery_id: device.discovery_id,
-                device_id: device.device_id,
                 display_name: device.display_name,
                 signing_public_key: device.signing_public_key.to_vec(),
                 encryption_public_key: device.encryption_public_key.to_vec(),
@@ -1046,8 +1075,40 @@ mod tests {
             "discovery packet={} envelope={}",
             packet_size, envelope_size
         );
-        assert!(packet_size <= 384);
-        assert!(envelope_size <= 430);
+        assert!(packet_size <= 300);
+        assert!(envelope_size <= 320);
+    }
+
+    #[test]
+    fn fallback_presence_envelope_stays_radio_small() {
+        let identity = Identity::generate();
+        let mut presence = WireGroupPresence {
+            group_id: 42_u128.to_be_bytes().to_vec(),
+            member_id: member_fingerprint(&identity.signing_public_key()).to_vec(),
+            observed_at: 700,
+            expires_at: 880,
+            signature: Vec::new(),
+        };
+        presence.signature = identity.sign_bytes(&presence_signing_bytes(&presence)).to_vec();
+        assert!(verify_group_presence(
+            &presence,
+            &identity.signing_public_key()
+        ));
+        let mut tampered = presence.clone();
+        tampered.expires_at += 1;
+        assert!(!verify_group_presence(
+            &tampered,
+            &identity.signing_public_key()
+        ));
+        let (packet_size, envelope_size) =
+            encoded_sizes(discovery_packet::Body::Presence(presence));
+
+        println!(
+            "fallback presence packet={} envelope={}",
+            packet_size, envelope_size
+        );
+        assert!(packet_size <= 128);
+        assert!(envelope_size <= 150);
     }
 
     #[test]

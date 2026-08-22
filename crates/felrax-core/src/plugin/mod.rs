@@ -9,9 +9,7 @@ use crate::{
     felrax_discovery::discovery_packet::Body,
     group::{GroupId, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
-    network::{
-        bus::{NetworkBus, PublishUpdate},
-    },
+    network::bus::{NetworkBus, PublishUpdate},
     profile::ProfileStoreHandle,
     time::{self, now_ts},
 };
@@ -590,12 +588,15 @@ impl PluginHost {
             PluginCommand::PublishMapObject { id, groups } => {
                 self.publish_map_object(&plugin_id, request_id, &capabilities, id, groups)?
             }
-            PluginCommand::SendNetworkEnvelope { data_base64 } => {
+            PluginCommand::SendNetworkEnvelope {
+                data_base64,
+                source,
+            } => {
                 require(&capabilities, capability::NETWORK_TRANSPORT)?;
                 let data = BASE64
                     .decode(data_base64)
                     .map_err(|error| plugin_error("invalidNetworkEnvelope", error.to_string()))?;
-                let ack = self.network.receive_bytes(&data);
+                let ack = self.network.receive_bytes(&data, source);
                 PluginResult::NetworkAck {
                     data_base64: BASE64.encode(ack),
                 }

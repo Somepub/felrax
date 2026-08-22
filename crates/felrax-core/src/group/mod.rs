@@ -149,6 +149,15 @@ impl Group {
         self.members.insert(member.device_id.clone(), member);
     }
 
+    pub fn activate_identity_member(&mut self, identity: &Identity, role: MemberRole) {
+        let device_id = identity.device_id();
+        let signing_public_key = identity.signing_public_key();
+        self.members.retain(|member_device_id, member| {
+            member_device_id == device_id || member.signing_public_key != signing_public_key
+        });
+        self.add_or_update_member(GroupMember::from_identity(identity, role));
+    }
+
     pub fn remove_member(
         &mut self,
         actor_device_id: &str,
@@ -284,5 +293,24 @@ mod tests {
             group.members[removed.device_id()].status,
             MemberStatus::Revoked
         );
+    }
+
+    #[test]
+    fn activating_identity_removes_stale_pending_alias() {
+        let owner = Identity::generate();
+        let joined = Identity::generate();
+        let mut group = Group::new("Alpha", &owner);
+        let mut pending = GroupMember::from_identity(&joined, MemberRole::Member);
+        pending.device_id = "stale-device-alias".to_owned();
+        pending.status = MemberStatus::Pending;
+        pending.invite_id = Some("invite".to_owned());
+        group.add_or_update_member(pending);
+
+        group.activate_identity_member(&joined, MemberRole::Member);
+
+        assert!(!group.members.contains_key("stale-device-alias"));
+        let member = &group.members[joined.device_id()];
+        assert_eq!(member.status, MemberStatus::Active);
+        assert_eq!(member.invite_id, None);
     }
 }

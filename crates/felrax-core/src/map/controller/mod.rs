@@ -6,14 +6,17 @@ mod input;
 mod network;
 
 use crate::{
-    diagnostics::{feature_kind, short_binary_id, short_id},
-    envelope::{EnvelopeBuilder, ReplayGuard, builder},
+    diagnostics::{feature_kind, short_id},
+    envelope::{EnvelopeBuilder, builder},
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, MlsMessageKind, StreamAnnounce,
         StreamTransport, WebRtcSignal, command::Cmd,
     },
-    group::{self, GroupId, discovery, display_group_id, mls},
+    group::{
+        self, GroupId, MemberStatus, discovery, display_group_id, mls,
+        presence::DEFAULT_PRESENCE_TTL_SECS,
+    },
     map::{
         LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
@@ -22,7 +25,8 @@ use crate::{
     },
     network::{
         bus::{PublishObserver, PublishPolicy, PublishUpdateKind},
-        publish, publish_tracked_with_policy, publish_with_policy,
+        mls_worker::{MlsWorkerHandle, OutboundMlsMessage, OutboundObjectUpdate},
+        publish,
     },
     platform::gps::{GpsLocation, GpsOrigin},
     profile::{Identity, ProfileHandle, ProfileStoreHandle},
@@ -34,7 +38,7 @@ pub use feature::FeatureReceiver;
 use galileo::Map;
 pub use gps::GpsReceiver;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, MaintenanceInput};
-pub use network::NetworkReceiver;
+pub use network::NetworkApplicationReceiver;
 use prost::Message as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -84,7 +88,7 @@ pub struct MapController {
     pub renderer: RendererHandle,
     pub profile: ProfileHandle,
     profile_store: ProfileStoreHandle,
-    replay_guard: ReplayGuard,
+    mls_worker: MlsWorkerHandle,
     last_pli_broadcast_at: Option<u64>,
     last_pli_origin: Option<GpsOrigin>,
     camera_stream_groups: Vec<GroupId>,
@@ -94,7 +98,7 @@ pub struct MapController {
 }
 
 impl MapController {
-    pub fn new(profile_store: ProfileStoreHandle) -> Self {
+    pub fn new(profile_store: ProfileStoreHandle, mls_worker: MlsWorkerHandle) -> Self {
         let profile = profile_store.profile();
         let local_map_store = LocalMapStore::open(profile_store.data_dir());
         Self {
@@ -102,7 +106,7 @@ impl MapController {
             renderer: RendererHandle::default(),
             profile,
             profile_store,
-            replay_guard: ReplayGuard::default(),
+            mls_worker,
             last_pli_broadcast_at: None,
             last_pli_origin: None,
             camera_stream_groups: Vec::new(),
@@ -110,6 +114,72 @@ impl MapController {
             local_restore: VecDeque::new(),
             pending_feature_removals: BTreeMap::new(),
         }
+    }
+
+    fn observe_group_member_activity(
+        &self,
+        group_id: GroupId,
+        device_id: &str,
+        signing_public_key: [u8; 32],
+        seen_at: u64,
+    ) -> Option<bool> {
+        let member_state = self
+            .profile
+            .read()
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+            .and_then(|group| group.members.get(device_id))
+            .map(|member| (member.status, member.signing_public_key))?;
+
+        if member_state.1 != signing_public_key || member_state.0 == MemberStatus::Revoked {
+            return None;
+        }
+
+        if member_state.0 == MemberStatus::Active {
+            if let Some(member) = self
+                .profile
+                .write()
+                .groups
+                .entries
+                .values_mut()
+                .find(|group| group.id == group_id)
+                .and_then(|group| group.members.get_mut(device_id))
+            {
+                member.last_seen = Some(seen_at);
+            }
+            return Some(false);
+        }
+
+        let invite_id = self.profile_store.edit(|profile| {
+            let member = profile
+                .groups
+                .entries
+                .values_mut()
+                .find(|group| group.id == group_id)
+                .and_then(|group| group.members.get_mut(device_id))?;
+            if member.status != MemberStatus::Pending
+                || member.signing_public_key != signing_public_key
+            {
+                return None;
+            }
+            let invite_id = member.invite_id.take();
+            member.status = MemberStatus::Active;
+            member.revoked_at = None;
+            member.last_seen = Some(seen_at);
+            Some(invite_id)
+        })?;
+
+        if let Some(invite_id) = invite_id {
+            discovery::complete_outbound_invite(&invite_id);
+        }
+        log::info!(
+            "Activated accepted group member group={} device={}",
+            display_group_id(group_id),
+            device_id
+        );
+        Some(true)
     }
 
     fn pli_report_due(&mut self, location: &GpsLocation) -> bool {
@@ -389,6 +459,34 @@ impl MapController {
         envelopes
     }
 
+    pub(crate) fn observe_outbound_completed(
+        &self,
+        updates: &[OutboundObjectUpdate],
+    ) -> ControllerResult {
+        let mut changed = BTreeSet::new();
+        {
+            let state = self.map_state.read();
+            let mut objects = state.object_info.write();
+            for update in updates {
+                if objects.get(&update.object_id).is_some() {
+                    objects.add_groups(
+                        &update.object_id,
+                        &[update.group_id],
+                        update.envelope_bytes,
+                    );
+                    changed.insert(update.object_id.clone());
+                }
+            }
+        }
+        for object_id in &changed {
+            self.persist_object(object_id);
+        }
+        ControllerResult {
+            map_changed: false,
+            ui_changed: !changed.is_empty(),
+        }
+    }
+
     pub fn broadcast_pli(&self, gps: &GpsLocation) -> usize {
         let groups = self
             .profile
@@ -398,6 +496,7 @@ impl MapController {
             .into_iter()
             .map(|group| group.id)
             .collect::<Vec<_>>();
+        discovery::observe_local_pli(&groups, now_ts().seconds.max(0) as u64);
         self.broadcast_to(&groups, |identity, group, sequence| {
             EnvelopeBuilder::pli_command(identity, group, sequence, gps)
         })
@@ -479,107 +578,55 @@ impl MapController {
         let identity = profile.identity.clone();
         drop(profile);
 
-        let started = web_time::Instant::now();
         let outbound = destinations
             .into_iter()
             .map(|(group, group_name, epoch)| {
-                let sequence = self.profile_store.next_sequence();
-                let content = build(&identity, group, sequence);
+                let content = build(&identity, group, 0);
                 let summary = command_log_summary(&content);
+                let object_id = command_object_id(&content, &identity.uid);
                 let policy = command_publish_policy(&content, group);
-                let plaintext = content.encode_to_vec();
                 (
-                    group, group_name, epoch, sequence, summary, policy, plaintext,
+                    group, group_name, epoch, summary, object_id, policy, content,
                 )
             })
             .collect::<Vec<_>>();
         if outbound.is_empty() {
             return 0;
         }
-        let group_count = outbound.len();
-
-        let transaction_started = web_time::Instant::now();
-        let encrypted = self.profile_store.edit(|profile| {
-            outbound
-                .iter()
-                .map(|(group, _, _, _, _, _, plaintext)| {
-                    let encryption_started = web_time::Instant::now();
-                    let result =
-                        mls::encrypt_application_message(&mut profile.identity, *group, plaintext);
-                    (result, encryption_started.elapsed())
-                })
-                .collect::<Vec<_>>()
-        });
-        let transaction_elapsed = transaction_started.elapsed();
-
-        let mut envelope_size = 0;
-        for (
-            (group, group_name, epoch, sequence, summary, policy, plaintext),
-            (encrypted, elapsed),
-        ) in outbound.into_iter().zip(encrypted)
-        {
-            let payload_size = plaintext.len();
-            if elapsed.as_millis() > 250 {
-                log::warn!(
-                    "APP TX slow stage=mls-encrypt group=\"{}\" elapsed={}ms",
-                    group_name,
-                    elapsed.as_millis()
-                );
-            }
-            match encrypted {
-                Ok(message) => {
-                    let envelope =
-                        EnvelopeBuilder::mls(group, MlsMessageKind::MlsApplication, epoch, message);
-                    envelope_size = envelope.encoded_len();
-                    log::debug!(
-                        "APP TX {} group=\"{}\" message={} sequence={} payload={}B env={}B",
+        let messages = outbound
+            .into_iter()
+            .map(
+                |(group_id, group_name, epoch, summary, object_id, policy, content)| {
+                    OutboundMlsMessage {
+                        group_id,
+                        group_name,
+                        epoch,
                         summary,
-                        group_name,
-                        short_binary_id(&envelope.transport_uid),
-                        sequence,
-                        payload_size,
-                        envelope_size
-                    );
-                    if let Some(publication) = publication {
-                        publish_tracked_with_policy(envelope, publication.clone(), group, policy);
-                    } else {
-                        publish_with_policy(envelope, policy);
+                        content,
+                        policy,
+                        publication: publication.cloned(),
+                        object_id,
                     }
-                }
-                Err(error) => {
-                    log::error!(
-                        "Failed to encrypt outbound message group=\"{}\": {}",
-                        group_name,
-                        error
+                },
+            )
+            .collect::<Vec<_>>();
+        let queued = messages.len();
+        if self.mls_worker.submit_outbound(messages) {
+            log::trace!("APP TX queued MLS batch groups={queued}");
+            0
+        } else {
+            if let Some(publication) = publication {
+                for group in groups {
+                    publication.update(
+                        *group,
+                        PublishUpdateKind::Failed {
+                            reason: "MLS worker queue is unavailable".to_owned(),
+                        },
                     );
-                    if let Some(publication) = publication {
-                        publication.update(
-                            group,
-                            PublishUpdateKind::Failed {
-                                reason: format!("MLS encryption failed: {error}"),
-                            },
-                        );
-                    }
                 }
             }
+            0
         }
-        let total_elapsed = started.elapsed();
-        if total_elapsed.as_millis() > 1_000 {
-            log::warn!(
-                "APP TX batch groups={} crypto+persist={}ms total={}ms",
-                group_count,
-                transaction_elapsed.as_millis(),
-                total_elapsed.as_millis()
-            );
-        } else {
-            log::debug!(
-                "APP TX batch groups={} crypto+persist={}ms total={}ms",
-                group_count,
-                transaction_elapsed.as_millis(),
-                total_elapsed.as_millis()
-            );
-        }
-        envelope_size
     }
 
     fn receive_discovery(
@@ -658,6 +705,7 @@ impl MapController {
                         &response.key_package,
                         &pending.device.device_id,
                     )?;
+                    let state = mls::apply_pending_commit(&mut profile.identity, group.id)?;
                     let welcome = bundle
                         .welcomes
                         .first()
@@ -676,8 +724,21 @@ impl MapController {
                         revoked_at: None,
                         last_seen: None,
                     };
-                    let mut members = group.members.clone();
-                    members.insert(invited_member.device_id.clone(), invited_member);
+                    let (group_name, owner_device_id, members) = {
+                        let group = profile
+                            .groups
+                            .entries
+                            .values_mut()
+                            .find(|group| group.id == pending.group_id)
+                            .ok_or_else(|| anyhow::anyhow!("group no longer exists"))?;
+                        group.key_epoch = state.epoch;
+                        group.add_or_update_member(invited_member);
+                        (
+                            group.name.clone(),
+                            group.owner_device_id.clone(),
+                            group.members.clone(),
+                        )
+                    };
                     let mut invite = discovery::NearbyInviteRequest {
                         request_id: invite_id.clone(),
                         invite_id,
@@ -685,8 +746,8 @@ impl MapController {
                         group_id: group.id,
                         commit: bundle.commit.clone(),
                         welcome,
-                        group_name: group.name.clone(),
-                        owner_device_id: group.owner_device_id.clone(),
+                        group_name,
+                        owner_device_id,
                         members,
                         sender_device_id: String::new(),
                         sender_signing_public_key: [0; 32],
@@ -698,15 +759,15 @@ impl MapController {
 
                 match result {
                     Ok((bundle, invite)) => {
-                        discovery::request_invite_after_commit(invite);
                         publish(EnvelopeBuilder::mls(
                             pending.group_id,
                             MlsMessageKind::MlsCommit,
                             bundle.epoch,
                             bundle.commit,
                         ));
-                        log::trace!(
-                            "Requested MLS invite after targeted key-package response group={} device={}",
+                        discovery::start_outbound_invite(invite);
+                        log::debug!(
+                            "Started MLS invite group={} device={}",
                             display_group_id(pending.group_id),
                             pending.device.device_id
                         );
@@ -772,11 +833,21 @@ impl MapController {
                 discovery::complete_outbound_invite(&decision.invite_id);
                 if should_remove_from_mls {
                     let removal = self.profile_store.edit(|profile| {
-                        mls::prepare_remove_member(
+                        let bundle = mls::prepare_remove_member(
                             &mut profile.identity,
                             group_id,
                             &decision.device_id,
-                        )
+                        )?;
+                        let state = mls::apply_pending_commit(&mut profile.identity, group_id)?;
+                        if let Some(group) = profile
+                            .groups
+                            .entries
+                            .values_mut()
+                            .find(|group| group.id == group_id)
+                        {
+                            group.key_epoch = state.epoch;
+                        }
+                        anyhow::Ok(bundle)
                     });
                     match removal {
                         Ok(bundle) => publish(EnvelopeBuilder::mls(
@@ -794,6 +865,69 @@ impl MapController {
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: changed,
+                })
+            }
+
+            discovery_packet::Body::Presence(presence) => {
+                let now = now_ts().seconds.max(0) as u64;
+                let Some(group_id) = group::decode_group_id(&presence.group_id) else {
+                    log::warn!("Dropping group presence with invalid group ID");
+                    return Ok(ControllerResult::unchanged());
+                };
+                let Ok(member_id): Result<[u8; 8], _> = presence.member_id.as_slice().try_into()
+                else {
+                    log::warn!("Dropping group presence with invalid member ID");
+                    return Ok(ControllerResult::unchanged());
+                };
+                if presence.observed_at > now.saturating_add(30)
+                    || presence.expires_at < now
+                    || presence.expires_at
+                        > presence
+                            .observed_at
+                            .saturating_add(DEFAULT_PRESENCE_TTL_SECS)
+                {
+                    log::warn!("Dropping invalid or expired group presence");
+                    return Ok(ControllerResult::unchanged());
+                }
+                let members = self
+                    .profile
+                    .read()
+                    .groups
+                    .entries
+                    .values()
+                    .find(|group| group.id == group_id)
+                    .map(|group| {
+                        group
+                            .members
+                            .values()
+                            .filter(|member| {
+                                member.status == MemberStatus::Active
+                                    && discovery::member_fingerprint(&member.signing_public_key)
+                                        == member_id
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let [member] = members.as_slice() else {
+                    log::warn!("Dropping group presence with unknown or ambiguous member ID");
+                    return Ok(ControllerResult::unchanged());
+                };
+                if !discovery::verify_group_presence(&presence, &member.signing_public_key) {
+                    log::warn!("Dropping group presence with invalid signature");
+                    return Ok(ControllerResult::unchanged());
+                }
+                let Some(ui_changed) = self.observe_group_member_activity(
+                    group_id,
+                    &member.device_id,
+                    member.signing_public_key,
+                    presence.observed_at,
+                ) else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed,
                 })
             }
 
@@ -975,18 +1109,10 @@ impl MapController {
                 })
             }
 
-            //
-            // Announcements are already registered by NetworkBus.
-            //
-            // Presence can continue being handled by the existing
-            // discovery/plugin path.
-            //
             discovery_packet::Body::Announcement(_) => Ok(ControllerResult {
                 map_changed: false,
                 ui_changed: true,
             }),
-
-            _ => Ok(ControllerResult::unchanged()),
         }
     }
 }
@@ -1075,6 +1201,22 @@ fn command_log_summary(content: &ApplicationContent) -> String {
             format!("action=move kind=feature object={}", short_id(&moved.uid))
         }
         None => "action=send kind=unknown".to_owned(),
+    }
+}
+
+fn command_object_id(content: &ApplicationContent, own_uid: &str) -> Option<String> {
+    match content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    {
+        Some(Cmd::AddFeature(add)) => add.feature.as_ref().map(|feature| feature.uid.clone()),
+        Some(Cmd::UpdateFeature(update)) => {
+            update.feature.as_ref().map(|feature| feature.uid.clone())
+        }
+        Some(Cmd::MoveFeature(moved)) => Some(moved.uid.clone()),
+        Some(Cmd::UpdatePli(_)) => Some(own_uid.to_owned()),
+        _ => None,
     }
 }
 

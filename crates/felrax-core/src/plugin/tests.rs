@@ -4,7 +4,10 @@ use crate::{
     felrax_message::{Ack, Dot, Envelope, Feature, Point, Version, envelope, feature},
     group::{Group, display_group_id},
     map::{MapController, MapObjectInfo, MapStateHandle},
-    network::bus::{NetworkBus, PublishDisposition, PublishUpdateKind},
+    network::{
+        bus::{NetworkBus, PublishDisposition, PublishUpdateKind},
+        mls_worker::MlsWorker,
+    },
     profile::{Identity, load_profile_store},
 };
 use std::{path::PathBuf, sync::Arc};
@@ -69,17 +72,31 @@ fn group_snapshot_does_not_serialize_secrets() {
     assert!(!json.contains("pin"));
 }
 
-fn test_host(capabilities: &[&str]) -> (Arc<PluginHost>, MapStateHandle, u64, PathBuf, Dispatcher) {
+fn test_host(
+    capabilities: &[&str],
+) -> (
+    Arc<PluginHost>,
+    MapStateHandle,
+    u64,
+    PathBuf,
+    Dispatcher,
+    MlsWorker,
+) {
     let directory =
         std::env::temp_dir().join(format!("felrax-plugin-test-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(&directory);
-    let dispatcher = Dispatcher::new(MapController::new(profile_store.clone()));
+    let network = Arc::new(NetworkBus::new());
+    let mls_worker = MlsWorker::start(profile_store.clone(), network.clone());
+    let dispatcher = Dispatcher::new(MapController::new(
+        profile_store.clone(),
+        mls_worker.handle(),
+    ));
     let map_state = dispatcher.map_state();
     let host = PluginHost::new(
         profile_store,
         map_state.clone(),
         dispatcher.handle(),
-        Arc::new(NetworkBus::new()),
+        network,
     );
     host.register_plugin(
         "test.plugin",
@@ -106,12 +123,13 @@ fn test_host(capabilities: &[&str]) -> (Arc<PluginHost>, MapStateHandle, u64, Pa
         response.session_id.unwrap(),
         directory,
         dispatcher,
+        mls_worker,
     )
 }
 
 #[test]
 fn group_changes_produce_ordered_secret_free_events() {
-    let (host, _, session_id, directory, _dispatcher) = test_host(&[
+    let (host, _, session_id, directory, _dispatcher, _mls_worker) = test_host(&[
         capability::GROUPS_READ,
         capability::GROUPS_CREATE,
         capability::GROUPS_CREDENTIALS_WRITE,
@@ -147,7 +165,7 @@ fn group_changes_produce_ordered_secret_free_events() {
 
 #[test]
 fn map_object_snapshot_and_events_include_plugin_owner_and_revision() {
-    let (host, map_state, session_id, directory, _dispatcher) =
+    let (host, map_state, session_id, directory, _dispatcher, _mls_worker) =
         test_host(&[capability::MAP_OBJECTS_READ]);
     assert!(
         host.handle(PluginRequestEnvelope {
@@ -196,7 +214,8 @@ fn map_object_snapshot_and_events_include_plugin_owner_and_revision() {
 
 #[test]
 fn ungranted_capability_is_rejected() {
-    let (host, _, session_id, directory, _dispatcher) = test_host(&[capability::GROUPS_READ]);
+    let (host, _, session_id, directory, _dispatcher, _mls_worker) =
+        test_host(&[capability::GROUPS_READ]);
     let response = host.handle(PluginRequestEnvelope {
         request_id: "denied".to_owned(),
         session_id: Some(session_id),
@@ -210,7 +229,7 @@ fn ungranted_capability_is_rejected() {
 
 #[test]
 fn heartbeat_and_poll_refresh_session_health() {
-    let (host, _, session_id, directory, _dispatcher) = test_host(&[]);
+    let (host, _, session_id, directory, _dispatcher, _mls_worker) = test_host(&[]);
     {
         let mut state = host.state.lock();
         let session = state.sessions.get_mut(&session_id).unwrap();
@@ -236,7 +255,7 @@ fn heartbeat_and_poll_refresh_session_health() {
 
 #[test]
 fn network_envelopes_bypass_ordinary_plugin_events() {
-    let (host, _, session_id, directory, _dispatcher) = test_host(&[
+    let (host, _, session_id, directory, _dispatcher, _mls_worker) = test_host(&[
         capability::NETWORK_TRANSPORT,
         capability::GROUPS_READ,
         capability::GROUPS_CREATE,
@@ -288,7 +307,8 @@ fn network_envelopes_bypass_ordinary_plugin_events() {
 
 #[test]
 fn waiting_plugin_event_wakes_for_network_data() {
-    let (host, _, session_id, directory, _dispatcher) = test_host(&[capability::NETWORK_TRANSPORT]);
+    let (host, _, session_id, directory, _dispatcher, _mls_worker) =
+        test_host(&[capability::NETWORK_TRANSPORT]);
     assert!(
         host.handle(PluginRequestEnvelope {
             request_id: "subscribe".to_owned(),
@@ -329,7 +349,8 @@ fn waiting_plugin_event_wakes_for_network_data() {
 
 #[test]
 fn reconnect_keeps_policy_and_drains_transport_outbox() {
-    let (host, _, session_id, directory, _dispatcher) = test_host(&[capability::NETWORK_TRANSPORT]);
+    let (host, _, session_id, directory, _dispatcher, _mls_worker) =
+        test_host(&[capability::NETWORK_TRANSPORT]);
     assert!(
         host.handle(PluginRequestEnvelope {
             request_id: "subscribe-old".to_owned(),
@@ -396,7 +417,7 @@ fn reconnect_keeps_policy_and_drains_transport_outbox() {
 
 #[test]
 fn reconnect_replaces_stale_session_and_wakes_the_active_session() {
-    let (host, _, old_session_id, directory, _dispatcher) =
+    let (host, _, old_session_id, directory, _dispatcher, _mls_worker) =
         test_host(&[capability::NETWORK_TRANSPORT]);
     assert!(
         host.handle(PluginRequestEnvelope {
@@ -467,7 +488,7 @@ fn reconnect_replaces_stale_session_and_wakes_the_active_session() {
 
 #[test]
 fn publish_returns_operation_id_and_emits_correlated_lifecycle_events() {
-    let (host, map_state, session_id, directory, _dispatcher) = test_host(&[
+    let (host, map_state, session_id, directory, _dispatcher, _mls_worker) = test_host(&[
         capability::MAP_OBJECTS_READ,
         capability::MAP_OBJECTS_WRITE_OWN,
         capability::MAP_OBJECTS_PUBLISH,

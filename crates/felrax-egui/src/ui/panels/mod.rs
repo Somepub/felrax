@@ -1,6 +1,7 @@
 mod feature_tools;
 mod groups;
 mod map_objects;
+mod network_monitor;
 mod object_info;
 mod plugins;
 mod settings;
@@ -17,6 +18,7 @@ pub(crate) use feature_tools::{add_map_action_color, paint_add_map_action_previe
 pub use groups::GroupsPanel;
 pub use map_objects::MapObjectsPanel;
 pub(crate) use map_objects::paint_object_preview;
+pub use network_monitor::NetworkMonitorPanel;
 pub use object_info::ObjectInfoPanel;
 pub use plugins::PluginsPanel;
 pub use settings::SettingsPanel;

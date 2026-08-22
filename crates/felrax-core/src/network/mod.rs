@@ -1,13 +1,14 @@
 use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
-    felrax_message::{Command, Envelope, MlsMessageKind},
-    group::{GroupId, mls},
+    felrax_message::{Command, Envelope},
+    group::GroupId,
+    network::{bus::PublishPolicy, mls_worker::OutboundMlsMessage},
     platform::{get_platform_context, try_get_platform_context},
     profile::ProfileStoreHandle,
 };
-use prost::Message as _;
-
 pub mod bus;
+pub mod mls_worker;
+pub mod monitor;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetworkError {
@@ -39,7 +40,6 @@ pub fn publish_group_command(
     group_id: GroupId,
     command: Command,
 ) -> anyhow::Result<()> {
-    let sequence = profile_store.next_sequence();
     let (identity, epoch) = {
         let profile = profile_store.profile();
         let profile = profile.read();
@@ -49,16 +49,28 @@ pub fn publish_group_command(
             .ok_or_else(|| anyhow::anyhow!("group is not enabled for sending"))?;
         (profile.identity.clone(), group.key_epoch)
     };
-    let content = EnvelopeBuilder::command(&identity, group_id, sequence, command);
-    let message = profile_store.edit(|profile| {
-        mls::encrypt_application_message(&mut profile.identity, group_id, &content.encode_to_vec())
-    })?;
-    publish(EnvelopeBuilder::mls(
-        group_id,
-        MlsMessageKind::MlsApplication,
-        epoch,
-        message,
-    ));
+    let content = EnvelopeBuilder::command(&identity, group_id, 0, command);
+    let queued = get_platform_context()
+        .mls_worker
+        .submit_outbound(vec![OutboundMlsMessage {
+            group_id,
+            group_name: profile_store
+                .profile()
+                .read()
+                .groups
+                .name_for_id(group_id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| group_id.to_string()),
+            epoch,
+            summary: "action=update kind=group-member".to_owned(),
+            content,
+            policy: PublishPolicy::default(),
+            publication: None,
+            object_id: None,
+        }]);
+    if !queued {
+        anyhow::bail!("MLS worker queue is unavailable");
+    }
     Ok(())
 }
 

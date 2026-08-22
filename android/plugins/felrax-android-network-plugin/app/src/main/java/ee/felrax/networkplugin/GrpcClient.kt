@@ -6,7 +6,7 @@ class GrpcClient(
     host: String,
     port: Int = 50051,
     cachePath: String,
-    listener: (FelraxMessage.Envelope) -> Unit,
+    listener: (FelraxMessage.Envelope, NetworkIngressSource) -> Unit,
     onStreamConnected: (Long) -> Unit = {},
     onStreamDisconnected: (Long) -> Unit = {}
 ) {
@@ -14,7 +14,10 @@ class GrpcClient(
         "$host:$port",
         cachePath,
         object : NativeNetworkEngine.Listener {
-            override fun onInbound(envelope: FelraxMessage.Envelope) = listener(envelope)
+            override fun onInbound(
+                envelope: FelraxMessage.Envelope,
+                source: NetworkIngressSource
+            ) = listener(envelope, source)
             override fun onConnected(generation: Long) = onStreamConnected(generation)
             override fun onDisconnected(generation: Long) = onStreamDisconnected(generation)
         }

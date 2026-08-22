@@ -6,7 +6,7 @@ use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{Command, GroupMemberRole, MlsMessageKind, SetGroupMemberRole, command::Cmd},
     group::{
-        GroupMember, MemberRole, MemberStatus,
+        MemberRole, MemberStatus,
         discovery::{self, NearbyDevice},
         display_group_id, mls,
         presence::GroupPresence,
@@ -182,14 +182,23 @@ impl PluginHost {
         require(capabilities, capability::GROUPS_CREDENTIALS_WRITE)?;
         let group_id = parse_group_id(&id)?;
         let updated = self.profile_store.edit(|profile| {
-            let group = profile
+            if !profile
                 .groups
                 .entries
                 .values()
-                .find(|group| group.id == group_id)?;
-            let group = group.clone();
+                .any(|group| group.id == group_id)
+            {
+                return None;
+            }
             let bundle = mls::prepare_epoch_update(&mut profile.identity, group_id).ok()?;
-            Some((group, bundle))
+            let state = mls::apply_pending_commit(&mut profile.identity, group_id).ok()?;
+            let group = profile
+                .groups
+                .entries
+                .values_mut()
+                .find(|group| group.id == group_id)?;
+            group.key_epoch = state.epoch;
+            Some((group.clone(), bundle))
         });
         let Some((updated, bundle)) = updated else {
             return Err(plugin_error("groupNotFound", "group does not exist"));
@@ -253,11 +262,17 @@ impl PluginHost {
             }
             let bundle =
                 mls::prepare_remove_member(&mut profile.identity, group_id, &device_id).ok()?;
+            let state = mls::apply_pending_commit(&mut profile.identity, group_id).ok()?;
             let group = profile
                 .groups
                 .entries
-                .values()
+                .values_mut()
                 .find(|group| group.id == group_id)?;
+            group.key_epoch = state.epoch;
+            if let Some(member) = group.members.get_mut(&device_id) {
+                member.status = MemberStatus::Revoked;
+                member.revoked_at = Some(time::now_ts().seconds.max(0) as u64);
+            }
             Some((group.clone(), bundle))
         });
         let Some((group, bundle)) = updated else {
@@ -394,41 +409,17 @@ impl PluginHost {
                 "nearby invite owner signature is invalid",
             ));
         }
-        let invite_id = request.invite_id.clone();
-        let invited_group_id = request.group_id;
-        let group = self.profile_store.edit(|profile| -> anyhow::Result<_> {
-            let state = mls::join_group(&mut profile.identity, &request.welcome)?;
-            if state.group_id != request.group_id {
-                anyhow::bail!("MLS Welcome Group ID does not match invite");
-            }
-            let id =
-                profile
-                    .groups
-                    .add_with_id(request.group_id, request.group_name, &profile.identity);
-            let group = profile
-                .groups
-                .entries
-                .values_mut()
-                .find(|group| group.id == id)
-                .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
-            group.key_epoch = state.epoch;
-            group.owner_device_id = request.owner_device_id;
-            group.members = request.members;
-            group.add_or_update_member(GroupMember::from_identity(
-                &profile.identity,
-                MemberRole::Member,
-            ));
-            Ok((group.clone(), profile.identity.clone()))
-        });
-        let (group, identity) =
-            group.map_err(|error| plugin_error("invalidInvite", error.to_string()))?;
-        discovery::publish_invite_decision(
-            &identity,
-            &invite_id,
-            invited_group_id,
-            true,
-            time::now_ts().seconds.max(0) as u64,
-        );
+        let group_id = discovery::accept_invite(&self.profile_store, &request)
+            .map_err(|error| plugin_error("invalidInvite", error.to_string()))?;
+        let profile = self.profile_store.profile();
+        let group = profile
+            .read()
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+            .cloned()
+            .ok_or_else(|| plugin_error("invalidInvite", "joined group was not created"))?;
         self.refresh_groups();
         Ok(PluginResult::Group {
             group: (&group).into(),

@@ -26,6 +26,10 @@ pub struct MapObjectInfo {
 }
 
 impl MapObjectInfo {
+    pub fn is_remote_feature(&self, own_uid: &str) -> bool {
+        self.sender_uid != own_uid && matches!(&self.payload, MapObjectPayload::Feature(_))
+    }
+
     pub fn position(&self) -> Option<(f64, f64)> {
         match &self.payload {
             MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
@@ -346,5 +350,29 @@ mod tests {
 
         store.remove("icon");
         assert_eq!(store.point_overlays().count(), 0);
+    }
+
+    #[test]
+    fn only_remote_features_are_persistently_hidden() {
+        let remote_feature = MapObjectInfo::feature(
+            Feature::default(),
+            1,
+            "remote".to_owned(),
+            vec![],
+            false,
+            0,
+        );
+        let remote_pli = MapObjectInfo::pli(
+            Pli::default(),
+            1,
+            "remote".to_owned(),
+            vec![],
+            false,
+            0,
+        );
+
+        assert!(remote_feature.is_remote_feature("local"));
+        assert!(!remote_feature.is_remote_feature("remote"));
+        assert!(!remote_pli.is_remote_feature("local"));
     }
 }

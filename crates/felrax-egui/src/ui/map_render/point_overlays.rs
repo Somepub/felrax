@@ -19,7 +19,7 @@ impl FelraxUi {
         let overlays = {
             let state = self.runtime.map_state();
             let state = state.read();
-            let hidden = state.hidden_object_uids.read();
+            let hidden = state.hidden_feature_uids.read();
             let objects = state.object_info.read();
             objects
                 .point_overlays()

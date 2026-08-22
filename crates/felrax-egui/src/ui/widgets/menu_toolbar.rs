@@ -1,13 +1,13 @@
 use crate::ui::components::tokens::*;
 use crate::ui::{
-    components::{ComponentIcons, UiIcon, UiTheme},
+    components::{ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme},
     platform::margin::safe_insets,
     state::{Panel, UiStateHandle},
     widget_margin::MapWidget,
 };
 use eframe::egui::{
-    self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Rect, Sense, Stroke, Ui, pos2,
-    vec2,
+    self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Popup, Rect, RectAlign, Sense,
+    Stroke, Ui, pos2, vec2,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +56,12 @@ const TOOLBAR: &[ToolbarItem] = &[
     },
 ];
 
+const MORE_MENU: &[ToolbarItem] = &[ToolbarItem {
+    panel: Panel::NetworkMonitor,
+    icon: UiIcon::Pulse,
+    label: "Network monitor",
+}];
+
 pub struct MenuToolbar {
     ui_state: UiStateHandle,
     #[cfg(not(target_arch = "wasm32"))]
@@ -88,8 +94,8 @@ impl ToolbarMetrics {
     }
 
     fn size(self) -> eframe::egui::Vec2 {
-        let item_count = TOOLBAR.len() as f32;
-        let gaps = TOOLBAR.len().saturating_sub(1) as f32;
+        let item_count = (TOOLBAR.len() + 1) as f32;
+        let gaps = TOOLBAR.len() as f32;
         let padding = f32::from(self.padding) * 2.0;
         vec2(
             self.button * item_count + self.gap * gaps + padding,
@@ -205,6 +211,72 @@ impl MenuToolbar {
                                     ui.add_space(metrics.gap);
                                 }
                             }
+
+                            ui.add_space(metrics.gap);
+                            let more_rect = ui
+                                .allocate_exact_size(
+                                    vec2(metrics.button, metrics.button),
+                                    Sense::hover(),
+                                )
+                                .0;
+                            let more_active = MORE_MENU
+                                .iter()
+                                .any(|item| active_panel == Some(item.panel));
+                            let more_response = ComponentButtons::button_response(
+                                ui,
+                                more_rect,
+                                theme,
+                                "",
+                                Id::new("menu_toolbar_more"),
+                                if more_active {
+                                    ButtonVariant::Selected
+                                } else {
+                                    ButtonVariant::Ghost
+                                },
+                                ButtonContent::IconOnly(UiIcon::DotsThree),
+                                true,
+                            )
+                            .on_hover_text("More");
+
+                            let popup_id = Id::new("menu_toolbar_more_popup");
+                            Popup::menu(&more_response)
+                                .id(popup_id)
+                                .align(RectAlign::BOTTOM_END)
+                                .width(220.0)
+                                .frame(
+                                    Frame::new()
+                                        .fill(theme.card)
+                                        .stroke(Stroke::new(SW, theme.border))
+                                        .corner_radius(CornerRadius::same(metrics.radius))
+                                        .inner_margin(Margin::same(6)),
+                                )
+                                .show(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    for item in MORE_MENU {
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            vec2(ui.available_width(), 38.0),
+                                            Sense::hover(),
+                                        );
+                                        let active = active_panel == Some(item.panel);
+                                        if ComponentButtons::button(
+                                            ui,
+                                            rect,
+                                            theme,
+                                            item.label,
+                                            popup_id.with(item.label),
+                                            if active {
+                                                ButtonVariant::Selected
+                                            } else {
+                                                ButtonVariant::Ghost
+                                            },
+                                            ButtonContent::IconLeading(item.icon),
+                                            true,
+                                        ) {
+                                            clicked_panel = Some(item.panel);
+                                            Popup::close_id(ui.ctx(), popup_id);
+                                        }
+                                    }
+                                });
                         });
                     });
             });

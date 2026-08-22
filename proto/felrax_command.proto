@@ -9,9 +9,9 @@ option java_outer_classname = "FelraxCommand";
 option java_package = "felrax_message";
 
 message ApplicationContent {
-  uint64 sent_at = 2;
-  uint64 sequence = 5;
-  Command command = 6;
+  uint64 sent_at = 1;
+  uint64 sequence = 2;
+  Command command = 3;
 }
 
 message Command {
@@ -19,13 +19,13 @@ message Command {
     AddFeature add_feature = 1;
     UpdateFeature update_feature = 2;
     RemoveFeatures remove_features = 3;
-    UpdatePli update_pli = 4;
-    SendChatMessage send_chat_message = 5;
-    SendPicture send_picture = 6;
-    UpdateStream update_stream = 7;
-    PublishWebRtcSignal publish_webrtc_signal = 8;
-    SetGroupMemberRole set_group_member_role = 9;
-    MoveFeature move_feature = 10;
+    MoveFeature move_feature = 4;
+    UpdatePli update_pli = 5;
+    SendChatMessage send_chat_message = 6;
+    SendPicture send_picture = 7;
+    UpdateStream update_stream = 8;
+    PublishWebRtcSignal publish_webrtc_signal = 9;
+    SetGroupMemberRole set_group_member_role = 10;
   }
 }
 

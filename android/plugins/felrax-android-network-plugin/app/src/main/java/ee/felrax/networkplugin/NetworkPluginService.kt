@@ -7,6 +7,7 @@ import android.os.IBinder
 import android.util.Base64
 import android.util.Log
 import ee.felrax.networkplugin.GrpcClient
+import ee.felrax.networkplugin.NetworkIngressSource
 import ee.felrax.networkplugin.compactLog
 import ee.felrax.networkplugin.shortLogId
 import ee.felrax.sdk.FelraxBusClient
@@ -117,28 +118,37 @@ class NetworkPluginService : Service() {
         Log.i(TAG, "Network transport registered with Plugin API")
     }
 
-    private fun handleInbound(envelope: FelraxMessage.Envelope) {
-        forwardToHost(envelope)
+    private fun handleInbound(
+        envelope: FelraxMessage.Envelope,
+        source: NetworkIngressSource
+    ) {
+        forwardToHost(envelope, source)
     }
 
-    private fun forwardToHost(envelope: FelraxMessage.Envelope) {
+    private fun forwardToHost(
+        envelope: FelraxMessage.Envelope,
+        source: NetworkIngressSource
+    ) {
         if (!(envelope.hasMls() || envelope.hasReplayStatus() || envelope.hasDiscovery())) return
         val api = pluginClient
         if (api == null) {
-            if (!envelope.hasReplayStatus()) queuePendingHost(envelope)
+            if (!envelope.hasReplayStatus()) queuePendingHost(envelope, source)
             return
         }
         try {
             Log.d(TAG, "PLUGIN→APP ${envelope.compactLog()}")
-            api.sendNetworkEnvelope(envelope.toByteArray())
+            api.sendNetworkEnvelope(envelope.toByteArray(), source.wireName)
         } catch (error: Throwable) {
             Log.w(TAG, "Host delivery failed message=${envelope.transportUid.shortLogId()}", error)
-            if (!envelope.hasReplayStatus()) queuePendingHost(envelope)
+            if (!envelope.hasReplayStatus()) queuePendingHost(envelope, source)
         }
     }
 
-    private fun queuePendingHost(envelope: FelraxMessage.Envelope) {
-        val result = pendingHost.addLast(envelope)
+    private fun queuePendingHost(
+        envelope: FelraxMessage.Envelope,
+        source: NetworkIngressSource
+    ) {
+        val result = pendingHost.addLast(envelope, source)
         when {
             !result.accepted -> Log.e(TAG, "Dropping oversized host-bound envelope")
             result.dropped > 0 -> Log.w(TAG, "Host queue dropped ${result.dropped} old envelope(s)")
@@ -147,15 +157,15 @@ class NetworkPluginService : Service() {
 
     private fun flushPendingHost() {
         while (true) {
-            val envelope = pendingHost.pollFirst() ?: return
+            val entry = pendingHost.pollFirst() ?: return
             val api = pluginClient ?: run {
-                queuePendingHost(envelope)
+                queuePendingHost(entry.envelope, entry.source)
                 return
             }
             try {
-                api.sendNetworkEnvelope(envelope.toByteArray())
+                api.sendNetworkEnvelope(entry.envelope.toByteArray(), entry.source.wireName)
             } catch (error: Throwable) {
-                queuePendingHost(envelope)
+                queuePendingHost(entry.envelope, entry.source)
                 Log.w(TAG, "Unable to flush host queue", error)
                 return
             }

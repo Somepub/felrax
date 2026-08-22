@@ -137,10 +137,12 @@ class FelraxPluginClient private constructor(
             JSONObject().put("id", id).put("groups", JSONArray(groups))
         ).getString("operationId")
 
-    fun sendNetworkEnvelope(bytes: ByteArray): ByteArray {
+    fun sendNetworkEnvelope(bytes: ByteArray, source: String): ByteArray {
         val result = request(
             "sendNetworkEnvelope",
-            JSONObject().put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            JSONObject()
+                .put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                .put("source", source)
         )
         return Base64.decode(result.getString("dataBase64"), Base64.NO_WRAP)
     }

@@ -1,5 +1,6 @@
 package com.felrax.networkplugin
 
+import ee.felrax.networkplugin.NetworkIngressSource
 import felrax_message.FelraxMessage
 import java.util.ArrayDeque
 
@@ -8,26 +9,31 @@ internal class BoundedEnvelopeQueue(
     private val maxItems: Int,
     private val maxBytes: Long
 ) {
-    private val entries = ArrayDeque<FelraxMessage.Envelope>()
+    data class Entry(
+        val envelope: FelraxMessage.Envelope,
+        val source: NetworkIngressSource
+    )
+
+    private val entries = ArrayDeque<Entry>()
     private var retainedBytes = 0L
 
     @Synchronized
-    fun addLast(envelope: FelraxMessage.Envelope): AddResult =
-        add(envelope, atFront = false)
+    fun addLast(envelope: FelraxMessage.Envelope, source: NetworkIngressSource): AddResult =
+        add(Entry(envelope, source), atFront = false)
 
     @Synchronized
-    fun addFirst(envelope: FelraxMessage.Envelope): AddResult =
-        add(envelope, atFront = true)
+    fun addFirst(envelope: FelraxMessage.Envelope, source: NetworkIngressSource): AddResult =
+        add(Entry(envelope, source), atFront = true)
 
     @Synchronized
-    fun pollFirst(): FelraxMessage.Envelope? {
-        val envelope = entries.pollFirst() ?: return null
-        retainedBytes -= envelope.serializedSize.toLong()
-        return envelope
+    fun pollFirst(): Entry? {
+        val entry = entries.pollFirst() ?: return null
+        retainedBytes -= entry.envelope.serializedSize.toLong()
+        return entry
     }
 
     @Synchronized
-    fun drain(): List<FelraxMessage.Envelope> = buildList(entries.size) {
+    fun drain(): List<Entry> = buildList(entries.size) {
         while (true) add(pollFirst() ?: break)
     }
 
@@ -44,10 +50,10 @@ internal class BoundedEnvelopeQueue(
     fun size(): Int = entries.size
 
     private fun add(
-        envelope: FelraxMessage.Envelope,
+        entry: Entry,
         atFront: Boolean
     ): AddResult {
-        val envelopeBytes = envelope.serializedSize.toLong()
+        val envelopeBytes = entry.envelope.serializedSize.toLong()
         if (envelopeBytes > maxBytes) return AddResult(accepted = false, dropped = 0)
 
         var dropped = 0
@@ -56,11 +62,11 @@ internal class BoundedEnvelopeQueue(
             (entries.size >= maxItems || retainedBytes + envelopeBytes > maxBytes)
         ) {
             val removed = if (atFront) entries.removeLast() else entries.removeFirst()
-            retainedBytes -= removed.serializedSize.toLong()
+            retainedBytes -= removed.envelope.serializedSize.toLong()
             dropped += 1
         }
 
-        if (atFront) entries.addFirst(envelope) else entries.addLast(envelope)
+        if (atFront) entries.addFirst(entry) else entries.addLast(entry)
         retainedBytes += envelopeBytes
         return AddResult(accepted = true, dropped = dropped)
     }

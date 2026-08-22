@@ -66,6 +66,8 @@ pub enum UiIcon {
     ShieldCheck,
     WifiHigh,
     UserPlus,
+    DotsThree,
+    Pulse,
 }
 
 impl UiIcon {
@@ -129,6 +131,8 @@ impl UiIcon {
             Self::ShieldCheck => icons::SHIELD_CHECK.regular(),
             Self::WifiHigh => icons::WIFI_HIGH.regular(),
             Self::UserPlus => icons::USER_PLUS.regular(),
+            Self::DotsThree => icons::DOTS_THREE.regular(),
+            Self::Pulse => icons::PULSE.regular(),
         }
     }
 }

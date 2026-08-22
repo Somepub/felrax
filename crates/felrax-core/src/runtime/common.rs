@@ -1,8 +1,9 @@
 use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
-use crate::felrax_message::{MlsMessageKind, envelope::Body};
+use crate::felrax_message::{Envelope, MlsMessageKind, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
 use crate::map::{ControllerResult, MapError};
+use crate::network::mls_worker::MlsWorkerResult;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
 use std::collections::HashSet;
@@ -12,6 +13,7 @@ use web_time::Instant;
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const LOCATION_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
 const NETWORK_DRAIN_BUDGET: usize = 64;
+const MLS_RESULT_DRAIN_BUDGET: usize = 64;
 const DISPATCH_BUDGET: usize = 64;
 const LOCAL_RESTORE_BUDGET: usize = 64;
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
@@ -22,7 +24,9 @@ pub(crate) fn process_runtime_once(
     shared: &RuntimeShared,
 ) {
     platform.context.plugins.maintain();
+    platform.mls_worker.pump();
     let network_remaining = drain_network_into_dispatcher(platform);
+    let mls_results_remaining = drain_mls_results_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
 
     let pli_maintenance_due = {
@@ -110,6 +114,8 @@ pub(crate) fn process_runtime_once(
     }
 
     if network_remaining
+        || mls_results_remaining
+        || platform.mls_worker.has_results()
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
     {
@@ -147,6 +153,23 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             );
             continue;
         }
+        if matches!(env.body, Some(Body::Discovery(_))) {
+            platform.mls_worker.barrier();
+            match platform.dispatcher.process_network_control(env) {
+                Ok(result) if result.ui_changed || result.map_changed => {
+                    dispatcher.dispatch(DispatcherEvent::ProfileChanged);
+                }
+                Ok(_) => {}
+                Err(error) => log::error!("Runtime network control error: {error}"),
+            }
+            break;
+        }
+        if matches!(env.body, Some(Body::Mls(_))) {
+            if !platform.mls_worker.handle().submit_inbound(env) {
+                log::error!("Runtime failed to queue inbound MLS message");
+            }
+            continue;
+        }
         log::trace!(
             "Runtime draining network message={} body={}",
             short_binary_id(&env.transport_uid),
@@ -159,24 +182,35 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
         );
 
-        let group_state_barrier = matches!(
-            env.body.as_ref(),
-            Some(Body::Mls(payload))
-                if matches!(
-                    MlsMessageKind::try_from(payload.kind).ok(),
-                    Some(MlsMessageKind::MlsCommit | MlsMessageKind::MlsWelcome)
-                )
-        );
-        dispatcher.dispatch(DispatcherEvent::Network(env));
-        if group_state_barrier {
-            break;
-        }
+        dispatcher.dispatch(DispatcherEvent::NetworkControl(env));
     }
     platform.context.network.has_inbound()
 }
 
+fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
+    let dispatcher = platform.dispatcher.handle();
+    for _ in 0..MLS_RESULT_DRAIN_BUDGET {
+        let Some(result) = platform.mls_worker.try_recv() else {
+            return false;
+        };
+        let event = match result {
+            MlsWorkerResult::Application(application) => {
+                DispatcherEvent::MlsApplication(application)
+            }
+            MlsWorkerResult::ProfileChanged => DispatcherEvent::ProfileChanged,
+            MlsWorkerResult::OutboundCompleted(updates) => {
+                DispatcherEvent::OutboundCompleted(updates)
+            }
+        };
+        if !dispatcher.dispatch(event) {
+            log::error!("Runtime failed to queue MLS worker result");
+        }
+    }
+    platform.mls_worker.has_results()
+}
+
 fn should_dispatch_network(
-    envelope: &crate::felrax_message::Envelope,
+    envelope: &Envelope,
     known_groups: &HashSet<GroupId>,
     receive_groups: &HashSet<GroupId>,
 ) -> bool {
