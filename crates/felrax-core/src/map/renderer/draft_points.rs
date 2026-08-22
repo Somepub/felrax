@@ -1,14 +1,14 @@
+use crate::map::{
+    MapSymbolSize,
+    renderer::{
+        layers::{DrawLayer, LayerRegistry},
+        shape::{ShapeFeature, ShapeStyle},
+    },
+};
+#[cfg(feature = "milgraphics")]
 use crate::{
     felrax_message::{Feature, MilGraphic, Point, feature::Geom as FeatureGeom},
-    map::{
-        MapSymbolSize,
-        feature::ShapeFeatureBuilder,
-        renderer::{
-            layers::{DrawLayer, LayerRegistry},
-            shape::{ShapeFeature, ShapeStyle},
-        },
-        web_mercator_to_lat_lon,
-    },
+    map::{feature::ShapeFeatureBuilder, web_mercator_to_lat_lon},
 };
 use galileo::{Map, layer::FeatureId};
 use galileo_types::{cartesian::Point2, geometry::Geom};
@@ -26,7 +26,7 @@ impl DraftPointRenderer {
         map: &mut Map,
         layers: &mut LayerRegistry,
         points: Vec<Point2>,
-        draft_sidc: Option<&str>,
+        _draft_sidc: Option<&str>,
         _draft_label: Option<&str>,
         _draft_stroke: Option<&str>,
         _draft_fill: Option<&str>,
@@ -44,7 +44,10 @@ impl DraftPointRenderer {
 
         // Use the exact feature conversion used after Finish. This keeps the draft
         // WYSIWYG and applies the map-Y/SVG-Y conversion exactly once.
-        let graphic_entry = draft_sidc.and_then(|sidc| build_draft_milgraphic(map, &points, sidc));
+        #[cfg(feature = "milgraphics")]
+        let graphic_entry = _draft_sidc.and_then(|sidc| build_draft_milgraphic(map, &points, sidc));
+        #[cfg(not(feature = "milgraphics"))]
+        let graphic_entry: Option<ShapeFeature> = None;
 
         {
             let mut layer_write = preview_layer.write();
@@ -109,6 +112,7 @@ impl DraftPointRenderer {
     }
 }
 
+#[cfg(feature = "milgraphics")]
 fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<ShapeFeature> {
     let control_points = points
         .iter()
@@ -132,7 +136,7 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
     .ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "milgraphics"))]
 mod tests {
     use super::*;
     use galileo::MapBuilder;

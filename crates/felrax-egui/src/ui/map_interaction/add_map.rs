@@ -13,14 +13,18 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     envelope::EnvelopeBuilder,
     felrax_message::{
-        MilGraphic as FeatureMilGraphic, MilSymbol as FeatureMilSymbol,
-        PhosphorIcon as FeaturePhosphorIcon, Point as FeaturePoint, Rgba, Style,
+        MilSymbol as FeatureMilSymbol, PhosphorIcon as FeaturePhosphorIcon, Rgba, Style,
         feature::Geom as FeatureGeom,
     },
     map::{
-        DrawMode, FeatureInput, GraphicMode, InteractionInput, MapClickContext, MapFocusViewport,
-        MapSymbolSize, MarkerStateHandle, focus_map_position, lat_lon_to_web_mercator,
+        DrawMode, FeatureInput, InteractionInput, MapClickContext, MapFocusViewport, MapSymbolSize,
+        MarkerStateHandle, focus_map_position, lat_lon_to_web_mercator,
     },
+};
+#[cfg(feature = "milgraphics")]
+use felrax_core::{
+    felrax_message::{MilGraphic as FeatureMilGraphic, Point as FeaturePoint},
+    map::GraphicMode,
     milgraphics::GraphicSidc,
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
@@ -290,6 +294,7 @@ impl FelraxUi {
                 menu.show_marker_selection = false;
                 menu.show_draw_selection = true;
             }
+            #[cfg(feature = "milgraphics")]
             AddMapAction::MilGraphicPreset {
                 sidc,
                 label,
@@ -446,6 +451,7 @@ fn quick_feature_style(rgba: [u8; 4], fill: bool, stroke_width: f32) -> Style {
     }
 }
 
+#[cfg(feature = "milgraphics")]
 fn graphic_sidc_from_code(sidc: &str) -> Option<GraphicSidc> {
     GraphicSidc::from_code(sidc)
 }

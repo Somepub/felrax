@@ -6,10 +6,9 @@ use crate::ui::components::{
 use crate::ui::widgets::AddMapAction;
 use eframe::egui::{Id, ScrollArea, Sense, Stroke, Ui, color_picker, vec2};
 use egui_phosphor_icons::Icon;
-use felrax_core::{
-    map::{MarkerLabelSize, MarkerMode},
-    milgraphics::GraphicSidc,
-};
+use felrax_core::map::{MarkerLabelSize, MarkerMode};
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
 use std::sync::OnceLock;
 
 impl FeatureToolsPanel {
@@ -89,11 +88,13 @@ impl FeatureToolsPanel {
             });
         });
 
-        ui.add_space(22.0);
-
-        self.section(ui, theme, "TACTICAL POINTS", |this, ui| {
-            this.graphic_grid(ui, GraphicSidc::all_points(), this.active_graphic(), theme);
-        });
+        #[cfg(feature = "milgraphics")]
+        {
+            ui.add_space(22.0);
+            self.section(ui, theme, "TACTICAL POINTS", |this, ui| {
+                this.graphic_grid(ui, GraphicSidc::all_points(), this.active_graphic(), theme);
+            });
+        }
 
         let active_mode = self.marker_meta.read().mode;
         if active_mode != MarkerMode::None {
@@ -109,7 +110,11 @@ impl FeatureToolsPanel {
                 MarkerMode::PhosphorIcon => self.phosphor_icon_options(ui, theme),
                 MarkerMode::None => {}
             }
-            self.scroll_to_options_if_requested(ui, options_start);
+            if active_mode == MarkerMode::MilSymbol {
+                self.scroll_to_milsymbol_options_if_requested(ui, options_start);
+            } else {
+                self.scroll_to_options_if_requested(ui, options_start);
+            }
         }
     }
 

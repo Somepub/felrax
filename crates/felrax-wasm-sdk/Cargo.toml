@@ -6,6 +6,9 @@ edition.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 
 [dependencies]
 galileo = { workspace = true }

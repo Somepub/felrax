@@ -7,6 +7,7 @@ edition.workspace = true
 android-preview = ["felrax-core/android-preview"]
 dev-group = ["felrax-core/dev-group"]
 hotreload = ["dep:dioxus-devtools", "dep:subsecond"]
+milgraphics = ["felrax-core/milgraphics"]
 
 [dependencies]
 galileo = { workspace = true }

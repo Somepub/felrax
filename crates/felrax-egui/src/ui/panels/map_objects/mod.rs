@@ -14,18 +14,22 @@ use eframe::egui::{
     Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Pos2, Rect, RichText,
     Sense, Shape, Stroke, TextEdit, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
+#[cfg(feature = "milgraphics")]
+use felrax_core::map::lat_lon_to_web_mercator;
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions};
 use felrax_core::{
     felrax_message::{MilSymbol as FeatureMilSymbol, feature::Geom},
     map::{
         MapFocusViewport, MapObjectInfo, MapObjectLayer, MapObjectPayload, focus_map_object,
-        lat_lon_to_web_mercator, rasterize_symbol_rgba,
+        rasterize_symbol_rgba,
     },
-    milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
     runtime::RuntimeHandle,
     time::format_device_last_report,
 };
 use galileo_egui::EguiMapState;
+#[cfg(feature = "milgraphics")]
 use galileo_types::cartesian::CartesianPoint2d as _;
 use layers::*;
 use preview::paint_layer_text;

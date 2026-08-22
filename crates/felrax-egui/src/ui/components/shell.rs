@@ -57,6 +57,199 @@ pub struct PanelShell {
     footer_h: f32,
 }
 
+pub(crate) struct PanelHeaderSpec<'a> {
+    pub id: Id,
+    pub title: &'a str,
+    pub title_badge: &'a str,
+    pub subtitle: &'a str,
+    pub icon: UiIcon,
+    pub close_button: bool,
+    pub labeled_close_button: bool,
+    pub actions_width: f32,
+}
+
+pub(crate) fn show_panel_header<H>(
+    ui: &mut Ui,
+    rect: Rect,
+    theme: UiTheme,
+    spec: PanelHeaderSpec<'_>,
+    add_header_actions: Option<H>,
+) -> bool
+where
+    H: FnOnce(&mut Ui, UiTheme),
+{
+    #[cfg(any(target_os = "android", feature = "android-preview"))]
+    let (icon_box, icon_size, close_size) = (28.0, 13.0, 32.0);
+    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+    let (icon_box, icon_size, close_size) = (ICON_BOX, HEADER_ICON, 36.0);
+
+    let mut header_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Min)),
+    );
+
+    header_ui.painter().rect_filled(rect, 0.0, theme.header);
+    header_ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(SW, theme.border_soft),
+    );
+
+    let icon_rect = Rect::from_min_size(
+        pos2(rect.left() + S16, rect.center().y - icon_box / 2.0),
+        vec2(icon_box, icon_box),
+    );
+    header_ui
+        .painter()
+        .rect_filled(icon_rect, R8, theme.primary_soft);
+    header_ui.painter().rect_stroke(
+        icon_rect,
+        R8,
+        Stroke::new(SW, theme.border),
+        eframe::egui::StrokeKind::Inside,
+    );
+    phosphor_icon(
+        &mut header_ui,
+        icon_rect.center(),
+        spec.icon,
+        theme.text,
+        icon_size,
+    );
+
+    let has_header_actions = add_header_actions.is_some();
+    let title_y = if spec.subtitle.is_empty() {
+        rect.center().y
+    } else {
+        rect.center().y - 8.0
+    };
+    let actions_right = if spec.close_button {
+        rect.right() - 58.0
+    } else {
+        rect.right() - 12.0
+    };
+    let actions_width = spec.actions_width.min((rect.width() - 150.0).max(0.0));
+    let title_right = if has_header_actions {
+        actions_right - actions_width - 8.0
+    } else if spec.close_button {
+        rect.right() - close_size - S16 - S8
+    } else {
+        rect.right() - S16
+    };
+    let title_clip = Rect::from_min_max(
+        pos2(icon_rect.right() + S10, rect.top()),
+        pos2(title_right.max(icon_rect.right() + S10), rect.bottom()),
+    );
+    let title_painter = header_ui.painter().with_clip_rect(title_clip);
+    title_painter.text(
+        pos2(icon_rect.right() + S10, title_y),
+        Align2::LEFT_CENTER,
+        spec.title,
+        FontId::proportional(FHEADER),
+        theme.text,
+    );
+
+    if !spec.title_badge.is_empty() {
+        let title_width = header_ui
+            .painter()
+            .layout_no_wrap(
+                spec.title.to_owned(),
+                FontId::proportional(FHEADER),
+                theme.text,
+            )
+            .size()
+            .x;
+        let badge_text_width = header_ui
+            .painter()
+            .layout_no_wrap(
+                spec.title_badge.to_owned(),
+                FontId::proportional(F9),
+                theme.primary,
+            )
+            .size()
+            .x;
+        let badge_rect = Rect::from_center_size(
+            pos2(
+                icon_rect.right() + S10 + title_width + S8 + badge_text_width * 0.5 + S6,
+                title_y,
+            ),
+            vec2(badge_text_width + S12, 18.0),
+        );
+        if badge_rect.right() <= title_clip.right() {
+            title_painter.rect_filled(badge_rect, R8, theme.primary_soft);
+            title_painter.text(
+                badge_rect.center(),
+                Align2::CENTER_CENTER,
+                spec.title_badge,
+                FontId::proportional(F9),
+                theme.primary,
+            );
+        }
+    }
+
+    if !spec.subtitle.is_empty() {
+        title_painter.text(
+            pos2(icon_rect.right() + S10, rect.center().y + 10.0),
+            Align2::LEFT_CENTER,
+            spec.subtitle,
+            FontId::proportional(FS),
+            theme.text_muted,
+        );
+    }
+
+    if let Some(add_header_actions) = add_header_actions {
+        let actions_rect = Rect::from_min_max(
+            pos2(actions_right - actions_width, rect.top()),
+            pos2(actions_right, rect.bottom()),
+        );
+        let mut actions_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(actions_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        add_header_actions(&mut actions_ui, theme);
+    }
+
+    if !spec.close_button {
+        return false;
+    }
+
+    let close_width = if spec.labeled_close_button {
+        74.0
+    } else {
+        close_size
+    };
+    let close_rect = Rect::from_min_size(
+        pos2(
+            rect.right() - close_width - S16,
+            rect.center().y - close_size / 2.0,
+        ),
+        vec2(close_width, close_size),
+    );
+
+    if spec.labeled_close_button {
+        ComponentButtons::toolbar_button(
+            &mut header_ui,
+            close_rect,
+            theme,
+            UiIcon::Close,
+            "Close",
+            spec.id.with("close"),
+        )
+    } else {
+        ComponentButtons::button(
+            &mut header_ui,
+            close_rect,
+            theme,
+            "",
+            spec.id.with("close"),
+            super::ButtonVariant::Secondary,
+            super::ButtonContent::IconOnly(UiIcon::Close),
+            true,
+        )
+    }
+}
+
 impl PanelShell {
     pub fn new(id: impl std::hash::Hash) -> Self {
         Self {
@@ -243,29 +436,22 @@ impl PanelShell {
                     pos2(full.right(), footer_rect.top()),
                 );
 
-                let has_header_actions = add_header_actions.is_some();
-                response.close_clicked =
-                    self.paint_header(ui, header_rect, theme, has_header_actions);
-
-                if let Some(add_header_actions) = add_header_actions {
-                    let right = if self.close_button {
-                        header_rect.right() - 58.0
-                    } else {
-                        header_rect.right() - 12.0
-                    };
-                    let available_width = (header_rect.width() - 150.0).max(0.0);
-                    let actions_width = self.header_actions_width.min(available_width);
-                    let actions_rect = Rect::from_min_max(
-                        pos2(right - actions_width, header_rect.top()),
-                        pos2(right, header_rect.bottom()),
-                    );
-                    let mut actions_ui = ui.new_child(
-                        UiBuilder::new()
-                            .max_rect(actions_rect)
-                            .layout(Layout::right_to_left(Align::Center)),
-                    );
-                    add_header_actions(&mut actions_ui, theme);
-                }
+                response.close_clicked = show_panel_header(
+                    ui,
+                    header_rect,
+                    theme,
+                    PanelHeaderSpec {
+                        id: self.id,
+                        title: &self.title,
+                        title_badge: &self.title_badge,
+                        subtitle: &self.subtitle,
+                        icon: self.icon,
+                        close_button: self.close_button,
+                        labeled_close_button: self.labeled_close_button,
+                        actions_width: self.header_actions_width,
+                    },
+                    add_header_actions,
+                );
 
                 self.show_body(ui, content_rect, theme, add_body);
 
@@ -275,177 +461,6 @@ impl PanelShell {
             });
 
         response
-    }
-
-    fn paint_header(
-        &self,
-        ui: &mut Ui,
-        rect: Rect,
-        theme: UiTheme,
-        has_header_actions: bool,
-    ) -> bool {
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let (icon_box, icon_size, close_size) = (28.0, 13.0, 32.0);
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let (icon_box, icon_size, close_size) = (ICON_BOX, HEADER_ICON, 36.0);
-
-        let mut header_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(rect)
-                .layout(Layout::left_to_right(Align::Min)),
-        );
-
-        header_ui.painter().rect_filled(rect, 0.0, theme.header);
-
-        header_ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 0.5,
-            Stroke::new(SW, theme.border_soft),
-        );
-
-        let icon_rect = Rect::from_min_size(
-            pos2(rect.left() + S16, rect.center().y - icon_box / 2.0),
-            vec2(icon_box, icon_box),
-        );
-
-        header_ui
-            .painter()
-            .rect_filled(icon_rect, R8, theme.primary_soft);
-
-        header_ui.painter().rect_stroke(
-            icon_rect,
-            R8,
-            Stroke::new(SW, theme.border),
-            eframe::egui::StrokeKind::Inside,
-        );
-
-        phosphor_icon(
-            &mut header_ui,
-            icon_rect.center(),
-            self.icon,
-            theme.text,
-            icon_size,
-        );
-
-        let title_y = if self.subtitle.is_empty() {
-            rect.center().y
-        } else {
-            rect.center().y - 8.0
-        };
-
-        let actions_right = if self.close_button {
-            rect.right() - 58.0
-        } else {
-            rect.right() - 12.0
-        };
-        let title_right = if has_header_actions {
-            let available_width = (rect.width() - 150.0).max(0.0);
-            actions_right - self.header_actions_width.min(available_width) - 8.0
-        } else if self.close_button {
-            rect.right() - close_size - S16 - S8
-        } else {
-            rect.right() - S16
-        };
-        let title_clip = Rect::from_min_max(
-            pos2(icon_rect.right() + S10, rect.top()),
-            pos2(title_right.max(icon_rect.right() + S10), rect.bottom()),
-        );
-        let title_painter = header_ui.painter().with_clip_rect(title_clip);
-
-        title_painter.text(
-            pos2(icon_rect.right() + S10, title_y),
-            Align2::LEFT_CENTER,
-            &self.title,
-            FontId::proportional(FHEADER),
-            theme.text,
-        );
-
-        if !self.title_badge.is_empty() {
-            let title_width = header_ui
-                .painter()
-                .layout_no_wrap(
-                    self.title.clone(),
-                    FontId::proportional(FHEADER),
-                    theme.text,
-                )
-                .size()
-                .x;
-            let badge_text_width = header_ui
-                .painter()
-                .layout_no_wrap(
-                    self.title_badge.clone(),
-                    FontId::proportional(F9),
-                    theme.primary,
-                )
-                .size()
-                .x;
-            let badge_rect = Rect::from_center_size(
-                pos2(
-                    icon_rect.right() + S10 + title_width + S8 + badge_text_width * 0.5 + S6,
-                    title_y,
-                ),
-                vec2(badge_text_width + S12, 18.0),
-            );
-            if badge_rect.right() <= title_clip.right() {
-                title_painter.rect_filled(badge_rect, R8, theme.primary_soft);
-                title_painter.text(
-                    badge_rect.center(),
-                    Align2::CENTER_CENTER,
-                    &self.title_badge,
-                    FontId::proportional(F9),
-                    theme.primary,
-                );
-            }
-        }
-
-        if !self.subtitle.is_empty() {
-            title_painter.text(
-                pos2(icon_rect.right() + S10, rect.center().y + 10.0),
-                Align2::LEFT_CENTER,
-                &self.subtitle,
-                FontId::proportional(FS),
-                theme.text_muted,
-            );
-        }
-
-        if !self.close_button {
-            return false;
-        }
-
-        let close_width = if self.labeled_close_button {
-            74.0
-        } else {
-            close_size
-        };
-        let close_rect = Rect::from_min_size(
-            pos2(
-                rect.right() - close_width - S16,
-                rect.center().y - close_size / 2.0,
-            ),
-            vec2(close_width, close_size),
-        );
-
-        if self.labeled_close_button {
-            ComponentButtons::toolbar_button(
-                &mut header_ui,
-                close_rect,
-                theme,
-                UiIcon::Close,
-                "Close",
-                self.id.with("close"),
-            )
-        } else {
-            ComponentButtons::button(
-                &mut header_ui,
-                close_rect,
-                theme,
-                "",
-                self.id.with("close"),
-                super::ButtonVariant::Secondary,
-                super::ButtonContent::IconOnly(UiIcon::Close),
-                true,
-            )
-        }
     }
 
     fn show_body(

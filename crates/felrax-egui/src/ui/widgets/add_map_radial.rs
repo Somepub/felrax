@@ -40,6 +40,7 @@ pub enum AddMapAction {
         fill: bool,
         stroke_width: f32,
     },
+    #[cfg(feature = "milgraphics")]
     MilGraphicPreset {
         sidc: String,
         label: String,

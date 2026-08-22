@@ -3,23 +3,19 @@ use super::*;
 impl FeatureToolsPanel {
     pub(super) fn subtitle(&self, tab: FeatureType) -> String {
         match tab {
-            FeatureType::Points => {
-                let marker = match self.marker_meta.read().mode {
-                    MarkerMode::Dot => "Dot",
-                    MarkerMode::Text => "Text",
-                    MarkerMode::MilSymbol => "MilSymbol",
-                    MarkerMode::PhosphorIcon => "Icon",
-                    MarkerMode::None => "Markers",
-                };
-
-                format!("Marker · {marker}")
-            }
-            FeatureType::Lines => "Draw · Lines".to_owned(),
-            FeatureType::Areas => "Draw · Areas".to_owned(),
+            FeatureType::Symbols => match self.marker_meta.read().mode {
+                MarkerMode::Dot => "Symbols · Dot".to_owned(),
+                MarkerMode::Text => "Symbols · Text".to_owned(),
+                MarkerMode::MilSymbol => "Symbols · MilSymbol".to_owned(),
+                MarkerMode::PhosphorIcon => "Symbols · Icon".to_owned(),
+                MarkerMode::None => "Choose a symbol".to_owned(),
+            },
+            FeatureType::Drawing => "Shapes and tactical graphics".to_owned(),
         }
     }
 
     pub(super) fn active_placement_status(&self) -> Option<String> {
+        #[cfg(feature = "milgraphics")]
         let graphic_status = {
             let graphic = self.graphic_meta.read();
 
@@ -33,6 +29,8 @@ impl FeatureToolsPanel {
                 ))
             }
         };
+        #[cfg(not(feature = "milgraphics"))]
+        let graphic_status: Option<(String, usize, usize)> = None;
 
         if let Some((label, pending, min_points)) = graphic_status {
             return Some(if min_points <= 1 {
@@ -81,6 +79,7 @@ impl FeatureToolsPanel {
         None
     }
 
+    #[cfg(feature = "milgraphics")]
     pub(super) fn active_graphic(&self) -> Option<GraphicSidc> {
         let graphic = self.graphic_meta.read();
 
@@ -91,6 +90,7 @@ impl FeatureToolsPanel {
         }
     }
 
+    #[cfg(feature = "milgraphics")]
     pub(super) fn graphic_grid(
         &mut self,
         ui: &mut Ui,
@@ -248,6 +248,7 @@ impl FeatureToolsPanel {
         self.options_scroll_requested = true;
     }
 
+    #[cfg(feature = "milgraphics")]
     pub(super) fn start_graphic(&mut self, graphic: GraphicSidc) {
         if self.active_graphic() == Some(graphic) {
             self.cancel_graphic();
@@ -276,6 +277,28 @@ impl FeatureToolsPanel {
         }
     }
 
+    pub(super) fn scroll_to_milsymbol_options_if_requested(
+        &mut self,
+        ui: &mut Ui,
+        _options_start: eframe::egui::Pos2,
+    ) {
+        if !std::mem::take(&mut self.options_scroll_requested) {
+            return;
+        }
+
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        ui.scroll_to_rect(
+            Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 1.0)),
+            Some(Align::Max),
+        );
+
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        ui.scroll_to_rect(
+            Rect::from_min_size(_options_start, vec2(ui.available_width(), 1.0)),
+            Some(Align::Min),
+        );
+    }
+
     pub(super) fn cancel_drawing(&self) {
         self.drawing.write().cancel();
         self.dispatcher
@@ -300,15 +323,18 @@ impl FeatureToolsPanel {
     }
 
     pub(super) fn current_add_map_action(&self) -> Option<AddMapAction> {
-        let graphic = self.graphic_meta.read();
-        if graphic.mode != GraphicMode::None {
-            return Some(AddMapAction::MilGraphicPreset {
-                sidc: graphic.state.graphic.sidc().to_owned(),
-                label: graphic.state.graphic.label().to_owned(),
-                min_points: graphic.state.graphic.min_points(),
-            });
+        #[cfg(feature = "milgraphics")]
+        {
+            let graphic = self.graphic_meta.read();
+            if graphic.mode != GraphicMode::None {
+                return Some(AddMapAction::MilGraphicPreset {
+                    sidc: graphic.state.graphic.sidc().to_owned(),
+                    label: graphic.state.graphic.label().to_owned(),
+                    min_points: graphic.state.graphic.min_points(),
+                });
+            }
+            drop(graphic);
         }
-        drop(graphic);
 
         let drawing = self.drawing.read();
         if drawing.mode != DrawMode::None {

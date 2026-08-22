@@ -2,7 +2,9 @@ use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{UiIcon, UiTheme};
 use crate::ui::widgets::{AddMapAction, AddMapDrawing};
 use eframe::egui::{Slider, Ui, color_picker};
-use felrax_core::{map::DrawMode, milgraphics::GraphicSidc};
+use felrax_core::map::DrawMode;
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
 
 impl FeatureToolsPanel {
     pub(super) fn lines_body(&mut self, ui: &mut Ui, theme: UiTheme) {
@@ -48,11 +50,18 @@ impl FeatureToolsPanel {
             });
         });
 
-        ui.add_space(22.0);
+        #[cfg(feature = "milgraphics")]
+        {
+            ui.add_space(22.0);
+            self.section(ui, theme, "TACTICAL LINES", |this, ui| {
+                this.graphic_grid(ui, GraphicSidc::all_lines(), this.active_graphic(), theme);
+            });
 
-        self.section(ui, theme, "TACTICAL LINES", |this, ui| {
-            this.graphic_grid(ui, GraphicSidc::all_lines(), this.active_graphic(), theme);
-        });
+            ui.add_space(22.0);
+            self.section(ui, theme, "TACTICAL AREAS", |this, ui| {
+                this.graphic_grid(ui, GraphicSidc::all_areas(), this.active_graphic(), theme);
+            });
+        }
 
         if self.drawing.read().mode != DrawMode::None {
             ui.add_space(22.0);

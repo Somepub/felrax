@@ -1,21 +1,24 @@
+#[cfg(feature = "milgraphics")]
 use crate::milgraphics::{VectorMilGraphic, VectorRgba};
+#[cfg(feature = "milgraphics")]
+use galileo::render::{
+    LineCap, LinePaint, PolygonPaint,
+    text::{FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment},
+};
 use galileo::{
     Color,
     decoded_image::DecodedImage,
     layer::feature_layer::Feature as FeatureTrait,
-    render::{
-        LineCap, LinePaint, PolygonPaint,
-        point_paint::MarkerStyle,
-        render_bundle::RenderBundle,
-        text::{FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment},
-    },
+    render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
+#[cfg(feature = "milgraphics")]
+use galileo_types::impls::{ClosedContour, Contour, Polygon};
 use galileo_types::{
     cartesian::{Point2, Point3, Size, Vector2},
     geometry::Geom,
-    impls::{ClosedContour, Contour, Polygon},
 };
+#[cfg(feature = "milgraphics")]
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -51,6 +54,7 @@ pub enum ShapeStyle {
         size_px: Size<u32>,
     },
 
+    #[cfg(feature = "milgraphics")]
     MilGraphic {
         graphic: Arc<VectorMilGraphic>,
         stroke_width_points: f64,
@@ -144,6 +148,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 );
             }
 
+            #[cfg(feature = "milgraphics")]
             ShapeStyle::MilGraphic {
                 graphic,
                 stroke_width_points,
@@ -162,6 +167,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
     }
 }
 
+#[cfg(feature = "milgraphics")]
 fn render_milgraphic(
     graphic: &VectorMilGraphic,
     stroke_width_points: f64,
@@ -279,6 +285,7 @@ fn render_milgraphic(
     }
 }
 
+#[cfg(feature = "milgraphics")]
 fn diagonal_hatch_segments(polygon: &[(f64, f64)], spacing: f64) -> Vec<((f64, f64), (f64, f64))> {
     const MAX_HATCH_LINES: f64 = 2_048.0;
 
@@ -328,10 +335,12 @@ fn diagonal_hatch_segments(polygon: &[(f64, f64)], spacing: f64) -> Vec<((f64, f
     result
 }
 
+#[cfg(feature = "milgraphics")]
 fn galileo_color(color: VectorRgba) -> Color {
     Color::rgba(color.r, color.g, color.b, color.a)
 }
 
+#[cfg(feature = "milgraphics")]
 fn endpoint_label_offset(graphic: &VectorMilGraphic, label: (f64, f64)) -> Vector2<f32> {
     const OFFSET_PX: f64 = 12.0;
 
@@ -355,6 +364,7 @@ fn endpoint_label_offset(graphic: &VectorMilGraphic, label: (f64, f64)) -> Vecto
     Vector2::new(0.0, 0.0)
 }
 
+#[cfg(feature = "milgraphics")]
 fn normalized_offset(dx: f64, dy: f64, length: f64) -> Vector2<f32> {
     let magnitude = dx.hypot(dy);
     if magnitude <= f64::EPSILON {
@@ -366,6 +376,7 @@ fn normalized_offset(dx: f64, dy: f64, length: f64) -> Vector2<f32> {
     )
 }
 
+#[cfg(feature = "milgraphics")]
 fn point_distance(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }

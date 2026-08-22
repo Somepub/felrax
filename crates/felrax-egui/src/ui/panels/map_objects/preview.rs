@@ -150,6 +150,7 @@ pub(crate) fn paint_object_preview(
                         ComponentIcons::paint(ui, rect.center(), UiIcon::Shield, foreground, 14.0);
                     }
                 }
+                #[cfg(feature = "milgraphics")]
                 Some(Geom::Milgraphic(graphic)) => {
                     if let Some(texture) = milgraphic_texture(ui, graphic, outline) {
                         let texture_size = texture.size_vec2();
@@ -166,6 +167,10 @@ pub(crate) fn paint_object_preview(
                     } else {
                         paint_milgraphic_preview(ui, canvas, graphic, outline);
                     }
+                }
+                #[cfg(not(feature = "milgraphics"))]
+                Some(Geom::Milgraphic(_)) => {
+                    ComponentIcons::paint(ui, rect.center(), UiIcon::Line, foreground, 14.0);
                 }
                 None => {
                     ComponentIcons::paint(ui, rect.center(), UiIcon::Cube, foreground, 14.0);
@@ -229,6 +234,7 @@ pub(crate) fn milsymbol_texture(ui: &Ui, symbol: &FeatureMilSymbol) -> Option<Te
     Some(texture)
 }
 
+#[cfg(feature = "milgraphics")]
 pub(super) fn paint_milgraphic_preview(
     ui: &Ui,
     rect: Rect,
@@ -271,6 +277,7 @@ pub(super) fn paint_milgraphic_preview(
         .add(Shape::line(preview, Stroke::new(1.8, color)));
 }
 
+#[cfg(feature = "milgraphics")]
 pub(super) fn milgraphic_texture(
     ui: &Ui,
     graphic: &felrax_core::felrax_message::MilGraphic,

@@ -11,6 +11,7 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
         },
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { label, .. } => label,
     }
 }
@@ -28,6 +29,7 @@ pub(super) fn paint_sidebar_action_preview(
         | AddMapAction::DrawingPreset { rgba, .. } => {
             Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
         }
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { .. } => theme.map.drawing,
         _ => theme.text,
     };
@@ -64,6 +66,7 @@ pub(super) fn paint_sidebar_action_preview(
                     .circle_stroke(rect.center(), radius, Stroke::new(1.5, color));
             }
         },
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { min_points, .. } => {
             if *min_points <= 1 {
                 ComponentIcons::paint(ui, rect.center(), UiIcon::Target, color, 20.0);

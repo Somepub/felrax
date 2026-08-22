@@ -1,13 +1,16 @@
 use crate::ui::app::FelraxUi;
 use crate::ui::components::{UiTheme, tokens::*};
 use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
 use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
-    milgraphics::{Cp, MilGraphic as RenderMilGraphic},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
-use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
+use galileo_types::cartesian::CartesianPoint2d as _;
+#[cfg(feature = "milgraphics")]
+use galileo_types::cartesian::Point2;
 
 impl FelraxUi {
     pub(crate) fn paint_selection_highlights(&self, ui: &mut Ui) {
@@ -146,6 +149,7 @@ impl FelraxUi {
                             paint_selected_polygon(ui, &points, theme);
                         }
                     }
+                    #[cfg(feature = "milgraphics")]
                     Some(FeatureGeom::Milgraphic(graphic)) => {
                         let control_points = graphic
                             .control_points
@@ -171,6 +175,8 @@ impl FelraxUi {
                             paint_selected_polygon(ui, &points, theme);
                         }
                     }
+                    #[cfg(not(feature = "milgraphics"))]
+                    Some(FeatureGeom::Milgraphic(_)) => {}
                     Some(FeatureGeom::Dot(_)) => {
                         if let Some(pos) = &feature.pos
                             && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
