@@ -6,12 +6,13 @@ mod input;
 mod network;
 
 use crate::{
-    diagnostics::{feature_kind, short_id},
+    diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeBuilder, builder},
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
-        ApplicationContent, ChatMessage, DiscoveryPayload, Feature, MlsMessageKind, StreamAnnounce,
-        StreamTransport, WebRtcSignal, command::Cmd,
+        ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
+        GroupMemberStatus, MlsMessageKind, StreamAnnounce, StreamTransport, WebRtcSignal,
+        command::Cmd,
     },
     group::{
         self, GroupId, MemberStatus, discovery, display_group_id, mls,
@@ -29,7 +30,7 @@ use crate::{
         publish,
     },
     platform::gps::{GpsLocation, GpsOrigin},
-    profile::{Identity, ProfileHandle, ProfileStoreHandle},
+    profile::{Identity, ProfileHandle, ProfileStoreHandle, uid_for_public_key},
     time::now_ts,
 };
 pub use camera::{CameraInput, CameraReceiver};
@@ -543,7 +544,6 @@ impl MapController {
                     uid: message_uid.clone(),
                     recipient_uid: to_uid.clone(),
                     message: text.clone(),
-                    ts: Some(now_ts()),
                 },
             )
         });
@@ -663,7 +663,7 @@ impl MapController {
                     Ok(Some(response)) => {
                         log::trace!(
                             "Answering targeted MLS key-package request requester={}",
-                            request.requester_device_id
+                            short_binary_id(&request.requester_signing_public_key)
                         );
                         discovery::publish_packet(discovery_packet::Body::KeyPackageResponse(
                             response,
@@ -744,13 +744,14 @@ impl MapController {
                         invite_id,
                         discovery_id: pending.device.discovery_id,
                         group_id: group.id,
-                        commit: bundle.commit.clone(),
                         welcome,
                         group_name,
                         owner_device_id,
                         members,
                         sender_device_id: String::new(),
                         sender_signing_public_key: [0; 32],
+                        target_signing_public_key: pending.device.signing_public_key,
+                        expires_at: now.saturating_add(600),
                         signature: Vec::new(),
                     };
                     invite.sign(&profile.identity);
@@ -794,6 +795,12 @@ impl MapController {
                 let Some(group_id) = group::decode_group_id(&decision.group_id) else {
                     return Ok(ControllerResult::unchanged());
                 };
+                let Some(invite_id) = discovery::invite_decision_id(&decision) else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                let Some(device_id) = discovery::invite_decision_device_id(&decision) else {
+                    return Ok(ControllerResult::unchanged());
+                };
                 let transition = self.profile_store.edit(|profile| {
                     let local_device_id = profile.identity.device_id().to_owned();
                     let Some(existing) = profile
@@ -805,11 +812,11 @@ impl MapController {
                         return None;
                     };
                     let local_is_owner = existing.owner_device_id == local_device_id;
-                    let Some(member) = existing.members.get_mut(&decision.device_id) else {
+                    let Some(member) = existing.members.get_mut(&device_id) else {
                         return None;
                     };
                     if member.status != group::MemberStatus::Pending
-                        || member.invite_id.as_deref() != Some(decision.invite_id.as_str())
+                        || member.invite_id.as_deref() != Some(invite_id.as_str())
                         || member.signing_public_key.as_slice()
                             != decision.signing_public_key.as_slice()
                     {
@@ -830,13 +837,13 @@ impl MapController {
                 let Some((changed, should_remove_from_mls)) = transition else {
                     return Ok(ControllerResult::unchanged());
                 };
-                discovery::complete_outbound_invite(&decision.invite_id);
+                discovery::complete_outbound_invite(&invite_id);
                 if should_remove_from_mls {
                     let removal = self.profile_store.edit(|profile| {
                         let bundle = mls::prepare_remove_member(
                             &mut profile.identity,
                             group_id,
-                            &decision.device_id,
+                            &device_id,
                         )?;
                         let state = mls::apply_pending_commit(&mut profile.identity, group_id)?;
                         if let Some(group) = profile
@@ -932,6 +939,7 @@ impl MapController {
             }
 
             discovery_packet::Body::Invite(invite) => {
+                let now = now_ts().seconds.max(0) as u64;
                 let group_bytes: [u8; 16] = match invite.group_id.as_slice().try_into() {
                     Ok(group_id) => group_id,
 
@@ -943,11 +951,32 @@ impl MapController {
                 };
 
                 let group_id = u128::from_be_bytes(group_bytes);
-
-                //
-                // Convert discovery member metadata to the normal core
-                // GroupMember representation.
-                //
+                let Some(invite_id) = discovery::uuid_string(&invite.invite_id) else {
+                    log::warn!("Dropping discovery invite with invalid invite ID");
+                    return Ok(ControllerResult::unchanged());
+                };
+                let Ok(target_signing_public_key): Result<[u8; 32], _> =
+                    invite.target_signing_public_key.as_slice().try_into()
+                else {
+                    log::warn!("Dropping discovery invite with invalid target identity");
+                    return Ok(ControllerResult::unchanged());
+                };
+                if target_signing_public_key != self.profile.read().identity.signing_public_key() {
+                    return Ok(ControllerResult::unchanged());
+                }
+                if invite.expires_at < now || invite.expires_at > now.saturating_add(600) {
+                    log::warn!("Dropping expired discovery invite");
+                    return Ok(ControllerResult::unchanged());
+                }
+                let sender_signing_public_key: [u8; 32] =
+                    match invite.sender_signing_public_key.as_slice().try_into() {
+                        Ok(key) => key,
+                        Err(_) => {
+                            log::warn!("Dropping discovery invite with invalid sender signing key");
+                            return Ok(ControllerResult::unchanged());
+                        }
+                    };
+                let sender_device_id = uid_for_public_key(&sender_signing_public_key);
                 let mut members = std::collections::BTreeMap::<String, group::GroupMember>::new();
 
                 for member in invite.members {
@@ -978,18 +1007,26 @@ impl MapController {
                             }
                         };
 
-                    let role = match member.role {
-                        1 => group::MemberRole::Owner,
-                        2 => group::MemberRole::Admin,
-                        4 => group::MemberRole::Observer,
-                        _ => group::MemberRole::Member,
+                    let role = match GroupMemberRole::try_from(member.role).ok() {
+                        Some(GroupMemberRole::GroupOwner) => group::MemberRole::Owner,
+                        Some(GroupMemberRole::GroupAdmin) => group::MemberRole::Admin,
+                        Some(GroupMemberRole::GroupMember) => group::MemberRole::Member,
+                        Some(GroupMemberRole::GroupObserver) => group::MemberRole::Observer,
+                        _ => {
+                            log::warn!("Dropping discovery invite with invalid member role");
+                            return Ok(ControllerResult::unchanged());
+                        }
                     };
 
-                    let device_id = member.device_id.clone();
-                    let status = match member.status {
-                        1 => group::MemberStatus::Pending,
-                        3 => group::MemberStatus::Revoked,
-                        _ => group::MemberStatus::Active,
+                    let device_id = uid_for_public_key(&signing_public_key);
+                    let status = match GroupMemberStatus::try_from(member.status).ok() {
+                        Some(GroupMemberStatus::GroupPending) => group::MemberStatus::Pending,
+                        Some(GroupMemberStatus::GroupActive) => group::MemberStatus::Active,
+                        Some(GroupMemberStatus::GroupRevoked) => group::MemberStatus::Revoked,
+                        _ => {
+                            log::warn!("Dropping discovery invite with invalid member status");
+                            return Ok(ControllerResult::unchanged());
+                        }
                     };
 
                     members.insert(
@@ -1002,51 +1039,39 @@ impl MapController {
                             role,
                             status,
                             joined_at: member.joined_at,
-                            invite_id: (!member.invite_id.is_empty()).then_some(member.invite_id),
+                            invite_id: (status == group::MemberStatus::Pending)
+                                .then_some(invite_id.clone()),
                             revoked_at: None,
                             last_seen: None,
                         },
                     );
                 }
 
-                //
-                // Rebuild the signed request so we verify exactly the same
-                // metadata that the sender signed.
-                //
+                let owners = members
+                    .values()
+                    .filter(|member| {
+                        member.role == group::MemberRole::Owner
+                            && member.status == group::MemberStatus::Active
+                    })
+                    .map(|member| member.device_id.clone())
+                    .collect::<Vec<_>>();
+                let [owner_device_id] = owners.as_slice() else {
+                    log::warn!("Dropping discovery invite without exactly one active owner");
+                    return Ok(ControllerResult::unchanged());
+                };
                 let request = discovery::NearbyInviteRequest {
-                    request_id: invite.invite_id.clone(),
-
-                    invite_id: invite.invite_id,
-
-                    discovery_id: invite.discovery_id,
-
+                    request_id: invite_id.clone(),
+                    invite_id,
+                    discovery_id: String::new(),
                     group_id,
-
-                    commit: invite.commit,
-
                     welcome: invite.welcome,
-
                     group_name: invite.group_name,
-
-                    owner_device_id: invite.owner_device_id,
-
+                    owner_device_id: owner_device_id.clone(),
                     members,
-
-                    sender_device_id: invite.sender_device_id,
-
-                    sender_signing_public_key: match invite.sender_signing_public_key.try_into() {
-                        Ok(key) => key,
-
-                        Err(_) => {
-                            log::warn!(
-                                "Dropping discovery invite with \
-                                             invalid sender signing key"
-                            );
-
-                            return Ok(ControllerResult::unchanged());
-                        }
-                    },
-
+                    sender_device_id,
+                    sender_signing_public_key,
+                    target_signing_public_key,
+                    expires_at: invite.expires_at,
                     signature: invite.signature,
                 };
 
@@ -1060,7 +1085,7 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 }
 
-                let metadata_applied = self.profile_store.edit(|profile| {
+                self.profile_store.edit(|profile| {
                     let Some(existing) = profile
                         .groups
                         .entries
@@ -1088,13 +1113,6 @@ impl MapController {
                     true
                 });
 
-                if !discovery::is_local_discovery_id(&request.discovery_id) {
-                    return Ok(ControllerResult {
-                        map_changed: false,
-                        ui_changed: metadata_applied,
-                    });
-                }
-
                 log::trace!(
                     "Staging discovery MLS invite group=\"{}\" id={} \
                          sender={}",
@@ -1109,10 +1127,35 @@ impl MapController {
                 })
             }
 
-            discovery_packet::Body::Announcement(_) => Ok(ControllerResult {
-                map_changed: false,
-                ui_changed: true,
-            }),
+            discovery_packet::Body::Announcement(announcement) => {
+                let Some(device) = discovery::device_from_announcement(announcement) else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                let changed = self.profile.read().groups.entries.values().any(|group| {
+                    group.members.get(&device.device_id).is_some_and(|member| {
+                        member.signing_public_key == device.signing_public_key
+                            && member.display_name != device.display_name
+                    })
+                });
+                if changed {
+                    self.profile_store.edit(|profile| {
+                        for group in profile.groups.entries.values_mut() {
+                            let Some(member) = group.members.get_mut(&device.device_id) else {
+                                continue;
+                            };
+                            if member.signing_public_key == device.signing_public_key
+                                && member.display_name != device.display_name
+                            {
+                                member.display_name.clone_from(&device.display_name);
+                            }
+                        }
+                    });
+                }
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
         }
     }
 }

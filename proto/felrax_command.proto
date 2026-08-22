@@ -152,7 +152,6 @@ message ChatMessage {
   string uid = 1;
   string recipient_uid = 2;
   string message = 3;
-  google.protobuf.Timestamp ts = 4;
 }
 
 enum StreamTransport {

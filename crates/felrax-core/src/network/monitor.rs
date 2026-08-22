@@ -263,7 +263,6 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
         Some(envelope::Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
             Some(MlsMessageKind::MlsApplication) => "mls/application".to_owned(),
             Some(MlsMessageKind::MlsCommit) => "mls/commit".to_owned(),
-            Some(MlsMessageKind::MlsWelcome) => "mls/welcome".to_owned(),
             _ => "mls/unknown".to_owned(),
         },
         Some(envelope::Body::Discovery(payload)) => {
@@ -322,15 +321,10 @@ fn envelope_protobuf_detail(envelope: &Envelope) -> String {
     let transport_uid = compact_bytes(&envelope.transport_uid);
     let body = match envelope.body.as_ref() {
         Some(envelope::Body::Mls(payload)) => format!(
-            "MlsPayload {{\n    kind: {:?},\n    epoch: {},\n    message: {},\n    target_device_id: {:?},\n    welcome_metadata: {},\n  }}",
+            "MlsPayload {{\n    kind: {:?},\n    epoch: {},\n    message: {},\n  }}",
             MlsMessageKind::try_from(payload.kind).ok(),
             payload.epoch,
-            compact_bytes(&payload.message),
-            payload.target_device_id,
-            payload.welcome_metadata.as_ref().map_or_else(
-                || "None".to_owned(),
-                |metadata| compact_protobuf_debug(metadata)
-            )
+            compact_bytes(&payload.message)
         ),
         Some(envelope::Body::Discovery(payload)) => format!(
             "DiscoveryPayload {{\n    packet: {},\n  }}",
@@ -585,7 +579,6 @@ mod tests {
         let group_id = 77;
         let packet = DiscoveryPacket {
             version: 1,
-            packet_id: vec![0xaa; 16],
             body: Some(discovery_packet::Body::Presence(GroupPresence {
                 group_id: encode_group_id(group_id),
                 member_id: vec![0xbb; 8],

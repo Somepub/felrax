@@ -227,8 +227,10 @@ fn discovery_snapshot_key(envelope: &Envelope, now: u64) -> Option<String> {
             binary_id(&value.group_id),
             binary_id(&value.member_id)
         )),
-        discovery_packet::Body::Invite(value) if !value.invite_id.is_empty() => {
-            Some(format!("invite:{}", value.invite_id))
+        discovery_packet::Body::Invite(value)
+            if value.invite_id.len() == 16 && value.expires_at >= now =>
+        {
+            Some(format!("invite:{}", binary_id(&value.invite_id)))
         }
         discovery_packet::Body::KeyPackageRequest(value) if value.expires_at >= now => Some(
             format!("key-package-request:{}", binary_id(&value.request_id)),
@@ -238,7 +240,8 @@ fn discovery_snapshot_key(envelope: &Envelope, now: u64) -> Option<String> {
         ),
         discovery_packet::Body::InviteDecision(value) if value.expires_at >= now => Some(format!(
             "invite-decision:{}:{}",
-            value.invite_id, value.device_id
+            binary_id(&value.invite_id),
+            binary_id(&value.signing_public_key)
         )),
         _ => None,
     }
@@ -448,8 +451,6 @@ mod tests {
                 kind: MlsMessageKind::MlsApplication as i32,
                 epoch: 1,
                 message: index.to_le_bytes().to_vec(),
-                target_device_id: String::new(),
-                welcome_metadata: None,
             })),
         });
         let ordered = ordered_replay(envelopes);
@@ -467,13 +468,12 @@ mod tests {
         let announcement = |transport_uid: u8, name: &str, expires_at: u64| {
             let packet = DiscoveryPacket {
                 version: 1,
-                packet_id: vec![transport_uid; 16],
                 body: Some(discovery_packet::Body::Announcement(DeviceAnnouncement {
-                    discovery_id: format!("discovery-{transport_uid}"),
+                    discovery_id: vec![transport_uid; 16],
                     display_name: name.to_owned(),
                     signing_public_key: vec![1; 32],
                     encryption_public_key: vec![2; 32],
-                    capabilities: vec!["network".to_owned()],
+                    capability_flags: 1,
                     expires_at,
                     signature: vec![3; 64],
                 })),

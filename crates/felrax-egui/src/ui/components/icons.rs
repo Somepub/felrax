@@ -68,6 +68,8 @@ pub enum UiIcon {
     UserPlus,
     DotsThree,
     Pulse,
+    Pause,
+    Play,
 }
 
 impl UiIcon {
@@ -133,6 +135,8 @@ impl UiIcon {
             Self::UserPlus => icons::USER_PLUS.regular(),
             Self::DotsThree => icons::DOTS_THREE.regular(),
             Self::Pulse => icons::PULSE.regular(),
+            Self::Pause => icons::PAUSE.regular(),
+            Self::Play => icons::PLAY.regular(),
         }
     }
 }

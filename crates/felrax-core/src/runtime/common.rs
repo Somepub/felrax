@@ -1,12 +1,12 @@
 use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
-use crate::felrax_message::{Envelope, MlsMessageKind, envelope::Body};
+use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
 use crate::map::{ControllerResult, MapError};
 use crate::network::mls_worker::MlsWorkerResult;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use web_time::Duration;
 use web_time::Instant;
 
@@ -189,10 +189,55 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 
 fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let dispatcher = platform.dispatcher.handle();
+    let mut results = Vec::with_capacity(MLS_RESULT_DRAIN_BUDGET);
     for _ in 0..MLS_RESULT_DRAIN_BUDGET {
         let Some(result) = platform.mls_worker.try_recv() else {
-            return false;
+            break;
         };
+        results.push(Some(result));
+    }
+
+    let mut latest_transient = HashMap::new();
+    let mut coalesced = 0;
+    for index in 0..results.len() {
+        let Some(MlsWorkerResult::Application(application)) = results[index].as_ref() else {
+            continue;
+        };
+        let key = application
+            .content
+            .command
+            .as_ref()
+            .and_then(|command| command.cmd.as_ref())
+            .and_then(|command| match command {
+                Cmd::UpdatePli(_) => Some((
+                    0_u8,
+                    application.group_id,
+                    application.sender_device_id.clone(),
+                )),
+                Cmd::UpdateFeature(update) => update
+                    .feature
+                    .as_ref()
+                    .map(|feature| (1, application.group_id, feature.uid.clone())),
+                Cmd::MoveFeature(moved) => Some((1, application.group_id, moved.uid.clone())),
+                Cmd::UpdateStream(update) => update
+                    .stream
+                    .as_ref()
+                    .map(|stream| (2, application.group_id, stream.stream_uid.clone())),
+                _ => None,
+            });
+        let Some(key) = key else {
+            continue;
+        };
+        if let Some(previous) = latest_transient.insert(key, index) {
+            results[previous] = None;
+            coalesced += 1;
+        }
+    }
+    if coalesced > 0 {
+        log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
+    }
+
+    for result in results.into_iter().flatten() {
         let event = match result {
             MlsWorkerResult::Application(application) => {
                 DispatcherEvent::MlsApplication(application)
@@ -218,9 +263,6 @@ fn should_dispatch_network(
         return true;
     };
     let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
-    if kind == MlsMessageKind::MlsWelcome {
-        return true;
-    }
     let group_id = decode_group_id(&envelope.group_id)
         .or_else(|| mls::message_group_id(&payload.message).ok());
     let Some(group_id) = group_id else {
@@ -265,12 +307,10 @@ mod tests {
     }
 
     #[test]
-    fn unknown_commit_is_filtered_but_welcome_is_not() {
+    fn unknown_commit_is_filtered() {
         let known = HashSet::new();
         let commit = EnvelopeBuilder::mls(42, MlsMessageKind::MlsCommit, 1, vec![1]);
-        let welcome = EnvelopeBuilder::mls(42, MlsMessageKind::MlsWelcome, 1, vec![1]);
 
         assert!(!should_dispatch_network(&commit, &known, &HashSet::new()));
-        assert!(should_dispatch_network(&welcome, &known, &HashSet::new()));
     }
 }

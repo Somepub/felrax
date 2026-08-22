@@ -2,7 +2,6 @@ syntax = "proto3";
 package felrax_message;
 
 import "felrax_command.proto";
-import "felrax_group.proto";
 
 option java_multiple_files = false;
 option java_outer_classname = "FelraxMessage";
@@ -34,15 +33,12 @@ message MlsPayload {
   MlsMessageKind kind = 1;
   uint64 epoch = 2;
   bytes message = 3;
-  string target_device_id = 4;
-  GroupWelcomeMetadata welcome_metadata = 5;
 }
 
 enum MlsMessageKind {
   MLS_MESSAGE_KIND_UNSPECIFIED = 0;
   MLS_APPLICATION = 1;
   MLS_COMMIT = 2;
-  MLS_WELCOME = 3;
 }
 
 message Ack {

@@ -6,7 +6,6 @@ use crate::{
         controller::{ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver},
     },
-    time::now_ts,
 };
 use galileo::Map;
 
@@ -35,6 +34,7 @@ pub trait ChatReceiver {
         map: &mut Map,
         msg: ProtoChatMessage,
         sender_uid: &str,
+        sent_at: u64,
     ) -> Result<ControllerResult, MapError>;
 }
 
@@ -44,23 +44,18 @@ impl ChatReceiver for MapController {
         map: &mut Map,
         msg: ProtoChatMessage,
         sender_uid: &str,
+        sent_at: u64,
     ) -> Result<ControllerResult, MapError> {
         if msg.recipient_uid != self.profile.read().identity.uid {
             return Ok(ControllerResult::unchanged());
         }
-
-        let ts = msg
-            .ts
-            .as_ref()
-            .map(|t| t.seconds as u64)
-            .unwrap_or_else(|| now_ts().seconds as u64);
 
         let pushed = self.map_state.read().chat.write().push_message(
             sender_uid.to_owned(),
             ChatMessage {
                 uid: msg.uid,
                 text: msg.message,
-                ts,
+                ts: sent_at,
                 from_self: false,
             },
         );

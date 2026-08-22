@@ -84,82 +84,11 @@ impl MlsProcessor {
         }
         let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
         match kind {
-            MlsMessageKind::MlsWelcome => self.process_welcome(group_id, payload),
             MlsMessageKind::MlsCommit => self.process_commit(group_id, payload),
             MlsMessageKind::MlsApplication => {
                 self.process_application(envelope, group_id, transport_size, metrics)
             }
             _ => None,
-        }
-    }
-
-    fn process_welcome(&self, group_id: GroupId, payload: &MlsPayload) -> Option<MlsWorkerResult> {
-        let local_device_id = self
-            .profile_store
-            .profile()
-            .read()
-            .identity
-            .device_id()
-            .to_owned();
-        if payload.target_device_id != local_device_id {
-            return None;
-        }
-        let metadata = payload.welcome_metadata.as_ref()?;
-        let joined = self.profile_store.edit(|profile| -> anyhow::Result<()> {
-            let state = mls::join_group(&mut profile.identity, &payload.message)?;
-            if state.group_id != group_id {
-                anyhow::bail!("MLS Welcome Group ID mismatch");
-            }
-            let id = profile
-                .groups
-                .add_with_id(group_id, metadata.name.clone(), &profile.identity);
-            let joined = profile
-                .groups
-                .entries
-                .values_mut()
-                .find(|group| group.id == id)
-                .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
-            joined.key_epoch = state.epoch;
-            joined.owner_device_id.clone_from(&metadata.owner_device_id);
-            joined.members.clear();
-            for member in &metadata.members {
-                let signing_public_key = member
-                    .signing_public_key
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("invalid signing key in Welcome metadata"))?;
-                let encryption_public_key = member
-                    .encryption_public_key
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("invalid encryption key in Welcome metadata"))?;
-                let role = match GroupMemberRole::try_from(member.role).ok() {
-                    Some(GroupMemberRole::GroupOwner) => MemberRole::Owner,
-                    Some(GroupMemberRole::GroupAdmin) => MemberRole::Admin,
-                    Some(GroupMemberRole::GroupObserver) => MemberRole::Observer,
-                    _ => MemberRole::Member,
-                };
-                joined.add_or_update_member(GroupMember {
-                    device_id: member.device_id.clone(),
-                    display_name: member.display_name.clone(),
-                    signing_public_key,
-                    encryption_public_key,
-                    role,
-                    status: MemberStatus::Active,
-                    joined_at: member.joined_at,
-                    invite_id: None,
-                    revoked_at: None,
-                    last_seen: None,
-                });
-            }
-            Ok(())
-        });
-        match joined {
-            Ok(()) => Some(MlsWorkerResult::ProfileChanged),
-            Err(error) => {
-                log::warn!("Dropping invalid MLS Welcome: {error}");
-                None
-            }
         }
     }
 

@@ -18,21 +18,14 @@ pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
     pub fn mls(group: GroupId, kind: MlsMessageKind, epoch: u64, message: Vec<u8>) -> Envelope {
-        let group_id = if kind == MlsMessageKind::MlsApplication {
-            Vec::new()
-        } else {
-            encode_group_id(group)
-        };
         Envelope {
             version: Version::Version1.into(),
             transport_uid: random_message_id(),
-            group_id,
+            group_id: encode_group_id(group),
             body: Some(Body::Mls(MlsPayload {
                 kind: kind.into(),
                 epoch,
                 message,
-                target_device_id: String::new(),
-                welcome_metadata: None,
             })),
         }
     }
@@ -345,4 +338,18 @@ fn coordinate_e7(value: f64) -> i32 {
     (value * 10_000_000.0)
         .round()
         .clamp(i32::MIN as f64, i32::MAX as f64) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn application_envelope_keeps_its_group_routing_id() {
+        let group_id = 0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00;
+        let envelope =
+            EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 3, vec![1, 2, 3]);
+
+        assert_eq!(envelope.group_id, encode_group_id(group_id));
+    }
 }

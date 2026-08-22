@@ -43,6 +43,7 @@ pub struct PanelResponse {
 pub struct PanelShell {
     id: Id,
     title: String,
+    title_badge: String,
     subtitle: String,
     icon: UiIcon,
     width: f32,
@@ -60,6 +61,7 @@ impl PanelShell {
         Self {
             id: Id::new(id),
             title: String::new(),
+            title_badge: String::new(),
             subtitle: String::new(),
             icon: UiIcon::Settings,
             width: DEFAULT_PANEL_W,
@@ -80,6 +82,11 @@ impl PanelShell {
 
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = subtitle.into();
+        self
+    }
+
+    pub fn title_badge(mut self, badge: impl Into<String>) -> Self {
+        self.title_badge = badge.into();
         self
     }
 
@@ -325,6 +332,44 @@ impl PanelShell {
             FontId::proportional(FHEADER),
             theme.text,
         );
+
+        if !self.title_badge.is_empty() {
+            let title_width = header_ui
+                .painter()
+                .layout_no_wrap(
+                    self.title.clone(),
+                    FontId::proportional(FHEADER),
+                    theme.text,
+                )
+                .size()
+                .x;
+            let badge_text_width = header_ui
+                .painter()
+                .layout_no_wrap(
+                    self.title_badge.clone(),
+                    FontId::proportional(F9),
+                    theme.primary,
+                )
+                .size()
+                .x;
+            let badge_rect = Rect::from_center_size(
+                pos2(
+                    icon_rect.right() + S10 + title_width + S8 + badge_text_width * 0.5 + S6,
+                    title_y,
+                ),
+                vec2(badge_text_width + S12, 18.0),
+            );
+            if badge_rect.right() <= title_clip.right() {
+                title_painter.rect_filled(badge_rect, R8, theme.primary_soft);
+                title_painter.text(
+                    badge_rect.center(),
+                    Align2::CENTER_CENTER,
+                    &self.title_badge,
+                    FontId::proportional(F9),
+                    theme.primary,
+                );
+            }
+        }
 
         if !self.subtitle.is_empty() {
             title_painter.text(

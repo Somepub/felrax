@@ -322,7 +322,7 @@ impl NetworkApplicationReceiver for MapController {
             Some(Cmd::SendChatMessage(cmd)) => {
                 let message = cmd.message.ok_or(EnvelopeError::InvalidCommand)?;
 
-                self.receive_chat(map, message, &sender_uid)
+                self.receive_chat(map, message, &sender_uid, content_clone.sent_at)
             }
 
             Some(Cmd::SendPicture(_)) => {
@@ -398,7 +398,6 @@ fn body_kind(env: &Envelope) -> &'static str {
         Some(Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
             Some(MlsMessageKind::MlsApplication) => "mls-application",
             Some(MlsMessageKind::MlsCommit) => "mls-commit",
-            Some(MlsMessageKind::MlsWelcome) => "mls-welcome",
             _ => "mls-unknown",
         },
 
