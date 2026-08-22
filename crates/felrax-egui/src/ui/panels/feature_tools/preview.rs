@@ -18,6 +18,7 @@ pub(super) fn style_row(
     });
 }
 
+#[cfg(feature = "milgraphics")]
 pub(super) fn graphic_icon(graphic: GraphicSidc) -> UiIcon {
     match graphic {
         GraphicSidc::Target => UiIcon::Target,
@@ -39,6 +40,7 @@ pub(super) fn action_display_label(action: &AddMapAction) -> &str {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
         },
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { label, .. } => label,
     }
 }
@@ -60,8 +62,11 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
             drawing: AddMapDrawing::Circle,
             ..
         } => UiIcon::Circle,
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { min_points: 1, .. } => UiIcon::Target,
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { min_points, .. } if *min_points >= 3 => UiIcon::Rect,
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { .. } => UiIcon::Line,
     }
 }
@@ -182,6 +187,7 @@ fn add_map_action_id(action: &AddMapAction) -> Id {
                 stroke_width.to_bits(),
             ))
         }
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset {
             sidc,
             label,
@@ -236,8 +242,9 @@ pub(crate) fn add_map_action_color(action: &AddMapAction, fallback: Color32) -> 
     }
 
     let sidc = match action {
-        AddMapAction::MilSymbolPreset { sidc, .. }
-        | AddMapAction::MilGraphicPreset { sidc, .. } => Some(sidc.as_str()),
+        AddMapAction::MilSymbolPreset { sidc, .. } => Some(sidc.as_str()),
+        #[cfg(feature = "milgraphics")]
+        AddMapAction::MilGraphicPreset { sidc, .. } => Some(sidc.as_str()),
         AddMapAction::QuickMilSymbol => return Color32::from_rgb(0, 168, 220),
         _ => None,
     };
@@ -379,6 +386,7 @@ pub(super) fn paint_feature_preview(
                 painter.circle_stroke(rect.center(), radius, stroke);
             }
         },
+        #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset {
             sidc,
             label,
@@ -390,6 +398,7 @@ pub(super) fn paint_feature_preview(
     }
 }
 
+#[cfg(feature = "milgraphics")]
 pub(super) fn paint_milgraphic_tool_preview(
     ui: &mut Ui,
     rect: Rect,
@@ -465,6 +474,7 @@ pub(super) fn paint_milgraphic_tool_preview(
 }
 
 #[derive(Clone)]
+#[cfg(feature = "milgraphics")]
 struct ToolGraphicPath {
     points: Vec<egui::Pos2>,
     closed: bool,
@@ -473,10 +483,12 @@ struct ToolGraphicPath {
 }
 
 #[derive(Clone)]
+#[cfg(feature = "milgraphics")]
 struct ToolGraphicPreview {
     paths: Vec<ToolGraphicPath>,
 }
 
+#[cfg(feature = "milgraphics")]
 fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
     use felrax_core::milgraphics::{Cp, GraphicKind, MilGraphic as RenderMilGraphic};
 
@@ -556,6 +568,7 @@ fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
     (!paths.is_empty()).then_some(ToolGraphicPreview { paths })
 }
 
+#[cfg(feature = "milgraphics")]
 fn is_convex(points: &[(f64, f64)]) -> bool {
     if points.len() < 3 {
         return false;
@@ -577,7 +590,7 @@ fn is_convex(points: &[(f64, f64)]) -> bool {
     sign != 0.0
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "milgraphics"))]
 mod tests {
     use super::*;
 

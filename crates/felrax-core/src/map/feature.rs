@@ -1,12 +1,15 @@
+#[cfg(feature = "milgraphics")]
 use crate::{
     bbox::BBox,
+    milgraphics::{Cp, MilGraphic, MilGraphicOptions},
+};
+use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Feature as FeatureProto, Rgba, Style, feature as proto_feature},
     map::{
         MapError, MapSymbolSize, lat_lon_to_web_mercator, rasterize_symbol_svg,
         renderer::{LayerType, ShapeFeature, ShapeStyle},
     },
-    milgraphics::{Cp, MilGraphic, MilGraphicOptions},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap};
@@ -35,6 +38,7 @@ impl ShapeFeatureBuilder {
     pub fn from_proto(feature: FeatureProto, map: &GalileoMap) -> Result<ShapeFeature, MapError> {
         let geom = feature.geom.ok_or(EnvelopeError::MissingGeometry)?;
 
+        #[cfg(feature = "milgraphics")]
         let has_explicit_style = feature.style.is_some();
         let style_msg = feature
             .style
@@ -175,6 +179,7 @@ impl ShapeFeatureBuilder {
                 })
             }
 
+            #[cfg(feature = "milgraphics")]
             proto_feature::Geom::Milgraphic(graphic) => {
                 let map_cps: Vec<Cp> = graphic
                     .control_points
@@ -265,10 +270,14 @@ impl ShapeFeatureBuilder {
                     },
                 })
             }
+
+            #[cfg(not(feature = "milgraphics"))]
+            proto_feature::Geom::Milgraphic(_) => Err(FeatureError::UnsupportedGeometry.into()),
         }
     }
 }
 
+#[cfg(feature = "milgraphics")]
 fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
     if sidc.starts_with("TG:") || sidc.starts_with("tg:") {
         return Rgba {

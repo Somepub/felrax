@@ -13,8 +13,7 @@ use crate::{
         toast::{Toast, Toasts},
         widgets::{
             Chat, FavoritesWidget, FavoritesWidgetResult, FpsCounter, GroupSendWidget, Info,
-            LoadingIndicator, MapControls, MenuToolbar, MilGraphicPlacementAction,
-            MilGraphicPlacementIndicator, MovingObjectIndicator, ScaleBar,
+            LoadingIndicator, MapControls, MenuToolbar, MovingObjectIndicator, ScaleBar,
         },
     },
 };
@@ -26,8 +25,8 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::Point,
     map::{
-        FeatureInput, GraphicMode, InteractionInput, MaintenanceInput, MapClickContext,
-        MapObjectPayload, MarkerStateHandle, finish_graphic_placement, web_mercator_to_lat_lon,
+        FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload, MarkerStateHandle,
+        web_mercator_to_lat_lon,
     },
     platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle},
     platform::plugins::PluginManager,
@@ -40,6 +39,13 @@ use galileo_egui::{EguiMap, EguiMapState};
 use parking_lot::RwLock;
 use std::{path::PathBuf, sync::Arc};
 use web_time::{Duration, Instant};
+
+#[cfg(feature = "milgraphics")]
+use crate::ui::widgets::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
+#[cfg(feature = "milgraphics")]
+use felrax_core::map::InteractionInput;
+#[cfg(feature = "milgraphics")]
+use felrax_core::map::{GraphicMode, finish_graphic_placement};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
@@ -460,53 +466,56 @@ impl FelraxUi {
                 .read()
                 .set_manual_location_mode(false);
         } else {
-            let graphic_meta = self.runtime.map_state().read().graphic_meta.clone();
-            let placement = {
-                let meta = graphic_meta.read();
-                (meta.mode != GraphicMode::None).then(|| {
-                    (
-                        meta.state.graphic.label().to_owned(),
-                        meta.pending.len(),
-                        meta.state.graphic.min_points(),
-                        meta.can_finish(),
-                    )
-                })
-            };
-            if let Some((name, point_count, min_points, can_finish)) = placement {
-                match MilGraphicPlacementIndicator::show(
-                    ui,
-                    &name,
-                    point_count,
-                    min_points,
-                    can_finish,
-                    MenuToolbar::map_rect(ui.ctx()),
-                ) {
-                    MilGraphicPlacementAction::None => {}
-                    MilGraphicPlacementAction::Undo => {
-                        let points = {
-                            let mut meta = graphic_meta.write();
-                            meta.pending.pop();
-                            meta.pending.clone()
-                        };
-                        dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
-                            points,
-                            graphic_sidc: None,
-                            graphic_label: None,
-                            graphic_stroke: None,
-                            graphic_fill: None,
-                            graphic_stroke_width: None,
-                        });
-                    }
-                    MilGraphicPlacementAction::Finish => {
-                        finish_graphic_placement(&dispatcher, &graphic_meta);
-                    }
-                    MilGraphicPlacementAction::Cancel => {
-                        {
-                            let mut meta = graphic_meta.write();
-                            meta.mode = GraphicMode::None;
-                            meta.reset();
+            #[cfg(feature = "milgraphics")]
+            {
+                let graphic_meta = self.runtime.map_state().read().graphic_meta.clone();
+                let placement = {
+                    let meta = graphic_meta.read();
+                    (meta.mode != GraphicMode::None).then(|| {
+                        (
+                            meta.state.graphic.label().to_owned(),
+                            meta.pending.len(),
+                            meta.state.graphic.min_points(),
+                            meta.can_finish(),
+                        )
+                    })
+                };
+                if let Some((name, point_count, min_points, can_finish)) = placement {
+                    match MilGraphicPlacementIndicator::show(
+                        ui,
+                        &name,
+                        point_count,
+                        min_points,
+                        can_finish,
+                        MenuToolbar::map_rect(ui.ctx()),
+                    ) {
+                        MilGraphicPlacementAction::None => {}
+                        MilGraphicPlacementAction::Undo => {
+                            let points = {
+                                let mut meta = graphic_meta.write();
+                                meta.pending.pop();
+                                meta.pending.clone()
+                            };
+                            dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
+                                points,
+                                graphic_sidc: None,
+                                graphic_label: None,
+                                graphic_stroke: None,
+                                graphic_fill: None,
+                                graphic_stroke_width: None,
+                            });
                         }
-                        dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
+                        MilGraphicPlacementAction::Finish => {
+                            finish_graphic_placement(&dispatcher, &graphic_meta);
+                        }
+                        MilGraphicPlacementAction::Cancel => {
+                            {
+                                let mut meta = graphic_meta.write();
+                                meta.mode = GraphicMode::None;
+                                meta.reset();
+                            }
+                            dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
+                        }
                     }
                 }
             }

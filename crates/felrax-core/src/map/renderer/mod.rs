@@ -420,6 +420,7 @@ impl MapRenderer {
                 }
             }
 
+            #[cfg(feature = "milgraphics")]
             for (feature_id, feature) in read.features().iter() {
                 let corners = match &feature.style {
                     ShapeStyle::MilGraphic { corners, .. } => corners,
@@ -540,6 +541,7 @@ fn distance_to_screen_rect(point: Point2, left: f64, top: f64, right: f64, botto
     (dx * dx + dy * dy).sqrt()
 }
 
+#[cfg(feature = "milgraphics")]
 fn distance_to_screen_polygon(point: Point2, polygon: &[Point2]) -> f64 {
     let mut inside = false;
     let mut nearest = f64::INFINITY;
@@ -559,6 +561,7 @@ fn distance_to_screen_polygon(point: Point2, polygon: &[Point2]) -> f64 {
     if inside { 0.0 } else { nearest }
 }
 
+#[cfg(feature = "milgraphics")]
 fn distance_to_screen_segment(point: Point2, start: Point2, end: Point2) -> f64 {
     let dx = end.x() - start.x();
     let dy = end.y() - start.y();

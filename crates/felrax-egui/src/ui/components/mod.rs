@@ -35,5 +35,6 @@ pub use shell::{
     DEFAULT_RIGHT_MARGIN, PanelResponse, PanelShell, ResponsivePanel, ResponsivePanelContext,
     landscape_panel_width, paint_portrait_handle,
 };
+pub(crate) use shell::{PanelHeaderSpec, show_panel_header};
 pub use theme::UiTheme;
 pub use windows::{ComponentWindows, FloatingWindowResult, FloatingWindowSpec};

@@ -1,6 +1,5 @@
 use crate::ui::components::tokens::*;
 mod actions;
-mod areas;
 mod lines;
 mod points;
 mod preview;
@@ -10,15 +9,19 @@ use crate::{
     ui::components::{
         ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentLayout,
         ComponentMedia, ComponentPanelControls, DEFAULT_HEADER_H, PANEL_CONTROL_GAP,
-        PANEL_CONTROL_SIZE, PanelControlItem, ResponsivePanel, UiIcon, UiTheme,
-        paint_named_phosphor_icon, paint_portrait_handle,
+        PANEL_CONTROL_SIZE, PanelControlItem, PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme,
+        paint_named_phosphor_icon, paint_portrait_handle, show_panel_header,
     },
     ui::widgets::{AddMapAction, AddMapDrawing},
 };
+#[cfg(feature = "milgraphics")]
+use eframe::egui::Shape;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea,
-    Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2,
+    Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, feature::Geom},
@@ -26,12 +29,13 @@ use felrax_core::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
         MarkerLabelSize, MarkerMode, MarkerStateHandle,
     },
-    milgraphics::GraphicSidc,
     milsymbol::{Affiliation, DStandard, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
+#[cfg(feature = "milgraphics")]
+use preview::graphic_icon;
 use preview::{
-    action_display_label, action_icon_fallback, feature_preview_chip, graphic_icon,
-    paint_feature_preview, style_row,
+    action_display_label, action_icon_fallback, feature_preview_chip, paint_feature_preview,
+    style_row,
 };
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
 
@@ -39,26 +43,20 @@ const TOOL_CHIP_H: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 enum FeatureType {
-    Points,
-    Lines,
-    Areas,
+    Symbols,
+    Drawing,
 }
 
-const PANEL_CONTROLS: [PanelControlItem<FeatureType>; 3] = [
+const PANEL_CONTROLS: [PanelControlItem<FeatureType>; 2] = [
     PanelControlItem {
-        value: FeatureType::Points,
-        icon: UiIcon::Circle,
-        label: "Markers",
+        value: FeatureType::Symbols,
+        icon: UiIcon::MilSymbolInfantry,
+        label: "Symbols",
     },
     PanelControlItem {
-        value: FeatureType::Lines,
+        value: FeatureType::Drawing,
         icon: UiIcon::Line,
-        label: "Drawings",
-    },
-    PanelControlItem {
-        value: FeatureType::Areas,
-        icon: UiIcon::Rect,
-        label: "Areas",
+        label: "Drawing",
     },
 ];
 
@@ -200,7 +198,10 @@ impl FeatureToolsPanel {
         if !self.wants_show() {
             let drawing_active = self.drawing.read().mode != DrawMode::None;
             let marker_active = self.marker_meta.read().mode != MarkerMode::None;
+            #[cfg(feature = "milgraphics")]
             let graphic_active = self.graphic_meta.read().mode != GraphicMode::None;
+            #[cfg(not(feature = "milgraphics"))]
+            let graphic_active = false;
 
             if drawing_active || marker_active || graphic_active {
                 self.cancel_drawing();
@@ -264,13 +265,11 @@ impl FeatureToolsPanel {
         let menu = self.menu_state.read();
 
         if menu.show_marker_selection {
-            FeatureType::Points
+            FeatureType::Symbols
         } else if menu.show_draw_selection {
-            FeatureType::Lines
-        } else if self.graphic_meta.read().mode != GraphicMode::None {
-            FeatureType::Areas
+            FeatureType::Drawing
         } else {
-            FeatureType::Points
+            FeatureType::Symbols
         }
     }
 
@@ -278,11 +277,11 @@ impl FeatureToolsPanel {
         let mut menu = self.menu_state.write();
 
         match tab {
-            FeatureType::Points => {
+            FeatureType::Symbols => {
                 menu.show_marker_selection = true;
                 menu.show_draw_selection = false;
             }
-            FeatureType::Lines | FeatureType::Areas => {
+            FeatureType::Drawing => {
                 menu.show_marker_selection = false;
                 menu.show_draw_selection = true;
             }
@@ -443,153 +442,60 @@ impl FeatureToolsPanel {
         add_map_picker: bool,
         compact: bool,
     ) {
-        let mut header_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(rect)
-                .layout(Layout::left_to_right(Align::Min)),
-        );
-
-        header_ui.painter().rect_filled(rect, 0.0, theme.header);
-
-        header_ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 0.5,
-            Stroke::new(SW, theme.border_soft),
-        );
-
-        let icon_size = if compact { 28.0 } else { 34.0 };
-        let icon_rect = Rect::from_min_size(
-            pos2(
-                rect.left() + 16.0,
-                if compact {
-                    rect.center().y - icon_size * 0.5
-                } else {
-                    rect.top() + 21.0
-                },
-            ),
-            vec2(icon_size, icon_size),
-        );
-
-        header_ui
-            .painter()
-            .rect_filled(icon_rect, 8.0, theme.primary_soft);
-
-        header_ui.painter().rect_stroke(
-            icon_rect,
-            8.0,
-            Stroke::new(SW, theme.border),
-            egui::StrokeKind::Inside,
-        );
-
-        ComponentIcons::paint(
-            &mut header_ui,
-            icon_rect.center(),
-            UiIcon::Crosshair,
-            theme.text,
-            if compact { F13 } else { HEADER_ICON },
-        );
-
-        let controls_width = if compact {
-            0.0
+        let title = if add_map_picker {
+            "Choose Item"
         } else {
-            PANEL_CONTROLS.len() as f32 * PANEL_CONTROL_SIZE
-                + PANEL_CONTROLS.len().saturating_sub(1) as f32 * PANEL_CONTROL_GAP
+            "Feature Tools"
         };
-        let close_left = rect.right() - if compact { 48.0 } else { 52.0 };
-        let title_clip = Rect::from_min_max(
-            pos2(icon_rect.right() + 10.0, rect.top()),
-            pos2(
-                (close_left - controls_width - 16.0).max(icon_rect.right() + 10.0),
-                rect.bottom(),
-            ),
-        );
-        let title_painter = header_ui.painter().with_clip_rect(title_clip);
-        title_painter.text(
-            pos2(
-                icon_rect.right() + 10.0,
-                if compact {
-                    rect.center().y
-                } else {
-                    rect.top() + 30.0
-                },
-            ),
-            Align2::LEFT_CENTER,
-            if add_map_picker {
-                "Choose Item"
-            } else {
-                "Feature Tools"
-            },
-            FontId::proportional(FHEADER),
-            theme.text,
-        );
+        let subtitle = if compact {
+            String::new()
+        } else if add_map_picker {
+            "Configure it, then Save".to_owned()
+        } else {
+            self.subtitle(*tab)
+        };
+        let controls_width = PANEL_CONTROLS.len() as f32 * PANEL_CONTROL_SIZE
+            + PANEL_CONTROLS.len().saturating_sub(1) as f32 * PANEL_CONTROL_GAP;
+        let spec = PanelHeaderSpec {
+            id: Id::new("feature_tools"),
+            title,
+            title_badge: "",
+            subtitle: &subtitle,
+            icon: UiIcon::Crosshair,
+            close_button: true,
+            labeled_close_button: false,
+            actions_width: controls_width,
+        };
 
-        if !compact {
-            title_painter.text(
-                pos2(icon_rect.right() + 10.0, rect.top() + 49.0),
-                Align2::LEFT_CENTER,
-                if add_map_picker {
-                    "Configure it, then Save".to_owned()
-                } else {
-                    self.subtitle(*tab)
-                },
-                FontId::proportional(FS),
-                theme.text_muted,
-            );
-        }
-
-        let close_rect = Rect::from_min_size(
-            pos2(
-                rect.right() - if compact { 48.0 } else { 52.0 },
-                if compact {
-                    rect.center().y - 16.0
-                } else {
-                    rect.top() + 22.0
-                },
-            ),
-            if compact {
-                vec2(32.0, 32.0)
-            } else {
-                vec2(36.0, 36.0)
-            },
-        );
-
-        let controls_rect = Rect::from_center_size(
-            pos2(
-                close_rect.left() - 8.0 - controls_width * 0.5,
-                rect.center().y,
-            ),
-            vec2(controls_width, PANEL_CONTROL_SIZE),
-        );
-        let mut controls_ui = ui.new_child(
-            UiBuilder::new()
-                .max_rect(controls_rect)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        if !compact
-            && ComponentPanelControls::selection(
-                &mut controls_ui,
+        let close_clicked = if compact {
+            show_panel_header::<fn(&mut Ui, UiTheme)>(ui, rect, theme, spec, None)
+        } else {
+            let previous = *tab;
+            let clicked = show_panel_header(
+                ui,
+                rect,
                 theme,
-                "feature_tools_tab",
-                tab,
-                &PANEL_CONTROLS,
-            )
-        {
-            self.cancel_drawing();
-            self.marker_meta.write().cancel();
-            self.cancel_graphic();
-            self.set_tab_flags(*tab);
-        }
+                spec,
+                Some(|controls_ui: &mut Ui, theme| {
+                    ComponentPanelControls::selection(
+                        controls_ui,
+                        theme,
+                        "feature_tools_tab",
+                        tab,
+                        &PANEL_CONTROLS,
+                    );
+                }),
+            );
+            if previous != *tab {
+                self.cancel_drawing();
+                self.marker_meta.write().cancel();
+                self.cancel_graphic();
+                self.set_tab_flags(*tab);
+            }
+            clicked
+        };
 
-        if ComponentButtons::button(
-            &mut header_ui,
-            close_rect,
-            theme,
-            "",
-            Id::new("feature_tools_close"),
-            ButtonVariant::Secondary,
-            ButtonContent::IconOnly(UiIcon::Close),
-            true,
-        ) {
+        if close_clicked {
             if add_map_picker {
                 self.finish_picker(FeatureToolsPickerResult::Cancelled);
             } else {
@@ -662,9 +568,8 @@ impl FeatureToolsPanel {
                                     ui.add_space(S10);
                                 }
                                 match *tab {
-                                    FeatureType::Points => self.points_body(ui, theme),
-                                    FeatureType::Lines => self.lines_body(ui, theme),
-                                    FeatureType::Areas => self.areas_body(ui, theme),
+                                    FeatureType::Symbols => self.points_body(ui, theme),
+                                    FeatureType::Drawing => self.lines_body(ui, theme),
                                 }
 
                                 if self.marker_meta.read().mode != MarkerMode::MilSymbol

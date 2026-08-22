@@ -8,6 +8,7 @@ pub enum MapWidget {
     Favorites,
     MenuToolbar,
     MovingIndicator,
+    #[cfg(feature = "milgraphics")]
     PlacementIndicator,
     MapControls,
     FpsCounter,
@@ -105,6 +106,7 @@ const DESKTOP_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
+#[cfg(feature = "milgraphics")]
 const DESKTOP_PLACEMENT_INDICATOR: MapWidgetMargins = DESKTOP_MOVING_INDICATOR;
 
 const DESKTOP_FPS: MapWidgetMargins = MapWidgetMargins {
@@ -211,6 +213,7 @@ const ANDROID_PORTRAIT_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
+#[cfg(feature = "milgraphics")]
 const ANDROID_PORTRAIT_PLACEMENT_INDICATOR: MapWidgetMargins = ANDROID_PORTRAIT_MOVING_INDICATOR;
 
 const ANDROID_LANDSCAPE_MENU_TOOLBAR: MapWidgetMargins = MapWidgetMargins {
@@ -231,6 +234,7 @@ const ANDROID_LANDSCAPE_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     landscape_panel_gap: 0.0,
 };
 
+#[cfg(feature = "milgraphics")]
 const ANDROID_LANDSCAPE_PLACEMENT_INDICATOR: MapWidgetMargins = ANDROID_LANDSCAPE_MOVING_INDICATOR;
 
 const ANDROID_PORTRAIT_MAP_CONTROLS: MapWidgetMargins = MapWidgetMargins {
@@ -277,6 +281,7 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::Desktop, MapWidget::Favorites) => DESKTOP_FAVORITES,
         (MapWidgetLayout::Desktop, MapWidget::MenuToolbar) => DESKTOP_MENU_TOOLBAR,
         (MapWidgetLayout::Desktop, MapWidget::MovingIndicator) => DESKTOP_MOVING_INDICATOR,
+        #[cfg(feature = "milgraphics")]
         (MapWidgetLayout::Desktop, MapWidget::PlacementIndicator) => DESKTOP_PLACEMENT_INDICATOR,
         (MapWidgetLayout::Desktop, MapWidget::MapControls) => DESKTOP_MAP_CONTROLS,
         (MapWidgetLayout::Desktop, MapWidget::FpsCounter) => DESKTOP_FPS,
@@ -288,6 +293,7 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::AndroidPortrait, MapWidget::MovingIndicator) => {
             ANDROID_PORTRAIT_MOVING_INDICATOR
         }
+        #[cfg(feature = "milgraphics")]
         (MapWidgetLayout::AndroidPortrait, MapWidget::PlacementIndicator) => {
             ANDROID_PORTRAIT_PLACEMENT_INDICATOR
         }
@@ -302,6 +308,7 @@ const fn margins(widget: MapWidget, layout: MapWidgetLayout) -> MapWidgetMargins
         (MapWidgetLayout::AndroidLandscape, MapWidget::MovingIndicator) => {
             ANDROID_LANDSCAPE_MOVING_INDICATOR
         }
+        #[cfg(feature = "milgraphics")]
         (MapWidgetLayout::AndroidLandscape, MapWidget::PlacementIndicator) => {
             ANDROID_LANDSCAPE_PLACEMENT_INDICATOR
         }

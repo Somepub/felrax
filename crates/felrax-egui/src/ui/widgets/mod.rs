@@ -8,6 +8,7 @@ mod info;
 mod loading;
 mod map_controls;
 mod menu_toolbar;
+#[cfg(feature = "milgraphics")]
 mod milgraphic_placement;
 mod moving_object;
 mod radial_menu;
@@ -23,6 +24,7 @@ pub use info::Info;
 pub use loading::LoadingIndicator;
 pub use map_controls::MapControls;
 pub use menu_toolbar::MenuToolbar;
+#[cfg(feature = "milgraphics")]
 pub use milgraphic_placement::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
 pub use moving_object::MovingObjectIndicator;
 pub use radial_menu::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
