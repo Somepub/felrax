@@ -136,7 +136,7 @@ impl PluginHost {
             publication_rx,
             state: Mutex::new(HostState::default()),
         });
-        host.refresh();
+        host.refresh_observed_state();
         host
     }
 

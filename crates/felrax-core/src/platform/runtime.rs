@@ -163,6 +163,7 @@ fn init_platform_with_store(
     });
 
     let _ = PLATFORM_CONTEXT.set(context.clone());
+    plugins.refresh();
 
     if config.ipc {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
