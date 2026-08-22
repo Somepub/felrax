@@ -50,7 +50,7 @@ enum FeatureType {
 const PANEL_CONTROLS: [PanelControlItem<FeatureType>; 2] = [
     PanelControlItem {
         value: FeatureType::Symbols,
-        icon: UiIcon::MilSymbolInfantry,
+        icon: UiIcon::Crosshair,
         label: "Symbols",
     },
     PanelControlItem {
@@ -461,7 +461,7 @@ impl FeatureToolsPanel {
             title,
             title_badge: "",
             subtitle: &subtitle,
-            icon: UiIcon::Crosshair,
+            icon: UiIcon::MapPin,
             close_button: true,
             labeled_close_button: false,
             actions_width: controls_width,

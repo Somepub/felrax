@@ -6,6 +6,10 @@
 >
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false"
+    />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
@@ -59,24 +63,28 @@
         <activity
             android:name=".FelraxRestartActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:noHistory="true"
             android:process=":relauncher"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
-        />
-
-        <activity
-            android:name=".FelraxActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
-            android:exported="true"
-            android:windowLayoutInDisplayCutoutMode="never"
-            android:fitsSystemWindows="true"
-            android:windowSoftInputMode="adjustResize|stateHidden"
         >
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".FelraxActivity"
+            android:alwaysRetainTaskState="true"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|fontScale|uiMode|screenSize|smallestScreenSize|density|layoutDirection|colorMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:windowLayoutInDisplayCutoutMode="never"
+            android:fitsSystemWindows="true"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+        >
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="felrax_android"

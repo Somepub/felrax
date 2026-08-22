@@ -7,6 +7,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -126,7 +127,9 @@ object CameraSender {
         }
         safely { socket = MulticastSocket().also {
             it.timeToLive = 4
-            it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
+            }
         } }
     }
 
