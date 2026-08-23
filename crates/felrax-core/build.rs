@@ -8,12 +8,21 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let proto_dir = manifest_dir.join("../../proto");
     let proto_file = proto_dir.join("felrax_message.proto");
+    let command_proto_file = proto_dir.join("felrax_command.proto");
+    let group_proto_file = proto_dir.join("felrax_group.proto");
+    let discovery_proto_file = proto_dir.join("felrax_discovery.proto");
 
     prost_build::Config::new()
-        .compile_protos(&[proto_file.clone()], &[proto_dir.clone()])
+        .compile_protos(
+            &[proto_file.clone(), discovery_proto_file.clone()],
+            &[proto_dir.clone()],
+        )
         .unwrap();
 
     println!("cargo:rerun-if-changed={}", proto_file.display());
+    println!("cargo:rerun-if-changed={}", command_proto_file.display());
+    println!("cargo:rerun-if-changed={}", group_proto_file.display());
+    println!("cargo:rerun-if-changed={}", discovery_proto_file.display());
 
     // new: milsymbol TSV → Rust tables
     build_milsymbol_tables(&manifest_dir).unwrap();

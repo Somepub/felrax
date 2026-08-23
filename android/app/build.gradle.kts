@@ -1,17 +1,20 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.internal.os.OperatingSystem
+import org.gradle.api.tasks.Exec
+import org.gradle.api.tasks.TaskProvider
 import java.util.Properties
-
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+val felraxNdkVersion = "30.0.14904198"
+
 android {
     namespace = "ee.felrax.android"
     compileSdk = 36
-    ndkVersion = "26.1.10909125"
+    ndkVersion = felraxNdkVersion
 
     buildFeatures {
         aidl = true
@@ -58,21 +61,10 @@ android {
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
 
-// ---------------------------------------------------------------------------
-// Copy libc++_shared.so from the NDK into jniLibs so that openh264 (a C++
-// library pulled in by the Rust openh264 crate) can load at runtime.
-// Without this the app crashes with "library libc++_shared.so not found".
-//
-// We locate the NDK ourselves (from local.properties + ndkVersion) to avoid
-// calling android.ndkDirectory, which throws during configuration phase when
-// the NDK has not been installed through the SDK Manager.
-// ---------------------------------------------------------------------------
 fun findNdkDir(): File? {
-    // 1. Explicit env var (CI / custom installs)
     System.getenv("ANDROID_NDK_HOME")?.let { return file(it).takeIf { f -> f.isDirectory } }
     System.getenv("ANDROID_NDK_ROOT")?.let { return file(it).takeIf { f -> f.isDirectory } }
 
-    // 2. Read sdk.dir from local.properties
     val localProps = Properties()
     val localPropsFile = rootProject.file("local.properties")
     if (localPropsFile.exists()) localProps.load(localPropsFile.inputStream())
@@ -82,54 +74,123 @@ fun findNdkDir(): File? {
         ?.takeIf { it.isDirectory }
         ?: return null
 
-    val ndkVer = "26.1.10909125"   // must match ndkVersion above
-
-    // 3. SDK-managed NDK: <sdk>/ndk/<version>
-    val managed = file("$sdkDir/ndk/$ndkVer")
+    val managed = file("$sdkDir/ndk/$felraxNdkVersion")
     if (managed.isDirectory) return managed
 
-    // 4. Legacy ndk-bundle location
     val bundle = file("$sdkDir/ndk-bundle")
     if (bundle.isDirectory) return bundle
 
     return null
 }
 
-tasks.named("preBuild") {
-    doFirst {
-        val ndkDir = findNdkDir()
-        if (ndkDir == null) {
-            println("WARNING: Could not locate NDK — skipping libc++_shared.so copy.")
-            println("         Install NDK 26.1.10909125 via SDK Manager, or set ANDROID_NDK_HOME.")
-            return@doFirst
-        }
+val repositoryRoot = rootProject.projectDir.parentFile
+val rustProjectDir = rootProject.file("rust")
+val embeddedImeDex = repositoryRoot.resolve("crates/felrax-core/src/platform/ime/classes.dex")
+val arm64RustTarget = repositoryRoot.resolve(
+    "target/aarch64-linux-android"
+)
 
-        val hostTag = when {
-            OperatingSystem.current().isWindows -> "windows-x86_64"
-            OperatingSystem.current().isMacOsX  -> "darwin-x86_64"
-            else                                -> "linux-x86_64"
-        }
+fun registerImeDexTask(variant: String) =
+    tasks.register<Copy>("prepareImeDex${variant.replaceFirstChar(Char::uppercaseChar)}") {
+        val sourceVariant = variant.replaceFirstChar(Char::uppercaseChar)
+        dependsOn(":ime-glue:buildClassesDex$sourceVariant")
+        from(rootProject.file("ime-glue/build/outputs/dex/$variant/classes.dex"))
+        into(embeddedImeDex.parentFile)
+    }
 
-        // ABIs we package — extend if you add x86_64 emulator support.
-        val abis = mapOf(
-            "arm64-v8a"   to "aarch64-linux-android",
-            "armeabi-v7a" to "arm-linux-androideabi",
-            "x86_64"      to "x86_64-linux-android",
+fun registerRustTask(
+    variant: String,
+    profile: String,
+    release: Boolean,
+    imeDexTask: TaskProvider<Copy>,
+) =
+    tasks.register<Exec>("buildRust${variant.replaceFirstChar(Char::uppercaseChar)}") {
+        dependsOn(imeDexTask)
+
+        workingDir = rustProjectDir
+        val args = mutableListOf(
+            "cargo",
+            "ndk",
+            "-t",
+            "arm64-v8a",
+            "build",
+            "-p",
+            "felrax-android",
+        )
+        if (release) {
+            args += "--release"
+        } else {
+            args += listOf("--profile", profile)
+        }
+        commandLine(args)
+
+        inputs.files(
+            repositoryRoot.resolve("Cargo.toml"),
+            repositoryRoot.resolve("Cargo.lock"),
+            embeddedImeDex,
+        )
+        inputs.dir(repositoryRoot.resolve("android/rust/src"))
+        inputs.dir(repositoryRoot.resolve("crates"))
+        inputs.dir(repositoryRoot.resolve("galileo"))
+        outputs.file(
+            arm64RustTarget.resolve("$profile/libfelrax_android.so")
         )
 
-        abis.forEach { (abi, triple) ->
-            val src = file(
-                "$ndkDir/toolchains/llvm/prebuilt/$hostTag/sysroot/usr/lib/$triple/libc++_shared.so"
+        doLast {
+            val source = arm64RustTarget.resolve("$profile/libfelrax_android.so")
+            check(source.isFile) { "Rust build did not produce $source" }
+
+            val destinationDir = file("src/main/jniLibs/arm64-v8a")
+            destinationDir.mkdirs()
+            source.copyTo(
+                destinationDir.resolve("libfelrax_android.so"),
+                overwrite = true,
             )
-            if (src.exists()) {
-                val destDir = file("src/main/jniLibs/$abi")
-                destDir.mkdirs()
-                src.copyTo(file("$destDir/libc++_shared.so"), overwrite = true)
-                println("Copied libc++_shared.so -> jniLibs/$abi/")
-            } else {
-                println("WARNING: libc++_shared.so not found at $src — skipping $abi")
+
+            val allowedNativeLibraries = setOf("libfelrax_android.so", "libc++_shared.so")
+            val jniRoot = file("src/main/jniLibs")
+            if (jniRoot.isDirectory) {
+                jniRoot.walkTopDown()
+                    .filter {
+                        it.isFile &&
+                            it.extension == "so" &&
+                            it.name !in allowedNativeLibraries
+                    }
+                    .forEach {
+                        check(it.delete()) { "Unable to remove unexpected JNI artifact: $it" }
+                    }
             }
+
+            val ndkDir = findNdkDir()
+                ?: throw GradleException(
+                    "NDK $felraxNdkVersion was not found. Install it through Android Studio's SDK Manager."
+                )
+            val hostTag = when {
+                OperatingSystem.current().isWindows -> "windows-x86_64"
+                OperatingSystem.current().isMacOsX -> "darwin-x86_64"
+                else -> "linux-x86_64"
+            }
+            val runtime = ndkDir.resolve(
+                "toolchains/llvm/prebuilt/$hostTag/sysroot/usr/lib/" +
+                    "aarch64-linux-android/libc++_shared.so"
+            )
+            check(runtime.isFile) { "NDK runtime was not found: $runtime" }
+            runtime.copyTo(
+                destinationDir.resolve("libc++_shared.so"),
+                overwrite = true,
+            )
         }
+    }
+
+val prepareImeDexDebug = registerImeDexTask("debug")
+val prepareImeDexRelease = registerImeDexTask("release")
+val buildRustDebug = registerRustTask("debug", "android-dev", false, prepareImeDexDebug)
+val buildRustRelease = registerRustTask("release", "release", true, prepareImeDexRelease)
+
+tasks.configureEach {
+    when (name) {
+        "preDebugBuild" -> dependsOn(buildRustDebug)
+        "preReleaseBuild" -> dependsOn(buildRustRelease)
     }
 }
 
@@ -137,15 +198,12 @@ dependencies {
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
-
-    // Direct gRPC for camera streaming — bypasses Binder IPC entirely
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("io.grpc:grpc-okhttp:1.78.0")
     implementation("io.grpc:grpc-protobuf-lite:1.78.0")
     implementation("io.grpc:grpc-stub:1.78.0")
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-
-    // FFmpeg for hardware-accelerated video stream decoding (LGPL, commercial-safe)
-    // Downloaded automatically by the downloadFfmpeg task — see below
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

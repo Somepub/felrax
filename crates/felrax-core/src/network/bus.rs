@@ -1,15 +1,85 @@
 use crate::{
-    envelope::EnvelopeError,
-    felrax_message::{Ack, Envelope, Version, envelope},
-    group::UNSET,
-    network::NetworkError,
-    util::time::now_ts,
+    diagnostics::short_binary_id,
+    envelope::{EnvelopeError, random_message_id},
+    felrax_discovery::{DiscoveryPacket, discovery_packet},
+    felrax_message::{Ack, Envelope, ReplayStatus, Version, envelope},
+    group::{self, GroupId, UNSET, encode_group_id},
+    network::{
+        NetworkError,
+        monitor::{NetworkEventStatus, NetworkIngressSource, NetworkMonitor},
+    },
+    time::now_ts,
 };
-use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use log::{debug, error};
-use parking_lot::RwLock;
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use parking_lot::{Mutex, RwLock};
 use prost::Message;
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+const INBOUND_CAPACITY: usize = 4_096;
+const TRANSPORT_CAPACITY: usize = 4_096;
+const OUTBOX_CAPACITY: usize = 4_096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportStatus {
+    pub active_transports: usize,
+    pub pending_envelopes: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishDisposition {
+    Delivered { transports: usize },
+    Queued,
+    Coalesced,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PublishUpdateKind {
+    Queued,
+    Dispatched { transports: usize },
+    Failed { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishUpdate {
+    pub operation_id: String,
+    pub object_id: String,
+    pub group_id: GroupId,
+    pub kind: PublishUpdateKind,
+}
+
+#[derive(Debug, Clone)]
+pub struct PublishObserver {
+    operation_id: String,
+    object_id: String,
+    updates: Sender<PublishUpdate>,
+}
+
+impl PublishObserver {
+    pub fn new(
+        operation_id: impl Into<String>,
+        object_id: impl Into<String>,
+        updates: Sender<PublishUpdate>,
+    ) -> Self {
+        Self {
+            operation_id: operation_id.into(),
+            object_id: object_id.into(),
+            updates,
+        }
+    }
+
+    pub fn update(&self, group_id: GroupId, kind: PublishUpdateKind) {
+        let _ = self.updates.send(PublishUpdate {
+            operation_id: self.operation_id.clone(),
+            object_id: self.object_id.clone(),
+            group_id,
+            kind,
+        });
+    }
+}
 
 #[derive(Clone)]
 pub struct NetworkBus {
@@ -17,25 +87,65 @@ pub struct NetworkBus {
 }
 
 struct Inner {
+    tx_inbound_priority: Sender<Envelope>,
+    rx_inbound_priority: Receiver<Envelope>,
     tx_inbound: Sender<Envelope>,
     rx_inbound: Receiver<Envelope>,
-    tx_outbound: Sender<Vec<u8>>,
-    rx_outbound: Receiver<Vec<u8>>,
+    transports: Mutex<TransportState>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
+    replay_status: RwLock<ReplayStatus>,
+    monitor: NetworkMonitor,
+}
+
+#[derive(Default)]
+struct TransportState {
+    active: HashMap<u64, TransportSink>,
+    outbox: VecDeque<QueuedEnvelope>,
+}
+
+#[derive(Clone)]
+struct TransportSink {
+    envelopes: Sender<Vec<u8>>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl TransportSink {
+    fn try_send(&self, bytes: Vec<u8>) -> Result<(), TrySendError<Vec<u8>>> {
+        self.envelopes.try_send(bytes)?;
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+        Ok(())
+    }
+}
+
+struct QueuedEnvelope {
+    bytes: Vec<u8>,
+    snapshot_key: Option<(Vec<u8>, Vec<u8>)>,
+    expires_at: u64,
+    tracking: Option<(PublishObserver, GroupId)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PublishPolicy {
+    pub coalesce_key: Option<(Vec<u8>, Vec<u8>)>,
+    pub expires_at: u64,
 }
 
 impl NetworkBus {
     pub fn new() -> Self {
-        let (tx_inbound, rx_inbound) = unbounded::<Envelope>();
-        let (tx_outbound, rx_outbound) = bounded::<Vec<u8>>(64);
-
+        let (tx_inbound_priority, rx_inbound_priority) = bounded::<Envelope>(INBOUND_CAPACITY);
+        let (tx_inbound, rx_inbound) = bounded::<Envelope>(INBOUND_CAPACITY);
         Self {
             inner: Arc::new(Inner {
+                tx_inbound_priority,
+                rx_inbound_priority,
                 tx_inbound,
                 rx_inbound,
-                tx_outbound,
-                rx_outbound,
+                transports: Mutex::new(TransportState::default()),
                 on_wake: RwLock::new(None),
+                replay_status: RwLock::new(ReplayStatus::default()),
+                monitor: NetworkMonitor::default(),
             }),
         }
     }
@@ -56,91 +166,525 @@ impl NetworkBus {
 
     fn encode_envelope(&self, env: &Envelope) -> Result<Vec<u8>, NetworkError> {
         let mut out = Vec::with_capacity(env.encoded_len());
-
         env.encode(&mut out)
             .map_err(|e| EnvelopeError::Encode(e.to_string()))?;
-
         Ok(out)
     }
 
-    fn encode_ack(&self, uid: &str, ok: bool) -> Vec<u8> {
-        let env = Envelope {
+    fn encode_ack(&self, uid: &[u8], ok: bool) -> Vec<u8> {
+        self.encode_envelope(&Envelope {
             version: Version::Version1 as i32,
-            uid: uid.to_string(),
-            ts: Some(now_ts()),
-            sender_uid: "host".to_string(),
-            group: UNSET,
-
+            transport_uid: random_message_id(),
+            group_id: encode_group_id(UNSET),
             body: Some(envelope::Body::Ack(Ack {
-                uid: uid.to_string(),
+                uid: uid.to_vec(),
                 ok,
             })),
-        };
-
-        self.encode_envelope(&env).unwrap_or_default()
+        })
+        .unwrap_or_default()
     }
-}
 
-// Incoming
-impl NetworkBus {
-    pub fn receive_bytes(&self, bytes: &[u8]) -> Vec<u8> {
+    pub fn receive_bytes(&self, bytes: &[u8], source: NetworkIngressSource) -> Vec<u8> {
         let env = match self.decode_envelope(bytes) {
             Ok(env) => env,
-
             Err(err) => {
-                error!("Failed to decode envelope: {}", err);
-
-                return self.encode_ack("", false);
+                self.inner
+                    .monitor
+                    .record_invalid_inbound(bytes.len(), source);
+                log::error!("Failed to decode envelope: {err}");
+                return self.encode_ack(&[], false);
             }
         };
 
-        debug!("Received envelope: {} {:?}", env.uid, env.body.as_ref());
+        self.inner.monitor.record_inbound(&env, bytes.len(), source);
 
-        match env.body {
-            Some(envelope::Body::Command(_)) => {}
+        log::debug!(
+            "APP RX message={} group={} type={} env={}B",
+            short_binary_id(&env.transport_uid),
+            short_binary_id(&env.group_id),
+            body_kind(&env),
+            bytes.len()
+        );
 
+        if let Some(envelope::Body::ReplayStatus(status)) = env.body.as_ref() {
+            log::debug!(
+                "Received local history status active={} scanned={}",
+                status.active,
+                status.scanned
+            );
+        }
+
+        match env.body.as_ref() {
+            Some(envelope::Body::Mls(_)) => {}
+            Some(envelope::Body::Ack(_)) => {
+                return self.encode_ack(&env.transport_uid, true);
+            }
+            Some(envelope::Body::ReplayStatus(status)) => {
+                *self.inner.replay_status.write() = status.clone()
+            }
+            Some(envelope::Body::Discovery(payload)) => {
+                if let Err(error) = receive_discovery_packet(&payload.packet) {
+                    log::warn!(
+                        "Dropping invalid discovery message={}: {}",
+                        short_binary_id(&env.transport_uid),
+                        error
+                    );
+
+                    return self.encode_ack(&env.transport_uid, false);
+                }
+
+                if self.inner.tx_inbound_priority.send(env.clone()).is_err() {
+                    log::warn!(
+                        "Unable to queue inbound discovery message={}",
+                        short_binary_id(&env.transport_uid)
+                    );
+                }
+
+                self.wake();
+                return self.encode_ack(&env.transport_uid, true);
+            }
             _ => {
-                error!("Invalid envelope body: {:?}", env.body);
-
-                return self.encode_ack(&env.uid, false);
+                log::error!("Invalid envelope body: {:?}", env.body);
+                return self.encode_ack(&env.transport_uid, false);
             }
         }
-
         if self.inner.tx_inbound.send(env.clone()).is_err() {
-            error!("Failed to queue inbound envelope");
-
-            return self.encode_ack(&env.uid, false);
+            log::error!("Failed to queue inbound envelope");
+            return self.encode_ack(&env.transport_uid, false);
         }
-
         self.wake();
-
-        self.encode_ack(&env.uid, true)
+        self.encode_ack(&env.transport_uid, true)
     }
 
     pub fn try_recv_inbound(&self) -> Option<Envelope> {
-        self.inner.rx_inbound.try_recv().ok()
+        self.inner
+            .rx_inbound_priority
+            .try_recv()
+            .or_else(|_| self.inner.rx_inbound.try_recv())
+            .ok()
     }
-}
 
-// Outgoing
-impl NetworkBus {
-    pub fn send_envelope(&self, env: Envelope) {
-        debug!("Sending envelope: {} {:?}", env.uid, env.body.as_ref());
+    pub fn has_inbound(&self) -> bool {
+        !self.inner.rx_inbound_priority.is_empty() || !self.inner.rx_inbound.is_empty()
+    }
 
-        match self.encode_envelope(&env) {
-            Ok(bytes) => {
-                if let Err(err) = self.inner.tx_outbound.try_send(bytes) {
-                    error!("Failed to queue outbound envelope {}: {}", env.uid, err);
+    pub fn replay_status(&self) -> ReplayStatus {
+        self.inner.replay_status.read().clone()
+    }
+
+    pub fn monitor(&self) -> NetworkMonitor {
+        self.inner.monitor.clone()
+    }
+
+    pub fn register_transport(&self, transport_id: u64) -> Receiver<Vec<u8>> {
+        self.register_transport_with_wake(transport_id, None)
+    }
+
+    pub(crate) fn register_transport_with_wake(
+        &self,
+        transport_id: u64,
+        wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Receiver<Vec<u8>> {
+        let (tx, rx) = bounded(TRANSPORT_CAPACITY);
+        let transport = TransportSink {
+            envelopes: tx,
+            wake,
+        };
+        let mut state = self.inner.transports.lock();
+        remove_expired(&mut state.outbox);
+        while let Some(mut queued) = state.outbox.pop_front() {
+            match transport.try_send(queued.bytes) {
+                Ok(()) => notify_dispatched(queued.tracking.take(), 1),
+                Err(TrySendError::Full(bytes)) | Err(TrySendError::Disconnected(bytes)) => {
+                    queued.bytes = bytes;
+                    state.outbox.push_front(queued);
+                    break;
                 }
             }
+        }
+        state.active.insert(transport_id, transport);
+        rx
+    }
 
-            Err(err) => {
-                error!("Failed to encode envelope {}: {}", env.uid, err);
+    pub fn unregister_transport(&self, transport_id: u64) {
+        self.inner.transports.lock().active.remove(&transport_id);
+    }
+
+    pub fn flush_transport(&self, transport_id: u64) {
+        let mut state = self.inner.transports.lock();
+        remove_expired(&mut state.outbox);
+        let Some(transport) = state.active.get(&transport_id).cloned() else {
+            return;
+        };
+        while let Some(mut queued) = state.outbox.pop_front() {
+            match transport.try_send(queued.bytes) {
+                Ok(()) => notify_dispatched(queued.tracking.take(), 1),
+                Err(TrySendError::Full(bytes)) => {
+                    queued.bytes = bytes;
+                    state.outbox.push_front(queued);
+                    break;
+                }
+                Err(TrySendError::Disconnected(bytes)) => {
+                    queued.bytes = bytes;
+                    state.outbox.push_front(queued);
+                    state.active.remove(&transport_id);
+                    break;
+                }
             }
         }
     }
 
-    pub fn try_recv_outbound_bytes(&self) -> Option<Vec<u8>> {
-        self.inner.rx_outbound.try_recv().ok()
+    pub fn transport_status(&self) -> TransportStatus {
+        let state = self.inner.transports.lock();
+        TransportStatus {
+            active_transports: state.active.len(),
+            pending_envelopes: state.outbox.len(),
+        }
+    }
+
+    pub fn send_envelope(&self, env: Envelope) -> PublishDisposition {
+        self.send_envelope_with_policy(env, None, PublishPolicy::default())
+    }
+
+    pub fn send_envelope_tracked(
+        &self,
+        env: Envelope,
+        tracking: Option<(PublishObserver, GroupId)>,
+    ) -> PublishDisposition {
+        self.send_envelope_with_policy(env, tracking, PublishPolicy::default())
+    }
+
+    pub fn send_envelope_with_policy(
+        &self,
+        env: Envelope,
+        tracking: Option<(PublishObserver, GroupId)>,
+        policy: PublishPolicy,
+    ) -> PublishDisposition {
+        log::trace!(
+            "Core publishing message={} group={} body={}",
+            short_binary_id(&env.transport_uid),
+            short_binary_id(&env.group_id),
+            body_kind(&env)
+        );
+        let bytes = match self.encode_envelope(&env) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                log::error!(
+                    "Failed to encode outbound message={}: {err}",
+                    short_binary_id(&env.transport_uid)
+                );
+                notify_failed(tracking, format!("envelope encoding failed: {err}"));
+                self.inner.monitor.record_outbound(
+                    &env,
+                    env.encoded_len(),
+                    NetworkEventStatus::Failed,
+                );
+                return PublishDisposition::Failed;
+            }
+        };
+        let queued = queued_envelope(bytes.clone(), tracking, policy);
+        let mut state = self.inner.transports.lock();
+        let mut delivered = 0;
+        state
+            .active
+            .retain(|_, transport| match transport.try_send(bytes.clone()) {
+                Ok(()) => {
+                    delivered += 1;
+                    true
+                }
+                Err(TrySendError::Full(_)) => true,
+                Err(TrySendError::Disconnected(_)) => false,
+            });
+        let disposition = if delivered > 0 {
+            notify_dispatched(queued.tracking, delivered);
+            PublishDisposition::Delivered {
+                transports: delivered,
+            }
+        } else {
+            enqueue_smart(&mut state.outbox, queued)
+        };
+        drop(state);
+        let status = match disposition {
+            PublishDisposition::Delivered { transports } => {
+                NetworkEventStatus::Delivered { transports }
+            }
+            PublishDisposition::Queued => NetworkEventStatus::Queued,
+            PublishDisposition::Coalesced => NetworkEventStatus::Coalesced,
+            PublishDisposition::Failed => NetworkEventStatus::Failed,
+        };
+        self.inner
+            .monitor
+            .record_outbound(&env, bytes.len(), status);
+        disposition
+    }
+}
+
+fn receive_discovery_packet(bytes: &[u8]) -> anyhow::Result<()> {
+    let packet = DiscoveryPacket::decode(bytes)?;
+
+    if packet.version != 1 {
+        anyhow::bail!("unsupported discovery packet version {}", packet.version);
+    }
+
+    match packet.body {
+        Some(discovery_packet::Body::Announcement(device)) => {
+            let device = group::discovery::device_from_announcement(device)
+                .ok_or_else(|| anyhow::anyhow!("invalid device announcement"))?;
+
+            let now = now_ts().seconds.max(0) as u64;
+            if device.expires_at <= now || device.expires_at > now.saturating_add(900) {
+                anyhow::bail!("invalid device announcement expiry");
+            }
+
+            let discovery_id = device.discovery_id.clone();
+            let device_id = device.device_id.clone();
+            group::discovery::announce(device);
+            group::discovery::observe_remote_announcement(&discovery_id, &device_id);
+        }
+
+        Some(discovery_packet::Body::Invite(_)) => {}
+        _ => {}
+    }
+
+    Ok(())
+}
+
+fn queued_envelope(
+    bytes: Vec<u8>,
+    tracking: Option<(PublishObserver, GroupId)>,
+    policy: PublishPolicy,
+) -> QueuedEnvelope {
+    QueuedEnvelope {
+        bytes,
+        snapshot_key: policy.coalesce_key,
+        expires_at: policy.expires_at,
+        tracking,
+    }
+}
+
+fn enqueue_smart(
+    outbox: &mut VecDeque<QueuedEnvelope>,
+    mut queued: QueuedEnvelope,
+) -> PublishDisposition {
+    remove_expired(outbox);
+    let now = now_ts().seconds.max(0) as u64;
+    if queued.expires_at != 0 && queued.expires_at < now {
+        notify_failed(
+            queued.tracking.take(),
+            "queued envelope already expired".to_owned(),
+        );
+        return PublishDisposition::Failed;
+    }
+    if let Some(key) = queued.snapshot_key.as_ref()
+        && let Some(existing) = outbox
+            .iter_mut()
+            .find(|item| item.snapshot_key.as_ref() == Some(key))
+    {
+        notify_failed(
+            existing.tracking.take(),
+            "superseded by a newer snapshot".to_owned(),
+        );
+        *existing = queued;
+        notify_queued(existing.tracking.as_ref());
+        return PublishDisposition::Coalesced;
+    }
+    while outbox.len() >= OUTBOX_CAPACITY {
+        if let Some(dropped) = outbox.pop_front() {
+            notify_failed(dropped.tracking, "core outbox capacity exceeded".to_owned());
+        }
+    }
+    outbox.push_back(queued);
+    notify_queued(outbox.back().and_then(|item| item.tracking.as_ref()));
+    PublishDisposition::Queued
+}
+
+fn remove_expired(outbox: &mut VecDeque<QueuedEnvelope>) {
+    let now = now_ts().seconds.max(0) as u64;
+    let mut retained = VecDeque::with_capacity(outbox.len());
+    while let Some(item) = outbox.pop_front() {
+        if item.expires_at == 0 || item.expires_at >= now {
+            retained.push_back(item);
+        } else {
+            notify_failed(item.tracking, "queued envelope expired".to_owned());
+        }
+    }
+    *outbox = retained;
+}
+
+fn notify_queued(tracking: Option<&(PublishObserver, GroupId)>) {
+    if let Some((observer, group_id)) = tracking {
+        observer.update(*group_id, PublishUpdateKind::Queued);
+    }
+}
+
+fn notify_dispatched(tracking: Option<(PublishObserver, GroupId)>, transports: usize) {
+    if let Some((observer, group_id)) = tracking {
+        observer.update(group_id, PublishUpdateKind::Dispatched { transports });
+    }
+}
+
+fn notify_failed(tracking: Option<(PublishObserver, GroupId)>, reason: String) {
+    if let Some((observer, group_id)) = tracking {
+        observer.update(group_id, PublishUpdateKind::Failed { reason });
+    }
+}
+
+fn body_kind(env: &Envelope) -> &'static str {
+    match env.body.as_ref() {
+        Some(envelope::Body::Ack(_)) => "ack",
+        Some(envelope::Body::Mls(_)) => "mls",
+        Some(envelope::Body::ReplayStatus(_)) => "replay_status",
+        Some(envelope::Body::Discovery(_)) => "discovery",
+        None => "none",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        felrax_discovery::{DiscoveryPacket, KeyPackageRequest, discovery_packet},
+        felrax_message::{DiscoveryPayload, MlsMessageKind, MlsPayload, Version},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn mls(uid: &str, marker: u8) -> Envelope {
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: uid.as_bytes().to_vec(),
+            group_id: encode_group_id(42),
+            body: Some(envelope::Body::Mls(MlsPayload {
+                kind: MlsMessageKind::MlsApplication as i32,
+                epoch: 1,
+                message: vec![marker],
+            })),
+        }
+    }
+
+    fn discovery(uid: &str) -> Envelope {
+        let packet = DiscoveryPacket {
+            version: 1,
+            body: Some(discovery_packet::Body::KeyPackageRequest(
+                KeyPackageRequest::default(),
+            )),
+        };
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: uid.as_bytes().to_vec(),
+            group_id: encode_group_id(UNSET),
+            body: Some(envelope::Body::Discovery(DiscoveryPayload {
+                packet: packet.encode_to_vec(),
+            })),
+        }
+    }
+
+    #[test]
+    fn mls_plugin_envelope_reaches_inbound_queue() {
+        let bus = NetworkBus::new();
+        let envelope = mls("mls-test", 3);
+        let ack = Envelope::decode(
+            bus.receive_bytes(&envelope.encode_to_vec(), NetworkIngressSource::Stream)
+                .as_slice(),
+        )
+        .unwrap();
+        assert!(matches!(
+            ack.body,
+            Some(envelope::Body::Ack(Ack { ok: true, .. }))
+        ));
+        assert_eq!(bus.try_recv_inbound().unwrap(), envelope);
+    }
+
+    #[test]
+    fn discovery_wakes_runtime_and_bypasses_normal_backlog() {
+        let bus = NetworkBus::new();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_counter = wakes.clone();
+        bus.set_wake_hook(move || {
+            wake_counter.fetch_add(1, Ordering::Relaxed);
+        });
+
+        let historical = mls("history", 1);
+        let control = discovery("discovery");
+        bus.receive_bytes(&historical.encode_to_vec(), NetworkIngressSource::History);
+        let wakes_before_discovery = wakes.load(Ordering::Relaxed);
+        let ack = Envelope::decode(
+            bus.receive_bytes(&control.encode_to_vec(), NetworkIngressSource::Control)
+                .as_slice(),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            ack.body,
+            Some(envelope::Body::Ack(Ack { ok: true, .. }))
+        ));
+        assert_eq!(wakes.load(Ordering::Relaxed), wakes_before_discovery + 1);
+        assert_eq!(bus.try_recv_inbound().unwrap(), control);
+        assert_eq!(bus.try_recv_inbound().unwrap(), historical);
+    }
+
+    #[test]
+    fn publish_waits_for_transport_and_drains_on_registration() {
+        let bus = NetworkBus::new();
+        assert_eq!(bus.send_envelope(mls("one", 1)), PublishDisposition::Queued);
+        assert_eq!(bus.transport_status().pending_envelopes, 1);
+        let transport = bus.register_transport(7);
+        assert!(transport.try_recv().is_ok());
+        assert_eq!(
+            bus.transport_status(),
+            TransportStatus {
+                active_transports: 1,
+                pending_envelopes: 0
+            }
+        );
+    }
+
+    #[test]
+    fn tracked_publish_transitions_from_queued_to_dispatched() {
+        let bus = NetworkBus::new();
+        let (updates_tx, updates_rx) = crossbeam_channel::unbounded();
+        let observer = PublishObserver::new("operation-1", "object-1", updates_tx);
+        assert_eq!(
+            bus.send_envelope_tracked(mls("one", 1), Some((observer, 42))),
+            PublishDisposition::Queued
+        );
+        assert_eq!(
+            updates_rx.try_recv().unwrap().kind,
+            PublishUpdateKind::Queued
+        );
+
+        let transport = bus.register_transport(11);
+        assert!(transport.try_recv().is_ok());
+        assert_eq!(
+            updates_rx.try_recv().unwrap().kind,
+            PublishUpdateKind::Dispatched { transports: 1 }
+        );
+    }
+
+    #[test]
+    fn transient_updates_coalesce_and_expired_updates_are_rejected() {
+        let bus = NetworkBus::new();
+        let policy = PublishPolicy {
+            coalesce_key: Some((encode_group_id(42), b"pli".to_vec())),
+            expires_at: now_ts().seconds.max(0) as u64 + 60,
+        };
+        assert_eq!(
+            bus.send_envelope_with_policy(mls("one", 1), None, policy.clone()),
+            PublishDisposition::Queued
+        );
+        assert_eq!(
+            bus.send_envelope_with_policy(mls("two", 2), None, policy),
+            PublishDisposition::Coalesced
+        );
+        assert_eq!(bus.transport_status().pending_envelopes, 1);
+
+        let expired = PublishPolicy {
+            coalesce_key: None,
+            expires_at: 1,
+        };
+        assert_eq!(
+            bus.send_envelope_with_policy(mls("old", 3), None, expired),
+            PublishDisposition::Failed
+        );
+        assert_eq!(bus.transport_status().pending_envelopes, 1);
     }
 }

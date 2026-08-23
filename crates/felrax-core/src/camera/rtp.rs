@@ -3,22 +3,8 @@ use crossbeam_channel::Sender;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
-
-pub struct RecvStats {
-    pub udp_packets: AtomicU64,
-    pub rtp_nalus: AtomicU64,
-}
-
-impl RecvStats {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            udp_packets: AtomicU64::new(0),
-            rtp_nalus: AtomicU64::new(0),
-        })
-    }
-}
+use std::sync::atomic::{AtomicBool, Ordering};
+use web_time::Duration;
 
 pub struct RtpStream {
     multicast_group: String,
@@ -62,7 +48,7 @@ impl StreamReceiver for RtpStream {
 
             log::info!("RTP recv_loop running on {}:{}", group, port);
             let mut nal_sent: u64 = 0;
-            let mut last_log = std::time::Instant::now();
+            let mut last_log = web_time::Instant::now();
 
             while keep_running.load(Ordering::Relaxed) {
                 let len = match sock.recv(&mut buf) {
@@ -168,7 +154,7 @@ impl StreamReceiver for RtpStream {
                         nal_sent,
                         top_types.join(" ")
                     );
-                    last_log = std::time::Instant::now();
+                    last_log = web_time::Instant::now();
                 }
             }
             let _ = sock.leave_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED);

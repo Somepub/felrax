@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-use crate::network::bus::NetworkBus;
+use crate::plugin::PluginHost;
 
 pub mod frame;
 
@@ -27,9 +27,6 @@ pub mod linux_host;
 #[cfg(target_os = "android")]
 pub mod android;
 
-#[cfg(target_arch = "wasm32")]
-pub mod wasm;
-
 // Add /run/socket for prod?
 #[cfg(target_os = "linux")]
 const SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
@@ -38,15 +35,15 @@ const SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
 const PIPE_PATH: &str = r"\\.\pipe\felrax_bus";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub fn run_host_ipc(bus: Arc<NetworkBus>) -> std::io::Result<()> {
+pub fn run_host_ipc(plugins: Arc<PluginHost>) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        return win_host::run_host_ipc(bus);
+        return win_host::run_host_ipc(plugins);
     }
 
     #[cfg(target_os = "linux")]
     {
-        return linux_host::run_host_ipc(bus);
+        return linux_host::run_host_ipc(plugins);
     }
 
     #[allow(unreachable_code)]
@@ -85,12 +82,18 @@ impl ClientInner {
         ))
     }
 
-    pub fn send_command(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-        self.imp.send_command(bytes)?;
-        self.imp.wait_for_ack()
+    pub fn send_plugin_request(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.imp.send_plugin_request(bytes)
     }
 
-    pub fn poll_event(&mut self) -> std::io::Result<Option<Vec<u8>>> {
-        self.imp.poll_event()
+    pub fn poll_plugin_event(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        self.imp.poll_plugin_event()
+    }
+
+    pub fn wait_plugin_event(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<Option<Vec<u8>>> {
+        self.imp.wait_plugin_event(timeout)
     }
 }

@@ -4,6 +4,9 @@ object PluginNative {
     init {
         System.loadLibrary("felrax_android")
     }
-    external fun sendMessage(handle: Long, envelope: ByteArray): ByteArray
-    external fun pollEvent(handle: Long): ByteArray?
+    external fun pluginRequest(handle: Long, request: ByteArray): ByteArray
+    external fun pollPluginEvent(handle: Long, sessionId: Long): ByteArray?
+    external fun waitPluginEvent(handle: Long, sessionId: Long, timeoutMillis: Long): ByteArray?
+    external fun pluginDisconnected(pluginId: String)
+    external fun isReady(): Boolean
 }

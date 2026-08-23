@@ -1,16 +1,18 @@
 use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::Backends};
 use felrax_core::{
-    map::handler::{
-        drawing::create_draw_handler, marker::create_marker_handler,
-        milgraphic::create_graphic_handler, selection::create_selection_handler,
+    map::{
+        create_draw_handler, create_graphic_handler, create_marker_handler,
+        create_selection_handler,
     },
     platform::{PlatformConfig, init_platform},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
-    text::init_text_service,
+    text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
-    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
+    Map, MapBuilder,
+    control::UserEventHandler,
+    layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
 use std::path::PathBuf;
 
@@ -35,7 +37,7 @@ fn load_icon() -> IconData {
 
 fn create_map(tile_cache_dir: PathBuf) -> Map {
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
-        .with_file_cache_checked(tile_cache_dir)
+        .with_file_cache_modifier_checked(tile_cache_dir, Box::new(remove_parameters_modifier))
         .build()
         .expect("failed to create layer");
 
@@ -52,6 +54,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
     let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
+    let self_uid = runtime.profile().read().identity.uid.clone();
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -76,32 +79,69 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
             renderer_handle.clone(),
-            {
-                let core_state = core_state.clone();
-
-                move |uids| {
-                    *core_state.read().selected_features.write() = uids;
-                }
-            },
+            core_state.clone(),
+            self_uid,
         )),
     ]
 }
 
+fn felrax_data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Some(root) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(root).join("Felrax");
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Felrax");
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if let Some(root) = std::env::var_os("XDG_DATA_HOME") {
+            return PathBuf::from(root).join("felrax");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("felrax");
+        }
+    }
+
+    std::env::temp_dir().join("felrax")
+}
+
 fn main() {
-    env_logger::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     #[cfg(feature = "hotreload")]
     dioxus_devtools::connect_subsecond();
 
-    let _ = init_text_service();
+    let _ = init_fonts();
 
-    #[cfg(debug_assertions)]
-    let cache_path = PathBuf::from(".tile_cache");
-
-    #[cfg(not(debug_assertions))]
-    let cache_path = std::env::temp_dir().join("felrax_tile_cache");
-
-    let profile_dir = PathBuf::from("./");
+    let profile_dir = felrax_data_dir();
+    std::fs::create_dir_all(&profile_dir).expect("Failed to create Felrax data directory");
+    let stable_profile = profile_dir.join("profile.enc");
+    let legacy_profile = PathBuf::from("profile.enc");
+    if !stable_profile.exists() && legacy_profile.is_file() {
+        match std::fs::copy(&legacy_profile, &stable_profile) {
+            Ok(_) => log::info!(
+                "Migrated Desktop profile from {} to {}",
+                legacy_profile.display(),
+                stable_profile.display()
+            ),
+            Err(error) => log::warn!(
+                "Unable to migrate Desktop profile from {}: {error}",
+                legacy_profile.display()
+            ),
+        }
+    }
+    let cache_path = profile_dir.join("tile_cache");
+    log::info!("Using Felrax data directory {}", profile_dir.display());
 
     let platform = init_platform(
         profile_dir,
@@ -122,10 +162,38 @@ fn main() {
 
     let mut native_options = eframe::NativeOptions::default();
 
+    #[cfg(feature = "android-preview")]
+    let (window_size, min_window_size, window_title, app_name) = (
+        [412.0, 915.0],
+        [320.0, 568.0],
+        "Felrax — Android Preview",
+        "Felrax Android Preview",
+    );
+    #[cfg(not(feature = "android-preview"))]
+    let (window_size, min_window_size, window_title, app_name) =
+        ([1200.0, 800.0], [800.0, 600.0], "Felrax", "Felrax");
+
+    #[cfg(feature = "android-preview")]
+    {
+        // Eframe otherwise restores Felrax's last desktop window geometry before applying the
+        // viewport builder. Preview geometry must always start from the requested phone size.
+        native_options.persist_window = false;
+        native_options.centered = true;
+    }
+
     native_options.viewport = native_options
         .viewport
-        .with_inner_size([1200.0, 800.0])
+        .with_inner_size(window_size)
+        .with_min_inner_size(min_window_size)
+        .with_title(window_title)
         .with_icon(load_icon());
+
+    #[cfg(feature = "android-preview")]
+    log::info!(
+        "Android UI preview enabled: logical viewport={}x{}",
+        window_size[0],
+        window_size[1]
+    );
 
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
@@ -144,8 +212,14 @@ fn main() {
         .with_native_options(native_options)
         .with_logging(false)
         .with_handlers(handlers)
-        .with_app_name("Felrax")
+        .with_app_name(app_name)
         .with_app_builder(move |map_state, cc| {
+            #[cfg(feature = "android-preview")]
+            cc.egui_ctx
+                .send_viewport_cmd(eframe::egui::ViewportCommand::InnerSize(
+                    eframe::egui::vec2(window_size[0], window_size[1]),
+                ));
+
             Box::new(FelraxUi::new(
                 map_state,
                 runtime_for_app.clone(),

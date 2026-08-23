@@ -16,10 +16,15 @@ rustup target add \
     i686-linux-android
 
 # Export NDK location. The location and version number on your system may differ from the bellow
-export ANDROID_NDK_HOME=~/Android/Sdk/ndk/26.1.10909125/
+export ANDROID_NDK_HOME=~/Android/Sdk/ndk/30.0.14904198/
 
-# Build the app
-cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o ../app/src/main/jniLibs/ build
+# Build the Rust JNI library on Windows. This copies only the final app
+# library; using cargo-ndk's -o directly can also copy dependency cdylibs.
+cd ..
+.\build-rust.ps1
+
+# Release build:
+.\build-rust.ps1 -Release
 ```
 
 After that you can run the application from the Android Studio.

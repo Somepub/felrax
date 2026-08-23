@@ -2,242 +2,228 @@ package com.felrax.networkplugin
 
 import android.app.Service
 import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Binder
 import android.os.IBinder
+import android.util.Base64
 import android.util.Log
 import ee.felrax.networkplugin.GrpcClient
+import ee.felrax.networkplugin.NetworkIngressSource
+import ee.felrax.networkplugin.compactLog
+import ee.felrax.networkplugin.shortLogId
 import ee.felrax.sdk.FelraxBusClient
+import ee.felrax.sdk.FelraxBusConnection
+import ee.felrax.sdk.FelraxPluginClient
 import felrax_message.FelraxMessage
-import java.util.UUID
-import java.util.concurrent.ConcurrentLinkedDeque
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NetworkPluginService : Service() {
-
-    private val TAG = "felrax-network"
-
     private lateinit var client: GrpcClient
-    private var busClient: FelraxBusClient? = null
-    private var busConn: ServiceConnection? = null
-    private val pendingCommands = ConcurrentLinkedDeque<FelraxMessage.Envelope>()
-    private val serverAddr = "192.168.3.3"
-    //private val serverAddr = "212.227.39.208"
+    @Volatile private var busClient: FelraxBusClient? = null
+    @Volatile private var pluginClient: FelraxPluginClient? = null
+    @Volatile private var pluginToken: String? = null
+    @Volatile private var pluginId = "network"
+    private var busConnection: FelraxBusConnection? = null
+    private val pendingHost = BoundedEnvelopeQueue(MAX_PENDING_HOST, MAX_PENDING_HOST_BYTES)
+    private val maintenance: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private val reconnectScheduled = AtomicBoolean(false)
+    private val destroyed = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
-
-        client = GrpcClient(serverAddr, 50051) { envelope ->
-            Log.i(TAG, "gRPC envelope uid=${envelope.uid}, BUS: $busClient")
-
-            val cmdEnv = toHostCommand(envelope)
-            if (cmdEnv != null) {
-                Log.i(TAG, "Forwarding COMMAND uid=${cmdEnv.uid}")
-                val bc = busClient
-                if (bc != null) {
-                    try {
-                        bc.send(cmdEnv)
-                    } catch (t: android.os.DeadObjectException) {
-                        // Binder died between the null-check and the send — requeue
-                        Log.w(TAG, "Dead binder on send, requeueing uid=${cmdEnv.uid}")
-                        busClient = null
-                        pendingCommands.addLast(cmdEnv)
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "Send failed, requeueing uid=${cmdEnv.uid}", t)
-                        pendingCommands.addLast(cmdEnv)
-                    }
-                } else {
-                    Log.w(TAG, "Bus not connected, queueing uid=${cmdEnv.uid}")
-                    pendingCommands.addLast(cmdEnv)
-                }
-            } else {
-                Log.w(TAG, "Ignoring unsupported envelope")
+        client = GrpcClient(
+            host = SERVER_HOST,
+            cachePath = File(filesDir, REPLAY_CACHE_FILE).absolutePath,
+            listener = ::handleInbound,
+            onStreamConnected = { generation ->
+                Log.i(TAG, "gRPC stream connected generation=$generation")
+                client.setHostAvailable(pluginClient != null)
+            },
+            onStreamDisconnected = { generation ->
+                Log.w(TAG, "gRPC stream disconnected generation=$generation")
             }
-        }
-
+        )
         client.start()
-
-        busConn = FelraxBusClient.connect(
+        maintenance.scheduleAtFixedRate(
+            ::maintainPluginConnection,
+            HEARTBEAT_SECONDS,
+            HEARTBEAT_SECONDS,
+            TimeUnit.SECONDS
+        )
+        busConnection = FelraxBusClient.connect(
             context = this,
             hostPackage = "ee.felrax.android",
             busHandle = 1L,
-            onConnected = { newClient ->
+            onConnected = { bus ->
                 busClient?.close()
-                busClient = newClient
-
+                busClient = bus
+                connectPluginApi()
+                flushPendingHost()
                 Log.i(TAG, "Connected to host bus")
-
-                while (true) {
-                    val env = pendingCommands.pollFirst() ?: break
-
-                    try {
-                        newClient.send(env)
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "Failed to send queued env", t)
-                        pendingCommands.addFirst(env)
-                        busClient = null
-                        break
-                    }
-                }
-
-                val tenMinAgo = System.currentTimeMillis() - 10 * 60 * 1000
-                client.fetch(
-                    types = listOf("pli", "chat_message", "stream_announce"),
-                    sinceUnixMs = tenMinAgo,
-                    limit = 0,
-                    onEnvelope = { env ->
-                        val cmdEnv = toHostCommand(env)
-                        if (cmdEnv != null) {
-                            try {
-                                newClient.send(cmdEnv)
-                            } catch (t: Throwable) {
-                                Log.e(TAG, "Failed to send fetched env", t)
-                            }
-                        }
-                    },
-                    onError = { t ->
-                        Log.e(TAG, "Fetch failed, continuing with live stream", t)
-                    }
-                )
-
-                newClient.addEventListener { envelope ->
-                    Log.d(TAG, "Sending bus env to grpc: ${envelope.uid}")
-                    client.sendEnvelope(envelope)
-                }
             },
-            onDisconnected = {              // ← NEW
-                Log.w(TAG, "Bus disconnected, nulling client")
+            onDisconnected = {
+                Log.w(TAG, "Host bus disconnected")
                 busClient = null
+                pluginClient?.close()
+                pluginClient = null
+                client.setHostAvailable(false)
             },
-            onError = { t ->
-                Log.e(TAG, "connect error", t)
-            }
+            onError = { error -> Log.e(TAG, "Host bus connection failed", error) }
         )
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_STICKY
-    }
-
-    override fun onDestroy() {
-        try {
-            busConn?.let { unbindService(it) }
-        } catch (_: Throwable) {
+    @Synchronized
+    private fun connectPluginApi() {
+        if (destroyed.get()) return
+        val bus = busClient ?: return
+        val token = pluginToken ?: return
+        pluginClient?.close()
+        pluginClient = null
+        val api = try {
+            FelraxPluginClient.connect(
+                bus = bus,
+                pluginId = pluginId,
+                capabilities = listOf(
+                    "network.transport",
+                    "discovery.nearby",
+                    "groups.presence",
+                    "groups.read"
+                ),
+                token = token
+            )
+        } catch (error: Throwable) {
+            Log.e(TAG, "Plugin API connection failed", error)
+            scheduleReconnect()
+            return
         }
-
-        busConn = null
-        busClient = null
-
-        client.stop()
-
-        super.onDestroy()
+        api.addEventListener { event ->
+            if (event.optString("type") != "networkEnvelope") return@addEventListener
+            try {
+                val envelope = FelraxMessage.Envelope.parseFrom(
+                    Base64.decode(event.getString("dataBase64"), Base64.NO_WRAP)
+                )
+                Log.d(TAG, "APP→PLUGIN ${envelope.compactLog()}")
+                client.sendEnvelope(envelope)
+            } catch (error: Throwable) {
+                Log.e(TAG, "Invalid outbound network event", error)
+            }
+        }
+        api.subscribe(network = true, presence = true, discovery = true)
+        pluginClient = api
+        client.setHostAvailable(true)
+        flushPendingHost()
+        Log.i(TAG, "Network transport registered with Plugin API")
     }
+
+    private fun handleInbound(
+        envelope: FelraxMessage.Envelope,
+        source: NetworkIngressSource
+    ) {
+        forwardToHost(envelope, source)
+    }
+
+    private fun forwardToHost(
+        envelope: FelraxMessage.Envelope,
+        source: NetworkIngressSource
+    ) {
+        if (!(envelope.hasMls() || envelope.hasReplayStatus() || envelope.hasDiscovery())) return
+        val api = pluginClient
+        if (api == null) {
+            if (!envelope.hasReplayStatus()) queuePendingHost(envelope, source)
+            return
+        }
+        try {
+            Log.d(TAG, "PLUGIN→APP ${envelope.compactLog()}")
+            api.sendNetworkEnvelope(envelope.toByteArray(), source.wireName)
+        } catch (error: Throwable) {
+            Log.w(TAG, "Host delivery failed message=${envelope.transportUid.shortLogId()}", error)
+            if (!envelope.hasReplayStatus()) queuePendingHost(envelope, source)
+        }
+    }
+
+    private fun queuePendingHost(
+        envelope: FelraxMessage.Envelope,
+        source: NetworkIngressSource
+    ) {
+        val result = pendingHost.addLast(envelope, source)
+        when {
+            !result.accepted -> Log.e(TAG, "Dropping oversized host-bound envelope")
+            result.dropped > 0 -> Log.w(TAG, "Host queue dropped ${result.dropped} old envelope(s)")
+        }
+    }
+
+    private fun flushPendingHost() {
+        while (true) {
+            val entry = pendingHost.pollFirst() ?: return
+            val api = pluginClient ?: run {
+                queuePendingHost(entry.envelope, entry.source)
+                return
+            }
+            try {
+                api.sendNetworkEnvelope(entry.envelope.toByteArray(), entry.source.wireName)
+            } catch (error: Throwable) {
+                queuePendingHost(entry.envelope, entry.source)
+                Log.w(TAG, "Unable to flush host queue", error)
+                return
+            }
+        }
+    }
+
+    private fun maintainPluginConnection() {
+        if (destroyed.get()) return
+        val api = pluginClient
+        if (api == null) {
+            connectPluginApi()
+            return
+        }
+        try {
+            api.heartbeat()
+        } catch (error: Throwable) {
+            Log.w(TAG, "Plugin API heartbeat failed", error)
+            pluginClient?.close()
+            pluginClient = null
+            client.setHostAvailable(false)
+            connectPluginApi()
+        }
+    }
+
+    private fun scheduleReconnect() {
+        if (!reconnectScheduled.compareAndSet(false, true)) return
+        maintenance.schedule({
+            reconnectScheduled.set(false)
+            connectPluginApi()
+        }, 1, TimeUnit.SECONDS)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onBind(intent: Intent?): IBinder {
-        Log.d(TAG, "Plugin bound")
+        pluginId = intent?.getStringExtra("felrax.plugin.id") ?: "network"
+        pluginToken = intent?.getStringExtra("felrax.plugin.token")
+        connectPluginApi()
         return Binder()
     }
 
-    fun toHostCommand(env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
-        if (env.hasCommand()) {
-            return env
-        }
-
-        if (!env.hasEvent()) {
-            return null
-        }
-
-        val command = when {
-            env.event.hasFeatureAdded() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setAddFeature(
-                        FelraxMessage.AddFeature.newBuilder()
-                            .setFeature(env.event.featureAdded.feature)
-                            .build()
-                    )
-                    .build()
-            }
-
-            env.event.hasFeatureUpdated() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setUpdateFeature(
-                        FelraxMessage.UpdateFeature.newBuilder()
-                            .setFeature(env.event.featureUpdated.feature)
-                            .build()
-                    )
-                    .build()
-            }
-
-            env.event.hasFeatureRemoved() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setRemoveFeature(
-                        FelraxMessage.RemoveFeature.newBuilder()
-                            .setUid(env.event.featureRemoved.uid)
-                            .build()
-                    )
-                    .build()
-            }
-
-            env.event.hasPliUpdated() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setUpdatePli(
-                        FelraxMessage.UpdatePli.newBuilder()
-                            .setLocation(env.event.pliUpdated.location)
-                            .build()
-                    )
-                    .build()
-            }
-
-            env.event.hasChatMessageSent() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setSendChatMessage(
-                        FelraxMessage.SendChatMessage.newBuilder()
-                            .setMessage(env.event.chatMessageSent.message)
-                            .build()
-                    )
-                    .build()
-            }
-
-            env.event.hasStreamUpdated() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setUpdateStream(
-                        FelraxMessage.UpdateStream.newBuilder()
-                            .setStream(env.event.streamUpdated.stream)
-                            .build()
-                    )
-                    .build()
-            }
-
-            env.event.hasWebrtcSignalPublished() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setPublishWebrtcSignal(
-                        FelraxMessage.PublishWebRtcSignal.newBuilder()
-                            .setSignal(env.event.webrtcSignalPublished.signal)
-                            .build()
-                    )
-                    .build()
-            }
-
-            env.event.hasPictureSent() -> {
-                FelraxMessage.Command.newBuilder()
-                    .setSendPicture(
-                        FelraxMessage.SendPicture.newBuilder()
-                            .setPicture(env.event.pictureSent.picture)
-                            .build()
-                    )
-                    .build()
-            }
-
-            else -> return null
-        }
-
-        return FelraxMessage.Envelope.newBuilder()
-            .setVersion(env.version)
-            .setUid(UUID.randomUUID().toString())
-            .setSenderUid(env.senderUid)
-            .setTs(env.ts)
-            .setGroup(env.group)
-            .setCommand(command)
-            .build()
+    override fun onDestroy() {
+        destroyed.set(true)
+        client.setHostAvailable(false)
+        client.stop()
+        busConnection?.close()
+        pluginClient?.close()
+        pendingHost.clear()
+        maintenance.shutdownNow()
+        super.onDestroy()
     }
 
+    private companion object {
+        const val TAG = "felrax-plugin-network"
+        const val SERVER_HOST = "212.227.39.208"
+        const val HEARTBEAT_SECONDS = 5L
+        const val REPLAY_CACHE_FILE = "map-replay.pb"
+        const val MAX_PENDING_HOST = 4_096
+        const val MAX_PENDING_HOST_BYTES = 16L * 1024 * 1024
+    }
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RasterTilesAndroid" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101010</item>
+        <item name="android:windowSplashScreenBackground">#101010</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:colorAccent">#63D99A</item>
+        <item name="android:navigationBarColor">#101010</item>
+        <item name="android:statusBarColor">#101010</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

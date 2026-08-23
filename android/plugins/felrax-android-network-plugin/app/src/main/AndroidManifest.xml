@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.felrax.networkplugin">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application
         android:allowBackup="false"
         android:label="Felrax Network Plugin">
@@ -22,6 +23,11 @@
                 android:name="felrax.plugin.name"
                 android:value="Simple Network Plugin" />
             <meta-data android:name="felrax.plugin.version" android:value="1.0.0"/>
+            <meta-data android:name="felrax.plugin.apiVersion" android:value="1" />
+            <meta-data android:name="felrax.plugin.development" android:value="true" />
+            <meta-data
+                android:name="felrax.plugin.capabilities"
+                android:value="network.transport,discovery.nearby,groups.presence,groups.read" />
         </service>
 
     </application>

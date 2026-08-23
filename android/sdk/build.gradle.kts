@@ -1,51 +1,13 @@
+import com.google.protobuf.gradle.*
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
-    id("com.squareup.wire")
+    id("com.google.protobuf")
 }
 
 val protoSrcDir = project.rootDir.resolve("../proto")
-val generatedProtoJavaDir = layout.buildDirectory.dir("generated/proto/java").get().asFile
-
-val grpcPluginExe = project.rootDir.resolve("tools/protoc-gen-grpc-java.exe")
-val generatedGrpcJavaDir = layout.buildDirectory.dir("generated/grpc/java").get().asFile
-
-tasks.register<Exec>("generateGrpc") {
-    inputs.dir(protoSrcDir)
-    outputs.dir(generatedGrpcJavaDir)
-
-    // ensure plugin exists
-    if (!grpcPluginExe.exists()) {
-        throw GradleException("protoc gRPC plugin not found at: $grpcPluginExe. Download protoc-gen-grpc-java and place it there.")
-    }
-
-    commandLine(
-        "protoc",
-        "--proto_path=${protoSrcDir}",
-        "--plugin=protoc-gen-grpc-java=${grpcPluginExe}",
-        "--grpc-java_out=lite:${generatedGrpcJavaDir}",
-        "${protoSrcDir}/felrax_message.proto"
-    )
-}
-
-tasks.register<Exec>("generateProto") {
-    inputs.dir(protoSrcDir)
-    outputs.dir(generatedProtoJavaDir)
-
-    commandLine(
-        "protoc",
-        "--proto_path=${protoSrcDir}",
-        "--java_out=lite:${generatedProtoJavaDir}",
-        "${protoSrcDir}/felrax_message.proto"
-    )
-}
-
-// Make the Android pre-build depend on this so generated sources exist before compilation
-tasks.named("preBuild") {
-    dependsOn("generateProto", "generateGrpc")
-}
 
 android {
     namespace = "ee.felrax.sdk"
@@ -63,8 +25,9 @@ android {
     sourceSets {
         getByName("main") {
             aidl.srcDirs("src/main/aidl")
-            java.srcDir(generatedProtoJavaDir)
-            java.srcDir(generatedGrpcJavaDir)
+            proto {
+                srcDir(protoSrcDir)
+            }
         }
     }
 
@@ -80,9 +43,28 @@ android {
     }
 }
 
-wire {
-    kotlin {
-        android = true
+protobuf {
+    protoc {
+        artifact = "com.google.protobuf:protoc:4.33.4"
+    }
+    plugins {
+        create("grpc") {
+            artifact = "io.grpc:protoc-gen-grpc-java:1.78.0"
+        }
+    }
+    generateProtoTasks {
+        all().configureEach {
+            builtins {
+                create("java") {
+                    option("lite")
+                }
+            }
+            plugins {
+                create("grpc") {
+                    option("lite")
+                }
+            }
+        }
     }
 }
 

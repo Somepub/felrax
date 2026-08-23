@@ -16,6 +16,9 @@ use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use parking_lot::RwLock;
 use std::sync::Arc;
 
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use galileo::control::MouseButton;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DrawMode {
     #[default]
@@ -106,9 +109,14 @@ impl DrawingHandler {
 
 impl UserEventHandler for DrawingHandler {
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
-        let UserEvent::Click(_, click) = event else {
+        let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
+
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        if *_button != MouseButton::Left {
+            return EventPropagation::Propagate;
+        }
 
         let Some(map_point) = map.view().screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
@@ -129,6 +137,11 @@ impl UserEventHandler for DrawingHandler {
                 self.dispatcher
                     .dispatch_interaction(InteractionInput::SetDraftPoints {
                         points: vec![map_point],
+                        graphic_sidc: None,
+                        graphic_label: None,
+                        graphic_stroke: None,
+                        graphic_fill: None,
+                        graphic_stroke_width: None,
                     });
 
                 return EventPropagation::Stop;

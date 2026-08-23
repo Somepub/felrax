@@ -1,33 +1,96 @@
-use crate::platform::get_platform_context;
+use crate::{camera::android::stream_groups, platform::try_get_platform_context};
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JClass, JString, JValue},
-    sys::jbyteArray,
+    objects::{JByteArray, JClass, JString},
+    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray},
 };
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_sendMessage(
+pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginDisconnected(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+) {
+    let Ok(plugin_id) = env.get_string(&plugin_id) else {
+        return;
+    };
+    if let Some(context) = try_get_platform_context() {
+        context
+            .plugins
+            .disconnect_plugin_sessions(&plugin_id.to_string_lossy());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    if try_get_platform_context().is_some() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginRequest(
     env: JNIEnv,
     _class: JClass,
     _bus_handle: i64,
     bytes: JByteArray,
 ) -> jbyteArray {
-    let in_bytes = match env.convert_byte_array(bytes) {
-        Ok(v) => v,
+    let input = match env.convert_byte_array(bytes) {
+        Ok(input) => input,
         Err(_) => return std::ptr::null_mut(),
     };
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let output = context.plugins.handle_json(&input);
+    env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
 
-    let ctx = get_platform_context();
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_pollPluginEvent(
+    env: JNIEnv,
+    _class: JClass,
+    _bus_handle: i64,
+    session_id: i64,
+) -> jbyteArray {
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let Some(output) = context.plugins.poll_json(session_id as u64) else {
+        return std::ptr::null_mut();
+    };
+    env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
 
-    let bus = &ctx.network;
-    let out = bus.receive_bytes(&in_bytes);
-
-    match env.byte_array_from_slice(&out) {
-        Ok(arr) => arr.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_waitPluginEvent(
+    env: JNIEnv,
+    _class: JClass,
+    _bus_handle: i64,
+    session_id: i64,
+    timeout_millis: i64,
+) -> jbyteArray {
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
+    let Some(output) = context.plugins.wait_json(session_id as u64, timeout) else {
+        return std::ptr::null_mut();
+    };
+    env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -35,18 +98,15 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
     mut env: JNIEnv,
     _class: JClass,
     signal_type: i32,
-    from_uid: JString,
+    _from_uid: JString,
     to_uid: JString,
     payload: JString,
 ) {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let ctx = get_platform_context();
+        let Some(ctx) = try_get_platform_context() else {
+            return;
+        };
 
-        let bus = &ctx.network;
-        let from: String = env
-            .get_string(&from_uid)
-            .map(|s| s.into())
-            .unwrap_or_default();
         let to: String = env
             .get_string(&to_uid)
             .map(|s| s.into())
@@ -56,13 +116,12 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             .map(|s| s.into())
             .unwrap_or_default();
 
-        use crate::felrax_message::{
-            Command, Envelope, PublishWebRtcSignal, Version, WebRtcSignal, WebRtcSignalType,
-            command, envelope,
+        use crate::{
+            envelope::EnvelopeBuilder,
+            felrax_message::{WebRtcSignal, WebRtcSignalType},
+            network::{bus::PublishPolicy, mls_worker::OutboundMlsMessage},
         };
-        use prost::Message;
-        use prost_types::Timestamp;
-        use std::time::{SystemTime, UNIX_EPOCH};
+        use web_time::{SystemTime, UNIX_EPOCH};
 
         let d = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -74,65 +133,55 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             _ => WebRtcSignalType::Leave,
         };
 
-        let env_msg = Envelope {
-            version: Version::Version1 as i32,
-            uid: uuid::Uuid::new_v4().to_string(),
-            ts: Some(Timestamp {
-                seconds: d.as_secs() as i64,
-                nanos: 0,
-            }),
-            sender_uid: from.clone(),
-            group: 0,
-            body: Some(envelope::Body::Command(Command {
-                cmd: Some(command::Cmd::PublishWebrtcSignal(PublishWebRtcSignal {
-                    signal: Some(WebRtcSignal {
-                        from_uid: from,
-                        to_uid: to,
-                        r#type: sig_type as i32,
-                        payload: pay,
-                        ts_ms: d.as_millis() as i64,
-                    }),
-                })),
-            })),
+        let (identity, destinations) = {
+            let profile = ctx.profile.read();
+            let identity = profile.identity.clone();
+            let destinations = stream_groups()
+                .into_iter()
+                .filter_map(|group_id| {
+                    profile
+                        .groups
+                        .send_group(group_id)
+                        .map(|group| (group.id, group.key_epoch))
+                })
+                .collect::<Vec<_>>();
+            (identity, destinations)
+        };
+        let signal = WebRtcSignal {
+            from_uid: identity.uid.clone(),
+            to_uid: to,
+            r#type: sig_type as i32,
+            payload: pay,
+            ts_ms: d.as_millis() as i64,
         };
 
-        bus.send_envelope(env_msg);
+        let mut messages = Vec::with_capacity(destinations.len());
+        for (group, epoch) in destinations {
+            let content =
+                EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
+            messages.push(OutboundMlsMessage {
+                group_id: group,
+                group_name: ctx
+                    .profile
+                    .read()
+                    .groups
+                    .name_for_id(group)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| group.to_string()),
+                epoch,
+                summary: "action=send kind=webrtc-signal".to_owned(),
+                content,
+                policy: PublishPolicy::default(),
+                publication: None,
+                object_id: None,
+            });
+        }
+        if !ctx.mls_worker.submit_outbound(messages) {
+            log::error!("Failed to queue WebRTC signaling MLS batch");
+        }
     }));
 
     if result.is_err() {
         log::error!("sendWebRtcSignal panic");
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pollEvent(
-    env: JNIEnv,
-    _class: JClass,
-    _bus_handle: i64,
-) -> jbyteArray {
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        let ctx = get_platform_context();
-
-        let Some(out) = ctx.network.try_recv_outbound_bytes() else {
-            return std::ptr::null_mut();
-        };
-
-        match env.byte_array_from_slice(&out) {
-            Ok(arr) => arr.into_raw(),
-
-            Err(err) => {
-                log::error!("Failed to create Java byte array: {:?}", err);
-                std::ptr::null_mut()
-            }
-        }
-    }));
-
-    match res {
-        Ok(arr) => arr,
-
-        Err(_) => {
-            log::error!("PluginNative_pollEvent panic");
-            std::ptr::null_mut()
-        }
     }
 }

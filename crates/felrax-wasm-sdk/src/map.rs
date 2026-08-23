@@ -1,0 +1,142 @@
+use eframe::{egui_wgpu::WgpuSetup, wgpu::Backends};
+use felrax_core::{
+    map::{
+        create_draw_handler, create_graphic_handler, create_marker_handler,
+        create_selection_handler,
+    },
+    platform::{PlatformConfig, init_platform_wasm},
+    runtime::wasm::WasmRuntime,
+    text::init_fonts,
+};
+use felrax_egui::{FelraxUi, UiStateHandle};
+use galileo::{
+    MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
+};
+use galileo_egui::InitBuilder;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
+
+fn start_runtime_loop(runtime: WasmRuntime) {
+    let runtime = Rc::new(RefCell::new(runtime));
+
+    let callback: Rc<RefCell<Option<Closure<dyn FnMut()>>>> = Rc::new(RefCell::new(None));
+
+    let callback_for_loop = callback.clone();
+    let runtime_for_loop = runtime.clone();
+
+    let closure = Closure::wrap(Box::new(move || {
+        runtime_for_loop.borrow_mut().tick();
+
+        if let Some(callback) = callback_for_loop.borrow().as_ref() {
+            web_sys::window()
+                .expect("browser window is unavailable")
+                .request_animation_frame(callback.as_ref().unchecked_ref())
+                .expect("failed to schedule WASM runtime frame");
+        }
+    }) as Box<dyn FnMut()>);
+
+    *callback.borrow_mut() = Some(closure);
+
+    {
+        let callback_ref = callback.borrow();
+
+        let callback = callback_ref
+            .as_ref()
+            .expect("WASM runtime callback was not initialized");
+
+        web_sys::window()
+            .expect("browser window is unavailable")
+            .request_animation_frame(callback.as_ref().unchecked_ref())
+            .expect("failed to start WASM runtime loop");
+    }
+
+    std::mem::forget(callback);
+}
+
+#[wasm_bindgen]
+pub fn start_map() -> Result<(), JsValue> {
+    console_error_panic_hook::set_once();
+
+    let _ = init_fonts();
+
+    let platform =
+        init_platform_wasm(PlatformConfig::default()).map_err(|err| JsValue::from_str(&err))?;
+
+    let mut tile = RasterTileLayerBuilder::new_osm()
+        .build()
+        .map_err(|err| JsValue::from_str(&format!("failed to create OSM tile layer: {err}")))?;
+
+    tile.set_fade_in_duration(web_time::Duration::ZERO);
+
+    let map = MapBuilder::default()
+        .with_latlon(59.437, 24.7536)
+        .with_z_level(8)
+        .with_layer(tile)
+        .build();
+
+    let shared_map = map.into_shared();
+
+    let (runtime, handle) =
+        WasmRuntime::start(platform, shared_map.clone()).map_err(|err| JsValue::from_str(&err))?;
+
+    let core_state = handle.map_state();
+    let renderer_handle = handle.renderer();
+    let dispatcher_handle = handle.dispatcher();
+    let self_uid = handle.profile().read().identity.uid.clone();
+
+    let (drawing, marker_meta, graphic_meta) = {
+        let state = core_state.read();
+
+        (
+            state.draw_meta.clone(),
+            state.marker_meta.clone(),
+            state.graphic_meta.clone(),
+        )
+    };
+
+    let handlers: Vec<Box<dyn UserEventHandler>> = vec![
+        Box::new(create_draw_handler(dispatcher_handle.clone(), drawing)),
+        Box::new(create_graphic_handler(
+            dispatcher_handle.clone(),
+            graphic_meta,
+        )),
+        Box::new(create_marker_handler(
+            dispatcher_handle.clone(),
+            marker_meta,
+        )),
+        Box::new(create_selection_handler(
+            dispatcher_handle,
+            renderer_handle,
+            core_state,
+            self_uid,
+        )),
+    ];
+
+    let menu_state = UiStateHandle::default();
+    let handle_for_app = handle.clone();
+
+    start_runtime_loop(runtime);
+
+    let web_options = eframe::WebOptions::default();
+
+    InitBuilder::new_shared_map(shared_map)
+        .with_canvas_id("felrax-map")
+        .with_web_options(web_options)
+        .with_logging(true)
+        .with_handlers(handlers)
+        .with_app_builder(move |map_state, cc| {
+            Box::new(FelraxUi::new(
+                map_state,
+                handle_for_app.clone(),
+                cc,
+                PathBuf::new(),
+                menu_state.clone(),
+            ))
+        })
+        .init()
+        .map_err(|err| {
+            JsValue::from_str(&format!("failed to start Felrax WASM application: {err:?}"))
+        })?;
+
+    Ok(())
+}

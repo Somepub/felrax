@@ -72,3 +72,17 @@ fn sea_friend_circle() {
     let s = MilSymbol::new("SFSP------*****");
     assert!(s.as_svg().contains("circle"));
 }
+
+#[test]
+fn information_operations_icon_is_rendered_for_both_standards() {
+    for standard in [DStandard::App6D, DStandard::MilStd2525D] {
+        let options = MilSymbolOptions {
+            standard,
+            ..Default::default()
+        };
+        let symbol = MilSymbol::with_options("10061000001104000000", options);
+
+        assert!(symbol.as_svg().contains(">IO</text>"));
+        assert!(symbol.as_svg().contains("font-family=\"Noto Sans\""));
+    }
+}

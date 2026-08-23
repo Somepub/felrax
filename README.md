@@ -42,21 +42,29 @@ If something missing - add it
 
 ``` rustup target add aarch64-linux-android ```
 
-``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/26.1.10909125/ ``` (for example I have ~/Android/Sdk/ndk/android-ndk-r27d)
-
-``` cd android/rust ```
-
-``` cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs/ build --release ```
-
-If you want it to work on Android emulator add ``` -t x86_64 ```
-
-After that you can run the application from the Android Studio.
+``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/30.0.14904198/ ```
 
 # Develop
+
 ```shell
-cd .\dev\felrax\
-cargo run felrax-desktop
+felrax start
+felrax start-android
+felrax plugin dev
+felrax plugin android-dev
 ```
+
+This is a one-time install. After it, run `felrax ...` directly from anywhere
+inside the repository. Without installing, the root-workspace equivalent is
+`cargo run -- <command>`; no package or binary selector is required.
+
+Start the desktop host in one terminal with `felrax start`, then use
+`felrax plugin dev` in another terminal. The latter builds, stages, and runs only
+the development plugin in the foreground so its logs remain visible. It does
+not launch the host. `plugin android-dev` builds and installs only the Android
+network plugin and then follows its filtered Logcat output. `start-android`
+builds, installs, and opens the Android host before following host logs.
+Development plugins are enabled automatically. The optional plugin ID currently
+defaults to `network`.
 
 # Features
 - Tiles switch

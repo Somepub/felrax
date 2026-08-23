@@ -1,6 +1,6 @@
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{GpsLocation, GpsSettings},
+    platform::gps::{GpsLocation, GpsOrigin, GpsSettings},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -37,7 +37,7 @@ impl WasmGpsManager {
         }
     }
 
-    pub fn apply_settings(&self, enabled: bool, interval_ms: i64) {
+    pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
         let mut settings = self.settings.lock().unwrap();
 
         settings.enabled = enabled;
@@ -76,6 +76,7 @@ pub fn felrax_push_gps(
         speed: finite_optional(speed),
         heading_deg: finite_optional(heading_deg),
         timestamp,
+        origin: GpsOrigin::Device,
     });
 }
 
@@ -125,6 +126,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
                 speed: coords.speed(),
                 heading_deg: coords.heading(),
                 timestamp: (position.timestamp() / 1000.0) as u64,
+                origin: GpsOrigin::Device,
             });
 
             success_last_sent_ms.set(now_ms);

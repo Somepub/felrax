@@ -1,20 +1,31 @@
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::camera::desktop::{start_capture, stop_capture};
+#[cfg(target_os = "android")]
 use crate::{
+    camera::android::{configure_camera, set_stream_groups, start_capture, stop_capture},
+    felrax_message::StreamTransport,
+};
+use crate::{
+    diagnostics::{feature_kind, short_id},
+    envelope::{self, EnvelopeBuilder},
     felrax_message::Feature,
+    group::GroupId,
     map::{
-        MapError,
+        MapClickContext, MapError, MapFocusViewport, MapObjectInfo, MapObjectPayload,
         chat::ChatMessage,
         controller::{
             ControllerResult, FeatureReceiver as _, MapController, camera::CameraInput,
             chat::ChatInput,
         },
+        focus_map_object, map_focus_screen_center,
         renderer::{RenderEvent, RenderReceiver as _},
     },
-    util::time::now_ts,
+    network::bus::{PublishObserver, PublishUpdateKind},
+    text::{self, normalize_feature_text},
+    time::now_ts,
 };
 use galileo::Map;
 use galileo_types::cartesian::Point2;
-use log::error;
-use short_uuid::short;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
@@ -22,19 +33,60 @@ pub enum InputEvent {
     Chat(ChatInput),
     Interaction(InteractionInput),
     Camera(CameraInput),
+    Maintenance(MaintenanceInput),
 }
 
 #[derive(Debug, Clone)]
 pub enum FeatureInput {
-    Add { feature: Feature },
-    Remove { uid: String },
+    Add {
+        feature: Feature,
+    },
+    AddPlugin {
+        feature: Feature,
+        owner_plugin_id: String,
+        persistent: bool,
+    },
+    Update {
+        feature: Feature,
+    },
+    Share {
+        uid: String,
+        groups: Vec<GroupId>,
+        publication: Option<PublishObserver>,
+    },
+    Remove {
+        uid: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum MaintenanceInput {
+    ClearLocalMapObjects,
+    RefreshDisplayScale,
 }
 
 #[derive(Debug, Clone)]
 pub enum InteractionInput {
-    Select { uids: Vec<String> },
+    Select {
+        uids: Vec<String>,
+        screen_position: Point2,
+        coordinates: Option<(f64, f64)>,
+    },
+    OpenAddMenu {
+        context: MapClickContext,
+    },
     ClearSelection,
-    SetDraftPoints { points: Vec<Point2> },
+    ClearSelectionFromMap {
+        context: Option<MapClickContext>,
+    },
+    SetDraftPoints {
+        points: Vec<Point2>,
+        graphic_sidc: Option<String>,
+        graphic_label: Option<String>,
+        graphic_stroke: Option<String>,
+        graphic_fill: Option<String>,
+        graphic_stroke_width: Option<f32>,
+    },
     ClearDraftPoints,
 }
 
@@ -57,29 +109,360 @@ impl InputReceiver for MapController {
             InputEvent::Interaction(interaction) => self.handle_interaction(map, interaction),
             InputEvent::Chat(chat) => self.handle_chat(map, chat),
             InputEvent::Camera(camera) => self.handle_camera_input(map, camera),
+            InputEvent::Maintenance(maintenance) => self.handle_maintenance(map, maintenance),
         }
     }
 }
 
 impl MapController {
+    fn handle_maintenance(
+        &mut self,
+        map: &mut Map,
+        event: MaintenanceInput,
+    ) -> Result<ControllerResult, MapError> {
+        match event {
+            MaintenanceInput::ClearLocalMapObjects => {
+                let objects = self.local_map_store.objects();
+                self.local_restore.clear();
+                let removed = self.local_map_store.clear();
+                let mut result = ControllerResult {
+                    map_changed: false,
+                    ui_changed: removed > 0,
+                };
+                for info in objects {
+                    let current = match info.payload {
+                        MapObjectPayload::Feature(_) => {
+                            self.remove_feature(map, info.object_id.clone(), true)?
+                        }
+                        MapObjectPayload::Pli(_) => {
+                            let render = self.renderer.write().render(
+                                map,
+                                &self.map_state,
+                                RenderEvent::RemovePli {
+                                    uid: info.object_id.clone(),
+                                },
+                            )?;
+                            ControllerResult {
+                                map_changed: render.map_changed,
+                                ui_changed: true,
+                            }
+                        }
+                        MapObjectPayload::SelfMarker(_) => ControllerResult::unchanged(),
+                    };
+                    result.merge(current);
+                    self.map_state
+                        .read()
+                        .object_info
+                        .write()
+                        .remove(&info.object_id);
+                }
+                let state = self.map_state.read();
+                state.selected_features.write().clear();
+                *state.selection_screen_position.write() = None;
+                *state.selection_coordinates.write() = None;
+                log::info!("Cleared {removed} locally stored map objects");
+                Ok(result)
+            }
+            MaintenanceInput::RefreshDisplayScale => {
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RefreshDisplayScale,
+                )?;
+                Ok(ControllerResult {
+                    map_changed: render.map_changed,
+                    ui_changed: render.map_changed,
+                })
+            }
+        }
+    }
+
     fn add_feature(
         &mut self,
         map: &mut Map,
-        feature: Feature,
+        mut feature: Feature,
+        plugin_owner: Option<(String, bool)>,
     ) -> Result<ControllerResult, MapError> {
-        self.broadcast_feature_added(feature.clone());
+        normalize_feature_text(&mut feature);
+        let (mut auto_groups, identity) = {
+            let profile = self.profile.read();
+            (
+                profile
+                    .groups
+                    .auto_send_group()
+                    .map(|group| vec![group.id])
+                    .unwrap_or_default(),
+                profile.identity.clone(),
+            )
+        };
+        if plugin_owner.is_some() {
+            auto_groups.clear();
+        }
+
+        let envelope_size = self.broadcast_feature_added_to(feature.clone(), &auto_groups);
+        let mut info = MapObjectInfo::feature(
+            feature.clone(),
+            now_ts().seconds.max(0) as u64,
+            identity.uid.clone(),
+            auto_groups.clone(),
+            true,
+            envelope_size,
+        );
+        if let Some((owner_plugin_id, persistent)) = plugin_owner {
+            info.owner_plugin_id = Some(owner_plugin_id);
+            info.plugin_persistent = persistent;
+        }
+        let pending_share = auto_groups.is_empty().then(|| feature.clone());
+        let kind = feature_kind(&feature);
+        let feature_uid = feature.uid.clone();
+        let group_names = {
+            let profile = self.profile.read();
+            auto_groups
+                .iter()
+                .filter_map(|id| profile.groups.name_for_id(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
         match self.receive_feature(map, feature, true) {
-            Ok(result) => Ok(result),
+            Ok(result) => {
+                self.map_state.read().object_info.write().upsert(info);
+                self.persist_object(&feature_uid);
+                log::trace!(
+                    "Map object created source=local kind={} object={} groups=[{}] sharing={}",
+                    kind,
+                    short_id(&feature_uid),
+                    group_names,
+                    if auto_groups.is_empty() {
+                        "pending"
+                    } else {
+                        "sent"
+                    }
+                );
+                if let Some(feature) = pending_share {
+                    self.map_state
+                        .read()
+                        .pending_feature_shares
+                        .write()
+                        .push_back(feature);
+                }
+                Ok(result)
+            }
             Err(err) => {
-                error!("Failed to add feature: {}", err);
+                log::error!("Failed to add feature: {}", err);
                 Err(err)
             }
         }
     }
 
-    fn delete_feature(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
-        self.broadcast_feature_removed(uid.clone());
-        self.remove_feature(map, uid, true)
+    fn share_feature(
+        &mut self,
+        uid: &str,
+        groups: Vec<GroupId>,
+        publication: Option<PublishObserver>,
+    ) -> Result<ControllerResult, MapError> {
+        let feature =
+            self.map_state
+                .read()
+                .object_info
+                .read()
+                .get(uid)
+                .and_then(|info| match &info.payload {
+                    MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                    _ => None,
+                });
+        let Some(feature) = feature else {
+            if let Some(publication) = publication.as_ref() {
+                for group in groups {
+                    publication.update(
+                        group,
+                        PublishUpdateKind::Failed {
+                            reason: "map object no longer exists".to_owned(),
+                        },
+                    );
+                }
+            }
+            return Ok(ControllerResult::unchanged());
+        };
+        let (valid_groups, invalid_groups) = {
+            let profile = self.profile.read();
+            groups
+                .into_iter()
+                .partition::<Vec<_>, _>(|group| profile.groups.send_group(*group).is_some())
+        };
+        if let Some(publication) = publication.as_ref() {
+            for group in invalid_groups {
+                publication.update(
+                    group,
+                    PublishUpdateKind::Failed {
+                        reason: "Group is no longer enabled for sending".to_owned(),
+                    },
+                );
+            }
+        }
+        if valid_groups.is_empty() {
+            return Ok(ControllerResult::unchanged());
+        }
+        let envelope_size = if let Some(publication) = publication.as_ref() {
+            self.publish_feature_added_to(feature, &valid_groups, publication)
+        } else {
+            self.broadcast_feature_added_to(feature, &valid_groups)
+        };
+        let group_names = {
+            let profile = self.profile.read();
+            valid_groups
+                .iter()
+                .filter_map(|id| profile.groups.name_for_id(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        self.map_state
+            .read()
+            .object_info
+            .write()
+            .add_groups(uid, &valid_groups, envelope_size);
+        self.persist_object(uid);
+        log::trace!(
+            "Map object shared source=local object={} groups=[{}] bytes={}",
+            short_id(uid),
+            group_names,
+            envelope_size
+        );
+        Ok(ControllerResult {
+            map_changed: false,
+            ui_changed: true,
+        })
+    }
+
+    fn update_feature(
+        &mut self,
+        map: &mut Map,
+        mut feature: Feature,
+    ) -> Result<ControllerResult, MapError> {
+        text::normalize_feature_text(&mut feature);
+        let groups = self
+            .map_state
+            .read()
+            .object_info
+            .read()
+            .get(&feature.uid)
+            .map(|info| info.groups.clone())
+            .unwrap_or_default();
+        let prior_feature = self
+            .map_state
+            .read()
+            .object_info
+            .read()
+            .get(&feature.uid)
+            .and_then(|info| match &info.payload {
+                MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                _ => None,
+            });
+        let position_only = prior_feature.as_ref().is_some_and(|prior| {
+            let mut prior_without_position = prior.clone();
+            prior_without_position.pos = feature.pos.clone();
+            prior_without_position == feature && prior.pos != feature.pos
+        });
+        let identity = self.profile.read().identity.clone();
+        let envelope_size = self.broadcast_to(&groups, |identity, group, sequence| {
+            if position_only && let Some(position) = feature.pos.as_ref() {
+                EnvelopeBuilder::move_feature_command(
+                    identity,
+                    group,
+                    sequence,
+                    feature.uid.clone(),
+                    position.lat,
+                    position.lon,
+                )
+            } else {
+                EnvelopeBuilder::update_feature_command(identity, group, sequence, feature.clone())
+            }
+        });
+        let info = MapObjectInfo::feature(
+            feature.clone(),
+            now_ts().seconds.max(0) as u64,
+            identity.uid.clone(),
+            groups,
+            true,
+            envelope_size,
+        );
+        let uid = feature.uid.clone();
+        let result = self.receive_feature(map, feature, true)?;
+        self.map_state.read().object_info.write().upsert(info);
+        self.persist_object(&uid);
+        Ok(result)
+    }
+
+    fn delete_object(&mut self, map: &mut Map, uid: String) -> Result<ControllerResult, MapError> {
+        self.discard_pending_local(&uid);
+        let info = self.map_state.read().object_info.read().get(&uid).cloned();
+        let own_uid = self.profile.read().identity.uid.clone();
+
+        let result = match info.as_ref().map(|info| &info.payload) {
+            Some(MapObjectPayload::SelfMarker(_)) => {
+                log::warn!("Ignoring attempt to delete the self PLI uid={uid}");
+                return Ok(ControllerResult::unchanged());
+            }
+            Some(MapObjectPayload::Pli(_)) => {
+                self.map_state
+                    .read()
+                    .hidden_feature_uids
+                    .write()
+                    .remove(&uid);
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?;
+                ControllerResult {
+                    map_changed: render.map_changed,
+                    ui_changed: true,
+                }
+            }
+            Some(MapObjectPayload::Feature(_)) => {
+                let owned = info.as_ref().is_some_and(|info| info.sender_uid == own_uid);
+                if owned {
+                    let groups = info
+                        .as_ref()
+                        .map(|info| info.groups.as_slice())
+                        .unwrap_or_default();
+                    self.defer_feature_removed_to(uid.clone(), groups);
+                } else {
+                    self.map_state
+                        .read()
+                        .hidden_feature_uids
+                        .write()
+                        .insert(uid.clone());
+                }
+                self.remove_feature(map, uid.clone(), true)?
+            }
+            None => {
+                let feature = self.remove_feature(map, uid.clone(), true)?;
+                let pli = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?;
+                ControllerResult {
+                    map_changed: feature.map_changed || pli.map_changed,
+                    ui_changed: feature.ui_changed || pli.map_changed,
+                }
+            }
+        };
+
+        let state = self.map_state.read();
+        state.object_info.write().remove(&uid);
+        state
+            .selected_features
+            .write()
+            .retain(|selected| selected != &uid);
+        if state.selected_features.read().is_empty() {
+            *state.selection_screen_position.write() = None;
+        }
+        drop(state);
+        self.remove_persisted_object(&uid);
+
+        Ok(result)
     }
 
     fn handle_feature(
@@ -88,8 +471,19 @@ impl MapController {
         event: FeatureInput,
     ) -> Result<ControllerResult, MapError> {
         match event {
-            FeatureInput::Add { feature } => self.add_feature(map, feature),
-            FeatureInput::Remove { uid } => self.delete_feature(map, uid),
+            FeatureInput::Add { feature } => self.add_feature(map, feature, None),
+            FeatureInput::AddPlugin {
+                feature,
+                owner_plugin_id,
+                persistent,
+            } => self.add_feature(map, feature, Some((owner_plugin_id, persistent))),
+            FeatureInput::Update { feature } => self.update_feature(map, feature),
+            FeatureInput::Share {
+                uid,
+                groups,
+                publication,
+            } => self.share_feature(&uid, groups, publication),
+            FeatureInput::Remove { uid } => self.delete_object(map, uid),
         }
     }
 
@@ -99,17 +493,50 @@ impl MapController {
         event: InteractionInput,
     ) -> Result<ControllerResult, MapError> {
         match event {
-            InteractionInput::Select { uids } => {
-                *self.map_state.read().selected_features.write() = uids;
+            InteractionInput::Select {
+                uids,
+                screen_position,
+                coordinates,
+            } => {
+                log::trace!(
+                    "Applying map selection uids={uids:?}, screen_position={screen_position:?}"
+                );
+                let state = self.map_state.read();
+                let focus = if uids.len() == 1 {
+                    state.object_info.read().get(&uids[0]).cloned()
+                } else {
+                    None
+                };
+                let center = focus.as_ref().and_then(MapObjectInfo::focus_position);
+                *state.selected_features.write() = uids;
+                let menu_position = if center.is_some() {
+                    let size = map.view().size();
+                    map_focus_screen_center(size.width(), size.height(), MapFocusViewport::Panel)
+                } else {
+                    screen_position
+                };
+                *state.selection_screen_position.write() = Some(menu_position);
+                *state.selection_coordinates.write() = coordinates;
+
+                let map_changed = if let Some(info) = focus {
+                    focus_map_object(map, &info, Some(16.0), MapFocusViewport::Panel);
+                    true
+                } else {
+                    false
+                };
 
                 Ok(ControllerResult {
-                    map_changed: false,
+                    map_changed,
                     ui_changed: true,
                 })
             }
 
             InteractionInput::ClearSelection => {
-                self.map_state.read().selected_features.write().clear();
+                log::trace!("Clearing map selection");
+                let state = self.map_state.read();
+                state.selected_features.write().clear();
+                *state.selection_screen_position.write() = None;
+                *state.selection_coordinates.write() = None;
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -117,11 +544,53 @@ impl MapController {
                 })
             }
 
-            InteractionInput::SetDraftPoints { points } => {
+            InteractionInput::ClearSelectionFromMap { context } => {
+                log::trace!("Clearing map selection after empty map click");
+                let state = self.map_state.read();
+                if let Some(context) = context {
+                    state.mark_empty_map_clicked(context);
+                }
+                state.selected_features.write().clear();
+                *state.selection_screen_position.write() = None;
+                *state.selection_coordinates.write() = None;
+
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+
+            InteractionInput::OpenAddMenu { context } => {
+                let state = self.map_state.read();
+                state.selected_features.write().clear();
+                *state.selection_screen_position.write() = None;
+                *state.selection_coordinates.write() = None;
+                *state.add_menu_request.write() = Some(context);
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+
+            InteractionInput::SetDraftPoints {
+                points,
+                graphic_sidc,
+                graphic_label,
+                graphic_stroke,
+                graphic_fill,
+                graphic_stroke_width,
+            } => {
                 self.renderer.write().render(
                     map,
                     &self.map_state,
-                    RenderEvent::SetDraftPoints { points },
+                    RenderEvent::SetDraftPoints {
+                        points,
+                        draft_graphic_sidc: graphic_sidc,
+                        draft_graphic_label: graphic_label,
+                        draft_graphic_stroke: graphic_stroke,
+                        draft_graphic_fill: graphic_fill,
+                        draft_graphic_stroke_width: graphic_stroke_width,
+                    },
                 )?;
 
                 Ok(ControllerResult {
@@ -177,7 +646,7 @@ impl MapController {
 
             ChatInput::SendMessage { to_uid, text } => {
                 let msg = ChatMessage {
-                    uid: short!().to_string(),
+                    uid: envelope::random_object_id(),
                     text: text.clone(),
                     ts: now_ts().seconds as u64,
                     from_self: true,
@@ -248,6 +717,7 @@ impl MapController {
     ) -> Result<ControllerResult, MapError> {
         match event {
             CameraInput::StartStreaming {
+                groups,
                 transport,
                 width,
                 height,
@@ -258,17 +728,26 @@ impl MapController {
                 #[cfg(not(target_os = "android"))]
                 camera_device,
             } => {
-                let profile = self.profile.read();
-                let device_uid = profile.identity.uid.clone();
+                let (device_uid, groups) = {
+                    let profile = self.profile.read();
+                    let groups = groups
+                        .into_iter()
+                        .filter(|group_id| profile.groups.send_group(*group_id).is_some())
+                        .collect::<Vec<_>>();
+                    (profile.identity.uid.clone(), groups)
+                };
+                if groups.is_empty() {
+                    log::warn!("Refusing to start camera stream without a TX-capable channel");
+                    return Ok(ControllerResult::unchanged());
+                }
+                self.camera_stream_groups = groups;
+
+                #[cfg(not(target_os = "android"))]
+                let _ = (bitrate, iframe, front);
 
                 #[cfg(target_os = "android")]
                 {
-                    use crate::{
-                        camera::android::{GRPC_HOST, GRPC_PORT},
-                        felrax_message::StreamTransport,
-                    };
-
-                    crate::camera::android::configure_camera(
+                    configure_camera(
                         fps as i32,
                         bitrate as i32,
                         width as i32,
@@ -276,23 +755,33 @@ impl MapController {
                         front,
                         iframe as i32,
                     );
+                    set_stream_groups(&self.camera_stream_groups);
 
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
                         StreamTransport::Webrtc => "IROH",
-                        _ => "IROH",
                     };
 
-                    crate::camera::android::start_capture(&device_uid, mode_str);
+                    start_capture(&device_uid, mode_str);
 
-                    self.broadcast_stream_announce(&device_uid, transport, true);
+                    self.broadcast_stream_announce_to(
+                        &device_uid,
+                        transport,
+                        true,
+                        &self.camera_stream_groups,
+                    );
                 }
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
-                    crate::camera::desktop::start_capture(camera_device, width, height, fps);
+                    start_capture(camera_device, width, height, fps);
 
-                    self.broadcast_stream_announce(&device_uid, transport, true);
+                    self.broadcast_stream_announce_to(
+                        &device_uid,
+                        transport,
+                        true,
+                        &self.camera_stream_groups,
+                    );
                 }
 
                 Ok(ControllerResult {
@@ -302,29 +791,27 @@ impl MapController {
             }
 
             CameraInput::StopStreaming { transport } => {
-                let profile = self.profile.read();
-                let device_uid = profile.identity.uid.clone();
+                let device_uid = self.profile.read().identity.uid.clone();
+                let groups = std::mem::take(&mut self.camera_stream_groups);
 
                 #[cfg(target_os = "android")]
                 {
-                    use crate::felrax_message::StreamTransport;
-
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
                         StreamTransport::Webrtc => "IROH",
-                        _ => "IROH",
                     };
 
-                    crate::camera::android::stop_capture(mode_str);
+                    stop_capture(mode_str);
+                    set_stream_groups(&[]);
 
-                    self.broadcast_stream_announce(&device_uid, transport, false);
+                    self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
                 }
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
-                    crate::camera::desktop::stop_capture();
+                    stop_capture();
 
-                    self.broadcast_stream_announce(&device_uid, transport, false);
+                    self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
                 }
 
                 Ok(ControllerResult {

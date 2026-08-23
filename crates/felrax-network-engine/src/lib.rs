@@ -1,0 +1,14 @@
+pub mod grpc;
+
+pub mod proto {
+    pub mod felrax_message {
+        include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
+    }
+
+    pub mod felrax_discovery {
+        include!(concat!(env!("OUT_DIR"), "/felrax_discovery.rs"));
+    }
+
+    pub use felrax_discovery as discovery;
+    pub use felrax_message as message;
+}

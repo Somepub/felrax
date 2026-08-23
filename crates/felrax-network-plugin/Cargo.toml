@@ -1,0 +1,11 @@
+[package]
+name = "felrax-network-plugin"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1.0.66"
+felrax-network-engine = { path = "../felrax-network-engine" }
+log = { workspace = true }
+tokio = { version = "1.49.0", features = ["sync"] }
+uuid = { workspace = true }

@@ -15,7 +15,6 @@ pub use desktop::{DesktopCamera, grab_frame, list_cameras, start_capture, stop_c
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub use decode::{FfmpegInfo, check_ffmpeg_hw};
 
-use crate::{dispatcher, profile::Identity};
 pub use decode::{decode_loop, decode_loop_software};
 pub use iroh::IrohStream;
 pub use rtp::RtpStream;
@@ -58,44 +57,4 @@ pub fn push_preview_nal(nal: Vec<u8>) {
         pkt.extend_from_slice(&nal);
         let _ = tx.try_send(pkt);
     }
-}
-
-pub fn announce_stream(
-    dispatcher: &dispatcher::Dispatcher,
-    identity: &Identity,
-    mediamtx_host: &str,
-    mediamtx_port: i32,
-    transport: crate::felrax_message::StreamTransport,
-    active: bool,
-) {
-    use crate::felrax_message::{Command, Envelope, StreamAnnounce, Version, command, envelope};
-    use prost_types::Timestamp;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-
-    let is_rtp = transport == crate::felrax_message::StreamTransport::RtpUdp;
-
-    /*let env = EnvelopeBuilder::stream_announce(identity, );
-    let announcement = StreamAnnounce {
-        stream_uid: sender_uid.to_string(),
-        active,
-        transport: transport as i32,
-        stream_url: if !is_rtp && active {
-            format!("http://{}:{}/{}", mediamtx_host, mediamtx_port, sender_uid)
-        } else {
-            String::new()
-        },
-        multicast_group: if is_rtp {
-            "239.1.1.100".to_string()
-        } else {
-            String::new()
-        },
-        rtp_port: if is_rtp { 5004 } else { 0 },
-        sender_ip: String::new(),
-    }
-
-    network::publish(env);*/
 }

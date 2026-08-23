@@ -1,0 +1,13 @@
+[package]
+name = "felrax"
+version.workspace = true
+edition.workspace = true
+default-run = "felrax"
+
+[[bin]]
+name = "felrax"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+sysinfo = "0.37"

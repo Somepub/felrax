@@ -1,0 +1,357 @@
+use crate::ui::components::{
+    ComponentIcons, DEFAULT_PORTRAIT_HEIGHT_FRACTION, UiIcon, UiTheme, landscape_panel_width,
+};
+use crate::ui::platform::margin::safe_insets;
+use crate::ui::widget_margin::MapWidget;
+use eframe::egui::{
+    Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Sense, Stroke,
+    Ui, pos2, vec2,
+};
+use felrax_core::{
+    coordinates::{format_coordinates, format_mgrs},
+    platform::gps::{GpsOrigin, GpsStateHandle},
+    profile::{CoordinateFormat, Identity},
+};
+
+const GPS_ACQUIRE_TIMEOUT_SECONDS: f64 = 12.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GpsFix {
+    None,
+    Acquiring,
+    Fix,
+    Manual,
+}
+
+pub struct Info {
+    gps: GpsStateHandle,
+    identity: Identity,
+    coordinate_format: CoordinateFormat,
+}
+
+impl Info {
+    pub fn new(
+        gps: GpsStateHandle,
+        identity: Identity,
+        coordinate_format: CoordinateFormat,
+    ) -> Self {
+        Self {
+            gps,
+            identity,
+            coordinate_format,
+        }
+    }
+
+    pub fn show(
+        self,
+        ui: &mut Ui,
+        panel_open: bool,
+        show_overlay: bool,
+        manual_location_active: bool,
+    ) -> bool {
+        if !show_overlay {
+            return false;
+        }
+
+        let theme = UiTheme::tactical_dark();
+        let (_, bottom, _, right) = safe_insets();
+        let margins = MapWidget::Info.margins(ui.ctx());
+        let content = ui.ctx().content_rect();
+        let portrait = content.height() > content.width();
+        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        let (panel_right, panel_bottom) = if panel_open {
+            if portrait {
+                (0.0, content.height() * DEFAULT_PORTRAIT_HEIGHT_FRACTION)
+            } else {
+                (
+                    right + landscape_panel_width(ui.ctx()) + margins.landscape_panel_gap,
+                    0.0,
+                )
+            }
+        } else {
+            (0.0, 0.0)
+        };
+        let bottom_gap = if panel_bottom > 0.0 {
+            margins.portrait_panel_gap
+        } else {
+            margins.bottom
+        };
+        let bottom_inset = if panel_bottom > 0.0 { 0.0 } else { bottom };
+        let right_inset = if panel_right > 0.0 { 0.0 } else { right };
+        let location = self.gps.read().clone();
+        let fix = self.gps_fix(ui, location.is_some(), manual_location_active);
+        let can_set_manual = location
+            .as_ref()
+            .is_none_or(|gps| gps.origin == GpsOrigin::Manual);
+
+        Area::new(Id::new("info_panel"))
+            .anchor(
+                Align2::RIGHT_BOTTOM,
+                [
+                    -(margins.right + right_inset + panel_right),
+                    -(bottom_gap + bottom_inset + panel_bottom),
+                ],
+            )
+            .interactable(can_set_manual)
+            .show(ui.ctx(), |ui| {
+                Frame::new()
+                    .fill(theme.toolbar_bg)
+                    .stroke(Stroke::new(1.0, theme.toolbar_border))
+                    .corner_radius(CornerRadius::same(if compact { 10 } else { 12 }))
+                    .inner_margin(Margin::ZERO)
+                    .show(ui, |ui| {
+                        ui.set_width(if compact { 112.0 } else { 148.0 });
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let status_clicked =
+                            self.status_row(ui, theme, fix, compact, can_set_manual);
+
+                        let values = gps_values(location.as_ref(), self.coordinate_format);
+                        let coordinate_labels = match self.coordinate_format {
+                            CoordinateFormat::DecimalDegrees => ("LAT", "LON"),
+                            CoordinateFormat::Mgrs => ("GRID", "POS"),
+                        };
+                        if !compact {
+                            ui.add_space(5.0);
+                        }
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.y = if compact { 3.0 } else { 4.0 };
+                            self.data_row(
+                                ui,
+                                theme,
+                                "CAL",
+                                if location.is_some() {
+                                    &self.identity.callsign
+                                } else {
+                                    "—"
+                                },
+                                compact,
+                            );
+                            self.data_row(ui, theme, coordinate_labels.0, &values.0, compact);
+                            self.data_row(ui, theme, coordinate_labels.1, &values.1, compact);
+                            self.data_row(ui, theme, "SPD", &values.2, compact);
+                            self.data_row(ui, theme, "ALT", &values.3, compact);
+                        });
+                        if !compact {
+                            ui.add_space(5.0);
+                        }
+                        status_clicked
+                    })
+                    .inner
+            })
+            .inner
+    }
+
+    fn gps_fix(&self, ui: &Ui, has_fix: bool, manual_active: bool) -> GpsFix {
+        let id = Id::new("gps_acquiring_started_at");
+        if manual_active {
+            return GpsFix::Manual;
+        }
+        if has_fix {
+            ui.ctx().data_mut(|data| data.remove::<f64>(id));
+            return GpsFix::Fix;
+        }
+
+        let now = ui.ctx().input(|input| input.time);
+        let started = ui.ctx().data_mut(|data| {
+            if let Some(started) = data.get_temp::<f64>(id) {
+                started
+            } else {
+                data.insert_temp(id, now);
+                now
+            }
+        });
+        if now - started < GPS_ACQUIRE_TIMEOUT_SECONDS {
+            ui.ctx().request_repaint();
+            GpsFix::Acquiring
+        } else {
+            GpsFix::None
+        }
+    }
+
+    fn status_row(
+        &self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        fix: GpsFix,
+        compact: bool,
+        clickable: bool,
+    ) -> bool {
+        let height = if compact { 27.0 } else { 34.0 };
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), height),
+            if clickable {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        if response.hovered() && clickable {
+            ui.painter().rect_filled(rect, 0.0, theme.toolbar_hover_bg);
+        }
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom(),
+            Stroke::new(1.0, theme.toolbar_border),
+        );
+
+        let (label, color, bg, icon) = match fix {
+            GpsFix::Fix => (
+                match self.gps.read().as_ref().map(|gps| gps.origin) {
+                    Some(GpsOrigin::Manual) => "GPS MANUAL",
+                    _ => "GPS DEVICE",
+                },
+                theme.accent_green,
+                Color32::from_rgba_unmultiplied(74, 222, 128, 35),
+                UiIcon::Navigation,
+            ),
+            GpsFix::Acquiring => (
+                "ACQUIRING",
+                Color32::from_rgb(251, 191, 36),
+                Color32::from_rgba_unmultiplied(251, 191, 36, 35),
+                UiIcon::Refresh,
+            ),
+            GpsFix::None => ("NO GPS", theme.danger, theme.danger_bg, UiIcon::Alert),
+            GpsFix::Manual => ("PLACING", theme.primary, theme.primary_soft, UiIcon::MapPin),
+        };
+
+        let icon_rect = eframe::egui::Rect::from_center_size(
+            pos2(
+                rect.left() + if compact { 17.0 } else { 20.0 },
+                rect.center().y,
+            ),
+            vec2(
+                if compact { 21.0 } else { 24.0 },
+                if compact { 21.0 } else { 24.0 },
+            ),
+        );
+        ui.painter()
+            .rect_filled(icon_rect, if compact { 5.0 } else { 6.0 }, bg);
+        if fix == GpsFix::Acquiring {
+            paint_spinning_acquire(ui, icon_rect.center(), color, compact);
+        } else {
+            ComponentIcons::paint(
+                ui,
+                icon_rect.center(),
+                icon,
+                color,
+                if compact { 11.0 } else { 13.0 },
+            );
+        }
+        ui.painter().text(
+            pos2(icon_rect.right() + 7.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            eframe::egui::FontId::monospace(if compact { 8.0 } else { 10.0 }),
+            color,
+        );
+        if clickable {
+            ComponentIcons::paint(
+                ui,
+                pos2(rect.right() - 10.0, rect.center().y),
+                UiIcon::MapPin,
+                theme.text_muted,
+                if compact { 8.0 } else { 10.0 },
+            );
+        }
+        response.clicked()
+    }
+
+    fn data_row(&self, ui: &mut Ui, theme: UiTheme, label: &str, value: &str, compact: bool) {
+        ui.horizontal(|ui| {
+            ui.add_space(if compact { 8.0 } else { 10.0 });
+            ui.label(
+                RichText::new(label)
+                    .strong()
+                    .color(theme.info_label.gamma_multiply(0.55))
+                    .size(if compact { 7.0 } else { 9.0 }),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(if compact { 7.0 } else { 9.0 });
+                ui.label(
+                    RichText::new(value)
+                        .monospace()
+                        .color(if value == "—" {
+                            theme.text_muted.gamma_multiply(0.45)
+                        } else {
+                            theme.info_value.gamma_multiply(0.85)
+                        })
+                        .size(if compact { 8.0 } else { 10.0 }),
+                );
+            });
+        });
+    }
+}
+
+fn gps_values(
+    gps: Option<&felrax_core::platform::gps::GpsLocation>,
+    coordinate_format: CoordinateFormat,
+) -> (String, String, String, String) {
+    match gps {
+        Some(gps) => {
+            let (first, second) = match coordinate_format {
+                CoordinateFormat::DecimalDegrees => (
+                    format!("{:.6}", gps.latitude),
+                    format!("{:.6}", gps.longitude),
+                ),
+                CoordinateFormat::Mgrs => format_mgrs(gps.latitude, gps.longitude)
+                    .map(|value| {
+                        let groups = value.split_whitespace().collect::<Vec<_>>();
+                        if groups.len() == 4 {
+                            (
+                                format!("{} {}", groups[0], groups[1]),
+                                format!("{} {}", groups[2], groups[3]),
+                            )
+                        } else {
+                            (value, String::new())
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        (
+                            format_coordinates(
+                                CoordinateFormat::DecimalDegrees,
+                                gps.latitude,
+                                gps.longitude,
+                            ),
+                            String::new(),
+                        )
+                    }),
+            };
+            (
+                first,
+                second,
+                gps.speed
+                    .map(|value| format!("{:.1} m/s", value))
+                    .unwrap_or_else(|| "—".to_owned()),
+                gps.altitude
+                    .map(|value| format!("{value:.0} m"))
+                    .unwrap_or_else(|| "—".to_owned()),
+            )
+        }
+        None => (
+            "—".to_owned(),
+            "—".to_owned(),
+            "—".to_owned(),
+            "—".to_owned(),
+        ),
+    }
+}
+
+fn paint_spinning_acquire(ui: &Ui, center: eframe::egui::Pos2, color: Color32, compact: bool) {
+    use std::f32::consts::{PI, TAU};
+
+    let time = ui.ctx().input(|input| input.time) as f32;
+    let radius = if compact { 5.0 } else { 6.0 };
+    let start = time * 4.5;
+    let points = (0..=12)
+        .map(|index| {
+            let angle = start + (index as f32 / 12.0) * PI * 1.45;
+            center + vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect::<Vec<_>>();
+    ui.painter()
+        .add(eframe::egui::Shape::line(points, Stroke::new(1.8, color)));
+    let tail = start + TAU * 0.72;
+    ui.painter()
+        .circle_filled(center + vec2(tail.cos(), tail.sin()) * radius, 1.4, color);
+    ui.ctx().request_repaint();
+}

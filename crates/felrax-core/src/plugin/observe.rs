@@ -1,0 +1,269 @@
+use super::{
+    MAX_SESSION_EVENTS, OwnedObject, PluginEvent, PluginEventContext, PluginEventEnvelope,
+    PluginGroup, PluginHost, PluginObjectPersistence,
+    geometry::{map_object_from_info, same_object_content},
+    system_context,
+};
+use crate::{group::display_group_id, network::bus::PublishUpdateKind};
+use std::collections::HashMap;
+
+impl PluginHost {
+    pub(super) fn refresh_publications(&self) {
+        while let Ok(update) = self.publication_rx.try_recv() {
+            let context = {
+                let mut state = self.state.lock();
+                let Some(operation) = state.publication_operations.get_mut(&update.operation_id)
+                else {
+                    continue;
+                };
+                let context = operation.context.clone();
+                if matches!(
+                    update.kind,
+                    PublishUpdateKind::Dispatched { .. } | PublishUpdateKind::Failed { .. }
+                ) {
+                    operation.pending_groups.remove(&update.group_id);
+                }
+                if operation.pending_groups.is_empty() {
+                    state.publication_operations.remove(&update.operation_id);
+                }
+                context
+            };
+            let operation_id = update.operation_id;
+            let object_id = update.object_id;
+            let group_id = display_group_id(update.group_id);
+            let event = match update.kind {
+                PublishUpdateKind::Queued => PluginEvent::MapObjectPublishQueued {
+                    operation_id,
+                    object_id,
+                    group_id,
+                    context,
+                },
+                PublishUpdateKind::Dispatched { transports } => {
+                    PluginEvent::MapObjectPublishDispatched {
+                        operation_id,
+                        object_id,
+                        group_id,
+                        transports,
+                        context,
+                    }
+                }
+                PublishUpdateKind::Failed { reason } => PluginEvent::MapObjectPublishFailed {
+                    operation_id,
+                    object_id,
+                    group_id,
+                    reason,
+                    context,
+                },
+            };
+            self.publish(event);
+        }
+    }
+
+    pub(super) fn refresh_groups(&self) {
+        self.refresh_groups_with_context(PluginEventContext {
+            cause: "system".to_owned(),
+            ..Default::default()
+        });
+    }
+
+    pub(super) fn refresh_groups_with_context(&self, event_context: PluginEventContext) {
+        let current = self
+            .profile_store
+            .profile()
+            .read()
+            .groups
+            .entries
+            .values()
+            .map(|group| {
+                let group = PluginGroup::from(group);
+                (group.id.clone(), group)
+            })
+            .collect::<HashMap<_, _>>();
+        let events = {
+            let mut state = self.state.lock();
+            let mut events = Vec::new();
+            for (id, group) in &current {
+                match state.groups.get(id) {
+                    None => events.push(PluginEvent::GroupAdded {
+                        group: group.clone(),
+                        context: event_context.clone(),
+                    }),
+                    Some(before) if before != group => events.push(PluginEvent::GroupUpdated {
+                        before: before.clone(),
+                        group: group.clone(),
+                        context: event_context.clone(),
+                    }),
+                    _ => {}
+                }
+            }
+            for (id, group) in &state.groups {
+                if !current.contains_key(id) {
+                    events.push(PluginEvent::GroupRemoved {
+                        group: group.clone(),
+                        context: event_context.clone(),
+                    });
+                }
+            }
+            state.groups = current;
+            events
+        };
+        for event in events {
+            self.publish(event);
+        }
+    }
+
+    pub(super) fn refresh_map_objects(&self) {
+        let infos = self
+            .map_state
+            .read()
+            .object_info
+            .read()
+            .all()
+            .cloned()
+            .collect::<Vec<_>>();
+        let events = {
+            let mut state = self.state.lock();
+            let mut current = HashMap::new();
+            for info in &infos {
+                if let Some(owner_plugin_id) = info.owner_plugin_id.as_ref() {
+                    state
+                        .owners
+                        .entry(info.object_id.clone())
+                        .or_insert_with(|| OwnedObject {
+                            plugin_id: owner_plugin_id.clone(),
+                            session_id: 0,
+                            persistence: if info.plugin_persistent {
+                                PluginObjectPersistence::Persistent
+                            } else {
+                                PluginObjectPersistence::Session
+                            },
+                        });
+                }
+                if let Ok(mut object) = map_object_from_info(
+                    info,
+                    info.owner_plugin_id.clone().or_else(|| {
+                        state
+                            .owners
+                            .get(&info.object_id)
+                            .map(|owner| owner.plugin_id.clone())
+                    }),
+                ) {
+                    object.revision = state
+                        .objects
+                        .get(&info.object_id)
+                        .map(|old| {
+                            if same_object_content(old, &object) {
+                                old.revision
+                            } else {
+                                old.revision.saturating_add(1)
+                            }
+                        })
+                        .unwrap_or(1);
+                    current.insert(info.object_id.clone(), object);
+                }
+            }
+            let mut events = Vec::new();
+            for (id, object) in &current {
+                match state.objects.get(id) {
+                    None => {
+                        let context = state
+                            .pending_context
+                            .remove(id)
+                            .unwrap_or_else(system_context);
+                        events.push(PluginEvent::MapObjectAdded {
+                            object: object.clone(),
+                            context,
+                        })
+                    }
+                    Some(before) if before != object => {
+                        let before = before.clone();
+                        let context = state
+                            .pending_context
+                            .remove(id)
+                            .unwrap_or_else(system_context);
+                        events.push(PluginEvent::MapObjectUpdated {
+                            before,
+                            object: object.clone(),
+                            context,
+                        })
+                    }
+                    _ => {}
+                }
+            }
+            let removed = state
+                .objects
+                .iter()
+                .filter(|(id, _)| !current.contains_key(*id))
+                .map(|(id, object)| (id.clone(), object.clone()))
+                .collect::<Vec<_>>();
+            for (id, object) in removed {
+                let context = state
+                    .pending_context
+                    .remove(&id)
+                    .unwrap_or_else(system_context);
+                events.push(PluginEvent::MapObjectRemoved { object, context });
+            }
+            let removed_owned = state
+                .owners
+                .keys()
+                .filter(|id| !current.contains_key(*id) && state.objects.contains_key(*id))
+                .cloned()
+                .collect::<Vec<_>>();
+            for id in removed_owned {
+                state.owners.remove(&id);
+            }
+            state.objects = current;
+            events
+        };
+        for event in events {
+            self.publish(event);
+        }
+    }
+
+    pub(super) fn publish(&self, event: PluginEvent) {
+        let mut state = self.state.lock();
+        state.cursor = state.cursor.saturating_add(1);
+        let cursor = state.cursor;
+        for session in state.sessions.values_mut() {
+            let subscribed = match &event {
+                PluginEvent::GroupAdded { .. }
+                | PluginEvent::GroupUpdated { .. }
+                | PluginEvent::GroupRemoved { .. } => session.groups,
+                PluginEvent::MapObjectAdded { .. }
+                | PluginEvent::MapObjectUpdated { .. }
+                | PluginEvent::MapObjectRemoved { .. }
+                | PluginEvent::MapObjectPublishQueued { .. }
+                | PluginEvent::MapObjectPublishDispatched { .. }
+                | PluginEvent::MapObjectPublishFailed { .. } => session.map_objects,
+                PluginEvent::NetworkEnvelope { .. } => session.network,
+                PluginEvent::NearbyDeviceUpdated { .. }
+                | PluginEvent::NearbyDeviceRemoved { .. } => session.discovery,
+                PluginEvent::GroupPresenceUpdated { .. } => session.presence,
+                PluginEvent::Overflow { .. } => true,
+            };
+            if !subscribed {
+                continue;
+            }
+            push_event(session, cursor, event.clone());
+            session.event_signal.notify();
+        }
+    }
+}
+
+fn push_event(session: &mut super::Session, cursor: u64, event: PluginEvent) {
+    while session.events.len() >= MAX_SESSION_EVENTS - 1 {
+        session.events.pop_front();
+        session.dropped = session.dropped.saturating_add(1);
+    }
+    if session.dropped > 0 {
+        session.events.push_back(PluginEventEnvelope {
+            cursor,
+            event: PluginEvent::Overflow {
+                dropped: std::mem::take(&mut session.dropped),
+            },
+        });
+    }
+    session
+        .events
+        .push_back(PluginEventEnvelope { cursor, event });
+}

@@ -1,3 +1,8 @@
+use crate::{
+    camera::push_preview_nal,
+    group::GroupId,
+    platform::jni::{find_app_class, with_activity},
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -8,7 +13,7 @@ use iroh::Watcher as _;
 #[cfg(target_os = "android")]
 use jni::{
     JNIEnv,
-    objects::{GlobalRef, JByteArray, JClass, JObject, JValue},
+    objects::{JByteArray, JClass, JValue},
     sys::jbyteArray,
 };
 
@@ -40,6 +45,21 @@ static SETTINGS: Mutex<IrohSettings> = Mutex::new(IrohSettings {
 
 #[cfg(target_os = "android")]
 static STATE: Mutex<Option<SenderState>> = Mutex::new(None);
+static STREAM_GROUPS: Mutex<Vec<GroupId>> = Mutex::new(Vec::new());
+
+pub fn set_stream_groups(groups: &[GroupId]) {
+    if let Ok(mut active) = STREAM_GROUPS.lock() {
+        active.clear();
+        active.extend_from_slice(groups);
+    }
+}
+
+pub fn stream_groups() -> Vec<GroupId> {
+    STREAM_GROUPS
+        .lock()
+        .map(|groups| groups.clone())
+        .unwrap_or_default()
+}
 
 #[cfg(target_os = "android")]
 struct SenderState {
@@ -59,7 +79,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let rt = &*IROH_RT;
         let addr_json = rt.block_on(async {
-            let ep = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let ep = tokio::time::timeout(web_time::Duration::from_secs(15), async {
                 iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::N0)
                     .clear_address_lookup()
                     .alpns(vec![b"felrax-video".to_vec()])
@@ -70,7 +90,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             .map_err(|_| "bind timed out (15s)".to_string())?
             .map_err(|e| format!("bind: {e}"))?;
 
-            let addr = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            let addr = tokio::time::timeout(web_time::Duration::from_secs(8), async {
                 let mut watcher = ep.watch_addr();
                 loop {
                     let a = watcher.get();
@@ -100,7 +120,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                 }
             }
 
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(web_time::Duration::from_millis(100));
 
             let session_gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
             let shutdown = Arc::new(AtomicBool::new(false));
@@ -133,7 +153,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                             inc
                         }
                         None => {
-                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            tokio::time::sleep(web_time::Duration::from_millis(200)).await;
                             continue;
                         }
                     };
@@ -188,7 +208,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                                     }
                                 }
                                 Err(crossbeam_channel::TryRecvError::Empty) => {
-                                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                                    tokio::time::sleep(web_time::Duration::from_millis(1)).await;
                                 }
                                 Err(crossbeam_channel::TryRecvError::Disconnected) => break,
                             }
@@ -362,11 +382,11 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_pushPreviewNal(
         Ok(v) => v,
         Err(_) => return,
     };
-    crate::camera::push_preview_nal(bytes);
+    push_preview_nal(bytes);
 }
 
 #[cfg(target_os = "android")]
-use crate::util::jni::with_jvm;
+use crate::platform::jni::with_env;
 
 #[cfg(target_os = "android")]
 static DECODER_CLASS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
@@ -396,14 +416,16 @@ pub fn hw_decoder_create(width: i32, height: i32) -> i64 {
             return 0;
         }
     };
-    with_jvm(|env| {
-        match env.call_static_method(cls, "create", "(II)J", &[width.into(), height.into()]) {
-            Ok(v) => v.j().unwrap_or(0),
-            Err(e) => {
-                log::error!("hw_decoder: create failed: {e}");
-                0
-            }
-        }
+    with_env(|env| {
+        Ok(
+            match env.call_static_method(cls, "create", "(II)J", &[width.into(), height.into()]) {
+                Ok(v) => v.j().unwrap_or(0),
+                Err(e) => {
+                    log::error!("hw_decoder: create failed: {e}");
+                    0
+                }
+            },
+        )
     })
     .unwrap_or(0)
 }
@@ -414,15 +436,18 @@ pub fn hw_decoder_push(handle: i64, nal: &[u8]) -> bool {
         Some(c) => c,
         None => return false,
     };
-    with_jvm(|env| {
+    with_env(|env| {
         let jnal = match env.byte_array_from_slice(nal) {
             Ok(a) => a,
-            Err(_) => return false,
+            Err(_) => return Ok(false),
         };
-        match env.call_static_method(cls, "pushNal", "(J[B)Z", &[handle.into(), (&jnal).into()]) {
-            Ok(v) => v.z().unwrap_or(false),
-            Err(_) => false,
-        }
+        Ok(
+            match env.call_static_method(cls, "pushNal", "(J[B)Z", &[handle.into(), (&jnal).into()])
+            {
+                Ok(v) => v.z().unwrap_or(false),
+                Err(_) => false,
+            },
+        )
     })
     .unwrap_or(false)
 }
@@ -430,14 +455,19 @@ pub fn hw_decoder_push(handle: i64, nal: &[u8]) -> bool {
 #[cfg(target_os = "android")]
 pub fn hw_decoder_pull(handle: i64) -> Option<Vec<u8>> {
     let cls = DECODER_CLASS.get()?;
-    with_jvm(|env| {
-        let result = env
-            .call_static_method(cls, "pullFrame", "(J)[B", &[handle.into()])
-            .ok()?;
-        let obj = result.l().ok()?;
+    with_env(|env| {
+        let result = match env.call_static_method(cls, "pullFrame", "(J)[B", &[handle.into()]) {
+            Ok(result) => result,
+            Err(_) => return Ok(None),
+        };
+        let obj = match result.l() {
+            Ok(obj) => obj,
+            Err(_) => return Ok(None),
+        };
         let arr: JByteArray = JByteArray::from(obj);
-        env.convert_byte_array(arr).ok()
+        Ok(env.convert_byte_array(arr).ok())
     })
+    .ok()
     .flatten()
 }
 
@@ -447,8 +477,9 @@ pub fn hw_decoder_release(handle: i64) {
         Some(c) => c,
         None => return,
     };
-    with_jvm(|env| {
+    let _ = with_env(|env| {
         let _ = env.call_static_method(cls, "release", "(J)V", &[handle.into()]);
+        Ok(())
     });
 }
 
@@ -498,69 +529,35 @@ pub fn stop_capture(mode: &str) {
 
 #[cfg(target_os = "android")]
 fn call_capture(method: &str, args: Option<(&str, &str)>) -> Result<(), String> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("{e:?}"))?;
-    let mut env = vm.attach_current_thread().map_err(|e| format!("{e:?}"))?;
-    let activity = unsafe { JObject::from_raw(ctx.context() as jni::sys::jobject) };
-    let activity = env.new_global_ref(activity).map_err(|e| format!("{e:?}"))?;
-
-    let cls = load_class(&mut env, &activity, "ee.felrax.android.CameraCapture")?;
-
-    match args {
-        Some((uid_or_mode, mode)) if method == "start" => {
-            let mode_jstr = env.new_string(mode).map_err(|e| format!("{e:?}"))?;
-            let host_jstr = env.new_string(GRPC_HOST).map_err(|e| format!("{e:?}"))?;
-            let uid_jstr = env.new_string(uid_or_mode).map_err(|e| format!("{e:?}"))?;
-            env.call_static_method(
-                        JClass::from(cls),
+    with_activity(|env, activity| {
+        let class = find_app_class(env, "ee.felrax.android.CameraCapture")?;
+        match args {
+            Some((uid_or_mode, mode)) if method == "start" => {
+                let mode_jstr = env.new_string(mode).map_err(|e| format!("{e:?}"))?;
+                let host_jstr = env.new_string(GRPC_HOST).map_err(|e| format!("{e:?}"))?;
+                let uid_jstr = env.new_string(uid_or_mode).map_err(|e| format!("{e:?}"))?;
+                env.call_static_method(
+                        class,
                         "start",
                         "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V",
                         &[
-                            JValue::Object(activity.as_obj()),
+                            JValue::Object(&activity),
                             JValue::Object(&mode_jstr),
                             JValue::Object(&host_jstr),
                             JValue::Int(GRPC_PORT),
                             JValue::Object(&uid_jstr),
                         ],
-                    ).map_err(|e| format!("{e:?}"))?;
+                    ).map_err(|e| format!("CameraCapture.start failed: {e:?}"))?;
+            }
+            Some((_mode, _)) => {
+                env.call_static_method(class, "stop", "()V", &[])
+                    .map_err(|e| format!("CameraCapture.stop failed: {e:?}"))?;
+            }
+            None => {
+                env.call_static_method(class, method, "()V", &[])
+                    .map_err(|e| format!("CameraCapture.{method} failed: {e:?}"))?;
+            }
         }
-        Some((_mode, _)) => {
-            env.call_static_method(JClass::from(cls), "stop", "()V", &[])
-                .map_err(|e| format!("{e:?}"))?;
-        }
-        None => {
-            env.call_static_method(JClass::from(cls), method, "()V", &[])
-                .map_err(|e| format!("{e:?}"))?;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-fn load_class<'a>(
-    env: &mut JNIEnv<'a>,
-    activity: &GlobalRef,
-    class_name: &str,
-) -> Result<JObject<'a>, String> {
-    let class_loader = env
-        .call_method(
-            activity.as_obj(),
-            "getClassLoader",
-            "()Ljava/lang/ClassLoader;",
-            &[],
-        )
-        .map_err(|e| format!("{e:?}"))?
-        .l()
-        .map_err(|e| format!("{e:?}"))?;
-
-    let name = env.new_string(class_name).map_err(|e| format!("{e:?}"))?;
-    env.call_method(
-        class_loader,
-        "loadClass",
-        "(Ljava/lang/String;)Ljava/lang/Class;",
-        &[JValue::Object(&name)],
-    )
-    .map_err(|e| format!("{e:?}"))?
-    .l()
-    .map_err(|e| format!("{e:?}"))
+        Ok(())
+    })
 }

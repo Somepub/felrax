@@ -1,10 +1,11 @@
 use crate::{
+    felrax_message::{Pli, Point},
     map::{
-        MapError,
+        MapError, MapObjectInfo,
         controller::{ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver},
     },
-    platform::gps::GpsLocation,
+    platform::gps::{GpsLocation, GpsOrigin},
 };
 use galileo::Map;
 
@@ -22,12 +23,60 @@ impl GpsReceiver for MapController {
         map: &mut Map,
         gps: GpsLocation,
     ) -> Result<ControllerResult, MapError> {
+        if gps.origin == GpsOrigin::Device && !self.profile.read().settings.location_enabled {
+            log::debug!("Ignoring device GPS update while device location is disabled");
+            return Ok(ControllerResult::unchanged());
+        }
+
+        let manual_position_changed = {
+            let state = self.map_state.read();
+            state.current_gps.read().as_ref().is_some_and(|previous| {
+                gps.origin == GpsOrigin::Manual
+                    && previous.origin == GpsOrigin::Manual
+                    && (previous.latitude != gps.latitude || previous.longitude != gps.longitude)
+            })
+        };
+        if manual_position_changed {
+            self.last_pli_broadcast_at = None;
+        }
+
         {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(gps.clone());
         }
 
-        self.broadcast_pli(&gps);
+        let envelope_size = if self.pli_report_due(&gps) {
+            self.broadcast_pli(&gps)
+        } else {
+            0
+        };
+
+        let self_info = {
+            let profile = self.profile.read();
+            let pli = Pli {
+                uid: profile.identity.uid.clone(),
+                callsign: profile.identity.callsign.clone(),
+                pos: Some(Point {
+                    lat: gps.latitude,
+                    lon: gps.longitude,
+                }),
+                ts: gps.timestamp,
+            };
+            let groups = profile
+                .groups
+                .active_location_groups()
+                .into_iter()
+                .map(|group| group.id)
+                .collect::<Vec<_>>();
+            MapObjectInfo::self_marker(
+                pli,
+                gps.timestamp,
+                profile.identity.uid.clone(),
+                groups,
+                envelope_size,
+            )
+        };
+        self.map_state.read().object_info.write().upsert(self_info);
 
         let render =
             self.renderer

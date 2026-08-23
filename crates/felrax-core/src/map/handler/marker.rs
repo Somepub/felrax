@@ -1,12 +1,14 @@
-﻿use crate::dispatcher::DispatcherHandle;
+use crate::dispatcher::DispatcherHandle;
 use crate::envelope::EnvelopeBuilder;
 use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
-    felrax_message::{Dot, MilSymbol, Rgba, Style, feature::Geom},
-    map::controller::FeatureInput,
+    felrax_message::{Dot, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom},
+    map::{MapSymbolSize, controller::FeatureInput},
 };
 use egui::Color32;
+#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+use galileo::control::MouseButton;
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
@@ -21,6 +23,73 @@ pub enum MarkerMode {
     Dot,
     Text,
     MilSymbol,
+    PhosphorIcon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MarkerLabelSize {
+    Tiny,
+    Small,
+    #[default]
+    Medium,
+    Large,
+    ExtraLarge,
+    Huge,
+}
+
+impl MarkerLabelSize {
+    pub const ALL: [Self; 6] = [
+        Self::Tiny,
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::ExtraLarge,
+        Self::Huge,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tiny => "Tiny",
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+            Self::ExtraLarge => "Very large",
+            Self::Huge => "Huge",
+        }
+    }
+
+    pub fn points(self) -> f32 {
+        match self {
+            Self::Tiny => 12.0,
+            Self::Small => 14.0,
+            Self::Medium => 18.0,
+            Self::Large => 24.0,
+            Self::ExtraLarge => 26.0,
+            Self::Huge => 32.0,
+        }
+    }
+
+    pub fn wire_value(self) -> u32 {
+        match self {
+            Self::Medium => 0,
+            Self::Tiny => 1,
+            Self::Small => 2,
+            Self::Large => 3,
+            Self::ExtraLarge => 4,
+            Self::Huge => 5,
+        }
+    }
+
+    pub fn from_wire_value(value: u32) -> Self {
+        match value {
+            1 => Self::Tiny,
+            2 => Self::Small,
+            3 => Self::Large,
+            4 => Self::ExtraLarge,
+            5 => Self::Huge,
+            _ => Self::Medium,
+        }
+    }
 }
 
 impl MarkerMode {
@@ -30,6 +99,7 @@ impl MarkerMode {
             MarkerMode::Dot => "dot",
             MarkerMode::Text => "text",
             MarkerMode::MilSymbol => "mil_symbol",
+            MarkerMode::PhosphorIcon => "phosphor_icon",
         }
     }
 }
@@ -53,6 +123,12 @@ pub struct MarkerMeta {
     pub sidc: Option<String>,
     pub style: MarkerStyle,
     pub milsymbol_builder: Option<MilSymbolBuilderState>,
+    pub phosphor_icon: Option<String>,
+    pub phosphor_label: String,
+    pub phosphor_label_color: Color32,
+    pub phosphor_label_size: MarkerLabelSize,
+    pub text_value: String,
+    pub text_size: MarkerLabelSize,
 }
 
 impl Default for MarkerMeta {
@@ -62,6 +138,12 @@ impl Default for MarkerMeta {
             sidc: None,
             style: MarkerStyle::default(),
             milsymbol_builder: None,
+            phosphor_icon: None,
+            phosphor_label: String::new(),
+            phosphor_label_color: Color32::WHITE,
+            phosphor_label_size: MarkerLabelSize::Medium,
+            text_value: String::new(),
+            text_size: MarkerLabelSize::Medium,
         }
     }
 }
@@ -96,6 +178,11 @@ impl MarkerMeta {
         self.mode = MarkerMode::MilSymbol;
         self.sidc = Some(sidc);
     }
+
+    pub fn select_phosphor_icon(&mut self, name: impl Into<String>) {
+        self.mode = MarkerMode::PhosphorIcon;
+        self.phosphor_icon = Some(name.into());
+    }
 }
 
 pub type MarkerStateHandle = Arc<RwLock<MarkerMeta>>;
@@ -116,18 +203,44 @@ impl MarkerHandler {
 
 impl UserEventHandler for MarkerHandler {
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
-        let UserEvent::Click(_, click) = event else {
+        let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        if *_button != MouseButton::Left {
+            return EventPropagation::Propagate;
+        }
 
-        let (mode, sidc, style) = {
+        let (
+            mode,
+            sidc,
+            style,
+            milsymbol_builder,
+            phosphor_icon,
+            phosphor_label,
+            phosphor_label_color,
+            phosphor_label_size,
+            text_value,
+            text_size,
+        ) = {
             let meta = self.marker_meta.read();
 
             if meta.mode == MarkerMode::None {
                 return EventPropagation::Propagate;
             }
 
-            (meta.mode, meta.sidc.clone(), meta.style.clone())
+            (
+                meta.mode,
+                meta.sidc.clone(),
+                meta.style.clone(),
+                meta.milsymbol_builder.clone(),
+                meta.phosphor_icon.clone(),
+                meta.phosphor_label.clone(),
+                meta.phosphor_label_color,
+                meta.phosphor_label_size,
+                meta.text_value.clone(),
+                meta.text_size,
+            )
         };
 
         let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
@@ -143,17 +256,39 @@ impl UserEventHandler for MarkerHandler {
                 EnvelopeBuilder::feature_build((lat, lon), geom, Some(dot_style(style.color)))
             }
 
-            MarkerMode::MilSymbol => EnvelopeBuilder::feature_build(
+            MarkerMode::MilSymbol => {
+                let builder = milsymbol_builder.unwrap_or_default();
+
+                EnvelopeBuilder::feature_build(
+                    (lat, lon),
+                    Geom::Milsymbol(MilSymbol {
+                        sidc: sidc.unwrap_or_default(),
+                        text_fields: builder.text.to_map(),
+                        standard: builder.standard.wire_value(),
+                    }),
+                    None,
+                )
+            }
+
+            MarkerMode::Text => EnvelopeBuilder::feature_build(
                 (lat, lon),
-                Geom::Milsymbol(MilSymbol {
-                    sidc: sidc.unwrap_or_default(),
+                Geom::Text(Text {
+                    value: text_value,
+                    size: text_size.wire_value(),
                 }),
-                None,
+                Some(dot_style(style.color)),
             ),
 
-            MarkerMode::Text => {
-                return EventPropagation::Stop;
-            }
+            MarkerMode::PhosphorIcon => EnvelopeBuilder::feature_build(
+                (lat, lon),
+                Geom::PhosphorIcon(PhosphorIcon {
+                    name: phosphor_icon.unwrap_or_else(|| "map-pin".to_owned()),
+                    label: phosphor_label,
+                    label_rgba: Some(color_to_rgba(phosphor_label_color)),
+                    label_size: phosphor_label_size.wire_value(),
+                }),
+                Some(dot_style(style.color)),
+            ),
 
             MarkerMode::None => {
                 return EventPropagation::Propagate;
@@ -171,7 +306,7 @@ fn dot_style(color: Color32) -> Style {
     Style {
         rgba: Some(color_to_rgba(color)),
         stroke: 2.0,
-        size: 10.0,
+        size: MapSymbolSize::FeatureDot.points(),
         fill: false,
         fill_rgba: None,
     }

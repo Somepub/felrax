@@ -1,7 +1,6 @@
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{platform::PlatformRuntime, runtime::common::process_runtime_once};
 use galileo::{Map, SharedMap};
-use log::info;
 use parking_lot::RwLock;
 use std::{
     sync::{
@@ -59,6 +58,10 @@ impl RuntimeHost {
 
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
+        platform
+            .mls_worker
+            .handle()
+            .set_runtime_waker(wake_tx.clone());
 
         {
             let wake_tx = wake_tx.clone();
@@ -79,13 +82,19 @@ impl RuntimeHost {
         let shared = RuntimeShared {
             command_rx,
             wake_rx,
+            wake_tx: wake_tx.clone(),
             snapshot: snapshot.clone(),
             running: running.clone(),
             started_at: Instant::now(),
+            last_pli_maintenance: RwLock::new(Instant::now()),
+            last_location_maintenance: RwLock::new(Instant::now()),
         };
 
         let map_for_thread = map.clone();
         let thread_name = options.thread_name.clone();
+        if platform.dispatcher.has_local_restore() {
+            let _ = wake_tx.try_send(());
+        }
 
         thread::Builder::new()
             .name(options.thread_name)
@@ -122,7 +131,7 @@ fn run_runtime_loop(
     map: SharedMap,
     shared: RuntimeShared,
 ) {
-    info!("{thread_name} started");
+    log::debug!("{thread_name} started");
 
     while shared.running.load(Ordering::SeqCst) {
         crossbeam_channel::select! {
@@ -150,5 +159,6 @@ fn run_runtime_loop(
         }
     }
 
-    info!("{thread_name} stopped");
+    platform.mls_worker.shutdown();
+    log::debug!("{thread_name} stopped");
 }

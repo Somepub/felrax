@@ -5,14 +5,12 @@
 // - Routes IME operations to the currently focused editable and notifies app code.
 // Most of the code from https://github.com/MatrixDev/android-ime-rs
 
+use crate::platform::jni::with_activity;
 use jni::objects::*;
 use jni::signature::{Primitive, ReturnType};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM, NativeMethod};
-
-use log::{error, trace};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, const_mutex};
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut, Range};
@@ -23,12 +21,34 @@ use std::sync::{Arc, OnceLock, Weak};
 static GLOBAL_IME: OnceLock<parking_lot::Mutex<ImeManager>> = OnceLock::new();
 
 pub fn init_global(ctx: AndroidImeContext, handler: impl AndroidImeEditableHandler) {
-    let _ = GLOBAL_IME.set(parking_lot::Mutex::new(ImeManager::new(ctx, handler)));
+    let manager = ImeManager::new(ctx, handler);
+    if let Some(current) = GLOBAL_IME.get() {
+        *current.lock() = manager;
+    } else {
+        let _ = GLOBAL_IME.set(parking_lot::Mutex::new(manager));
+    }
 }
 
 pub fn with_ime<R>(f: impl FnOnce(&mut ImeManager) -> R) -> Option<R> {
     let cell = GLOBAL_IME.get()?;
     Some(f(&mut *cell.lock()))
+}
+
+pub fn keyboard_inset_bottom_px() -> u32 {
+    with_activity(|env, activity| {
+        env.call_method(activity, "imeInsetBottom", "()I", &[])
+            .map_err(|error| format!("FelraxActivity.imeInsetBottom failed: {error:?}"))?
+            .i()
+            .map(|value| value.max(0) as u32)
+            .map_err(|error| {
+                format!("FelraxActivity.imeInsetBottom returned invalid data: {error:?}")
+            })
+    })
+    .unwrap_or(0)
+}
+
+pub fn keyboard_editing_active() -> bool {
+    with_ime(|ime| ime.active_key().is_some()).unwrap_or(false)
 }
 
 #[derive(Clone)]
@@ -100,6 +120,14 @@ impl ImeManager {
     pub fn hide_keyboard(&mut self, _key: &'static str) {
         let _ = self.ctx.view.hide_keyboard();
         self.active = None;
+    }
+
+    pub fn show_keyboard(&mut self, key: &'static str) -> anyhow::Result<()> {
+        if self.active == Some(key) {
+            self.ctx.view.show_keyboard()
+        } else {
+            self.activate(key)
+        }
     }
 }
 
@@ -193,12 +221,19 @@ impl AndroidImeEditableState {
             return;
         };
 
-        if let Err(e) = self.context.view.update_selection(
-            connection.id(),
-            self.content.selection.clone(),
-            self.content.composition.clone(),
-        ) {
-            error!("failed to update IME selection: {e:?}");
+        let selection =
+            byte_range_to_utf16_range(&self.content.text, self.content.selection.clone());
+        let composition = self
+            .content
+            .composition
+            .clone()
+            .map(|range| byte_range_to_utf16_range(&self.content.text, range));
+        if let Err(e) = self
+            .context
+            .view
+            .update_selection(connection.id(), selection, composition)
+        {
+            log::error!("failed to update IME selection: {e:?}");
         }
     }
 }
@@ -350,7 +385,7 @@ impl<T> AndroidImeConnection<T> {
 impl<T> Drop for AndroidImeConnection<T> {
     fn drop(&mut self) {
         if let Err(e) = self.detach_private() {
-            error!("failed to deactivate IME connection: {e:?}");
+            log::error!("failed to deactivate IME connection: {e:?}");
         }
     }
 }
@@ -400,7 +435,7 @@ struct JImeView {
 
 impl JImeView {
     pub fn from<'a>(env: &mut JNIEnv<'a>, activity: &JObject<'a>) -> anyhow::Result<Self> {
-        trace!("JImeView::from");
+        log::trace!("JImeView::from");
         let jni = JImeViewJni::load(env)?;
 
         let object = unsafe {
@@ -418,7 +453,7 @@ impl JImeView {
     }
 
     pub fn activate(&self, id: u64) -> anyhow::Result<()> {
-        trace!("JImeView::activate: id = {id}");
+        log::trace!("JImeView::activate: id = {id}");
         let mut env = self.jni.java_vm.attach_current_thread()?;
         unsafe {
             env.call_method_unchecked(
@@ -432,7 +467,7 @@ impl JImeView {
     }
 
     pub fn deactivate(&self, id: u64) -> anyhow::Result<()> {
-        trace!("JImeView::deactivate: id = {id}");
+        log::trace!("JImeView::deactivate: id = {id}");
         let mut env = self.jni.java_vm.attach_current_thread()?;
         unsafe {
             env.call_method_unchecked(
@@ -451,7 +486,7 @@ impl JImeView {
         selection: Range<usize>,
         composition: Option<Range<usize>>,
     ) -> anyhow::Result<()> {
-        trace!(
+        log::trace!(
             "JImeView::update_selection: id = {id}, selection = {selection:?}, composition = {composition:?}"
         );
 
@@ -488,6 +523,19 @@ impl JImeView {
         }
         Ok(())
     }
+
+    pub fn show_keyboard(&self) -> anyhow::Result<()> {
+        let mut env = self.jni.java_vm.attach_current_thread()?;
+        unsafe {
+            env.call_method_unchecked(
+                &self.object,
+                self.jni.m_show_keyboard,
+                ReturnType::Primitive(Primitive::Void),
+                &[],
+            )?;
+        }
+        Ok(())
+    }
 }
 
 struct JImeViewJni {
@@ -498,6 +546,7 @@ struct JImeViewJni {
     m_deactivate: JMethodID,
     m_update_selection: JMethodID,
     m_hide_keyboard: JMethodID,
+    m_show_keyboard: JMethodID,
 }
 
 impl JImeViewJni {
@@ -509,10 +558,10 @@ impl JImeViewJni {
             return Ok(value.clone());
         }
 
-        trace!("loading custom class loader");
+        log::trace!("loading custom class loader");
         let class_loader = Self::load_classes_dex(env)?;
 
-        trace!("get ImeView glue class");
+        log::trace!("get ImeView glue class");
         let c_ImeView_name = env.new_string("ee.felrax.rust.ime.glue.ImeView")?;
         let c_ImeView = env.call_method(
             class_loader,
@@ -522,7 +571,7 @@ impl JImeViewJni {
         )?;
         let c_ImeView = JClass::from(c_ImeView.l()?);
 
-        trace!("register ImeView native methods");
+        log::trace!("register ImeView native methods");
         Self::register_native_methods(env, &c_ImeView)?;
 
         let m_from = env.get_static_method_id(
@@ -534,6 +583,7 @@ impl JImeViewJni {
         let m_deactivate = env.get_method_id(&c_ImeView, "deactivate", "(J)V")?;
         let m_update_selection = env.get_method_id(&c_ImeView, "updateSelection", "(JIIII)V")?;
         let m_hide_keyboard = env.get_method_id(&c_ImeView, "hideKeyboard", "()V")?;
+        let m_show_keyboard = env.get_method_id(&c_ImeView, "showKeyboard", "()V")?;
 
         let this = Self {
             java_vm: env.get_java_vm()?,
@@ -543,6 +593,7 @@ impl JImeViewJni {
             m_deactivate,
             m_update_selection,
             m_hide_keyboard,
+            m_show_keyboard,
         };
 
         Ok(lock.insert(Arc::new(this)).clone())
@@ -696,11 +747,11 @@ struct ConnectionHandler {
 
 impl AndroidImeConnectionHandler for ConnectionHandler {
     fn connection_closed(&self) {
-        trace!("connection_closed");
+        log::trace!("connection_closed");
     }
 
     fn send_key_event(&self, key_code: i32) -> bool {
-        trace!("send_key_event: key_code = {key_code}");
+        log::trace!("send_key_event: key_code = {key_code}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -740,7 +791,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn perform_context_menu_action(&self, action: i32) -> bool {
-        trace!("perform_context_menu_action: action = {action}");
+        log::trace!("perform_context_menu_action: action = {action}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -748,7 +799,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn perform_editor_action(&self, action: i32) -> bool {
-        trace!("perform_editor_action: action = {action}");
+        log::trace!("perform_editor_action: action = {action}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -756,16 +807,16 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn begin_batch_edit(&self) -> bool {
-        trace!("begin_batch_edit");
+        log::trace!("begin_batch_edit");
         false
     }
     fn end_batch_edit(&self) -> bool {
-        trace!("end_batch_edit");
+        log::trace!("end_batch_edit");
         false
     }
 
     fn commit_text(&self, text: &str, new_cursor_position: isize) -> bool {
-        trace!("commit_text: text = {text}, new_cursor_position = {new_cursor_position}");
+        log::trace!("commit_text: text = {text}, new_cursor_position = {new_cursor_position}");
 
         let Some(state) = self.state.upgrade() else {
             return false;
@@ -801,7 +852,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn delete_surrounding_text(&self, before: usize, after: usize) -> bool {
-        trace!("delete_surrounding_text: before = {before}, after = {after}");
+        log::trace!("delete_surrounding_text: before = {before}, after = {after}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -817,7 +868,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn delete_surrounding_text_in_code_points(&self, before: usize, after: usize) -> bool {
-        trace!("delete_surrounding_text_in_code_points: before = {before}, after = {after}");
+        log::trace!("delete_surrounding_text_in_code_points: before = {before}, after = {after}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -833,13 +884,13 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn set_selection(&self, start: usize, end: usize) -> bool {
-        trace!("set_selection: start = {start}, end = {end}");
+        log::trace!("set_selection: start = {start}, end = {end}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
         let state = &mut *state.write();
 
-        state.content.selection = char_range_to_index_range(&state.content.text, start..end);
+        state.content.selection = utf16_range_to_byte_range(&state.content.text, start..end);
 
         state.notify_selection_changed();
         state.handler.text_updated();
@@ -847,21 +898,23 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn set_composing_region(&self, start: usize, end: usize) -> bool {
-        trace!("set_composing_region: start = {start}, end = {end}");
+        log::trace!("set_composing_region: start = {start}, end = {end}");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
         let state = &mut *state.write();
 
         state.content.composition =
-            Some(char_range_to_index_range(&state.content.text, start..end));
+            Some(utf16_range_to_byte_range(&state.content.text, start..end));
 
         state.handler.text_updated();
         true
     }
 
     fn set_composing_text(&self, text: &str, new_cursor_position: isize) -> bool {
-        trace!("set_composing_text: text = {text}, new_cursor_position = {new_cursor_position}");
+        log::trace!(
+            "set_composing_text: text = {text}, new_cursor_position = {new_cursor_position}"
+        );
 
         let Some(state) = self.state.upgrade() else {
             return false;
@@ -905,7 +958,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn finish_composing_text(&self) -> bool {
-        trace!("finish_composing_text");
+        log::trace!("finish_composing_text");
         let Some(state) = self.state.upgrade() else {
             return false;
         };
@@ -916,7 +969,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_selected_text(&self) -> Option<Cow<'_, str>> {
-        trace!("get_selected_text");
+        log::trace!("get_selected_text");
         let state = self.state.upgrade()?;
         let state = &mut *state.write();
         let s = state.content.text.get(state.content.selection.clone())?;
@@ -924,7 +977,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_text_after_cursor(&self, count: usize) -> Option<Cow<'_, str>> {
-        trace!("get_text_after_cursor: count = {count}");
+        log::trace!("get_text_after_cursor: count = {count}");
         let state = self.state.upgrade()?;
         let state = &mut *state.write();
         let s = get_slice_after(&state.content.text, state.content.selection.end, count)?;
@@ -932,7 +985,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_text_before_cursor(&self, count: usize) -> Option<Cow<'_, str>> {
-        trace!("get_text_before_cursor: count = {count}");
+        log::trace!("get_text_before_cursor: count = {count}");
         let state = self.state.upgrade()?;
         let state = &mut *state.write();
         let s = get_slice_before(&state.content.text, state.content.selection.end, count)?;
@@ -940,12 +993,12 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
     }
 
     fn get_cursor_caps_mode(&self, req_modes: i32) -> i32 {
-        trace!("get_cursor_caps_mode: req_modes = {req_modes}");
+        log::trace!("get_cursor_caps_mode: req_modes = {req_modes}");
         0
     }
 
     fn request_cursor_updates(&self, cursor_update_mode: i32) -> bool {
-        trace!("request_cursor_updates: cursor_update_mode = {cursor_update_mode}");
+        log::trace!("request_cursor_updates: cursor_update_mode = {cursor_update_mode}");
         false
     }
 }
@@ -1305,20 +1358,44 @@ fn get_slice_before(text: &str, index: usize, max_chars_len: usize) -> Option<&s
     Some(&text[start..index])
 }
 
-fn char_range_to_index_range(text: &str, range: Range<usize>) -> Range<usize> {
-    let ch_pos0 = range.start.min(range.end);
-    let ch_pos1 = range.start.max(range.end);
+fn utf16_range_to_byte_range(text: &str, range: Range<usize>) -> Range<usize> {
+    let start = utf16_index_to_byte_index(text, range.start.min(range.end));
+    let end = utf16_index_to_byte_index(text, range.start.max(range.end));
+    start..end
+}
 
-    let mut current_index = 0;
-    for _ in 0..ch_pos0 {
-        current_index = text.ceil_char_boundary(current_index + 1);
+fn utf16_index_to_byte_index(text: &str, utf16_index: usize) -> usize {
+    let mut units = 0;
+    for (byte, ch) in text.char_indices() {
+        if units >= utf16_index {
+            return byte;
+        }
+        units += ch.len_utf16();
+        if units > utf16_index {
+            return byte + ch.len_utf8();
+        }
     }
-    let index0 = current_index;
+    text.len()
+}
 
-    for _ in ch_pos0..ch_pos1 {
-        current_index = text.ceil_char_boundary(current_index + 1);
+fn byte_range_to_utf16_range(text: &str, range: Range<usize>) -> Range<usize> {
+    byte_index_to_utf16_index(text, range.start)..byte_index_to_utf16_index(text, range.end)
+}
+
+fn byte_index_to_utf16_index(text: &str, byte_index: usize) -> usize {
+    let byte_index = text.floor_char_boundary(byte_index.min(text.len()));
+    text[..byte_index].encode_utf16().count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{byte_range_to_utf16_range, utf16_range_to_byte_range};
+
+    #[test]
+    fn android_utf16_selection_round_trips_utf8_text() {
+        let text = "A😀B";
+        assert_eq!(utf16_range_to_byte_range(text, 1..3), 1..5);
+        assert_eq!(byte_range_to_utf16_range(text, 1..5), 1..3);
+        assert_eq!(utf16_range_to_byte_range(text, 4..4), 6..6);
     }
-    let index1 = current_index;
-
-    index0..index1
 }

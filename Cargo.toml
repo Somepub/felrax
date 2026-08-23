@@ -1,18 +1,26 @@
 [workspace]
 resolver = "2"
 
+default-members = [
+    "crates/felrax-cli",
+]
+
 members = [
     "crates/felrax-egui",
     "crates/felrax-core",
+    "crates/felrax-network-engine",
+    "crates/felrax-network-plugin",
+    "crates/felrax-cli",
     "crates/felrax-desktop-sdk",
     "crates/felrax-wasm-sdk",
     "server",
     "desktop",
     "desktop/plugins/felrax-desktop-network-plugin",
+    "android/rust",
+    "android/plugins/felrax-android-network-plugin/rust",
 ]
 
 exclude = [
-    "android",
     "galileo",
 ]
 
@@ -46,3 +54,9 @@ tokio = { version = "1.35.0" }
 
 felrax-egui = { path = "crates/felrax-egui" }
 felrax-core = { path = "crates/felrax-core" }
+
+[profile.android-dev]
+inherits = "dev"
+debug = 0
+strip = "debuginfo"
+opt-level = 1
