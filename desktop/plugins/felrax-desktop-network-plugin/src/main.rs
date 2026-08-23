@@ -1,54 +1,122 @@
-mod grpc;
-
-pub mod felrax_message {
-    include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
-}
-
 #[allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
 pub mod felrax_sdk {
     include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
 }
 
-use crate::felrax_message::command::Cmd;
-use crate::felrax_message::event::Ev;
-use crate::felrax_message::{
-    AddFeature, Command, Envelope, PublishWebRtcSignal, RemoveFeature, SendChatMessage,
-    SendPicture, UpdateFeature, UpdatePli, UpdateStream, envelope,
-};
 use anyhow::{Context, Result, anyhow};
-use crossbeam_channel::unbounded;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use crossbeam_channel::bounded;
+use felrax_network_engine::proto::message::{Envelope, envelope};
+use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
 use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
 };
-use log::debug;
-use log::{error, info, warn};
 use prost::Message;
 use std::ptr;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc;
-use uuid::Uuid;
 
-fn process_envelope(env: Envelope, to_sdk: &crossbeam_channel::Sender<Envelope>) {
-    match env.body {
-        Some(envelope::Body::Command(_)) => {
-            if to_sdk.send(env).is_err() {
-                error!("sdk receiver dropped");
+#[derive(Clone)]
+struct SdkIngress {
+    normal: crossbeam_channel::Sender<InboundDelivery>,
+    priority: crossbeam_channel::Sender<InboundDelivery>,
+}
+
+#[derive(Clone)]
+struct InboundDelivery {
+    envelope: Envelope,
+    source: DeliverySource,
+}
+
+fn process_envelope(envelope: Envelope, source: DeliverySource, to_sdk: &SdkIngress) {
+    match envelope.body.as_ref() {
+        Some(
+            envelope::Body::Mls(_) | envelope::Body::ReplayStatus(_) | envelope::Body::Discovery(_),
+        ) => {
+            let sender = if matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_))) {
+                &to_sdk.priority
+            } else {
+                &to_sdk.normal
+            };
+            if sender.send(InboundDelivery { envelope, source }).is_err() {
+                log::error!("sdk receiver dropped");
             }
         }
         _ => {
-            if let Some(cmd) = Sdk::to_host_command(env) {
-                if to_sdk.send(cmd).is_err() {
-                    error!("sdk receiver dropped");
-                }
-            }
+            log::warn!(
+                "dropping unsupported inbound message={}; network traffic must be encrypted",
+                short_message_id(&envelope.transport_uid)
+            );
         }
+    }
+}
+
+fn short_message_id(bytes: &[u8]) -> String {
+    const EDGE_BYTES: usize = 4;
+    if bytes.len() <= EDGE_BYTES * 2 {
+        return bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    }
+    format!(
+        "{}…{}",
+        bytes[..EDGE_BYTES]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        bytes[bytes.len() - EDGE_BYTES..]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
+}
+
+fn envelope_summary(env: &Envelope) -> String {
+    let (kind, payload_bytes) = match env.body.as_ref() {
+        Some(envelope::Body::Mls(value)) => ("mls", value.encoded_len()),
+        Some(envelope::Body::Discovery(value)) => ("discovery", value.encoded_len()),
+        Some(envelope::Body::ReplayStatus(value)) => ("replay-status", value.encoded_len()),
+        Some(envelope::Body::Ack(value)) => ("ack", value.encoded_len()),
+        None => ("none", 0),
+    };
+    format!(
+        "id={} group={} type={} payload={}B env={}B",
+        short_message_id(&env.transport_uid),
+        short_message_id(&env.group_id),
+        kind,
+        payload_bytes,
+        env.encoded_len()
+    )
+}
+
+struct DesktopSink(SdkIngress);
+
+impl RuntimeSink for DesktopSink {
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) {
+        log::debug!(
+            "GRPC→PLUGIN source={} {}",
+            source.wire_name(),
+            envelope_summary(&envelope)
+        );
+        process_envelope(envelope, source, &self.0);
+    }
+
+    fn stream_connected(&self, generation: u64) {
+        log::info!("gRPC stream connected generation={generation}");
+    }
+
+    fn stream_disconnected(&self, generation: u64) {
+        log::warn!("gRPC stream disconnected generation={generation}");
     }
 }
 
 pub struct Sdk {
     handle: *mut std::ffi::c_void,
+    session_id: u64,
+}
+
+enum SdkEvent {
+    Network(Envelope),
+    Other,
 }
 
 unsafe impl Send for Sdk {}
@@ -66,127 +134,143 @@ impl Sdk {
             return Err(anyhow!("failed to connect to felrax host at"));
         }
 
-        Ok(Self { handle: connection })
+        let mut sdk = Self {
+            handle: connection,
+            session_id: 0,
+        };
+        let plugin_id = std::env::var("FELRAX_PLUGIN_ID").unwrap_or_else(|_| "network".to_owned());
+        let token = std::env::var("FELRAX_PLUGIN_TOKEN").context("missing plugin launch token")?;
+        let welcome = sdk.request(serde_json::json!({
+            "requestId": "connect",
+            "type": "connect",
+            "pluginId": plugin_id,
+            "apiVersion": 1,
+            "token": token,
+            "capabilities": ["network.transport", "discovery.nearby", "groups.presence", "groups.read"]
+        }))?;
+        sdk.session_id = welcome["sessionId"]
+            .as_u64()
+            .ok_or_else(|| anyhow!("host returned no plugin session"))?;
+        sdk.request(serde_json::json!({
+            "requestId": "subscribe",
+            "sessionId": sdk.session_id,
+            "type": "subscribe",
+            "network": true,
+            "presence": true,
+            "discovery": true,
+            "includeSnapshot": false
+        }))?;
+        Ok(sdk)
     }
 
-    pub fn send(&mut self, env: &Envelope) -> Result<Envelope> {
+    pub fn send(&mut self, env: &Envelope, source: DeliverySource) -> Result<Envelope> {
+        log::debug!(
+            "PLUGIN→APP source={} {}",
+            source.wire_name(),
+            envelope_summary(env)
+        );
         let mut buf = Vec::with_capacity(env.encoded_len());
         env.encode(&mut buf).context("failed to encode envelope")?;
 
-        let mut out_ptr: *mut u8 = ptr::null_mut();
-        let mut out_len: usize = 0;
-
-        let send_res = unsafe {
-            felrax_sdk::felrax_client_send(
-                self.handle,
-                buf.as_ptr(),
-                buf.len(),
-                &mut out_ptr,
-                &mut out_len,
-            )
-        };
-
-        if send_res != FELRAX_OK {
-            return Err(anyhow!("sdk send failed with code {}", send_res));
-        }
-
-        let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
-        unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
-
+        let session_id = self.session_id;
+        let response = self.request(serde_json::json!({
+            "requestId": format!("inbound-{}", short_message_id(&env.transport_uid)),
+            "sessionId": session_id,
+            "type": "sendNetworkEnvelope",
+            "dataBase64": BASE64.encode(buf),
+            "source": source.wire_name()
+        }))?;
+        let ack = response["result"]["dataBase64"]
+            .as_str()
+            .ok_or_else(|| anyhow!("host returned no network acknowledgement"))?;
+        let bytes = BASE64
+            .decode(ack)
+            .context("invalid acknowledgement encoding")?;
         Envelope::decode(bytes.as_slice()).context("failed to decode response envelope")
     }
 
-    pub fn poll(&mut self) -> Result<Option<Envelope>> {
+    fn poll(&mut self) -> Result<Option<SdkEvent>> {
         let mut out_ptr: *mut u8 = ptr::null_mut();
         let mut out_len: usize = 0;
 
         let poll_res = unsafe {
-            felrax_sdk::felrax_client_poll_event(self.handle, &mut out_ptr, &mut out_len)
+            felrax_sdk::felrax_plugin_poll_event(self.handle, &mut out_ptr, &mut out_len)
         };
 
         match poll_res {
             FELRAX_OK => {
                 let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
                 unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
-                Ok(Some(
+                let event: serde_json::Value =
+                    serde_json::from_slice(&bytes).context("invalid plugin event")?;
+                if event["type"].as_str() != Some("networkEnvelope") {
+                    return Ok(Some(SdkEvent::Other));
+                }
+                let encoded = event["dataBase64"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("network event contains no envelope"))?;
+                let bytes = BASE64
+                    .decode(encoded)
+                    .context("invalid network event encoding")?;
+                Ok(Some(SdkEvent::Network(
                     Envelope::decode(bytes.as_slice())
                         .context("failed to decode event envelope")?,
-                ))
+                )))
             }
             FELRAX_NO_MSG => Ok(None),
             other => Err(anyhow!("sdk poll failed with code {}", other)),
         }
     }
 
-    pub fn to_host_command(env: Envelope) -> Option<Envelope> {
-        if matches!(env.body, Some(envelope::Body::Command(_))) {
-            return Some(env);
+    fn request(&mut self, request: serde_json::Value) -> Result<serde_json::Value> {
+        let bytes = serde_json::to_vec(&request)?;
+        let mut out_ptr: *mut u8 = ptr::null_mut();
+        let mut out_len = 0usize;
+        let result = unsafe {
+            felrax_sdk::felrax_plugin_request(
+                self.handle,
+                bytes.as_ptr(),
+                bytes.len(),
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        if result != FELRAX_OK {
+            return Err(anyhow!("plugin request failed with code {result}"));
         }
-
-        let event = match env.body {
-            Some(envelope::Body::Event(event)) => event,
-            _ => return None,
-        };
-
-        let cmd = match event.ev? {
-            Ev::FeatureAdded(msg) => Cmd::AddFeature(AddFeature {
-                feature: msg.feature,
-            }),
-
-            Ev::FeatureUpdated(msg) => Cmd::UpdateFeature(UpdateFeature {
-                feature: msg.feature,
-            }),
-
-            Ev::FeatureRemoved(msg) => Cmd::RemoveFeature(RemoveFeature { uid: msg.uid }),
-
-            Ev::PliUpdated(msg) => Cmd::UpdatePli(UpdatePli {
-                location: msg.location,
-            }),
-
-            Ev::ChatMessageSent(msg) => Cmd::SendChatMessage(SendChatMessage {
-                message: msg.message,
-            }),
-
-            Ev::StreamUpdated(msg) => Cmd::UpdateStream(UpdateStream { stream: msg.stream }),
-
-            Ev::WebrtcSignalPublished(msg) => {
-                Cmd::PublishWebrtcSignal(PublishWebRtcSignal { signal: msg.signal })
-            }
-
-            Ev::PictureSent(msg) => Cmd::SendPicture(SendPicture {
-                picture: msg.picture,
-            }),
-        };
-
-        Some(Envelope {
-            version: env.version,
-            uid: Uuid::new_v4().to_string(),
-            ts: env.ts,
-            sender_uid: env.sender_uid,
-            group: env.group,
-            body: Some(envelope::Body::Command(Command { cmd: Some(cmd) })),
-        })
+        let response = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
+        unsafe { felrax_sdk::felrax_free(out_ptr, out_len) };
+        let response: serde_json::Value = serde_json::from_slice(&response)?;
+        if response["ok"].as_bool() != Some(true) {
+            return Err(anyhow!("plugin request rejected: {}", response));
+        }
+        Ok(response)
     }
 }
 
 fn start_sdk_thread(
-    cmd_rx: crossbeam_channel::Receiver<Envelope>,
-    to_grpc_tx: mpsc::UnboundedSender<Envelope>,
+    cmd_rx: crossbeam_channel::Receiver<InboundDelivery>,
+    priority_rx: crossbeam_channel::Receiver<InboundDelivery>,
+    network: NetworkRuntime,
 ) {
     use std::collections::VecDeque;
 
     thread::Builder::new()
         .name("sdk-thread".into())
         .spawn(move || {
-            info!("sdk thread started");
+            log::debug!("sdk thread started");
             let mut sdk: Option<Sdk> = None;
-            let mut pending: VecDeque<Envelope> = VecDeque::new();
+            let mut pending: VecDeque<InboundDelivery> = VecDeque::new();
+            let mut priority_pending: VecDeque<InboundDelivery> = VecDeque::new();
 
             let mut backoff = Duration::from_millis(200);
             let backoff_max = Duration::from_secs(5);
             let mut reconnect_attempts = 0u32;
 
             loop {
+                while let Ok(cmd) = priority_rx.try_recv() {
+                    priority_pending.push_back(cmd);
+                }
                 while let Ok(cmd) = cmd_rx.try_recv() {
                     pending.push_back(cmd);
                 }
@@ -194,17 +278,19 @@ fn start_sdk_thread(
                 if sdk.is_none() {
                     match Sdk::connect() {
                         Ok(s) => {
-                            info!("sdk connected");
+                            log::info!("sdk connected");
                             sdk = Some(s);
+                            network.host_available();
                             backoff = Duration::from_millis(200);
                             reconnect_attempts = 0;
                         }
                         Err(e) => {
                             reconnect_attempts += 1;
                             if reconnect_attempts == 1 || reconnect_attempts % 10 == 0 {
-                                error!(
+                                log::error!(
                                     "sdk connection failed (attempt {}): {:#}",
-                                    reconnect_attempts, e
+                                    reconnect_attempts,
+                                    e
                                 );
                             }
                             thread::sleep(backoff);
@@ -217,13 +303,30 @@ fn start_sdk_thread(
                 let mut did_work = false;
 
                 if let Some(s) = sdk.as_mut() {
-                    while let Some(cmd) = pending.pop_front() {
-                        match s.send(&cmd) {
+                    while let Some(cmd) = priority_pending.pop_front() {
+                        match s.send(&cmd.envelope, cmd.source) {
                             Ok(_) => {
                                 did_work = true;
                             }
                             Err(e) => {
-                                error!("sdk send failed: {:#}", e);
+                                log::error!("sdk send failed: {:#}", e);
+                                priority_pending.push_front(cmd);
+                                sdk = None;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some(s) = sdk.as_mut() {
+                    for _ in 0..32 {
+                        let Some(cmd) = pending.pop_front() else {
+                            break;
+                        };
+                        match s.send(&cmd.envelope, cmd.source) {
+                            Ok(_) => did_work = true,
+                            Err(e) => {
+                                log::error!("sdk send failed: {:#}", e);
                                 pending.push_front(cmd);
                                 sdk = None;
                                 break;
@@ -234,15 +337,15 @@ fn start_sdk_thread(
 
                 if let Some(s) = sdk.as_mut() {
                     match s.poll() {
-                        Ok(Some(evt)) => {
-                            if to_grpc_tx.send(evt).is_err() {
-                                error!("grpc receiver dropped");
-                            }
+                        Ok(Some(SdkEvent::Network(evt))) => {
+                            log::debug!("APP→PLUGIN {}", envelope_summary(&evt));
+                            network.send(evt);
                             did_work = true;
                         }
+                        Ok(Some(SdkEvent::Other)) => did_work = true,
                         Ok(None) => {}
                         Err(e) => {
-                            error!("sdk poll failed: {:#}", e);
+                            log::error!("sdk poll failed: {:#}", e);
                             sdk = None;
                         }
                     }
@@ -258,47 +361,42 @@ fn start_sdk_thread(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,felrax_desktop_network_plugin=debug"),
+    )
+    .init();
 
-    info!("desktop_network_plugin starting");
+    log::info!("desktop_network_plugin starting");
 
-    let (to_sdk_tx, to_sdk_rx) = unbounded::<Envelope>();
-    let (from_sdk_tx, mut from_sdk_rx) = mpsc::unbounded_channel::<Envelope>();
-
-    start_sdk_thread(to_sdk_rx, from_sdk_tx);
-
-    let server_addr = "192.168.3.3:50051";
-    //let server_addr = "212.227.39.208:50051";
-
-    let ten_min_ago = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-        - 10 * 60 * 1000;
-
-    match grpc::fetch_messages(server_addr, ten_min_ago, 0).await {
-        Ok(msgs) => {
-            for env in msgs {
-                process_envelope(env, &to_sdk_tx);
-            }
-        }
-        Err(e) => warn!("fetch not available (old server?): {:#}", e),
+    if std::env::var_os("FELRAX_PLUGIN_TOKEN").is_none() {
+        return Err(anyhow!(
+            "FELRAX_PLUGIN_TOKEN is missing; start this plugin through the Felrax plugin manager so the host can supply its launch credentials"
+        ));
     }
 
-    let grpc = grpc::GrpcClient::start(server_addr, {
-        let to_sdk_tx = to_sdk_tx.clone();
-        move |env| process_envelope(env, &to_sdk_tx)
-    })
+    let (to_sdk_tx, to_sdk_rx) = bounded::<InboundDelivery>(2_000);
+    let (priority_to_sdk_tx, priority_to_sdk_rx) = bounded::<InboundDelivery>(256);
+    let sdk_ingress = SdkIngress {
+        normal: to_sdk_tx,
+        priority: priority_to_sdk_tx,
+    };
+
+    //let server_addr = "192.168.3.11:50051";
+    let server_addr = "212.227.39.208:50051";
+    let network = NetworkRuntime::start(
+        server_addr,
+        felrax_network_engine::grpc::default_replay_cache_store(),
+        Arc::new(DesktopSink(sdk_ingress)),
+    )
     .await
-    .context("failed to start grpc client")?;
+    .context("failed to start shared network runtime")?;
+    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, network.clone());
 
-    info!("plugin running");
-
-    while let Some(evt) = from_sdk_rx.recv().await {
-        debug!("Received sdk event: {:?}", evt);
-        grpc.send(evt);
+    log::info!("plugin running");
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        log::warn!("failed to listen for shutdown signal: {error}");
     }
-
-    warn!("sdk event channel closed");
+    log::info!("shutdown requested");
+    network.stop();
     Ok(())
 }

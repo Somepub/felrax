@@ -1,9 +1,8 @@
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{GpsLocation, GpsSettings},
+    platform::gps::{GpsLocation, GpsOrigin, GpsSettings},
 };
 use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
-use log::{debug, error, info};
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
@@ -75,12 +74,12 @@ fn run_windows_location(
 ) {
     let api = match WindowsLocationAPI::connect() {
         Ok(api) => {
-            info!("Connected to Windows Location API");
+            log::info!("Connected to Windows Location API");
             api
         }
 
         Err(error) => {
-            error!("Failed to initialize Windows Location API: {}", error);
+            log::error!("Failed to initialize Windows Location API: {}", error);
             return;
         }
     };
@@ -113,7 +112,7 @@ fn run_windows_location(
         }
 
         if let Some(location) = windows_coord_to_location(&windows_coord) {
-            debug!("Got Windows location: {:?}", location);
+            log::trace!("Got Windows location: {:?}", location);
             dispatcher_cb.dispatch(DispatcherEvent::Gps(location));
             *last_sent_cb.lock().unwrap() = Instant::now();
         }
@@ -121,7 +120,7 @@ fn run_windows_location(
         Ok(handler) => handler,
 
         Err(error) => {
-            error!("Failed to register location handler: {}", error);
+            log::error!("Failed to register location handler: {}", error);
             return;
         }
     };
@@ -135,14 +134,14 @@ fn run_windows_location(
             }
 
             Err(error) => {
-                error!("Failed to get initial location: {}", error);
+                log::error!("Failed to get initial location: {}", error);
             }
         }
     }
 
     loop {
         if stop_rx.try_recv().is_ok() {
-            info!("Stopping Windows GPS");
+            log::info!("Stopping Windows GPS");
             break;
         }
 
@@ -171,5 +170,6 @@ fn windows_coord_to_location(windows_coord: &WindowsCoordinate) -> Option<GpsLoc
         speed,
         heading_deg,
         timestamp,
+        origin: GpsOrigin::Device,
     })
 }

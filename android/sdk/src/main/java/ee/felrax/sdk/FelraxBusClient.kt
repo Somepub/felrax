@@ -8,46 +8,134 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
-import java.util.concurrent.CopyOnWriteArrayList
 import ee.felrax.android.ipc.IFelraxBus
-import ee.felrax.android.ipc.IFelraxBusListener
-import felrax_message.FelraxMessage
+import ee.felrax.android.ipc.IFelraxPluginEventCallback
 
-class FelraxBusClient private constructor(
-    private val ctx: Context,
+class FelraxBusConnection internal constructor(
+    private val appContext: Context,
+    private val intent: Intent,
+    private val busHandle: Long,
+    private val onConnected: (FelraxBusClient) -> Unit,
+    private val onDisconnected: (() -> Unit)?,
+    private val onError: (Throwable) -> Unit
+) : ServiceConnection, AutoCloseable {
+    private val handler = Handler(Looper.getMainLooper())
+    private var bound = false
+    private var closed = false
+    private val retry = Runnable { bind() }
+
+    @Synchronized
+    fun bind() {
+        if (closed || bound) return
+        try {
+            bound = appContext.bindService(intent, this, Context.BIND_AUTO_CREATE)
+            if (!bound) scheduleRetry()
+        } catch (t: Throwable) {
+            onError(t)
+            scheduleRetry()
+        }
+    }
+
+    override fun onServiceConnected(name: ComponentName, service: IBinder) {
+        if (closed) return
+        try {
+            onConnected(
+                FelraxBusClient(
+                    IFelraxBus.Stub.asInterface(service),
+                    busHandle
+                )
+            )
+        } catch (t: Throwable) {
+            onError(t)
+            releaseBinding()
+            scheduleRetry()
+        }
+    }
+
+    override fun onServiceDisconnected(name: ComponentName) {
+        if (closed) return
+        Log.w("felrax-sdk", "Bus disconnected; waiting for Android to reconnect it")
+        onDisconnected?.invoke()
+    }
+
+    override fun onBindingDied(name: ComponentName) {
+        if (closed) return
+        Log.w("felrax-sdk", "Bus binding died, reconnecting")
+        onDisconnected?.invoke()
+        releaseBinding()
+        scheduleRetry()
+    }
+
+    override fun onNullBinding(name: ComponentName) {
+        if (closed) return
+        onError(IllegalStateException("Felrax bus returned a null binding"))
+        releaseBinding()
+        scheduleRetry()
+    }
+
+    @Synchronized
+    private fun scheduleRetry() {
+        if (closed) return
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, 1_000)
+    }
+
+    @Synchronized
+    private fun releaseBinding() {
+        if (!bound) return
+        try {
+            appContext.unbindService(this)
+        } catch (_: Throwable) {
+        }
+        bound = false
+    }
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        handler.removeCallbacks(retry)
+        releaseBinding()
+    }
+}
+
+class FelraxBusClient internal constructor(
     private val bus: IFelraxBus,
     val busHandle: Long
 ) {
     var TAG = "felrax-sdk"
-    private val listeners = CopyOnWriteArrayList<(FelraxMessage.Envelope) -> Unit>()
 
-    private val stubListener = object : IFelraxBusListener.Stub() {
-        override fun onEvent(envelope: ByteArray) {
-            val env = FelraxMessage.Envelope.parseFrom(envelope)
-            for (l in listeners) l(env)
+    fun close() {}
+
+    /** Sends one UTF-8 JSON request using Felrax Plugin API v1. */
+    fun pluginRequest(json: String): String {
+        val response = bus.sendPluginRequest(busHandle, json.toByteArray(Charsets.UTF_8))
+        return response.toString(Charsets.UTF_8)
+    }
+
+    /** Returns the next UTF-8 JSON plugin event, or null when the queue is empty. */
+    fun pollPluginEvent(sessionId: Long): String? =
+        bus.pollPluginEvent(busHandle, sessionId)?.toString(Charsets.UTF_8)
+
+    fun waitPluginEvent(sessionId: Long, timeoutMillis: Long): String? =
+        bus.waitPluginEvent(busHandle, sessionId, timeoutMillis)?.toString(Charsets.UTF_8)
+
+    fun subscribePluginEvents(sessionId: Long, listener: (String) -> Unit): AutoCloseable {
+        val callback = object : IFelraxPluginEventCallback.Stub() {
+            override fun onPluginEvent(event: ByteArray) {
+                listener(event.toString(Charsets.UTF_8))
+            }
         }
-    }
-
-    fun close() {
-        try { bus.unregisterListener(busHandle, stubListener) } catch (_: Throwable) {}
-    }
-
-    fun addEventListener(fn: (FelraxMessage.Envelope) -> Unit) {
-        listeners.add(fn)
-    }
-
-    fun send(_env: FelraxMessage.Envelope): FelraxMessage.Envelope? {
-        val out = bus.sendMessage(busHandle, _env.toByteArray())
-        if (out == null) {
-            Log.w(TAG, "sendMessage returned null; binder may be disconnected")
-            throw android.os.DeadObjectException("sendMessage returned null")
+        bus.subscribePluginEvents(busHandle, sessionId, callback)
+        return AutoCloseable {
+            try {
+                bus.unsubscribePluginEvents(callback)
+            } catch (_: Throwable) {
+            }
         }
-        return FelraxMessage.Envelope.parseFrom(out)
     }
 
     companion object {
-        private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-
         fun connect(
             context: Context,
             hostPackage: String,
@@ -55,46 +143,19 @@ class FelraxBusClient private constructor(
             onConnected: (FelraxBusClient) -> Unit,
             onDisconnected: (() -> Unit)? = null,
             onError: (Throwable) -> Unit
-        ): ServiceConnection {
-
+        ): FelraxBusConnection {
             val appCtx = context.applicationContext
-            val handler = Handler(Looper.getMainLooper())
             val intent = Intent("ee.felrax.android.ipc.BIND_BUS").apply {
                 setPackage(hostPackage)
             }
-
-            lateinit var conn: ServiceConnection
-
-            fun bind() {
-                val ok = appCtx.bindService(intent, conn, Context.BIND_AUTO_CREATE)
-                if (!ok) {
-                    handler.postDelayed({ bind() }, 1000)
-                }
-            }
-
-            conn = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                    try {
-                        val bus = IFelraxBus.Stub.asInterface(service)
-                        val client = FelraxBusClient(appCtx, bus, busHandle)
-                        bus.registerListener(busHandle, client.stubListener)
-                        onConnected(client)
-                    } catch (t: Throwable) {
-                        onError(t)
-                        handler.postDelayed({ bind() }, 1000)
-                    }
-                }
-
-                override fun onServiceDisconnected(name: ComponentName) {
-                    Log.w("felrax-sdk", "Bus disconnected, retrying")
-                    onDisconnected?.invoke()
-                    handler.postDelayed({ bind() }, 1000)
-                }
-            }
-
-            bind()
-            return conn
+            return FelraxBusConnection(
+                appCtx,
+                intent,
+                busHandle,
+                onConnected,
+                onDisconnected,
+                onError
+            ).also { it.bind() }
         }
-
     }
 }

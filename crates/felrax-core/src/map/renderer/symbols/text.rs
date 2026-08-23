@@ -50,7 +50,7 @@ impl Symbol<TextPoint> for TextSymbol {
         let Geom::Point(point) = geometry else {
             return;
         };
-        log::debug!("Rendering label: {} at {:?}", feature.label, point);
+        log::trace!("Rendering label: {} at {:?}", feature.label, point);
 
         bundle.add_label(
             point,

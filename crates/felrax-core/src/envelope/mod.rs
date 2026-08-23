@@ -1,7 +1,25 @@
 pub mod builder;
+mod replay;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use builder::EnvelopeBuilder;
+use rand::RngCore as _;
+pub use replay::ReplayGuard;
 use thiserror::Error;
+
+pub(crate) fn random_message_id() -> Vec<u8> {
+    random_id_bytes().to_vec()
+}
+
+pub fn random_object_id() -> String {
+    URL_SAFE_NO_PAD.encode(random_id_bytes())
+}
+
+fn random_id_bytes() -> [u8; 8] {
+    let mut id = [0; 8];
+    rand::rng().fill_bytes(&mut id);
+    id
+}
 
 #[derive(Debug, Error)]
 pub enum EnvelopeError {
@@ -49,4 +67,19 @@ pub enum EnvelopeError {
 
     #[error("Envelope encode failed: {0}")]
     Encode(String),
+
+    #[error("Invalid envelope group identifier")]
+    InvalidGroup,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::random_message_id;
+
+    #[test]
+    fn compact_message_ids_are_eight_binary_bytes() {
+        let id = random_message_id();
+
+        assert_eq!(id.len(), 8);
+    }
 }

@@ -1,0 +1,101 @@
+use crate::text::usvg_fontdb;
+use galileo::decoded_image::DecodedImage;
+use galileo_types::cartesian::Size;
+use resvg::usvg::Tree;
+use std::sync::Arc;
+use tiny_skia::{Pixmap, Transform};
+
+pub struct RasterizedSymbol {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn rasterize_symbol_rgba(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) -> Option<RasterizedSymbol> {
+    rasterize_symbol_rgba_with_fit(svg, width, height, dpi_scale, false)
+}
+
+pub fn rasterize_symbol_rgba_contained(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) -> Option<RasterizedSymbol> {
+    rasterize_symbol_rgba_with_fit(svg, width, height, dpi_scale, true)
+}
+
+fn rasterize_symbol_rgba_with_fit(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+    contain: bool,
+) -> Option<RasterizedSymbol> {
+    let mut opts = resvg::usvg::Options::default();
+    opts.fontdb = usvg_fontdb();
+
+    let tree = Tree::from_str(svg, &opts).ok()?;
+
+    let scale = dpi_scale.max(1.0);
+    let physical_width = (width as f32 * scale) as u32;
+    let physical_height = (height as f32 * scale) as u32;
+
+    let mut pixmap = Pixmap::new(physical_width, physical_height)?;
+
+    let svg_size = tree.size();
+    let sx = physical_width as f32 / svg_size.width();
+    let sy = physical_height as f32 / svg_size.height();
+    let transform = if contain {
+        let scale = sx.min(sy);
+        let tx = (physical_width as f32 - svg_size.width() * scale) * 0.5;
+        let ty = (physical_height as f32 - svg_size.height() * scale) * 0.5;
+        Transform::from_row(scale, 0.0, 0.0, scale, tx, ty)
+    } else {
+        Transform::from_scale(sx, sy)
+    };
+
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    let rgba = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|px| {
+            let a = px.alpha();
+
+            if a == 0 {
+                [0, 0, 0, 0]
+            } else {
+                let r = ((px.red() as u16 * 255) / a as u16) as u8;
+                let g = ((px.green() as u16 * 255) / a as u16) as u8;
+                let b = ((px.blue() as u16 * 255) / a as u16) as u8;
+
+                [r, g, b, a]
+            }
+        })
+        .collect();
+
+    Some(RasterizedSymbol {
+        rgba,
+        width: physical_width,
+        height: physical_height,
+    })
+}
+
+pub fn rasterize_symbol_svg(
+    svg: &str,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) -> Option<Arc<DecodedImage>> {
+    let rendered = rasterize_symbol_rgba(svg, width, height, dpi_scale)?;
+
+    let image =
+        DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
+
+    Some(Arc::new(image))
+}

@@ -1,117 +1,317 @@
 use crate::{
-    envelope::EnvelopeError,
-    felrax_message::{Envelope, command::Cmd, envelope::Body::Command},
-    group,
+    diagnostics::{feature_kind, short_binary_id, short_id},
+    envelope::{EnvelopeError, builder},
+    felrax_message::{
+        ApplicationContent, Envelope, Feature, MlsMessageKind, Pli, Point, UpdateFeature,
+        command::Cmd, envelope::Body,
+    },
+    group::GroupId,
     map::{
-        MapError,
+        MapError, MapObjectInfo, MapObjectPayload,
         controller::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
         },
-        pli::PliLocationUpdate,
+        pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
+    network::mls_worker::DecodedMlsApplication,
+    profile::ProfileHandle,
+    text::normalize_feature_text,
+    time::now_ts,
 };
 use galileo::Map;
+use std::collections::BTreeSet;
 
-pub trait NetworkReceiver {
-    fn receive_network(
+const MAX_REMOVE_IDS_PER_COMMAND: usize = 3;
+
+pub trait NetworkApplicationReceiver {
+    fn receive_mls_application(
         &mut self,
         map: &mut Map,
-        env: Envelope,
+        application: DecodedMlsApplication,
     ) -> Result<ControllerResult, MapError>;
 }
 
-impl NetworkReceiver for MapController {
-    fn receive_network(
+impl NetworkApplicationReceiver for MapController {
+    fn receive_mls_application(
         &mut self,
         map: &mut Map,
-        env: Envelope,
+        application: DecodedMlsApplication,
     ) -> Result<ControllerResult, MapError> {
-        log::debug!(
-            "receive_network uid={} group={} body={:?}",
-            env.uid,
-            env.group,
-            env.body.as_ref()
-        );
-
-        let env_clone = env.clone();
-
-        if env.group != group::UNSET {
-            let profile = self.profile.read();
-            let receive_groups = profile.groups.active_receive_groups();
-            let receives = receive_groups.iter().any(|g| *g == env.group);
-
-            if !receives {
-                log::debug!(
-                    "receive_network dropped uid={} group={} active_receive_groups={:?}",
-                    env.uid,
-                    env.group,
-                    receive_groups
-                );
-
-                return Ok(ControllerResult::unchanged());
+        let DecodedMlsApplication {
+            envelope: env,
+            group_id,
+            group_name,
+            content,
+            sender_device_id: sender_uid,
+            sender_public_key: _,
+            self_sender,
+            member_activated,
+            transport_size,
+        } = application;
+        let content_clone = content.clone();
+        let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
+        let cmd = match cmd.cmd {
+            Some(Cmd::MoveFeature(moved)) => {
+                let feature = self
+                    .map_state
+                    .read()
+                    .object_info
+                    .read()
+                    .get(&moved.uid)
+                    .and_then(|info| match &info.payload {
+                        MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                        _ => None,
+                    });
+                let Some(mut feature) = feature else {
+                    log::debug!(
+                        "Ignoring move for unknown object={} sender={} group=\"{}\"",
+                        short_id(&moved.uid),
+                        short_id(&sender_uid),
+                        group_name
+                    );
+                    return Ok(ControllerResult::unchanged());
+                };
+                feature.pos = Some(Point {
+                    lat: moved.latitude_e7 as f64 / 10_000_000.0,
+                    lon: moved.longitude_e7 as f64 / 10_000_000.0,
+                });
+                Some(Cmd::UpdateFeature(UpdateFeature {
+                    feature: Some(builder::compact_feature(feature)),
+                }))
             }
-        }
-
-        let cmd = match env.body {
-            Some(Command(cmd)) => cmd,
-
-            _ => {
-                return Err(EnvelopeError::InvalidBody.into());
-            }
+            other => other,
         };
-
-        match cmd.cmd {
+        let mut result = match cmd {
             Some(Cmd::AddFeature(add)) => {
-                let feature = add.feature.ok_or(EnvelopeError::MissingFeature)?;
+                let mut feature =
+                    builder::expand_feature(add.feature.ok_or(EnvelopeError::MissingFeature)?);
+                normalize_feature_text(&mut feature);
+                if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
+                    return Ok(ControllerResult::unchanged());
+                }
+                self.discard_pending_local(&feature.uid);
+
+                if self
+                    .map_state
+                    .read()
+                    .hidden_feature_uids
+                    .read()
+                    .contains(&feature.uid)
+                {
+                    log::debug!(
+                        "Network object ignored source=network action=add kind={} object={} group=\"{}\" reason=locally-hidden",
+                        feature_kind(&feature),
+                        short_id(&feature.uid),
+                        group_name
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
 
                 log::debug!(
-                    "receive_network AddFeature uid={} geom={:?}",
-                    feature.uid,
-                    feature.geom.as_ref()
+                    "Network object accepted source=network action=add kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    feature_kind(&feature),
+                    short_id(&feature.uid),
+                    short_id(&sender_uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
+                    transport_size
                 );
 
-                self.receive_feature(map, feature, false)
+                let info = network_feature_info(
+                    feature.clone(),
+                    &content_clone,
+                    group_id,
+                    &self.profile,
+                    transport_size,
+                    &sender_uid,
+                );
+                let feature_uid = feature.uid.clone();
+                let result = self.receive_feature(map, feature, false)?;
+                self.map_state.read().object_info.write().upsert(info);
+                self.persist_object(&feature_uid);
+                Ok(result)
             }
 
             Some(Cmd::UpdateFeature(update)) => {
-                let feature = update.feature.ok_or(EnvelopeError::MissingFeature)?;
+                let mut feature =
+                    builder::expand_feature(update.feature.ok_or(EnvelopeError::MissingFeature)?);
+                normalize_feature_text(&mut feature);
+                if self.object_is_newer(&feature.uid, content_timestamp(&content_clone)) {
+                    return Ok(ControllerResult::unchanged());
+                }
+                self.discard_pending_local(&feature.uid);
+
+                if self
+                    .map_state
+                    .read()
+                    .hidden_feature_uids
+                    .read()
+                    .contains(&feature.uid)
+                {
+                    log::debug!(
+                        "Network object ignored source=network action=update kind={} object={} group=\"{}\" reason=locally-hidden",
+                        feature_kind(&feature),
+                        short_id(&feature.uid),
+                        group_name
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
 
                 log::debug!(
-                    "receive_network UpdateFeature uid={} geom={:?}",
-                    feature.uid,
-                    feature.geom.as_ref()
+                    "Network object accepted source=network action=update kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    feature_kind(&feature),
+                    short_id(&feature.uid),
+                    short_id(&sender_uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
+                    transport_size
                 );
 
-                self.receive_feature(map, feature, false)
+                let info = network_feature_info(
+                    feature.clone(),
+                    &content_clone,
+                    group_id,
+                    &self.profile,
+                    transport_size,
+                    &sender_uid,
+                );
+                let feature_uid = feature.uid.clone();
+                let result = self.receive_feature(map, feature, false)?;
+                self.map_state.read().object_info.write().upsert(info);
+                self.persist_object(&feature_uid);
+                Ok(result)
             }
 
-            Some(Cmd::RemoveFeature(rem)) => self.remove_feature(map, rem.uid, false),
+            Some(Cmd::RemoveFeatures(rem)) => {
+                if rem.uids.is_empty() || rem.uids.len() > MAX_REMOVE_IDS_PER_COMMAND {
+                    log::warn!(
+                        "Dropping invalid remove batch group=\"{}\" objects={}",
+                        group_name,
+                        rem.uids.len()
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
+
+                let timestamp = content_timestamp(&content_clone);
+                let mut result = ControllerResult::unchanged();
+                let mut removed = 0;
+                for uid in rem.uids.into_iter().collect::<BTreeSet<_>>() {
+                    if self.object_is_newer(&uid, timestamp) {
+                        continue;
+                    }
+                    self.discard_pending_local(&uid);
+                    let exists = self.map_state.read().object_info.read().get(&uid).is_some();
+                    if !exists {
+                        continue;
+                    }
+                    result.merge(self.remove_feature(map, uid.clone(), false)?);
+                    self.map_state.read().object_info.write().remove(&uid);
+                    self.remove_persisted_object(&uid);
+                    removed += 1;
+                }
+                log::debug!(
+                    "Network objects accepted source=network action=remove objects={} sender={} group=\"{}\" message={} bytes={}",
+                    removed,
+                    short_id(&sender_uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
+                    transport_size
+                );
+                Ok(result)
+            }
 
             Some(Cmd::UpdatePli(update)) => {
+                if self_sender {
+                    log::trace!(
+                        "Ignoring self-originated PLI message={}",
+                        short_binary_id(&env.transport_uid)
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
+
                 let location = update.location.ok_or(EnvelopeError::InvalidCommand)?;
-                let pos = location.pos.ok_or(EnvelopeError::MissingPosition)?;
+                let callsign = self
+                    .profile
+                    .read()
+                    .groups
+                    .entries
+                    .values()
+                    .find(|group| group.id == group_id)
+                    .and_then(|group| group.members.get(&sender_uid))
+                    .map(|member| member.display_name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| sender_uid.chars().take(10).collect());
+                let location = Pli {
+                    uid: sender_uid.clone(),
+                    callsign,
+                    pos: Some(Point {
+                        lat: location.latitude_e7 as f64 / 10_000_000.0,
+                        lon: location.longitude_e7 as f64 / 10_000_000.0,
+                    }),
+                    ts: location.ts,
+                };
+                let pos = location.pos.as_ref().expect("PLI position was constructed");
+
+                let now = now_ts().seconds.max(0) as u64;
+                if PliFreshness::at(location.ts, now) == PliFreshness::Expired {
+                    log::debug!(
+                        "Network PLI ignored source=network callsign=\"{}\" sender={} group=\"{}\" reason=expired age={}s",
+                        location.callsign,
+                        short_id(&location.uid),
+                        group_name,
+                        now.saturating_sub(location.ts)
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
+                if self.object_is_newer(&location.uid, location.ts) {
+                    return Ok(ControllerResult::unchanged());
+                }
+                self.discard_pending_local(&location.uid);
+
+                self.map_state
+                    .read()
+                    .hidden_feature_uids
+                    .write()
+                    .remove(&location.uid);
 
                 log::debug!(
-                    "receive_network UpdatePli uid={} callsign={} lat={} lon={}",
-                    location.uid,
+                    "Network object accepted source=network action=update kind=pli callsign=\"{}\" sender={} group=\"{}\" message={} lat={:.7} lon={:.7} age={}s bytes={}",
                     location.callsign,
+                    short_id(&location.uid),
+                    group_name,
+                    short_binary_id(&env.transport_uid),
                     pos.lat,
-                    pos.lon
+                    pos.lon,
+                    now.saturating_sub(location.ts),
+                    transport_size
                 );
 
                 let render = self.renderer.write().render(
                     map,
                     &self.map_state,
                     RenderEvent::PliLocation(PliLocationUpdate {
-                        uid: location.uid,
-                        callsign: location.callsign,
+                        uid: location.uid.clone(),
+                        callsign: location.callsign.clone(),
                         lat: pos.lat,
                         lon: pos.lon,
                         ts: location.ts,
                     }),
                 )?;
+
+                let own_uid = self.profile.read().identity.uid.clone();
+                let pli_uid = location.uid.clone();
+                let info = MapObjectInfo::pli(
+                    location,
+                    content_timestamp(&content_clone),
+                    sender_uid.clone(),
+                    vec![group_id],
+                    sender_uid == own_uid,
+                    transport_size,
+                );
+                self.map_state.read().object_info.write().upsert(info);
+                self.persist_object(&pli_uid);
 
                 Ok(ControllerResult {
                     map_changed: render.map_changed,
@@ -122,27 +322,121 @@ impl NetworkReceiver for MapController {
             Some(Cmd::SendChatMessage(cmd)) => {
                 let message = cmd.message.ok_or(EnvelopeError::InvalidCommand)?;
 
-                self.receive_chat(map, message, &env_clone)
+                self.receive_chat(map, message, &sender_uid, content_clone.sent_at)
             }
 
-            Some(Cmd::SendPicture(_)) => todo!(),
+            Some(Cmd::SendPicture(_)) => {
+                // Picture transport is not rendered yet. Historical replay can legitimately
+                // contain these messages, so ignoring one must not terminate the runtime thread.
+                log::warn!(
+                    "Ignoring unsupported picture message={} group=\"{}\" sender={}",
+                    short_binary_id(&env.transport_uid),
+                    group_name,
+                    short_id(&sender_uid)
+                );
+                Ok(ControllerResult::unchanged())
+            }
 
             Some(Cmd::UpdateStream(cmd)) => {
                 let stream = cmd.stream.ok_or(EnvelopeError::InvalidCommand)?;
 
-                self.receive_camera(map, CameraEvent::StreamAnnounce(stream))
+                self.receive_camera(map, CameraEvent::StreamAnnounce { group_id, stream })
             }
 
             Some(Cmd::PublishWebrtcSignal(cmd)) => {
                 let signal = cmd.signal.ok_or(EnvelopeError::InvalidCommand)?;
 
-                self.receive_camera(map, CameraEvent::WebRtcSignal(signal))
+                self.receive_camera(map, CameraEvent::WebRtcSignal { group_id, signal })
             }
 
+            Some(Cmd::MoveFeature(_)) => unreachable!("move was normalized to an update"),
+
             _ => {
-                log::error!("Unknown command: {:?}", cmd.cmd);
+                log::error!("Unknown command: {cmd:?}");
                 Err(EnvelopeError::InvalidCommand.into())
             }
-        }
+        }?;
+        result.ui_changed |= member_activated;
+        Ok(result)
     }
+}
+
+impl MapController {
+    pub(crate) fn receive_network_control(
+        &mut self,
+        env: Envelope,
+    ) -> Result<ControllerResult, MapError> {
+        log::trace!(
+            "Network receive entered message={} body={}",
+            short_binary_id(&env.transport_uid),
+            body_kind(&env)
+        );
+
+        if matches!(env.body, Some(Body::ReplayStatus(_))) {
+            return Ok(ControllerResult {
+                map_changed: false,
+                ui_changed: true,
+            });
+        }
+
+        if let Some(Body::Discovery(payload)) = env.body.as_ref() {
+            return self.receive_discovery(payload);
+        }
+
+        log::warn!(
+            "Dropping raw MLS message={} that bypassed the MLS worker",
+            short_binary_id(&env.transport_uid)
+        );
+        Ok(ControllerResult::unchanged())
+    }
+}
+
+fn body_kind(env: &Envelope) -> &'static str {
+    match env.body.as_ref() {
+        Some(Body::Ack(_)) => "ack",
+
+        Some(Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
+            Some(MlsMessageKind::MlsApplication) => "mls-application",
+            Some(MlsMessageKind::MlsCommit) => "mls-commit",
+            _ => "mls-unknown",
+        },
+
+        Some(Body::ReplayStatus(_)) => "replay-status",
+        Some(Body::Discovery(_)) => "discovery",
+        None => "none",
+    }
+}
+
+impl MapController {
+    fn object_is_newer(&self, uid: &str, incoming_timestamp: u64) -> bool {
+        self.map_state
+            .read()
+            .object_info
+            .read()
+            .get(uid)
+            .is_some_and(|info| info.updated_at > incoming_timestamp)
+    }
+}
+
+fn network_feature_info(
+    feature: Feature,
+    content: &ApplicationContent,
+    group_id: GroupId,
+    profile: &ProfileHandle,
+    transport_size: usize,
+    sender_uid: &str,
+) -> MapObjectInfo {
+    let own_uid = profile.read().identity.uid.clone();
+    MapObjectInfo::feature(
+        feature,
+        content_timestamp(content),
+        sender_uid.to_owned(),
+        vec![group_id],
+        sender_uid == own_uid,
+        transport_size,
+    )
+}
+
+fn content_timestamp(content: &ApplicationContent) -> u64 {
+    content.sent_at
 }

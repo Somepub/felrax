@@ -1,13 +1,9 @@
 use crate::{
-  dispatcher::{DispatcherEvent, DispatcherHandle}, platform::gps::{GpsLocation, GpsSettings},
+    dispatcher::{DispatcherEvent, DispatcherHandle},
+    platform::gps::{GpsLocation, GpsOrigin, GpsSettings},
 };
-
 use chrono::{DateTime, Utc};
-
 use gpsd_client::{GPS, GPSData};
-
-use log::{error, info};
-
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
@@ -79,12 +75,12 @@ fn run_gpsd(
 ) {
     let mut gps = match GPS::connect() {
         Ok(gps) => {
-            info!("Connected to gpsd");
+            log::info!("Connected to gpsd");
             gps
         }
 
         Err(error) => {
-            error!("Failed to connect to gpsd: {error}");
+            log::error!("Failed to connect to gpsd: {error}");
             return;
         }
     };
@@ -109,7 +105,7 @@ fn run_gpsd(
         let data: GPSData = match gps.current_data() {
             Ok(data) => data,
             Err(error) => {
-                error!("gpsd read error: {error}");
+                log::error!("gpsd read error: {error}");
                 break;
             }
         };
@@ -127,6 +123,7 @@ fn run_gpsd(
             heading_deg: Some(data.track as f64),
             accuracy: 100.0,
             timestamp: gps_time_to_epoch(&data.time).unwrap_or_default() as u64,
+            origin: GpsOrigin::Device,
         };
 
         dispatcher.dispatch(DispatcherEvent::Gps(location));

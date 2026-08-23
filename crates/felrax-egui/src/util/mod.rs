@@ -1,3 +1,2 @@
-pub mod input;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod polling;
-pub mod tile_layer;

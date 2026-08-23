@@ -1,0 +1,394 @@
+use super::{FeatureToolsPanel, style_row};
+use crate::ui::components::{
+    ComponentInputs, InputWidth, MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme,
+    paint_named_phosphor_icon,
+};
+use crate::ui::widgets::AddMapAction;
+use eframe::egui::{Id, ScrollArea, Sense, Stroke, Ui, color_picker, vec2};
+use egui_phosphor_icons::Icon;
+use felrax_core::map::{MarkerLabelSize, MarkerMode};
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
+use std::sync::OnceLock;
+
+impl FeatureToolsPanel {
+    pub(super) fn points_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        let marker_mode = self.marker_meta.read().mode;
+
+        self.section(ui, theme, "POINT TYPE", |this, ui| {
+            let chip_width = this.two_col_width(ui);
+
+            ui.horizontal(|ui| {
+                if this.choice_chip(
+                    ui,
+                    chip_width,
+                    "Dot",
+                    UiIcon::Circle,
+                    marker_mode == MarkerMode::Dot,
+                    theme,
+                    AddMapAction::QuickMarker {
+                        rgba: this.marker_meta.read().style.color.to_array(),
+                    },
+                ) {
+                    this.select_dot();
+                }
+
+                if this.choice_chip(
+                    ui,
+                    chip_width,
+                    "Text",
+                    UiIcon::Text,
+                    marker_mode == MarkerMode::Text,
+                    theme,
+                    AddMapAction::QuickText {
+                        rgba: this.marker_meta.read().style.color.to_array(),
+                        value: this.marker_meta.read().text_value.clone(),
+                        size: this.marker_meta.read().text_size.wire_value(),
+                    },
+                ) {
+                    this.select_text();
+                }
+            });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if this.choice_chip(
+                    ui,
+                    chip_width,
+                    "MilSymbol",
+                    UiIcon::MilSymbolInfantry,
+                    marker_mode == MarkerMode::MilSymbol,
+                    theme,
+                    AddMapAction::QuickMilSymbol,
+                ) {
+                    this.select_mil_symbol();
+                }
+                if this.choice_chip(
+                    ui,
+                    chip_width,
+                    "Phosphor icon",
+                    UiIcon::Star,
+                    marker_mode == MarkerMode::PhosphorIcon,
+                    theme,
+                    AddMapAction::PhosphorIconPreset {
+                        name: this
+                            .marker_meta
+                            .read()
+                            .phosphor_icon
+                            .clone()
+                            .unwrap_or_else(|| "map-pin".to_owned()),
+                        label: this.marker_meta.read().phosphor_label.clone(),
+                        label_rgba: Some(this.marker_meta.read().phosphor_label_color.to_array()),
+                        label_size: this.marker_meta.read().phosphor_label_size.wire_value(),
+                        rgba: this.marker_meta.read().style.color.to_array(),
+                    },
+                ) {
+                    this.select_phosphor_icon();
+                }
+            });
+        });
+
+        #[cfg(feature = "milgraphics")]
+        {
+            ui.add_space(22.0);
+            self.section(ui, theme, "TACTICAL POINTS", |this, ui| {
+                this.graphic_grid(ui, GraphicSidc::all_points(), this.active_graphic(), theme);
+            });
+        }
+
+        let active_mode = self.marker_meta.read().mode;
+        if active_mode != MarkerMode::None {
+            ui.add_space(22.0);
+            let options_start = ui.cursor().min;
+            match active_mode {
+                MarkerMode::Dot | MarkerMode::Text => self.marker_style_body(ui, theme),
+                MarkerMode::MilSymbol => {
+                    self.section(ui, theme, "MILSYMBOL OPTIONS", |this, ui| {
+                        MilSymbolBuilder::new(this.marker_meta.clone()).show(ui);
+                    });
+                }
+                MarkerMode::PhosphorIcon => self.phosphor_icon_options(ui, theme),
+                MarkerMode::None => {}
+            }
+            if active_mode == MarkerMode::MilSymbol {
+                self.scroll_to_milsymbol_options_if_requested(ui, options_start);
+            } else {
+                self.scroll_to_options_if_requested(ui, options_start);
+            }
+        }
+    }
+
+    fn marker_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        let mode = self.marker_meta.read().mode;
+
+        if !matches!(
+            mode,
+            MarkerMode::Dot | MarkerMode::Text | MarkerMode::PhosphorIcon
+        ) {
+            return;
+        }
+
+        self.section(ui, theme, "MARKER STYLE", |this, ui| {
+            let style = this.marker_meta.read().style.clone();
+
+            if mode == MarkerMode::Text {
+                let mut value = this.marker_meta.read().text_value.clone();
+                if ComponentInputs::text_input(
+                    ui,
+                    theme,
+                    TextInputSpec::text("feature_tools.text_value", "Text on map…")
+                        .max_chars(felrax_core::text::FEATURE_TEXT_MAX_CHARS),
+                    &mut value,
+                ) {
+                    this.marker_meta.write().text_value = value;
+                }
+                ui.add_space(8.0);
+            }
+
+            style_row(ui, theme, "Color", |ui| {
+                let mut color = style.color;
+
+                if color_picker::color_edit_button_srgba(
+                    ui,
+                    &mut color,
+                    color_picker::Alpha::Opaque,
+                )
+                .changed()
+                {
+                    this.marker_meta.write().style.color = color;
+                }
+            });
+
+            if mode == MarkerMode::PhosphorIcon {
+                ui.add_space(8.0);
+                let mut label = this.marker_meta.read().phosphor_label.clone();
+                if ComponentInputs::text_input(
+                    ui,
+                    theme,
+                    TextInputSpec::text("feature_tools.phosphor_label", "Label above icon…")
+                        .max_chars(felrax_core::text::FEATURE_TEXT_MAX_CHARS),
+                    &mut label,
+                ) {
+                    this.marker_meta.write().phosphor_label = label;
+                }
+
+                ui.add_space(8.0);
+                style_row(ui, theme, "Text color", |ui| {
+                    let mut color = this.marker_meta.read().phosphor_label_color;
+                    if color_picker::color_edit_button_srgba(
+                        ui,
+                        &mut color,
+                        color_picker::Alpha::Opaque,
+                    )
+                    .changed()
+                    {
+                        this.marker_meta.write().phosphor_label_color = color;
+                    }
+                });
+            }
+
+            if matches!(mode, MarkerMode::Text | MarkerMode::PhosphorIcon) {
+                ui.add_space(8.0);
+                let mut size = if mode == MarkerMode::Text {
+                    this.marker_meta.read().text_size
+                } else {
+                    this.marker_meta.read().phosphor_label_size
+                };
+                style_row(ui, theme, "Text size", |ui| {
+                    marker_label_size_combo(
+                        ui,
+                        theme,
+                        if mode == MarkerMode::Text {
+                            "feature_tools.text_size"
+                        } else {
+                            "feature_tools.phosphor_label_size"
+                        },
+                        &mut size,
+                    );
+                });
+                if mode == MarkerMode::Text {
+                    this.marker_meta.write().text_size = size;
+                } else {
+                    this.marker_meta.write().phosphor_label_size = size;
+                }
+            }
+        });
+    }
+
+    fn phosphor_icon_options(&mut self, ui: &mut Ui, theme: UiTheme) {
+        self.section(ui, theme, "PHOSPHOR ICON", |this, ui| {
+            let selected = this
+                .marker_meta
+                .read()
+                .phosphor_icon
+                .clone()
+                .unwrap_or_else(|| "map-pin".to_owned());
+
+            ui.horizontal(|ui| {
+                let (preview_rect, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
+                ui.painter().rect_filled(preview_rect, 8.0, theme.secondary);
+                ui.painter().rect_stroke(
+                    preview_rect,
+                    8.0,
+                    Stroke::new(1.0, theme.border),
+                    eframe::egui::StrokeKind::Inside,
+                );
+                paint_named_phosphor_icon(ui, preview_rect.center(), &selected, theme.text, 24.0);
+            });
+            ui.add_space(8.0);
+
+            ComponentInputs::text_input(
+                ui,
+                theme,
+                TextInputSpec::text("feature_tools.phosphor_search", "Search all icons…"),
+                &mut this.phosphor_search,
+            );
+            ui.add_space(8.0);
+
+            let query = this.phosphor_search.trim().to_ascii_lowercase();
+            let names = matching_phosphor_icons(&query);
+            if names.is_empty() {
+                ui.label(
+                    eframe::egui::RichText::new("No matching icons")
+                        .size(13.0)
+                        .color(theme.text_muted),
+                );
+                return;
+            }
+
+            let cell_width = 56.0;
+            let columns = (ui.available_width() / cell_width).floor().max(1.0) as usize;
+            let row_count = names.len().div_ceil(columns);
+
+            ScrollArea::vertical()
+                .id_salt("feature_tools_phosphor_results")
+                .min_scrolled_height(150.0)
+                .max_height(150.0)
+                .auto_shrink([false, false])
+                .show_rows(ui, 56.0, row_count, |ui, range| {
+                    for row in range {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for column in 0..columns {
+                                let index = row * columns + column;
+                                let Some(name) = names.get(index).copied() else {
+                                    break;
+                                };
+                                let (rect, _) =
+                                    ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+                                let response = ui
+                                    .interact(
+                                        rect,
+                                        Id::new(("feature_tools_phosphor_option", name)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_text(phosphor_label(name));
+                                let is_selected = selected == name;
+                                ui.painter().rect_filled(
+                                    rect,
+                                    7.0,
+                                    if is_selected {
+                                        theme.primary_soft
+                                    } else if response.hovered() {
+                                        theme.secondary_hover
+                                    } else {
+                                        theme.secondary
+                                    },
+                                );
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    7.0,
+                                    Stroke::new(
+                                        1.0,
+                                        if is_selected {
+                                            theme.primary
+                                        } else {
+                                            theme.border
+                                        },
+                                    ),
+                                    eframe::egui::StrokeKind::Inside,
+                                );
+                                paint_named_phosphor_icon(
+                                    ui,
+                                    rect.center(),
+                                    name,
+                                    if is_selected {
+                                        theme.primary
+                                    } else {
+                                        theme.text
+                                    },
+                                    25.0,
+                                );
+
+                                if response.clicked() {
+                                    this.marker_meta.write().select_phosphor_icon(name);
+                                }
+                            }
+                        });
+                        if row + 1 < row_count {
+                            ui.add_space(4.0);
+                        }
+                    }
+                });
+        });
+
+        ui.add_space(16.0);
+        self.marker_style_body(ui, theme);
+    }
+}
+
+fn all_phosphor_icons() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            let mut names = Icon::names().collect::<Vec<_>>();
+            names.sort_unstable();
+            names
+        })
+        .as_slice()
+}
+
+fn matching_phosphor_icons(query: &str) -> Vec<&'static str> {
+    if query.is_empty() {
+        return all_phosphor_icons().to_vec();
+    }
+
+    all_phosphor_icons()
+        .iter()
+        .copied()
+        .filter(|name| name.contains(query))
+        .collect()
+}
+
+fn phosphor_label(name: &str) -> String {
+    name.split('-')
+        .map(|part| {
+            let mut chars = part.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn marker_label_size_combo(
+    ui: &mut Ui,
+    theme: UiTheme,
+    id: &'static str,
+    value: &mut MarkerLabelSize,
+) {
+    ComponentInputs::combo(
+        ui,
+        id,
+        value.label(),
+        InputWidth::Fill,
+        theme,
+        |ui: &mut Ui| {
+            for size in MarkerLabelSize::ALL {
+                ui.selectable_value(value, size, size.label());
+            }
+        },
+    );
+}

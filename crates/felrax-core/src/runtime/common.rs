@@ -1,53 +1,331 @@
 use super::RuntimeShared;
+use crate::diagnostics::short_binary_id;
+use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
+use crate::group::{GroupId, decode_group_id, mls};
+use crate::map::{ControllerResult, MapError};
+use crate::network::mls_worker::MlsWorkerResult;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
-use log::{debug, error};
+use std::collections::{HashMap, HashSet};
+use web_time::Duration;
+use web_time::Instant;
+
+const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
+const LOCATION_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
+const NETWORK_DRAIN_BUDGET: usize = 64;
+const MLS_RESULT_DRAIN_BUDGET: usize = 64;
+const DISPATCH_BUDGET: usize = 64;
+const LOCAL_RESTORE_BUDGET: usize = 64;
+const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
+const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
     map: &SharedMap,
     shared: &RuntimeShared,
 ) {
-    drain_network_into_dispatcher(platform);
+    platform.context.plugins.maintain();
+    platform.mls_worker.pump();
+    let network_remaining = drain_network_into_dispatcher(platform);
+    let mls_results_remaining = drain_mls_results_into_dispatcher(platform);
+    platform.dispatcher.poll_local_restore();
 
-    if !platform.dispatcher.has_queued() {
+    let pli_maintenance_due = {
+        let last = *shared.last_pli_maintenance.read();
+        if last.elapsed() >= PLI_MAINTENANCE_INTERVAL {
+            *shared.last_pli_maintenance.write() = Instant::now();
+            true
+        } else {
+            false
+        }
+    };
+    let location_maintenance_due = platform.dispatcher.has_manual_location() && {
+        let last = *shared.last_location_maintenance.read();
+        if last.elapsed() >= LOCATION_MAINTENANCE_INTERVAL {
+            *shared.last_location_maintenance.write() = Instant::now();
+            true
+        } else {
+            false
+        }
+    };
+    let has_queued = platform.dispatcher.has_queued();
+    let has_local_restore = platform.dispatcher.has_local_restore();
+    if !has_queued && !has_local_restore && !pli_maintenance_due && !location_maintenance_due {
         return;
     }
 
+    let map_wait_started = Instant::now();
     let mut map_guard = map.write();
+    let map_wait = map_wait_started.elapsed();
+    let map_work_started = Instant::now();
 
-    match platform.dispatcher.process_queued(&mut *map_guard) {
+    let result = (|| {
+        let mut result = ControllerResult::unchanged();
+        if has_local_restore {
+            result.merge(platform.dispatcher.restore_local_page(
+                &mut *map_guard,
+                LOCAL_RESTORE_BUDGET,
+                MAP_LOCK_WORK_BUDGET,
+            )?);
+        }
+        if has_queued {
+            result.merge(platform.dispatcher.process_queued(
+                &mut *map_guard,
+                DISPATCH_BUDGET,
+                MAP_LOCK_WORK_BUDGET,
+            )?);
+        }
+        if pli_maintenance_due {
+            result.merge(platform.dispatcher.tick_pli(&mut *map_guard)?);
+        }
+        if location_maintenance_due {
+            result.merge(platform.dispatcher.tick_manual_location(&mut *map_guard)?);
+        }
+        Ok::<_, MapError>(result)
+    })();
+
+    let observed_state_changed = match result {
         Ok(result) => {
             if result.map_changed || result.ui_changed {
                 map_guard.redraw();
-                update_snapshot(shared);
+                update_snapshot(shared, platform.dispatcher.local_restore_remaining());
             }
+            result.map_changed || result.ui_changed
         }
 
         Err(err) => {
-            error!("Runtime dispatcher error: {err}");
+            log::error!("Runtime dispatcher error: {err}");
+            false
+        }
+    };
+
+    let map_work = map_work_started.elapsed();
+    drop(map_guard);
+    if map_work >= Duration::from_millis(16) {
+        log::warn!(
+            "Runtime slow map work wait={}ms work={}ms queued={}",
+            map_wait.as_millis(),
+            map_work.as_millis(),
+            platform.dispatcher.has_queued()
+        );
+    } else if map_wait >= Duration::from_millis(16) {
+        if shared.started_at.elapsed() < STARTUP_CONTENTION_WINDOW {
+            log::debug!(
+                "Runtime startup map lock contention wait={}ms queued={}",
+                map_wait.as_millis(),
+                platform.dispatcher.has_queued()
+            );
+        } else {
+            log::warn!(
+                "Runtime map lock contention wait={}ms queued={}",
+                map_wait.as_millis(),
+                platform.dispatcher.has_queued()
+            );
         }
     }
-}
+    platform.dispatcher.flush_deferred_network();
+    if observed_state_changed {
+        platform.context.plugins.refresh_observed_state();
+    }
 
-fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) {
-    let dispatcher = platform.dispatcher.handle();
-
-    while let Some(env) = platform.context.network.try_recv_inbound() {
-        debug!(
-            "runtime draining network uid={} group={} body={:?}",
-            env.uid,
-            env.group,
-            env.body.as_ref()
-        );
-
-        dispatcher.dispatch(DispatcherEvent::Network(env));
+    if network_remaining
+        || mls_results_remaining
+        || platform.mls_worker.has_results()
+        || platform.dispatcher.has_queued()
+        || platform.dispatcher.has_local_restore()
+    {
+        let _ = shared.wake_tx.try_send(());
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::yield_now();
     }
 }
 
-fn update_snapshot(shared: &RuntimeShared) {
+fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
+    let dispatcher = platform.dispatcher.handle();
+    let profile = platform.dispatcher.profile();
+    let profile = profile.read();
+    let known_groups = profile
+        .groups
+        .entries
+        .values()
+        .map(|group| group.id)
+        .collect::<HashSet<_>>();
+    let receive_groups = profile
+        .groups
+        .active_receive_groups()
+        .into_iter()
+        .collect::<HashSet<_>>();
+    drop(profile);
+
+    for _ in 0..NETWORK_DRAIN_BUDGET {
+        let Some(env) = platform.context.network.try_recv_inbound() else {
+            break;
+        };
+        if !should_dispatch_network(&env, &known_groups, &receive_groups) {
+            log::trace!(
+                "Runtime dropped network message={} before dispatch reason=unknown-or-disabled-group",
+                short_binary_id(&env.transport_uid)
+            );
+            continue;
+        }
+        if matches!(env.body, Some(Body::Discovery(_))) {
+            platform.mls_worker.barrier();
+            match platform.dispatcher.process_network_control(env) {
+                Ok(result) if result.ui_changed || result.map_changed => {
+                    dispatcher.dispatch(DispatcherEvent::ProfileChanged);
+                }
+                Ok(_) => {}
+                Err(error) => log::error!("Runtime network control error: {error}"),
+            }
+            break;
+        }
+        if matches!(env.body, Some(Body::Mls(_))) {
+            if !platform.mls_worker.handle().submit_inbound(env) {
+                log::error!("Runtime failed to queue inbound MLS message");
+            }
+            continue;
+        }
+        log::trace!(
+            "Runtime draining network message={} body={}",
+            short_binary_id(&env.transport_uid),
+            match env.body.as_ref() {
+                Some(Body::Mls(_)) => "mls",
+                Some(Body::ReplayStatus(_)) => "replay-status",
+                Some(Body::Discovery(_)) => "discovery",
+                Some(Body::Ack(_)) => "ack",
+                None => "none",
+            }
+        );
+
+        dispatcher.dispatch(DispatcherEvent::NetworkControl(env));
+    }
+    platform.context.network.has_inbound()
+}
+
+fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
+    let dispatcher = platform.dispatcher.handle();
+    let mut results = Vec::with_capacity(MLS_RESULT_DRAIN_BUDGET);
+    for _ in 0..MLS_RESULT_DRAIN_BUDGET {
+        let Some(result) = platform.mls_worker.try_recv() else {
+            break;
+        };
+        results.push(Some(result));
+    }
+
+    let mut latest_transient = HashMap::new();
+    let mut coalesced = 0;
+    for index in 0..results.len() {
+        let Some(MlsWorkerResult::Application(application)) = results[index].as_ref() else {
+            continue;
+        };
+        let key = application
+            .content
+            .command
+            .as_ref()
+            .and_then(|command| command.cmd.as_ref())
+            .and_then(|command| match command {
+                Cmd::UpdatePli(_) => Some((
+                    0_u8,
+                    application.group_id,
+                    application.sender_device_id.clone(),
+                )),
+                Cmd::UpdateFeature(update) => update
+                    .feature
+                    .as_ref()
+                    .map(|feature| (1, application.group_id, feature.uid.clone())),
+                Cmd::MoveFeature(moved) => Some((1, application.group_id, moved.uid.clone())),
+                Cmd::UpdateStream(update) => update
+                    .stream
+                    .as_ref()
+                    .map(|stream| (2, application.group_id, stream.stream_uid.clone())),
+                _ => None,
+            });
+        let Some(key) = key else {
+            continue;
+        };
+        if let Some(previous) = latest_transient.insert(key, index) {
+            results[previous] = None;
+            coalesced += 1;
+        }
+    }
+    if coalesced > 0 {
+        log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
+    }
+
+    for result in results.into_iter().flatten() {
+        let event = match result {
+            MlsWorkerResult::Application(application) => {
+                DispatcherEvent::MlsApplication(application)
+            }
+            MlsWorkerResult::ProfileChanged => DispatcherEvent::ProfileChanged,
+            MlsWorkerResult::OutboundCompleted(updates) => {
+                DispatcherEvent::OutboundCompleted(updates)
+            }
+        };
+        if !dispatcher.dispatch(event) {
+            log::error!("Runtime failed to queue MLS worker result");
+        }
+    }
+    platform.mls_worker.has_results()
+}
+
+fn should_dispatch_network(
+    envelope: &Envelope,
+    known_groups: &HashSet<GroupId>,
+    receive_groups: &HashSet<GroupId>,
+) -> bool {
+    let Some(Body::Mls(payload)) = envelope.body.as_ref() else {
+        return true;
+    };
+    let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
+    let group_id = decode_group_id(&envelope.group_id)
+        .or_else(|| mls::message_group_id(&payload.message).ok());
+    let Some(group_id) = group_id else {
+        return false;
+    };
+    match kind {
+        MlsMessageKind::MlsApplication => receive_groups.contains(&group_id),
+        MlsMessageKind::MlsCommit => known_groups.contains(&group_id),
+        _ => false,
+    }
+}
+
+fn update_snapshot(shared: &RuntimeShared, local_restore_remaining: usize) {
     let mut snapshot = shared.snapshot.write();
 
     snapshot.tick = snapshot.tick.saturating_add(1);
     snapshot.last_tick_ms = shared.started_at.elapsed().as_millis();
+    snapshot.local_restore_remaining = local_restore_remaining;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{envelope::EnvelopeBuilder, profile::Identity};
+
+    #[test]
+    fn application_is_filtered_before_dispatch_by_receive_group() {
+        let group_id = 42;
+        let mut identity = Identity::generate();
+        mls::create_group(&mut identity, group_id).unwrap();
+        let encrypted =
+            mls::encrypt_application_message(&mut identity, group_id, b"payload").unwrap();
+        let envelope = EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 0, encrypted);
+        let known = HashSet::from([group_id]);
+
+        assert!(!should_dispatch_network(&envelope, &known, &HashSet::new()));
+        assert!(should_dispatch_network(
+            &envelope,
+            &known,
+            &HashSet::from([group_id])
+        ));
+    }
+
+    #[test]
+    fn unknown_commit_is_filtered() {
+        let known = HashSet::new();
+        let commit = EnvelopeBuilder::mls(42, MlsMessageKind::MlsCommit, 1, vec![1]);
+
+        assert!(!should_dispatch_network(&commit, &known, &HashSet::new()));
+    }
 }

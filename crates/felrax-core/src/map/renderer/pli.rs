@@ -1,10 +1,10 @@
 use crate::map::{
+    MapSymbolSize,
     pli::{PliLocationUpdate, PliRecord},
     renderer::{
         layers::{LayerRegistry, PliLayer},
         symbols::pli_point::PliArrowSymbol,
     },
-    screen_points_to_symbol_diameter_px,
 };
 use egui::ahash::{HashMap, HashMapExt as _};
 use galileo::{
@@ -16,7 +16,6 @@ use galileo_types::{
     geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
     geometry::Geom,
 };
-use log::debug;
 
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
@@ -54,9 +53,10 @@ impl PliRenderer {
             return false;
         }
 
-        let symbol_diameter_points = 7.0;
-        let size_px = screen_points_to_symbol_diameter_px(map, symbol_diameter_points);
-        let symbol = PliArrowSymbol::new(size_px);
+        let size_px = MapSymbolSize::PliMarker.physical_pixels(map);
+        let label_size_px = MapSymbolSize::PliLabel.physical_pixels(map);
+        let label_outline_px = MapSymbolSize::PliLabelOutline.physical_pixels(map);
+        let symbol = PliArrowSymbol::new(size_px, label_size_px, label_outline_px);
 
         let layer = layers.ensure_pli_layer(map, symbol);
 
@@ -86,7 +86,7 @@ impl PliRenderer {
 
                 layer.update_feature(id);
 
-                debug!("Updated PLI feature {:?}", id);
+                log::trace!("Updated PLI feature {:?}", id);
             }
 
             None => {
@@ -102,7 +102,7 @@ impl PliRenderer {
                 layer.update_feature(id);
                 self.features.insert(update.uid.clone(), id);
 
-                debug!("Added PLI feature {:?}", id);
+                log::trace!("Added PLI feature {:?}", id);
             }
         }
 
@@ -176,12 +176,20 @@ impl PliRenderer {
         true
     }
 
-    pub fn hit_test(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Option<String> {
+    pub fn hit_test_all(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Vec<String> {
         let Some(layer) = &self.layer else {
-            return None;
+            log::trace!("PLI hit-test skipped because the PLI layer is not initialized");
+            return Vec::new();
         };
 
         let layer = layer.read();
+        let marker_size = MapSymbolSize::PliMarker.points() as f64;
+        #[cfg(any(target_os = "android", feature = "android-preview"))]
+        let hit_radius = (marker_size * 0.75).max(16.0);
+        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+        let hit_radius = (marker_size * 2.0).max(18.0);
+        let mut closest: Option<(&str, Point2, f64)> = None;
+        let mut hits = Vec::new();
 
         for (uid, feature_id) in &self.features {
             let Some(feature) = layer.features().get(*feature_id) else {
@@ -196,21 +204,53 @@ impl PliRenderer {
                 continue;
             };
 
-            #[cfg(target_os = "android")]
-            let hit_radius = 24.0_f64;
-
-            #[cfg(not(target_os = "android"))]
-            let hit_radius = 10.0_f64;
-
             let dx = screen_pos.x() - screen_anchor.x();
             let dy = screen_pos.y() - screen_anchor.y();
+            let distance = (dx * dx + dy * dy).sqrt();
 
-            if (dx * dx + dy * dy).sqrt() <= hit_radius {
-                return Some(uid.clone());
+            let label_size = MapSymbolSize::PliLabel.points() as f64;
+            let label_width = feature.callsign.chars().count() as f64 * label_size * 0.68 + 10.0;
+            let label_height = label_size * 1.5;
+            let label_offset = marker_size * 2.0 + (marker_size * 0.15).clamp(2.0, 10.0);
+            #[cfg(any(target_os = "android", feature = "android-preview"))]
+            let label_hit_padding = 2.0;
+            #[cfg(not(any(target_os = "android", feature = "android-preview")))]
+            let label_hit_padding = 8.0;
+            let label_distance = distance_to_rect(
+                screen_pos,
+                screen_anchor.x() - label_width * 0.5 - label_hit_padding,
+                screen_anchor.y() - label_offset - label_hit_padding,
+                screen_anchor.x() + label_width * 0.5 + label_hit_padding,
+                screen_anchor.y() - label_offset + label_height + label_hit_padding,
+            );
+
+            if distance <= hit_radius || label_distance <= 0.0 {
+                log::trace!(
+                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}, label_distance={label_distance}"
+                );
+                hits.push((uid.clone(), distance.min(label_distance)));
+            }
+
+            if closest
+                .as_ref()
+                .is_none_or(|(_, _, closest_distance)| distance < *closest_distance)
+            {
+                closest = Some((uid, screen_anchor, distance));
             }
         }
 
-        None
+        if hits.is_empty()
+            && let Some((uid, anchor, distance)) = closest
+        {
+            log::trace!(
+                "PLI hit-test missed; nearest uid={uid}, click={screen_pos:?}, anchor={anchor:?}, distance={distance}, radius={hit_radius}"
+            );
+        } else if hits.is_empty() {
+            log::trace!("PLI hit-test found no rendered PLI features");
+        }
+
+        hits.sort_by(|left, right| left.1.total_cmp(&right.1));
+        hits.into_iter().map(|(uid, _)| uid).collect()
     }
 
     pub fn invalidate_all(&self) -> bool {
@@ -226,6 +266,24 @@ impl PliRenderer {
 
         true
     }
+}
+
+fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64) -> f64 {
+    let dx = if point.x() < left {
+        left - point.x()
+    } else if point.x() > right {
+        point.x() - right
+    } else {
+        0.0
+    };
+    let dy = if point.y() < top {
+        top - point.y()
+    } else if point.y() > bottom {
+        point.y() - bottom
+    } else {
+        0.0
+    };
+    (dx * dx + dy * dy).sqrt()
 }
 
 fn project_location(lat: f64, lon: f64) -> Geom<Point2> {

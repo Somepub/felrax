@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
 use std::ptr;
 use std::thread;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::*;
@@ -113,7 +113,12 @@ impl Read for PipeReader {
                 if unsafe { GetOverlappedResult(self.handle.0, &mut ov, &mut n, 1) } != 0 {
                     Ok(n as usize)
                 } else {
-                    Err(io::Error::last_os_error())
+                    let error = unsafe { GetLastError() };
+                    if error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED {
+                        Ok(0)
+                    } else {
+                        Err(io::Error::from_raw_os_error(error as i32))
+                    }
                 }
             }
             ERROR_BROKEN_PIPE => Ok(0),

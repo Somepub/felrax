@@ -2,30 +2,18 @@
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
-        "linkedProjects": ["android/rust/Cargo.toml"],
         "cargo": {
           "target": "aarch64-linux-android",
+          "allTargets": false
+        },
+        "check": {
+          "workspace": false,
           "allTargets": false,
-          "buildScripts": {
-            "enable": true,
-          },
-        },
-        "procMacro": {
-          "enable": true,
-        },
-        /*"check": {
-          "overrideCommand": [
-            "cargo",
-            "check",
-            "--manifest-path",
-            "android/rust/Cargo.toml",
-            "--target",
-            "aarch64-linux-android",
-            "--message-format=json",
-          ],
-          "invocationStrategy": "once",
-        },*/
-      },
-    },
-  },
+          "targets": [
+            "aarch64-linux-android"
+          ]
+        }
+      }
+    }
+  }
 }

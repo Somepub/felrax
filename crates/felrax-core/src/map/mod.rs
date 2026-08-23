@@ -1,19 +1,44 @@
-pub mod chat;
-pub mod controller;
-pub mod feature;
-pub mod handler;
-pub mod pli;
-pub mod query;
-pub mod renderer;
-pub mod state;
+mod chat;
+mod controller;
+mod feature;
+mod focus;
+mod handler;
+mod object_info;
+mod persistence;
+mod pli;
+mod query;
+mod renderer;
+mod state;
+mod symbol_size;
 
 use crate::{envelope::EnvelopeError, map::feature::FeatureError};
-pub use controller::MapController;
-use galileo::Map;
+pub use chat::{ChatHandle, ChatMessage, ChatState};
+pub use controller::{
+    CameraEvent, CameraInput, CameraReceiver, ChatInput, ControllerResult, FeatureInput,
+    GpsReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput, MapController,
+    NetworkApplicationReceiver,
+};
+pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
 };
+pub use handler::{
+    DrawMode, DrawingHandler, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerHandler,
+    MarkerLabelSize, MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler,
+    create_draw_handler, create_graphic_handler, create_marker_handler, create_selection_handler,
+    finish_graphic_placement,
+};
+pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
+pub(crate) use persistence::LocalMapStore;
+pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
+pub use query::{FeatureHit, FeatureQuery};
+pub use renderer::{
+    MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
+    rasterize_symbol_svg,
+};
+pub use state::{MapClickContext, MapStateHandle};
+pub use symbol_size::MapSymbolSize;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -22,6 +47,25 @@ pub enum MapError {
     Feature(#[from] FeatureError),
     #[error(transparent)]
     Envelope(#[from] EnvelopeError),
+}
+
+/// EPSG:3857 ground resolution at zoom level 0 for a 256-pixel tile.
+pub const WEB_MERCATOR_ZOOM_0_RESOLUTION: f64 = 156_543.033_928_000_14;
+pub const MIN_MAP_ZOOM: f64 = 0.0;
+pub const MAX_MAP_ZOOM: f64 = 30.0;
+
+/// Converts a slippy-map zoom level to Galileo's DPI-scaled map resolution.
+pub fn web_mercator_resolution_for_zoom(zoom: f64, dpi_scale: f64) -> f64 {
+    WEB_MERCATOR_ZOOM_0_RESOLUTION / 2.0_f64.powf(zoom.clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM))
+        * dpi_scale.max(1.0)
+}
+
+/// Converts Galileo's DPI-scaled map resolution back to a slippy-map zoom level.
+pub fn web_mercator_zoom_for_resolution(resolution: f64, dpi_scale: f64) -> f64 {
+    let logical_resolution = resolution / dpi_scale.max(1.0);
+    (WEB_MERCATOR_ZOOM_0_RESOLUTION / logical_resolution.max(f64::EPSILON))
+        .log2()
+        .clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
 }
 
 pub fn lat_lon_to_web_mercator(lat: f64, lon: f64) -> Point2 {
@@ -44,10 +88,28 @@ pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {
     (lat, lon)
 }
 
-pub fn screen_px_to_symbol_diameter(map: &Map, desired_px: f32) -> f32 {
-    desired_px * map.view().dpi_scale_factor().max(1.0)
-}
+#[cfg(test)]
+mod zoom_resolution_tests {
+    use super::*;
 
-pub fn screen_points_to_symbol_diameter_px(map: &Map, desired_points: f32) -> f32 {
-    desired_points * map.view().dpi_scale_factor().max(1.0)
+    #[test]
+    fn zoom_and_resolution_are_inverse_at_any_dpi() {
+        for dpi in [1.0, 1.5, 2.0, 3.0] {
+            let resolution = web_mercator_resolution_for_zoom(16.0, dpi);
+            let zoom = web_mercator_zoom_for_resolution(resolution, dpi);
+            assert!((zoom - 16.0).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn zoom_is_clamped_to_supported_range() {
+        assert_eq!(
+            web_mercator_resolution_for_zoom(-1.0, 1.0),
+            WEB_MERCATOR_ZOOM_0_RESOLUTION
+        );
+        assert_eq!(
+            web_mercator_zoom_for_resolution(f64::INFINITY, 1.0),
+            MIN_MAP_ZOOM
+        );
+    }
 }

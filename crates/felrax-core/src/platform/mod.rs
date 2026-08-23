@@ -1,9 +1,20 @@
-pub mod extensions;
 pub mod gps;
+pub mod ipc;
+pub mod plugins;
+mod runtime;
+pub mod secure_storage;
+
+#[cfg(target_os = "android")]
+pub mod jni;
+
+#[cfg(target_os = "android")]
+pub mod invite_io;
+
+#[cfg(target_os = "android")]
+pub mod orientation;
+
 #[cfg(target_os = "android")]
 pub mod ime;
-pub mod ipc;
-mod runtime;
 
 #[cfg(target_arch = "wasm32")]
 pub use runtime::init_platform_wasm;
@@ -13,6 +24,7 @@ pub use runtime::init_platform;
 
 pub use runtime::{
     PlatformConfig, PlatformContext, PlatformContextHandle, PlatformRuntime, get_platform_context,
+    try_get_platform_context,
 };
 use thiserror::Error;
 

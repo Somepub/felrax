@@ -20,6 +20,4 @@ log = { workspace = true }
 uuid = { workspace = true }
 futures = "0.3"
 bytes = "1.9"
-
-[build-dependencies]
-tonic-prost-build = "0.14.3"
+felrax-network-engine = { path = "../crates/felrax-network-engine" }

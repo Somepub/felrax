@@ -6,6 +6,10 @@
 >
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false"
+    />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
@@ -46,6 +50,10 @@
         android:usesCleartextTraffic="true"
         tools:targetApi="31"
     >
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui"
+        />
         <activity
             android:name=".CameraPermissionActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
@@ -53,17 +61,30 @@
         />
 
         <activity
-            android:name=".FelraxActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:name=".FelraxRestartActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
-            android:windowLayoutInDisplayCutoutMode="never"
-            android:fitsSystemWindows="true"
-            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:noHistory="true"
+            android:process=":relauncher"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
         >
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".FelraxActivity"
+            android:alwaysRetainTaskState="true"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|fontScale|uiMode|screenSize|smallestScreenSize|density|layoutDirection|colorMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:windowLayoutInDisplayCutoutMode="never"
+            android:fitsSystemWindows="true"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+        >
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="felrax_android"
@@ -85,6 +106,14 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location"
+        />
+
+        <service
+            android:name=".FelraxTaskWatchService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":task_watch"
+            android:stopWithTask="false"
         />
     </application>
 

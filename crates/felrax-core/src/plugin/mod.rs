@@ -1,0 +1,743 @@
+mod geometry;
+mod group_commands;
+mod map_object_commands;
+mod observe;
+mod protocol;
+
+use crate::{
+    dispatcher::DispatcherHandle,
+    felrax_discovery::discovery_packet::Body,
+    group::{GroupId, discovery, presence::PresenceRegistry},
+    map::{FeatureInput, MapStateHandle},
+    network::bus::{NetworkBus, PublishUpdate},
+    profile::ProfileStoreHandle,
+    time::{self, now_ts},
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use parking_lot::{Condvar, Mutex};
+pub use protocol::*;
+use std::{
+    collections::{BTreeSet, HashMap, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+use web_time::{Duration, Instant};
+
+const MAX_SESSION_EVENTS: usize = 4_096;
+const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Default)]
+struct EventSignal {
+    generation: AtomicU64,
+    wait_lock: Mutex<()>,
+    changed: Condvar,
+}
+
+impl EventSignal {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn notify(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+        self.changed.notify_all();
+    }
+
+    fn wait_for_change(&self, observed: u64, timeout: std::time::Duration) -> bool {
+        if self.generation() != observed {
+            return true;
+        }
+        let mut guard = self.wait_lock.lock();
+        if self.generation() != observed {
+            return true;
+        }
+        self.changed.wait_for(&mut guard, timeout);
+        self.generation() != observed
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PluginPolicy {
+    capabilities: BTreeSet<String>,
+    token: Option<String>,
+}
+
+#[derive(Debug)]
+struct Session {
+    plugin_id: String,
+    capabilities: BTreeSet<String>,
+    groups: bool,
+    map_objects: bool,
+    network: bool,
+    presence: bool,
+    discovery: bool,
+    network_events: Option<crossbeam_channel::Receiver<Vec<u8>>>,
+    event_signal: Arc<EventSignal>,
+    events: VecDeque<PluginEventEnvelope>,
+    dropped: u64,
+    connected_at: u64,
+    last_seen: u64,
+    last_seen_at: Instant,
+}
+
+#[derive(Debug, Clone)]
+struct OwnedObject {
+    plugin_id: String,
+    session_id: u64,
+    persistence: PluginObjectPersistence,
+}
+
+#[derive(Debug)]
+struct PublicationOperation {
+    context: PluginEventContext,
+    pending_groups: BTreeSet<GroupId>,
+}
+
+#[derive(Default)]
+struct HostState {
+    next_session_id: u64,
+    cursor: u64,
+    policies: HashMap<String, PluginPolicy>,
+    sessions: HashMap<u64, Session>,
+    groups: HashMap<String, PluginGroup>,
+    objects: HashMap<String, PluginMapObject>,
+    owners: HashMap<String, OwnedObject>,
+    pending_context: HashMap<String, PluginEventContext>,
+    publication_operations: HashMap<String, PublicationOperation>,
+    presence: PresenceRegistry,
+}
+
+pub struct PluginHost {
+    profile_store: ProfileStoreHandle,
+    map_state: MapStateHandle,
+    dispatcher: DispatcherHandle,
+    network: Arc<NetworkBus>,
+    publication_tx: crossbeam_channel::Sender<PublishUpdate>,
+    publication_rx: crossbeam_channel::Receiver<PublishUpdate>,
+    state: Mutex<HostState>,
+}
+
+impl PluginHost {
+    pub fn new(
+        profile_store: ProfileStoreHandle,
+        map_state: MapStateHandle,
+        dispatcher: DispatcherHandle,
+        network: Arc<NetworkBus>,
+    ) -> Arc<Self> {
+        let (publication_tx, publication_rx) = crossbeam_channel::unbounded();
+        let host = Arc::new(Self {
+            profile_store,
+            map_state,
+            dispatcher,
+            network,
+            publication_tx,
+            publication_rx,
+            state: Mutex::new(HostState::default()),
+        });
+        host.refresh_observed_state();
+        host
+    }
+
+    pub fn register_plugin(
+        &self,
+        plugin_id: impl Into<String>,
+        capabilities: impl IntoIterator<Item = String>,
+        token: Option<String>,
+    ) {
+        let capabilities = capabilities
+            .into_iter()
+            .filter(|capability| capability::ALL.contains(&capability.as_str()))
+            .collect();
+        self.state.lock().policies.insert(
+            plugin_id.into(),
+            PluginPolicy {
+                capabilities,
+                token,
+            },
+        );
+    }
+
+    pub fn register_trusted_web_plugin(
+        &self,
+        plugin_id: impl Into<String>,
+        capabilities: impl IntoIterator<Item = String>,
+    ) {
+        self.register_plugin(plugin_id, capabilities, None);
+    }
+
+    pub fn handle_json(&self, bytes: &[u8]) -> Vec<u8> {
+        let request = match serde_json::from_slice::<PluginRequestEnvelope>(bytes) {
+            Ok(request) => request,
+            Err(error) => {
+                return serde_json::to_vec(&PluginResponseEnvelope {
+                    request_id: String::new(),
+                    session_id: None,
+                    ok: false,
+                    result: None,
+                    error: Some(PluginError {
+                        code: "invalidRequest".to_owned(),
+                        message: error.to_string(),
+                    }),
+                })
+                .unwrap_or_default();
+            }
+        };
+        serde_json::to_vec(&self.handle(request)).unwrap_or_default()
+    }
+
+    pub fn poll_json(&self, session_id: u64) -> Option<Vec<u8>> {
+        let network_events = {
+            let mut state = self.state.lock();
+            let session = state.sessions.get_mut(&session_id)?;
+            session.last_seen = now_seconds();
+            session.last_seen_at = Instant::now();
+            session.network_events.clone()
+        };
+        if let Some(receiver) = network_events {
+            self.network.flush_transport(session_id);
+            if let Ok(bytes) = receiver.try_recv() {
+                let event = {
+                    let mut state = self.state.lock();
+                    state.cursor = state.cursor.saturating_add(1);
+                    PluginEventEnvelope {
+                        cursor: state.cursor,
+                        event: PluginEvent::NetworkEnvelope {
+                            data_base64: BASE64.encode(bytes),
+                        },
+                    }
+                };
+                return serde_json::to_vec(&event).ok();
+            }
+        }
+
+        let event = {
+            let mut state = self.state.lock();
+            let session = state.sessions.get_mut(&session_id)?;
+            session.events.pop_front()?
+        };
+        serde_json::to_vec(&event).ok()
+    }
+
+    pub fn has_session(&self, session_id: u64) -> bool {
+        self.state.lock().sessions.contains_key(&session_id)
+    }
+
+    pub fn wait_json(&self, session_id: u64, timeout: std::time::Duration) -> Option<Vec<u8>> {
+        let (event_signal, observed) = {
+            let mut state = self.state.lock();
+            let session = state.sessions.get_mut(&session_id)?;
+            session.last_seen = now_seconds();
+            session.last_seen_at = Instant::now();
+            let signal = session.event_signal.clone();
+            let observed = signal.generation();
+            (signal, observed)
+        };
+
+        if let Some(event) = self.poll_json(session_id) {
+            return Some(event);
+        }
+
+        if !event_signal.wait_for_change(observed, timeout) {
+            return None;
+        }
+
+        self.poll_json(session_id)
+    }
+
+    pub fn statuses(&self) -> Vec<PluginSessionStatus> {
+        self.state
+            .lock()
+            .sessions
+            .iter()
+            .map(|(session_id, session)| PluginSessionStatus {
+                session_id: *session_id,
+                plugin_id: session.plugin_id.clone(),
+                capabilities: session.capabilities.iter().cloned().collect(),
+                queued_events: session.events.len(),
+                connected_at: session.connected_at,
+                last_seen: session.last_seen,
+                health: if session.last_seen_at.elapsed() > SESSION_UNRESPONSIVE_AFTER {
+                    PluginSessionHealth::Unresponsive
+                } else {
+                    PluginSessionHealth::Healthy
+                },
+            })
+            .collect()
+    }
+
+    pub fn refresh(&self) {
+        self.refresh_observed_state();
+        self.maintain();
+    }
+
+    pub(crate) fn refresh_observed_state(&self) {
+        self.refresh_groups();
+        self.refresh_map_objects();
+    }
+
+    pub(crate) fn maintain(&self) {
+        self.refresh_publications();
+        let now = time::now_ts().seconds.max(0) as u64;
+        #[cfg(not(test))]
+        {
+            let profile = self.profile_store.profile();
+            let profile = profile.read();
+            discovery::maintain_local(&profile.identity, &profile.groups, now);
+        }
+        for request in discovery::retry_key_package_requests(now) {
+            discovery::publish_packet(Body::KeyPackageRequest(request));
+        }
+    }
+
+    fn handle(&self, request: PluginRequestEnvelope) -> PluginResponseEnvelope {
+        self.maintain();
+        let request_id = request.request_id.clone();
+        let session_id = request.session_id;
+        let result = match request.command {
+            PluginCommand::Connect {
+                plugin_id,
+                api_version,
+                token,
+                capabilities,
+            } => self.connect(plugin_id, api_version, token, capabilities),
+            command => {
+                let session_id = session_id.ok_or_else(|| {
+                    plugin_error("notConnected", "connect is required before plugin commands")
+                });
+                session_id
+                    .and_then(|session_id| self.handle_session(session_id, &request_id, command))
+            }
+        };
+
+        match result {
+            Ok((response_session_id, result)) => PluginResponseEnvelope {
+                request_id,
+                session_id: Some(response_session_id),
+                ok: true,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => PluginResponseEnvelope {
+                request_id,
+                session_id,
+                ok: false,
+                result: None,
+                error: Some(error),
+            },
+        }
+    }
+
+    fn connect(
+        &self,
+        plugin_id: String,
+        api_version: u32,
+        token: Option<String>,
+        requested: Vec<String>,
+    ) -> Result<(u64, PluginResult), PluginError> {
+        if api_version != PLUGIN_API_VERSION {
+            return Err(plugin_error(
+                "unsupportedApiVersion",
+                format!("host supports plugin API {PLUGIN_API_VERSION}, requested {api_version}"),
+            ));
+        }
+
+        let policy = self
+            .state
+            .lock()
+            .policies
+            .get(&plugin_id)
+            .cloned()
+            .ok_or_else(|| {
+                plugin_error(
+                    "pluginNotRegistered",
+                    "plugin is not registered with the host",
+                )
+            })?;
+        if policy.token.is_some() && policy.token != token {
+            return Err(plugin_error(
+                "authenticationFailed",
+                "plugin launch token is invalid",
+            ));
+        }
+        let requested = requested.into_iter().collect::<BTreeSet<_>>();
+        let granted = requested
+            .intersection(&policy.capabilities)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        self.disconnect_plugin_sessions(&plugin_id);
+        let mut state = self.state.lock();
+        state.next_session_id = state.next_session_id.saturating_add(1).max(1);
+        let session_id = state.next_session_id;
+        let connected_at = now_seconds();
+        let connected_at_instant = Instant::now();
+        state.sessions.insert(
+            session_id,
+            Session {
+                plugin_id: plugin_id.clone(),
+                capabilities: granted.clone(),
+                groups: false,
+                map_objects: false,
+                network: false,
+                presence: false,
+                discovery: false,
+                network_events: None,
+                event_signal: Arc::new(EventSignal::default()),
+                events: VecDeque::new(),
+                dropped: 0,
+                connected_at,
+                last_seen: connected_at,
+                last_seen_at: connected_at_instant,
+            },
+        );
+        Ok((
+            session_id,
+            PluginResult::Welcome {
+                api_version: PLUGIN_API_VERSION,
+                plugin_id,
+                granted_capabilities: granted.into_iter().collect(),
+            },
+        ))
+    }
+
+    fn handle_session(
+        &self,
+        session_id: u64,
+        request_id: &str,
+        command: PluginCommand,
+    ) -> Result<(u64, PluginResult), PluginError> {
+        let (plugin_id, capabilities) = {
+            let mut state = self.state.lock();
+            let session = state
+                .sessions
+                .get_mut(&session_id)
+                .ok_or_else(|| plugin_error("invalidSession", "plugin session does not exist"))?;
+            session.last_seen = now_seconds();
+            session.last_seen_at = Instant::now();
+            (session.plugin_id.clone(), session.capabilities.clone())
+        };
+
+        let result = match command {
+            PluginCommand::Subscribe {
+                groups,
+                map_objects,
+                network,
+                presence,
+                discovery,
+                include_snapshot,
+            } => {
+                if groups {
+                    require(&capabilities, capability::GROUPS_READ)?;
+                }
+                if map_objects {
+                    require(&capabilities, capability::MAP_OBJECTS_READ)?;
+                }
+                if network {
+                    require(&capabilities, capability::NETWORK_TRANSPORT)?;
+                }
+                if presence {
+                    require(&capabilities, capability::GROUPS_PRESENCE)?;
+                }
+                if discovery {
+                    require(&capabilities, capability::DISCOVERY)?;
+                }
+                let mut state = self.state.lock();
+                let snapshot_groups = include_snapshot
+                    .then(|| state.groups.values().cloned().collect::<Vec<_>>())
+                    .filter(|_| groups);
+                let snapshot_objects = include_snapshot
+                    .then(|| state.objects.values().cloned().collect::<Vec<_>>())
+                    .filter(|_| map_objects);
+                let cursor = state.cursor;
+                let session = state.sessions.get_mut(&session_id).unwrap();
+                session.groups = groups;
+                session.map_objects = map_objects;
+                if network && session.network_events.is_none() {
+                    let signal = session.event_signal.clone();
+                    session.network_events = Some(self.network.register_transport_with_wake(
+                        session_id,
+                        Some(Arc::new(move || signal.notify())),
+                    ));
+                } else if !network && session.network_events.take().is_some() {
+                    self.network.unregister_transport(session_id);
+                }
+                session.network = network;
+                session.presence = presence;
+                session.discovery = discovery;
+                session.event_signal.notify();
+                PluginResult::Subscribed {
+                    cursor,
+                    groups: snapshot_groups,
+                    map_objects: snapshot_objects,
+                }
+            }
+            PluginCommand::ListGroups => self.list_groups(&capabilities)?,
+            PluginCommand::CreateGroup { name } => {
+                self.create_group(&plugin_id, request_id, &capabilities, name)?
+            }
+            PluginCommand::UpdateGroup {
+                id,
+                name,
+                enabled,
+                send,
+                receive,
+                auto_send,
+                location_send,
+            } => self.update_group(
+                &plugin_id,
+                request_id,
+                &capabilities,
+                group_commands::GroupUpdate {
+                    id,
+                    name,
+                    enabled,
+                    send,
+                    receive,
+                    auto_send,
+                    location_send,
+                },
+            )?,
+            PluginCommand::RemoveGroup { id } => {
+                self.remove_group(&plugin_id, request_id, &capabilities, id)?
+            }
+            PluginCommand::UpdateGroupEpoch { id } => {
+                self.update_group_epoch(&plugin_id, request_id, &capabilities, id)?
+            }
+            PluginCommand::ListGroupMembers { id } => self.list_group_members(&capabilities, id)?,
+            PluginCommand::RemoveGroupMember { id, device_id } => {
+                self.remove_group_member(&plugin_id, request_id, &capabilities, id, device_id)?
+            }
+            PluginCommand::SetGroupMemberRole {
+                id,
+                device_id,
+                role,
+            } => self.set_group_member_role(
+                &plugin_id,
+                request_id,
+                &capabilities,
+                id,
+                device_id,
+                role,
+            )?,
+            PluginCommand::ListNearbyDevices => self.list_nearby_devices(&capabilities)?,
+            PluginCommand::AnnounceNearbyDevice { device } => {
+                self.announce_nearby_device(&capabilities, device)?
+            }
+            PluginCommand::RemoveNearbyDevice { discovery_id } => {
+                self.remove_nearby_device(&capabilities, discovery_id)?
+            }
+            PluginCommand::AcceptNearbyInvite { request } => {
+                self.accept_nearby_invite(&capabilities, request)?
+            }
+            PluginCommand::StageNearbyInvite { request } => {
+                require(&capabilities, capability::DISCOVERY)?;
+                if !request.verify() {
+                    return Err(plugin_error(
+                        "invalidInvite",
+                        "nearby invite owner signature is invalid",
+                    ));
+                }
+                discovery::stage_inbound_invite(request);
+                PluginResult::Accepted
+            }
+            PluginCommand::ListGroupPresence { id } => {
+                self.list_group_presence(&capabilities, id)?
+            }
+            PluginCommand::ObserveGroupPresence { presence } => {
+                self.observe_group_presence(&capabilities, presence)?
+            }
+            PluginCommand::ListMapObjects => self.list_map_objects(&capabilities)?,
+            PluginCommand::CreateMapObject {
+                object,
+                persistence,
+            } => self.create_map_object(
+                session_id,
+                &plugin_id,
+                request_id,
+                &capabilities,
+                object,
+                persistence,
+            )?,
+            PluginCommand::UpdateMapObject {
+                object,
+                expected_revision,
+            } => self.update_map_object(
+                &plugin_id,
+                request_id,
+                &capabilities,
+                object,
+                expected_revision,
+            )?,
+            PluginCommand::RemoveMapObject {
+                id,
+                expected_revision,
+            } => self.remove_map_object(
+                &plugin_id,
+                request_id,
+                &capabilities,
+                id,
+                expected_revision,
+            )?,
+            PluginCommand::PublishMapObject { id, groups } => {
+                self.publish_map_object(&plugin_id, request_id, &capabilities, id, groups)?
+            }
+            PluginCommand::SendNetworkEnvelope {
+                data_base64,
+                source,
+            } => {
+                require(&capabilities, capability::NETWORK_TRANSPORT)?;
+                let data = BASE64
+                    .decode(data_base64)
+                    .map_err(|error| plugin_error("invalidNetworkEnvelope", error.to_string()))?;
+                let ack = self.network.receive_bytes(&data, source);
+                PluginResult::NetworkAck {
+                    data_base64: BASE64.encode(ack),
+                }
+            }
+            PluginCommand::Heartbeat => PluginResult::Heartbeat {
+                server_time: now_seconds(),
+            },
+            PluginCommand::Disconnect => {
+                self.disconnect(session_id);
+                PluginResult::Accepted
+            }
+            PluginCommand::Connect { .. } => {
+                return Err(plugin_error(
+                    "alreadyConnected",
+                    "session is already connected",
+                ));
+            }
+        };
+        Ok((session_id, result))
+    }
+
+    pub fn disconnect(&self, session_id: u64) {
+        self.network.unregister_transport(session_id);
+        let session = self.state.lock().sessions.remove(&session_id);
+        let Some(session) = session else {
+            return;
+        };
+        session.event_signal.notify();
+        let plugin_id = session.plugin_id;
+        let session_objects = self
+            .state
+            .lock()
+            .owners
+            .iter()
+            .filter(|(_, owner)| {
+                owner.session_id == session_id
+                    && owner.persistence == PluginObjectPersistence::Session
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for id in session_objects {
+            self.state.lock().pending_context.insert(
+                id.clone(),
+                PluginEventContext {
+                    cause: "pluginDisconnected".to_owned(),
+                    plugin_id: Some(plugin_id.clone()),
+                    request_id: None,
+                },
+            );
+            self.dispatcher
+                .dispatch_feature(FeatureInput::Remove { uid: id });
+        }
+    }
+
+    pub fn disconnect_plugin(&self, plugin_id: &str) {
+        self.disconnect_plugin_sessions(plugin_id);
+        self.state.lock().policies.remove(plugin_id);
+    }
+
+    pub fn disconnect_plugin_sessions(&self, plugin_id: &str) {
+        let sessions = self
+            .state
+            .lock()
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.plugin_id == plugin_id)
+            .map(|(session_id, _)| *session_id)
+            .collect::<Vec<_>>();
+        for session_id in sessions {
+            self.disconnect(session_id);
+        }
+    }
+}
+
+fn require(capabilities: &BTreeSet<String>, capability: &str) -> Result<(), PluginError> {
+    capabilities
+        .contains(capability)
+        .then_some(())
+        .ok_or_else(|| {
+            plugin_error(
+                "capabilityDenied",
+                format!("capability `{capability}` was not granted"),
+            )
+        })
+}
+
+fn plugin_error(code: impl Into<String>, message: impl Into<String>) -> PluginError {
+    PluginError {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+fn context(plugin_id: &str, request_id: &str) -> PluginEventContext {
+    PluginEventContext {
+        cause: "plugin".to_owned(),
+        plugin_id: Some(plugin_id.to_owned()),
+        request_id: Some(request_id.to_owned()),
+    }
+}
+
+fn system_context() -> PluginEventContext {
+    PluginEventContext {
+        cause: "system".to_owned(),
+        ..Default::default()
+    }
+}
+
+fn now_seconds() -> u64 {
+    now_ts().seconds.max(0) as u64
+}
+
+fn parse_group_id(value: &str) -> Result<GroupId, PluginError> {
+    u128::from_str_radix(value.trim_start_matches("0x"), 16).map_err(|_| {
+        plugin_error(
+            "invalidGroupId",
+            "group ID must be 32 hexadecimal characters",
+        )
+    })
+}
+
+fn namespaced_id(plugin_id: &str, local_id: &str) -> Result<String, PluginError> {
+    let local_id = local_id.trim();
+    if local_id.is_empty() {
+        return Err(plugin_error("invalidObjectId", "map object ID is required"));
+    }
+    let prefix = format!("{plugin_id}:");
+    if local_id.contains(':') && !local_id.starts_with(&prefix) {
+        return Err(plugin_error(
+            "invalidObjectId",
+            "plugin map object IDs must use the plugin namespace",
+        ));
+    }
+    Ok(if local_id.starts_with(&prefix) {
+        local_id.to_owned()
+    } else {
+        format!("{prefix}{local_id}")
+    })
+}
+
+fn namespaced_or_absolute_id(plugin_id: &str, id: &str) -> String {
+    if id.contains(':') {
+        id.to_owned()
+    } else {
+        format!("{plugin_id}:{id}")
+    }
+}
+
+#[cfg(test)]
+mod tests;

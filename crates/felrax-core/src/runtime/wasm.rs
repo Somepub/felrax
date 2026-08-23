@@ -36,6 +36,10 @@ impl WasmRuntime {
 
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
+        platform
+            .mls_worker
+            .handle()
+            .set_runtime_waker(wake_tx.clone());
 
         {
             let wake_tx = wake_tx.clone();
@@ -45,7 +49,6 @@ impl WasmRuntime {
             });
         }
 
-        platform::ipc::wasm::init(platform.context.network.clone());
         platform::gps::wasm::WasmGpsManager::new(dispatcher_handle.clone())
             .start_location_updates()
             .map_err(|err| format!("Failed to start wasm GPS: {err}"))?;
@@ -61,9 +64,12 @@ impl WasmRuntime {
         let shared = RuntimeShared {
             command_rx,
             wake_rx,
+            wake_tx: wake_tx.clone(),
             snapshot: snapshot.clone(),
             running: running.clone(),
             started_at: Instant::now(),
+            last_pli_maintenance: RwLock::new(Instant::now()),
+            last_location_maintenance: RwLock::new(Instant::now()),
         };
 
         let handle = RuntimeHandle {

@@ -7,7 +7,8 @@ build
 node_modules
 tools
 *.aar
-profile.json
+profile.enc
+map-objects.encfx
 local.properties
 android/webview/src/main/assets/
 felrax_message_pb*
