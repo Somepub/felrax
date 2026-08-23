@@ -148,13 +148,11 @@ impl GroupSendWidget {
                                     ui.add_space(S12);
                                 });
                             } else {
-                                #[cfg(any(target_os = "android", feature = "android-preview"))]
-                                let group_list_max_h = (screen.height() * 0.34).clamp(132.0, 280.0);
-                                #[cfg(not(any(
-                                    target_os = "android",
-                                    feature = "android-preview"
-                                )))]
-                                let group_list_max_h = (screen.height() * 0.48).clamp(176.0, 420.0);
+                                let group_list_max_h = if felrax_core::platform::ui_profile::compact_ui() {
+                                    (screen.height() * 0.34).clamp(132.0, 280.0)
+                                } else {
+                                    (screen.height() * 0.48).clamp(176.0, 420.0)
+                                };
 
                                 eframe::egui::ScrollArea::vertical()
                                     .id_salt("group_send_groups")

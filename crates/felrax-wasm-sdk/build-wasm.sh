@@ -7,25 +7,34 @@ crate_dir="${script_dir}"
 
 profile="wasm-release"
 run_wasm_opt=0
-case "${1:-}" in
-    "")
-        ;;
-    --fast|--dev)
-        profile="wasm-dev"
-        ;;
-    --opt)
-        run_wasm_opt=1
-        ;;
-    *)
-        echo "usage: $(basename "$0") [--fast|--opt]" >&2
-        exit 2
-        ;;
-esac
+out_dir_name="pkg"
+cargo_features=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --fast|--dev)
+            profile="wasm-dev"
+            ;;
+        --opt)
+            run_wasm_opt=1
+            ;;
+        *)
+            echo "usage: $(basename "$0") [--fast] [--opt]" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+feature_args=()
+if [[ ${#cargo_features[@]} -gt 0 ]]; then
+    feature_args=(--features "$(IFS=,; echo "${cargo_features[*]}")")
+fi
 
 cd "${repo_root}"
 
-echo "==> building felrax-wasm-sdk for wasm32-unknown-unknown (${profile})"
-cargo build -p felrax-wasm-sdk --target wasm32-unknown-unknown --profile "${profile}"
+echo "==> building felrax-wasm-sdk for wasm32-unknown-unknown (${profile}, out=${out_dir_name})"
+cargo build -p felrax-wasm-sdk --target wasm32-unknown-unknown --profile "${profile}" "${feature_args[@]+"${feature_args[@]}"}"
 
 wasm_file="${repo_root}/target/wasm32-unknown-unknown/${profile}/felrax_wasm_sdk.wasm"
 if [[ ! -f "${wasm_file}" ]]; then
@@ -50,15 +59,15 @@ if [[ "${installed_version}" != "${locked_version}" ]]; then
 fi
 
 echo "==> running wasm-bindgen (target=web)"
-rm -rf "${crate_dir}/pkg"
+rm -rf "${crate_dir}/${out_dir_name}"
 wasm-bindgen "${wasm_file}" \
     --target web \
-    --out-dir "${crate_dir}/pkg" \
+    --out-dir "${crate_dir}/${out_dir_name}" \
     --out-name felrax_wasm_sdk \
     --remove-name-section \
     --remove-producers-section
 
-bindgen_wasm="${crate_dir}/pkg/felrax_wasm_sdk_bg.wasm"
+bindgen_wasm="${crate_dir}/${out_dir_name}/felrax_wasm_sdk_bg.wasm"
 
 if [[ "${run_wasm_opt}" == "1" ]]; then
     if command -v wasm-opt >/dev/null 2>&1; then
@@ -70,4 +79,4 @@ if [[ "${run_wasm_opt}" == "1" ]]; then
     fi
 fi
 
-echo "==> done: ${crate_dir}/pkg ($(du -h "${bindgen_wasm}" | cut -f1))"
+echo "==> done: ${crate_dir}/${out_dir_name} ($(du -h "${bindgen_wasm}" | cut -f1))"

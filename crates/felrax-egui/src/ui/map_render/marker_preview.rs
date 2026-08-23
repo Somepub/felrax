@@ -1,6 +1,5 @@
 use crate::ui::app::FelraxUi;
 use crate::ui::components::ComponentMedia;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use crate::ui::components::paint_named_phosphor_icon;
 use eframe::egui::{Id, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
 use felrax_core::map::MarkerStateHandle;
@@ -11,21 +10,20 @@ use felrax_core::{
 };
 use galileo::Map;
 
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use crate::ui::components::DEFAULT_PANEL_W;
 
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
 
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use eframe::egui::{Align2, Color32, FontId, Rect};
 
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use felrax_core::map::MarkerMode;
 
 impl FelraxUi {
-    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-    pub(crate) fn paint_marker_cursor_preview(&self, ui: &mut Ui, marker_meta: &MarkerStateHandle) {
+        pub(crate) fn paint_marker_cursor_preview(&self, ui: &mut Ui, marker_meta: &MarkerStateHandle) {
+        if felrax_core::platform::ui_profile::compact_ui() {
+            return;
+        }
+
         let theme = UiTheme::tactical_dark();
         if ui.ctx().dragged_id().is_some() {
             return;
@@ -131,13 +129,6 @@ impl FelraxUi {
         }
     }
 
-    #[cfg(any(target_os = "android", feature = "android-preview"))]
-    pub(crate) fn paint_marker_cursor_preview(
-        &self,
-        _ui: &mut Ui,
-        _marker_meta: &MarkerStateHandle,
-    ) {
-    }
 }
 
 pub(crate) struct MarkerCursorTexture {

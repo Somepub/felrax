@@ -317,7 +317,7 @@ impl StreamPanel {
                 Frame::dark_canvas(ui.style()).show(ui, |ui| {
                     ui.set_min_size(screen.size());
 
-                    if cfg!(any(target_os = "android", feature = "android-preview")) {
+                    if felrax_core::platform::ui_profile::compact_ui() {
                         ui.add_space(32.0);
                     }
 

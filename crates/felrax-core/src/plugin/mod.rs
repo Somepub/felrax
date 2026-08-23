@@ -17,7 +17,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use parking_lot::{Condvar, Mutex};
 pub use protocol::*;
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -64,6 +64,14 @@ struct PluginPolicy {
     token: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredPlugin {
+    pub plugin_id: String,
+    pub capabilities: Vec<String>,
+    pub enabled: bool,
+    pub connected: bool,
+}
+
 #[derive(Debug)]
 struct Session {
     plugin_id: String,
@@ -100,6 +108,7 @@ struct HostState {
     next_session_id: u64,
     cursor: u64,
     policies: HashMap<String, PluginPolicy>,
+    disabled: HashSet<String>,
     sessions: HashMap<u64, Session>,
     groups: HashMap<String, PluginGroup>,
     objects: HashMap<String, PluginMapObject>,
@@ -165,6 +174,44 @@ impl PluginHost {
         capabilities: impl IntoIterator<Item = String>,
     ) {
         self.register_plugin(plugin_id, capabilities, None);
+    }
+
+    pub fn registered_plugins(&self) -> Vec<RegisteredPlugin> {
+        let state = self.state.lock();
+        let mut plugins = state
+            .policies
+            .iter()
+            .map(|(plugin_id, policy)| RegisteredPlugin {
+                plugin_id: plugin_id.clone(),
+                capabilities: policy.capabilities.iter().cloned().collect(),
+                enabled: !state.disabled.contains(plugin_id),
+                connected: state
+                    .sessions
+                    .values()
+                    .any(|session| &session.plugin_id == plugin_id),
+            })
+            .collect::<Vec<_>>();
+        plugins.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
+        plugins
+    }
+
+    pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        !self.state.lock().disabled.contains(plugin_id)
+    }
+
+    pub fn set_plugin_enabled(&self, plugin_id: &str, enabled: bool) {
+        {
+            let mut state = self.state.lock();
+            if enabled {
+                state.disabled.remove(plugin_id);
+            } else {
+                state.disabled.insert(plugin_id.to_owned());
+            }
+        }
+        if !enabled {
+            log::info!("disabling plugin {plugin_id}; dropping its sessions");
+            self.disconnect_plugin_sessions(plugin_id);
+        }
     }
 
     pub fn handle_json(&self, bytes: &[u8]) -> Vec<u8> {
@@ -355,6 +402,12 @@ impl PluginHost {
                     "plugin is not registered with the host",
                 )
             })?;
+        if self.state.lock().disabled.contains(&plugin_id) {
+            return Err(plugin_error(
+                "pluginDisabled",
+                "plugin is disabled on this device",
+            ));
+        }
         if policy.token.is_some() && policy.token != token {
             return Err(plugin_error(
                 "authenticationFailed",

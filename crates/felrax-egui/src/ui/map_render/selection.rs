@@ -53,11 +53,11 @@ impl FelraxUi {
         let lat_lon_to_screen =
             |lat: f64, lon: f64| map_point_to_screen(lat_lon_to_web_mercator(lat, lon));
 
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let marker_outline_scale = 1.0 / map.view().dpi_scale_factor().max(1.0);
-
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let marker_outline_scale = 1.0;
+        let marker_outline_scale = if felrax_core::platform::ui_profile::compact_ui() {
+            1.0 / map.view().dpi_scale_factor().max(1.0)
+        } else {
+            1.0
+        };
 
         for info in selected {
             match &info.payload {
@@ -309,11 +309,11 @@ fn paint_selected_marker_polygon(ui: &Ui, points: &[eframe::egui::Pos2], theme: 
         return;
     }
 
-    #[cfg(any(target_os = "android", feature = "android-preview"))]
-    let (halo_width, accent_width) = (2.0, 1.0);
-
-    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-    let (halo_width, accent_width) = (5.0, 2.0);
+    let (halo_width, accent_width) = if felrax_core::platform::ui_profile::compact_ui() {
+        (2.0, 1.0)
+    } else {
+        (5.0, 2.0)
+    };
 
     ui.painter().add(Shape::closed_line(
         points.to_vec(),

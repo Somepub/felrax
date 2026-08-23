@@ -7,13 +7,9 @@ use galileo_types::{
 use web_time::Duration;
 
 const PANEL_FOCUS_DURATION: Duration = Duration::from_millis(350);
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 const DESKTOP_PANEL_WIDTH: f64 = 572.0;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 const DESKTOP_PORTRAIT_PANEL_FRACTION: f64 = 0.55;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
 const ANDROID_PANEL_WIDTH_FRACTION: f64 = 0.55;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
 const ANDROID_PORTRAIT_PANEL_FRACTION: f64 = 0.50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,18 +113,20 @@ fn visible_map_dimensions(width: f64, height: f64, viewport: MapFocusViewport) -
     }
 
     if height > width {
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let panel_fraction = ANDROID_PORTRAIT_PANEL_FRACTION;
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let panel_fraction = DESKTOP_PORTRAIT_PANEL_FRACTION;
+        let panel_fraction = if crate::platform::ui_profile::compact_ui() {
+            ANDROID_PORTRAIT_PANEL_FRACTION
+        } else {
+            DESKTOP_PORTRAIT_PANEL_FRACTION
+        };
 
         return Point2::new(width, height * (1.0 - panel_fraction));
     }
 
-    #[cfg(any(target_os = "android", feature = "android-preview"))]
-    let visible_width = width * (1.0 - ANDROID_PANEL_WIDTH_FRACTION);
-    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-    let visible_width = (width - DESKTOP_PANEL_WIDTH.min(width)).max(0.0);
+    let visible_width = if crate::platform::ui_profile::compact_ui() {
+        width * (1.0 - ANDROID_PANEL_WIDTH_FRACTION)
+    } else {
+        (width - DESKTOP_PANEL_WIDTH.min(width)).max(0.0)
+    };
 
     Point2::new(visible_width, height)
 }

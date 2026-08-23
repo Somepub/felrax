@@ -35,9 +35,9 @@ pub enum BulkAction {
 }
 
 impl ButtonSize {
-    pub const fn height(self) -> f32 {
+    pub fn height(self) -> f32 {
         match self {
-            Self::Tiny => BUTTON_H_TINY,
+            Self::Tiny => button_h_tiny(),
             Self::Compact => BUTTON_H_COMPACT,
             Self::Regular => BUTTON_H_REGULAR,
             Self::Large => BUTTON_H_LARGE,
@@ -306,7 +306,7 @@ impl ComponentButtons {
                 .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
         }
 
-        let tiny = rect.height() <= BUTTON_H_TINY + 0.5;
+        let tiny = rect.height() <= button_h_tiny() + 0.5;
         let font_size = if tiny { F9 } else { FM };
         let clip = rect.shrink2(eframe::egui::vec2(if tiny { S4 } else { S8 }, 1.0));
         let painter = ui.painter().with_clip_rect(clip);

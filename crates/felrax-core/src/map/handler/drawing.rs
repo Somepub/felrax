@@ -16,7 +16,6 @@ use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use parking_lot::RwLock;
 use std::sync::Arc;
 
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use galileo::control::MouseButton;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,8 +112,7 @@ impl UserEventHandler for DrawingHandler {
             return EventPropagation::Propagate;
         };
 
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        if *_button != MouseButton::Left {
+        if !crate::platform::ui_profile::compact_ui() && *_button != MouseButton::Left {
             return EventPropagation::Propagate;
         }
 

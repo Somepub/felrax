@@ -216,6 +216,12 @@ impl FelraxUi {
             }
         }
 
+        for plugin_id in storage.disabled_plugin_ids() {
+            if let Some(context) = felrax_core::platform::try_get_platform_context() {
+                context.plugins.set_plugin_enabled(&plugin_id, false);
+            }
+        }
+
         let dispatcher = runtime.dispatcher();
         let map_state_handle = runtime.map_state();
         let platform = runtime.context();

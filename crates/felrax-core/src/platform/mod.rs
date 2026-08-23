@@ -1,4 +1,5 @@
 pub mod gps;
+pub mod ui_profile;
 pub mod ipc;
 pub mod plugins;
 mod runtime;
