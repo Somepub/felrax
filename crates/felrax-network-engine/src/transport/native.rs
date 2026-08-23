@@ -347,12 +347,12 @@ pub async fn fetch_history_page(addr: &str, request: FetchRequest) -> Result<Fet
         .into_inner())
 }
 
-pub struct GrpcClient {
+pub struct TransportClient {
     tx: mpsc::Sender<Envelope>,
     shutdown: watch::Sender<bool>,
 }
 
-impl GrpcClient {
+impl TransportClient {
     pub async fn start<F, G, H>(
         addr: &str,
         on_event: F,

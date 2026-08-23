@@ -187,15 +187,23 @@ impl FelraxUi {
 
         let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, 16.0));
         for plugin in PluginManager::discover() {
+            log::info!(
+                "startup plugin discovery: id={} development={} has_saved_choice={} enabled={}",
+                plugin.id,
+                plugin.development,
+                storage.plugin_has_saved_choice(&plugin.id),
+                storage.is_plugin_enabled(&plugin.id)
+            );
             if plugin.development && !storage.plugin_has_saved_choice(&plugin.id) {
                 storage.enable_plugin(plugin.id.clone());
             }
             if plugin.development && storage.is_plugin_enabled(&plugin.id) {
-                if let Err(error) = PluginManager::activate_development(&plugin) {
-                    log::error!(
+                match PluginManager::activate_development(&plugin) {
+                    Ok(()) => log::info!("activated development plugin {}", plugin.id),
+                    Err(error) => log::error!(
                         "Failed to prepare development plugin {}: {error}",
                         plugin.id
-                    );
+                    ),
                 }
             } else if storage.is_plugin_enabled(&plugin.id) {
                 if let Err(error) = PluginManager::start(&plugin) {

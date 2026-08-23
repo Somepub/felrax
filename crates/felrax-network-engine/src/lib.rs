@@ -1,4 +1,4 @@
-pub mod grpc;
+pub mod transport;
 
 pub mod proto {
     pub mod felrax_message {

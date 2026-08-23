@@ -113,7 +113,7 @@ fn desktop_processes(workspace: &Path) -> Vec<Pid> {
 }
 
 fn plugin_processes(workspace: &Path) -> Vec<Pid> {
-    let root = workspace.join("desktop/_plugins");
+    let root = workspace.join("desktop/.dev/plugins");
     let executables = fs::read_dir(root)
         .into_iter()
         .flatten()
@@ -329,7 +329,7 @@ fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
     stop_plugin_instances(workspace)?;
 
     let source = workspace.join("desktop/plugins/felrax-desktop-network-plugin");
-    let target = workspace.join("desktop/_plugins/network");
+    let target = workspace.join("desktop/.dev/plugins/network");
     let debug = workspace.join("target/debug");
     fs::create_dir_all(&target)
         .with_context(|| format!("failed to create {}", target.display()))?;

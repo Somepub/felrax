@@ -42,17 +42,25 @@ impl PluginsPanel {
     pub fn refresh_development(&mut self, storage: &mut AppStorage) {
         let plugins = PluginManager::discover();
         for plugin in plugins.iter().filter(|plugin| plugin.development) {
-            if self.known_plugin_ids.insert(plugin.id.clone())
-                && !storage.plugin_has_saved_choice(&plugin.id)
-            {
+            let first_seen = self.known_plugin_ids.insert(plugin.id.clone());
+            if first_seen {
+                log::info!(
+                    "refresh_development first saw plugin id={} has_saved_choice={} enabled={}",
+                    plugin.id,
+                    storage.plugin_has_saved_choice(&plugin.id),
+                    storage.is_plugin_enabled(&plugin.id)
+                );
+            }
+            if first_seen && !storage.plugin_has_saved_choice(&plugin.id) {
                 storage.enable_plugin(plugin.id.clone());
             }
             if storage.is_plugin_enabled(&plugin.id) {
-                if let Err(error) = PluginManager::activate_development(plugin) {
-                    log::error!(
+                match PluginManager::activate_development(plugin) {
+                    Ok(()) => log::info!("refresh_development activated plugin {}", plugin.id),
+                    Err(error) => log::error!(
                         "Failed to activate development plugin {}: {error}",
                         plugin.id
-                    );
+                    ),
                 }
             }
         }
