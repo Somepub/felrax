@@ -413,7 +413,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "50051".to_string());
-
     let addr: std::net::SocketAddr = format!("0.0.0.0:{port}").parse()?;
 
     let state = AppState::new();

@@ -24,11 +24,7 @@
         <canvas id="felrax-map"></canvas>
 
         <script type="module">
-            import init, {
-                start_map,
-                felraxPushGps,
-            } from "./pkg/felrax_wasm_sdk.js";
-            import { FelraxPlugin } from "./felrax-plugin.js";
+            import init, { start_map, startNetwork } from "./pkg/felrax_wasm_sdk.js";
 
             const canvas = document.getElementById("felrax-map");
         
@@ -48,16 +44,18 @@
             await init();
             start_map();
 
-            const transport = await FelraxPlugin.connect({
-                id: "felrax.web.transport",
-                capabilities: ["network.transport"],
-            });
-            await transport.subscribe({ network: true });
-            transport.addEventListener("networkEnvelope", event => {
-                console.log("Felrax encrypted outbound envelope", event.detail.dataBase64);
-            });
-            window.felraxSendMessage = bytes => transport.sendNetworkEnvelope(bytes);
-            window.felraxPushGps = felraxPushGps;
+            const stubTransport = {
+                fetch: async (request) => ({
+                    storeId: "dev",
+                    highWatermark: 0,
+                    hasMore: false,
+                    items: [],
+                }),
+                send: async (bytes) => {},
+            };
+
+            const network = await startNetwork(stubTransport);
+            network.setConnected(1);
         </script>
     </body>
 </html>

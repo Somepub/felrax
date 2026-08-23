@@ -279,7 +279,8 @@ fn plugins_root() -> PathBuf {
                     .and_then(|p| p.parent())
                     .expect("failed to locate workspace root from CARGO_MANIFEST_DIR")
                     .join("desktop")
-                    .join("_plugins")
+                    .join(".dev")
+                    .join("plugins")
             })
     }
 

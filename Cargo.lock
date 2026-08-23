@@ -2769,6 +2769,7 @@ name = "felrax-network-engine"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "js-sys",
  "log",
  "prost 0.14.3",
  "prost-types 0.14.3",
@@ -2777,6 +2778,8 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -2785,9 +2788,13 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "felrax-network-engine",
+ "js-sys",
  "log",
+ "prost 0.14.3",
  "tokio",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -2813,15 +2820,21 @@ dependencies = [
 name = "felrax-wasm-sdk"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "console_error_panic_hook",
  "console_log",
  "eframe",
  "felrax-core",
  "felrax-egui",
+ "felrax-network-engine",
+ "felrax-network-plugin",
  "galileo",
  "galileo-egui",
  "getrandom 0.2.17",
+ "gloo-timers",
  "js-sys",
+ "log",
+ "prost 0.14.3",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",

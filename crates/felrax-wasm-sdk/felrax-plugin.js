@@ -90,11 +90,16 @@ export class FelraxPlugin extends EventTarget {
     return result.operationId;
   }
 
-  async sendNetworkEnvelope(bytes) {
+  // `source` must be one of "stream" | "history" | "cache" | "control"
+  // (felrax_core::network::monitor::NetworkIngressSource). Bytes handed in
+  // here from an external transport are always live/"stream" traffic --
+  // "history"/"cache"/"control" are internal classifications the network
+  // engine's own sync logic produces, not something a transport plugin picks.
+  async sendNetworkEnvelope(bytes, source = "stream") {
     const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     let binary = "";
     for (const byte of view) binary += String.fromCharCode(byte);
-    const result = await this.request("sendNetworkEnvelope", { dataBase64: btoa(binary) });
+    const result = await this.request("sendNetworkEnvelope", { dataBase64: btoa(binary), source });
     const ack = atob(result.dataBase64);
     return Uint8Array.from(ack, character => character.charCodeAt(0));
   }

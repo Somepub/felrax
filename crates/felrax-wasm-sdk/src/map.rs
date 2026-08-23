@@ -56,6 +56,7 @@ fn start_runtime_loop(runtime: WasmRuntime) {
 #[wasm_bindgen]
 pub fn start_map() -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
+    crate::logging::init();
 
     let _ = init_fonts();
 
@@ -122,7 +123,7 @@ pub fn start_map() -> Result<(), JsValue> {
     InitBuilder::new_shared_map(shared_map)
         .with_canvas_id("felrax-map")
         .with_web_options(web_options)
-        .with_logging(true)
+        .with_logging(false)
         .with_handlers(handlers)
         .with_app_builder(move |map_state, cc| {
             Box::new(FelraxUi::new(

@@ -385,7 +385,7 @@ async fn main() -> Result<()> {
     let server_addr = "212.227.39.208:50051";
     let network = NetworkRuntime::start(
         server_addr,
-        felrax_network_engine::grpc::default_replay_cache_store(),
+        felrax_network_engine::transport::default_replay_cache_store(),
         Arc::new(DesktopSink(sdk_ingress)),
     )
     .await
