@@ -1,5 +1,5 @@
 use crate::ui::components::{
-    ComponentIcons, DEFAULT_PORTRAIT_HEIGHT_FRACTION, UiIcon, UiTheme, landscape_panel_width,
+    ComponentIcons, UiIcon, UiTheme, default_portrait_height_fraction, landscape_panel_width,
 };
 use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
@@ -9,7 +9,10 @@ use eframe::egui::{
 };
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
-    platform::gps::{GpsOrigin, GpsStateHandle},
+    platform::gps::{
+        GpsOrigin, GpsStateHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
+        MIN_ALTITUDE_METERS, MIN_SPEED_METERS_PER_SECOND, within,
+    },
     profile::{CoordinateFormat, Identity},
 };
 
@@ -58,10 +61,10 @@ impl Info {
         let margins = MapWidget::Info.margins(ui.ctx());
         let content = ui.ctx().content_rect();
         let portrait = content.height() > content.width();
-        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        let compact = felrax_core::platform::ui_profile::compact_ui();
         let (panel_right, panel_bottom) = if panel_open {
             if portrait {
-                (0.0, content.height() * DEFAULT_PORTRAIT_HEIGHT_FRACTION)
+                (0.0, content.height() * default_portrait_height_fraction())
             } else {
                 (
                     right + landscape_panel_width(ui.ctx()) + margins.landscape_panel_gap,
@@ -319,12 +322,20 @@ fn gps_values(
             (
                 first,
                 second,
-                gps.speed
-                    .map(|value| format!("{:.1} m/s", value))
-                    .unwrap_or_else(|| "—".to_owned()),
-                gps.altitude
-                    .map(|value| format!("{value:.0} m"))
-                    .unwrap_or_else(|| "—".to_owned()),
+                format_bounded(
+                    gps.speed,
+                    MIN_SPEED_METERS_PER_SECOND,
+                    MAX_SPEED_METERS_PER_SECOND,
+                    1,
+                    "m/s",
+                ),
+                format_bounded(
+                    gps.altitude,
+                    MIN_ALTITUDE_METERS,
+                    MAX_ALTITUDE_METERS,
+                    0,
+                    "m",
+                ),
             )
         }
         None => (
@@ -333,6 +344,19 @@ fn gps_values(
             "—".to_owned(),
             "—".to_owned(),
         ),
+    }
+}
+
+fn format_bounded(
+    value: Option<f64>,
+    min: f64,
+    max: f64,
+    decimals: usize,
+    unit: &str,
+) -> String {
+    match value {
+        Some(value) if within(value, min, max) => format!("{:.*} {}", decimals, value, unit),
+        _ => "—".to_owned(),
     }
 }
 

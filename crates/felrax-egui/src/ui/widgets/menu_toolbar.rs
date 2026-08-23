@@ -81,7 +81,7 @@ struct ToolbarMetrics {
 
 impl ToolbarMetrics {
     fn current() -> Self {
-        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        let compact = felrax_core::platform::ui_profile::compact_ui();
         Self {
             button: if compact { 32.0 } else { 44.0 },
             icon: 20.0,

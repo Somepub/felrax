@@ -16,6 +16,7 @@ use felrax_core::platform::{
     plugins::{InstalledPlugin, PluginLifecycleStatus, PluginManager},
     try_get_platform_context,
 };
+use felrax_core::plugin::RegisteredPlugin;
 use std::cell::Cell;
 
 pub struct PluginsPanel {
@@ -72,11 +73,16 @@ impl PluginsPanel {
             return;
         }
 
+        let web_plugins = try_get_platform_context()
+            .map(|context| context.plugins.registered_plugins())
+            .unwrap_or_default();
+
         let active_count = self
             .plugins
             .iter()
             .filter(|plugin| storage.is_plugin_enabled(&plugin.id))
-            .count();
+            .count()
+            + web_plugins.iter().filter(|plugin| plugin.enabled).count();
 
         let refresh_requested = Cell::new(false);
         let transport_status =
@@ -95,7 +101,7 @@ impl PluginsPanel {
         );
         let subtitle = format!(
             "{active_count} of {} active · {transport_label}",
-            self.plugins.len()
+            self.plugins.len() + web_plugins.len()
         );
         let response = PanelShell::new("plugins_panel")
             .title("Plugins")
@@ -119,7 +125,7 @@ impl PluginsPanel {
                     if refresh_requested.get() {
                         self.refresh_development(storage);
                     }
-                    if self.plugins.is_empty() {
+                    if self.plugins.is_empty() && web_plugins.is_empty() {
                         ComponentDisplay::empty_state(
                             ui,
                             theme,
@@ -184,6 +190,50 @@ impl PluginsPanel {
 
                         ui.add_space(S8);
                     }
+
+                    if !web_plugins.is_empty() {
+                        if !self.plugins.is_empty() {
+                            ui.add_space(S4);
+                        }
+                        let (label_rect, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), S18),
+                            Sense::hover(),
+                        );
+                        ui.painter().text(
+                            pos2(label_rect.left(), label_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            "Embedded",
+                            FontId::proportional(F10),
+                            theme.text_muted,
+                        );
+                        ui.add_space(S4);
+
+                        for plugin in &web_plugins {
+                            if web_plugin_row(ui, plugin, theme) {
+                                let next = !plugin.enabled;
+                                if let Some(context) = try_get_platform_context() {
+                                    context
+                                        .plugins
+                                        .set_plugin_enabled(&plugin.plugin_id, next);
+                                }
+                                if next {
+                                    storage.enable_plugin(plugin.plugin_id.clone());
+                                    toasts.add(Toast::success(format!(
+                                        "Enabled {}",
+                                        plugin.plugin_id
+                                    )));
+                                } else {
+                                    storage.disable_plugin(&plugin.plugin_id);
+                                    toasts.add(Toast::success(format!(
+                                        "Disabled {}",
+                                        plugin.plugin_id
+                                    )));
+                                }
+                            }
+
+                            ui.add_space(S8);
+                        }
+                    }
                 },
             );
 
@@ -240,6 +290,110 @@ enum PluginRowAction {
     Toggle,
     Uninstall,
     Details,
+}
+
+fn web_plugin_row(ui: &mut Ui, plugin: &RegisteredPlugin, theme: UiTheme) -> bool {
+    let (rect, _response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+    let enabled = plugin.enabled;
+
+    ui.painter().rect_filled(
+        rect,
+        R8,
+        if enabled { theme.card_active } else { theme.card },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        R8,
+        Stroke::new(
+            SW,
+            if enabled {
+                theme.border_active
+            } else {
+                theme.border
+            },
+        ),
+        StrokeKind::Inside,
+    );
+
+    let icon_rect = Rect::from_min_size(
+        pos2(rect.left() + 12.0, rect.top() + 19.0),
+        vec2(28.0, 28.0),
+    );
+    ui.painter().rect_filled(
+        icon_rect,
+        R7,
+        if enabled {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        },
+    );
+    ComponentIcons::paint(
+        ui,
+        icon_rect.center(),
+        UiIcon::Puzzle,
+        if enabled {
+            theme.primary
+        } else {
+            theme.text_muted
+        },
+        15.0,
+    );
+
+    let button_w = 56.0;
+    let status_rect = Rect::from_min_size(
+        pos2(rect.right() - 12.0 - button_w, rect.center().y - 14.0),
+        vec2(button_w, 28.0),
+    );
+    let text_left = icon_rect.right() + 10.0;
+    let text_clip = Rect::from_min_max(
+        pos2(text_left, rect.top()),
+        pos2(status_rect.left() - S8, rect.bottom()),
+    );
+
+    ui.painter().with_clip_rect(text_clip).text(
+        pos2(text_left, rect.top() + 22.0),
+        Align2::LEFT_CENTER,
+        &plugin.plugin_id,
+        FontId::proportional(FM),
+        theme.text,
+    );
+
+    let state_text = if !enabled {
+        "disabled".to_owned()
+    } else if plugin.connected {
+        "connected".to_owned()
+    } else {
+        "not connected".to_owned()
+    };
+    let detail = if plugin.capabilities.is_empty() {
+        format!("{state_text} · no declared capabilities")
+    } else {
+        format!("{state_text} · {}", plugin.capabilities.join(" · "))
+    };
+    ui.painter().with_clip_rect(text_clip).text(
+        pos2(text_left, rect.top() + 43.0),
+        Align2::LEFT_CENTER,
+        detail,
+        FontId::proportional(FS),
+        theme.text_muted,
+    );
+
+    ComponentButtons::button(
+        ui,
+        status_rect,
+        theme,
+        if enabled { "ON" } else { "OFF" },
+        Id::new(("web_plugin_power", plugin.plugin_id.clone())),
+        if enabled {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Secondary
+        },
+        ButtonContent::Text,
+        true,
+    )
 }
 
 fn plugin_row(

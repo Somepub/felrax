@@ -8,7 +8,6 @@ use crate::{
     },
     milgraphics::MilGraphicBuilderState,
 };
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use galileo::control::MouseButton;
 use galileo::{
     Map,
@@ -91,8 +90,7 @@ impl UserEventHandler for MilGraphicHandler {
             return EventPropagation::Propagate;
         };
 
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        if *_button != MouseButton::Left {
+        if !crate::platform::ui_profile::compact_ui() && *_button != MouseButton::Left {
             return EventPropagation::Propagate;
         }
 

@@ -27,7 +27,7 @@ impl ComponentDisplay {
     pub fn tooltip(ui: &mut Ui, response: &Response, id: Id, text: &str, tap_enabled: bool) {
         let until_id = id.with("tooltip_until");
         let now = ui.input(|input| input.time);
-        let touch_platform = cfg!(any(target_os = "android", feature = "android-preview"));
+        let touch_platform = felrax_core::platform::ui_profile::compact_ui();
         if tap_enabled && touch_platform && response.clicked() {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(until_id, now + 3.0));

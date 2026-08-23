@@ -36,6 +36,13 @@ pub struct DispatcherHandle {
 
 impl DispatcherHandle {
     pub fn dispatch(&self, event: DispatcherEvent) -> bool {
+        let event = match event {
+            DispatcherEvent::Gps(gps) => match gps.sanitized() {
+                Some(gps) => DispatcherEvent::Gps(gps),
+                None => return false,
+            },
+            event => event,
+        };
         let sender = match &event {
             DispatcherEvent::NetworkControl(Envelope {
                 body: Some(envelope::Body::Discovery(_)),

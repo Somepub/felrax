@@ -7,32 +7,28 @@ use eframe::egui::{
 };
 
 pub const DEFAULT_PANEL_W: f32 = 572.0;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
 
 pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
     let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
-    #[cfg(any(target_os = "android", feature = "android-preview"))]
-    {
+    if felrax_core::platform::ui_profile::compact_ui() {
         screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
-    }
-    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-    {
+    } else {
         DEFAULT_PANEL_W.min(screen.width())
     }
 }
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-pub const DEFAULT_HEADER_H: f32 = 76.0;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-pub const DEFAULT_HEADER_H: f32 = 62.0;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.55;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-pub const DEFAULT_PORTRAIT_HEIGHT_FRACTION: f32 = 0.50;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-pub const DEFAULT_FOOTER_H: f32 = 64.0;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-pub const DEFAULT_FOOTER_H: f32 = 56.0;
+
+pub fn default_header_h() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() { 62.0 } else { 76.0 }
+}
+
+pub fn default_portrait_height_fraction() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() { 0.50 } else { 0.55 }
+}
+
+pub fn default_footer_h() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() { 56.0 } else { 64.0 }
+}
 pub const DEFAULT_RIGHT_MARGIN: i8 = 12;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -78,10 +74,11 @@ pub(crate) fn show_panel_header<H>(
 where
     H: FnOnce(&mut Ui, UiTheme),
 {
-    #[cfg(any(target_os = "android", feature = "android-preview"))]
-    let (icon_box, icon_size, close_size) = (28.0, 13.0, 32.0);
-    #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-    let (icon_box, icon_size, close_size) = (ICON_BOX, HEADER_ICON, 36.0);
+    let (icon_box, icon_size, close_size) = if felrax_core::platform::ui_profile::compact_ui() {
+        (28.0, 13.0, 32.0)
+    } else {
+        (ICON_BOX, HEADER_ICON, 36.0)
+    };
 
     let mut header_ui = ui.new_child(
         UiBuilder::new()
@@ -259,14 +256,14 @@ impl PanelShell {
             subtitle: String::new(),
             icon: UiIcon::Settings,
             width: DEFAULT_PANEL_W,
-            header_h: DEFAULT_HEADER_H,
-            portrait_height_fraction: DEFAULT_PORTRAIT_HEIGHT_FRACTION,
+            header_h: default_header_h(),
+            portrait_height_fraction: default_portrait_height_fraction(),
             close_button: true,
             labeled_close_button: false,
             right_margin: DEFAULT_RIGHT_MARGIN,
             header_actions_width: 156.0,
             body_scroll: true,
-            footer_h: DEFAULT_FOOTER_H,
+            footer_h: default_footer_h(),
         }
     }
 
@@ -586,7 +583,7 @@ impl ResponsivePanel {
         Self {
             id: Id::new(id),
             width: DEFAULT_PANEL_W,
-            portrait_height_fraction: DEFAULT_PORTRAIT_HEIGHT_FRACTION,
+            portrait_height_fraction: default_portrait_height_fraction(),
         }
     }
 
@@ -651,10 +648,11 @@ impl ResponsivePanel {
                 pos2(screen.right(), screen.bottom()),
             )
         } else {
-            #[cfg(any(target_os = "android", feature = "android-preview"))]
-            let width = screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION;
-            #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-            let width = self.width.min(screen.width());
+            let width = if felrax_core::platform::ui_profile::compact_ui() {
+                screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
+            } else {
+                self.width.min(screen.width())
+            };
 
             Rect::from_min_max(
                 pos2(screen.right() - width, screen.top()),

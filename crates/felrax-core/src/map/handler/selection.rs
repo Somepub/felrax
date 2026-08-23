@@ -5,7 +5,6 @@ use crate::{
         web_mercator_to_lat_lon,
     },
 };
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
 use galileo::control::MouseButton;
 use galileo::{
     Map,
@@ -46,12 +45,11 @@ impl UserEventHandler for SelectionHandler {
             .screen_to_map(click.screen_pointer_position)
             .map(web_mercator_to_lat_lon);
 
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let manual_location_click =
-            *_button == MouseButton::Left && self.map_state.read().is_manual_location_mode();
-
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let manual_location_click = self.map_state.read().is_manual_location_mode();
+        let manual_location_click = if crate::platform::ui_profile::compact_ui() {
+            self.map_state.read().is_manual_location_mode()
+        } else {
+            *_button == MouseButton::Left && self.map_state.read().is_manual_location_mode()
+        };
 
         if manual_location_click {
             if let Some((latitude, longitude)) = coordinates {
@@ -67,8 +65,7 @@ impl UserEventHandler for SelectionHandler {
             return EventPropagation::Stop;
         }
 
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        if *_button == MouseButton::Right {
+        if !crate::platform::ui_profile::compact_ui() && *_button == MouseButton::Right {
             if let Some((latitude, longitude)) = coordinates {
                 self.dispatcher
                     .dispatch_interaction(InteractionInput::OpenAddMenu {
@@ -82,8 +79,7 @@ impl UserEventHandler for SelectionHandler {
             }
         }
 
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        if *_button != MouseButton::Left {
+        if !crate::platform::ui_profile::compact_ui() && *_button != MouseButton::Left {
             return EventPropagation::Propagate;
         }
 
@@ -103,8 +99,9 @@ impl UserEventHandler for SelectionHandler {
                 click.screen_pointer_position
             );
 
-            #[cfg(any(target_os = "android", feature = "android-preview"))]
-            if let Some((latitude, longitude)) = coordinates {
+            if crate::platform::ui_profile::compact_ui()
+                && let Some((latitude, longitude)) = coordinates
+            {
                 self.dispatcher
                     .dispatch_interaction(InteractionInput::OpenAddMenu {
                         context: MapClickContext {

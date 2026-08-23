@@ -53,6 +53,11 @@ fn start_runtime_loop(runtime: WasmRuntime) {
     std::mem::forget(callback);
 }
 
+#[wasm_bindgen(js_name = setCompactUi)]
+pub fn set_compact_ui(compact: bool) {
+    felrax_core::platform::ui_profile::set_compact_ui(compact);
+}
+
 #[wasm_bindgen]
 pub fn start_map() -> Result<(), JsValue> {
     console_error_panic_hook::set_once();

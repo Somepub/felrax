@@ -147,19 +147,20 @@ pub async fn sync_history(
         scanned += page.items.len();
         let page_replay: Vec<_> = history_replay(&page).collect();
         discovery_snapshot.extend(page_replay.iter().filter(|env| is_discovery(env)).cloned());
-        replay.extend(page_replay);
+        replay.extend(page_replay.into_iter().filter(|env| !is_discovery(env)));
         after = page.items.last().map(|item| item.cursor).unwrap_or(after);
         if !page.has_more {
             break;
         }
     }
+    let snapshot = compact_discovery(discovery_snapshot);
     Ok(HistorySync {
-        cached_replay: Vec::new(),
+        cached_replay: snapshot.clone(),
         replay,
         cache: ReplayCache {
             store_id,
             cursor: high_watermark,
-            snapshot: compact_discovery(discovery_snapshot),
+            snapshot,
             discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
         },
         scanned,

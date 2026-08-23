@@ -33,18 +33,17 @@ const EVENT_ROW_HEIGHT: f32 = 64.0;
 const HISTORY_BURST_WINDOW_MS: u64 = 2_000;
 const HISTORY_BURST_MIN_EVENTS: usize = 6;
 const PAGE_SIZE: usize = 120;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-const TOTAL_ROW_HEIGHT: f32 = 24.0;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-const TOTAL_ROW_HEIGHT: f32 = 30.0;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-const TOTAL_LABEL_FONT: f32 = F8;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-const TOTAL_LABEL_FONT: f32 = F9;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-const TOTAL_VALUE_FONT: f32 = F8;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-const TOTAL_VALUE_FONT: f32 = F10;
+fn total_row_height() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() { 24.0 } else { 30.0 }
+}
+
+fn total_label_font() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() { F8 } else { F9 }
+}
+
+fn total_value_font() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() { F8 } else { F10 }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DirectionFilter {
@@ -163,14 +162,16 @@ impl NetworkMonitorPanel {
             worker.failed
         );
 
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let header_actions_width = 128.0;
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let header_actions_width = 88.0;
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let footer_height = 42.0;
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let footer_height = 52.0;
+        let header_actions_width = if felrax_core::platform::ui_profile::compact_ui() {
+            128.0
+        } else {
+            88.0
+        };
+        let footer_height = if felrax_core::platform::ui_profile::compact_ui() {
+            42.0
+        } else {
+            52.0
+        };
 
         let response = PanelShell::new("network_monitor_panel")
             .title("Network monitor")
@@ -184,8 +185,8 @@ impl NetworkMonitorPanel {
                 ui,
                 chrome_visible,
                 |ui, theme| {
-                    #[cfg(any(target_os = "android", feature = "android-preview"))]
-                    if ComponentPanelControls::button(
+                                        if felrax_core::platform::ui_profile::compact_ui()
+                        && ComponentPanelControls::button(
                         ui,
                         theme,
                         "network_monitor_chrome",
@@ -1101,19 +1102,19 @@ fn show_totals(ui: &mut Ui, theme: UiTheme, totals: NetworkTotals) {
 
 fn total_column(ui: &mut Ui, theme: UiTheme, label: &str, count: u64, bytes: u64, color: Color32) {
     let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), TOTAL_ROW_HEIGHT), Sense::hover());
+        ui.allocate_exact_size(vec2(ui.available_width(), total_row_height()), Sense::hover());
     ui.painter().text(
         pos2(rect.left(), rect.top()),
         Align2::LEFT_TOP,
         label,
-        FontId::proportional(TOTAL_LABEL_FONT),
+        FontId::proportional(total_label_font()),
         color,
     );
     ui.painter().text(
         pos2(rect.left(), rect.bottom()),
         Align2::LEFT_BOTTOM,
         format!("{count} · {}", format_bytes(bytes)),
-        FontId::proportional(TOTAL_VALUE_FONT),
+        FontId::proportional(total_value_font()),
         theme.text_muted,
     );
 }

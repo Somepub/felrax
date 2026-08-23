@@ -140,11 +140,11 @@ impl FelraxUi {
             .request_repaint_after(web_time::Duration::from_secs(1));
         let width = (self.map_rect.width() - S12 * 2.0).clamp(MAP_CHOOSER_MIN_W, MAP_CHOOSER_MAX_W);
 
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let visible_choice_count = choices.len() + 1;
-
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let visible_choice_count = choices.len();
+        let visible_choice_count = if felrax_core::platform::ui_profile::compact_ui() {
+            choices.len() + 1
+        } else {
+            choices.len()
+        };
 
         let desired_list_height = (visible_choice_count.min(5) as f32 * 72.0).max(72.0);
         let height = (84.0 + desired_list_height)
@@ -155,11 +155,11 @@ impl FelraxUi {
         let mut close = false;
         let mut chosen_uid = None;
 
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let mut add_here = false;
-
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let add_here = false;
+        let mut add_here = if felrax_core::platform::ui_profile::compact_ui() {
+            false
+        } else {
+            false
+        };
 
         Area::new(Id::new("map_object_chooser"))
             .order(Order::Foreground)
@@ -385,11 +385,7 @@ impl FelraxUi {
                                                 ui.add_space(8.0);
                                             }
 
-                                            #[cfg(any(
-                                                target_os = "android",
-                                                feature = "android-preview"
-                                            ))]
-                                            {
+                                            if felrax_core::platform::ui_profile::compact_ui() {
                                                 let (rect, response) = ui.allocate_exact_size(
                                                     vec2(
                                                         ui.available_width(),
