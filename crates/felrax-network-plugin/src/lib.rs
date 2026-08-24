@@ -169,10 +169,28 @@ mod native_runtime {
                             stream_generation,
                             result,
                         } => {
+                            if !state.history_syncing {
+                                continue;
+                            }
                             if state.host_generation != host_generation
                                 || state.stream_generation != stream_generation
-                                || !state.history_syncing
                             {
+                                log::info!(
+                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={}); restarting",
+                                    state.host_generation,
+                                    state.stream_generation
+                                );
+                                state.history_syncing = false;
+                                state.synced = None;
+                                sink.deliver(replay_status(false, 0), DeliverySource::Control);
+                                flush_live(&mut state, &sink);
+                                start_history_if_ready(
+                                    &mut state,
+                                    &address,
+                                    &replay_cache_store,
+                                    &sink,
+                                    &actor_commands,
+                                );
                                 continue;
                             }
                             match result {
@@ -419,10 +437,28 @@ mod wasm_runtime {
                             stream_generation,
                             result,
                         } => {
+                            if !state.history_syncing {
+                                continue;
+                            }
                             if state.host_generation != host_generation
                                 || state.stream_generation != stream_generation
-                                || !state.history_syncing
                             {
+                                log::info!(
+                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={}); restarting",
+                                    state.host_generation,
+                                    state.stream_generation
+                                );
+                                state.history_syncing = false;
+                                state.synced = None;
+                                sink.deliver(replay_status(false, 0), DeliverySource::Control);
+                                flush_live(&mut state, &sink);
+                                start_history_if_ready(
+                                    &mut state,
+                                    &transport,
+                                    &replay_cache_store,
+                                    &sink,
+                                    &actor_commands,
+                                );
                                 continue;
                             }
                             match result {
