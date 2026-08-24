@@ -1,4 +1,3 @@
-use eframe::{egui_wgpu::WgpuSetup, wgpu::Backends};
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
@@ -53,6 +52,21 @@ fn start_runtime_loop(runtime: WasmRuntime) {
     std::mem::forget(callback);
 }
 
+fn configure_touch_surface() -> Result<(), JsValue> {
+    let window =
+        web_sys::window().ok_or_else(|| JsValue::from_str("browser window is unavailable"))?;
+    let document = window
+        .document()
+        .ok_or_else(|| JsValue::from_str("browser document is unavailable"))?;
+    let canvas = document
+        .get_element_by_id("felrax-map")
+        .ok_or_else(|| JsValue::from_str("Felrax canvas #felrax-map was not found"))?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    canvas.style().set_property("touch-action", "none")?;
+    canvas.style().set_property("overscroll-behavior", "none")?;
+    Ok(())
+}
+
 #[wasm_bindgen(js_name = setCompactUi)]
 pub fn set_compact_ui(compact: bool) {
     felrax_core::platform::ui_profile::set_compact_ui(compact);
@@ -62,13 +76,13 @@ pub fn set_compact_ui(compact: bool) {
 pub async fn start_map() -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     crate::logging::init();
+    configure_touch_surface()?;
 
     let _ = init_fonts();
 
-    let platform =
-        init_platform_wasm(PlatformConfig::default())
-            .await
-            .map_err(|err| JsValue::from_str(&err))?;
+    let platform = init_platform_wasm(PlatformConfig::default())
+        .await
+        .map_err(|err| JsValue::from_str(&err))?;
 
     let mut tile = RasterTileLayerBuilder::new_osm()
         .build()
