@@ -57,6 +57,16 @@ pub struct MlsStorageData {
     key_packages: BTreeMap<String, StoredKeyPackage>,
 }
 
+impl MlsStorageData {
+    pub(crate) fn group_state_count(&self) -> usize {
+        self.group_states.len()
+    }
+
+    pub(crate) fn epoch_blob_count(&self) -> usize {
+        self.epochs.values().map(BTreeMap::len).sum()
+    }
+}
+
 impl Zeroize for MlsStorageData {
     fn zeroize(&mut self) {
         for state in self.group_states.values_mut() {

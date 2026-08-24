@@ -56,10 +56,7 @@ enum ProfileStoreBackend {
     },
 
     #[cfg(target_arch = "wasm32")]
-    Web {
-        key: String,
-        storage: WasmProfileStorage,
-    },
+    Web { key: String },
 }
 
 impl ProfileStore {
@@ -105,17 +102,40 @@ impl ProfileStore {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
+    pub async fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
         let key = key.into();
 
-        let mut profile = read_wasm_profile(&key, storage).unwrap_or_default();
+        let stored = match super::web_store::load(&key).await {
+            Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
+                Ok(profile) => {
+                    log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
+                    Some(profile)
+                }
+                Err(error) => {
+                    log::error!("stored profile is invalid; refusing to use it: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
+
+        let stored = stored.or_else(|| {
+            read_wasm_profile(&key, storage).inspect(|_| {
+                log::info!("migrating profile out of web storage into IndexedDB");
+            })
+        });
+
+        let mut profile = stored.unwrap_or_else(|| {
+            log::warn!("no stored profile under {key:?}; starting from a fresh identity");
+            LocalProfile::default()
+        });
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
         let sequence = reserve_sequence_block(&mut profile);
 
         let store = Self {
-            backend: ProfileStoreBackend::Web { key, storage },
+            backend: ProfileStoreBackend::Web { key },
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
         };
@@ -206,10 +226,14 @@ impl ProfileStore {
             }
 
             #[cfg(target_arch = "wasm32")]
-            ProfileStoreBackend::Web { key, storage } => {
-                if let Some(storage) = wasm_storage(*storage) {
-                    let _ = storage.set_item(key, &json);
-                }
+            ProfileStoreBackend::Web { key } => {
+                log::trace!(
+                    "queueing profile write ({} bytes, {} group state(s), {} retained epoch blob(s))",
+                    json.len(),
+                    profile.identity.mls_storage_group_count(),
+                    profile.identity.mls_storage_epoch_count()
+                );
+                super::web_store::queue_save(key, json);
             }
         }
     }
@@ -233,11 +257,11 @@ pub fn load_profile_store(dir: impl AsRef<Path>) -> ProfileStoreHandle {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn load_profile_store_wasm(
+pub async fn load_profile_store_wasm(
     key: impl Into<String>,
     storage: WasmProfileStorage,
 ) -> ProfileStoreHandle {
-    Arc::new(ProfileStore::load_wasm(key, storage))
+    Arc::new(ProfileStore::load_wasm(key, storage).await)
 }
 
 #[cfg(target_arch = "wasm32")]

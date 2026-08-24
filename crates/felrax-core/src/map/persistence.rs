@@ -15,8 +15,14 @@ use std::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::secure_storage;
+#[cfg(target_arch = "wasm32")]
+use crate::profile::web_store;
 
 const CACHE_VERSION: u32 = 1;
+#[cfg(target_arch = "wasm32")]
+const WEB_RECORD_ID: &str = "felrax.map-objects";
+#[cfg(target_arch = "wasm32")]
+const WEB_FLUSH_DELAY: Duration = Duration::from_millis(750);
 const COMPACT_MIN_BYTES: u64 = 64 * 1024;
 const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
 
@@ -32,6 +38,8 @@ pub struct LocalMapStore {
     state: Arc<RwLock<CacheState>>,
     wake: crossbeam_channel::Sender<()>,
     restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
+    #[cfg(target_arch = "wasm32")]
+    dirty_since: parking_lot::Mutex<Option<web_time::Instant>>,
 }
 
 impl LocalMapStore {
@@ -48,21 +56,87 @@ impl LocalMapStore {
                 path.display()
             );
             spawn_loader_and_writer(path, state.clone(), receiver, restore_sender);
-            return Self {
-                state,
-                wake,
-                restore,
-            };
+            return Self::from_parts(state, wake, restore);
         }
 
-        drop(receiver);
-        drop(restore_sender);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = directory;
+            drop(receiver);
+            spawn_web_loader(state.clone(), restore_sender);
+            Self::from_parts(state, wake, restore)
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            drop(receiver);
+            drop(restore_sender);
+            Self::from_parts(state, wake, restore)
+        }
+    }
+
+    fn from_parts(
+        state: Arc<RwLock<CacheState>>,
+        wake: crossbeam_channel::Sender<()>,
+        restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
+    ) -> Self {
         Self {
             state,
             wake,
             restore,
+            #[cfg(target_arch = "wasm32")]
+            dirty_since: parking_lot::Mutex::new(None),
         }
     }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll_flush(&self) {
+        let pending = {
+            let state = self.state.read();
+            state.replace_file || !state.dirty.is_empty() || !state.removed.is_empty()
+        };
+        if !pending {
+            *self.dirty_since.lock() = None;
+            return;
+        }
+
+        let waited = {
+            let mut since = self.dirty_since.lock();
+            if since.is_none() {
+                *since = Some(web_time::Instant::now());
+            }
+            match since.as_ref() {
+                Some(first) => first.elapsed(),
+                None => Duration::ZERO,
+            }
+        };
+        if waited < WEB_FLUSH_DELAY {
+            return;
+        }
+        *self.dirty_since.lock() = None;
+
+        let upserts = {
+            let mut state = self.state.write();
+            state.replace_file = false;
+            state.dirty.clear();
+            state.removed.clear();
+            state
+                .entries
+                .values()
+                .filter_map(encode_object)
+                .collect::<Vec<_>>()
+        };
+
+        let batch = LocalMapBatch {
+            version: CACHE_VERSION,
+            upserts,
+            removed_ids: Vec::new(),
+        };
+        web_store::queue_save_bytes(WEB_RECORD_ID, batch.encode_to_vec());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_flush(&self) {}
 
     pub fn objects(&self) -> Vec<MapObjectInfo> {
         self.state.read().entries.values().cloned().collect()
@@ -107,6 +181,68 @@ impl LocalMapStore {
         let _ = self.wake.try_send(());
         removed
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn spawn_web_loader(
+    state: Arc<RwLock<CacheState>>,
+    restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
+) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let started = web_time::Instant::now();
+        let loaded = match web_store::load(WEB_RECORD_ID).await {
+            Some(bytes) => decode_batch(&bytes),
+            None => HashMap::new(),
+        };
+
+        let mut restored = Vec::with_capacity(loaded.len());
+        {
+            let mut state = state.write();
+            if !state.replace_file {
+                for (uid, info) in loaded {
+                    if !state.entries.contains_key(&uid) && !state.removed.contains(&uid) {
+                        state.entries.insert(uid, info.clone());
+                        restored.push(info);
+                    }
+                }
+            }
+        }
+
+        log::info!(
+            "local map cache ready from IndexedDB objects={} elapsed_ms={}",
+            restored.len(),
+            started.elapsed().as_millis()
+        );
+        let _ = restore.try_send(restored);
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn decode_batch(bytes: &[u8]) -> HashMap<String, MapObjectInfo> {
+    let mut entries = HashMap::new();
+    let batch = match LocalMapBatch::decode(bytes) {
+        Ok(batch) => batch,
+        Err(error) => {
+            log::warn!("Unable to read local map cache: {error}");
+            return entries;
+        }
+    };
+    if batch.version != CACHE_VERSION {
+        log::info!(
+            "discarding local map cache version={} expected={CACHE_VERSION}",
+            batch.version
+        );
+        return entries;
+    }
+    for uid in batch.removed_ids {
+        entries.remove(&uid);
+    }
+    for object in batch.upserts {
+        if let Some(info) = decode_object(object) {
+            entries.insert(info.object_id.clone(), info);
+        }
+    }
+    entries
 }
 
 #[cfg(not(target_arch = "wasm32"))]

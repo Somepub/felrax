@@ -3,6 +3,9 @@ mod identity;
 mod settings;
 mod storage;
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web_store;
+
 pub use groups::Groups;
 pub use identity::Identity;
 pub(crate) use identity::uid_for_public_key;

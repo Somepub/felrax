@@ -90,8 +90,8 @@ pub fn init_platform(
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn init_platform_wasm(config: PlatformConfig) -> Result<PlatformRuntime, String> {
-    let profile_store = load_profile_store_wasm("felrax.profile", config.wasm_storage);
+pub async fn init_platform_wasm(config: PlatformConfig) -> Result<PlatformRuntime, String> {
+    let profile_store = load_profile_store_wasm("felrax.profile", config.wasm_storage).await;
 
     init_platform_with_store(profile_store, config)
 }

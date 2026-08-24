@@ -29,6 +29,7 @@ pub(crate) fn process_runtime_once(
     let network_remaining = drain_network_into_dispatcher(platform);
     let mls_results_remaining = drain_mls_results_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
+    platform.dispatcher.flush_local_store();
 
     let pli_maintenance_due = {
         let last = *shared.last_pli_maintenance.read();

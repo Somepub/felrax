@@ -26,6 +26,9 @@ fn main() -> Result<()> {
         [command] if command == "start" => start_desktop(&workspace),
         [command] if command == "restart" => restart_desktop(&workspace),
         [command] if command == "start-android" => start_android(&workspace),
+        [build, target, options @ ..] if build == "build" && target == "wasm" => {
+            build_wasm(&workspace, options)
+        }
         [plugin, command] if plugin == "plugin" && command == "dev" => {
             plugin_dev(&workspace, "network")
         }
@@ -47,7 +50,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax restart\n  felrax start-android\n  felrax plugin dev [network]\n  felrax plugin android-dev [network]"
+        "Felrax developer commands:\n  felrax start\n  felrax restart\n  felrax start-android\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax plugin dev [network]\n  felrax plugin android-dev [network]"
     );
 }
 
@@ -103,6 +106,27 @@ fn run_desktop(workspace: &Path) -> Result<()> {
             .args(["run", "-p", "felrax-desktop"])
             .current_dir(workspace),
     )
+}
+
+fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
+    let script = workspace.join("crates/felrax-wasm-sdk/build-wasm.sh");
+    if !script.is_file() {
+        bail!("WASM build script not found at {}", script.display());
+    }
+
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("bash");
+        command.arg(&script);
+        command
+    };
+
+    #[cfg(not(windows))]
+    let mut command = Command::new(&script);
+
+    command.args(options).current_dir(workspace);
+    run_step("Building Felrax WASM", &mut command)
+        .with_context(|| format!("WASM build script failed: {}", script.display()))
 }
 
 fn desktop_processes(workspace: &Path) -> Vec<Pid> {

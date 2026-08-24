@@ -59,14 +59,16 @@ pub fn set_compact_ui(compact: bool) {
 }
 
 #[wasm_bindgen]
-pub fn start_map() -> Result<(), JsValue> {
+pub async fn start_map() -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     crate::logging::init();
 
     let _ = init_fonts();
 
     let platform =
-        init_platform_wasm(PlatformConfig::default()).map_err(|err| JsValue::from_str(&err))?;
+        init_platform_wasm(PlatformConfig::default())
+            .await
+            .map_err(|err| JsValue::from_str(&err))?;
 
     let mut tile = RasterTileLayerBuilder::new_osm()
         .build()
