@@ -35,7 +35,9 @@ web-sys = { version = "0.3", features = [
     "Position",
     "Coordinates",
     "PositionError",
+    "CssStyleDeclaration",
     "HtmlCanvasElement",
+    "HtmlElement",
     "CanvasRenderingContext2d",
     "console",
 ] }

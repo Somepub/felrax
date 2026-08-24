@@ -56,18 +56,33 @@ fn print_usage() {
 
 fn find_workspace() -> Result<PathBuf> {
     if let Some(path) = env::var_os("FELRAX_WORKSPACE") {
-        return validate_workspace(PathBuf::from(path));
+        let workspace = validate_workspace(PathBuf::from(path))?;
+        remember_workspace(&workspace);
+        return Ok(workspace);
     }
-    let mut path = env::current_dir().context("failed to read the current directory")?;
+
+    let path = env::current_dir().context("failed to read the current directory")?;
+    if let Some(workspace) = find_workspace_ancestor(path) {
+        remember_workspace(&workspace);
+        return Ok(workspace);
+    }
+
+    if let Some(saved) = saved_workspace()? {
+        return validate_workspace(saved).context(
+            "the saved Felrax workspace is no longer valid; run `felrax start` inside the checkout or set FELRAX_WORKSPACE",
+        );
+    }
+
+    bail!("run this command inside a Felrax checkout once or set FELRAX_WORKSPACE")
+}
+
+fn find_workspace_ancestor(mut path: PathBuf) -> Option<PathBuf> {
     loop {
-        if path.join("Cargo.toml").is_file()
-            && path.join("desktop").is_dir()
-            && path.join("android").is_dir()
-        {
-            return Ok(path);
+        if is_workspace(&path) {
+            return Some(path);
         }
         if !path.pop() {
-            bail!("run this command inside a Felrax checkout or set FELRAX_WORKSPACE");
+            return None;
         }
     }
 }
@@ -76,10 +91,67 @@ fn validate_workspace(path: PathBuf) -> Result<PathBuf> {
     let path = path
         .canonicalize()
         .with_context(|| format!("invalid FELRAX_WORKSPACE: {}", path.display()))?;
-    if !path.join("Cargo.toml").is_file() || !path.join("desktop").is_dir() {
+    if !is_workspace(&path) {
         bail!("{} is not a Felrax workspace", path.display());
     }
     Ok(path)
+}
+
+fn is_workspace(path: &Path) -> bool {
+    path.join("Cargo.toml").is_file()
+        && path.join("desktop").is_dir()
+        && path.join("android").is_dir()
+}
+
+fn workspace_record_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|root| root.join("Felrax").join("dev-workspace"))
+    }
+
+    #[cfg(not(windows))]
+    {
+        env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .map(|root| root.join("felrax").join("dev-workspace"))
+    }
+}
+
+fn saved_workspace() -> Result<Option<PathBuf>> {
+    let Some(record) = workspace_record_path() else {
+        return Ok(None);
+    };
+    if !record.is_file() {
+        return Ok(None);
+    }
+
+    let value = fs::read_to_string(&record)
+        .with_context(|| format!("failed to read saved workspace from {}", record.display()))?;
+    let value = value.trim();
+    Ok((!value.is_empty()).then(|| PathBuf::from(value)))
+}
+
+fn remember_workspace(workspace: &Path) {
+    let Some(record) = workspace_record_path() else {
+        return;
+    };
+    let result = (|| -> Result<()> {
+        if fs::read_to_string(&record).is_ok_and(|saved| Path::new(saved.trim()) == workspace) {
+            return Ok(());
+        }
+        if let Some(parent) = record.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+        }
+        fs::write(&record, workspace.to_string_lossy().as_bytes())
+            .with_context(|| format!("failed to save workspace to {}", record.display()))
+    })();
+    if let Err(error) = result {
+        eprintln!("Warning: could not remember the Felrax workspace: {error:#}");
+    }
 }
 
 fn start_desktop(workspace: &Path) -> Result<()> {
@@ -104,6 +176,7 @@ fn run_desktop(workspace: &Path) -> Result<()> {
     run_checked(
         Command::new("cargo")
             .args(["run", "-p", "felrax-desktop"])
+            .env("FELRAX_WORKSPACE", workspace)
             .current_dir(workspace),
     )
 }
@@ -116,7 +189,7 @@ fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
 
     #[cfg(windows)]
     let mut command = {
-        let mut command = Command::new("bash");
+        let mut command = Command::new(windows_bash()?);
         command.arg(&script);
         command
     };
@@ -127,6 +200,30 @@ fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
     command.args(options).current_dir(workspace);
     run_step("Building Felrax WASM", &mut command)
         .with_context(|| format!("WASM build script failed: {}", script.display()))
+}
+
+#[cfg(windows)]
+fn windows_bash() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|directory| directory.join("bash.exe"))
+        .find(|path| path.is_file())
+    {
+        return Ok(path);
+    }
+
+    let candidates = [
+        env::var_os("ProgramFiles").map(|root| PathBuf::from(root).join("Git/bin/bash.exe")),
+        env::var_os("ProgramFiles(x86)").map(|root| PathBuf::from(root).join("Git/bin/bash.exe")),
+        env::var_os("LOCALAPPDATA")
+            .map(|root| PathBuf::from(root).join("Programs/Git/bin/bash.exe")),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_file())
+        .context("Git Bash is required to build Felrax WASM on Windows")
 }
 
 fn desktop_processes(workspace: &Path) -> Vec<Pid> {

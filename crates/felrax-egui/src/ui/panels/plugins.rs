@@ -57,7 +57,7 @@ impl PluginsPanel {
             }
             if storage.is_plugin_enabled(&plugin.id) {
                 match PluginManager::activate_development(plugin) {
-                    Ok(()) => log::info!("refresh_development activated plugin {}", plugin.id),
+                    Ok(()) => {},
                     Err(error) => log::error!(
                         "Failed to activate development plugin {}: {error}",
                         plugin.id
