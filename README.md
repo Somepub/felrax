@@ -49,6 +49,7 @@ If something missing - add it
 ```shell
 felrax start
 felrax start-android
+felrax build wasm --fast
 felrax plugin dev
 felrax plugin android-dev
 ```
@@ -65,6 +66,12 @@ network plugin and then follows its filtered Logcat output. `start-android`
 builds, installs, and opens the Android host before following host logs.
 Development plugins are enabled automatically. The optional plugin ID currently
 defaults to `network`.
+
+`felrax build wasm` delegates to `crates/felrax-wasm-sdk/build-wasm.sh`, including
+its `wasm-bindgen` generation and output cleanup. Use `--fast` (or `--dev`) for the
+faster-to-compile `wasm-dev` profile; omit it for the optimized `wasm-release`
+profile.
+Add `--opt` to run `wasm-opt` when it is installed.
 
 # Features
 - Tiles switch

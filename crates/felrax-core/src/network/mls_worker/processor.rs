@@ -243,8 +243,8 @@ impl MlsProcessor {
                         "Ignoring echoed local MLS application message={}",
                         short_binary_id(&envelope.transport_uid)
                     ),
-                    Some(mls_rs::error::MlsError::KeyMissing(generation)) => log::trace!(
-                        "Ignoring previously consumed MLS application message={} group={} generation={generation}",
+                    Some(mls_rs::error::MlsError::KeyMissing(generation)) => log::debug!(
+                        "Ignoring MLS application message={} group={} generation={generation}: this device already consumed it, so its ratchet key is gone (expected for replayed history)",
                         short_binary_id(&envelope.transport_uid),
                         display_group_id(group_id)
                     ),
@@ -260,6 +260,11 @@ impl MlsProcessor {
                 return None;
             }
         };
+        self.network.monitor().annotate_inbound_application(
+            &envelope.transport_uid,
+            &content,
+            Some(group_id),
+        );
         if !self
             .replay_guard
             .accept(group_id, application.sender_public_key, content.sequence)

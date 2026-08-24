@@ -135,6 +135,29 @@ impl NetworkMonitor {
         push_event(&mut state, event);
     }
 
+    pub fn annotate_inbound_application(
+        &self,
+        transport_uid: &[u8],
+        content: &ApplicationContent,
+        group_id: Option<GroupId>,
+    ) {
+        let mut state = self.inner.lock();
+        let Some(slot) = state.events.iter().rposition(|event| {
+            event.direction == NetworkDirection::Inbound
+                && event.transport_uid.as_slice() == transport_uid
+        }) else {
+            return;
+        };
+        let mut event = (*state.events[slot]).clone();
+        event.message_type = application_message_type(content);
+        event.protobuf_detail = compact_protobuf_debug(content);
+        if let Some(group_id) = group_id {
+            event.group_id = Some(group_id);
+            event.group_ids = vec![group_id];
+        }
+        state.events[slot] = Arc::new(event);
+    }
+
     pub fn record_invalid_inbound(&self, envelope_bytes: usize, source: NetworkIngressSource) {
         let mut state = self.inner.lock();
         let event = NetworkEvent {

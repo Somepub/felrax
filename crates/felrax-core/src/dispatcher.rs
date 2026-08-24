@@ -186,6 +186,10 @@ impl Dispatcher {
         self.controller.poll_local_restore();
     }
 
+    pub fn flush_local_store(&self) {
+        self.controller.flush_local_store();
+    }
+
     pub fn local_restore_remaining(&self) -> usize {
         self.controller.local_restore_remaining()
     }

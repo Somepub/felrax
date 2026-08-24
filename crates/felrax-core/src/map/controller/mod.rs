@@ -254,6 +254,10 @@ impl MapController {
         !self.local_restore.is_empty()
     }
 
+    pub fn flush_local_store(&self) {
+        self.local_map_store.poll_flush();
+    }
+
     pub fn poll_local_restore(&mut self) {
         let Some(objects) = self.local_map_store.take_restored_objects() else {
             return;
@@ -983,6 +987,13 @@ impl MapController {
                 };
 
                 let group_id = u128::from_be_bytes(group_bytes);
+                if self.profile.read().groups.is_in_group(group_id) {
+                    log::debug!(
+                        "Ignoring discovery invite for a group this device already joined group={}",
+                        display_group_id(group_id)
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
                 let Some(invite_id) = discovery::uuid_string(&invite.invite_id) else {
                     log::warn!("Dropping discovery invite with invalid invite ID");
                     return Ok(ControllerResult::unchanged());
