@@ -3109,8 +3109,10 @@ dependencies = [
 name = "felrax-desktop-webview"
 version = "1.0.0"
 dependencies = [
+ "bindgen",
  "env_logger",
- "felrax-tauri-runtime",
+ "log",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]
@@ -3215,17 +3217,6 @@ dependencies = [
  "tonic-prost",
  "tower-http",
  "uuid",
-]
-
-[[package]]
-name = "felrax-tauri-runtime"
-version = "1.0.0"
-dependencies = [
- "felrax-core",
- "felrax-desktop-sdk",
- "log",
- "serde_json",
- "tauri",
 ]
 
 [[package]]

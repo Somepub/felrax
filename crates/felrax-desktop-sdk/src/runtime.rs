@@ -67,13 +67,13 @@ impl DesktopRuntime {
         })
     }
 
-    pub fn register_javascript_plugin(
+    pub fn register_web_ui(
         &self,
-        plugin_id: impl Into<String>,
+        web_ui_id: impl Into<String>,
         capabilities: impl IntoIterator<Item = String>,
     ) {
         self.plugins
-            .register_trusted_web_plugin(plugin_id, capabilities);
+            .register_trusted_web_plugin(web_ui_id, capabilities);
     }
 
     pub fn request(&self, request: &[u8]) -> Vec<u8> {
@@ -187,11 +187,10 @@ pub unsafe extern "C" fn felrax_runtime_start(
             data_dir: PathBuf::from(data_dir),
             ipc_namespace,
             gps,
-            transport: std::env::var("FELRAX_SERVER_URL")
-                .ok()
-                .map(RestTransport::new)
-                .transpose()?
-                .map(|transport| Box::new(transport) as Box<dyn DesktopTransport>),
+            transport: Some(Box::new(RestTransport::new(
+                std::env::var("FELRAX_SERVER_URL")
+                    .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned()),
+            )?) as Box<dyn DesktopTransport>),
         })
     })();
     match result {
@@ -204,18 +203,18 @@ pub unsafe extern "C" fn felrax_runtime_start(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_runtime_register_javascript_plugin(
+pub unsafe extern "C" fn felrax_runtime_register_web_ui(
     runtime: *mut DesktopRuntime,
-    plugin_id: *const c_char,
+    web_ui_id: *const c_char,
     capabilities_json: *const c_char,
 ) -> bool {
     let result = (|| {
         let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
-        let plugin_id = unsafe { required_string(plugin_id, "plugin_id") }?;
+        let web_ui_id = unsafe { required_string(web_ui_id, "web_ui_id") }?;
         let capabilities_json = unsafe { required_string(capabilities_json, "capabilities_json") }?;
         let capabilities = serde_json::from_str::<Vec<String>>(&capabilities_json)
             .map_err(|error| error.to_string())?;
-        runtime.register_javascript_plugin(plugin_id, capabilities);
+        runtime.register_web_ui(web_ui_id, capabilities);
         Ok::<_, String>(())
     })();
     match result {

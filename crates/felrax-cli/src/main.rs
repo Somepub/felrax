@@ -229,6 +229,12 @@ fn start_webview(workspace: &Path) -> Result<()> {
         return Ok(());
     }
     let project = workspace.join("desktop/tauri-app");
+    run_step(
+        "Building Felrax Desktop SDK",
+        Command::new("cargo")
+            .args(["build", "-p", "felrax-desktop-sdk"])
+            .current_dir(workspace),
+    )?;
     if !project.join("node_modules").is_dir() {
         run_step(
             "Installing the Desktop WebView toolchain",
@@ -242,9 +248,21 @@ fn start_webview(workspace: &Path) -> Result<()> {
         .arg(project.join("node_modules/@tauri-apps/cli/tauri.js"))
         .arg("dev")
         .env("FELRAX_WORKSPACE", workspace)
+        .env("FELRAX_DESKTOP_SDK_LIBRARY", desktop_sdk_library(workspace))
         .current_dir(project);
     configure_development_environment(&mut command);
     run_checked(&mut command)
+}
+
+fn desktop_sdk_library(workspace: &Path) -> PathBuf {
+    let filename = if cfg!(target_os = "windows") {
+        "felrax_desktop_sdk.dll"
+    } else if cfg!(target_os = "macos") {
+        "libfelrax_desktop_sdk.dylib"
+    } else {
+        "libfelrax_desktop_sdk.so"
+    };
+    workspace.join("target/debug").join(filename)
 }
 
 #[cfg(windows)]
