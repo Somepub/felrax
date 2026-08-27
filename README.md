@@ -63,9 +63,15 @@ inside the repository. Without installing, the root-workspace equivalent is
 `felrax start` opens the native desktop application. `felrax start --webview`
 opens the desktop Tauri/WebView host. `felrax start --android` builds, installs,
 and opens the native Android host, while `felrax start --android --webview`
-starts the Android native runtime and the canvas-only Android WebView frontend.
-Run only one desktop frontend at a time because they share the Felrax profile and
-IPC endpoint.
+starts only the Android WebView host. The Android WebView owns a separate profile
+and native runtime in its application process; it does not start the native Android
+application. The desktop Tauri/WebView host likewise uses its own profile and IPC
+namespace, so it can run independently from native Felrax.
+
+Native Android and desktop use the gRPC network plugin. The supplied Android and
+Tauri WebView hosts inject the native REST transport. A third-party host injects
+its own `FelraxTransport`/`DesktopTransport`; hosted JavaScript controls the canvas
+through the Plugin API and never starts a second network transport.
 
 Start the desktop host in one terminal, then use `felrax plugin` in another
 terminal. The plugin command defaults to the `network` development plugin and

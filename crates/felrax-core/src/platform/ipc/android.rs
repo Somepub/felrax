@@ -57,6 +57,28 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_registerTrustedWebUi(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_registerTrustedTransport(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+) -> jboolean {
+    let Ok(plugin_id) = env.get_string(&plugin_id) else {
+        return JNI_FALSE;
+    };
+    let Some(context) = try_get_platform_context() else {
+        return JNI_FALSE;
+    };
+    context.plugins.register_plugin(
+        plugin_id.to_string_lossy(),
+        [capability::NETWORK_TRANSPORT, capability::GROUPS_READ]
+            .into_iter()
+            .map(str::to_owned),
+        None,
+    );
+    JNI_TRUE
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginRequest(
     env: JNIEnv,
     _class: JClass,

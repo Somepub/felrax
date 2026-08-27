@@ -29,10 +29,13 @@ export async function startFelraxRuntime(options = {}) {
     const plugin = await FelraxPlugin.connect(manifest, host);
     const wasm = options.wasm;
     if (wasm && options.startMap !== false) {
+      const initialSnapshot = await getUiSnapshot(plugin);
       globalThis.__felraxCanvasCommand = command => {
-        void plugin.request(command.type, command).catch(error => {
-          console.error("Felrax canvas command failed", error);
-        });
+        void plugin.request(command.type, command)
+          .then(result => wasm.complete_hosted_command(command, result))
+          .catch(error => {
+            console.error("Felrax canvas command failed", error);
+          });
       };
       await wasm.start_hosted_map();
       await plugin.subscribe({
@@ -41,7 +44,7 @@ export async function startFelraxRuntime(options = {}) {
         presence: true,
         discovery: true,
       });
-      let snapshotApplied = false;
+      let snapshotApplied = true;
       const pendingEvents = [];
       let refreshTimer = null;
       const refreshSnapshot = () => {
@@ -66,11 +69,10 @@ export async function startFelraxRuntime(options = {}) {
           refreshSnapshot();
         }
       });
-      const snapshot = await plugin.getUiSnapshot();
-      wasm.apply_hosted_snapshot(snapshot.snapshot);
-      snapshotApplied = true;
+      wasm.apply_hosted_snapshot(initialSnapshot.snapshot);
       pendingEvents.sort((left, right) => left.cursor - right.cursor);
       for (const event of pendingEvents) wasm.apply_hosted_event(event);
+      refreshSnapshot();
     }
     return runtimeHandle("hosted", host.kind ?? "native", true, plugin);
   }
@@ -95,6 +97,19 @@ export async function startFelraxRuntime(options = {}) {
     transport?.stop();
   };
   return handle;
+}
+
+async function getUiSnapshot(plugin) {
+  let error;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      return await plugin.getUiSnapshot();
+    } catch (nextError) {
+      error = nextError;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  throw error ?? new Error("Felrax native UI snapshot is unavailable");
 }
 
 function runtimeHandle(mode, platform, persistent, plugin) {

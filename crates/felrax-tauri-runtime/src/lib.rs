@@ -1,5 +1,5 @@
 use felrax_core::plugin::PluginHost;
-use felrax_desktop_runtime::{DesktopRuntime, DesktopRuntimeConfig};
+use felrax_desktop_sdk::{DesktopRuntime, DesktopRuntimeConfig, DesktopTransport, RestTransport};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tauri::{Manager as _, Runtime, State};
 
@@ -7,6 +7,7 @@ pub struct FelraxTauriConfig {
     pub data_dir: Option<PathBuf>,
     pub ipc_namespace: String,
     pub gps: bool,
+    pub transport: Option<Box<dyn DesktopTransport>>,
 }
 
 impl Default for FelraxTauriConfig {
@@ -15,6 +16,13 @@ impl Default for FelraxTauriConfig {
             data_dir: None,
             ipc_namespace: "webview".to_owned(),
             gps: true,
+            transport: Some(Box::new(
+                RestTransport::new(
+                    std::env::var("FELRAX_SERVER_URL")
+                        .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned()),
+                )
+                .expect("default Felrax REST URL must be valid"),
+            )),
         }
     }
 }
@@ -80,6 +88,7 @@ pub fn configure<R: Runtime>(
                 data_dir,
                 ipc_namespace: config.ipc_namespace.clone(),
                 gps: config.gps,
+                transport: config.transport,
             })
             .map_err(std::io::Error::other)?;
             let plugins = runtime.plugins().clone();

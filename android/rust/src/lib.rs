@@ -1,6 +1,6 @@
 #![cfg(target_os = "android")]
 
-use android_activity::{AndroidApp, MainEvent, PollEvent};
+use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::{
     map::{
@@ -10,7 +10,7 @@ use felrax_core::{
     platform::{
         ime::{init_global, with_ime, AndroidImeContext, AndroidImeEditableHandler},
         init_platform, jni as platform_jni,
-        plugins::android as android_plugins,
+        plugins::{android as android_plugins, PluginManager},
         PlatformConfig,
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
@@ -21,7 +21,13 @@ use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
+use jni::{
+    objects::{JClass, JObject, JString},
+    sys::{jboolean, JNI_FALSE, JNI_TRUE},
+    JNIEnv,
+};
 use log::LevelFilter;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     OnceLock,
@@ -85,16 +91,7 @@ impl AndroidImeEditableHandler for EguiImeHandler {
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
     let startup_started = web_time::Instant::now();
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_tag("felrax-app")
-            .with_max_level(LevelFilter::Debug)
-            .with_filter(
-                android_logger::FilterBuilder::new()
-                    .parse("off,felrax_core=debug,felrax_egui=debug,felrax_android=debug")
-                    .build(),
-            ),
-    );
+    init_android_logger();
 
     log::debug!(
         "Android startup logger ready elapsed={:?}",
@@ -119,7 +116,7 @@ pub fn android_main(app: AndroidApp) {
         return;
     }
 
-    android_plugins::init(&app).expect("Failed to initialize Android plugin JNI");
+    android_plugins::init().expect("Failed to initialize Android plugin JNI");
     log::debug!(
         "Android startup JNI ready elapsed={:?}",
         startup_started.elapsed()
@@ -138,28 +135,11 @@ pub fn android_main(app: AndroidApp) {
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
 
-    let runtime = ensure_android_runtime(&app);
+    let runtime = ensure_android_runtime(&data_dir);
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
         startup_started.elapsed()
     );
-
-    // The WebView host uses the same native runtime, but must not create a
-    // second visible Felrax/egui window.  Keep the NativeActivity alive as a
-    // headless runtime owner while the WebView activity is on screen.
-    if is_headless_runtime_activity() {
-        log::info!("Android headless runtime ready; native UI is disabled");
-        let mut destroyed = false;
-        while !destroyed {
-            app.poll_events(Some(std::time::Duration::from_secs(30)), |event| {
-                if matches!(event, PollEvent::Main(MainEvent::Destroy)) {
-                    destroyed = true;
-                }
-            });
-        }
-        log::info!("Android headless runtime stopped");
-        return;
-    }
 
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
@@ -218,26 +198,15 @@ pub fn android_main(app: AndroidApp) {
         .expect("Couldn't create Android window");
 }
 
-fn is_headless_runtime_activity() -> bool {
-    platform_jni::with_activity(|env, activity| {
-        env.call_method(activity, "isHeadlessRuntime", "()Z", &[])
-            .map(|value| value.z().unwrap_or(false))
-            .map_err(|error| format!("isHeadlessRuntime failed: {error:?}"))
-    })
-    .unwrap_or(false)
-}
-
-fn ensure_android_runtime(app: &AndroidApp) -> RuntimeHandle {
+fn ensure_android_runtime(data_dir: impl AsRef<Path>) -> RuntimeHandle {
     ANDROID_RUNTIME
         .get_or_init(|| {
-            let data_dir = app
-                .internal_data_path()
-                .expect("Android internal data path missing");
+            let data_dir = data_dir.as_ref().to_path_buf();
 
             let tile_cache_dir = data_dir.join("tile_cache");
             std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
 
-            let platform = init_platform(data_dir.clone(), PlatformConfig::default(), app)
+            let platform = init_platform(data_dir.clone(), PlatformConfig::default())
                 .expect("Failed to initialize Android platform");
 
             let map = create_map(tile_cache_dir);
@@ -246,6 +215,63 @@ fn ensure_android_runtime(app: &AndroidApp) -> RuntimeHandle {
                 .expect("Failed to start Android runtime")
         })
         .clone()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_startRuntime(
+    mut env: JNIEnv,
+    _class: JClass,
+    context: JObject,
+    data_dir: JString,
+    activate_embedded_transport: jboolean,
+) -> jboolean {
+    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        init_android_logger();
+        platform_jni::init_from_context(&mut env, context)?;
+        android_plugins::init()?;
+        let data_dir = env
+            .get_string(&data_dir)
+            .map_err(|error| format!("unable to read runtime data directory: {error:?}"))?;
+        let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
+        std::fs::create_dir_all(&data_dir)
+            .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
+        let _ = ensure_android_runtime(data_dir);
+        if activate_embedded_transport == JNI_TRUE {
+            for plugin in PluginManager::discover()
+                .into_iter()
+                .filter(|plugin| plugin.development)
+            {
+                if let Err(error) = PluginManager::activate_development(&plugin) {
+                    log::warn!("Unable to activate embedded plugin {}: {error}", plugin.id);
+                }
+            }
+        }
+        Ok::<_, String>(())
+    }));
+    match started {
+        Ok(Ok(())) => JNI_TRUE,
+        Ok(Err(error)) => {
+            log::error!("Unable to start embedded Felrax runtime: {error}");
+            JNI_FALSE
+        }
+        Err(_) => {
+            log::error!("Embedded Felrax runtime panicked during startup");
+            JNI_FALSE
+        }
+    }
+}
+
+fn init_android_logger() {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_tag("felrax-app")
+            .with_max_level(LevelFilter::Debug)
+            .with_filter(
+                android_logger::FilterBuilder::new()
+                    .parse("off,felrax_core=debug,felrax_egui=debug,felrax_android=debug")
+                    .build(),
+            ),
+    );
 }
 
 fn create_map(tile_cache_dir: std::path::PathBuf) -> Map {
@@ -270,7 +296,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
     let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
-    let self_uid = runtime.profile().read().identity.uid.clone();
+    let profile = runtime.profile();
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -296,7 +322,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
             dispatcher_handle.clone(),
             renderer_handle.clone(),
             core_state.clone(),
-            self_uid,
+            profile,
         )),
     ]
 }

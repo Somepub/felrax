@@ -237,9 +237,10 @@ fn start_webview(workspace: &Path) -> Result<()> {
                 .current_dir(&project),
         )?;
     }
-    let mut command = Command::new(npm_command());
+    let mut command = Command::new("node");
     command
-        .args(["run", "dev"])
+        .arg(project.join("node_modules/@tauri-apps/cli/tauri.js"))
+        .arg("dev")
         .env("FELRAX_WORKSPACE", workspace)
         .current_dir(project);
     configure_development_environment(&mut command);
@@ -467,17 +468,15 @@ fn start_android(workspace: &Path) -> Result<()> {
 
 fn start_android_webview(workspace: &Path) -> Result<()> {
     let android = workspace.join("android");
+    adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
+    adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
+    adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
     run_step(
         "Building and installing Felrax Android WebView",
         gradle(&android).arg(":webview:installDebug"),
     )?;
-    adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
-    adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
-    // Ensure the notification shade is not the focused window after waking
-    // the device; otherwise WebView startup appears as a black screen.
-    adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
     let server_url =
-        env::var_os("FELRAX_SERVER_URL").unwrap_or_else(|| "http://127.0.0.1:8080".into());
+        env::var_os("FELRAX_SERVER_URL").unwrap_or_else(|| "http://212.227.39.208:8080".into());
     if server_url == "http://127.0.0.1:8080" {
         adb_best_effort(workspace, &["reverse", "tcp:8080", "tcp:8080"]);
     }
@@ -681,6 +680,7 @@ fn follow_android_logs(plugin_only: bool) -> Result<()> {
             "ee.felrax.android.webview:V",
             "FelraxWebViewActivity:V",
             "felrax-webview:V",
+            "felrax-transport:V",
             "WebView:V",
             "*:S",
         ]);
@@ -732,6 +732,7 @@ fn copy(source: &Path, target: &Path) -> Result<()> {
 
 fn run_checked(command: &mut Command) -> Result<()> {
     let display = format!("{command:?}");
+    let _console_modes = ConsoleModes::capture();
     let status: ExitStatus = command
         .status()
         .with_context(|| format!("failed to start {display}"))?;
@@ -739,6 +740,51 @@ fn run_checked(command: &mut Command) -> Result<()> {
         bail!("{display} exited with {status}");
     }
     Ok(())
+}
+
+#[cfg(windows)]
+struct ConsoleModes(Vec<(windows_sys::Win32::Foundation::HANDLE, u32)>);
+
+#[cfg(windows)]
+impl ConsoleModes {
+    fn capture() -> Self {
+        use windows_sys::Win32::System::Console::{
+            GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+
+        let mut modes = Vec::with_capacity(2);
+        for standard_handle in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE] {
+            let handle = unsafe { GetStdHandle(standard_handle) };
+            let mut mode = 0;
+            if !handle.is_null() && unsafe { GetConsoleMode(handle, &mut mode) } != 0 {
+                modes.push((handle, mode));
+            }
+        }
+        Self(modes)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ConsoleModes {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Console::SetConsoleMode;
+
+        for (handle, mode) in &self.0 {
+            unsafe {
+                SetConsoleMode(*handle, *mode);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+struct ConsoleModes;
+
+#[cfg(not(windows))]
+impl ConsoleModes {
+    fn capture() -> Self {
+        Self
+    }
 }
 
 fn configure_development_environment(command: &mut Command) {

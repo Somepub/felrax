@@ -4,6 +4,7 @@ use crate::{
         MapClickContext, MapStateHandle, controller::InteractionInput, renderer::RendererHandle,
         web_mercator_to_lat_lon,
     },
+    profile::ProfileHandle,
 };
 use galileo::control::MouseButton;
 use galileo::{
@@ -15,7 +16,7 @@ pub struct SelectionHandler {
     dispatcher: DispatcherHandle,
     renderer: RendererHandle,
     map_state: MapStateHandle,
-    self_uid: String,
+    profile: ProfileHandle,
 }
 
 impl SelectionHandler {
@@ -23,13 +24,13 @@ impl SelectionHandler {
         dispatcher: DispatcherHandle,
         renderer: RendererHandle,
         map_state: MapStateHandle,
-        self_uid: String,
+        profile: ProfileHandle,
     ) -> Self {
         Self {
             dispatcher,
             renderer,
             map_state,
-            self_uid,
+            profile,
         }
     }
 }
@@ -89,8 +90,9 @@ impl UserEventHandler for SelectionHandler {
         );
 
         let uids = {
+            let self_uid = self.profile.read().identity.uid.clone();
             let renderer = self.renderer.read();
-            renderer.features_at_screen_position(map, click.screen_pointer_position, &self.self_uid)
+            renderer.features_at_screen_position(map, click.screen_pointer_position, &self_uid)
         };
 
         if uids.is_empty() {
@@ -141,7 +143,7 @@ pub fn create_selection_handler(
     dispatcher: DispatcherHandle,
     renderer: RendererHandle,
     map_state: MapStateHandle,
-    self_uid: String,
+    profile: ProfileHandle,
 ) -> SelectionHandler {
-    SelectionHandler::new(dispatcher, renderer, map_state, self_uid)
+    SelectionHandler::new(dispatcher, renderer, map_state, profile)
 }

@@ -91,18 +91,6 @@
             />
         </activity>
 
-        <activity
-            android:name=".FelraxRuntimeActivity"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-        >
-            <meta-data
-                android:name="android.app.lib_name"
-                android:value="felrax_android"
-            />
-        </activity>
-
         <service
             android:name=".ipc.FelraxBusService"
             android:enabled="true"

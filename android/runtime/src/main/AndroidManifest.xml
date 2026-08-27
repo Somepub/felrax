@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
@@ -14,32 +11,15 @@
     </queries>
 
     <application>
-        <activity
-            android:name="ee.felrax.android.FelraxRuntimeActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <meta-data
-                android:name="android.app.lib_name"
-                android:value="felrax_android" />
-        </activity>
-
         <service
             android:name="ee.felrax.android.ipc.FelraxBusService"
             android:enabled="true"
             android:exported="false" />
 
         <service
-            android:name="ee.felrax.runtime.FelraxRuntimeService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
             android:name="com.felrax.networkplugin.NetworkPluginService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
             android:stopWithTask="false">
             <intent-filter>
                 <action android:name="ee.felrax.PLUGIN" />

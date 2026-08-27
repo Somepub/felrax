@@ -106,6 +106,7 @@ pub async fn start_hosted_map() -> Result<(), JsValue> {
         PlatformConfig {
             gps: false,
             ipc: false,
+            discovery: false,
             ipc_namespace: "default".to_owned(),
             wasm_storage: WasmProfileStorage::Memory,
         },
@@ -159,7 +160,7 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
     let core_state = handle.map_state();
     let renderer_handle = handle.renderer();
     let dispatcher_handle = handle.dispatcher();
-    let self_uid = handle.profile().read().identity.uid.clone();
+    let profile = handle.profile();
 
     if hosted {
         crate::hosted::install(
@@ -193,7 +194,7 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
             dispatcher_handle,
             renderer_handle,
             core_state,
-            self_uid,
+            profile,
         )),
     ];
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -39,6 +40,72 @@ int32_t felrax_plugin_wait_event(
 );
 
 void felrax_client_close(void* client);
+
+typedef struct DesktopRuntime FelraxRuntime;
+typedef struct FelraxBuffer {
+    uint8_t* data;
+    size_t len;
+} FelraxBuffer;
+
+typedef bool (*FelraxTransportSend)(
+    void* context,
+    const uint8_t* data,
+    size_t len
+);
+
+typedef void (*FelraxTransportStop)(void* context);
+
+typedef enum FelraxTransportSource {
+    FELRAX_TRANSPORT_STREAM = 0,
+    FELRAX_TRANSPORT_HISTORY = 1,
+    FELRAX_TRANSPORT_CACHE = 2,
+    FELRAX_TRANSPORT_CONTROL = 3
+} FelraxTransportSource;
+
+FelraxRuntime* felrax_runtime_start(
+    const char* data_dir,
+    const char* ipc_namespace,
+    bool gps
+);
+
+bool felrax_runtime_register_javascript_plugin(
+    FelraxRuntime* runtime,
+    const char* plugin_id,
+    const char* capabilities_json
+);
+
+bool felrax_runtime_attach_transport(
+    FelraxRuntime* runtime,
+    const char* transport_id,
+    void* context,
+    FelraxTransportSend send,
+    FelraxTransportStop stop
+);
+
+bool felrax_runtime_transport_receive(
+    FelraxRuntime* runtime,
+    const uint8_t* envelope,
+    size_t envelope_len,
+    uint32_t source
+);
+
+void felrax_runtime_detach_transport(FelraxRuntime* runtime);
+
+FelraxBuffer felrax_runtime_request(
+    FelraxRuntime* runtime,
+    const uint8_t* request,
+    size_t request_len
+);
+
+FelraxBuffer felrax_runtime_wait_event(
+    FelraxRuntime* runtime,
+    uint64_t session_id,
+    uint64_t timeout_ms
+);
+
+void felrax_buffer_free(FelraxBuffer buffer);
+const char* felrax_runtime_last_error(void);
+void felrax_runtime_stop(FelraxRuntime* runtime);
 
 #ifdef __cplusplus
 }

@@ -139,16 +139,16 @@ impl PluginHost {
     pub(super) fn decide_nearby_invite(
         &self,
         capabilities: &BTreeSet<String>,
-        request_id: String,
+        invite_request_id: String,
         accepted: bool,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
         let request = discovery::pending_inbound_invites()
             .into_iter()
-            .find(|request| request.request_id == request_id)
+            .find(|request| request.request_id == invite_request_id)
             .ok_or_else(|| plugin_error("inviteNotFound", "invite is no longer pending"))?;
         if accepted {
-            discovery::accept_inbound_invite(&self.profile_store, &request_id)
+            discovery::accept_inbound_invite(&self.profile_store, &invite_request_id)
                 .map_err(|error| plugin_error("invalidInvite", error.to_string()))?;
         } else {
             let profile = self.profile_store.profile();
@@ -159,7 +159,7 @@ impl PluginHost {
                 false,
                 now_seconds(),
             );
-            discovery::take_inbound_invite(&request_id);
+            discovery::take_inbound_invite(&invite_request_id);
         }
         self.refresh_inbound_invites();
         Ok(PluginResult::Accepted)

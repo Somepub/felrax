@@ -34,7 +34,7 @@ afterEvaluate {
             create<MavenPublication>("release") {
                 from(components["release"])
                 groupId = "ee.felrax"
-                artifactId = "felrax-webview-runtime"
+                artifactId = "felrax-android-sdk"
                 version = "1.0.0"
             }
         }
@@ -99,6 +99,7 @@ val buildWebCanvas = tasks.register<Exec>("buildWebCanvas") {
         "run", "build:hosted",
     )
     inputs.dir(webProjectDir.resolve("src"))
+    inputs.dir(webProjectDir.resolve("public"))
     inputs.files(
         webProjectDir.resolve("index.html"), webProjectDir.resolve("package.json"),
         webProjectDir.resolve("package-lock.json"), webProjectDir.resolve("vite.config.js"),

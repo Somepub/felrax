@@ -39,9 +39,12 @@ class NetworkPluginService : Service() {
     override fun onCreate() {
         super.onCreate()
         val networkSettings = getSharedPreferences("felrax.runtime", MODE_PRIVATE)
+        val host = networkSettings.getString("network.host", SERVER_HOST) ?: SERVER_HOST
+        val port = networkSettings.getInt("network.port", SERVER_PORT)
+        Log.i(TAG, "Native network transport starting protocol=gRPC endpoint=$host:$port")
         client = GrpcClient(
-            host = networkSettings.getString("network.host", SERVER_HOST) ?: SERVER_HOST,
-            port = networkSettings.getInt("network.port", SERVER_PORT),
+            host = host,
+            port = port,
             cachePath = File(filesDir, REPLAY_CACHE_FILE).absolutePath,
             listener = ::handleInbound,
             onStreamConnected = { generation ->

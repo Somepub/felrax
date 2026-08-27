@@ -130,7 +130,11 @@ fun registerRustTask(
             embeddedImeDex,
         )
         inputs.dir(repositoryRoot.resolve("android/rust/src"))
-        inputs.dir(repositoryRoot.resolve("crates"))
+        inputs.files(
+            fileTree(repositoryRoot.resolve("crates")) {
+                exclude("felrax-wasm-sdk/pkg/**")
+            }
+        )
         inputs.dir(repositoryRoot.resolve("galileo"))
         outputs.file(
             arm64RustTarget.resolve("$profile/libfelrax_android.so")

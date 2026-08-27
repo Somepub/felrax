@@ -78,7 +78,7 @@ afterEvaluate {
             create<MavenPublication>("release") {
                 from(components["release"])
                 groupId = "ee.felrax"
-                artifactId = "felrax-android-sdk"
+                artifactId = "felrax-android-internal-plugin-api"
                 version = "1.0.0"
             }
         }

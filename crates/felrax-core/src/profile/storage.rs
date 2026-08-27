@@ -75,7 +75,14 @@ impl ProfileStore {
                 serde_json::from_slice::<LocalProfile>(&plaintext)
                     .map_err(|error| format!("Protected profile is invalid: {error}"))
             }) {
-                Ok(profile) => (profile, true),
+                Ok(profile) => {
+                    log::debug!(
+                        "Loaded protected profile callsign={:?} uid={}",
+                        profile.identity.callsign,
+                        profile.identity.uid.chars().take(8).collect::<String>(),
+                    );
+                    (profile, true)
+                }
                 Err(error) => {
                     log::error!(
                         "Unable to unlock protected profile {}; refusing to overwrite it: {}",
@@ -137,7 +144,11 @@ impl ProfileStore {
         });
 
         let mut profile = stored.unwrap_or_else(|| {
-            log::warn!("no stored profile under {key:?}; starting from a fresh identity");
+            if storage == WasmProfileStorage::Memory {
+                log::debug!("starting an ephemeral hosted profile pending the native snapshot");
+            } else {
+                log::warn!("no stored profile under {key:?}; starting from a fresh identity");
+            }
             LocalProfile::default()
         });
         if profile.identity.normalize_uid() {
@@ -164,6 +175,16 @@ impl ProfileStore {
 
     pub fn profile(&self) -> ProfileHandle {
         self.profile.clone()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_persistent(&self) -> bool {
+        true
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn is_persistent(&self) -> bool {
+        !matches!(self.backend, ProfileStoreBackend::Memory)
     }
 
     pub fn data_dir(&self) -> Option<std::path::PathBuf> {

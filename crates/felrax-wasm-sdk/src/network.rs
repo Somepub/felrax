@@ -102,6 +102,11 @@ impl NetworkHandle {
 
 #[wasm_bindgen(js_name = startNetwork)]
 pub async fn start_network(transport: JsValue) -> Result<NetworkHandle, JsValue> {
+    if crate::hosted::is_installed() {
+        return Err(JsValue::from_str(
+            "Hosted Felrax uses the native host transport; startNetwork is only available in a standalone browser",
+        ));
+    }
     let context =
         try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
 

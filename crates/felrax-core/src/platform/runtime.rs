@@ -19,9 +19,6 @@ use crate::platform::ipc;
 #[cfg(target_arch = "wasm32")]
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
-#[cfg(target_os = "android")]
-use android_activity::AndroidApp;
-
 use std::sync::{Arc, OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,6 +28,7 @@ use std::path::Path;
 pub struct PlatformConfig {
     pub gps: bool,
     pub ipc: bool,
+    pub discovery: bool,
     pub ipc_namespace: String,
     #[cfg(target_arch = "wasm32")]
     pub wasm_storage: WasmProfileStorage,
@@ -41,6 +39,7 @@ impl Default for PlatformConfig {
         Self {
             gps: true,
             ipc: true,
+            discovery: true,
             ipc_namespace: "default".to_owned(),
             #[cfg(target_arch = "wasm32")]
             wasm_storage: WasmProfileStorage::LocalStorage,
@@ -80,16 +79,10 @@ pub fn try_get_platform_context() -> Option<PlatformContextHandle> {
 pub fn init_platform(
     profile_dir: impl AsRef<Path>,
     config: PlatformConfig,
-    #[cfg(target_os = "android")] app: &AndroidApp,
 ) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store(profile_dir);
 
-    init_platform_with_store(
-        profile_store,
-        config,
-        #[cfg(target_os = "android")]
-        app,
-    )
+    init_platform_with_store(profile_store, config)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -102,7 +95,6 @@ pub async fn init_platform_wasm(config: PlatformConfig) -> Result<PlatformRuntim
 fn init_platform_with_store(
     profile_store: ProfileStoreHandle,
     config: PlatformConfig,
-    #[cfg(target_os = "android")] app: &AndroidApp,
 ) -> Result<PlatformRuntime, String> {
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
@@ -116,6 +108,7 @@ fn init_platform_with_store(
         dispatcher.handle(),
         network.clone(),
     );
+    plugins.set_local_discovery(config.discovery);
 
     let gps = if config.gps {
         let gps = Arc::new(gps::GpsManager::new(dispatcher.handle()));
@@ -146,7 +139,7 @@ fn init_platform_with_store(
 
         #[cfg(target_os = "android")]
         {
-            gps.start_location_updates(app)?;
+            gps.start_location_updates()?;
             gps.apply_settings(settings.location_enabled, interval_ms, source);
         }
 

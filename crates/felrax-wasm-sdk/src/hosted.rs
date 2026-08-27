@@ -6,7 +6,7 @@ use felrax_core::{
     platform::try_get_platform_context,
     plugin::{
         PluginChatConversation, PluginCommand, PluginEvent, PluginFeature, PluginGroup,
-        PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginUiSnapshot,
+        PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginResult, PluginUiSnapshot,
     },
     profile::ProfileHandle,
 };
@@ -41,6 +41,10 @@ pub(crate) fn install(
             map_state,
         });
     });
+}
+
+pub(crate) fn is_installed() -> bool {
+    HOSTED_STATE.with(|state| state.borrow().is_some())
 }
 
 pub(crate) fn forward_feature(event: FeatureInput) -> Result<(), JsValue> {
@@ -80,6 +84,49 @@ pub(crate) fn forward_command(command: PluginCommand) -> Result<(), JsValue> {
     Ok(())
 }
 
+#[wasm_bindgen(js_name = complete_hosted_command)]
+pub fn complete_command(command: JsValue, result: JsValue) -> Result<(), JsValue> {
+    let command: PluginCommand = serde_wasm_bindgen::from_value(command)
+        .map_err(|error| js_error("invalid completed hosted command", error))?;
+    let result: PluginResult = serde_wasm_bindgen::from_value(result)
+        .map_err(|error| js_error("invalid completed hosted command result", error))?;
+    let (
+        PluginCommand::CreateMapObject { object, .. },
+        PluginResult::MapObject {
+            object: created_object,
+        },
+    ) = (command, result)
+    else {
+        return Ok(());
+    };
+    if object.id != created_object.id {
+        return Err(JsValue::from_str(
+            "completed hosted map-object command returned a different object",
+        ));
+    }
+    let feature = object
+        .to_feature()
+        .map_err(|error| JsValue::from_str(&error.message))?;
+    HOSTED_STATE.with(|state| {
+        let state = state.borrow();
+        let state = state
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("hosted Felrax map is not initialized"))?;
+        if state.profile.read().groups.auto_send_group().is_some() {
+            return Ok(());
+        }
+        let pending = state.map_state.read().pending_feature_shares.clone();
+        if !pending
+            .read()
+            .iter()
+            .any(|queued| queued.uid == feature.uid)
+        {
+            pending.write().push_back(feature);
+        }
+        Ok(())
+    })
+}
+
 #[wasm_bindgen(js_name = apply_hosted_snapshot)]
 pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
     let snapshot: PluginUiSnapshot = serde_wasm_bindgen::from_value(value)
@@ -104,9 +151,7 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
         for device in snapshot.nearby_devices {
             discovery::announce(device);
         }
-        for invite in snapshot.pending_invites {
-            discovery::stage_inbound_invite(invite);
-        }
+        apply_invites(snapshot.pending_invites);
         let snapshot_ids = snapshot
             .map_objects
             .iter()
@@ -126,15 +171,31 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
                 .dispatcher
                 .dispatch_feature(FeatureInput::MirrorRemove { uid });
         }
+        let own_uid = state.profile.read().identity.uid.clone();
         for object in snapshot.map_objects {
             state
                 .dispatcher
                 .dispatch_feature(FeatureInput::MirrorUpsert {
-                    info: map_object_info(object)?,
+                    info: map_object_info(object, &own_uid)?,
                 });
         }
         Ok(())
     })
+}
+
+fn apply_invites(invites: Vec<discovery::NearbyInviteRequest>) {
+    let invite_ids = invites
+        .iter()
+        .map(|invite| invite.request_id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    for request in discovery::pending_inbound_invites() {
+        if !invite_ids.contains(request.request_id.as_str()) {
+            discovery::take_inbound_invite(&request.request_id);
+        }
+    }
+    for invite in invites {
+        discovery::stage_inbound_invite(invite);
+    }
 }
 
 #[wasm_bindgen(js_name = apply_hosted_event)]
@@ -161,10 +222,11 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
             }
             PluginEvent::MapObjectAdded { object, .. }
             | PluginEvent::MapObjectUpdated { object, .. } => {
+                let own_uid = state.profile.read().identity.uid.clone();
                 state
                     .dispatcher
                     .dispatch_feature(FeatureInput::MirrorUpsert {
-                        info: map_object_info(object)?,
+                        info: map_object_info(object, &own_uid)?,
                     });
             }
             PluginEvent::MapObjectRemoved { object, .. } => {
@@ -178,6 +240,9 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
             }
             PluginEvent::NearbyInviteUpdated { invite } => {
                 discovery::stage_inbound_invite(invite);
+            }
+            PluginEvent::NearbyInviteRemoved { request_id } => {
+                discovery::take_inbound_invite(&request_id);
             }
             PluginEvent::UiProfileUpdated { profile } => {
                 let mut local = state.profile.write();
@@ -295,7 +360,7 @@ fn group_from_snapshot(
     }
 }
 
-fn map_object_info(object: PluginMapObject) -> Result<MapObjectInfo, JsValue> {
+fn map_object_info(object: PluginMapObject, own_uid: &str) -> Result<MapObjectInfo, JsValue> {
     let groups = object
         .groups
         .iter()
@@ -317,6 +382,7 @@ fn map_object_info(object: PluginMapObject) -> Result<MapObjectInfo, JsValue> {
             position,
             self_marker,
         } => {
+            let self_marker = self_marker || (object.id == own_uid && object.sender_uid == own_uid);
             let pli = Pli {
                 uid: object.id.clone(),
                 callsign,

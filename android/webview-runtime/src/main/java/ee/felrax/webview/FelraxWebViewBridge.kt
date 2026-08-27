@@ -1,7 +1,9 @@
 package ee.felrax.webview
 
+import android.content.Context
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.view.inputmethod.InputMethodManager
 import ee.felrax.sdk.FelraxBusClient
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -14,11 +16,18 @@ internal class FelraxWebViewBridge(
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor()
     private val subscriptions = ConcurrentHashMap<Long, AutoCloseable>()
+    private val subscriptionListeners = ConcurrentHashMap<Long, (String) -> Unit>()
     private val closed = AtomicBoolean(false)
     @Volatile private var client: FelraxBusClient? = null
+    private var browserSessionId: Long? = null
+    private var nativeSessionId: Long? = null
+    private var connectRequest: JSONObject? = null
 
     fun attach(client: FelraxBusClient) {
         this.client = client
+        executor.execute {
+            if (ensureSession()) restoreSubscriptions()
+        }
         emitStatus("connected")
     }
 
@@ -34,10 +43,7 @@ internal class FelraxWebViewBridge(
         executor.execute {
             try {
                 val request = JSONObject(requestJson)
-                if (request.optString("type") == "connect") {
-                    registerPlugin(request.getString("pluginId"))
-                }
-                val response = requireClient().pluginRequest(requestJson)
+                val response = sendRequest(request)
                 evaluate("__felraxHostResponse", id, response)
             } catch (error: Throwable) {
                 val response = JSONObject()
@@ -62,20 +68,45 @@ internal class FelraxWebViewBridge(
     fun subscribe(sessionId: String) {
         val value = sessionId.toLongOrNull() ?: return
         executor.execute {
-            subscriptions.remove(value)?.close()
-            subscriptions[value] = requireClient().subscribePluginEvents(value) { event ->
-                evaluate("__felraxHostEvent", sessionId, event)
+            if (browserSessionId == value) {
+                subscriptionListeners[value] = { event ->
+                    evaluate("__felraxHostEvent", sessionId, event)
+                }
+                restoreSubscription(value)
             }
         }
     }
 
     @JavascriptInterface
     fun unsubscribe(sessionId: String) {
-        sessionId.toLongOrNull()?.let { subscriptions.remove(it)?.close() }
+        sessionId.toLongOrNull()?.let {
+            subscriptionListeners.remove(it)
+            subscriptions.remove(it)?.close()
+        }
     }
 
     @JavascriptInterface
     fun reportStartupError(message: String) = onError(message)
+
+    @JavascriptInterface
+    fun showKeyboard() {
+        webView.post {
+            webView.isFocusableInTouchMode = true
+            webView.requestFocus()
+            val input = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as? InputMethodManager
+            input?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    @JavascriptInterface
+    fun hideKeyboard() {
+        webView.post {
+            val input = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as? InputMethodManager
+            input?.hideSoftInputFromWindow(webView.windowToken, 0)
+        }
+    }
 
     private fun registerPlugin(pluginId: String) {
         repeat(STARTUP_ATTEMPTS) {
@@ -87,6 +118,88 @@ internal class FelraxWebViewBridge(
 
     private fun requireClient(): FelraxBusClient =
         client ?: error("Felrax native bus is disconnected")
+
+    private fun sendRequest(request: JSONObject): String {
+        if (request.optString("type") == "connect") {
+            registerPlugin(request.getString("pluginId"))
+            val response = requireClient().pluginRequest(request.toString())
+            val envelope = JSONObject(response)
+            if (envelope.optBoolean("ok")) {
+                val sessionId = envelope.getLong("sessionId")
+                browserSessionId = sessionId
+                nativeSessionId = sessionId
+                connectRequest = JSONObject(request.toString())
+                restoreSubscriptions()
+            }
+            return response
+        }
+
+        val browserSession = browserSessionId
+        if (browserSession != null && request.optLong("sessionId", -1L) != browserSession) {
+            return invalidSessionResponse(request)
+        }
+        val response = requireClient().pluginRequest(withNativeSession(request).toString())
+        if (!isInvalidSession(response) || !restoreSession()) return response
+        return requireClient().pluginRequest(withNativeSession(request).toString())
+    }
+
+    private fun withNativeSession(request: JSONObject): JSONObject =
+        JSONObject(request.toString()).apply {
+            nativeSessionId?.let { put("sessionId", it) }
+        }
+
+    private fun restoreSession(): Boolean {
+        val request = connectRequest ?: return false
+        registerPlugin(request.getString("pluginId"))
+        request.put("requestId", "webview-reconnect-${System.nanoTime()}")
+        val response = JSONObject(requireClient().pluginRequest(request.toString()))
+        if (!response.optBoolean("ok")) return false
+        nativeSessionId = response.getLong("sessionId")
+        restoreSubscriptions()
+        return true
+    }
+
+    private fun ensureSession(): Boolean {
+        if (connectRequest == null || nativeSessionId == null) return true
+        val heartbeat = JSONObject()
+            .put("type", "heartbeat")
+            .put("requestId", "webview-session-check-${System.nanoTime()}")
+            .put("sessionId", nativeSessionId)
+        val response = requireClient().pluginRequest(heartbeat.toString())
+        return when {
+            isInvalidSession(response) -> restoreSession()
+            JSONObject(response).optBoolean("ok") -> true
+            else -> false
+        }
+    }
+
+    private fun isInvalidSession(response: String): Boolean = runCatching {
+        val error = JSONObject(response).optJSONObject("error")
+        error?.optString("code") == "invalidSession"
+    }.getOrDefault(false)
+
+    private fun invalidSessionResponse(request: JSONObject): String = JSONObject()
+        .put("ok", false)
+        .put("requestId", request.optString("requestId"))
+        .put(
+            "error",
+            JSONObject()
+                .put("code", "invalidSession")
+                .put("message", "Felrax WebView plugin session was replaced"),
+        )
+        .toString()
+
+    private fun restoreSubscriptions() {
+        subscriptionListeners.keys.toList().forEach(::restoreSubscription)
+    }
+
+    private fun restoreSubscription(browserSession: Long) {
+        val listener = subscriptionListeners[browserSession] ?: return
+        val nativeSession = nativeSessionId ?: return
+        val client = client ?: return
+        subscriptions.remove(browserSession)?.close()
+        subscriptions[browserSession] = client.subscribePluginEvents(nativeSession, listener)
+    }
 
     private fun emitStatus(status: String) {
         webView.post {
@@ -109,6 +222,7 @@ internal class FelraxWebViewBridge(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         detach()
+        subscriptionListeners.clear()
         executor.shutdownNow()
     }
 
