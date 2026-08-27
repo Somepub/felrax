@@ -1,8 +1,12 @@
 package com.felrax.networkplugin
 
 import android.app.Service
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import android.util.Base64
 import android.util.Log
@@ -34,8 +38,10 @@ class NetworkPluginService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        val networkSettings = getSharedPreferences("felrax.runtime", MODE_PRIVATE)
         client = GrpcClient(
-            host = SERVER_HOST,
+            host = networkSettings.getString("network.host", SERVER_HOST) ?: SERVER_HOST,
+            port = networkSettings.getInt("network.port", SERVER_PORT),
             cachePath = File(filesDir, REPLAY_CACHE_FILE).absolutePath,
             listener = ::handleInbound,
             onStreamConnected = { generation ->
@@ -53,9 +59,14 @@ class NetworkPluginService : Service() {
             HEARTBEAT_SECONDS,
             TimeUnit.SECONDS
         )
+    }
+
+    @Synchronized
+    private fun connectHostBus(hostPackage: String) {
+        busConnection?.close()
         busConnection = FelraxBusClient.connect(
             context = this,
-            hostPackage = "ee.felrax.android",
+            hostPackage = hostPackage,
             busHandle = 1L,
             onConnected = { bus ->
                 busClient?.close()
@@ -201,9 +212,14 @@ class NetworkPluginService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onBind(intent: Intent?): IBinder {
+        if (intent?.getBooleanExtra("felrax.plugin.foreground", true) != false) {
+            startNetworkForegroundService()
+        }
         pluginId = intent?.getStringExtra("felrax.plugin.id") ?: "network"
         pluginToken = intent?.getStringExtra("felrax.plugin.token")
-        connectPluginApi()
+        val hostPackage = intent?.getStringExtra("felrax.host.package")
+            ?: "ee.felrax.android"
+        connectHostBus(hostPackage)
         return Binder()
     }
 
@@ -215,14 +231,43 @@ class NetworkPluginService : Service() {
         pluginClient?.close()
         pendingHost.clear()
         maintenance.shutdownNow()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
+    }
+
+    private fun startNetworkForegroundService() {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    NOTIFICATION_CHANNEL,
+                    "Felrax network",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Keeps the Felrax network transport connected"
+                    setShowBadge(false)
+                },
+            )
+        }
+        val notification = Notification.Builder(this, NOTIFICATION_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_upload)
+            .setContentTitle("Felrax network")
+            .setContentText("Network transport is running")
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .build()
+        startForeground(NOTIFICATION_ID, notification)
     }
 
     private companion object {
         const val TAG = "felrax-plugin-network"
         const val SERVER_HOST = "212.227.39.208"
+        const val SERVER_PORT = 50051
         const val HEARTBEAT_SECONDS = 5L
         const val REPLAY_CACHE_FILE = "map-replay.pb"
+        const val NOTIFICATION_CHANNEL = "felrax-network"
+        const val NOTIFICATION_ID = 0x464E
         const val MAX_PENDING_HOST = 4_096
         const val MAX_PENDING_HOST_BYTES = 16L * 1024 * 1024
     }

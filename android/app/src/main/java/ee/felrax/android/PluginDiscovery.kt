@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 
 data class DiscoveredPlugin(
@@ -35,6 +37,8 @@ object PluginDiscovery {
 
     private val connections = mutableMapOf<String, ActivePlugin>()
     private val states = mutableMapOf<String, Int>()
+    private val desiredRunning = mutableMapOf<String, Boolean>()
+    private val restartScheduled = mutableSetOf<String>()
 
     @JvmStatic
     fun discover(ctx: Context): Array<DiscoveredPlugin> {
@@ -42,7 +46,7 @@ object PluginDiscovery {
         val intent = Intent("ee.felrax.PLUGIN")
         val services = pm.queryIntentServices(intent, PackageManager.GET_META_DATA)
 
-        val out = ArrayList<DiscoveredPlugin>(services.size)
+        val out = LinkedHashMap<String, DiscoveredPlugin>(services.size)
         for (ri in services) {
             val si = ri.serviceInfo ?: continue
             val md = si.metaData ?: continue
@@ -54,8 +58,7 @@ object PluginDiscovery {
             val apiVersion = md.getInt("felrax.plugin.apiVersion", 1)
             val development = md.getBoolean("felrax.plugin.development", false)
 
-            out.add(
-                DiscoveredPlugin(
+            val discovered = DiscoveredPlugin(
                     packageName = si.packageName,
                     serviceName = si.name,
                     id = id,
@@ -65,10 +68,13 @@ object PluginDiscovery {
                     capabilities = capabilities,
                     development = development
                 )
-            )
+            val current = out[id]
+            if (current == null || si.packageName == ctx.packageName) {
+                out[id] = discovered
+            }
         }
 
-        return out.toTypedArray()
+        return out.values.toTypedArray()
     }
 
     @JvmStatic
@@ -82,6 +88,7 @@ object PluginDiscovery {
     ): Boolean {
         val key = "$packageName/$serviceName"
         val appCtx = ctx.applicationContext
+        desiredRunning[key] = true
 
         if (connections.containsKey(key)) {
             Log.w(TAG, "Plugin already started: $key")
@@ -94,6 +101,8 @@ object PluginDiscovery {
             .setClassName(packageName, serviceName)
             .putExtra("felrax.plugin.id", pluginId)
             .putExtra("felrax.plugin.token", token)
+            .putExtra("felrax.host.package", appCtx.packageName)
+            .putExtra("felrax.plugin.foreground", packageName != appCtx.packageName)
 
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -144,6 +153,9 @@ object PluginDiscovery {
                 } catch (t: Throwable) {
                     Log.w(TAG, "Failed to release dead plugin binding: $key", t)
                 }
+                if (disconnected) {
+                    scheduleRestart(appCtx, key, packageName, serviceName, pluginId, token)
+                }
             }
 
             override fun onNullBinding(name: ComponentName) {
@@ -188,6 +200,7 @@ object PluginDiscovery {
     fun stop(ctx: Context, packageName: String, serviceName: String): Boolean {
         val key = "$packageName/$serviceName"
         val appCtx = ctx.applicationContext
+        desiredRunning[key] = false
         val active = connections.remove(key) ?: run {
             Log.w(TAG, "Plugin not running: $key")
             return true
@@ -228,6 +241,7 @@ object PluginDiscovery {
         val active = connections.toMap()
         connections.clear()
         active.forEach { (key, plugin) ->
+            desiredRunning[key] = false
             states[plugin.pluginId] = STOPPED
             try {
                 appCtx.unbindService(plugin.connection)
@@ -237,4 +251,27 @@ object PluginDiscovery {
             }
         }
     }
+
+    private fun scheduleRestart(
+        context: Context,
+        key: String,
+        packageName: String,
+        serviceName: String,
+        pluginId: String,
+        token: String,
+    ) {
+        synchronized(this) {
+            if (desiredRunning[key] != true || !restartScheduled.add(key)) return
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            synchronized(this) {
+                restartScheduled.remove(key)
+                if (desiredRunning[key] != true || connections.containsKey(key)) return@postDelayed
+            }
+            Log.i(TAG, "Rebinding plugin after process death: $key")
+            start(context, packageName, serviceName, pluginId, token)
+        }, RESTART_DELAY_MS)
+    }
+
+    private const val RESTART_DELAY_MS = 1_000L
 }

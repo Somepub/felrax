@@ -2,6 +2,8 @@ package ee.felrax.android.ipc
 
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Binder
 import android.os.IBinder
 import ee.felrax.android.PluginNative
 import java.util.concurrent.ConcurrentHashMap
@@ -11,6 +13,11 @@ class FelraxBusService : Service() {
     private val subscriptions = ConcurrentHashMap<IBinder, EventSubscription>()
 
     private val binder = object : IFelraxBus.Stub() {
+        override fun registerTrustedWebUi(busHandle: Long, pluginId: String): Boolean {
+            if (!PluginNative.isReady() || !callerHasHostSignature()) return false
+            return PluginNative.registerTrustedWebUi(pluginId)
+        }
+
         override fun sendPluginRequest(busHandle: Long, request: ByteArray): ByteArray {
             if (!PluginNative.isReady()) return ByteArray(0)
             return PluginNative.pluginRequest(busHandle, request)
@@ -47,6 +54,10 @@ class FelraxBusService : Service() {
             subscriptions.remove(callback.asBinder())?.close()
         }
     }
+
+    private fun callerHasHostSignature(): Boolean =
+        packageManager.checkSignatures(applicationInfo.uid, Binder.getCallingUid()) ==
+            PackageManager.SIGNATURE_MATCH
 
     override fun onBind(intent: Intent): IBinder = binder
 

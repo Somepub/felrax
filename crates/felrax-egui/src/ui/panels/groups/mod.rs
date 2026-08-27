@@ -18,8 +18,9 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
-use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId, discovery};
-use felrax_core::profile::{LocalProfile, ProfileStoreHandle};
+use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId, discovery, display_group_id};
+use felrax_core::plugin::PluginCommand;
+use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
 use members::*;
 use std::{cell::Cell, collections::BTreeSet};
 
@@ -165,6 +166,7 @@ impl GroupsPanel {
             ..
         } = &mut *profile;
         let identity = stored_identity.clone();
+        let hosted_groups_before = self.profile_store.is_hosted_view().then(|| groups.clone());
 
         if let Some(group_id) = self.member_group_id {
             if let Some(group) = groups
@@ -178,6 +180,16 @@ impl GroupsPanel {
                 match action {
                     MemberViewAction::Back => self.member_group_id = None,
                     MemberViewAction::Remove(device_id) => {
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::RemoveGroupMember {
+                                    id: display_group_id(group.id),
+                                    device_id,
+                                },
+                            );
+                            drop(profile);
+                            return;
+                        }
                         match felrax_core::group::mls::prepare_remove_member(
                             stored_identity,
                             group.id,
@@ -210,6 +222,20 @@ impl GroupsPanel {
                         }
                     }
                     MemberViewAction::Invite(device) => {
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::InviteGroupMember {
+                                    id: display_group_id(group.id),
+                                    device_id: device.device_id.clone(),
+                                },
+                            );
+                            toasts.add(Toast::success(format!(
+                                "Secure invite requested from {}",
+                                device.display_name
+                            )));
+                            drop(profile);
+                            return;
+                        }
                         felrax_core::group::discovery::begin_key_package_request(
                             stored_identity,
                             device.clone(),
@@ -225,7 +251,7 @@ impl GroupsPanel {
                 }
                 drop(profile);
                 if profile_changed {
-                    self.profile_store.save();
+                    finish_group_changes(&self.profile_store, hosted_groups_before);
                 }
                 return;
             }
@@ -254,6 +280,17 @@ impl GroupsPanel {
                     Some(true) => {
                         let request_id = invite.request_id.clone();
                         drop(profile);
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::DecideNearbyInvite {
+                                    request_id,
+                                    accepted: true,
+                                },
+                            );
+                            self.join_error = None;
+                            self.tab = GroupTab::List;
+                            return;
+                        }
                         match discovery::accept_inbound_invite(&self.profile_store, &request_id) {
                             Ok(_) => {
                                 self.join_error = None;
@@ -267,6 +304,15 @@ impl GroupsPanel {
                         return;
                     }
                     Some(false) => {
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::DecideNearbyInvite {
+                                    request_id: invite.request_id.clone(),
+                                    accepted: false,
+                                },
+                            );
+                            continue;
+                        }
                         discovery::publish_invite_decision(
                             &identity,
                             &invite.invite_id,
@@ -284,7 +330,7 @@ impl GroupsPanel {
 
         if changed {
             drop(profile);
-            self.profile_store.save();
+            finish_group_changes(&self.profile_store, hosted_groups_before);
             return;
         }
 
@@ -408,6 +454,24 @@ impl GroupsPanel {
                     .into_iter()
                     .filter(|device| self.new_group_member_ids.contains(&device.device_id))
                     .collect::<Vec<_>>();
+                if self.profile_store.is_hosted_view() {
+                    self.profile_store.forward_hosted_command(
+                        PluginCommand::CreateGroupWithMembers {
+                            name: trimmed,
+                            device_ids: selected_devices
+                                .into_iter()
+                                .map(|device| device.device_id)
+                                .collect(),
+                        },
+                    );
+                    self.new_group_member_ids.clear();
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(new_name_id, String::new());
+                    });
+                    self.tab = GroupTab::List;
+                    drop(profile);
+                    return;
+                }
                 let group_id = match groups.add(&trimmed, stored_identity) {
                     Ok(group_id) => group_id,
                     Err(error) => {
@@ -437,7 +501,7 @@ impl GroupsPanel {
 
             if changed {
                 drop(profile);
-                self.profile_store.save();
+                finish_group_changes(&self.profile_store, hosted_groups_before);
             }
             return;
         }
@@ -622,7 +686,40 @@ impl GroupsPanel {
 
         if changed {
             drop(profile);
-            self.profile_store.save();
+            finish_group_changes(&self.profile_store, hosted_groups_before);
+        }
+    }
+}
+
+fn finish_group_changes(profile_store: &ProfileStoreHandle, before: Option<Groups>) {
+    let Some(before) = before else {
+        profile_store.save();
+        return;
+    };
+    let profile = profile_store.profile();
+    let profile = profile.read();
+    for old in before.entries.values() {
+        if !profile.groups.is_in_group(old.id) {
+            profile_store.forward_hosted_command(PluginCommand::RemoveGroup {
+                id: display_group_id(old.id),
+            });
+        }
+    }
+    for group in profile.groups.entries.values() {
+        let Some(old) = before.entries.values().find(|old| old.id == group.id) else {
+            continue;
+        };
+        if old != group {
+            profile_store.forward_hosted_command(PluginCommand::UpdateGroup {
+                id: display_group_id(group.id),
+                name: (old.name != group.name).then(|| group.name.clone()),
+                enabled: (old.enabled != group.enabled).then_some(group.enabled),
+                send: (old.send != group.send).then_some(group.send),
+                receive: (old.receive != group.receive).then_some(group.receive),
+                auto_send: (old.auto_send != group.auto_send).then_some(group.auto_send),
+                location_send: (old.location_send != group.location_send)
+                    .then_some(group.location_send),
+            });
         }
     }
 }

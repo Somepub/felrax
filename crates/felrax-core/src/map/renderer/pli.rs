@@ -185,7 +185,7 @@ impl PliRenderer {
         let layer = layer.read();
         let marker_size = MapSymbolSize::PliMarker.points() as f64;
         let hit_radius = if crate::platform::ui_profile::compact_ui() {
-            (marker_size * 0.75).max(16.0)
+            (marker_size * 2.0).max(24.0)
         } else {
             (marker_size * 2.0).max(18.0)
         };
@@ -214,7 +214,7 @@ impl PliRenderer {
             let label_height = label_size * 1.5;
             let label_offset = marker_size * 2.0 + (marker_size * 0.15).clamp(2.0, 10.0);
             let label_hit_padding = if crate::platform::ui_profile::compact_ui() {
-                2.0
+                10.0
             } else {
                 8.0
             };

@@ -404,7 +404,8 @@ impl MapRenderer {
             );
             return hits;
         };
-        let geometry_tolerance = map.view().resolution() * 12.0;
+        let compact = crate::platform::ui_profile::compact_ui();
+        let geometry_tolerance = map.view().resolution() * if compact { 18.0 } else { 12.0 };
 
         if self.object_layer_visible(map, MapObjectLayer::Drawings)
             && let Some(draw_layer) = self.layers.get_draw_layer()
@@ -431,7 +432,8 @@ impl MapRenderer {
                     .filter_map(|corner| map.view().map_to_screen(*corner))
                     .collect::<Vec<_>>();
                 if screen_corners.len() == 4
-                    && distance_to_screen_polygon(screen_position, &screen_corners) <= 10.0
+                    && distance_to_screen_polygon(screen_position, &screen_corners)
+                        <= if compact { 16.0 } else { 10.0 }
                     && let Some(uid) = self.feature_uid(feature_id)
                     && !hits.contains(&uid)
                 {
@@ -459,7 +461,7 @@ impl MapRenderer {
                     ShapeStyle::Point {
                         diameter_points, ..
                     } => {
-                        let radius = diameter_points * 0.5 + 10.0;
+                        let radius = diameter_points * 0.5 + if compact { 14.0 } else { 10.0 };
                         screen_distance(screen_position, anchor) - radius
                     }
                     ShapeStyle::ScreenImage {
@@ -471,15 +473,18 @@ impl MapRenderer {
                         let height = size_px.height() as f64 / dpi;
                         let left = anchor.x() - image_anchor.dx() as f64 * width;
                         let top = anchor.y() - image_anchor.dy() as f64 * height;
+                        let padding = if compact { 14.0 } else { 8.0 };
                         distance_to_screen_rect(
                             screen_position,
-                            left - 8.0,
-                            top - 8.0,
-                            left + width + 8.0,
-                            top + height + 8.0,
+                            left - padding,
+                            top - padding,
+                            left + width + padding,
+                            top + height + padding,
                         )
                     }
-                    _ => screen_distance(screen_position, anchor) - 12.0,
+                    _ => {
+                        screen_distance(screen_position, anchor) - if compact { 18.0 } else { 12.0 }
+                    }
                 };
 
                 if distance <= 0.0

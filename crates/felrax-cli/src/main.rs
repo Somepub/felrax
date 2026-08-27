@@ -24,23 +24,12 @@ fn main() -> Result<()> {
     let workspace = find_workspace()?;
     match args.as_slice() {
         [command] if command == "start" => start_desktop(&workspace),
+        [command, options @ ..] if command == "start" => start_selected(&workspace, options),
         [command] if command == "restart" => restart_desktop(&workspace),
-        [command] if command == "start-android" => start_android(&workspace),
         [build, target, options @ ..] if build == "build" && target == "wasm" => {
             build_wasm(&workspace, options)
         }
-        [plugin, command] if plugin == "plugin" && command == "dev" => {
-            plugin_dev(&workspace, "network")
-        }
-        [plugin, command, id] if plugin == "plugin" && command == "dev" => {
-            plugin_dev(&workspace, id)
-        }
-        [plugin, command] if plugin == "plugin" && command == "android-dev" => {
-            plugin_android_dev(&workspace, "network")
-        }
-        [plugin, command, id] if plugin == "plugin" && command == "android-dev" => {
-            plugin_android_dev(&workspace, id)
-        }
+        [plugin, options @ ..] if plugin == "plugin" => start_plugin(&workspace, options),
         _ => {
             print_usage();
             bail!("unknown or incomplete command")
@@ -50,8 +39,56 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax restart\n  felrax start-android\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax plugin dev [network]\n  felrax plugin android-dev [network]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
+}
+
+fn start_selected(workspace: &Path, options: &[String]) -> Result<()> {
+    let android = options
+        .iter()
+        .filter(|option| option.as_str() == "--android")
+        .count();
+    let webview = options
+        .iter()
+        .filter(|option| option.as_str() == "--webview")
+        .count();
+    if android > 1
+        || webview > 1
+        || options
+            .iter()
+            .any(|option| option.as_str() != "--android" && option.as_str() != "--webview")
+    {
+        bail!("usage: felrax start [--android] [--webview]");
+    }
+    match (android == 1, webview == 1) {
+        (false, false) => start_desktop(workspace),
+        (false, true) => start_webview(workspace),
+        (true, false) => start_android(workspace),
+        (true, true) => start_android_webview(workspace),
+    }
+}
+
+fn start_plugin(workspace: &Path, options: &[String]) -> Result<()> {
+    let mut id = "network";
+    let mut android = false;
+    let mut webview = false;
+    for option in options {
+        match option.as_str() {
+            "--android" => android = true,
+            "--webview" => webview = true,
+            "--desktop" => {}
+            value if !value.starts_with('-') && id == "network" => id = value,
+            _ => bail!("usage: felrax plugin [network] [--desktop|--webview|--android]"),
+        }
+    }
+    if android && webview {
+        bail!("choose only one plugin target: --desktop, --webview, or --android");
+    }
+    if android {
+        plugin_android_dev(workspace, id)
+    } else {
+        plugin_dev(workspace, id, webview)
+    }
 }
 
 fn find_workspace() -> Result<PathBuf> {
@@ -155,7 +192,7 @@ fn remember_workspace(workspace: &Path) {
 }
 
 fn start_desktop(workspace: &Path) -> Result<()> {
-    let running = desktop_processes(workspace);
+    let running = native_desktop_processes(workspace);
     if !running.is_empty() {
         println!(
             "Felrax Desktop is already running (PID {}). Use `felrax restart` to rebuild and restart it.",
@@ -173,12 +210,50 @@ fn restart_desktop(workspace: &Path) -> Result<()> {
 }
 
 fn run_desktop(workspace: &Path) -> Result<()> {
-    run_checked(
-        Command::new("cargo")
-            .args(["run", "-p", "felrax-desktop"])
-            .env("FELRAX_WORKSPACE", workspace)
-            .current_dir(workspace),
-    )
+    let mut command = Command::new("cargo");
+    command
+        .args(["run", "-p", "felrax-desktop"])
+        .env("FELRAX_WORKSPACE", workspace)
+        .current_dir(workspace);
+    configure_development_environment(&mut command);
+    run_checked(&mut command)
+}
+
+fn start_webview(workspace: &Path) -> Result<()> {
+    let running = desktop_webview_processes(workspace);
+    if !running.is_empty() {
+        println!(
+            "A Felrax Desktop frontend is already running (PID {}). Stop it before starting the WebView frontend.",
+            display_pids(&running)
+        );
+        return Ok(());
+    }
+    let project = workspace.join("desktop/tauri-app");
+    if !project.join("node_modules").is_dir() {
+        run_step(
+            "Installing the Desktop WebView toolchain",
+            Command::new(npm_command())
+                .arg("install")
+                .current_dir(&project),
+        )?;
+    }
+    let mut command = Command::new(npm_command());
+    command
+        .args(["run", "dev"])
+        .env("FELRAX_WORKSPACE", workspace)
+        .current_dir(project);
+    configure_development_environment(&mut command);
+    run_checked(&mut command)
+}
+
+#[cfg(windows)]
+fn npm_command() -> &'static str {
+    "npm.cmd"
+}
+
+#[cfg(not(windows))]
+fn npm_command() -> &'static str {
+    "npm"
 }
 
 fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
@@ -227,25 +302,49 @@ fn windows_bash() -> Result<PathBuf> {
 }
 
 fn desktop_processes(workspace: &Path) -> Vec<Pid> {
-    let executable = workspace
+    let mut running = native_desktop_processes(workspace);
+    running.extend(desktop_webview_processes(workspace));
+    running
+}
+
+fn native_desktop_processes(workspace: &Path) -> Vec<Pid> {
+    let native = workspace
         .join("target/debug")
         .join(format!("felrax-desktop{}", env::consts::EXE_SUFFIX));
-    processes_for_executables([executable])
+    processes_for_executables([native])
+}
+
+fn desktop_webview_processes(workspace: &Path) -> Vec<Pid> {
+    let workspace_target = workspace
+        .join("target/debug")
+        .join(format!("felrax-desktop-webview{}", env::consts::EXE_SUFFIX));
+    let project_target = workspace
+        .join("desktop/tauri-app/src-tauri/target/debug")
+        .join(format!("felrax-desktop-webview{}", env::consts::EXE_SUFFIX));
+    processes_for_executables([workspace_target, project_target])
 }
 
 fn plugin_processes(workspace: &Path) -> Vec<Pid> {
-    let root = workspace.join("desktop/.dev/plugins");
-    let executables = fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| fs::read_dir(entry.path()).ok())
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| is_executable(path))
-        .collect::<Vec<_>>();
-    processes_for_executables(executables)
+    let mut running = plugin_processes_for_target(workspace, false);
+    running.extend(plugin_processes_for_target(workspace, true));
+    running
+}
+
+fn plugin_processes_for_target(workspace: &Path, webview: bool) -> Vec<Pid> {
+    let target = plugin_target_dir(workspace, webview);
+    let executable = target.join(format!(
+        "felrax-desktop-network-plugin{}",
+        env::consts::EXE_SUFFIX
+    ));
+    processes_for_executables([executable])
+}
+
+fn plugin_target_dir(workspace: &Path, webview: bool) -> PathBuf {
+    workspace.join(if webview {
+        "desktop/.dev/webview-plugins/network"
+    } else {
+        "desktop/.dev/plugins/network"
+    })
 }
 
 fn processes_for_executables(executables: impl IntoIterator<Item = PathBuf>) -> Vec<Pid> {
@@ -265,18 +364,6 @@ fn processes_for_executables(executables: impl IntoIterator<Item = PathBuf>) -> 
                 .map(|_| *pid)
         })
         .collect()
-}
-
-fn is_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    if cfg!(target_os = "windows") {
-        path.extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
-    } else {
-        path.extension().is_none()
-    }
 }
 
 fn comparable_path(path: &Path) -> String {
@@ -336,15 +423,15 @@ fn stop_workspace_instances(workspace: &Path) -> Result<()> {
     Ok(())
 }
 
-fn stop_plugin_instances(workspace: &Path) -> Result<()> {
-    let running = plugin_processes(workspace);
+fn stop_plugin_instances(workspace: &Path, webview: bool) -> Result<()> {
+    let running = plugin_processes_for_target(workspace, webview);
     if running.is_empty() {
         return Ok(());
     }
     println!("Stopping the previous development plugin...");
     stop_processes(&running)?;
     let started = Instant::now();
-    while !plugin_processes(workspace).is_empty() {
+    while !plugin_processes_for_target(workspace, webview).is_empty() {
         if started.elapsed() >= Duration::from_secs(5) {
             bail!("development plugin did not stop within 5 seconds");
         }
@@ -375,6 +462,39 @@ fn start_android(workspace: &Path) -> Result<()> {
             .current_dir(workspace),
     )?;
     wait_for_android_ui(workspace)?;
+    follow_android_logs(false)
+}
+
+fn start_android_webview(workspace: &Path) -> Result<()> {
+    let android = workspace.join("android");
+    run_step(
+        "Building and installing Felrax Android WebView",
+        gradle(&android).arg(":webview:installDebug"),
+    )?;
+    adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
+    adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
+    // Ensure the notification shade is not the focused window after waking
+    // the device; otherwise WebView startup appears as a black screen.
+    adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
+    let server_url =
+        env::var_os("FELRAX_SERVER_URL").unwrap_or_else(|| "http://127.0.0.1:8080".into());
+    if server_url == "http://127.0.0.1:8080" {
+        adb_best_effort(workspace, &["reverse", "tcp:8080", "tcp:8080"]);
+    }
+    let mut launch = Command::new("adb");
+    launch.args([
+        "shell",
+        "am",
+        "start",
+        "-W",
+        "-n",
+        "ee.felrax.android.webview/.FelraxWebViewActivity",
+    ]);
+    launch.arg("--es").arg("felrax.serverUrl").arg(server_url);
+    run_step(
+        "Starting standalone Felrax Android WebView",
+        launch.current_dir(workspace),
+    )?;
     follow_android_logs(false)
 }
 
@@ -425,13 +545,18 @@ fn wait_for_android_ui(workspace: &Path) -> Result<()> {
     )
 }
 
-fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
+fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
     if id != "network" {
         bail!("unknown workspace desktop plugin '{id}'");
     }
-    if desktop_processes(workspace).is_empty() {
+    let frontend = if webview {
+        desktop_webview_processes(workspace)
+    } else {
+        native_desktop_processes(workspace)
+    };
+    if frontend.is_empty() {
         bail!(
-            "Felrax Desktop is not running; start it in another terminal with `felrax start`, then run this command again"
+            "the selected Felrax Desktop frontend is not running; start it in another terminal, then run this command again"
         );
     }
     run_step(
@@ -447,10 +572,10 @@ fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
             .current_dir(workspace),
     )?;
 
-    stop_plugin_instances(workspace)?;
+    stop_plugin_instances(workspace, webview)?;
 
     let source = workspace.join("desktop/plugins/felrax-desktop-network-plugin");
-    let target = workspace.join("desktop/.dev/plugins/network");
+    let target = plugin_target_dir(workspace, webview);
     let debug = workspace.join("target/debug");
     fs::create_dir_all(&target)
         .with_context(|| format!("failed to create {}", target.display()))?;
@@ -491,7 +616,12 @@ fn plugin_dev(workspace: &Path, id: &str) -> Result<()> {
     command
         .env("FELRAX_PLUGIN_ID", id)
         .env("FELRAX_PLUGIN_TOKEN", format!("felrax-development-v1:{id}"))
+        .env(
+            "FELRAX_IPC_NAMESPACE",
+            if webview { "webview" } else { "default" },
+        )
         .current_dir(&target);
+    configure_development_environment(&mut command);
 
     #[cfg(target_os = "linux")]
     {
@@ -546,6 +676,12 @@ fn follow_android_logs(plugin_only: bool) -> Result<()> {
             "felrax-camperm:V",
             "felrax-hwdec:V",
             "felrax_task_watch:V",
+            "felrax-plugin-network:V",
+            "felrax-sdk:V",
+            "ee.felrax.android.webview:V",
+            "FelraxWebViewActivity:V",
+            "felrax-webview:V",
+            "WebView:V",
             "*:S",
         ]);
     }
@@ -603,6 +739,18 @@ fn run_checked(command: &mut Command) -> Result<()> {
         bail!("{display} exited with {status}");
     }
     Ok(())
+}
+
+fn configure_development_environment(command: &mut Command) {
+    if env::var_os("RUST_LOG").is_none() {
+        command.env(
+            "RUST_LOG",
+            "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,felrax_desktop_webview=debug",
+        );
+    }
+    if env::var_os("RUST_BACKTRACE").is_none() {
+        command.env("RUST_BACKTRACE", "1");
+    }
 }
 
 fn run_step(label: &str, command: &mut Command) -> Result<()> {

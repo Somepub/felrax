@@ -1,0 +1,355 @@
+use felrax_core::{
+    dispatcher::DispatcherHandle,
+    felrax_message::{Pli, Point},
+    group::{Group, GroupId, discovery},
+    map::{FeatureInput, MapObjectInfo, MapStateHandle},
+    platform::try_get_platform_context,
+    plugin::{
+        PluginChatConversation, PluginCommand, PluginEvent, PluginFeature, PluginGroup,
+        PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginUiSnapshot,
+    },
+    profile::ProfileHandle,
+};
+use std::{cell::RefCell, collections::BTreeMap};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = globalThis, js_name = __felraxCanvasCommand)]
+    fn send_canvas_command(command: JsValue);
+}
+
+thread_local! {
+    static HOSTED_STATE: RefCell<Option<HostedState>> = const { RefCell::new(None) };
+}
+
+struct HostedState {
+    dispatcher: DispatcherHandle,
+    profile: ProfileHandle,
+    map_state: MapStateHandle,
+}
+
+pub(crate) fn install(
+    dispatcher: DispatcherHandle,
+    profile: ProfileHandle,
+    map_state: MapStateHandle,
+) {
+    HOSTED_STATE.with(|state| {
+        *state.borrow_mut() = Some(HostedState {
+            dispatcher,
+            profile,
+            map_state,
+        });
+    });
+}
+
+pub(crate) fn forward_feature(event: FeatureInput) -> Result<(), JsValue> {
+    let command = match event {
+        FeatureInput::Add { feature } | FeatureInput::AddPlugin { feature, .. } => {
+            PluginCommand::CreateMapObject {
+                object: PluginFeature::from_feature(&feature)
+                    .map_err(|error| JsValue::from_str(&error.message))?,
+                persistence: PluginObjectPersistence::Persistent,
+            }
+        }
+        FeatureInput::Update { feature } => PluginCommand::UpdateMapObject {
+            object: PluginFeature::from_feature(&feature)
+                .map_err(|error| JsValue::from_str(&error.message))?,
+            expected_revision: None,
+        },
+        FeatureInput::Share { uid, groups, .. } => PluginCommand::PublishMapObject {
+            id: uid,
+            groups: groups
+                .into_iter()
+                .map(felrax_core::group::display_group_id)
+                .collect(),
+        },
+        FeatureInput::Remove { uid } => PluginCommand::RemoveMapObject {
+            id: uid,
+            expected_revision: None,
+        },
+        FeatureInput::MirrorUpsert { .. } | FeatureInput::MirrorRemove { .. } => return Ok(()),
+    };
+    forward_command(command)
+}
+
+pub(crate) fn forward_command(command: PluginCommand) -> Result<(), JsValue> {
+    let value = serde_wasm_bindgen::to_value(&command)
+        .map_err(|error| js_error("unable to encode hosted canvas command", error))?;
+    send_canvas_command(value);
+    Ok(())
+}
+
+#[wasm_bindgen(js_name = apply_hosted_snapshot)]
+pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
+    let snapshot: PluginUiSnapshot = serde_wasm_bindgen::from_value(value)
+        .map_err(|error| js_error("invalid native UI snapshot", error))?;
+    HOSTED_STATE.with(|state| {
+        let state = state.borrow();
+        let state = state
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("hosted Felrax map is not initialized"))?;
+        apply_identity_and_groups(&state.profile, &snapshot);
+        apply_chats(&state.map_state, snapshot.chats);
+        if let Some(platform) = try_get_platform_context() {
+            platform
+                .network
+                .monitor()
+                .replace_wire_snapshot(snapshot.network_monitor);
+            platform
+                .plugins
+                .set_hosted_managed_plugins(snapshot.plugins);
+        }
+
+        for device in snapshot.nearby_devices {
+            discovery::announce(device);
+        }
+        for invite in snapshot.pending_invites {
+            discovery::stage_inbound_invite(invite);
+        }
+        let snapshot_ids = snapshot
+            .map_objects
+            .iter()
+            .map(|object| object.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let stale_ids = state
+            .map_state
+            .read()
+            .object_info
+            .read()
+            .all()
+            .filter(|info| !snapshot_ids.contains(info.object_id.as_str()))
+            .map(|info| info.object_id.clone())
+            .collect::<Vec<_>>();
+        for uid in stale_ids {
+            state
+                .dispatcher
+                .dispatch_feature(FeatureInput::MirrorRemove { uid });
+        }
+        for object in snapshot.map_objects {
+            state
+                .dispatcher
+                .dispatch_feature(FeatureInput::MirrorUpsert {
+                    info: map_object_info(object)?,
+                });
+        }
+        Ok(())
+    })
+}
+
+#[wasm_bindgen(js_name = apply_hosted_event)]
+pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
+    let event: felrax_core::plugin::PluginEventEnvelope = serde_wasm_bindgen::from_value(value)
+        .map_err(|error| js_error("invalid native UI event", error))?;
+    HOSTED_STATE.with(|state| {
+        let state = state.borrow();
+        let state = state
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("hosted Felrax map is not initialized"))?;
+        match event.event {
+            PluginEvent::GroupAdded { group, .. } | PluginEvent::GroupUpdated { group, .. } => {
+                upsert_group(&state.profile, group, Vec::new())?;
+            }
+            PluginEvent::GroupRemoved { group, .. } => {
+                let id = parse_group_id(&group.id)?;
+                state
+                    .profile
+                    .write()
+                    .groups
+                    .entries
+                    .retain(|_, candidate| candidate.id != id);
+            }
+            PluginEvent::MapObjectAdded { object, .. }
+            | PluginEvent::MapObjectUpdated { object, .. } => {
+                state
+                    .dispatcher
+                    .dispatch_feature(FeatureInput::MirrorUpsert {
+                        info: map_object_info(object)?,
+                    });
+            }
+            PluginEvent::MapObjectRemoved { object, .. } => {
+                state
+                    .dispatcher
+                    .dispatch_feature(FeatureInput::MirrorRemove { uid: object.id });
+            }
+            PluginEvent::NearbyDeviceUpdated { device } => discovery::announce(device),
+            PluginEvent::NearbyDeviceRemoved { discovery_id } => {
+                discovery::remove(&discovery_id);
+            }
+            PluginEvent::NearbyInviteUpdated { invite } => {
+                discovery::stage_inbound_invite(invite);
+            }
+            PluginEvent::UiProfileUpdated { profile } => {
+                let mut local = state.profile.write();
+                local.identity.uid = profile.device_id;
+                local.identity.callsign = profile.callsign;
+                local.settings = profile.settings;
+                local.map_camera = profile.map_camera;
+            }
+            PluginEvent::ChatUpdated { chats } => apply_chats(&state.map_state, chats),
+            PluginEvent::NetworkMonitorEvent { event, totals } => {
+                if let Some(platform) = try_get_platform_context() {
+                    platform.network.monitor().apply_wire_event(event, totals);
+                }
+            }
+            PluginEvent::NetworkMonitorReset { snapshot } => {
+                if let Some(platform) = try_get_platform_context() {
+                    platform.network.monitor().replace_wire_snapshot(snapshot);
+                }
+            }
+            PluginEvent::PluginManagementUpdated { plugins } => {
+                if let Some(platform) = try_get_platform_context() {
+                    platform.plugins.set_hosted_managed_plugins(plugins);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+}
+
+fn apply_chats(map_state: &MapStateHandle, conversations: Vec<PluginChatConversation>) {
+    let state = map_state.read();
+    let mut chat = state.chat.write();
+    chat.chats.clear();
+    chat.unread.clear();
+    chat.seen_uids.clear();
+    for conversation in conversations {
+        for message in &conversation.messages {
+            chat.seen_uids.insert(message.uid.clone());
+        }
+        if conversation.unread > 0 {
+            chat.unread
+                .insert(conversation.device_id.clone(), conversation.unread);
+        }
+        chat.chats
+            .insert(conversation.device_id, conversation.messages);
+    }
+}
+
+fn apply_identity_and_groups(profile: &ProfileHandle, snapshot: &PluginUiSnapshot) {
+    let mut profile = profile.write();
+    profile.identity.uid.clone_from(&snapshot.device_id);
+    profile.identity.callsign.clone_from(&snapshot.callsign);
+    profile.settings.clone_from(&snapshot.settings);
+    profile.map_camera = snapshot.map_camera;
+    profile.groups.entries.clear();
+    for snapshot in &snapshot.groups {
+        if let Ok(id) = parse_group_id(&snapshot.group.id) {
+            let group = group_from_snapshot(id, &snapshot.group, snapshot.members.clone());
+            profile.groups.entries.insert(group.name.clone(), group);
+        }
+    }
+}
+
+fn upsert_group(
+    profile: &ProfileHandle,
+    group: PluginGroup,
+    members: Vec<felrax_core::group::GroupMember>,
+) -> Result<(), JsValue> {
+    let id = parse_group_id(&group.id)?;
+    let mut profile = profile.write();
+    let prior_members = profile
+        .groups
+        .entries
+        .values()
+        .find(|candidate| candidate.id == id)
+        .map(|candidate| candidate.members.clone())
+        .unwrap_or_default();
+    profile
+        .groups
+        .entries
+        .retain(|_, candidate| candidate.id != id);
+    let group = group_from_snapshot(
+        id,
+        &group,
+        if members.is_empty() {
+            prior_members.into_values().collect()
+        } else {
+            members
+        },
+    );
+    profile.groups.entries.insert(group.name.clone(), group);
+    Ok(())
+}
+
+fn group_from_snapshot(
+    id: GroupId,
+    snapshot: &PluginGroup,
+    members: Vec<felrax_core::group::GroupMember>,
+) -> Group {
+    Group {
+        id,
+        name: snapshot.name.clone(),
+        key_epoch: snapshot.key_epoch,
+        owner_device_id: snapshot.owner_device_id.clone(),
+        members: members
+            .into_iter()
+            .map(|member| (member.device_id.clone(), member))
+            .collect::<BTreeMap<_, _>>(),
+        receive: snapshot.receive,
+        send: snapshot.send,
+        enabled: snapshot.enabled,
+        auto_send: snapshot.auto_send,
+        location_send: snapshot.location_send,
+    }
+}
+
+fn map_object_info(object: PluginMapObject) -> Result<MapObjectInfo, JsValue> {
+    let groups = object
+        .groups
+        .iter()
+        .map(|group| parse_group_id(group))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut info = match object.payload {
+        PluginMapPayload::Feature { feature } => MapObjectInfo::feature(
+            feature
+                .to_feature()
+                .map_err(|error| JsValue::from_str(&error.message))?,
+            object.created_at,
+            object.sender_uid,
+            groups,
+            object.internal,
+            0,
+        ),
+        PluginMapPayload::Pli {
+            callsign,
+            position,
+            self_marker,
+        } => {
+            let pli = Pli {
+                uid: object.id.clone(),
+                callsign,
+                pos: Some(Point {
+                    lat: position.lat,
+                    lon: position.lon,
+                }),
+                ts: object.updated_at,
+            };
+            if self_marker {
+                MapObjectInfo::self_marker(pli, object.created_at, object.sender_uid, groups, 0)
+            } else {
+                MapObjectInfo::pli(
+                    pli,
+                    object.created_at,
+                    object.sender_uid,
+                    groups,
+                    object.internal,
+                    0,
+                )
+            }
+        }
+    };
+    info.updated_at = object.updated_at;
+    info.owner_plugin_id = object.owner_plugin_id;
+    Ok(info)
+}
+
+fn parse_group_id(value: &str) -> Result<GroupId, JsValue> {
+    u128::from_str_radix(value.trim_start_matches("0x"), 16)
+        .map_err(|_| JsValue::from_str("native snapshot contains an invalid Group ID"))
+}
+
+fn js_error(label: &str, error: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&format!("{label}: {error}"))
+}

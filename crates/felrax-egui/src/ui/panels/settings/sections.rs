@@ -346,10 +346,22 @@ impl SettingsPanel {
         );
 
         if changed {
+            let callsign = profile.identity.callsign.clone();
             let location_settings = profile.settings.clone();
+            let map_camera = profile.map_camera;
 
             drop(profile);
 
+            if self.profile_store.is_hosted_view() {
+                self.profile_store
+                    .forward_hosted_command(PluginCommand::UpdateUiProfile {
+                        callsign,
+                        settings: location_settings,
+                        map_camera,
+                    });
+                self.open_sections = open_sections;
+                return;
+            }
             self.apply_location_settings(&location_settings);
 
             self.profile_store.save();

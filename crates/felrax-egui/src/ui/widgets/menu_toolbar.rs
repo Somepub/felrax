@@ -76,6 +76,7 @@ struct ToolbarMetrics {
     padding: i8,
     radius: u8,
     button_radius: u8,
+    #[cfg(not(target_arch = "wasm32"))]
     badge_radius: f32,
 }
 
@@ -89,6 +90,7 @@ impl ToolbarMetrics {
             padding: 6,
             radius: 12,
             button_radius: 8,
+            #[cfg(not(target_arch = "wasm32"))]
             badge_radius: 5.0,
         }
     }

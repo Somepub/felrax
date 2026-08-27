@@ -1,0 +1,11 @@
+[package]
+name = "felrax-tauri-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+felrax-core.workspace = true
+felrax-desktop-runtime = { path = "../felrax-desktop-runtime" }
+log.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }

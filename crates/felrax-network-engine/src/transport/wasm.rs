@@ -167,9 +167,16 @@ pub async fn sync_history(
     })
 }
 
-pub async fn fetch_history_page(transport: &TransportClient, request: FetchRequest) -> Result<FetchPage> {
+pub async fn fetch_history_page(
+    transport: &TransportClient,
+    request: FetchRequest,
+) -> Result<FetchPage> {
     transport
-        .fetch_page(request.after_cursor, request.before_cursor, request.newest_first)
+        .fetch_page(
+            request.after_cursor,
+            request.before_cursor,
+            request.newest_first,
+        )
         .await
 }
 
@@ -329,8 +336,16 @@ async fn call_fetch(
     newest_first: bool,
 ) -> Result<FetchPage> {
     let request = Object::new();
-    set(&request, "afterCursor", JsValue::from_f64(after_cursor as f64))?;
-    set(&request, "beforeCursor", JsValue::from_f64(before_cursor as f64))?;
+    set(
+        &request,
+        "afterCursor",
+        JsValue::from_f64(after_cursor as f64),
+    )?;
+    set(
+        &request,
+        "beforeCursor",
+        JsValue::from_f64(before_cursor as f64),
+    )?;
     set(&request, "limit", JsValue::from_f64(limit as f64))?;
     set(&request, "newestFirst", JsValue::from_bool(newest_first))?;
 
@@ -348,7 +363,8 @@ fn set(target: &Object, key: &str, value: JsValue) -> Result<()> {
 }
 
 fn get(value: &JsValue, key: &str) -> Result<JsValue> {
-    Reflect::get(value, &JsValue::from_str(key)).map_err(|error| anyhow!("{key} missing: {error:?}"))
+    Reflect::get(value, &JsValue::from_str(key))
+        .map_err(|error| anyhow!("{key} missing: {error:?}"))
 }
 
 fn get_string(value: &JsValue, key: &str) -> Result<String> {

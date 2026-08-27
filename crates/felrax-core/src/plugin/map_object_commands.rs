@@ -30,7 +30,10 @@ impl PluginHost {
         persistence: PluginObjectPersistence,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::MAP_OBJECTS_WRITE_OWN)?;
-        object.id = namespaced_id(plugin_id, &object.id)?;
+        let trusted_ui = capabilities.contains(capability::WEB_UI);
+        if !trusted_ui {
+            object.id = namespaced_id(plugin_id, &object.id)?;
+        }
         let mut feature = object.to_feature()?;
         normalize_feature_text(&mut feature);
         let object = PluginFeature::from_feature(&feature)?;
@@ -44,10 +47,10 @@ impl PluginHost {
             sender_uid,
             groups: Vec::new(),
             internal: true,
-            owner_plugin_id: Some(plugin_id.to_owned()),
+            owner_plugin_id: (!trusted_ui).then(|| plugin_id.to_owned()),
             payload: PluginMapPayload::Feature { feature: object },
         };
-        {
+        if !trusted_ui {
             let mut state = self.state.lock();
             if state.objects.contains_key(&feature.uid) || state.owners.contains_key(&feature.uid) {
                 return Err(plugin_error(
@@ -66,12 +69,19 @@ impl PluginHost {
             state
                 .pending_context
                 .insert(feature.uid.clone(), context(plugin_id, request_id));
+            self.dispatcher.dispatch_feature(FeatureInput::AddPlugin {
+                feature,
+                owner_plugin_id: plugin_id.to_owned(),
+                persistent: persistence == PluginObjectPersistence::Persistent,
+            });
+        } else {
+            self.state
+                .lock()
+                .pending_context
+                .insert(feature.uid.clone(), context(plugin_id, request_id));
+            self.dispatcher
+                .dispatch_feature(FeatureInput::Add { feature });
         }
-        self.dispatcher.dispatch_feature(FeatureInput::AddPlugin {
-            feature,
-            owner_plugin_id: plugin_id.to_owned(),
-            persistent: persistence == PluginObjectPersistence::Persistent,
-        });
         Ok(PluginResult::MapObject { object: snapshot })
     }
 

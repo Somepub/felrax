@@ -150,6 +150,10 @@ impl Dispatcher {
         &mut self.controller
     }
 
+    pub fn set_feature_forwarder(&mut self, forwarder: Sender<FeatureInput>) {
+        self.controller.set_feature_forwarder(forwarder);
+    }
+
     pub fn map_state(&self) -> MapStateHandle {
         self.controller.map_state.clone()
     }

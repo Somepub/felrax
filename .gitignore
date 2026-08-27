@@ -5,6 +5,7 @@ target
 .gradle
 build
 node_modules
+web/*/dist
 tools
 *.aar
 profile.enc

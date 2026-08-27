@@ -10,14 +10,22 @@ fn spawn_task(future: impl std::future::Future<Output = ()> + 'static) {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub trait RuntimeSink: Send + Sync + 'static {
-    fn deliver(&self, envelope: felrax_network_engine::proto::message::Envelope, source: DeliverySource);
+    fn deliver(
+        &self,
+        envelope: felrax_network_engine::proto::message::Envelope,
+        source: DeliverySource,
+    );
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
 }
 
 #[cfg(target_arch = "wasm32")]
 pub trait RuntimeSink: 'static {
-    fn deliver(&self, envelope: felrax_network_engine::proto::message::Envelope, source: DeliverySource);
+    fn deliver(
+        &self,
+        envelope: felrax_network_engine::proto::message::Envelope,
+        source: DeliverySource,
+    );
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
 }

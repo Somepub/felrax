@@ -13,9 +13,12 @@ members = [
     "crates/felrax-cli",
     "crates/felrax-desktop-sdk",
     "crates/felrax-wasm-sdk",
+    "crates/felrax-tauri-runtime",
+    "crates/felrax-desktop-runtime",
     "server",
     "desktop",
     "desktop/plugins/felrax-desktop-network-plugin",
+    "desktop/tauri-app/src-tauri",
     "android/rust",
     "android/plugins/felrax-android-network-plugin/rust",
 ]

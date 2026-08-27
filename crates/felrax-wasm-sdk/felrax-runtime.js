@@ -1,0 +1,110 @@
+import { FelraxPlugin } from "./felrax-plugin.js";
+import { detectFelraxHost } from "./felrax-host.js";
+import { createFelraxRestTransport } from "./felrax-rest-transport.js";
+
+const DEFAULT_MANIFEST = {
+  id: "felrax.internal.webview",
+  capabilities: [
+    "groups.read",
+    "groups.create",
+    "groups.settings.write",
+    "groups.credentials.write",
+    "groups.delete",
+    "groups.members.read",
+    "groups.members.manage",
+    "groups.presence",
+    "discovery.nearby",
+    "map.objects.read",
+    "map.objects.write.own",
+    "map.objects.write.any",
+    "map.objects.publish",
+    "web.ui",
+  ],
+};
+
+export async function startFelraxRuntime(options = {}) {
+  const host = options.host ?? detectFelraxHost();
+  const manifest = options.manifest ?? DEFAULT_MANIFEST;
+  if (host) {
+    const plugin = await FelraxPlugin.connect(manifest, host);
+    const wasm = options.wasm;
+    if (wasm && options.startMap !== false) {
+      globalThis.__felraxCanvasCommand = command => {
+        void plugin.request(command.type, command).catch(error => {
+          console.error("Felrax canvas command failed", error);
+        });
+      };
+      await wasm.start_hosted_map();
+      await plugin.subscribe({
+        groups: true,
+        mapObjects: true,
+        presence: true,
+        discovery: true,
+      });
+      let snapshotApplied = false;
+      const pendingEvents = [];
+      let refreshTimer = null;
+      const refreshSnapshot = () => {
+        if (refreshTimer !== null) return;
+        refreshTimer = setTimeout(async () => {
+          refreshTimer = null;
+          try {
+            const latest = await plugin.getUiSnapshot();
+            wasm.apply_hosted_snapshot(latest.snapshot);
+          } catch (error) {
+            console.error("Unable to refresh Felrax canvas state", error);
+          }
+        }, 20);
+      };
+      plugin.addEventListener("event", event => {
+        if (!snapshotApplied) {
+          pendingEvents.push(event.detail);
+          return;
+        }
+        wasm.apply_hosted_event(event.detail);
+        if (event.detail.type.startsWith("group") || event.detail.type.startsWith("nearby")) {
+          refreshSnapshot();
+        }
+      });
+      const snapshot = await plugin.getUiSnapshot();
+      wasm.apply_hosted_snapshot(snapshot.snapshot);
+      snapshotApplied = true;
+      pendingEvents.sort((left, right) => left.cursor - right.cursor);
+      for (const event of pendingEvents) wasm.apply_hosted_event(event);
+    }
+    return runtimeHandle("hosted", host.kind ?? "native", true, plugin);
+  }
+
+  if (!options.wasm) {
+    throw new Error("Standalone browser mode requires the initialized Felrax WASM module");
+  }
+
+  if (options.startMap !== false) await options.wasm.start_map();
+  let network = null;
+  let transport = null;
+  if (options.serverUrl) {
+    transport = createFelraxRestTransport(options.serverUrl, options.transport);
+    network = await options.wasm.startNetwork(transport);
+    void transport.startLive(network);
+  }
+  const plugin = await FelraxPlugin.connect(manifest, null, options.wasm.FelraxPluginClient);
+  const handle = runtimeHandle("standalone", "browser", false, plugin);
+  handle.close = () => {
+    plugin.close();
+    network?.stop();
+    transport?.stop();
+  };
+  return handle;
+}
+
+function runtimeHandle(mode, platform, persistent, plugin) {
+  return {
+    mode,
+    platform,
+    persistent,
+    plugin,
+    close() {
+      plugin.close();
+    },
+  };
+}

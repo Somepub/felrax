@@ -173,11 +173,15 @@ impl MlsWorker {
 
     #[cfg(target_arch = "wasm32")]
     pub fn pump(&mut self) {
-        for _ in 0..64 {
+        let started = Instant::now();
+        for _ in 0..8 {
             let Ok(job) = self.jobs.try_recv() else {
                 break;
             };
             self.process_inline(job);
+            if started.elapsed() >= web_time::Duration::from_millis(2) {
+                break;
+            }
         }
     }
 

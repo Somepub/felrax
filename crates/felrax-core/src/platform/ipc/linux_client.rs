@@ -1,5 +1,4 @@
 use super::frame::{read_frame, write_frame};
-use crate::platform::ipc::SOCKET_PATH;
 use crate::platform::ipc::linux_socket::SocketStream;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::VecDeque;
@@ -18,8 +17,8 @@ pub struct ClientImpl {
 }
 
 impl ClientImpl {
-    pub fn connect() -> io::Result<Self> {
-        let stream = Self::connect_with_retry(SOCKET_PATH, Duration::from_secs(5))?;
+    pub fn connect(endpoint: &str) -> io::Result<Self> {
+        let stream = Self::connect_with_retry(endpoint, Duration::from_secs(5))?;
         let reader = SocketStream::new(stream.try_clone()?);
         let writer = SocketStream::new(stream);
 

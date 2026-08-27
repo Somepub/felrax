@@ -22,15 +22,16 @@ use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 #[cfg(target_os = "android")]
 use android_activity::AndroidApp;
 
-use std::{
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub struct PlatformConfig {
     pub gps: bool,
     pub ipc: bool,
+    pub ipc_namespace: String,
     #[cfg(target_arch = "wasm32")]
     pub wasm_storage: WasmProfileStorage,
 }
@@ -40,6 +41,7 @@ impl Default for PlatformConfig {
         Self {
             gps: true,
             ipc: true,
+            ipc_namespace: "default".to_owned(),
             #[cfg(target_arch = "wasm32")]
             wasm_storage: WasmProfileStorage::LocalStorage,
         }
@@ -53,6 +55,7 @@ pub struct PlatformContext {
     pub mls_worker: MlsWorkerHandle,
     pub plugins: Arc<PluginHost>,
     pub gps: Option<Arc<gps::GpsManager>>,
+    pub ipc_namespace: String,
 }
 
 pub type PlatformContextHandle = Arc<PlatformContext>;
@@ -160,6 +163,7 @@ fn init_platform_with_store(
         mls_worker: mls_worker.handle(),
         plugins: plugins.clone(),
         gps,
+        ipc_namespace: config.ipc_namespace.clone(),
     });
 
     let _ = PLATFORM_CONTEXT.set(context.clone());
@@ -167,10 +171,12 @@ fn init_platform_with_store(
 
     if config.ipc {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        std::thread::spawn(move || match ipc::run_host_ipc(plugins) {
-            Ok(_) => log::info!("Host IPC started"),
-            Err(e) => log::error!("Failed to run host IPC: {}", e),
-        });
+        std::thread::spawn(
+            move || match ipc::run_host_ipc(plugins, &config.ipc_namespace) {
+                Ok(_) => log::info!("Host IPC started"),
+                Err(e) => log::error!("Failed to run host IPC: {}", e),
+            },
+        );
     }
 
     Ok(PlatformRuntime {

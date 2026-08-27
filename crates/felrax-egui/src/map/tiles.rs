@@ -3,7 +3,9 @@ use crate::UiError;
 use bytes::Bytes;
 use galileo::Messenger;
 use galileo::layer::RasterTileLayer;
-use galileo::layer::raster_tile_layer::{RasterTileLayerBuilder, RasterTileLoader};
+use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
+#[cfg(not(target_arch = "wasm32"))]
+use galileo::layer::raster_tile_layer::RasterTileLoader;
 #[cfg(not(target_arch = "wasm32"))]
 use galileo::platform::PlatformService;
 use galileo::tile_schema::TileIndex;
@@ -348,6 +350,8 @@ pub fn build_tile_layer(
     messenger: Option<impl Messenger + 'static>,
     tile_cache_dir: Option<&Path>,
 ) -> Result<RasterTileLayer, UiError> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = tile_cache_dir;
     match tile {
         BaseTile::Osm => {
             let mut builder = RasterTileLayerBuilder::new_osm();

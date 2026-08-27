@@ -1,0 +1,12 @@
+[package]
+name = "felrax-desktop-webview"
+version = "1.0.0"
+edition = "2024"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+felrax-tauri-runtime = { path = "../../../crates/felrax-tauri-runtime" }
+env_logger = "0.11"
+tauri = { version = "2", features = [] }

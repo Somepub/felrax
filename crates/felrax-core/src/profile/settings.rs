@@ -97,7 +97,7 @@ impl CoordinateFormat {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_location_enabled")]
     pub location_enabled: bool,

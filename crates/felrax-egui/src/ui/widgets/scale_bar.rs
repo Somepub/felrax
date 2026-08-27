@@ -1,5 +1,5 @@
-use crate::ui::components::default_portrait_height_fraction;
 use crate::ui::components::UiTheme;
+use crate::ui::components::default_portrait_height_fraction;
 use crate::ui::components::tokens::*;
 use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;

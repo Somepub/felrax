@@ -21,6 +21,13 @@ pub(crate) const S16: f32 = 16.0;
 pub(crate) const S18: f32 = 18.0;
 pub(crate) const S20: f32 = 20.0;
 pub(crate) const S22: f32 = 22.0;
+pub(crate) const S28: f32 = 28.0;
+pub(crate) const S30: f32 = 30.0;
+pub(crate) const S40: f32 = 40.0;
+pub(crate) const S48: f32 = 48.0;
+pub(crate) const S56: f32 = 56.0;
+pub(crate) const S62: f32 = 62.0;
+pub(crate) const S76: f32 = 76.0;
 
 pub(crate) const ICON_BTN: f32 = 42.0;
 pub(crate) const ICON_BOX: f32 = 34.0;
@@ -57,7 +64,11 @@ pub(crate) const S2: f32 = 2.0;
 
 pub(crate) const BUTTON_H_COMPACT: f32 = 28.0;
 pub(crate) fn button_h_tiny() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() { 20.0 } else { 24.0 }
+    if felrax_core::platform::ui_profile::compact_ui() {
+        20.0
+    } else {
+        24.0
+    }
 }
 pub(crate) const BUTTON_H_REGULAR: f32 = 34.0;
 pub(crate) const BUTTON_H_LARGE: f32 = 40.0;
