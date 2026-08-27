@@ -68,9 +68,9 @@ FelraxRuntime* felrax_runtime_start(
     bool gps
 );
 
-bool felrax_runtime_register_javascript_plugin(
+bool felrax_runtime_register_web_ui(
     FelraxRuntime* runtime,
-    const char* plugin_id,
+    const char* web_ui_id,
     const char* capabilities_json
 );
 
