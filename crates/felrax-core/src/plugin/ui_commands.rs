@@ -1,0 +1,338 @@
+use super::{
+    PluginChatConversation, PluginError, PluginGroup, PluginGroupSnapshot, PluginHost,
+    PluginManagedPlugin, PluginManagedState, PluginResult, PluginUiSnapshot, capability,
+    plugin_error, require,
+};
+use crate::{
+    group::{discovery, display_group_id},
+    map::{ChatInput, MaintenanceInput},
+    platform::plugins::{PluginLifecycleState, PluginManager},
+    profile::{MapCamera, Settings},
+    time::now_ts,
+};
+use std::collections::BTreeSet;
+
+impl PluginHost {
+    pub(super) fn ui_snapshot(
+        &self,
+        capabilities: &BTreeSet<String>,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let profile = self.profile_store.profile();
+        let profile = profile.read();
+        let mut groups = profile
+            .groups
+            .entries
+            .values()
+            .map(|group| PluginGroupSnapshot {
+                group: PluginGroup::from(group),
+                members: group.members.values().cloned().collect(),
+            })
+            .collect::<Vec<_>>();
+        groups.sort_by(|left, right| left.group.name.cmp(&right.group.name));
+        let mut map_objects = self
+            .state
+            .lock()
+            .objects
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        map_objects.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok(PluginResult::UiSnapshot {
+            snapshot: PluginUiSnapshot {
+                device_id: profile.identity.uid.clone(),
+                callsign: profile.identity.callsign.clone(),
+                settings: profile.settings.clone(),
+                map_camera: profile.map_camera,
+                groups,
+                map_objects,
+                nearby_devices: discovery::visible(now_seconds()),
+                pending_invites: discovery::pending_inbound_invites(),
+                chats: self.chat_snapshot(),
+                network_monitor: self.network.monitor().wire_snapshot(),
+                plugins: self.managed_plugins(),
+            },
+        })
+    }
+
+    pub(super) fn update_ui_profile(
+        &self,
+        capabilities: &BTreeSet<String>,
+        callsign: String,
+        settings: Settings,
+        map_camera: Option<MapCamera>,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let callsign = callsign.trim();
+        if callsign.is_empty() || callsign.len() > 64 {
+            return Err(plugin_error(
+                "invalidCallsign",
+                "callsign must contain 1 to 64 bytes",
+            ));
+        }
+        self.profile_store.edit(|profile| {
+            profile.identity.callsign = callsign.to_owned();
+            profile.settings = settings;
+            profile.map_camera = map_camera;
+        });
+        self.refresh_ui_profile();
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn create_group_with_members(
+        &self,
+        plugin_id: &str,
+        request_id: &str,
+        capabilities: &BTreeSet<String>,
+        name: String,
+        device_ids: Vec<String>,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let result = self.create_group(plugin_id, request_id, capabilities, name)?;
+        let PluginResult::Group { group } = &result else {
+            return Ok(result);
+        };
+        let group_id = u128::from_str_radix(group.id.trim_start_matches("0x"), 16)
+            .map_err(|_| plugin_error("invalidGroup", "created Group ID is invalid"))?;
+        let devices = discovery::visible(now_seconds());
+        let profile = self.profile_store.profile();
+        let profile = profile.read();
+        for device_id in device_ids {
+            if let Some(device) = devices.iter().find(|device| device.device_id == device_id) {
+                discovery::begin_key_package_request(
+                    &profile.identity,
+                    device.clone(),
+                    group_id,
+                    now_seconds(),
+                );
+            }
+        }
+        Ok(result)
+    }
+
+    pub(super) fn invite_group_member(
+        &self,
+        capabilities: &BTreeSet<String>,
+        id: String,
+        device_id: String,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        require(capabilities, capability::GROUPS_MEMBERS_MANAGE)?;
+        let group_id = u128::from_str_radix(id.trim_start_matches("0x"), 16)
+            .map_err(|_| plugin_error("invalidGroupId", "Group ID is invalid"))?;
+        let device = discovery::visible(now_seconds())
+            .into_iter()
+            .find(|device| device.device_id == device_id)
+            .ok_or_else(|| plugin_error("deviceUnavailable", "device is no longer discovered"))?;
+        let profile = self.profile_store.profile();
+        let profile = profile.read();
+        if !profile.groups.is_in_group(group_id) {
+            return Err(plugin_error(
+                "groupNotFound",
+                format!("Group {} does not exist", display_group_id(group_id)),
+            ));
+        }
+        discovery::begin_key_package_request(&profile.identity, device, group_id, now_seconds());
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn decide_nearby_invite(
+        &self,
+        capabilities: &BTreeSet<String>,
+        request_id: String,
+        accepted: bool,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let request = discovery::pending_inbound_invites()
+            .into_iter()
+            .find(|request| request.request_id == request_id)
+            .ok_or_else(|| plugin_error("inviteNotFound", "invite is no longer pending"))?;
+        if accepted {
+            discovery::accept_inbound_invite(&self.profile_store, &request_id)
+                .map_err(|error| plugin_error("invalidInvite", error.to_string()))?;
+        } else {
+            let profile = self.profile_store.profile();
+            discovery::publish_invite_decision(
+                &profile.read().identity,
+                &request.invite_id,
+                request.group_id,
+                false,
+                now_seconds(),
+            );
+            discovery::take_inbound_invite(&request_id);
+        }
+        self.refresh_inbound_invites();
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn send_chat_message(
+        &self,
+        capabilities: &BTreeSet<String>,
+        to_uid: String,
+        text: String,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let text = text.trim();
+        if to_uid.trim().is_empty() || text.is_empty() || text.len() > 4_096 {
+            return Err(plugin_error(
+                "invalidChatMessage",
+                "chat recipient and message are required; messages may contain at most 4096 bytes",
+            ));
+        }
+        self.dispatcher.dispatch_chat(ChatInput::SendMessage {
+            to_uid,
+            text: text.to_owned(),
+        });
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn clear_local_map_objects(
+        &self,
+        capabilities: &BTreeSet<String>,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        self.dispatcher
+            .dispatch_maintenance(MaintenanceInput::ClearLocalMapObjects);
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn clear_network_monitor(
+        &self,
+        capabilities: &BTreeSet<String>,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        self.network.monitor().clear();
+        let snapshot = self.network.monitor().wire_snapshot();
+        self.state.lock().network_monitor_sequence = None;
+        self.publish(super::PluginEvent::NetworkMonitorReset { snapshot });
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn set_managed_plugin_enabled(
+        &self,
+        capabilities: &BTreeSet<String>,
+        plugin_id: String,
+        enabled: bool,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let plugin = PluginManager::discover()
+            .into_iter()
+            .find(|plugin| plugin.id == plugin_id)
+            .ok_or_else(|| plugin_error("pluginNotFound", "plugin is not installed"))?;
+        let result = if enabled {
+            self.set_plugin_enabled(&plugin.id, true);
+            if plugin.development {
+                PluginManager::activate_development(&plugin)
+            } else {
+                PluginManager::start(&plugin)
+            }
+        } else {
+            let result = PluginManager::stop(&plugin);
+            self.set_plugin_enabled(&plugin.id, false);
+            result
+        };
+        result.map_err(|message| plugin_error("pluginLifecycleFailed", message))?;
+        self.refresh_plugin_management_now();
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn uninstall_managed_plugin(
+        &self,
+        capabilities: &BTreeSet<String>,
+        plugin_id: String,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let plugin = PluginManager::discover()
+            .into_iter()
+            .find(|plugin| plugin.id == plugin_id)
+            .ok_or_else(|| plugin_error("pluginNotFound", "plugin is not installed"))?;
+        PluginManager::uninstall(&plugin)
+            .map_err(|message| plugin_error("pluginUninstallFailed", message))?;
+        self.set_plugin_enabled(&plugin.id, false);
+        self.refresh_plugin_management_now();
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn chat_snapshot(&self) -> Vec<PluginChatConversation> {
+        let map_state = self.map_state.read();
+        let chat = map_state.chat.read();
+        let mut chats = chat
+            .chats
+            .iter()
+            .map(|(device_id, messages)| PluginChatConversation {
+                device_id: device_id.clone(),
+                messages: messages.clone(),
+                unread: chat.unread.get(device_id).copied().unwrap_or_default(),
+            })
+            .collect::<Vec<_>>();
+        chats.sort_by(|left, right| left.device_id.cmp(&right.device_id));
+        chats
+    }
+
+    pub fn managed_plugins(&self) -> Vec<PluginManagedPlugin> {
+        if let Some(plugins) = self.state.lock().hosted_managed_plugins.clone() {
+            return plugins;
+        }
+        let mut plugins = PluginManager::discover()
+            .into_iter()
+            .map(|plugin| {
+                let status = PluginManager::status(&plugin);
+                PluginManagedPlugin {
+                    plugin_id: plugin.id.clone(),
+                    name: plugin.name,
+                    version: plugin.version,
+                    capabilities: plugin.capabilities,
+                    development: plugin.development,
+                    enabled: self.is_plugin_enabled(&plugin.id)
+                        && status.state != PluginLifecycleState::Stopped,
+                    state: match status.state {
+                        PluginLifecycleState::Stopped => PluginManagedState::Stopped,
+                        PluginLifecycleState::Starting => PluginManagedState::Starting,
+                        PluginLifecycleState::Running => PluginManagedState::Running,
+                        PluginLifecycleState::Unresponsive => PluginManagedState::Unresponsive,
+                        PluginLifecycleState::Crashed => PluginManagedState::Crashed,
+                    },
+                    detail: status.detail,
+                    sessions: status.sessions,
+                }
+            })
+            .collect::<Vec<_>>();
+        let discovered = plugins
+            .iter()
+            .map(|plugin| plugin.plugin_id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        plugins.extend(
+            self.registered_plugins()
+                .into_iter()
+                .filter(|plugin| {
+                    plugin.plugin_id != "felrax.internal.webview"
+                        && !discovered.contains(&plugin.plugin_id)
+                        && plugin
+                            .capabilities
+                            .iter()
+                            .any(|value| value == capability::WEB_UI)
+                })
+                .map(|plugin| PluginManagedPlugin {
+                    plugin_id: plugin.plugin_id.clone(),
+                    name: plugin.plugin_id,
+                    version: "JavaScript".to_owned(),
+                    capabilities: plugin.capabilities,
+                    development: true,
+                    enabled: plugin.enabled,
+                    state: if plugin.connected {
+                        PluginManagedState::Running
+                    } else {
+                        PluginManagedState::Stopped
+                    },
+                    detail: Some("JavaScript WebView plugin".to_owned()),
+                    sessions: usize::from(plugin.connected),
+                }),
+        );
+        plugins.sort_by(|left, right| left.name.cmp(&right.name));
+        plugins
+    }
+}
+
+fn now_seconds() -> u64 {
+    now_ts().seconds.max(0) as u64
+}

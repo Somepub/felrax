@@ -1,4 +1,6 @@
-use crate::{camera::android::stream_groups, platform::try_get_platform_context};
+use crate::{
+    camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
+};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString},
@@ -33,6 +35,25 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
     } else {
         JNI_FALSE
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_PluginNative_registerTrustedWebUi(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+) -> jboolean {
+    let Ok(plugin_id) = env.get_string(&plugin_id) else {
+        return JNI_FALSE;
+    };
+    let Some(context) = try_get_platform_context() else {
+        return JNI_FALSE;
+    };
+    context.plugins.register_trusted_web_plugin(
+        plugin_id.to_string_lossy(),
+        capability::ALL.iter().map(|value| (*value).to_owned()),
+    );
+    JNI_TRUE
 }
 
 #[unsafe(no_mangle)]

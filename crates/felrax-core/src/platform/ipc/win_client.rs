@@ -1,5 +1,5 @@
 use crate::platform::ipc::frame::{read_frame, write_frame};
-use crate::platform::ipc::{PIPE_PATH, win_pipe};
+use crate::platform::ipc::win_pipe;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +19,8 @@ pub struct ClientImpl {
 }
 
 impl ClientImpl {
-    pub fn connect() -> io::Result<Self> {
-        let (reader, writer) = win_pipe::connect_client(PIPE_PATH, Duration::from_secs(2))?;
+    pub fn connect(endpoint: &str) -> io::Result<Self> {
+        let (reader, writer) = win_pipe::connect_client(endpoint, Duration::from_secs(2))?;
 
         let queued_plugin_events = Arc::new(Mutex::new(VecDeque::new()));
         let event_ready = Arc::new(Condvar::new());

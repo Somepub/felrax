@@ -8,10 +8,13 @@ use parking_lot::RwLock;
 use prost::Message as _;
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::secure_storage;
@@ -23,7 +26,9 @@ const CACHE_VERSION: u32 = 1;
 const WEB_RECORD_ID: &str = "felrax.map-objects";
 #[cfg(target_arch = "wasm32")]
 const WEB_FLUSH_DELAY: Duration = Duration::from_millis(750);
+#[cfg(not(target_arch = "wasm32"))]
 const COMPACT_MIN_BYTES: u64 = 64 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Default)]

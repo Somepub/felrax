@@ -21,6 +21,7 @@ use crate::{
         renderer::{RenderEvent, RenderReceiver as _},
     },
     network::bus::{PublishObserver, PublishUpdateKind},
+    plugin::PluginCommand,
     text::{self, normalize_feature_text},
     time::now_ts,
 };
@@ -55,6 +56,12 @@ pub enum FeatureInput {
         publication: Option<PublishObserver>,
     },
     Remove {
+        uid: String,
+    },
+    MirrorUpsert {
+        info: MapObjectInfo,
+    },
+    MirrorRemove {
         uid: String,
     },
 }
@@ -470,6 +477,14 @@ impl MapController {
         map: &mut Map,
         event: FeatureInput,
     ) -> Result<ControllerResult, MapError> {
+        if !matches!(
+            event,
+            FeatureInput::MirrorUpsert { .. } | FeatureInput::MirrorRemove { .. }
+        ) && let Some(forwarder) = self.feature_forwarder.as_ref()
+        {
+            let _ = forwarder.send(event);
+            return Ok(ControllerResult::unchanged());
+        }
         match event {
             FeatureInput::Add { feature } => self.add_feature(map, feature, None),
             FeatureInput::AddPlugin {
@@ -484,6 +499,8 @@ impl MapController {
                 publication,
             } => self.share_feature(&uid, groups, publication),
             FeatureInput::Remove { uid } => self.delete_object(map, uid),
+            FeatureInput::MirrorUpsert { info } => self.mirror_object(map, info),
+            FeatureInput::MirrorRemove { uid } => self.remove_mirrored_object(map, uid),
         }
     }
 
@@ -645,6 +662,11 @@ impl MapController {
             }
 
             ChatInput::SendMessage { to_uid, text } => {
+                if self.profile_store.is_hosted_view() {
+                    self.profile_store
+                        .forward_hosted_command(PluginCommand::SendChatMessage { to_uid, text });
+                    return Ok(ControllerResult::unchanged());
+                }
                 let msg = ChatMessage {
                     uid: envelope::random_object_id(),
                     text: text.clone(),
@@ -742,6 +764,9 @@ impl MapController {
                 }
                 self.camera_stream_groups = groups;
 
+                #[cfg(target_arch = "wasm32")]
+                let _ = (transport, width, height, fps, camera_device, &device_uid);
+
                 #[cfg(not(target_os = "android"))]
                 let _ = (bitrate, iframe, front);
 
@@ -793,6 +818,9 @@ impl MapController {
             CameraInput::StopStreaming { transport } => {
                 let device_uid = self.profile.read().identity.uid.clone();
                 let groups = std::mem::take(&mut self.camera_stream_groups);
+
+                #[cfg(target_arch = "wasm32")]
+                let _ = (transport, &device_uid, &groups);
 
                 #[cfg(target_os = "android")]
                 {

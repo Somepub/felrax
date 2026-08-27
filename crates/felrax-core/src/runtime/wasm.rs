@@ -49,9 +49,11 @@ impl WasmRuntime {
             });
         }
 
-        platform::gps::wasm::WasmGpsManager::new(dispatcher_handle.clone())
-            .start_location_updates()
-            .map_err(|err| format!("Failed to start wasm GPS: {err}"))?;
+        if platform.context.gps.is_some() {
+            platform::gps::wasm::WasmGpsManager::new(dispatcher_handle.clone())
+                .start_location_updates()
+                .map_err(|err| format!("Failed to start wasm GPS: {err}"))?;
+        }
 
         let map_state = platform.dispatcher.map_state();
         let renderer = platform.dispatcher.renderer();

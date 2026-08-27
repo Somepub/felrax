@@ -25,13 +25,19 @@ pub enum NetworkIngressSource {
     Control,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum NetworkDirection {
     Inbound,
     Outbound,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    tag = "type",
+    rename_all_fields = "camelCase"
+)]
 pub enum NetworkEventStatus {
     Received,
     Delivered { transports: usize },
@@ -58,7 +64,8 @@ pub struct NetworkEvent {
     transport_uid: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NetworkTotals {
     pub inbound_count: u64,
     pub inbound_bytes: u64,
@@ -94,6 +101,31 @@ struct MonitorState {
 #[derive(Clone, Default)]
 pub struct NetworkMonitorSnapshot {
     pub events: Vec<Arc<NetworkEvent>>,
+    pub totals: NetworkTotals,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkEventWire {
+    pub sequence: u64,
+    pub observed_at_ms: u64,
+    pub message_id: String,
+    pub direction: NetworkDirection,
+    pub source: NetworkIngressSource,
+    pub status: NetworkEventStatus,
+    pub message_type: String,
+    pub group_id: Option<String>,
+    pub group_ids: Vec<String>,
+    pub payload_bytes: usize,
+    pub envelope_bytes: usize,
+    pub self_sent: bool,
+    pub protobuf_detail: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkMonitorSnapshotWire {
+    pub events: Vec<NetworkEventWire>,
     pub totals: NetworkTotals,
 }
 
@@ -243,10 +275,110 @@ impl NetworkMonitor {
         }
     }
 
+    pub fn wire_snapshot(&self) -> NetworkMonitorSnapshotWire {
+        let snapshot = self.snapshot();
+        NetworkMonitorSnapshotWire {
+            events: snapshot
+                .events
+                .iter()
+                .map(|event| NetworkEventWire::from(event.as_ref()))
+                .collect(),
+            totals: snapshot.totals,
+        }
+    }
+
+    pub fn replace_wire_snapshot(&self, snapshot: NetworkMonitorSnapshotWire) {
+        let mut state = self.inner.lock();
+        state.events = snapshot
+            .events
+            .into_iter()
+            .filter_map(NetworkEvent::from_wire)
+            .map(Arc::new)
+            .collect();
+        while state.events.len() > EVENT_CAPACITY {
+            state.events.pop_front();
+        }
+        state.totals = snapshot.totals;
+        state.next_sequence = state
+            .events
+            .back()
+            .map_or(0, |event| event.sequence.saturating_add(1));
+    }
+
+    pub fn apply_wire_event(&self, event: NetworkEventWire, totals: NetworkTotals) {
+        let Some(event) = NetworkEvent::from_wire(event) else {
+            return;
+        };
+        let mut state = self.inner.lock();
+        if state
+            .events
+            .back()
+            .is_some_and(|current| current.sequence >= event.sequence)
+        {
+            return;
+        }
+        state.next_sequence = state.next_sequence.max(event.sequence.saturating_add(1));
+        state.totals = totals;
+        push_event(&mut state, event);
+    }
+
     pub fn clear(&self) {
         let mut state = self.inner.lock();
         state.events.clear();
         state.totals = NetworkTotals::default();
+    }
+}
+
+impl From<&NetworkEvent> for NetworkEventWire {
+    fn from(event: &NetworkEvent) -> Self {
+        Self {
+            sequence: event.sequence,
+            observed_at_ms: event.observed_at_ms,
+            message_id: event.message_id.clone(),
+            direction: event.direction,
+            source: event.source,
+            status: event.status,
+            message_type: event.message_type.clone(),
+            group_id: event.group_id.map(crate::group::display_group_id),
+            group_ids: event
+                .group_ids
+                .iter()
+                .copied()
+                .map(crate::group::display_group_id)
+                .collect(),
+            payload_bytes: event.payload_bytes,
+            envelope_bytes: event.envelope_bytes,
+            self_sent: event.self_sent,
+            protobuf_detail: event.protobuf_detail.clone(),
+        }
+    }
+}
+
+impl NetworkEvent {
+    fn from_wire(event: NetworkEventWire) -> Option<Self> {
+        let parse = |value: &str| u128::from_str_radix(value.trim_start_matches("0x"), 16).ok();
+        let group_id = event.group_id.as_deref().and_then(parse);
+        let group_ids = event
+            .group_ids
+            .iter()
+            .filter_map(|value| parse(value))
+            .collect();
+        Some(Self {
+            sequence: event.sequence,
+            observed_at_ms: event.observed_at_ms,
+            message_id: event.message_id,
+            direction: event.direction,
+            source: event.source,
+            status: event.status,
+            message_type: event.message_type,
+            group_id,
+            group_ids,
+            payload_bytes: event.payload_bytes,
+            envelope_bytes: event.envelope_bytes,
+            self_sent: event.self_sent,
+            protobuf_detail: event.protobuf_detail,
+            transport_uid: Vec::new(),
+        })
     }
 }
 

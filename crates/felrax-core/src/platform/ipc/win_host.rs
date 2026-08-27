@@ -1,4 +1,4 @@
-use crate::platform::ipc::{PIPE_PATH, win_pipe};
+use crate::platform::ipc::win_pipe;
 use crate::plugin::{PluginHost, PluginResponseEnvelope};
 
 use super::frame::{read_frame, write_frame};
@@ -12,10 +12,10 @@ use std::thread;
 
 type ClientId = u64;
 
-pub fn run_host_ipc(plugins: Arc<PluginHost>) -> io::Result<()> {
-    log::debug!("IPC HOST starting");
+pub fn run_host_ipc(plugins: Arc<PluginHost>, endpoint: &str) -> io::Result<()> {
+    log::debug!("IPC HOST starting on {endpoint}");
 
-    let server = win_pipe::PipeServer::new(PIPE_PATH);
+    let server = win_pipe::PipeServer::new(endpoint);
     let mut next_id: ClientId = 1;
 
     loop {

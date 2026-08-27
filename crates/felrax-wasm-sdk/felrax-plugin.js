@@ -1,8 +1,9 @@
-import { FelraxPluginClient } from "./pkg/felrax_wasm_sdk.js";
-
 export class FelraxPlugin extends EventTarget {
-  static async connect(manifest) {
-    const raw = FelraxPluginClient.connect(manifest);
+  static async connect(manifest, host = null, localClient = null) {
+    const raw = host
+      ? await HostedPluginClient.connect(host, manifest)
+      : localClient?.connect(manifest);
+    if (!raw) throw new Error("Felrax local plugin client is unavailable");
     const plugin = new FelraxPlugin(raw);
     plugin.startEvents();
     return plugin;
@@ -18,7 +19,7 @@ export class FelraxPlugin extends EventTarget {
   get sessionId() { return this.raw.sessionId; }
 
   async request(type, values = {}) {
-    const response = this.raw.request({ type, ...values });
+    const response = await this.raw.request({ type, ...values });
     if (!response.ok) {
       const error = new Error(response.error?.message || "Felrax plugin request failed");
       error.code = response.error?.code;
@@ -39,6 +40,19 @@ export class FelraxPlugin extends EventTarget {
   }
 
   listGroups() { return this.request("listGroups"); }
+  getUiSnapshot() { return this.request("getUiSnapshot"); }
+  sendChatMessage(toUid, text) {
+    return this.request("sendChatMessage", { toUid, text });
+  }
+  clearLocalMapObjects() { return this.request("clearLocalMapObjects"); }
+  clearNetworkMonitor() { return this.request("clearNetworkMonitor"); }
+  refreshManagedPlugins() { return this.request("refreshManagedPlugins"); }
+  setManagedPluginEnabled(pluginId, enabled) {
+    return this.request("setManagedPluginEnabled", { pluginId, enabled });
+  }
+  uninstallManagedPlugin(pluginId) {
+    return this.request("uninstallManagedPlugin", { pluginId });
+  }
   heartbeat() { return this.request("heartbeat"); }
   createGroup(name) { return this.request("createGroup", { name }); }
   updateGroup(id, changes) { return this.request("updateGroup", { id, ...changes }); }
@@ -106,20 +120,72 @@ export class FelraxPlugin extends EventTarget {
 
   startEvents(intervalMs = 16) {
     if (this.timer !== null) return;
+    if (typeof this.raw.subscribeEvents === "function") {
+      this.timer = this.raw.subscribeEvents(envelope => this.emit(envelope));
+      return;
+    }
     this.timer = setInterval(() => {
       while (!this.closed) {
         const envelope = this.raw.pollEvent();
         if (envelope == null) break;
-        this.dispatchEvent(new CustomEvent("event", { detail: envelope }));
-        this.dispatchEvent(new CustomEvent(envelope.type, { detail: envelope }));
+        this.emit(envelope);
       }
     }, intervalMs);
   }
 
+  emit(envelope) {
+    this.dispatchEvent(new CustomEvent("event", { detail: envelope }));
+    this.dispatchEvent(new CustomEvent(envelope.type, { detail: envelope }));
+  }
+
   close() {
     this.closed = true;
-    if (this.timer !== null) clearInterval(this.timer);
+    if (typeof this.timer === "function") this.timer();
+    else if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     this.raw.close();
   }
+}
+
+class HostedPluginClient {
+  static async connect(host, manifest) {
+    const requestId = crypto.randomUUID();
+    const response = await host.request({
+      requestId,
+      type: "connect",
+      pluginId: manifest.id,
+      apiVersion: 1,
+      capabilities: manifest.capabilities ?? [],
+    });
+    if (!response.ok) throw responseError(response);
+    return new HostedPluginClient(host, response.sessionId);
+  }
+
+  constructor(host, sessionId) {
+    this.host = host;
+    this.sessionId = sessionId;
+    this.counter = 0;
+  }
+
+  async request(command) {
+    return this.host.request({
+      ...command,
+      requestId: `web-${++this.counter}`,
+      sessionId: this.sessionId,
+    });
+  }
+
+  subscribeEvents(listener) {
+    return this.host.subscribe(this.sessionId, listener);
+  }
+
+  close() {
+    void this.request({ type: "disconnect" });
+  }
+}
+
+function responseError(response) {
+  const error = new Error(response.error?.message || "Felrax plugin request failed");
+  error.code = response.error?.code;
+  return error;
 }

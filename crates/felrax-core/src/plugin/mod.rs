@@ -3,6 +3,7 @@ mod group_commands;
 mod map_object_commands;
 mod observe;
 mod protocol;
+mod ui_commands;
 
 use crate::{
     dispatcher::DispatcherHandle,
@@ -64,7 +65,8 @@ struct PluginPolicy {
     token: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RegisteredPlugin {
     pub plugin_id: String,
     pub capabilities: Vec<String>,
@@ -116,6 +118,13 @@ struct HostState {
     pending_context: HashMap<String, PluginEventContext>,
     publication_operations: HashMap<String, PublicationOperation>,
     presence: PresenceRegistry,
+    inbound_invites: HashMap<String, discovery::NearbyInviteRequest>,
+    ui_profile: Option<PluginUiProfile>,
+    chats: Vec<PluginChatConversation>,
+    network_monitor_sequence: Option<u64>,
+    managed_plugins: Vec<PluginManagedPlugin>,
+    hosted_managed_plugins: Option<Vec<PluginManagedPlugin>>,
+    plugin_management_checked_at: Option<Instant>,
 }
 
 pub struct PluginHost {
@@ -173,7 +182,18 @@ impl PluginHost {
         plugin_id: impl Into<String>,
         capabilities: impl IntoIterator<Item = String>,
     ) {
-        self.register_plugin(plugin_id, capabilities, None);
+        let mut capabilities = capabilities
+            .into_iter()
+            .filter(|capability| capability::ALL.contains(&capability.as_str()))
+            .collect::<BTreeSet<_>>();
+        capabilities.insert(capability::WEB_UI.to_owned());
+        self.state.lock().policies.insert(
+            plugin_id.into(),
+            PluginPolicy {
+                capabilities,
+                token: None,
+            },
+        );
     }
 
     pub fn registered_plugins(&self) -> Vec<RegisteredPlugin> {
@@ -193,6 +213,10 @@ impl PluginHost {
             .collect::<Vec<_>>();
         plugins.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
         plugins
+    }
+
+    pub fn set_hosted_managed_plugins(&self, plugins: Vec<PluginManagedPlugin>) {
+        self.state.lock().hosted_managed_plugins = Some(plugins);
     }
 
     pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
@@ -320,12 +344,123 @@ impl PluginHost {
     }
 
     pub(crate) fn refresh_observed_state(&self) {
+        self.refresh_ui_profile();
         self.refresh_groups();
         self.refresh_map_objects();
+        self.refresh_chats();
+        self.refresh_network_monitor();
+        self.refresh_plugin_management();
+    }
+
+    pub(crate) fn refresh_chats(&self) {
+        if !self.has_web_ui_session() {
+            return;
+        }
+        let current = self.chat_snapshot();
+        let changed = {
+            let mut state = self.state.lock();
+            let changed = state.chats != current;
+            state.chats.clone_from(&current);
+            changed
+        };
+        if changed {
+            self.publish(PluginEvent::ChatUpdated { chats: current });
+        }
+    }
+
+    pub(crate) fn refresh_network_monitor(&self) {
+        if !self.has_web_ui_session() {
+            return;
+        }
+        let snapshot = self.network.monitor().wire_snapshot();
+        let Some(last_sequence) = snapshot.events.last().map(|event| event.sequence) else {
+            return;
+        };
+        let previous = {
+            let mut state = self.state.lock();
+            let previous = state.network_monitor_sequence;
+            state.network_monitor_sequence = Some(last_sequence);
+            previous
+        };
+        for event in snapshot
+            .events
+            .into_iter()
+            .filter(|event| previous.is_none_or(|previous| event.sequence > previous))
+        {
+            self.publish(PluginEvent::NetworkMonitorEvent {
+                event,
+                totals: snapshot.totals,
+            });
+        }
+    }
+
+    pub(crate) fn refresh_plugin_management(&self) {
+        self.refresh_plugin_management_inner(false);
+    }
+
+    pub(crate) fn refresh_plugin_management_now(&self) {
+        self.refresh_plugin_management_inner(true);
+    }
+
+    fn refresh_plugin_management_inner(&self, force: bool) {
+        if !self.has_web_ui_session() {
+            return;
+        }
+        {
+            let mut state = self.state.lock();
+            if !force
+                && state
+                    .plugin_management_checked_at
+                    .is_some_and(|checked| checked.elapsed() < Duration::from_secs(1))
+            {
+                return;
+            }
+            state.plugin_management_checked_at = Some(Instant::now());
+        }
+        let current = self.managed_plugins();
+        let changed = {
+            let mut state = self.state.lock();
+            let changed = state.managed_plugins != current;
+            state.managed_plugins.clone_from(&current);
+            changed
+        };
+        if changed {
+            self.publish(PluginEvent::PluginManagementUpdated { plugins: current });
+        }
+    }
+
+    fn has_web_ui_session(&self) -> bool {
+        self.state
+            .lock()
+            .sessions
+            .values()
+            .any(|session| session.capabilities.contains(capability::WEB_UI))
+    }
+
+    fn refresh_ui_profile(&self) {
+        let profile = self.profile_store.profile();
+        let profile = profile.read();
+        let current = PluginUiProfile {
+            device_id: profile.identity.uid.clone(),
+            callsign: profile.identity.callsign.clone(),
+            settings: profile.settings.clone(),
+            map_camera: profile.map_camera,
+        };
+        drop(profile);
+        let changed = {
+            let mut state = self.state.lock();
+            let changed = state.ui_profile.as_ref() != Some(&current);
+            state.ui_profile = Some(current.clone());
+            changed
+        };
+        if changed {
+            self.publish(PluginEvent::UiProfileUpdated { profile: current });
+        }
     }
 
     pub(crate) fn maintain(&self) {
         self.refresh_publications();
+        self.refresh_inbound_invites();
         let now = time::now_ts().seconds.max(0) as u64;
         #[cfg(not(test))]
         {
@@ -335,6 +470,37 @@ impl PluginHost {
         }
         for request in discovery::retry_key_package_requests(now) {
             discovery::publish_packet(Body::KeyPackageRequest(request));
+        }
+    }
+
+    fn refresh_inbound_invites(&self) {
+        let current = discovery::pending_inbound_invites()
+            .into_iter()
+            .map(|invite| (invite.request_id.clone(), invite))
+            .collect::<HashMap<_, _>>();
+        let events = {
+            let mut state = self.state.lock();
+            let mut events = current
+                .iter()
+                .filter(|(id, invite)| state.inbound_invites.get(*id) != Some(*invite))
+                .map(|(_, invite)| PluginEvent::NearbyInviteUpdated {
+                    invite: invite.clone(),
+                })
+                .collect::<Vec<_>>();
+            events.extend(
+                state
+                    .inbound_invites
+                    .keys()
+                    .filter(|id| !current.contains_key(*id))
+                    .map(|request_id| PluginEvent::NearbyInviteRemoved {
+                        request_id: request_id.clone(),
+                    }),
+            );
+            state.inbound_invites = current;
+            events
+        };
+        for event in events {
+            self.publish(event);
         }
     }
 
@@ -524,6 +690,43 @@ impl PluginHost {
                     groups: snapshot_groups,
                     map_objects: snapshot_objects,
                 }
+            }
+            PluginCommand::GetUiSnapshot => self.ui_snapshot(&capabilities)?,
+            PluginCommand::UpdateUiProfile {
+                callsign,
+                settings,
+                map_camera,
+            } => self.update_ui_profile(&capabilities, callsign, settings, map_camera)?,
+            PluginCommand::CreateGroupWithMembers { name, device_ids } => self
+                .create_group_with_members(
+                    &plugin_id,
+                    request_id,
+                    &capabilities,
+                    name,
+                    device_ids,
+                )?,
+            PluginCommand::InviteGroupMember { id, device_id } => {
+                self.invite_group_member(&capabilities, id, device_id)?
+            }
+            PluginCommand::DecideNearbyInvite {
+                request_id,
+                accepted,
+            } => self.decide_nearby_invite(&capabilities, request_id, accepted)?,
+            PluginCommand::SendChatMessage { to_uid, text } => {
+                self.send_chat_message(&capabilities, to_uid, text)?
+            }
+            PluginCommand::ClearLocalMapObjects => self.clear_local_map_objects(&capabilities)?,
+            PluginCommand::ClearNetworkMonitor => self.clear_network_monitor(&capabilities)?,
+            PluginCommand::RefreshManagedPlugins => {
+                require(&capabilities, capability::WEB_UI)?;
+                self.refresh_plugin_management_now();
+                PluginResult::Accepted
+            }
+            PluginCommand::SetManagedPluginEnabled { plugin_id, enabled } => {
+                self.set_managed_plugin_enabled(&capabilities, plugin_id, enabled)?
+            }
+            PluginCommand::UninstallManagedPlugin { plugin_id } => {
+                self.uninstall_managed_plugin(&capabilities, plugin_id)?
             }
             PluginCommand::ListGroups => self.list_groups(&capabilities)?,
             PluginCommand::CreateGroup { name } => {

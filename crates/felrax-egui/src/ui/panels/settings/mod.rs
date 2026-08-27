@@ -18,6 +18,7 @@ use eframe::egui::{
 use felrax_core::dispatcher::DispatcherHandle;
 use felrax_core::map::MaintenanceInput;
 use felrax_core::platform::gps::GpsManager;
+use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{CoordinateFormat, LocationSource, ProfileStoreHandle, ReportingRate};
 use std::sync::Arc;
 
@@ -95,8 +96,13 @@ impl SettingsPanel {
             .show(ui.ctx())
             {
                 Some(ConfirmationResult::Confirmed) => {
-                    self.dispatcher
-                        .dispatch_maintenance(MaintenanceInput::ClearLocalMapObjects);
+                    if self.profile_store.is_hosted_view() {
+                        self.profile_store
+                            .forward_hosted_command(PluginCommand::ClearLocalMapObjects);
+                    } else {
+                        self.dispatcher
+                            .dispatch_maintenance(MaintenanceInput::ClearLocalMapObjects);
+                    }
                     self.confirm_clear_local_objects = false;
                 }
                 Some(ConfirmationResult::Cancelled) => {
@@ -112,15 +118,28 @@ impl SettingsPanel {
     }
 
     pub(crate) fn set_device_location_enabled(&self, enabled: bool) {
-        let settings = {
+        let (callsign, settings, map_camera) = {
             let profile_handle = self.profile_store.profile();
             let mut profile = profile_handle.write();
             if profile.settings.location_enabled == enabled {
                 return;
             }
             profile.settings.location_enabled = enabled;
-            profile.settings.clone()
+            (
+                profile.identity.callsign.clone(),
+                profile.settings.clone(),
+                profile.map_camera,
+            )
         };
+        if self.profile_store.is_hosted_view() {
+            self.profile_store
+                .forward_hosted_command(PluginCommand::UpdateUiProfile {
+                    callsign,
+                    settings,
+                    map_camera,
+                });
+            return;
+        }
         self.apply_location_settings(&settings);
         self.profile_store.save();
     }

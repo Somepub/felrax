@@ -16,13 +16,16 @@ use felrax_core::platform::{
     plugins::{InstalledPlugin, PluginLifecycleStatus, PluginManager},
     try_get_platform_context,
 };
-use felrax_core::plugin::RegisteredPlugin;
+use felrax_core::plugin::{
+    PluginCommand, PluginManagedPlugin, PluginManagedState, RegisteredPlugin, capability,
+};
 use std::cell::Cell;
 
 pub struct PluginsPanel {
     plugins: Vec<InstalledPlugin>,
     menu_state: UiStateHandle,
     pending_uninstall: Option<InstalledPlugin>,
+    pending_managed_uninstall: Option<PluginManagedPlugin>,
     known_plugin_ids: std::collections::BTreeSet<String>,
     expanded_plugin: Option<String>,
 }
@@ -35,6 +38,7 @@ impl PluginsPanel {
             plugins,
             menu_state,
             pending_uninstall: None,
+            pending_managed_uninstall: None,
             known_plugin_ids,
             expanded_plugin: None,
         }
@@ -57,7 +61,7 @@ impl PluginsPanel {
             }
             if storage.is_plugin_enabled(&plugin.id) {
                 match PluginManager::activate_development(plugin) {
-                    Ok(()) => {},
+                    Ok(()) => {}
                     Err(error) => log::error!(
                         "Failed to activate development plugin {}: {error}",
                         plugin.id
@@ -73,35 +77,70 @@ impl PluginsPanel {
             return;
         }
 
-        let web_plugins = try_get_platform_context()
+        let platform = try_get_platform_context();
+        let hosted = platform
+            .as_ref()
+            .is_some_and(|context| context.profile_store.is_hosted_view());
+        let managed_plugins = platform
+            .as_ref()
+            .filter(|_| hosted)
+            .map(|context| context.plugins.managed_plugins())
+            .unwrap_or_default();
+        let web_plugins = platform
+            .as_ref()
+            .filter(|_| !hosted)
             .map(|context| context.plugins.registered_plugins())
             .unwrap_or_default();
 
         let active_count = self
             .plugins
             .iter()
-            .filter(|plugin| storage.is_plugin_enabled(&plugin.id))
+            .filter(|plugin| !hosted && storage.is_plugin_enabled(&plugin.id))
             .count()
+            + managed_plugins
+                .iter()
+                .filter(|plugin| plugin.enabled)
+                .count()
             + web_plugins.iter().filter(|plugin| plugin.enabled).count();
 
         let refresh_requested = Cell::new(false);
-        let transport_status =
-            try_get_platform_context().map(|context| context.network.transport_status());
-        let transport_label = transport_status.map_or_else(
-            || "transport unavailable".to_owned(),
-            |status| {
-                if status.active_transports > 0 {
-                    format!("{} transport online", status.active_transports)
-                } else if status.pending_envelopes > 0 {
-                    format!("transport offline · {} pending", status.pending_envelopes)
-                } else {
-                    "transport offline".to_owned()
-                }
-            },
-        );
+        let transport_label = if hosted {
+            if managed_plugins.iter().any(|plugin| {
+                plugin.enabled
+                    && plugin.state == PluginManagedState::Running
+                    && plugin
+                        .capabilities
+                        .iter()
+                        .any(|value| value == capability::NETWORK_TRANSPORT)
+            }) {
+                "transport online".to_owned()
+            } else {
+                "transport offline".to_owned()
+            }
+        } else {
+            platform
+                .as_ref()
+                .map(|context| context.network.transport_status())
+                .map_or_else(
+                    || "transport unavailable".to_owned(),
+                    |status| {
+                        if status.active_transports > 0 {
+                            format!("{} transport online", status.active_transports)
+                        } else if status.pending_envelopes > 0 {
+                            format!("transport offline · {} pending", status.pending_envelopes)
+                        } else {
+                            "transport offline".to_owned()
+                        }
+                    },
+                )
+        };
         let subtitle = format!(
             "{active_count} of {} active · {transport_label}",
-            self.plugins.len() + web_plugins.len()
+            if hosted {
+                managed_plugins.len()
+            } else {
+                self.plugins.len() + web_plugins.len()
+            }
         );
         let response = PanelShell::new("plugins_panel")
             .title("Plugins")
@@ -123,9 +162,19 @@ impl PluginsPanel {
                 },
                 |ui, theme| {
                     if refresh_requested.get() {
-                        self.refresh_development(storage);
+                        if hosted {
+                            if let Some(context) = try_get_platform_context() {
+                                context
+                                    .profile_store
+                                    .forward_hosted_command(PluginCommand::RefreshManagedPlugins);
+                            }
+                        } else {
+                            self.refresh_development(storage);
+                        }
                     }
-                    if self.plugins.is_empty() && web_plugins.is_empty() {
+                    if (hosted && managed_plugins.is_empty())
+                        || (!hosted && self.plugins.is_empty() && web_plugins.is_empty())
+                    {
                         ComponentDisplay::empty_state(
                             ui,
                             theme,
@@ -139,66 +188,95 @@ impl PluginsPanel {
                         return;
                     }
 
-                    for plugin in &self.plugins {
-                        let enabled = storage.is_plugin_enabled(&plugin.id);
-                        let status = PluginManager::status(plugin);
-
-                        let expanded = self.expanded_plugin.as_deref() == Some(plugin.id.as_str());
-                        match plugin_row(ui, plugin, enabled, &status, theme, expanded) {
-                            PluginRowAction::Toggle => {
-                                if enabled {
-                                    match PluginManager::stop(plugin) {
-                                        Ok(()) => {
-                                            storage.disable_plugin(&plugin.id);
-                                            toasts.add(Toast::success(format!(
-                                                "Stopped {}",
-                                                plugin.name
-                                            )));
-                                        }
-                                        Err(error) => {
-                                            lifecycle_error(toasts, "stop", plugin, error)
-                                        }
+                    if hosted {
+                        for plugin in &managed_plugins {
+                            let expanded =
+                                self.expanded_plugin.as_deref() == Some(plugin.plugin_id.as_str());
+                            match managed_plugin_row(ui, plugin, theme, expanded) {
+                                PluginRowAction::Toggle => {
+                                    if let Some(context) = try_get_platform_context() {
+                                        context.profile_store.forward_hosted_command(
+                                            PluginCommand::SetManagedPluginEnabled {
+                                                plugin_id: plugin.plugin_id.clone(),
+                                                enabled: !plugin.enabled,
+                                            },
+                                        );
                                     }
-                                } else {
-                                    let result = if plugin.development {
-                                        PluginManager::activate_development(plugin)
-                                    } else {
-                                        PluginManager::start(plugin)
-                                    };
-                                    match result {
-                                        Ok(()) => {
-                                            storage.enable_plugin(plugin.id.clone());
-                                            toasts.add(Toast::success(format!(
-                                                "Started {}",
-                                                plugin.name
-                                            )));
+                                }
+                                PluginRowAction::Uninstall => {
+                                    self.pending_managed_uninstall = Some(plugin.clone());
+                                }
+                                PluginRowAction::Details => {
+                                    self.expanded_plugin =
+                                        (!expanded).then(|| plugin.plugin_id.clone());
+                                }
+                                PluginRowAction::None => {}
+                            }
+                            ui.add_space(S8);
+                        }
+                    }
+
+                    if !hosted {
+                        for plugin in &self.plugins {
+                            let enabled = storage.is_plugin_enabled(&plugin.id);
+                            let status = PluginManager::status(plugin);
+
+                            let expanded =
+                                self.expanded_plugin.as_deref() == Some(plugin.id.as_str());
+                            match plugin_row(ui, plugin, enabled, &status, theme, expanded) {
+                                PluginRowAction::Toggle => {
+                                    if enabled {
+                                        match PluginManager::stop(plugin) {
+                                            Ok(()) => {
+                                                storage.disable_plugin(&plugin.id);
+                                                toasts.add(Toast::success(format!(
+                                                    "Stopped {}",
+                                                    plugin.name
+                                                )));
+                                            }
+                                            Err(error) => {
+                                                lifecycle_error(toasts, "stop", plugin, error)
+                                            }
                                         }
-                                        Err(error) => {
-                                            lifecycle_error(toasts, "start", plugin, error)
+                                    } else {
+                                        let result = if plugin.development {
+                                            PluginManager::activate_development(plugin)
+                                        } else {
+                                            PluginManager::start(plugin)
+                                        };
+                                        match result {
+                                            Ok(()) => {
+                                                storage.enable_plugin(plugin.id.clone());
+                                                toasts.add(Toast::success(format!(
+                                                    "Started {}",
+                                                    plugin.name
+                                                )));
+                                            }
+                                            Err(error) => {
+                                                lifecycle_error(toasts, "start", plugin, error)
+                                            }
                                         }
                                     }
                                 }
+                                PluginRowAction::Uninstall => {
+                                    self.pending_uninstall = Some(plugin.clone());
+                                }
+                                PluginRowAction::Details => {
+                                    self.expanded_plugin = (!expanded).then(|| plugin.id.clone());
+                                }
+                                PluginRowAction::None => {}
                             }
-                            PluginRowAction::Uninstall => {
-                                self.pending_uninstall = Some(plugin.clone());
-                            }
-                            PluginRowAction::Details => {
-                                self.expanded_plugin = (!expanded).then(|| plugin.id.clone());
-                            }
-                            PluginRowAction::None => {}
-                        }
 
-                        ui.add_space(S8);
+                            ui.add_space(S8);
+                        }
                     }
 
                     if !web_plugins.is_empty() {
                         if !self.plugins.is_empty() {
                             ui.add_space(S4);
                         }
-                        let (label_rect, _) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), S18),
-                            Sense::hover(),
-                        );
+                        let (label_rect, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), S18), Sense::hover());
                         ui.painter().text(
                             pos2(label_rect.left(), label_rect.center().y),
                             Align2::LEFT_CENTER,
@@ -212,9 +290,7 @@ impl PluginsPanel {
                             if web_plugin_row(ui, plugin, theme) {
                                 let next = !plugin.enabled;
                                 if let Some(context) = try_get_platform_context() {
-                                    context
-                                        .plugins
-                                        .set_plugin_enabled(&plugin.plugin_id, next);
+                                    context.plugins.set_plugin_enabled(&plugin.plugin_id, next);
                                 }
                                 if next {
                                     storage.enable_plugin(plugin.plugin_id.clone());
@@ -273,6 +349,32 @@ impl PluginsPanel {
                 None => {}
             }
         }
+
+        if let Some(plugin) = self.pending_managed_uninstall.clone() {
+            let message = format!("Remove {} from the native device?", plugin.name);
+            match (Confirmation {
+                id: "uninstall_managed_plugin_confirmation",
+                title: "Uninstall plugin?",
+                message: &message,
+                confirm_label: "Uninstall",
+                destructive: true,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    if let Some(context) = try_get_platform_context() {
+                        context.profile_store.forward_hosted_command(
+                            PluginCommand::UninstallManagedPlugin {
+                                plugin_id: plugin.plugin_id.clone(),
+                            },
+                        );
+                    }
+                    self.pending_managed_uninstall = None;
+                }
+                Some(ConfirmationResult::Cancelled) => self.pending_managed_uninstall = None,
+                None => {}
+            }
+        }
     }
 }
 
@@ -292,6 +394,147 @@ enum PluginRowAction {
     Details,
 }
 
+fn managed_plugin_row(
+    ui: &mut Ui,
+    plugin: &PluginManagedPlugin,
+    theme: UiTheme,
+    expanded: bool,
+) -> PluginRowAction {
+    let row_height = if expanded { 116.0 } else { 64.0 };
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
+    ui.painter().rect_filled(
+        rect,
+        R8,
+        if plugin.enabled {
+            theme.card_active
+        } else if response.hovered() {
+            theme.card_hover
+        } else {
+            theme.card
+        },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        R8,
+        Stroke::new(
+            SW,
+            if plugin.enabled {
+                theme.border_active
+            } else {
+                theme.border
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    let icon_rect = Rect::from_min_size(pos2(rect.left() + S12, rect.top() + S18), vec2(S28, S28));
+    ComponentIcons::paint(
+        ui,
+        icon_rect.center(),
+        UiIcon::Puzzle,
+        if plugin.enabled {
+            theme.primary
+        } else {
+            theme.text_muted
+        },
+        S16,
+    );
+    let trash_rect = Rect::from_min_size(
+        pos2(rect.right() - S40, rect.top() + S16 + SW),
+        vec2(S28, S28),
+    );
+    let uninstall = ComponentButtons::icon_button(
+        ui,
+        trash_rect,
+        theme,
+        UiIcon::Trash,
+        Id::new(("managed_plugin_uninstall", &plugin.plugin_id)),
+    );
+    let toggle_rect = Rect::from_min_size(
+        pos2(trash_rect.left() - S48, rect.top() + S18),
+        vec2(S40, S28),
+    );
+    let toggle = ComponentButtons::button(
+        ui,
+        toggle_rect,
+        theme,
+        if plugin.enabled { "ON" } else { "OFF" },
+        Id::new(("managed_plugin_power", &plugin.plugin_id)),
+        if plugin.enabled {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Secondary
+        },
+        ButtonContent::Text,
+        true,
+    );
+    let text_left = icon_rect.right() + S10;
+    let text_right = toggle_rect.left() - S8;
+    let title_rect = Rect::from_min_max(
+        pos2(text_left, rect.top() + S8),
+        pos2(text_right, rect.top() + S30),
+    );
+    ui.painter().with_clip_rect(title_rect).text(
+        pos2(text_left, rect.top() + S20),
+        Align2::LEFT_CENTER,
+        felrax_core::text::ellipsize(
+            &plugin.name,
+            ((title_rect.width() / 7.5).floor() as usize).max(2),
+        ),
+        FontId::proportional(FM),
+        theme.text,
+    );
+    let state = match plugin.state {
+        PluginManagedState::Stopped => "stopped",
+        PluginManagedState::Starting => "starting",
+        PluginManagedState::Running => "running",
+        PluginManagedState::Unresponsive => "unresponsive",
+        PluginManagedState::Crashed => "crashed",
+    };
+    ui.painter()
+        .with_clip_rect(Rect::from_min_max(
+            pos2(text_left, rect.top() + S30),
+            pos2(text_right, rect.top() + S56),
+        ))
+        .text(
+            pos2(text_left, rect.top() + S40 + S2 + SW),
+            Align2::LEFT_CENTER,
+            format!("v{} · {state}", plugin.version),
+            FontId::proportional(FS),
+            theme.text_muted,
+        );
+    if expanded {
+        let detail = plugin.detail.clone().unwrap_or_else(|| {
+            if plugin.capabilities.is_empty() {
+                "No declared capabilities".to_owned()
+            } else {
+                plugin.capabilities.join(" · ")
+            }
+        });
+        ui.painter()
+            .with_clip_rect(Rect::from_min_max(
+                pos2(text_left, rect.top() + S62),
+                pos2(rect.right() - S12, rect.bottom() - S8),
+            ))
+            .text(
+                pos2(text_left, rect.top() + S76),
+                Align2::LEFT_TOP,
+                detail,
+                FontId::proportional(FS),
+                theme.text_muted,
+            );
+    }
+    if uninstall {
+        PluginRowAction::Uninstall
+    } else if toggle {
+        PluginRowAction::Toggle
+    } else if response.clicked() {
+        PluginRowAction::Details
+    } else {
+        PluginRowAction::None
+    }
+}
+
 fn web_plugin_row(ui: &mut Ui, plugin: &RegisteredPlugin, theme: UiTheme) -> bool {
     let (rect, _response) =
         ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
@@ -300,7 +543,11 @@ fn web_plugin_row(ui: &mut Ui, plugin: &RegisteredPlugin, theme: UiTheme) -> boo
     ui.painter().rect_filled(
         rect,
         R8,
-        if enabled { theme.card_active } else { theme.card },
+        if enabled {
+            theme.card_active
+        } else {
+            theme.card
+        },
     );
     ui.painter().rect_stroke(
         rect,

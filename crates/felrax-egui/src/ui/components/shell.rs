@@ -19,15 +19,27 @@ pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
 }
 
 pub fn default_header_h() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() { 62.0 } else { 76.0 }
+    if felrax_core::platform::ui_profile::compact_ui() {
+        62.0
+    } else {
+        76.0
+    }
 }
 
 pub fn default_portrait_height_fraction() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() { 0.50 } else { 0.55 }
+    if felrax_core::platform::ui_profile::compact_ui() {
+        0.50
+    } else {
+        0.55
+    }
 }
 
 pub fn default_footer_h() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() { 56.0 } else { 64.0 }
+    if felrax_core::platform::ui_profile::compact_ui() {
+        56.0
+    } else {
+        64.0
+    }
 }
 pub const DEFAULT_RIGHT_MARGIN: i8 = 12;
 

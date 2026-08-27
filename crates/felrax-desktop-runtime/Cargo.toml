@@ -1,0 +1,14 @@
+[package]
+name = "felrax-desktop-runtime"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+felrax-core.workspace = true
+galileo.workspace = true
+log.workspace = true
+serde_json.workspace = true
+

@@ -96,6 +96,7 @@ pub struct MapController {
     local_map_store: LocalMapStore,
     local_restore: VecDeque<MapObjectInfo>,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
+    feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
 }
 
 impl MapController {
@@ -114,7 +115,12 @@ impl MapController {
             local_map_store,
             local_restore: VecDeque::new(),
             pending_feature_removals: BTreeMap::new(),
+            feature_forwarder: None,
         }
+    }
+
+    pub fn set_feature_forwarder(&mut self, forwarder: crossbeam_channel::Sender<FeatureInput>) {
+        self.feature_forwarder = Some(forwarder);
     }
 
     fn observe_group_member_activity(
@@ -348,6 +354,78 @@ impl MapController {
         );
         self.map_state.read().object_info.write().upsert(info);
         Ok(())
+    }
+
+    fn mirror_object(
+        &mut self,
+        map: &mut Map,
+        info: MapObjectInfo,
+    ) -> Result<ControllerResult, MapError> {
+        let uid = info.object_id.clone();
+        let render = match &info.payload {
+            MapObjectPayload::Feature(feature) => self.renderer.write().render(
+                map,
+                &self.map_state,
+                RenderEvent::AddFeature {
+                    feature: feature.clone(),
+                    source: FeatureSource::Remote,
+                },
+            )?,
+            MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
+                let Some(position) = pli.pos.as_ref() else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::PliLocation(PliLocationUpdate {
+                        uid: uid.clone(),
+                        callsign: pli.callsign.clone(),
+                        lat: position.lat,
+                        lon: position.lon,
+                        ts: pli.ts,
+                    }),
+                )?
+            }
+        };
+        self.map_state.read().object_info.write().upsert(info);
+        Ok(ControllerResult {
+            map_changed: render.map_changed,
+            ui_changed: true,
+        })
+    }
+
+    fn remove_mirrored_object(
+        &mut self,
+        map: &mut Map,
+        uid: String,
+    ) -> Result<ControllerResult, MapError> {
+        let payload = self
+            .map_state
+            .read()
+            .object_info
+            .read()
+            .get(&uid)
+            .map(|info| info.payload.clone());
+        let render = match payload {
+            Some(MapObjectPayload::Feature(_)) => self.renderer.write().render(
+                map,
+                &self.map_state,
+                RenderEvent::RemoveFeature { uid: uid.clone() },
+            )?,
+            Some(MapObjectPayload::Pli(_)) | Some(MapObjectPayload::SelfMarker(_)) | None => {
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?
+            }
+        };
+        self.map_state.read().object_info.write().remove(&uid);
+        Ok(ControllerResult {
+            map_changed: render.map_changed,
+            ui_changed: true,
+        })
     }
 
     fn persist_object(&self, uid: &str) {

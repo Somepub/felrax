@@ -19,7 +19,7 @@ use eframe::egui::{Align2, Color32, FontId, Rect};
 use felrax_core::map::MarkerMode;
 
 impl FelraxUi {
-        pub(crate) fn paint_marker_cursor_preview(&self, ui: &mut Ui, marker_meta: &MarkerStateHandle) {
+    pub(crate) fn paint_marker_cursor_preview(&self, ui: &mut Ui, marker_meta: &MarkerStateHandle) {
         if felrax_core::platform::ui_profile::compact_ui() {
             return;
         }
@@ -128,7 +128,6 @@ impl FelraxUi {
             MarkerMode::None => {}
         }
     }
-
 }
 
 pub(crate) struct MarkerCursorTexture {

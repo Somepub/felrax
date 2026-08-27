@@ -29,4 +29,6 @@ rootProject.name = "Felrax"
 include(":app")
 include(":sdk")
 include(":ime-glue")
-//include(":webview")
+include(":webview")
+include(":webview-runtime")
+include(":runtime")

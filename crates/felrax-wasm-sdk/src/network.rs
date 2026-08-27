@@ -1,11 +1,11 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use felrax_core::{
     network::monitor::NetworkIngressSource,
-    plugin::{
-        PLUGIN_API_VERSION, PluginCommand, PluginEvent, PluginEventEnvelope,
-        PluginRequestEnvelope, PluginResponseEnvelope,
-    },
     platform::try_get_platform_context,
+    plugin::{
+        PLUGIN_API_VERSION, PluginCommand, PluginEvent, PluginEventEnvelope, PluginRequestEnvelope,
+        PluginResponseEnvelope,
+    },
 };
 use felrax_network_engine::proto::message::{Envelope, envelope};
 use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
@@ -102,12 +102,13 @@ impl NetworkHandle {
 
 #[wasm_bindgen(js_name = startNetwork)]
 pub async fn start_network(transport: JsValue) -> Result<NetworkHandle, JsValue> {
-    let context = try_get_platform_context()
-        .ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
+    let context =
+        try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
 
-    context
-        .plugins
-        .register_trusted_web_plugin(PLUGIN_ID.to_owned(), vec![CAPABILITY_NETWORK_TRANSPORT.to_owned()]);
+    context.plugins.register_trusted_web_plugin(
+        PLUGIN_ID.to_owned(),
+        vec![CAPABILITY_NETWORK_TRANSPORT.to_owned()],
+    );
 
     let connect_response = context.plugins.handle_json(
         &serde_json::to_vec(&PluginRequestEnvelope {
@@ -196,17 +197,16 @@ async fn poll_outbound_forever(session_id: u64, runtime: NetworkRuntime) {
 
 #[wasm_bindgen(js_name = envelopeGroupId)]
 pub fn envelope_group_id(bytes: &[u8]) -> Option<Vec<u8>> {
-    Envelope::decode(bytes).ok().map(|envelope| envelope.group_id)
+    Envelope::decode(bytes)
+        .ok()
+        .map(|envelope| envelope.group_id)
 }
 
 fn js_error(label: &str, error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&format!("{label}: {error}"))
 }
 
-fn plugin_error_message(
-    error: Option<felrax_core::plugin::PluginError>,
-    fallback: &str,
-) -> String {
+fn plugin_error_message(error: Option<felrax_core::plugin::PluginError>, fallback: &str) -> String {
     error
         .map(|error| format!("{}: {}", error.code, error.message))
         .unwrap_or_else(|| fallback.to_owned())

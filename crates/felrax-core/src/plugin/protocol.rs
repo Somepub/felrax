@@ -5,7 +5,11 @@ use crate::{
         display_group_id,
         presence::GroupPresence,
     },
-    network::monitor::NetworkIngressSource,
+    map::ChatMessage,
+    network::monitor::{
+        NetworkEventWire, NetworkIngressSource, NetworkMonitorSnapshotWire, NetworkTotals,
+    },
+    profile::{MapCamera, Settings},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,6 +31,7 @@ pub mod capability {
     pub const MAP_OBJECTS_WRITE_ANY: &str = "map.objects.write.any";
     pub const MAP_OBJECTS_PUBLISH: &str = "map.objects.publish";
     pub const NETWORK_TRANSPORT: &str = "network.transport";
+    pub const WEB_UI: &str = "web.ui";
 
     pub const ALL: &[&str] = &[
         GROUPS_READ,
@@ -100,6 +105,38 @@ pub enum PluginCommand {
         discovery: bool,
         #[serde(default)]
         include_snapshot: bool,
+    },
+    GetUiSnapshot,
+    UpdateUiProfile {
+        callsign: String,
+        settings: Settings,
+        map_camera: Option<MapCamera>,
+    },
+    CreateGroupWithMembers {
+        name: String,
+        device_ids: Vec<String>,
+    },
+    InviteGroupMember {
+        id: String,
+        device_id: String,
+    },
+    DecideNearbyInvite {
+        request_id: String,
+        accepted: bool,
+    },
+    SendChatMessage {
+        to_uid: String,
+        text: String,
+    },
+    ClearLocalMapObjects,
+    ClearNetworkMonitor,
+    RefreshManagedPlugins,
+    SetManagedPluginEnabled {
+        plugin_id: String,
+        enabled: bool,
+    },
+    UninstallManagedPlugin {
+        plugin_id: String,
     },
     ListGroups,
     CreateGroup {
@@ -217,6 +254,9 @@ pub enum PluginResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         map_objects: Option<Vec<PluginMapObject>>,
     },
+    UiSnapshot {
+        snapshot: PluginUiSnapshot,
+    },
     Groups {
         groups: Vec<PluginGroup>,
     },
@@ -330,8 +370,30 @@ pub enum PluginEvent {
     NearbyDeviceRemoved {
         discovery_id: String,
     },
+    NearbyInviteUpdated {
+        invite: NearbyInviteRequest,
+    },
+    NearbyInviteRemoved {
+        request_id: String,
+    },
     GroupPresenceUpdated {
         presence: GroupPresence,
+    },
+    UiProfileUpdated {
+        profile: PluginUiProfile,
+    },
+    ChatUpdated {
+        chats: Vec<PluginChatConversation>,
+    },
+    NetworkMonitorEvent {
+        event: NetworkEventWire,
+        totals: NetworkTotals,
+    },
+    NetworkMonitorReset {
+        snapshot: NetworkMonitorSnapshotWire,
+    },
+    PluginManagementUpdated {
+        plugins: Vec<PluginManagedPlugin>,
     },
     Overflow {
         dropped: u64,
@@ -361,6 +423,71 @@ pub struct PluginGroup {
     pub key_epoch: u64,
     pub owner_device_id: String,
     pub active_members: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginGroupSnapshot {
+    #[serde(flatten)]
+    pub group: PluginGroup,
+    pub members: Vec<GroupMember>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUiSnapshot {
+    pub device_id: String,
+    pub callsign: String,
+    pub settings: Settings,
+    pub map_camera: Option<MapCamera>,
+    pub groups: Vec<PluginGroupSnapshot>,
+    pub map_objects: Vec<PluginMapObject>,
+    pub nearby_devices: Vec<NearbyDevice>,
+    pub pending_invites: Vec<NearbyInviteRequest>,
+    pub chats: Vec<PluginChatConversation>,
+    pub network_monitor: NetworkMonitorSnapshotWire,
+    pub plugins: Vec<PluginManagedPlugin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginChatConversation {
+    pub device_id: String,
+    pub messages: Vec<ChatMessage>,
+    pub unread: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginManagedState {
+    Stopped,
+    Starting,
+    Running,
+    Unresponsive,
+    Crashed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginManagedPlugin {
+    pub plugin_id: String,
+    pub name: String,
+    pub version: String,
+    pub capabilities: Vec<String>,
+    pub development: bool,
+    pub enabled: bool,
+    pub state: PluginManagedState,
+    pub detail: Option<String>,
+    pub sessions: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUiProfile {
+    pub device_id: String,
+    pub callsign: String,
+    pub settings: Settings,
+    pub map_camera: Option<MapCamera>,
 }
 
 impl From<&Group> for PluginGroup {

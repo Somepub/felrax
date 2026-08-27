@@ -1,9 +1,9 @@
 pub mod gps;
-pub mod ui_profile;
 pub mod ipc;
 pub mod plugins;
 mod runtime;
 pub mod secure_storage;
+pub mod ui_profile;
 
 #[cfg(target_os = "android")]
 pub mod jni;

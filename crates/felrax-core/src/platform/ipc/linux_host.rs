@@ -1,4 +1,3 @@
-use crate::platform::ipc::SOCKET_PATH;
 use crate::platform::ipc::linux_socket::SocketStream;
 use crate::plugin::{PluginHost, PluginResponseEnvelope};
 
@@ -14,11 +13,11 @@ use std::thread;
 
 type ClientId = u64;
 
-pub fn run_host_ipc(plugins: Arc<PluginHost>) -> io::Result<()> {
-    let _ = std::fs::remove_file(&SOCKET_PATH);
+pub fn run_host_ipc(plugins: Arc<PluginHost>, endpoint: &str) -> io::Result<()> {
+    let _ = std::fs::remove_file(endpoint);
 
-    let listener = UnixListener::bind(&SOCKET_PATH)?;
-    log::debug!("IPC HOST starting on {}", SOCKET_PATH);
+    let listener = UnixListener::bind(endpoint)?;
+    log::debug!("IPC HOST starting on {endpoint}");
 
     let mut next_id: ClientId = 1;
 

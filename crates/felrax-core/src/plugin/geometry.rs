@@ -51,7 +51,7 @@ pub(super) fn map_object_from_info(
 }
 
 impl PluginFeature {
-    pub(super) fn to_feature(&self) -> Result<Feature, PluginError> {
+    pub fn to_feature(&self) -> Result<Feature, PluginError> {
         if self.id.trim().is_empty() {
             return Err(plugin_error("invalidMapObject", "feature ID is required"));
         }
@@ -130,7 +130,7 @@ impl PluginFeature {
         })
     }
 
-    pub(super) fn from_feature(feature: &Feature) -> Result<Self, PluginError> {
+    pub fn from_feature(feature: &Feature) -> Result<Self, PluginError> {
         let geometry = match feature
             .geom
             .as_ref()

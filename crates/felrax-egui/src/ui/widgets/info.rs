@@ -347,13 +347,7 @@ fn gps_values(
     }
 }
 
-fn format_bounded(
-    value: Option<f64>,
-    min: f64,
-    max: f64,
-    decimals: usize,
-    unit: &str,
-) -> String {
+fn format_bounded(value: Option<f64>, min: f64, max: f64, decimals: usize, unit: &str) -> String {
     match value {
         Some(value) if within(value, min, max) => format!("{:.*} {}", decimals, value, unit),
         _ => "—".to_owned(),

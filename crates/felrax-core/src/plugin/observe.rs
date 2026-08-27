@@ -237,8 +237,19 @@ impl PluginHost {
                 | PluginEvent::MapObjectPublishFailed { .. } => session.map_objects,
                 PluginEvent::NetworkEnvelope { .. } => session.network,
                 PluginEvent::NearbyDeviceUpdated { .. }
-                | PluginEvent::NearbyDeviceRemoved { .. } => session.discovery,
+                | PluginEvent::NearbyDeviceRemoved { .. }
+                | PluginEvent::NearbyInviteUpdated { .. }
+                | PluginEvent::NearbyInviteRemoved { .. } => session.discovery,
                 PluginEvent::GroupPresenceUpdated { .. } => session.presence,
+                PluginEvent::UiProfileUpdated { .. } => {
+                    session.capabilities.contains(super::capability::WEB_UI)
+                }
+                PluginEvent::ChatUpdated { .. }
+                | PluginEvent::NetworkMonitorEvent { .. }
+                | PluginEvent::NetworkMonitorReset { .. }
+                | PluginEvent::PluginManagementUpdated { .. } => {
+                    session.capabilities.contains(super::capability::WEB_UI)
+                }
                 PluginEvent::Overflow { .. } => true,
             };
             if !subscribed {

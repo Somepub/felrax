@@ -1,4 +1,5 @@
 use super::LocalProfile;
+use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ pub type ProfileStoreHandle = Arc<ProfileStore>;
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WasmProfileStorage {
+    Memory,
     LocalStorage,
     SessionStorage,
 }
@@ -35,6 +37,7 @@ pub struct ProfileStore {
     backend: ProfileStoreBackend,
     profile: ProfileHandle,
     sequence: Mutex<SequenceState>,
+    hosted_command_tx: Mutex<Option<crossbeam_channel::Sender<PluginCommand>>>,
 }
 
 const SEQUENCE_BLOCK_SIZE: u64 = 1024;
@@ -57,6 +60,9 @@ enum ProfileStoreBackend {
 
     #[cfg(target_arch = "wasm32")]
     Web { key: String },
+
+    #[cfg(target_arch = "wasm32")]
+    Memory,
 }
 
 impl ProfileStore {
@@ -94,6 +100,7 @@ impl ProfileStore {
             },
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
+            hosted_command_tx: Mutex::new(None),
         };
 
         store.save();
@@ -105,18 +112,22 @@ impl ProfileStore {
     pub async fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
         let key = key.into();
 
-        let stored = match super::web_store::load(&key).await {
-            Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
-                Ok(profile) => {
-                    log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
-                    Some(profile)
-                }
-                Err(error) => {
-                    log::error!("stored profile is invalid; refusing to use it: {error}");
-                    None
-                }
-            },
-            None => None,
+        let stored = if storage == WasmProfileStorage::Memory {
+            None
+        } else {
+            match super::web_store::load(&key).await {
+                Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
+                    Ok(profile) => {
+                        log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
+                        Some(profile)
+                    }
+                    Err(error) => {
+                        log::error!("stored profile is invalid; refusing to use it: {error}");
+                        None
+                    }
+                },
+                None => None,
+            }
         };
 
         let stored = stored.or_else(|| {
@@ -134,10 +145,16 @@ impl ProfileStore {
         }
         let sequence = reserve_sequence_block(&mut profile);
 
+        let backend = if storage == WasmProfileStorage::Memory {
+            ProfileStoreBackend::Memory
+        } else {
+            ProfileStoreBackend::Web { key }
+        };
         let store = Self {
-            backend: ProfileStoreBackend::Web { key },
+            backend,
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
+            hosted_command_tx: Mutex::new(None),
         };
 
         store.save();
@@ -157,6 +174,8 @@ impl ProfileStore {
             }
             #[cfg(target_arch = "wasm32")]
             ProfileStoreBackend::Web { .. } => None,
+            #[cfg(target_arch = "wasm32")]
+            ProfileStoreBackend::Memory => None,
         }
     }
 
@@ -175,11 +194,53 @@ impl ProfileStore {
         sequence
     }
 
+    pub fn set_hosted_command_forwarder(&self, sender: crossbeam_channel::Sender<PluginCommand>) {
+        *self.hosted_command_tx.lock() = Some(sender);
+    }
+
+    pub fn is_hosted_view(&self) -> bool {
+        self.hosted_command_tx.lock().is_some()
+    }
+
+    pub fn forward_hosted_command(&self, command: PluginCommand) -> bool {
+        self.hosted_command_tx
+            .lock()
+            .as_ref()
+            .is_some_and(|sender| sender.send(command).is_ok())
+    }
+
     pub fn edit<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
-        let result = {
+        let hosted_command_tx = self.hosted_command_tx.lock().clone();
+        let (result, profile_update) = {
             let mut profile = self.profile.write();
-            f(&mut profile)
+            let before = hosted_command_tx.as_ref().map(|_| {
+                (
+                    profile.identity.callsign.clone(),
+                    profile.settings.clone(),
+                    profile.map_camera,
+                )
+            });
+            let result = f(&mut profile);
+            let profile_update = before.and_then(|before| {
+                let after = (
+                    profile.identity.callsign.clone(),
+                    profile.settings.clone(),
+                    profile.map_camera,
+                );
+                (before != after).then_some(after)
+            });
+            (result, profile_update)
         };
+
+        if let (Some(sender), Some((callsign, settings, map_camera))) =
+            (hosted_command_tx, profile_update)
+        {
+            let _ = sender.send(PluginCommand::UpdateUiProfile {
+                callsign,
+                settings,
+                map_camera,
+            });
+        }
 
         self.save();
 
@@ -235,6 +296,9 @@ impl ProfileStore {
                 );
                 super::web_store::queue_save(key, json);
             }
+
+            #[cfg(target_arch = "wasm32")]
+            ProfileStoreBackend::Memory => {}
         }
     }
 }
@@ -266,6 +330,9 @@ pub async fn load_profile_store_wasm(
 
 #[cfg(target_arch = "wasm32")]
 fn read_wasm_profile(key: &str, storage: WasmProfileStorage) -> Option<LocalProfile> {
+    if storage == WasmProfileStorage::Memory {
+        return None;
+    }
     let storage = wasm_storage(storage)?;
     let json = storage.get_item(key).ok().flatten()?;
 
@@ -277,6 +344,7 @@ fn wasm_storage(kind: WasmProfileStorage) -> Option<web_sys::Storage> {
     let window = web_sys::window()?;
 
     match kind {
+        WasmProfileStorage::Memory => None,
         WasmProfileStorage::LocalStorage => window.local_storage().ok().flatten(),
         WasmProfileStorage::SessionStorage => window.session_storage().ok().flatten(),
     }

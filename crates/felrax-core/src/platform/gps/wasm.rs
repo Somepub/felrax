@@ -16,8 +16,8 @@ thread_local! {
 
 struct WasmGpsWatch {
     watch_id: i32,
-    success: Closure<dyn FnMut(web_sys::Position)>,
-    error: Closure<dyn FnMut(web_sys::PositionError)>,
+    _success: Closure<dyn FnMut(web_sys::Position)>,
+    _error: Closure<dyn FnMut(web_sys::PositionError)>,
 }
 
 pub struct WasmGpsManager {
@@ -168,8 +168,8 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
     WATCH.with(|cell| {
         *cell.borrow_mut() = Some(WasmGpsWatch {
             watch_id,
-            success,
-            error,
+            _success: success,
+            _error: error,
         });
     });
 

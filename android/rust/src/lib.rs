@@ -1,6 +1,6 @@
 #![cfg(target_os = "android")]
 
-use android_activity::AndroidApp;
+use android_activity::{AndroidApp, MainEvent, PollEvent};
 use egui_wgpu::WgpuSetup;
 use felrax_core::{
     map::{
@@ -144,6 +144,23 @@ pub fn android_main(app: AndroidApp) {
         startup_started.elapsed()
     );
 
+    // The WebView host uses the same native runtime, but must not create a
+    // second visible Felrax/egui window.  Keep the NativeActivity alive as a
+    // headless runtime owner while the WebView activity is on screen.
+    if is_headless_runtime_activity() {
+        log::info!("Android headless runtime ready; native UI is disabled");
+        let mut destroyed = false;
+        while !destroyed {
+            app.poll_events(Some(std::time::Duration::from_secs(30)), |event| {
+                if matches!(event, PollEvent::Main(MainEvent::Destroy)) {
+                    destroyed = true;
+                }
+            });
+        }
+        log::info!("Android headless runtime stopped");
+        return;
+    }
+
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
@@ -199,6 +216,15 @@ pub fn android_main(app: AndroidApp) {
         })
         .init()
         .expect("Couldn't create Android window");
+}
+
+fn is_headless_runtime_activity() -> bool {
+    platform_jni::with_activity(|env, activity| {
+        env.call_method(activity, "isHeadlessRuntime", "()Z", &[])
+            .map(|value| value.z().unwrap_or(false))
+            .map_err(|error| format!("isHeadlessRuntime failed: {error:?}"))
+    })
+    .unwrap_or(false)
 }
 
 fn ensure_android_runtime(app: &AndroidApp) -> RuntimeHandle {

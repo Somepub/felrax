@@ -1,0 +1,195 @@
+package ee.felrax.webview
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Color
+import android.net.Uri
+import android.util.AttributeSet
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebChromeClient
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.webkit.WebViewAssetLoader
+import ee.felrax.runtime.FelraxRuntime
+import ee.felrax.runtime.FelraxKeepAlive
+import ee.felrax.sdk.FelraxBusConnection
+import org.json.JSONObject
+
+class FelraxWebView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : FrameLayout(context, attrs), AutoCloseable {
+    private val assetLoader = WebViewAssetLoader.Builder()
+        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+        .build()
+    private val statusView = TextView(context).apply {
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        gravity = Gravity.CENTER
+        text = "Starting Felrax…"
+        setBackgroundColor(Color.rgb(16, 18, 18))
+    }
+    private var started = false
+    private var lastServerUrl: String? = null
+    private val pendingPluginModules = linkedSetOf<String>()
+    private var busConnection: FelraxBusConnection? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private val webView = WebView(context).apply {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mediaPlaybackRequiresUserGesture = false
+        WebView.setWebContentsDebuggingEnabled(true)
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                val text = "${message.message()} (${message.sourceId()}:${message.lineNumber()})"
+                when (message.messageLevel()) {
+                    ConsoleMessage.MessageLevel.ERROR -> Log.e(LOG_TAG, text)
+                    ConsoleMessage.MessageLevel.WARNING -> Log.w(LOG_TAG, text)
+                    else -> Log.d(LOG_TAG, text)
+                }
+                return true
+            }
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+
+            override fun onPageFinished(view: WebView, url: String) {
+                statusView.visibility = View.GONE
+                pendingPluginModules.toList().forEach(::injectPluginModule)
+                pendingPluginModules.clear()
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: android.webkit.WebResourceError,
+            ) {
+                if (request.isForMainFrame) showError("Unable to load Felrax: ${error.description}")
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail,
+            ): Boolean {
+                started = false
+                showError("Felrax WebView renderer stopped. Tap to retry.")
+                return true
+            }
+        }
+    }
+    private val nativeBridge = FelraxWebViewBridge(webView, ::showError)
+
+    init {
+        webView.addJavascriptInterface(nativeBridge, "FelraxNative")
+        webView.addJavascriptInterface(nativeBridge, "FelraxWebViewNative")
+        addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(statusView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        statusView.setOnClickListener {
+            started = false
+            start(lastServerUrl)
+        }
+    }
+
+    @JvmOverloads
+    fun start(
+        serverUrl: String? = null,
+        keepAlive: FelraxKeepAlive = FelraxKeepAlive.FELRAX,
+    ) {
+        if (started) return
+        started = true
+        lastServerUrl = serverUrl
+        statusView.text = "Starting Felrax…"
+        statusView.visibility = View.VISIBLE
+        val activity = context.findActivity()
+        if (activity == null) {
+            started = false
+            showError("FelraxWebView must be hosted by an Android Activity")
+            return
+        }
+        FelraxRuntime.configureNetwork(context, serverUrl)
+        FelraxRuntime.ensureStarted(activity, keepAlive)
+        busConnection?.close()
+        busConnection = ee.felrax.sdk.FelraxBusClient.connect(
+            context = context,
+            hostPackage = context.packageName,
+            busHandle = System.nanoTime(),
+            onConnected = { client ->
+                nativeBridge.attach(client)
+                webView.post {
+                    val page = Uri.parse(ENTRY_URL).buildUpon().apply {
+                        serverUrl?.takeIf(String::isNotBlank)?.let {
+                            appendQueryParameter("serverUrl", it)
+                        }
+                    }.build()
+                    webView.loadUrl(page.toString())
+                }
+            },
+            onDisconnected = nativeBridge::detach,
+            onError = { error -> showError("Unable to attach Felrax runtime: ${error.message}") },
+        )
+    }
+
+    private fun showError(message: String) {
+        webView.post {
+            statusView.text = "$message\n\nTap to retry"
+            statusView.visibility = View.VISIBLE
+        }
+    }
+
+    fun loadJavaScriptPlugin(moduleUrl: String) {
+        require(moduleUrl.isNotBlank()) { "JavaScript plugin URL cannot be blank" }
+        if (webView.progress < 100) pendingPluginModules += moduleUrl
+        else injectPluginModule(moduleUrl)
+    }
+
+    fun evaluateJavaScript(source: String, callback: ((String) -> Unit)? = null) {
+        webView.post { webView.evaluateJavascript(source) { callback?.invoke(it) } }
+    }
+
+    private fun injectPluginModule(moduleUrl: String) {
+        val quoted = JSONObject.quote(moduleUrl)
+        evaluateJavaScript(
+            "(()=>{const run=()=>import($quoted)" +
+                ".then(m=>m.default?.(globalThis.felraxRuntime))" +
+                ".catch(e=>console.error('Felrax JS plugin failed',e));" +
+                "if(globalThis.felraxRuntime)run();else addEventListener(" +
+                "'felrax-runtime-ready',run,{once:true});})()",
+        )
+    }
+
+    override fun close() {
+        busConnection?.close()
+        busConnection = null
+        nativeBridge.close()
+        webView.removeJavascriptInterface("FelraxNative")
+        webView.removeJavascriptInterface("FelraxWebViewNative")
+        webView.destroy()
+    }
+
+    companion object {
+        const val EXTRA_SERVER_URL = "felrax.serverUrl"
+        private const val ENTRY_URL = "https://appassets.androidplatform.net/assets/index.html"
+        private const val LOG_TAG = "felrax-webview"
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

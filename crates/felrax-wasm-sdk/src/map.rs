@@ -4,6 +4,7 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{PlatformConfig, init_platform_wasm},
+    profile::WasmProfileStorage,
     runtime::wasm::WasmRuntime,
     text::init_fonts,
 };
@@ -15,16 +16,38 @@ use galileo_egui::InitBuilder;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
-fn start_runtime_loop(runtime: WasmRuntime) {
+fn start_runtime_loop(
+    runtime: WasmRuntime,
+    forwarded_features: Option<crossbeam_channel::Receiver<felrax_core::map::FeatureInput>>,
+    forwarded_commands: Option<crossbeam_channel::Receiver<felrax_core::plugin::PluginCommand>>,
+) {
     let runtime = Rc::new(RefCell::new(runtime));
 
     let callback: Rc<RefCell<Option<Closure<dyn FnMut()>>>> = Rc::new(RefCell::new(None));
 
     let callback_for_loop = callback.clone();
     let runtime_for_loop = runtime.clone();
+    let forwarded_features = Rc::new(forwarded_features);
+    let forwarded_for_loop = forwarded_features.clone();
+    let forwarded_commands = Rc::new(forwarded_commands);
+    let commands_for_loop = forwarded_commands.clone();
 
     let closure = Closure::wrap(Box::new(move || {
         runtime_for_loop.borrow_mut().tick();
+        if let Some(receiver) = forwarded_for_loop.as_ref() {
+            while let Ok(event) = receiver.try_recv() {
+                if let Err(error) = crate::hosted::forward_feature(event) {
+                    log::error!("Unable to forward hosted canvas command: {error:?}");
+                }
+            }
+        }
+        if let Some(receiver) = commands_for_loop.as_ref() {
+            while let Ok(command) = receiver.try_recv() {
+                if let Err(error) = crate::hosted::forward_command(command) {
+                    log::error!("Unable to forward hosted UI command: {error:?}");
+                }
+            }
+        }
 
         if let Some(callback) = callback_for_loop.borrow().as_ref() {
             web_sys::window()
@@ -74,15 +97,47 @@ pub fn set_compact_ui(compact: bool) {
 
 #[wasm_bindgen]
 pub async fn start_map() -> Result<(), JsValue> {
+    start_map_with_config(PlatformConfig::default(), false).await
+}
+
+#[wasm_bindgen]
+pub async fn start_hosted_map() -> Result<(), JsValue> {
+    start_map_with_config(
+        PlatformConfig {
+            gps: false,
+            ipc: false,
+            ipc_namespace: "default".to_owned(),
+            wasm_storage: WasmProfileStorage::Memory,
+        },
+        true,
+    )
+    .await
+}
+
+async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     crate::logging::init();
     configure_touch_surface()?;
 
     let _ = init_fonts();
 
-    let platform = init_platform_wasm(PlatformConfig::default())
+    let mut platform = init_platform_wasm(config)
         .await
         .map_err(|err| JsValue::from_str(&err))?;
+
+    let forwarded_features = hosted.then(|| {
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        platform.dispatcher.set_feature_forwarder(sender);
+        receiver
+    });
+    let forwarded_commands = hosted.then(|| {
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        platform
+            .context
+            .profile_store
+            .set_hosted_command_forwarder(sender);
+        receiver
+    });
 
     let mut tile = RasterTileLayerBuilder::new_osm()
         .build()
@@ -105,6 +160,14 @@ pub async fn start_map() -> Result<(), JsValue> {
     let renderer_handle = handle.renderer();
     let dispatcher_handle = handle.dispatcher();
     let self_uid = handle.profile().read().identity.uid.clone();
+
+    if hosted {
+        crate::hosted::install(
+            dispatcher_handle.clone(),
+            handle.profile(),
+            core_state.clone(),
+        );
+    }
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -137,7 +200,7 @@ pub async fn start_map() -> Result<(), JsValue> {
     let menu_state = UiStateHandle::default();
     let handle_for_app = handle.clone();
 
-    start_runtime_loop(runtime);
+    start_runtime_loop(runtime, forwarded_features, forwarded_commands);
 
     let web_options = eframe::WebOptions::default();
 

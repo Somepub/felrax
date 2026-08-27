@@ -116,7 +116,10 @@ fn felrax_data_dir() -> PathBuf {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
+        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug",
+    ))
+    .init();
 
     #[cfg(feature = "hotreload")]
     dioxus_devtools::connect_subsecond();
@@ -148,6 +151,7 @@ fn main() {
         PlatformConfig {
             gps: true,
             ipc: true,
+            ipc_namespace: "default".to_owned(),
         },
     )
     .expect("Failed to initialize platform");

@@ -19,6 +19,7 @@ use felrax_core::{
             NetworkMonitor, NetworkMonitorSnapshot, NetworkTotals,
         },
     },
+    plugin::PluginCommand,
     profile::ProfileStoreHandle,
     text::ellipsize,
 };
@@ -34,15 +35,27 @@ const HISTORY_BURST_WINDOW_MS: u64 = 2_000;
 const HISTORY_BURST_MIN_EVENTS: usize = 6;
 const PAGE_SIZE: usize = 120;
 fn total_row_height() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() { 24.0 } else { 30.0 }
+    if felrax_core::platform::ui_profile::compact_ui() {
+        24.0
+    } else {
+        30.0
+    }
 }
 
 fn total_label_font() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() { F8 } else { F9 }
+    if felrax_core::platform::ui_profile::compact_ui() {
+        F8
+    } else {
+        F9
+    }
 }
 
 fn total_value_font() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() { F8 } else { F10 }
+    if felrax_core::platform::ui_profile::compact_ui() {
+        F8
+    } else {
+        F10
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -185,19 +198,20 @@ impl NetworkMonitorPanel {
                 ui,
                 chrome_visible,
                 |ui, theme| {
-                                        if felrax_core::platform::ui_profile::compact_ui()
+                    if felrax_core::platform::ui_profile::compact_ui()
                         && ComponentPanelControls::button(
-                        ui,
-                        theme,
-                        "network_monitor_chrome",
-                        UiIcon::Funnel,
-                        chrome_visible,
-                        if chrome_visible {
-                            "Hide filters and totals"
-                        } else {
-                            "Show filters and totals"
-                        },
-                    ) {
+                            ui,
+                            theme,
+                            "network_monitor_chrome",
+                            UiIcon::Funnel,
+                            chrome_visible,
+                            if chrome_visible {
+                                "Hide filters and totals"
+                            } else {
+                                "Show filters and totals"
+                            },
+                        )
+                    {
                         *self.chrome_visible.lock() = !chrome_visible;
                     }
                     if ComponentPanelControls::button(
@@ -228,7 +242,12 @@ impl NetworkMonitorPanel {
                         false,
                         "Clear network monitor",
                     ) {
-                        self.monitor.clear();
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store
+                                .forward_hosted_command(PluginCommand::ClearNetworkMonitor);
+                        } else {
+                            self.monitor.clear();
+                        }
                         *self.selected_event.lock() = None;
                         *self.paused_snapshot.lock() = None;
                         self.open_bursts.lock().clear();
@@ -1101,8 +1120,10 @@ fn show_totals(ui: &mut Ui, theme: UiTheme, totals: NetworkTotals) {
 }
 
 fn total_column(ui: &mut Ui, theme: UiTheme, label: &str, count: u64, bytes: u64, color: Color32) {
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), total_row_height()), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), total_row_height()),
+        Sense::hover(),
+    );
     ui.painter().text(
         pos2(rect.left(), rect.top()),
         Align2::LEFT_TOP,

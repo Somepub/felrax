@@ -12,11 +12,26 @@ use web_time::Instant;
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const LOCATION_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
+#[cfg(not(target_arch = "wasm32"))]
 const NETWORK_DRAIN_BUDGET: usize = 64;
+#[cfg(target_arch = "wasm32")]
+const NETWORK_DRAIN_BUDGET: usize = 8;
+#[cfg(not(target_arch = "wasm32"))]
 const MLS_RESULT_DRAIN_BUDGET: usize = 64;
+#[cfg(target_arch = "wasm32")]
+const MLS_RESULT_DRAIN_BUDGET: usize = 8;
+#[cfg(not(target_arch = "wasm32"))]
 const DISPATCH_BUDGET: usize = 64;
+#[cfg(target_arch = "wasm32")]
+const DISPATCH_BUDGET: usize = 16;
+#[cfg(not(target_arch = "wasm32"))]
 const LOCAL_RESTORE_BUDGET: usize = 64;
+#[cfg(target_arch = "wasm32")]
+const LOCAL_RESTORE_BUDGET: usize = 16;
+#[cfg(not(target_arch = "wasm32"))]
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
+#[cfg(target_arch = "wasm32")]
+const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);
 const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn process_runtime_once(
