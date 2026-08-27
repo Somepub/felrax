@@ -121,7 +121,7 @@ pub enum PluginCommand {
         device_id: String,
     },
     DecideNearbyInvite {
-        request_id: String,
+        invite_request_id: String,
         accepted: bool,
     },
     SendChatMessage {

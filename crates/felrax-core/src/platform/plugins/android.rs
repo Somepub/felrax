@@ -1,4 +1,3 @@
-use android_activity::AndroidApp;
 use jni::{
     JNIEnv,
     objects::{JObject, JObjectArray, JString, JValue},
@@ -11,8 +10,8 @@ use crate::platform::{
 
 type JniResult<T> = Result<T, String>;
 
-pub fn init(app: &AndroidApp) -> Result<(), String> {
-    platform_jni::init(app)
+pub fn init() -> Result<(), String> {
+    platform_jni::with_env(|_| Ok(()))
 }
 
 fn with_env<R>(

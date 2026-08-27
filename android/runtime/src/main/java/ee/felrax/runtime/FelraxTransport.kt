@@ -1,0 +1,34 @@
+package ee.felrax.runtime
+
+enum class FelraxIngressSource(val wireName: String) {
+    STREAM("stream"),
+    HISTORY("history"),
+    CACHE("cache"),
+    CONTROL("control"),
+}
+
+data class FelraxTransportGroup(
+    val id: String,
+    val name: String,
+)
+
+data class FelraxTransportStatus(
+    val id: String,
+    val connected: Boolean,
+    val generation: Long,
+    val detail: String?,
+)
+
+interface FelraxTransportSession {
+    fun receive(envelope: ByteArray, source: FelraxIngressSource = FelraxIngressSource.STREAM)
+    fun connected()
+    fun disconnected(detail: String? = null)
+}
+
+interface FelraxTransport : AutoCloseable {
+    val id: String
+    fun start(session: FelraxTransportSession)
+    fun send(envelope: ByteArray)
+    fun groupsChanged(groups: List<FelraxTransportGroup>) {}
+    override fun close()
+}

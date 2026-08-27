@@ -49,6 +49,31 @@ fn connect_is_the_only_handshake_wire_name() {
 }
 
 #[test]
+fn invite_decision_has_distinct_envelope_and_invite_request_ids() {
+    let request = PluginRequestEnvelope {
+        request_id: "web-1".to_owned(),
+        session_id: Some(7),
+        command: PluginCommand::DecideNearbyInvite {
+            invite_request_id: "invite-1".to_owned(),
+            accepted: true,
+        },
+    };
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["requestId"], "web-1");
+    assert_eq!(json["inviteRequestId"], "invite-1");
+
+    let decoded: PluginRequestEnvelope = serde_json::from_value(json).unwrap();
+    assert_eq!(decoded.request_id, "web-1");
+    assert!(matches!(
+        decoded.command,
+        PluginCommand::DecideNearbyInvite {
+            invite_request_id,
+            accepted: true,
+        } if invite_request_id == "invite-1"
+    ));
+}
+
+#[test]
 fn network_ack_and_event_use_camel_case_fields() {
     let ack = serde_json::to_value(PluginResult::NetworkAck {
         data_base64: "AQID".to_owned(),

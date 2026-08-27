@@ -1,5 +1,7 @@
 package ee.felrax.android
 
+import android.content.Context
+
 object PluginNative {
     init {
         System.loadLibrary("felrax_android")
@@ -10,4 +12,10 @@ object PluginNative {
     external fun pluginDisconnected(pluginId: String)
     external fun isReady(): Boolean
     external fun registerTrustedWebUi(pluginId: String): Boolean
+    external fun registerTrustedTransport(pluginId: String): Boolean
+    external fun startRuntime(
+        context: Context,
+        dataDir: String,
+        activateEmbeddedTransport: Boolean,
+    ): Boolean
 }

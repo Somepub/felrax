@@ -42,7 +42,7 @@ afterEvaluate {
             create<MavenPublication>("release") {
                 from(components["release"])
                 groupId = "ee.felrax"
-                artifactId = "felrax-android-runtime"
+                artifactId = "felrax-android-internal-runtime"
                 version = "1.0.0"
             }
         }
@@ -56,10 +56,10 @@ val sharedRuntimeSources = layout.buildDirectory.dir("generated/shared-runtime-s
 val syncSharedRuntimeSources = tasks.register<Sync>("syncSharedRuntimeSources") {
     from(rootProject.file("app/src/main/java"))
     include(
-        "ee/felrax/android/FelraxRuntimeActivity.kt",
         "ee/felrax/android/LocationProvider.kt",
         "ee/felrax/android/Plugin.kt",
         "ee/felrax/android/PluginDiscovery.kt",
+        "ee/felrax/android/ProfileProtection.kt",
         "ee/felrax/android/ipc/FelraxBusService.kt",
     )
     into(sharedRuntimeSources)

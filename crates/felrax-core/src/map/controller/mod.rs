@@ -102,7 +102,8 @@ pub struct MapController {
 impl MapController {
     pub fn new(profile_store: ProfileStoreHandle, mls_worker: MlsWorkerHandle) -> Self {
         let profile = profile_store.profile();
-        let local_map_store = LocalMapStore::open(profile_store.data_dir());
+        let local_map_store =
+            LocalMapStore::open(profile_store.data_dir(), profile_store.is_persistent());
         Self {
             map_state: MapStateHandle::default(),
             renderer: RendererHandle::default(),
@@ -371,7 +372,7 @@ impl MapController {
                     source: FeatureSource::Remote,
                 },
             )?,
-            MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
+            MapObjectPayload::Pli(pli) => {
                 let Some(position) = pli.pos.as_ref() else {
                     return Ok(ControllerResult::unchanged());
                 };
@@ -386,6 +387,31 @@ impl MapController {
                         ts: pli.ts,
                     }),
                 )?
+            }
+            MapObjectPayload::SelfMarker(pli) => {
+                let Some(position) = pli.pos.as_ref() else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                let stale_pli = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?;
+                let gps = GpsLocation {
+                    latitude: position.lat,
+                    longitude: position.lon,
+                    timestamp: pli.ts,
+                    ..GpsLocation::default()
+                };
+                *self.map_state.read().current_gps.write() = Some(gps.clone());
+                let self_marker = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::SelfLocation(gps),
+                )?;
+                crate::map::renderer::RenderResult {
+                    map_changed: stale_pli.map_changed || self_marker.map_changed,
+                }
             }
         };
         self.map_state.read().object_info.write().upsert(info);

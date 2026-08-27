@@ -21,7 +21,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use web_time::{Duration, Instant};
@@ -134,6 +134,7 @@ pub struct PluginHost {
     network: Arc<NetworkBus>,
     publication_tx: crossbeam_channel::Sender<PublishUpdate>,
     publication_rx: crossbeam_channel::Receiver<PublishUpdate>,
+    local_discovery: AtomicBool,
     state: Mutex<HostState>,
 }
 
@@ -152,10 +153,15 @@ impl PluginHost {
             network,
             publication_tx,
             publication_rx,
+            local_discovery: AtomicBool::new(true),
             state: Mutex::new(HostState::default()),
         });
         host.refresh_observed_state();
         host
+    }
+
+    pub fn set_local_discovery(&self, enabled: bool) {
+        self.local_discovery.store(enabled, Ordering::Release);
     }
 
     pub fn register_plugin(
@@ -463,7 +469,7 @@ impl PluginHost {
         self.refresh_inbound_invites();
         let now = time::now_ts().seconds.max(0) as u64;
         #[cfg(not(test))]
-        {
+        if self.local_discovery.load(Ordering::Acquire) {
             let profile = self.profile_store.profile();
             let profile = profile.read();
             discovery::maintain_local(&profile.identity, &profile.groups, now);
@@ -709,9 +715,9 @@ impl PluginHost {
                 self.invite_group_member(&capabilities, id, device_id)?
             }
             PluginCommand::DecideNearbyInvite {
-                request_id,
+                invite_request_id,
                 accepted,
-            } => self.decide_nearby_invite(&capabilities, request_id, accepted)?,
+            } => self.decide_nearby_invite(&capabilities, invite_request_id, accepted)?,
             PluginCommand::SendChatMessage { to_uid, text } => {
                 self.send_chat_message(&capabilities, to_uid, text)?
             }

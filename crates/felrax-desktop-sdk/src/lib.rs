@@ -5,6 +5,17 @@ use felrax_core::plugin::{
 };
 use std::{ptr, slice};
 
+mod rest_transport;
+mod runtime;
+mod transport;
+
+pub use rest_transport::RestTransport;
+pub use runtime::{DesktopRuntime, DesktopRuntimeConfig};
+pub use transport::{
+    CallbackDesktopTransport, DesktopTransport, DesktopTransportSendCallback,
+    DesktopTransportSession, DesktopTransportStatus, DesktopTransportStopCallback,
+};
+
 pub const FELRAX_OK: i32 = 0;
 pub const FELRAX_NO_MSG: i32 = 1;
 pub const FELRAX_ERR: i32 = -1;

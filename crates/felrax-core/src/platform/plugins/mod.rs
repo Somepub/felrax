@@ -13,9 +13,6 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::OnceLock};
 use web_time::{Duration, Instant};
 
-#[cfg(target_os = "android")]
-use android_activity::AndroidApp;
-
 const PLUGIN_START_GRACE: Duration = Duration::from_secs(15);
 
 static STARTED_AT: OnceLock<RwLock<HashMap<String, Instant>>> = OnceLock::new();
@@ -109,8 +106,8 @@ impl PluginManager {
     }
 
     #[cfg(target_os = "android")]
-    pub fn init(app: &AndroidApp) -> Result<(), String> {
-        android::init(app)
+    pub fn init() -> Result<(), String> {
+        android::init()
     }
 
     #[cfg(not(target_os = "android"))]

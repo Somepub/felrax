@@ -2948,6 +2948,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "sysinfo",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3085,27 +3086,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "felrax-desktop-runtime"
-version = "1.0.0"
-dependencies = [
- "felrax-core",
- "galileo",
- "log",
- "serde_json",
-]
-
-[[package]]
 name = "felrax-desktop-sdk"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "crossbeam-channel",
  "env_logger",
  "felrax-core",
+ "galileo",
  "log",
  "named_pipe",
  "parking_lot 0.12.5",
  "prost 0.14.3",
  "prost-types 0.14.3",
+ "reqwest 0.12.28",
+ "serde",
  "serde_json",
  "uuid",
 ]
@@ -3227,7 +3222,7 @@ name = "felrax-tauri-runtime"
 version = "1.0.0"
 dependencies = [
  "felrax-core",
- "felrax-desktop-runtime",
+ "felrax-desktop-sdk",
  "log",
  "serde_json",
  "tauri",
@@ -8748,7 +8743,9 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",

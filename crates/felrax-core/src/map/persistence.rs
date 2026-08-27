@@ -44,11 +44,13 @@ pub struct LocalMapStore {
     wake: crossbeam_channel::Sender<()>,
     restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
     #[cfg(target_arch = "wasm32")]
+    persistent: bool,
+    #[cfg(target_arch = "wasm32")]
     dirty_since: parking_lot::Mutex<Option<web_time::Instant>>,
 }
 
 impl LocalMapStore {
-    pub fn open(directory: Option<PathBuf>) -> Self {
+    pub fn open(directory: Option<PathBuf>, persistent: bool) -> Self {
         let state = Arc::new(RwLock::new(CacheState::default()));
         let (wake, receiver) = crossbeam_channel::bounded(1);
         let (restore_sender, restore) = crossbeam_channel::bounded(1);
@@ -61,22 +63,26 @@ impl LocalMapStore {
                 path.display()
             );
             spawn_loader_and_writer(path, state.clone(), receiver, restore_sender);
-            return Self::from_parts(state, wake, restore);
+            return Self::from_parts(state, wake, restore, persistent);
         }
 
         #[cfg(target_arch = "wasm32")]
         {
             let _ = directory;
             drop(receiver);
-            spawn_web_loader(state.clone(), restore_sender);
-            Self::from_parts(state, wake, restore)
+            if persistent {
+                spawn_web_loader(state.clone(), restore_sender);
+            } else {
+                drop(restore_sender);
+            }
+            Self::from_parts(state, wake, restore, persistent)
         }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
             drop(receiver);
             drop(restore_sender);
-            Self::from_parts(state, wake, restore)
+            Self::from_parts(state, wake, restore, persistent)
         }
     }
 
@@ -84,11 +90,16 @@ impl LocalMapStore {
         state: Arc<RwLock<CacheState>>,
         wake: crossbeam_channel::Sender<()>,
         restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
+        persistent: bool,
     ) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = persistent;
         Self {
             state,
             wake,
             restore,
+            #[cfg(target_arch = "wasm32")]
+            persistent,
             #[cfg(target_arch = "wasm32")]
             dirty_since: parking_lot::Mutex::new(None),
         }
@@ -96,6 +107,9 @@ impl LocalMapStore {
 
     #[cfg(target_arch = "wasm32")]
     pub fn poll_flush(&self) {
+        if !self.persistent {
+            return;
+        }
         let pending = {
             let state = self.state.read();
             state.replace_file || !state.dirty.is_empty() || !state.removed.is_empty()
@@ -557,7 +571,7 @@ mod tests {
 
     #[test]
     fn clearing_store_removes_every_cached_object() {
-        let store = LocalMapStore::open(None);
+        let store = LocalMapStore::open(None, true);
         for uid in ["one", "two"] {
             store.upsert(MapObjectInfo::feature(
                 Feature {

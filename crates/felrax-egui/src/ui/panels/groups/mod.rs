@@ -283,7 +283,7 @@ impl GroupsPanel {
                         if self.profile_store.is_hosted_view() {
                             self.profile_store.forward_hosted_command(
                                 PluginCommand::DecideNearbyInvite {
-                                    request_id,
+                                    invite_request_id: request_id,
                                     accepted: true,
                                 },
                             );
@@ -307,7 +307,7 @@ impl GroupsPanel {
                         if self.profile_store.is_hosted_view() {
                             self.profile_store.forward_hosted_command(
                                 PluginCommand::DecideNearbyInvite {
-                                    request_id: invite.request_id.clone(),
+                                    invite_request_id: invite.request_id.clone(),
                                     accepted: false,
                                 },
                             );

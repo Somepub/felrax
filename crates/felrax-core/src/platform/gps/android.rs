@@ -1,5 +1,4 @@
 use crate::dispatcher::DispatcherHandle;
-use android_activity::AndroidApp;
 
 pub struct AndroidGpsManager;
 
@@ -10,11 +9,11 @@ impl AndroidGpsManager {
         Self
     }
 
-    pub fn start_location_updates(&self, _app: &AndroidApp) -> Result<(), String> {
+    pub fn start_location_updates(&self) -> Result<(), String> {
         android_gps::start_location_updates()
     }
 
-    pub fn stop_location_updates(&self, _app: &AndroidApp) -> Result<(), String> {
+    pub fn stop_location_updates(&self) -> Result<(), String> {
         android_gps::stop_location_updates()
     }
 
@@ -48,13 +47,13 @@ mod android_gps {
     }
 
     pub fn start_location_updates() -> Result<(), String> {
-        platform::jni::with_activity(|env, activity| {
+        platform::jni::with_context(|env, context| {
             let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
             env.call_static_method(
                 class,
                 "startFromContext",
                 "(Landroid/content/Context;)V",
-                &[JValue::Object(&activity)],
+                &[JValue::Object(&context)],
             )
             .map_err(|e| format!("LocationProvider.startFromContext failed: {e:?}"))?;
             Ok(())

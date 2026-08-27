@@ -148,9 +148,12 @@ class FelraxBusClient internal constructor(
             onError: (Throwable) -> Unit
         ): FelraxBusConnection {
             val appCtx = context.applicationContext
-            val intent = Intent("ee.felrax.android.ipc.BIND_BUS").apply {
-                setPackage(hostPackage)
-            }
+            val intent = Intent().setComponent(
+                ComponentName(
+                    hostPackage,
+                    "ee.felrax.android.ipc.FelraxBusService",
+                ),
+            )
             return FelraxBusConnection(
                 appCtx,
                 intent,

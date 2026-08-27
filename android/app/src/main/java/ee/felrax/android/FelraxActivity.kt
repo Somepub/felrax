@@ -15,8 +15,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Log
 import android.view.WindowInsets
 import android.provider.OpenableColumns
@@ -25,17 +23,10 @@ import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 class FelraxActivity : NativeActivity() {
     private companion object {
         const val TAG = "FelraxActivity"
-        const val PROFILE_KEY_ALIAS = "felrax.profile.v1"
-        const val PROFILE_NONCE_BYTES = 12
         const val REQ_LOCATION = 1001
         const val REQ_NOTIFICATIONS = 1002
         const val REQ_OPEN_ENCFX = 1003
@@ -46,8 +37,6 @@ class FelraxActivity : NativeActivity() {
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
     }
 
-    @Volatile
-    private var cachedProfileProtectionKey: SecretKey? = null
     private val redrawHandler = Handler(Looper.getMainLooper())
     private val redrawRunnable = Runnable { requestFelraxRedrawNow() }
     private val startupWatchdog = Runnable {
@@ -61,58 +50,6 @@ class FelraxActivity : NativeActivity() {
     @Volatile private var nativeRecoveryStarted = false
     private var locationServiceStartRequested = false
     private var taskWatcherStartRequested = false
-
-    fun protectProfile(plaintext: ByteArray): ByteArray {
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, profileProtectionKey())
-            val ciphertext = cipher.doFinal(plaintext)
-            cipher.iv + ciphertext
-        } finally {
-            plaintext.fill(0)
-        }
-    }
-
-    fun unprotectProfile(protected: ByteArray): ByteArray {
-        require(protected.size > PROFILE_NONCE_BYTES + 16) { "Protected profile is truncated" }
-        val nonce = protected.copyOfRange(0, PROFILE_NONCE_BYTES)
-        val ciphertext = protected.copyOfRange(PROFILE_NONCE_BYTES, protected.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            profileProtectionKey(),
-            GCMParameterSpec(128, nonce),
-        )
-        return cipher.doFinal(ciphertext)
-    }
-
-    private fun profileProtectionKey(): SecretKey {
-        cachedProfileProtectionKey?.let { return it }
-        return synchronized(this) {
-            cachedProfileProtectionKey?.let { return@synchronized it }
-
-            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val key = (keyStore.getKey(PROFILE_KEY_ALIAS, null) as? SecretKey)
-                ?: KeyGenerator.getInstance(
-                    KeyProperties.KEY_ALGORITHM_AES,
-                    "AndroidKeyStore",
-                ).run {
-                    init(
-                        KeyGenParameterSpec.Builder(
-                            PROFILE_KEY_ALIAS,
-                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                        )
-                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                            .setKeySize(256)
-                            .build(),
-                    )
-                    generateKey()
-                }
-            cachedProfileProtectionKey = key
-            key
-        }
-    }
 
     private var notificationPermissionRequested = false
     private var batteryExemptionRequested = false

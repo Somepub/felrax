@@ -54,7 +54,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
     let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
-    let self_uid = runtime.profile().read().identity.uid.clone();
+    let profile = runtime.profile();
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -80,7 +80,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
             dispatcher_handle.clone(),
             renderer_handle.clone(),
             core_state.clone(),
-            self_uid,
+            profile,
         )),
     ]
 }
@@ -128,21 +128,6 @@ fn main() {
 
     let profile_dir = felrax_data_dir();
     std::fs::create_dir_all(&profile_dir).expect("Failed to create Felrax data directory");
-    let stable_profile = profile_dir.join("profile.enc");
-    let legacy_profile = PathBuf::from("profile.enc");
-    if !stable_profile.exists() && legacy_profile.is_file() {
-        match std::fs::copy(&legacy_profile, &stable_profile) {
-            Ok(_) => log::info!(
-                "Migrated Desktop profile from {} to {}",
-                legacy_profile.display(),
-                stable_profile.display()
-            ),
-            Err(error) => log::warn!(
-                "Unable to migrate Desktop profile from {}: {error}",
-                legacy_profile.display()
-            ),
-        }
-    }
     let cache_path = profile_dir.join("tile_cache");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
@@ -151,6 +136,7 @@ fn main() {
         PlatformConfig {
             gps: true,
             ipc: true,
+            discovery: true,
             ipc_namespace: "default".to_owned(),
         },
     )

@@ -1,14 +1,13 @@
 package ee.felrax.webview
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.Color
 import android.net.Uri
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.WebResourceRequest
@@ -20,7 +19,9 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.webkit.WebViewAssetLoader
 import ee.felrax.runtime.FelraxRuntime
-import ee.felrax.runtime.FelraxKeepAlive
+import ee.felrax.runtime.FelraxConfig
+import ee.felrax.runtime.FelraxRestTransport
+import ee.felrax.runtime.FelraxRuntimeHandle
 import ee.felrax.sdk.FelraxBusConnection
 import org.json.JSONObject
 
@@ -39,12 +40,17 @@ class FelraxWebView @JvmOverloads constructor(
         setBackgroundColor(Color.rgb(16, 18, 18))
     }
     private var started = false
+    private var pageLoaded = false
     private var lastServerUrl: String? = null
     private val pendingPluginModules = linkedSetOf<String>()
     private var busConnection: FelraxBusConnection? = null
+    private var runtimeHandle: FelraxRuntimeHandle? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     private val webView = WebView(context).apply {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        isClickable = true
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
@@ -70,6 +76,7 @@ class FelraxWebView @JvmOverloads constructor(
 
             override fun onPageFinished(view: WebView, url: String) {
                 statusView.visibility = View.GONE
+                installImeBridge()
                 pendingPluginModules.toList().forEach(::injectPluginModule)
                 pendingPluginModules.clear()
             }
@@ -87,9 +94,16 @@ class FelraxWebView @JvmOverloads constructor(
                 detail: android.webkit.RenderProcessGoneDetail,
             ): Boolean {
                 started = false
+                pageLoaded = false
                 showError("Felrax WebView renderer stopped. Tap to retry.")
                 return true
             }
+        }
+        setOnTouchListener { view, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && !view.hasFocus()) {
+                view.requestFocusFromTouch()
+            }
+            false
         }
     }
     private val nativeBridge = FelraxWebViewBridge(webView, ::showError)
@@ -108,21 +122,32 @@ class FelraxWebView @JvmOverloads constructor(
     @JvmOverloads
     fun start(
         serverUrl: String? = null,
-        keepAlive: FelraxKeepAlive = FelraxKeepAlive.FELRAX,
+        runtime: FelraxRuntimeHandle? = null,
     ) {
         if (started) return
         started = true
-        lastServerUrl = serverUrl
+        val endpoint = serverUrl?.takeIf(String::isNotBlank) ?: DEFAULT_SERVER_URL
+        lastServerUrl = endpoint
+        Log.i(
+            LOG_TAG,
+            if (runtime == null) {
+                "Hosted runtime starting nativeTransport=REST endpoint=$endpoint"
+            } else {
+                "Hosted runtime attaching to host-supplied transport"
+            },
+        )
         statusView.text = "Starting Felrax…"
         statusView.visibility = View.VISIBLE
-        val activity = context.findActivity()
-        if (activity == null) {
+        runtimeHandle = try {
+            runtime ?: FelraxRuntime.start(
+                context,
+                FelraxConfig(FelraxRestTransport(endpoint)),
+            )
+        } catch (error: Throwable) {
             started = false
-            showError("FelraxWebView must be hosted by an Android Activity")
+            showError("Unable to start Felrax runtime: ${error.message}")
             return
         }
-        FelraxRuntime.configureNetwork(context, serverUrl)
-        FelraxRuntime.ensureStarted(activity, keepAlive)
         busConnection?.close()
         busConnection = ee.felrax.sdk.FelraxBusClient.connect(
             context = context,
@@ -131,12 +156,13 @@ class FelraxWebView @JvmOverloads constructor(
             onConnected = { client ->
                 nativeBridge.attach(client)
                 webView.post {
-                    val page = Uri.parse(ENTRY_URL).buildUpon().apply {
-                        serverUrl?.takeIf(String::isNotBlank)?.let {
-                            appendQueryParameter("serverUrl", it)
-                        }
-                    }.build()
-                    webView.loadUrl(page.toString())
+                    if (!pageLoaded) {
+                        pageLoaded = true
+                        val page = Uri.parse(ENTRY_URL).buildUpon().apply {
+                            appendQueryParameter("hosted", "true")
+                        }.build()
+                        webView.loadUrl(page.toString())
+                    }
                 }
             },
             onDisconnected = nativeBridge::detach,
@@ -172,6 +198,26 @@ class FelraxWebView @JvmOverloads constructor(
         )
     }
 
+    private fun installImeBridge() {
+        evaluateJavaScript(
+            """(()=>{
+                if(globalThis.__felraxImeBridgeInstalled)return;
+                globalThis.__felraxImeBridgeInstalled=true;
+                const bridge=globalThis.FelraxWebViewNative;
+                const sync=()=>{
+                    const active=document.activeElement;
+                    if(active instanceof HTMLInputElement||active instanceof HTMLTextAreaElement){
+                        bridge?.showKeyboard?.();
+                    }else{
+                        bridge?.hideKeyboard?.();
+                    }
+                };
+                document.addEventListener('focusin',sync,true);
+                document.addEventListener('focusout',()=>setTimeout(sync,0),true);
+            })()""".trimIndent(),
+        )
+    }
+
     override fun close() {
         busConnection?.close()
         busConnection = null
@@ -183,13 +229,8 @@ class FelraxWebView @JvmOverloads constructor(
 
     companion object {
         const val EXTRA_SERVER_URL = "felrax.serverUrl"
+        const val DEFAULT_SERVER_URL = "http://212.227.39.208:8080"
         private const val ENTRY_URL = "https://appassets.androidplatform.net/assets/index.html"
         private const val LOG_TAG = "felrax-webview"
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

@@ -1,12 +1,17 @@
+use crate::{
+    CallbackDesktopTransport, DesktopTransport, DesktopTransportSendCallback,
+    DesktopTransportStopCallback, RestTransport, transport::DesktopTransportBinding,
+};
 use felrax_core::{
     platform::{PlatformConfig, init_platform, plugins::PluginManager},
     plugin::{PluginHost, capability},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
 };
 use galileo::MapBuilder;
+use parking_lot::Mutex;
 use std::{
     cell::RefCell,
-    ffi::{CStr, CString, c_char},
+    ffi::{CStr, CString, c_char, c_void},
     path::PathBuf,
     ptr,
     sync::Arc,
@@ -17,11 +22,13 @@ pub struct DesktopRuntimeConfig {
     pub data_dir: PathBuf,
     pub ipc_namespace: String,
     pub gps: bool,
+    pub transport: Option<Box<dyn DesktopTransport>>,
 }
 
 pub struct DesktopRuntime {
     runtime: RuntimeHandle,
     plugins: Arc<PluginHost>,
+    transport: Mutex<Option<DesktopTransportBinding>>,
 }
 
 impl DesktopRuntime {
@@ -33,6 +40,7 @@ impl DesktopRuntime {
             PlatformConfig {
                 gps: config.gps,
                 ipc: true,
+                discovery: true,
                 ipc_namespace: config.ipc_namespace,
             },
         )?;
@@ -41,19 +49,22 @@ impl DesktopRuntime {
             "felrax.internal.webview",
             capability::ALL.iter().map(|value| (*value).to_owned()),
         );
-        for plugin in PluginManager::discover() {
-            if plugin.development
-                && let Err(error) = PluginManager::activate_development(&plugin)
-            {
-                log::error!("Failed to activate plugin {}: {error}", plugin.id);
-            }
-        }
         let map = MapBuilder::default()
             .with_latlon(59.437, 24.7536)
             .with_z_level(8)
             .build();
         let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)?;
-        Ok(Self { runtime, plugins })
+        let transport = config
+            .transport
+            .map(|transport| {
+                DesktopTransportBinding::start(runtime.context().network.clone(), transport)
+            })
+            .transpose()?;
+        Ok(Self {
+            runtime,
+            plugins,
+            transport: Mutex::new(transport),
+        })
     }
 
     pub fn register_javascript_plugin(
@@ -74,11 +85,47 @@ impl DesktopRuntime {
     }
 
     pub fn stop(&self) {
+        if let Some(transport) = self.transport.lock().take() {
+            transport.stop();
+        }
         self.runtime.stop();
     }
 
     pub fn plugins(&self) -> &Arc<PluginHost> {
         &self.plugins
+    }
+
+    pub fn transport_status(&self) -> Option<crate::DesktopTransportStatus> {
+        self.transport
+            .lock()
+            .as_ref()
+            .map(DesktopTransportBinding::status)
+    }
+
+    pub fn attach_transport(&self, transport: Box<dyn DesktopTransport>) -> Result<(), String> {
+        let binding =
+            DesktopTransportBinding::start(self.runtime.context().network.clone(), transport)?;
+        if let Some(previous) = self.transport.lock().replace(binding) {
+            previous.stop();
+        }
+        Ok(())
+    }
+
+    pub fn detach_transport(&self) {
+        if let Some(transport) = self.transport.lock().take() {
+            transport.stop();
+        }
+    }
+
+    pub fn receive_transport_envelope(
+        &self,
+        envelope: &[u8],
+        source: felrax_core::network::monitor::NetworkIngressSource,
+    ) {
+        self.runtime
+            .context()
+            .network
+            .receive_bytes(envelope, source);
     }
 }
 
@@ -140,6 +187,11 @@ pub unsafe extern "C" fn felrax_runtime_start(
             data_dir: PathBuf::from(data_dir),
             ipc_namespace,
             gps,
+            transport: std::env::var("FELRAX_SERVER_URL")
+                .ok()
+                .map(RestTransport::new)
+                .transpose()?
+                .map(|transport| Box::new(transport) as Box<dyn DesktopTransport>),
         })
     })();
     match result {
@@ -172,6 +224,75 @@ pub unsafe extern "C" fn felrax_runtime_register_javascript_plugin(
             set_last_error(error);
             false
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_attach_transport(
+    runtime: *mut DesktopRuntime,
+    transport_id: *const c_char,
+    context: *mut c_void,
+    send: Option<DesktopTransportSendCallback>,
+    stop: Option<DesktopTransportStopCallback>,
+) -> bool {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        let transport_id = unsafe { required_string(transport_id, "transport_id") }?;
+        let send = send.ok_or("transport send callback is required")?;
+        runtime.attach_transport(Box::new(CallbackDesktopTransport::new(
+            transport_id,
+            context,
+            send,
+            stop,
+        )))
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            set_last_error(error);
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_transport_receive(
+    runtime: *mut DesktopRuntime,
+    envelope: *const u8,
+    envelope_len: usize,
+    source: u32,
+) -> bool {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        if envelope.is_null() {
+            return Err("envelope is required".to_owned());
+        }
+        let source = match source {
+            0 => felrax_core::network::monitor::NetworkIngressSource::Stream,
+            1 => felrax_core::network::monitor::NetworkIngressSource::History,
+            2 => felrax_core::network::monitor::NetworkIngressSource::Cache,
+            3 => felrax_core::network::monitor::NetworkIngressSource::Control,
+            _ => return Err("invalid transport source".to_owned()),
+        };
+        runtime.receive_transport_envelope(
+            unsafe { std::slice::from_raw_parts(envelope, envelope_len) },
+            source,
+        );
+        Ok::<_, String>(())
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            set_last_error(error);
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_detach_transport(runtime: *mut DesktopRuntime) {
+    if let Some(runtime) = unsafe { runtime.as_ref() } {
+        runtime.detach_transport();
     }
 }
 
