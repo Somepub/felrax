@@ -42,6 +42,8 @@ class FelraxWebView @JvmOverloads constructor(
     private var started = false
     private var pageLoaded = false
     private var lastServerUrl: String? = null
+    private var lastRuntime: FelraxRuntimeHandle? = null
+    private var lastStartRuntime = true
     private val pendingPluginModules = linkedSetOf<String>()
     private var busConnection: FelraxBusConnection? = null
     private var runtimeHandle: FelraxRuntimeHandle? = null
@@ -115,7 +117,7 @@ class FelraxWebView @JvmOverloads constructor(
         addView(statusView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         statusView.setOnClickListener {
             started = false
-            start(lastServerUrl)
+            start(lastServerUrl, lastRuntime, lastStartRuntime)
         }
     }
 
@@ -123,30 +125,34 @@ class FelraxWebView @JvmOverloads constructor(
     fun start(
         serverUrl: String? = null,
         runtime: FelraxRuntimeHandle? = null,
+        startRuntime: Boolean = true,
     ) {
         if (started) return
         started = true
         val endpoint = serverUrl?.takeIf(String::isNotBlank) ?: DEFAULT_SERVER_URL
         lastServerUrl = endpoint
+        lastRuntime = runtime
+        lastStartRuntime = startRuntime
         Log.i(
             LOG_TAG,
-            if (runtime == null) {
-                "Hosted runtime starting nativeTransport=REST endpoint=$endpoint"
-            } else {
-                "Hosted runtime attaching to host-supplied transport"
+            when {
+                runtime != null -> "Hosted runtime attaching to host-supplied transport"
+                !startRuntime -> "Hosted runtime attaching to an out-of-process host runtime"
+                else -> "Hosted runtime starting nativeTransport=REST endpoint=$endpoint"
             },
         )
         statusView.text = "Starting Felrax…"
         statusView.visibility = View.VISIBLE
-        runtimeHandle = try {
-            runtime ?: FelraxRuntime.start(
-                context,
-                FelraxConfig(FelraxRestTransport(endpoint)),
-            )
-        } catch (error: Throwable) {
-            started = false
-            showError("Unable to start Felrax runtime: ${error.message}")
-            return
+        runtimeHandle = when {
+            runtime != null -> runtime
+            !startRuntime -> null
+            else -> try {
+                FelraxRuntime.start(context, FelraxConfig(FelraxRestTransport(endpoint)))
+            } catch (error: Throwable) {
+                started = false
+                showError("Unable to start Felrax runtime: ${error.message}")
+                return
+            }
         }
         busConnection?.close()
         busConnection = ee.felrax.sdk.FelraxBusClient.connect(
