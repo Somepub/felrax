@@ -147,6 +147,37 @@ pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_envelope_group_id(
+    envelope: *const u8,
+    envelope_len: usize,
+    out: *mut u8,
+    out_capacity: usize,
+    out_len: *mut usize,
+) -> i32 {
+    use prost::Message as _;
+
+    if envelope.is_null() || out_len.is_null() {
+        return FELRAX_ERR;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(envelope, envelope_len) };
+    let Ok(decoded) = felrax_core::felrax_message::Envelope::decode(bytes) else {
+        return FELRAX_ERR;
+    };
+    let group_id = decoded.group_id;
+    if group_id.len() > out_capacity {
+        return FELRAX_ERR;
+    }
+    if !group_id.is_empty() {
+        if out.is_null() {
+            return FELRAX_ERR;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(group_id.as_ptr(), out, group_id.len()) };
+    }
+    unsafe { *out_len = group_id.len() };
+    FELRAX_OK
+}
+
 fn init_logger() {
     INIT_LOGGER.call_once(|| {
         let _ = env_logger::builder().is_test(false).try_init();

@@ -14,6 +14,13 @@ typedef enum FelraxResult {
 } FelraxResult;
 
 void felrax_free(uint8_t* ptr, size_t len);
+int32_t felrax_envelope_group_id(
+    const uint8_t* envelope,
+    size_t envelope_len,
+    uint8_t* out,
+    size_t out_capacity,
+    size_t* out_len
+);
 
 void* felrax_client_connect();
 
