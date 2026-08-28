@@ -46,14 +46,7 @@ typedef struct FelraxBuffer {
     uint8_t* data;
     size_t len;
 } FelraxBuffer;
-
-typedef bool (*FelraxTransportSend)(
-    void* context,
-    const uint8_t* data,
-    size_t len
-);
-
-typedef void (*FelraxTransportStop)(void* context);
+#define FELRAX_SDK_ABI_VERSION 1
 
 typedef enum FelraxTransportSource {
     FELRAX_TRANSPORT_STREAM = 0,
@@ -74,22 +67,34 @@ bool felrax_runtime_register_web_ui(
     const char* capabilities_json
 );
 
-bool felrax_runtime_attach_transport(
+bool felrax_runtime_attach_host_transport(
     FelraxRuntime* runtime,
-    const char* transport_id,
-    void* context,
-    FelraxTransportSend send,
-    FelraxTransportStop stop
+    const char* transport_id
 );
 
-bool felrax_runtime_transport_receive(
+bool felrax_runtime_deliver_inbound(
     FelraxRuntime* runtime,
     const uint8_t* envelope,
     size_t envelope_len,
     uint32_t source
 );
 
-void felrax_runtime_detach_transport(FelraxRuntime* runtime);
+void felrax_runtime_detach_host_transport(FelraxRuntime* runtime);
+
+FelraxResult felrax_runtime_wait_outbound(
+    FelraxRuntime* runtime,
+    uint64_t timeout_ms,
+    uint8_t** out_ptr,
+    size_t* out_len
+);
+
+bool felrax_runtime_set_transport_connected(
+    FelraxRuntime* runtime,
+    bool connected,
+    const char* detail
+);
+
+uint32_t felrax_sdk_abi_version(void);
 
 FelraxBuffer felrax_runtime_request(
     FelraxRuntime* runtime,

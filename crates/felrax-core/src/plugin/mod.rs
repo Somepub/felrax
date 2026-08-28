@@ -472,7 +472,12 @@ impl PluginHost {
         if self.local_discovery.load(Ordering::Acquire) {
             let profile = self.profile_store.profile();
             let profile = profile.read();
-            discovery::maintain_local(&profile.identity, &profile.groups, now);
+            discovery::maintain_local(
+                &profile.identity,
+                &profile.groups,
+                profile.settings.location_enabled,
+                now,
+            );
         }
         for request in discovery::retry_key_package_requests(now) {
             discovery::publish_packet(Body::KeyPackageRequest(request));

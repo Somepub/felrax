@@ -1,6 +1,5 @@
 use crate::{
-    CallbackDesktopTransport, DesktopTransport, DesktopTransportSendCallback,
-    DesktopTransportStopCallback, RestTransport, transport::DesktopTransportBinding,
+    DesktopTransport, HostTransport, HostTransportHandle, transport::DesktopTransportBinding,
 };
 use felrax_core::{
     platform::{PlatformConfig, init_platform, plugins::PluginManager},
@@ -11,7 +10,7 @@ use galileo::MapBuilder;
 use parking_lot::Mutex;
 use std::{
     cell::RefCell,
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CStr, CString, c_char},
     path::PathBuf,
     ptr,
     sync::Arc,
@@ -29,6 +28,7 @@ pub struct DesktopRuntime {
     runtime: RuntimeHandle,
     plugins: Arc<PluginHost>,
     transport: Mutex<Option<DesktopTransportBinding>>,
+    host_transport: Mutex<Option<HostTransportHandle>>,
 }
 
 impl DesktopRuntime {
@@ -64,6 +64,7 @@ impl DesktopRuntime {
             runtime,
             plugins,
             transport: Mutex::new(transport),
+            host_transport: Mutex::new(None),
         })
     }
 
@@ -85,6 +86,7 @@ impl DesktopRuntime {
     }
 
     pub fn stop(&self) {
+        self.host_transport.lock().take();
         if let Some(transport) = self.transport.lock().take() {
             transport.stop();
         }
@@ -108,10 +110,43 @@ impl DesktopRuntime {
         if let Some(previous) = self.transport.lock().replace(binding) {
             previous.stop();
         }
+        self.host_transport.lock().take();
+        Ok(())
+    }
+
+    pub fn attach_host_transport(&self, transport_id: impl Into<String>) -> Result<(), String> {
+        let (transport, handle) = HostTransport::new(transport_id);
+        let binding = DesktopTransportBinding::start(
+            self.runtime.context().network.clone(),
+            Box::new(transport),
+        )?;
+        if let Some(previous) = self.transport.lock().replace(binding) {
+            previous.stop();
+        }
+        *self.host_transport.lock() = Some(handle);
+        Ok(())
+    }
+
+    pub fn wait_host_outbound(&self, timeout: Duration) -> Option<Vec<u8>> {
+        self.host_transport
+            .lock()
+            .as_ref()
+            .and_then(|transport| transport.wait_outbound(timeout))
+    }
+
+    pub fn set_host_transport_connected(&self, connected: bool, detail: &str) -> Result<(), String> {
+        let transport = self
+            .host_transport
+            .lock()
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "host transport is not attached".to_owned())?;
+        transport.set_connected(connected, detail);
         Ok(())
     }
 
     pub fn detach_transport(&self) {
+        self.host_transport.lock().take();
         if let Some(transport) = self.transport.lock().take() {
             transport.stop();
         }
@@ -187,10 +222,7 @@ pub unsafe extern "C" fn felrax_runtime_start(
             data_dir: PathBuf::from(data_dir),
             ipc_namespace,
             gps,
-            transport: Some(Box::new(RestTransport::new(
-                std::env::var("FELRAX_SERVER_URL")
-                    .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned()),
-            )?) as Box<dyn DesktopTransport>),
+            transport: None,
         })
     })();
     match result {
@@ -227,23 +259,14 @@ pub unsafe extern "C" fn felrax_runtime_register_web_ui(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_runtime_attach_transport(
+pub unsafe extern "C" fn felrax_runtime_attach_host_transport(
     runtime: *mut DesktopRuntime,
     transport_id: *const c_char,
-    context: *mut c_void,
-    send: Option<DesktopTransportSendCallback>,
-    stop: Option<DesktopTransportStopCallback>,
 ) -> bool {
     let result = (|| {
         let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
         let transport_id = unsafe { required_string(transport_id, "transport_id") }?;
-        let send = send.ok_or("transport send callback is required")?;
-        runtime.attach_transport(Box::new(CallbackDesktopTransport::new(
-            transport_id,
-            context,
-            send,
-            stop,
-        )))
+        runtime.attach_host_transport(transport_id)
     })();
     match result {
         Ok(()) => true,
@@ -255,7 +278,7 @@ pub unsafe extern "C" fn felrax_runtime_attach_transport(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_runtime_transport_receive(
+pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
     runtime: *mut DesktopRuntime,
     envelope: *const u8,
     envelope_len: usize,
@@ -289,10 +312,65 @@ pub unsafe extern "C" fn felrax_runtime_transport_receive(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_runtime_detach_transport(runtime: *mut DesktopRuntime) {
+pub unsafe extern "C" fn felrax_runtime_detach_host_transport(runtime: *mut DesktopRuntime) {
     if let Some(runtime) = unsafe { runtime.as_ref() } {
         runtime.detach_transport();
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_wait_outbound(
+    runtime: *mut DesktopRuntime,
+    timeout_ms: u64,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if out_ptr.is_null() || out_len.is_null() {
+        set_last_error("out_ptr and out_len are required");
+        return crate::FELRAX_ERR;
+    }
+    unsafe {
+        *out_ptr = ptr::null_mut();
+        *out_len = 0;
+    }
+    let Some(runtime) = (unsafe { runtime.as_ref() }) else {
+        set_last_error("runtime is required");
+        return crate::FELRAX_ERR;
+    };
+    let Some(bytes) = runtime.wait_host_outbound(Duration::from_millis(timeout_ms.min(30_000))) else {
+        return crate::FELRAX_NO_MSG;
+    };
+    let buffer = FelraxBuffer::from_vec(bytes);
+    unsafe {
+        *out_ptr = buffer.data;
+        *out_len = buffer.len;
+    }
+    crate::FELRAX_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_set_transport_connected(
+    runtime: *mut DesktopRuntime,
+    connected: bool,
+    detail: *const c_char,
+) -> bool {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        let detail = unsafe { required_string(detail, "detail") }?;
+        runtime.set_host_transport_connected(connected, &detail)
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            set_last_error(error);
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn felrax_sdk_abi_version() -> u32 {
+    1
 }
 
 #[unsafe(no_mangle)]

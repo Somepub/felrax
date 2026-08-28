@@ -313,7 +313,12 @@ struct LocalDiscoverySchedule {
     last_group_activity: BTreeMap<GroupId, u64>,
 }
 
-pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
+pub fn maintain_local(
+    identity: &Identity,
+    groups: &Groups,
+    location_reporting_enabled: bool,
+    now: u64,
+) {
     let mut schedule = LOCAL_DISCOVERY.lock();
     let identity_changed =
         schedule.device_id != identity.device_id() || schedule.display_name != identity.callsign;
@@ -366,6 +371,9 @@ pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
                 continue;
             };
             if member.status != MemberStatus::Active {
+                continue;
+            }
+            if location_reporting_enabled && group.enabled && group.send && group.location_send {
                 continue;
             }
             if schedule

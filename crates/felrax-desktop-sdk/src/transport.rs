@@ -1,6 +1,6 @@
 use felrax_core::network::{bus::NetworkBus, monitor::NetworkIngressSource};
+use parking_lot::Mutex;
 use std::{
-    ffi::c_void,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -49,60 +49,78 @@ pub trait DesktopTransport: Send + Sync + 'static {
     fn stop(&self);
 }
 
-pub type DesktopTransportSendCallback =
-    unsafe extern "C" fn(context: *mut c_void, data: *const u8, len: usize) -> bool;
-pub type DesktopTransportStopCallback = unsafe extern "C" fn(context: *mut c_void);
+const HOST_OUTBOUND_CAPACITY: usize = 1_024;
 
-pub struct CallbackDesktopTransport {
+pub struct HostTransport {
     id: String,
-    context: usize,
-    send: DesktopTransportSendCallback,
-    stop: Option<DesktopTransportStopCallback>,
+    state: Arc<HostTransportState>,
 }
 
-impl CallbackDesktopTransport {
-    pub fn new(
-        id: impl Into<String>,
-        context: *mut c_void,
-        send: DesktopTransportSendCallback,
-        stop: Option<DesktopTransportStopCallback>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            context: context as usize,
-            send,
-            stop,
+struct HostTransportState {
+    outbound_tx: crossbeam_channel::Sender<Vec<u8>>,
+    outbound_rx: crossbeam_channel::Receiver<Vec<u8>>,
+    session: Mutex<Option<DesktopTransportSession>>,
+}
+
+#[derive(Clone)]
+pub struct HostTransportHandle {
+    state: Arc<HostTransportState>,
+}
+
+impl HostTransport {
+    pub fn new(id: impl Into<String>) -> (Self, HostTransportHandle) {
+        let (outbound_tx, outbound_rx) = crossbeam_channel::bounded(HOST_OUTBOUND_CAPACITY);
+        let state = Arc::new(HostTransportState {
+            outbound_tx,
+            outbound_rx,
+            session: Mutex::new(None),
+        });
+        (
+            Self {
+                id: id.into(),
+                state: state.clone(),
+            },
+            HostTransportHandle { state },
+        )
+    }
+}
+
+impl HostTransportHandle {
+    pub fn wait_outbound(&self, timeout: std::time::Duration) -> Option<Vec<u8>> {
+        self.state.outbound_rx.recv_timeout(timeout).ok()
+    }
+
+    pub fn set_connected(&self, connected: bool, detail: &str) {
+        let Some(session) = self.state.session.lock().as_ref().cloned() else {
+            return;
+        };
+        if connected {
+            session.connected();
+        } else {
+            session.disconnected(detail);
         }
     }
 }
 
-impl DesktopTransport for CallbackDesktopTransport {
+impl DesktopTransport for HostTransport {
     fn id(&self) -> &str {
         &self.id
     }
 
     fn start(self: Arc<Self>, session: DesktopTransportSession) -> Result<(), String> {
-        session.connected();
+        *self.state.session.lock() = Some(session);
         Ok(())
     }
 
     fn send(&self, envelope: &[u8]) -> Result<(), String> {
-        let accepted = unsafe {
-            (self.send)(
-                self.context as *mut c_void,
-                envelope.as_ptr(),
-                envelope.len(),
-            )
-        };
-        accepted
-            .then_some(())
-            .ok_or_else(|| format!("transport {} rejected the envelope", self.id))
+        self.state
+            .outbound_tx
+            .try_send(envelope.to_vec())
+            .map_err(|error| format!("host transport {} outbound queue full: {error}", self.id))
     }
 
     fn stop(&self) {
-        if let Some(stop) = self.stop {
-            unsafe { stop(self.context as *mut c_void) };
-        }
+        self.state.session.lock().take();
     }
 }
 

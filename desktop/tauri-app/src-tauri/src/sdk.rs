@@ -1,7 +1,14 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use serde::Deserialize;
 use std::{
+    collections::{HashSet, VecDeque},
     ffi::{CStr, CString},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::Duration,
 };
 use tauri::{Manager as _, Runtime, State};
@@ -29,7 +36,9 @@ impl FelraxSdk {
         if runtime.is_null() {
             return Err(last_error());
         }
-        Ok(Self { runtime })
+        let sdk = Self { runtime };
+        sdk.attach_host_transport("tauri-rest")?;
+        Ok(sdk)
     }
 
     fn register_web_ui(
@@ -73,6 +82,63 @@ impl FelraxSdk {
         }
         take_buffer(response).map(Some)
     }
+
+    fn attach_host_transport(&self, transport_id: &str) -> Result<(), String> {
+        let transport_id = CString::new(transport_id).map_err(|_| "transport ID contains a NUL byte")?;
+        if unsafe { felrax_sdk::felrax_runtime_attach_host_transport(self.runtime, transport_id.as_ptr()) } {
+            Ok(())
+        } else {
+            Err(last_error())
+        }
+    }
+
+    fn wait_outbound(&self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
+        let mut data = std::ptr::null_mut();
+        let mut len = 0usize;
+        let result = unsafe {
+            felrax_sdk::felrax_runtime_wait_outbound(
+                self.runtime,
+                timeout.as_millis().min(30_000) as u64,
+                &mut data,
+                &mut len,
+            )
+        };
+        match result {
+            0 => {
+                let bytes = unsafe { std::slice::from_raw_parts(data, len).to_vec() };
+                unsafe { felrax_sdk::felrax_free(data, len) };
+                Ok(Some(bytes))
+            }
+            1 => Ok(None),
+            _ => Err(last_error()),
+        }
+    }
+
+    fn deliver_inbound(&self, envelope: &[u8], source: u32) -> Result<(), String> {
+        if unsafe {
+            felrax_sdk::felrax_runtime_deliver_inbound(
+                self.runtime,
+                envelope.as_ptr(),
+                envelope.len(),
+                source,
+            )
+        } {
+            Ok(())
+        } else {
+            Err(last_error())
+        }
+    }
+
+    fn set_transport_connected(&self, connected: bool, detail: &str) {
+        let Ok(detail) = CString::new(detail) else { return; };
+        unsafe {
+            felrax_sdk::felrax_runtime_set_transport_connected(
+                self.runtime,
+                connected,
+                detail.as_ptr(),
+            );
+        }
+    }
 }
 
 impl Drop for FelraxSdk {
@@ -105,6 +171,133 @@ fn last_error() -> String {
 
 struct AppState {
     sdk: Arc<FelraxSdk>,
+    _transport: RestHostTransport,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FetchPage {
+    items: Vec<StoredEnvelope>,
+    has_more: bool,
+    high_watermark: u64,
+}
+
+#[derive(Deserialize)]
+struct StoredEnvelope {
+    cursor: u64,
+    bytes: String,
+}
+
+struct RestHostTransport {
+    active: Arc<AtomicBool>,
+}
+
+impl RestHostTransport {
+    fn start(sdk: Arc<FelraxSdk>) -> Result<Self, String> {
+        let endpoint = std::env::var("FELRAX_SERVER_URL")
+            .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned())
+            .trim_end_matches('/')
+            .to_owned();
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(35))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let active = Arc::new(AtomicBool::new(true));
+        let outbound = Arc::new(std::sync::Mutex::new(OutboundIds::default()));
+        spawn_rest_sender(sdk.clone(), client.clone(), endpoint.clone(), active.clone(), outbound.clone());
+        spawn_rest_receiver(sdk, client, endpoint, active.clone(), outbound);
+        Ok(Self { active })
+    }
+}
+
+impl Drop for RestHostTransport {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::SeqCst);
+    }
+}
+
+fn spawn_rest_sender(sdk: Arc<FelraxSdk>, client: reqwest::blocking::Client, endpoint: String, active: Arc<AtomicBool>, outbound: Arc<std::sync::Mutex<OutboundIds>>) {
+    thread::Builder::new()
+        .name("felrax-tauri-rest-tx".to_owned())
+        .spawn(move || {
+            while active.load(Ordering::SeqCst) {
+                let Ok(Some(bytes)) = sdk.wait_outbound(Duration::from_secs(1)) else { continue; };
+                outbound.lock().expect("outbound IDs").insert(bytes.clone());
+                loop {
+                    let sent = client.post(format!("{endpoint}/v1/envelopes"))
+                        .header("content-type", "application/x-protobuf")
+                        .body(bytes.clone())
+                        .send()
+                        .and_then(reqwest::blocking::Response::error_for_status)
+                        .is_ok();
+                    sdk.set_transport_connected(sent, if sent { "REST ready" } else { "REST send unavailable" });
+                    if sent || !active.load(Ordering::SeqCst) { break; }
+                    thread::sleep(Duration::from_secs(1));
+                }
+            }
+        })
+        .expect("start Tauri REST sender");
+}
+
+fn spawn_rest_receiver(sdk: Arc<FelraxSdk>, client: reqwest::blocking::Client, endpoint: String, active: Arc<AtomicBool>, outbound: Arc<std::sync::Mutex<OutboundIds>>) {
+    thread::Builder::new()
+        .name("felrax-tauri-rest-rx".to_owned())
+        .spawn(move || {
+            let mut cursor = 0u64;
+            let mut history = true;
+            while active.load(Ordering::SeqCst) {
+                let route = if history { "v1/envelopes" } else { "v1/live" };
+                let page = client.get(format!("{endpoint}/{route}"))
+                    .query(&[("afterCursor", cursor.to_string()), ("limit", "1000".to_owned()), ("maxBytes", "262144".to_owned()), ("waitMs", "25000".to_owned())])
+                    .send()
+                    .and_then(reqwest::blocking::Response::error_for_status)
+                    .and_then(reqwest::blocking::Response::json::<FetchPage>);
+                let Ok(page) = page else {
+                    sdk.set_transport_connected(false, "REST receive unavailable");
+                    thread::sleep(Duration::from_secs(1));
+                    continue;
+                };
+                sdk.set_transport_connected(true, "REST ready");
+                for item in page.items {
+                    cursor = cursor.max(item.cursor);
+                    let Ok(bytes) = BASE64.decode(item.bytes) else { continue; };
+                    if outbound.lock().expect("outbound IDs").remove(&bytes) { continue; }
+                    let _ = sdk.deliver_inbound(&bytes, if history { 1 } else { 0 });
+                }
+                if history && (!page.has_more || cursor >= page.high_watermark) { history = false; }
+            }
+        })
+        .expect("start Tauri REST receiver");
+}
+
+#[derive(Default)]
+struct OutboundIds {
+    values: HashSet<Vec<u8>>,
+    order: VecDeque<Vec<u8>>,
+}
+
+impl OutboundIds {
+    fn insert(&mut self, value: Vec<u8>) {
+        if self.values.insert(value.clone()) {
+            self.order.push_back(value);
+        }
+        while self.order.len() > 4_096 {
+            if let Some(value) = self.order.pop_front() {
+                self.values.remove(&value);
+            }
+        }
+    }
+
+    fn remove(&mut self, value: &[u8]) -> bool {
+        if !self.values.remove(value) {
+            return false;
+        }
+        if let Some(index) = self.order.iter().position(|item| item == value) {
+            self.order.remove(index);
+        }
+        true
+    }
 }
 
 #[tauri::command]
@@ -150,8 +343,10 @@ pub fn configure<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         .setup(|app| {
             let data_dir = app.path().app_local_data_dir()?;
             log::info!("Using Felrax SDK data directory {}", data_dir.display());
+            let sdk = Arc::new(FelraxSdk::start(data_dir).map_err(std::io::Error::other)?);
             app.manage(AppState {
-                sdk: Arc::new(FelraxSdk::start(data_dir).map_err(std::io::Error::other)?),
+                _transport: RestHostTransport::start(sdk.clone()).map_err(std::io::Error::other)?,
+                sdk,
             });
             Ok(())
         })

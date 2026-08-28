@@ -16,17 +16,19 @@ The same library supports both integration directions:
 
 Tauri is an adapter over this SDK and does not contain a separate Felrax runtime.
 
-Network transport is supplied by the host through `DesktopRuntimeConfig::transport`. The bundled
-Felrax Tauri WebView uses `RestTransport`; the native Felrax desktop app keeps its external gRPC
-plugin. An ICP Tauri host implements `DesktopTransport` and passes it into
-`FelraxTauriConfig::transport`, so Felrax remains unaware of ICP REST/WebSocket details.
+Rust hosts can supply a `DesktopTransport` through `DesktopRuntimeConfig::transport`. The native
+Felrax desktop app keeps its external gRPC plugin. The shared-library ABI is host-driven: the host
+selects REST, WebSocket, radio, ICP, or another transport without the SDK knowing that protocol.
 
 Non-Rust hosts use the same boundary from the shared library:
 
-- `felrax_runtime_attach_transport` registers the host's outbound callback.
-- `felrax_runtime_transport_receive` submits an inbound protobuf envelope with stream, history,
+- `felrax_runtime_attach_host_transport` creates a bounded outbound queue owned by the host.
+- `felrax_runtime_wait_outbound` waits for the next serialized protobuf envelope.
+- `felrax_runtime_deliver_inbound` submits an inbound protobuf envelope with stream, history,
   cache or control provenance.
-- `felrax_runtime_detach_transport` stops the attachment.
+- `felrax_runtime_set_transport_connected` reports host transport state to Felrax.
+- `felrax_runtime_detach_host_transport` stops the attachment.
 
-The callback must hand off or copy the byte slice before returning. The SDK owns the slice only for
-the duration of the callback.
+`felrax_runtime_wait_outbound` returns `FELRAX_NO_MSG` on timeout. On `FELRAX_OK`, the host owns
+the returned buffer until it calls `felrax_free`. This keeps Python, Node, .NET, and other hosts in
+control of their own event loops rather than receiving callbacks from an SDK worker thread.

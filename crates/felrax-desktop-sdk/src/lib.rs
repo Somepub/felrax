@@ -12,8 +12,8 @@ mod transport;
 pub use rest_transport::RestTransport;
 pub use runtime::{DesktopRuntime, DesktopRuntimeConfig};
 pub use transport::{
-    CallbackDesktopTransport, DesktopTransport, DesktopTransportSendCallback,
-    DesktopTransportSession, DesktopTransportStatus, DesktopTransportStopCallback,
+    DesktopTransport, DesktopTransportSession, DesktopTransportStatus, HostTransport,
+    HostTransportHandle,
 };
 
 pub const FELRAX_OK: i32 = 0;
