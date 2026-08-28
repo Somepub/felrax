@@ -11,8 +11,6 @@
     </queries>
 
     <application>
-        <!-- Declared without android:process so a host can place it in whichever
-             process runs the native runtime by redeclaring it in its own manifest. -->
         <service
             android:name="ee.felrax.android.ipc.FelraxBusService"
             android:enabled="true"

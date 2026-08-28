@@ -3,10 +3,6 @@ import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.Sync
 
-// This module is the single published Felrax Android SDK artifact. It compiles the
-// sources of :sdk and :runtime alongside its own rather than depending on them, so
-// that consumers need exactly one AAR. :sdk and :runtime remain the canonical source
-// locations and are still buildable on their own.
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
@@ -151,32 +147,24 @@ val bindWasmCanvas = tasks.register<Exec>("bindWasmCanvas") {
     )
 }
 
-// yarn classic, matching the rest of the Wayren web tooling (icp-webcomponents pins
-// yarn@1.22.22 with a v1 lockfile).
 val yarnCommand =
-    if (System.getProperty("os.name").lowercase().contains("windows")) "yarn.cmd" else "yarn"
-val yarnLock = webProjectDir.resolve("yarn.lock")
-
-// The canvas build needs vite from node_modules. Installing it is part of the build
-// rather than a prerequisite the caller has to remember: a missing node_modules used
-// to surface as "sh: 1: vite: not found" from inside a Gradle task. Once a lockfile
-// exists the install is pinned to it, so a build can never silently drift.
+    if (System.getProperty("os.name").lowercase().contains("windows")) {
+        listOf("npx.cmd", "--yes", "yarn@1.22.22")
+    } else {
+        listOf("yarn")
+    }
 val installWebCanvasDeps = tasks.register<Exec>("installWebCanvasDeps") {
     workingDir = webProjectDir
-    val arguments = mutableListOf(yarnCommand, "install", "--non-interactive")
-    if (yarnLock.isFile) arguments += "--frozen-lockfile"
-    commandLine(arguments)
+    commandLine(yarnCommand + listOf("install", "--non-interactive", "--frozen-lockfile"))
     inputs.files(webProjectDir.resolve("package.json"))
-    inputs.files(project.fileTree(webProjectDir) { include("yarn.lock") })
-    // yarn classic writes this on every install; using it instead of the whole
-    // node_modules tree keeps Gradle from fingerprinting thousands of files.
+    inputs.files(webProjectDir.resolve("yarn.lock"))
     outputs.file(webProjectDir.resolve("node_modules/.yarn-integrity"))
 }
 
 val buildWebCanvas = tasks.register<Exec>("buildWebCanvas") {
     dependsOn(bindWasmCanvas, installWebCanvasDeps)
     workingDir = webProjectDir
-    commandLine(yarnCommand, "run", "build:hosted")
+    commandLine(yarnCommand + listOf("run", "build:hosted"))
     inputs.dir(webProjectDir.resolve("src"))
     inputs.dir(webProjectDir.resolve("public"))
     inputs.files(
@@ -192,8 +180,6 @@ tasks.named("preBuild").configure { dependsOn(buildWebCanvas) }
 
 tasks.configureEach {
     when (name) {
-        // libfelrax_android.so used to be pulled in via :runtime; this module now
-        // carries it directly, so it has to trigger the Rust build itself.
         "preDebugBuild" -> dependsOn(":app:buildRustDebug")
         "preReleaseBuild" -> dependsOn(":app:buildRustRelease")
         "compileDebugKotlin", "compileReleaseKotlin" -> dependsOn(syncSharedRuntimeSources)

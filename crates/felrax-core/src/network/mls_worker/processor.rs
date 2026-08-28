@@ -224,6 +224,16 @@ impl MlsProcessor {
                 }
                 member.last_seen = Some(seen_at);
             }
+            for group in profile.groups.entries.values_mut() {
+                let Some(member) = group.members.get_mut(&application.sender_device_id) else {
+                    continue;
+                };
+                if member.status == MemberStatus::Active
+                    && member.signing_public_key == application.sender_public_key
+                {
+                    member.last_seen = Some(seen_at);
+                }
+            }
             let self_sender = profile
                 .identity
                 .owns_public_key(&application.sender_public_key);

@@ -3109,9 +3109,12 @@ dependencies = [
 name = "felrax-desktop-webview"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "bindgen",
  "env_logger",
  "log",
+ "reqwest 0.12.28",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

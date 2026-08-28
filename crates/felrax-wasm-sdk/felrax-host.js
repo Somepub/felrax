@@ -68,8 +68,40 @@ export function detectFelraxHost() {
     globalThis.felraxHost = host;
     return host;
   }
+  if (globalThis.pywebview?.api) {
+    const host = createPythonHost(globalThis.pywebview.api);
+    globalThis.felraxHost = host;
+    return host;
+  }
   if (globalThis.FelraxNative) return installAndroidFelraxHost(globalThis.FelraxNative);
   return null;
+}
+
+function createPythonHost(api) {
+  return {
+    kind: "python-webview",
+    persistent: true,
+    async request(payload) {
+      const response = await api.plugin_request(JSON.stringify(payload));
+      return typeof response === "string" ? JSON.parse(response) : response;
+    },
+    subscribe(sessionId, listener) {
+      let active = true;
+      void (async () => {
+        while (active) {
+          try {
+            const event = await api.wait_plugin_event(sessionId, 1_000);
+            if (!active) break;
+            if (event != null) listener(typeof event === "string" ? JSON.parse(event) : event);
+          } catch (error) {
+            if (active) console.error("Felrax Python event bridge failed", error);
+            break;
+          }
+        }
+      })();
+      return () => { active = false; };
+    },
+  };
 }
 
 function createTauriHost(invoke) {
