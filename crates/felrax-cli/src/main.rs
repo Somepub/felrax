@@ -34,6 +34,11 @@ fn main() -> Result<()> {
         {
             build_android(&workspace, options)
         }
+        [build, target, options @ ..]
+            if build == "build" && matches!(target.as_str(), "desktop" | "--desktop") =>
+        {
+            build_desktop(&workspace, options)
+        }
         [plugin, options @ ..] if plugin == "plugin" => start_plugin(&workspace, options),
         _ => {
             print_usage();
@@ -44,7 +49,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
 }
 
@@ -299,6 +304,86 @@ fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
     command.args(options).current_dir(workspace);
     run_step("Building Felrax WASM", &mut command)
         .with_context(|| format!("WASM build script failed: {}", script.display()))
+}
+
+fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
+    let mut release = false;
+    for option in options {
+        match option.as_str() {
+            "--release" => release = true,
+            "--debug" => release = false,
+            _ => bail!("usage: felrax build desktop [--debug|--release]"),
+        }
+    }
+
+    let mut cargo = Command::new("cargo");
+    cargo.args(["build", "-p", "felrax-desktop-sdk"]);
+    if release {
+        cargo.arg("--release");
+    }
+    cargo.current_dir(workspace);
+    run_step("Building Felrax Desktop SDK", &mut cargo)?;
+
+    let profile = if release { "release" } else { "debug" };
+    let filename = if cfg!(target_os = "windows") {
+        "felrax_desktop_sdk.dll"
+    } else if cfg!(target_os = "macos") {
+        "libfelrax_desktop_sdk.dylib"
+    } else {
+        "libfelrax_desktop_sdk.so"
+    };
+    let library = workspace.join("target").join(profile).join(filename);
+    if !library.is_file() {
+        bail!(
+            "Cargo succeeded but the SDK library is missing at {}",
+            library.display()
+        );
+    }
+
+    let header = workspace.join("crates/felrax-desktop-sdk/include/felrax_sdk.h");
+    if !header.is_file() {
+        bail!("Felrax SDK header is missing at {}", header.display());
+    }
+
+    let canvas = build_web_canvas(workspace)?;
+
+    let bytes = fs::metadata(&library)
+        .map(|metadata| metadata.len())
+        .unwrap_or_default();
+    println!(
+        "Felrax Desktop SDK: {} ({:.1} MiB)",
+        library.display(),
+        bytes as f64 / (1024.0 * 1024.0)
+    );
+    println!("Felrax SDK header:  {}", header.display());
+    println!("Felrax web canvas:  {}", canvas.display());
+    Ok(())
+}
+
+fn build_web_canvas(workspace: &Path) -> Result<PathBuf> {
+    let web = workspace.join("web/felrax-web");
+    if !web.is_dir() {
+        bail!("Felrax web canvas project not found at {}", web.display());
+    }
+
+    let yarn = if cfg!(target_os = "windows") { "yarn.cmd" } else { "yarn" };
+    let mut install = Command::new(yarn);
+    install.args(["install", "--non-interactive"]);
+    if web.join("yarn.lock").is_file() {
+        install.arg("--frozen-lockfile");
+    }
+    install.current_dir(&web);
+    run_step("Installing Felrax web canvas dependencies", &mut install)?;
+
+    let mut build = Command::new(yarn);
+    build.args(["run", "build:hosted"]).current_dir(&web);
+    run_step("Building Felrax web canvas", &mut build)?;
+
+    let dist = web.join("dist");
+    if !dist.is_dir() {
+        bail!("web canvas build produced no dist at {}", dist.display());
+    }
+    Ok(dist)
 }
 
 fn build_android(workspace: &Path, options: &[String]) -> Result<()> {

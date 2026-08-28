@@ -119,6 +119,7 @@ struct HostState {
     publication_operations: HashMap<String, PublicationOperation>,
     presence: PresenceRegistry,
     inbound_invites: HashMap<String, discovery::NearbyInviteRequest>,
+    nearby_devices: HashMap<String, discovery::NearbyDevice>,
     ui_profile: Option<PluginUiProfile>,
     chats: Vec<PluginChatConversation>,
     network_monitor_sequence: Option<u64>,
@@ -467,6 +468,7 @@ impl PluginHost {
     pub(crate) fn maintain(&self) {
         self.refresh_publications();
         self.refresh_inbound_invites();
+        self.refresh_nearby_devices();
         let now = time::now_ts().seconds.max(0) as u64;
         #[cfg(not(test))]
         if self.local_discovery.load(Ordering::Acquire) {
@@ -481,6 +483,38 @@ impl PluginHost {
         }
         for request in discovery::retry_key_package_requests(now) {
             discovery::publish_packet(Body::KeyPackageRequest(request));
+        }
+    }
+
+    fn refresh_nearby_devices(&self) {
+        let now = time::now_ts().seconds.max(0) as u64;
+        let current = discovery::visible(now)
+            .into_iter()
+            .map(|device| (device.discovery_id.clone(), device))
+            .collect::<HashMap<_, _>>();
+        let events = {
+            let mut state = self.state.lock();
+            let mut events = current
+                .iter()
+                .filter(|(id, device)| state.nearby_devices.get(*id) != Some(*device))
+                .map(|(_, device)| PluginEvent::NearbyDeviceUpdated {
+                    device: device.clone(),
+                })
+                .collect::<Vec<_>>();
+            events.extend(
+                state
+                    .nearby_devices
+                    .keys()
+                    .filter(|id| !current.contains_key(*id))
+                    .map(|discovery_id| PluginEvent::NearbyDeviceRemoved {
+                        discovery_id: discovery_id.clone(),
+                    }),
+            );
+            state.nearby_devices = current;
+            events
+        };
+        for event in events {
+            self.publish(event);
         }
     }
 
