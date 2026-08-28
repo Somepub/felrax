@@ -26,12 +26,15 @@ pub enum DispatcherEvent {
     Input(InputEvent),
 }
 
+type GpsForwarder = Arc<RwLock<Option<Sender<crate::plugin::PluginCommand>>>>;
+
 #[derive(Clone)]
 pub struct DispatcherHandle {
     network_tx: Sender<DispatcherEvent>,
     interactive_tx: Sender<DispatcherEvent>,
     priority_tx: Sender<DispatcherEvent>,
     runtime_waker: RuntimeWaker,
+    gps_forwarder: GpsForwarder,
 }
 
 impl DispatcherHandle {
@@ -43,6 +46,13 @@ impl DispatcherHandle {
             },
             event => event,
         };
+        if let DispatcherEvent::Gps(gps) = &event {
+            if let Some(forwarder) = self.gps_forwarder.read().as_ref() {
+                let _ = forwarder.send(crate::plugin::PluginCommand::DispatchGps {
+                    location: gps.clone(),
+                });
+            }
+        }
         let sender = match &event {
             DispatcherEvent::NetworkControl(Envelope {
                 body: Some(envelope::Body::Discovery(_)),
@@ -126,6 +136,7 @@ impl Dispatcher {
                 interactive_tx,
                 priority_tx,
                 runtime_waker,
+                gps_forwarder: Arc::new(RwLock::new(None)),
             },
             network_rx,
             interactive_rx,
@@ -152,6 +163,10 @@ impl Dispatcher {
 
     pub fn set_feature_forwarder(&mut self, forwarder: Sender<FeatureInput>) {
         self.controller.set_feature_forwarder(forwarder);
+    }
+
+    pub fn set_gps_forwarder(&mut self, forwarder: Sender<crate::plugin::PluginCommand>) {
+        *self.handle.gps_forwarder.write() = Some(forwarder);
     }
 
     pub fn map_state(&self) -> MapStateHandle {

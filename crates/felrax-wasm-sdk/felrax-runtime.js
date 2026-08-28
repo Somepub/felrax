@@ -14,6 +14,7 @@ const DEFAULT_MANIFEST = {
     "groups.members.manage",
     "groups.presence",
     "discovery.nearby",
+    "location.write",
     "map.objects.read",
     "map.objects.write.own",
     "map.objects.write.any",

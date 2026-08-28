@@ -632,7 +632,6 @@ impl FelraxUi {
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {
-        self.settings.set_device_location_enabled(false);
         dispatcher.dispatch_gps(GpsLocation {
             latitude: context.latitude,
             longitude: context.longitude,
