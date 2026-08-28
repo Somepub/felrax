@@ -29,6 +29,11 @@ fn main() -> Result<()> {
         [build, target, options @ ..] if build == "build" && target == "wasm" => {
             build_wasm(&workspace, options)
         }
+        [build, target, options @ ..]
+            if build == "build" && matches!(target.as_str(), "android" | "--android") =>
+        {
+            build_android(&workspace, options)
+        }
         [plugin, options @ ..] if plugin == "plugin" => start_plugin(&workspace, options),
         _ => {
             print_usage();
@@ -39,7 +44,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
 }
 
@@ -294,6 +299,46 @@ fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
     command.args(options).current_dir(workspace);
     run_step("Building Felrax WASM", &mut command)
         .with_context(|| format!("WASM build script failed: {}", script.display()))
+}
+
+fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
+    let mut release = false;
+    for option in options {
+        match option.as_str() {
+            "--release" => release = true,
+            "--debug" => release = false,
+            _ => bail!("usage: felrax build android [--debug|--release]"),
+        }
+    }
+
+    let android = workspace.join("android");
+    if !android.is_dir() {
+        bail!("Android project not found at {}", android.display());
+    }
+
+    let variant = if release { "release" } else { "debug" };
+    let task = if release {
+        ":webview-runtime:assembleRelease"
+    } else {
+        ":webview-runtime:assembleDebug"
+    };
+    run_step("Building Felrax Android SDK", gradle(&android).arg(task))?;
+
+    let aar = android.join(format!(
+        "webview-runtime/build/outputs/aar/webview-runtime-{variant}.aar"
+    ));
+    if !aar.is_file() {
+        bail!("Gradle succeeded but no AAR was produced at {}", aar.display());
+    }
+    let bytes = fs::metadata(&aar)
+        .map(|metadata| metadata.len())
+        .unwrap_or_default();
+    println!(
+        "Felrax Android SDK: {} ({:.1} MiB)",
+        aar.display(),
+        bytes as f64 / (1024.0 * 1024.0)
+    );
+    Ok(())
 }
 
 #[cfg(windows)]

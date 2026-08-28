@@ -1,4 +1,21 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <queries>
+        <intent>
+            <action android:name="ee.felrax.PLUGIN" />
+        </intent>
+    </queries>
+
+    <application>
+        <!-- Declared without android:process so a host can place it in whichever
+             process runs the native runtime by redeclaring it in its own manifest. -->
+        <service
+            android:name="ee.felrax.android.ipc.FelraxBusService"
+            android:enabled="true"
+            android:exported="false" />
+    </application>
 </manifest>
