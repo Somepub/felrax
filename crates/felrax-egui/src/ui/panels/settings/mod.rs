@@ -42,6 +42,7 @@ pub struct SettingsPanel {
     dispatcher: DispatcherHandle,
     confirm_clear_local_objects: bool,
     open_sections: u8,
+    callsign_draft: Option<String>,
 }
 
 impl SettingsPanel {
@@ -59,6 +60,7 @@ impl SettingsPanel {
             dispatcher,
             confirm_clear_local_objects: false,
             open_sections,
+            callsign_draft: None,
         }
     }
 
@@ -115,33 +117,6 @@ impl SettingsPanel {
 
     pub fn open_sections(&self) -> u8 {
         self.open_sections
-    }
-
-    pub(crate) fn set_device_location_enabled(&self, enabled: bool) {
-        let (callsign, settings, map_camera) = {
-            let profile_handle = self.profile_store.profile();
-            let mut profile = profile_handle.write();
-            if profile.settings.location_enabled == enabled {
-                return;
-            }
-            profile.settings.location_enabled = enabled;
-            (
-                profile.identity.callsign.clone(),
-                profile.settings.clone(),
-                profile.map_camera,
-            )
-        };
-        if self.profile_store.is_hosted_view() {
-            self.profile_store
-                .forward_hosted_command(PluginCommand::UpdateUiProfile {
-                    callsign,
-                    settings,
-                    map_camera,
-                });
-            return;
-        }
-        self.apply_location_settings(&settings);
-        self.profile_store.save();
     }
 
     fn apply_location_settings(&self, settings: &felrax_core::profile::Settings) {

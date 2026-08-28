@@ -397,10 +397,19 @@ impl MapController {
                     &self.map_state,
                     RenderEvent::RemovePli { uid: uid.clone() },
                 )?;
+                let origin = self
+                    .map_state
+                    .read()
+                    .current_gps
+                    .read()
+                    .as_ref()
+                    .map(|gps| gps.origin)
+                    .unwrap_or_default();
                 let gps = GpsLocation {
                     latitude: position.lat,
                     longitude: position.lon,
                     timestamp: pli.ts,
+                    origin,
                     ..GpsLocation::default()
                 };
                 *self.map_state.read().current_gps.write() = Some(gps.clone());

@@ -12,6 +12,9 @@ impl SettingsPanel {
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
 
+        let callsign_draft = &mut self.callsign_draft;
+        let mut callsign_saved = false;
+
         collapsible_card(
             ui,
             theme,
@@ -24,14 +27,62 @@ impl SettingsPanel {
 
                 ui.add_space(S6);
 
-                changed |= ComponentInputs::text_input(
+                let draft =
+                    callsign_draft.get_or_insert_with(|| profile.identity.callsign.clone());
+
+                ComponentInputs::text_input(
                     ui,
                     theme,
                     TextInputSpec::text("settings.callsign", "e.g. Echo18"),
-                    &mut profile.identity.callsign,
+                    draft,
                 );
+
+                let trimmed = draft.trim().to_owned();
+                if trimmed != profile.identity.callsign {
+                    ui.add_space(S6);
+
+                    let (row, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), BUTTON_H),
+                        Sense::hover(),
+                    );
+                    let half = (row.width() - S6) * 0.5;
+                    let save_rect = Rect::from_min_size(row.min, vec2(half, row.height()));
+                    let revert_rect = Rect::from_min_size(
+                        pos2(row.min.x + half + S6, row.min.y),
+                        vec2(half, row.height()),
+                    );
+
+                    let can_save = !trimmed.is_empty();
+                    if can_save
+                        && ComponentButtons::primary_button(
+                            ui,
+                            save_rect,
+                            theme,
+                            "Save",
+                            Id::new("settings_callsign_save"),
+                        )
+                    {
+                        profile.identity.callsign = trimmed.clone();
+                        callsign_saved = true;
+                    }
+
+                    if ComponentButtons::secondary_button(
+                        ui,
+                        revert_rect,
+                        theme,
+                        "Revert",
+                        Id::new("settings_callsign_revert"),
+                    ) {
+                        draft.clone_from(&profile.identity.callsign);
+                    }
+                }
             },
         );
+
+        if callsign_saved {
+            self.callsign_draft = None;
+            changed = true;
+        }
 
         ui.add_space(S18);
 

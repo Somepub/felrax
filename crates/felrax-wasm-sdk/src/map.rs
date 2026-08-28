@@ -136,7 +136,8 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
         platform
             .context
             .profile_store
-            .set_hosted_command_forwarder(sender);
+            .set_hosted_command_forwarder(sender.clone());
+        platform.dispatcher.set_gps_forwarder(sender);
         receiver
     });
 

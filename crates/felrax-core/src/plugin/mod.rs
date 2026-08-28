@@ -474,10 +474,17 @@ impl PluginHost {
         if self.local_discovery.load(Ordering::Acquire) {
             let profile = self.profile_store.profile();
             let profile = profile.read();
+            let manual_location = self
+                .map_state
+                .read()
+                .current_gps
+                .read()
+                .as_ref()
+                .is_some_and(|gps| gps.origin == crate::platform::gps::GpsOrigin::Manual);
             discovery::maintain_local(
                 &profile.identity,
                 &profile.groups,
-                profile.settings.location_enabled,
+                profile.settings.location_enabled || manual_location,
                 now,
             );
         }
@@ -821,6 +828,9 @@ impl PluginHost {
                 device_id,
                 role,
             )?,
+            PluginCommand::DispatchGps { location } => {
+                self.dispatch_gps(&capabilities, location)?
+            }
             PluginCommand::ListNearbyDevices => self.list_nearby_devices(&capabilities)?,
             PluginCommand::AnnounceNearbyDevice { device } => {
                 self.announce_nearby_device(&capabilities, device)?
@@ -944,6 +954,21 @@ impl PluginHost {
             self.dispatcher
                 .dispatch_feature(FeatureInput::Remove { uid: id });
         }
+    }
+
+    fn dispatch_gps(
+        &self,
+        capabilities: &BTreeSet<String>,
+        location: crate::platform::gps::GpsLocation,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::LOCATION_WRITE)?;
+        if !self.dispatcher.dispatch_gps(location) {
+            return Err(plugin_error(
+                "invalidLocation",
+                "the reported location was rejected",
+            ));
+        }
+        Ok(PluginResult::Accepted)
     }
 
     pub fn disconnect_plugin(&self, plugin_id: &str) {

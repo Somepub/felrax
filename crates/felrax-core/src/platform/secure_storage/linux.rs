@@ -3,6 +3,11 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
 };
 use rand::RngCore;
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "felrax";
@@ -57,6 +62,30 @@ fn entry() -> Result<keyring::Entry, String> {
 }
 
 fn load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+    match keyring_load_key() {
+        Ok(key) => Ok(key),
+        Err(keyring_error) => match file_load_key() {
+            Ok(key) => Ok(key),
+            Err(file_error) => Err(format!(
+                "Unable to read the Linux profile key from the keyring ({keyring_error}) or from the fallback key file ({file_error})"
+            )),
+        },
+    }
+}
+
+fn load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+    match keyring_load_or_create_key() {
+        Ok(key) => Ok(key),
+        Err(keyring_error) => {
+            log::warn!(
+                "Linux keyring is unavailable ({keyring_error}); falling back to a local key file for profile protection"
+            );
+            file_load_or_create_key()
+        }
+    }
+}
+
+fn keyring_load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     let secret = Zeroizing::new(
         entry()?
             .get_secret()
@@ -65,7 +94,7 @@ fn load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     parse_key(&secret)
 }
 
-fn load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+fn keyring_load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     let entry = entry()?;
 
     match entry.get_secret() {
@@ -80,6 +109,56 @@ fn load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
         }
         Err(error) => Err(format!("Unable to read the Linux profile key: {error}")),
     }
+}
+
+fn fallback_key_file() -> Result<PathBuf, String> {
+    let base = std::env::var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|_| std::env::var("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .map_err(|_| "Neither XDG_DATA_HOME nor HOME is set".to_owned())?;
+    Ok(base.join("felrax").join("linux-profile-key"))
+}
+
+fn file_load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+    let path = fallback_key_file()?;
+    let secret = Zeroizing::new(
+        fs::read(&path).map_err(|error| format!("Unable to read {}: {error}", path.display()))?,
+    );
+    parse_key(&secret)
+}
+
+fn file_load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+    let path = fallback_key_file()?;
+    if let Ok(secret) = fs::read(&path) {
+        return parse_key(&Zeroizing::new(secret));
+    }
+
+    let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+    rand::rng().fill_bytes(key.as_mut());
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Unable to create {}: {error}", parent.display()))?;
+    }
+
+    write_key_file(&path, key.as_ref())?;
+
+    Ok(key)
+}
+
+#[cfg(unix)]
+fn write_key_file(path: &PathBuf, key: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|error| format!("Unable to create {}: {error}", path.display()))?;
+    file.write_all(key)
+        .map_err(|error| format!("Unable to write {}: {error}", path.display()))
 }
 
 fn parse_key(secret: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {

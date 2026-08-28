@@ -9,6 +9,7 @@ use crate::{
     network::monitor::{
         NetworkEventWire, NetworkIngressSource, NetworkMonitorSnapshotWire, NetworkTotals,
     },
+    platform::gps::GpsLocation,
     profile::{MapCamera, Settings},
 };
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ pub mod capability {
     pub const GROUPS_MEMBERS_MANAGE: &str = "groups.members.manage";
     pub const GROUPS_PRESENCE: &str = "groups.presence";
     pub const DISCOVERY: &str = "discovery.nearby";
+    pub const LOCATION_WRITE: &str = "location.write";
     pub const MAP_OBJECTS_READ: &str = "map.objects.read";
     pub const MAP_OBJECTS_WRITE_OWN: &str = "map.objects.write.own";
     pub const MAP_OBJECTS_WRITE_ANY: &str = "map.objects.write.any";
@@ -43,6 +45,7 @@ pub mod capability {
         GROUPS_MEMBERS_MANAGE,
         GROUPS_PRESENCE,
         DISCOVERY,
+        LOCATION_WRITE,
         MAP_OBJECTS_READ,
         MAP_OBJECTS_WRITE_OWN,
         MAP_OBJECTS_WRITE_ANY,
@@ -111,6 +114,9 @@ pub enum PluginCommand {
         callsign: String,
         settings: Settings,
         map_camera: Option<MapCamera>,
+    },
+    DispatchGps {
+        location: GpsLocation,
     },
     CreateGroupWithMembers {
         name: String,
