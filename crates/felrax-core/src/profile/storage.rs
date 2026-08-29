@@ -231,6 +231,12 @@ impl ProfileStore {
     }
 
     pub fn edit<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
+        let result = self.edit_without_save(f);
+        self.save();
+        result
+    }
+
+    pub fn edit_without_save<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
         let hosted_command_tx = self.hosted_command_tx.lock().clone();
         let (result, profile_update) = {
             let mut profile = self.profile.write();
@@ -262,9 +268,6 @@ impl ProfileStore {
                 map_camera,
             });
         }
-
-        self.save();
-
         result
     }
 

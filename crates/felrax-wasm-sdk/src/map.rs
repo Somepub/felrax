@@ -104,7 +104,8 @@ pub async fn start_map() -> Result<(), JsValue> {
 pub async fn start_hosted_map() -> Result<(), JsValue> {
     start_map_with_config(
         PlatformConfig {
-            gps: false,
+            gps: true,
+            defer_gps_start: true,
             ipc: false,
             discovery: false,
             ipc_namespace: "default".to_owned(),

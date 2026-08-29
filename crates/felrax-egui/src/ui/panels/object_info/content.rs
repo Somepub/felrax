@@ -8,7 +8,7 @@ pub(super) fn show_object_info(
     theme: UiTheme,
     coordinate_format: felrax_core::profile::CoordinateFormat,
 ) {
-    let (updated_age, repaint_after) = format_device_last_report(info.updated_at);
+    let (updated_age, repaint_after) = format_device_last_report(info.last_report_at());
     ui.ctx().request_repaint_after(repaint_after);
 
     summary_strip(ui, info, sender_callsign, theme, &updated_age);
@@ -94,7 +94,7 @@ pub(super) fn show_object_info(
             show_feature_card(ui, feature, theme, coordinate_format)
         }
         MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
-            let (last_report, repaint_after) = format_device_last_report(pli.ts);
+            let (last_report, repaint_after) = format_device_last_report(info.last_report_at());
             ui.ctx().request_repaint_after(repaint_after);
 
             ComponentLayout::card(ui, theme, |ui| {

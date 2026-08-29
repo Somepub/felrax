@@ -67,7 +67,6 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpsd_client = "0.1.5"
 is_executable = "1.0.5"
 keyring = "4.1.5"
 

@@ -44,6 +44,7 @@ impl PluginHost {
             revision: 1,
             created_at: timestamp,
             updated_at: timestamp,
+            received_at: timestamp,
             sender_uid,
             groups: Vec::new(),
             internal: true,

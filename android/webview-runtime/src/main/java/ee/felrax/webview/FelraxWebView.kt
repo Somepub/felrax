@@ -10,10 +10,14 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.ConsoleMessage
+import android.webkit.GeolocationPermissions
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebChromeClient
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import android.Manifest
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -55,11 +59,28 @@ class FelraxWebView @JvmOverloads constructor(
         isClickable = true
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        settings.setGeolocationEnabled(true)
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         settings.mediaPlaybackRequiresUserGesture = false
         WebView.setWebContentsDebuggingEnabled(true)
         webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String,
+                callback: GeolocationPermissions.Callback,
+            ) {
+                val allowed = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ) == PackageManager.PERMISSION_GRANTED
+                Log.d(LOG_TAG, "WebView geolocation permission origin=$origin allowed=$allowed")
+                callback.invoke(origin, allowed, false)
+            }
+
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                 val text = "${message.message()} (${message.sourceId()}:${message.lineNumber()})"
                 when (message.messageLevel()) {

@@ -2,8 +2,9 @@ use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
-use crate::map::{ControllerResult, MapError};
+use crate::map::{ControllerResult, MapError, PliFreshness};
 use crate::network::mls_worker::MlsWorkerResult;
+use crate::time::now_ts;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
 use std::collections::{HashMap, HashSet};
@@ -13,15 +14,15 @@ use web_time::Instant;
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const LOCATION_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
 #[cfg(not(target_arch = "wasm32"))]
-const NETWORK_DRAIN_BUDGET: usize = 64;
+const NETWORK_DRAIN_BUDGET: usize = 512;
 #[cfg(target_arch = "wasm32")]
 const NETWORK_DRAIN_BUDGET: usize = 8;
 #[cfg(not(target_arch = "wasm32"))]
-const MLS_RESULT_DRAIN_BUDGET: usize = 64;
+const MLS_RESULT_DRAIN_BUDGET: usize = 4096;
 #[cfg(target_arch = "wasm32")]
 const MLS_RESULT_DRAIN_BUDGET: usize = 8;
 #[cfg(not(target_arch = "wasm32"))]
-const DISPATCH_BUDGET: usize = 64;
+const DISPATCH_BUDGET: usize = 256;
 #[cfg(target_arch = "wasm32")]
 const DISPATCH_BUDGET: usize = 16;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,7 +30,7 @@ const LOCAL_RESTORE_BUDGET: usize = 64;
 #[cfg(target_arch = "wasm32")]
 const LOCAL_RESTORE_BUDGET: usize = 16;
 #[cfg(not(target_arch = "wasm32"))]
-const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
+const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(8);
 #[cfg(target_arch = "wasm32")]
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);
 const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
@@ -55,7 +56,7 @@ pub(crate) fn process_runtime_once(
             false
         }
     };
-    let location_maintenance_due = platform.dispatcher.has_manual_location() && {
+    let location_maintenance_due = platform.dispatcher.has_location() && {
         let last = *shared.last_location_maintenance.read();
         if last.elapsed() >= LOCATION_MAINTENANCE_INTERVAL {
             *shared.last_location_maintenance.write() = Instant::now();
@@ -95,7 +96,7 @@ pub(crate) fn process_runtime_once(
             result.merge(platform.dispatcher.tick_pli(&mut *map_guard)?);
         }
         if location_maintenance_due {
-            result.merge(platform.dispatcher.tick_manual_location(&mut *map_guard)?);
+            result.merge(platform.dispatcher.tick_location(&mut *map_guard)?);
         }
         Ok::<_, MapError>(result)
     })();
@@ -174,9 +175,11 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     drop(profile);
 
     for _ in 0..NETWORK_DRAIN_BUDGET {
-        let Some(env) = platform.context.network.try_recv_inbound() else {
+        let Some(inbound) = platform.context.network.try_recv_inbound() else {
             break;
         };
+        let env = inbound.envelope;
+        let source = inbound.source;
         if !should_dispatch_network(&env, &known_groups, &receive_groups) {
             log::trace!(
                 "Runtime dropped network message={} before dispatch reason=unknown-or-disabled-group",
@@ -196,7 +199,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             break;
         }
         if matches!(env.body, Some(Body::Mls(_))) {
-            if !platform.mls_worker.handle().submit_inbound(env) {
+            if !platform.mls_worker.handle().submit_inbound(env, source) {
                 log::error!("Runtime failed to queue inbound MLS message");
             }
             continue;
@@ -234,6 +237,24 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         let Some(MlsWorkerResult::Application(application)) = results[index].as_ref() else {
             continue;
         };
+        if application.source == crate::network::monitor::NetworkIngressSource::History
+            && application
+                .content
+                .command
+                .as_ref()
+                .and_then(|command| command.cmd.as_ref())
+                .is_some_and(|command| match command {
+                    Cmd::UpdatePli(update) => update.location.as_ref().is_none_or(|location| {
+                        PliFreshness::at(location.ts, now_ts().seconds.max(0) as u64)
+                            == PliFreshness::Expired
+                    }),
+                    _ => false,
+                })
+        {
+            results[index] = None;
+            coalesced += 1;
+            continue;
+        }
         let key = application
             .content
             .command

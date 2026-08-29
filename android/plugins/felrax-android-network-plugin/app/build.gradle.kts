@@ -58,6 +58,12 @@ fun registerSdkPreparation(variant: String): TaskProvider<Copy> {
     val buildSdk = tasks.register<Exec>("buildFelraxSdk$taskVariant") {
         workingDir = felraxAndroidRoot
         commandLine(felraxGradle.absolutePath, ":sdk:assemble$taskVariant")
+        inputs.files(
+            felraxAndroidRoot.resolve("build.gradle.kts"),
+            felraxAndroidRoot.resolve("settings.gradle.kts"),
+        )
+        inputs.dir(felraxAndroidRoot.resolve("sdk/src"))
+        outputs.file(felraxAndroidRoot.resolve("sdk/build/outputs/aar/sdk-$variant.aar"))
     }
 
     return tasks.register<Copy>("prepareFelraxSdk$taskVariant") {

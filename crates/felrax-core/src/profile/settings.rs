@@ -24,56 +24,133 @@ impl ScreenOrientation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-pub enum LocationSource {
-    #[default]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocationMode {
     Auto,
-    GpsOnly,
-    NetworkOnly,
+    Native,
+    Gnss,
+    Network,
+    WebNetwork,
+    Manual,
 }
 
-impl LocationSource {
-    pub fn label(&self) -> &'static str {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NativeLocationPlatform {
+    None,
+    Android,
+    Windows,
+    Linux,
+}
+
+impl Default for NativeLocationPlatform {
+    fn default() -> Self {
+        native_location_platform()
+    }
+}
+
+impl Default for LocationMode {
+    fn default() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::WebNetwork
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::Auto
+        }
+    }
+}
+
+impl LocationMode {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
-            Self::GpsOnly => "GPS",
-            Self::NetworkOnly => "Network",
+            Self::Native if cfg!(target_os = "windows") => "Windows location",
+            Self::Native => "System location",
+            Self::Gnss if cfg!(target_os = "android") => "Android GNSS",
+            Self::Network if cfg!(target_os = "android") => "Android network",
+            Self::Gnss if cfg!(target_os = "linux") => "Linux GPSD",
+            Self::Network if cfg!(target_os = "linux") => "Linux location API",
+            Self::Gnss => "GNSS",
+            Self::Network => "Network location",
+            Self::WebNetwork => "WebView network",
+            Self::Manual => "Manual",
+        }
+    }
+
+    pub fn native_source(self) -> Option<i32> {
+        match self {
+            Self::Auto | Self::Native => Some(0),
+            Self::Gnss => Some(1),
+            Self::Network => Some(2),
+            Self::WebNetwork | Self::Manual => None,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum ReportingRate {
+    Realtime,
+    VeryFast,
+    Fast,
     #[default]
     Default,
-    Fast,
+    Slow,
     BatterySaver,
     Manual,
 }
 
 impl ReportingRate {
     pub const ALL: &'static [ReportingRate] = &[
-        ReportingRate::Default,
+        ReportingRate::Realtime,
+        ReportingRate::VeryFast,
         ReportingRate::Fast,
+        ReportingRate::Default,
+        ReportingRate::Slow,
         ReportingRate::BatterySaver,
         ReportingRate::Manual,
     ];
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Default => "Default (1 min)",
-            Self::Fast => "Fast (30 s)",
-            Self::BatterySaver => "Battery Saver (2 min)",
+            Self::Realtime => "Realtime (1 s)",
+            Self::VeryFast => "Very fast (30 s)",
+            Self::Fast => "Fast (1 min)",
+            Self::Default => "Default (5 min)",
+            Self::Slow => "Slow (10 min)",
+            Self::BatterySaver => "Battery saver (15 min)",
             Self::Manual => "Manual",
         }
     }
 
     pub fn interval_seconds(&self, manual: u32) -> u32 {
         match self {
-            Self::Default => 60,
-            Self::Fast => 30,
-            Self::BatterySaver => 120,
-            Self::Manual => manual,
+            Self::Realtime => 1,
+            Self::VeryFast => 30,
+            Self::Fast => 60,
+            Self::Default => 300,
+            Self::Slow => 600,
+            Self::BatterySaver => 900,
+            Self::Manual => manual.max(1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ManualIntervalUnit {
+    #[default]
+    Seconds,
+    Minutes,
+}
+
+impl ManualIntervalUnit {
+    pub const ALL: &'static [Self] = &[Self::Seconds, Self::Minutes];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Seconds => "Seconds",
+            Self::Minutes => "Minutes",
         }
     }
 }
@@ -82,17 +159,26 @@ impl ReportingRate {
 pub enum CoordinateFormat {
     #[default]
     DecimalDegrees,
+    DegreesMinutes,
     Mgrs,
+    Utm,
 }
 
 impl CoordinateFormat {
     pub const ALL: &'static [CoordinateFormat] =
-        &[CoordinateFormat::DecimalDegrees, CoordinateFormat::Mgrs];
+        &[
+            CoordinateFormat::DecimalDegrees,
+            CoordinateFormat::DegreesMinutes,
+            CoordinateFormat::Mgrs,
+            CoordinateFormat::Utm,
+        ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::DecimalDegrees => "Latitude / longitude",
+            Self::DegreesMinutes => "Degrees / minutes",
             Self::Mgrs => "MGRS",
+            Self::Utm => "UTM",
         }
     }
 }
@@ -103,7 +189,20 @@ pub struct Settings {
     pub location_enabled: bool,
 
     #[serde(default)]
-    pub location_source: LocationSource,
+    pub location_mode: LocationMode,
+
+    #[serde(default = "default_native_location_available")]
+    pub native_location_available: bool,
+    #[serde(default = "default_native_gnss_available")]
+    pub native_gnss_available: bool,
+    #[serde(default)]
+    pub native_location_platform: NativeLocationPlatform,
+
+    #[serde(default = "default_gpsd_address")]
+    pub linux_gpsd_address: String,
+
+    #[serde(default)]
+    pub linux_location_api_url: String,
 
     #[serde(default)]
     pub reporting_rate: ReportingRate,
@@ -112,10 +211,7 @@ pub struct Settings {
     pub manual_interval_seconds: u32,
 
     #[serde(default)]
-    pub manual_location_reporting_rate: ReportingRate,
-
-    #[serde(default = "default_manual_interval")]
-    pub manual_location_interval_seconds: u32,
+    pub manual_interval_unit: ManualIntervalUnit,
 
     #[serde(default)]
     pub coordinate_format: CoordinateFormat,
@@ -135,6 +231,9 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub show_favorites: bool,
 
+    #[serde(default)]
+    pub show_fps_widget: bool,
+
     #[serde(default = "default_true")]
     pub confirm_map_object_delete: bool,
 
@@ -150,17 +249,22 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             location_enabled: true,
-            location_source: LocationSource::Auto,
+            location_mode: LocationMode::default(),
+            native_location_available: default_native_location_available(),
+            native_gnss_available: default_native_gnss_available(),
+            native_location_platform: native_location_platform(),
+            linux_gpsd_address: default_gpsd_address(),
+            linux_location_api_url: String::new(),
             reporting_rate: ReportingRate::Default,
             manual_interval_seconds: 30,
-            manual_location_reporting_rate: ReportingRate::Default,
-            manual_location_interval_seconds: 30,
+            manual_interval_unit: ManualIntervalUnit::Seconds,
             coordinate_format: CoordinateFormat::DecimalDegrees,
             show_map_controls: true,
             show_info_overlay: true,
             show_scale_bar: true,
             show_map_grid: false,
             show_favorites: true,
+            show_fps_widget: false,
             confirm_map_object_delete: true,
             active_map_tile: None,
             #[cfg(target_os = "android")]
@@ -177,6 +281,89 @@ fn default_location_enabled() -> bool {
     true
 }
 
+fn default_native_location_available() -> bool {
+    cfg!(not(target_arch = "wasm32"))
+}
+
+fn default_native_gnss_available() -> bool {
+    cfg!(any(target_os = "android", target_os = "linux"))
+}
+
+fn native_location_platform() -> NativeLocationPlatform {
+    if cfg!(target_os = "android") {
+        NativeLocationPlatform::Android
+    } else if cfg!(target_os = "windows") {
+        NativeLocationPlatform::Windows
+    } else if cfg!(target_os = "linux") {
+        NativeLocationPlatform::Linux
+    } else {
+        NativeLocationPlatform::None
+    }
+}
+
+impl Settings {
+    pub fn location_interval_seconds(&self) -> u32 {
+        if self.reporting_rate != ReportingRate::Manual {
+            return self
+                .reporting_rate
+                .interval_seconds(self.manual_interval_seconds);
+        }
+        match self.manual_interval_unit {
+            ManualIntervalUnit::Seconds => self.manual_interval_seconds.max(1),
+            ManualIntervalUnit::Minutes => self.manual_interval_seconds.max(1).saturating_mul(60),
+        }
+    }
+
+    pub fn apply_platform_location_capabilities(&mut self) {
+        self.native_location_available = cfg!(not(target_arch = "wasm32"));
+        self.native_gnss_available = cfg!(any(target_os = "android", target_os = "linux"));
+        self.native_location_platform = native_location_platform();
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        if self.location_mode == LocationMode::Native {
+            self.location_mode = LocationMode::Auto;
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
+}
+
+fn default_gpsd_address() -> String {
+    "127.0.0.1:2947".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn location_modes_map_to_one_acquisition_path() {
+        assert_eq!(LocationMode::Auto.native_source(), Some(0));
+        assert_eq!(LocationMode::Native.native_source(), Some(0));
+        assert_eq!(LocationMode::Gnss.native_source(), Some(1));
+        assert_eq!(LocationMode::Network.native_source(), Some(2));
+        assert_eq!(LocationMode::WebNetwork.native_source(), None);
+        assert_eq!(LocationMode::Manual.native_source(), None);
+    }
+
+    #[test]
+    fn reporting_rates_match_requested_intervals() {
+        assert_eq!(ReportingRate::Realtime.interval_seconds(99), 1);
+        assert_eq!(ReportingRate::VeryFast.interval_seconds(99), 30);
+        assert_eq!(ReportingRate::Fast.interval_seconds(99), 60);
+        assert_eq!(ReportingRate::Default.interval_seconds(99), 300);
+        assert_eq!(ReportingRate::Slow.interval_seconds(99), 600);
+        assert_eq!(ReportingRate::BatterySaver.interval_seconds(99), 900);
+    }
+
+    #[test]
+    fn manual_interval_supports_seconds_and_minutes() {
+        let mut settings = Settings::default();
+        settings.reporting_rate = ReportingRate::Manual;
+        settings.manual_interval_seconds = 2;
+        assert_eq!(settings.location_interval_seconds(), 2);
+        settings.manual_interval_unit = ManualIntervalUnit::Minutes;
+        assert_eq!(settings.location_interval_seconds(), 120);
+    }
 }

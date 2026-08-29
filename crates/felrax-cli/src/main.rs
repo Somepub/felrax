@@ -239,12 +239,7 @@ fn start_webview(workspace: &Path) -> Result<()> {
         return Ok(());
     }
     let project = workspace.join("desktop/tauri-app");
-    run_step(
-        "Building Felrax Desktop SDK",
-        Command::new("cargo")
-            .args(["build", "-p", "felrax-desktop-sdk"])
-            .current_dir(workspace),
-    )?;
+    build_wasm(workspace, &[])?;
     if !project.join("node_modules").is_dir() {
         run_step(
             "Installing the Desktop WebView toolchain",
@@ -258,21 +253,9 @@ fn start_webview(workspace: &Path) -> Result<()> {
         .arg(project.join("node_modules/@tauri-apps/cli/tauri.js"))
         .arg("dev")
         .env("FELRAX_WORKSPACE", workspace)
-        .env("FELRAX_DESKTOP_SDK_LIBRARY", desktop_sdk_library(workspace))
         .current_dir(project);
     configure_development_environment(&mut command);
     run_checked(&mut command)
-}
-
-fn desktop_sdk_library(workspace: &Path) -> PathBuf {
-    let filename = if cfg!(target_os = "windows") {
-        "felrax_desktop_sdk.dll"
-    } else if cfg!(target_os = "macos") {
-        "libfelrax_desktop_sdk.dylib"
-    } else {
-        "libfelrax_desktop_sdk.so"
-    };
-    workspace.join("target/debug").join(filename)
 }
 
 #[cfg(windows)]
@@ -366,7 +349,11 @@ fn build_web_canvas(workspace: &Path) -> Result<PathBuf> {
         bail!("Felrax web canvas project not found at {}", web.display());
     }
 
-    let yarn = if cfg!(target_os = "windows") { "yarn.cmd" } else { "yarn" };
+    let yarn = if cfg!(target_os = "windows") {
+        "yarn.cmd"
+    } else {
+        "yarn"
+    };
     let mut install = Command::new(yarn);
     install.args(["install", "--non-interactive"]);
     if web.join("yarn.lock").is_file() {
@@ -413,7 +400,10 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
         "webview-runtime/build/outputs/aar/webview-runtime-{variant}.aar"
     ));
     if !aar.is_file() {
-        bail!("Gradle succeeded but no AAR was produced at {}", aar.display());
+        bail!(
+            "Gradle succeeded but no AAR was produced at {}",
+            aar.display()
+        );
     }
     let bytes = fs::metadata(&aar)
         .map(|metadata| metadata.len())

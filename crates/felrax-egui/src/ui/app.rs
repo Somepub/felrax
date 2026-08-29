@@ -267,6 +267,9 @@ impl FelraxUi {
             platform.profile_store.clone(),
             platform.gps.clone(),
             dispatcher.clone(),
+            map_state_handle.read().location_status.clone(),
+            map_state_handle.read().current_gps.clone(),
+            map_state_handle.clone(),
             storage.settings_open_sections,
         );
 
@@ -346,6 +349,12 @@ impl FelraxUi {
         let dispatcher = self.runtime.dispatcher();
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
+
+        if self.manual_location_placement
+            && !map_state_handle.read().is_manual_location_mode()
+        {
+            self.manual_location_placement = false;
+        }
 
         {
             let state = map_state_handle.read();
@@ -628,7 +637,7 @@ impl FelraxUi {
             &dispatcher,
         );
 
-        self.fps_counter.show(ui, panel_open);
+        self.fps_counter.show(ui, panel_open, settings.show_fps_widget);
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {

@@ -29,6 +29,7 @@ pub struct PliLocationUpdate {
     pub lat: f64,
     pub lon: f64,
     pub ts: u64,
+    pub received_at: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +39,7 @@ pub struct PliRecord {
     pub lat: f64,
     pub lon: f64,
     pub ts: u64,
+    pub received_at: u64,
     pub stale: bool,
     pub unread: bool,
 }
@@ -95,6 +97,12 @@ impl PliState {
         self.entries.clear();
     }
 
+    pub fn mark_received(&mut self, uid: &str, received_at: u64) {
+        if let Some(entry) = self.entries.get_mut(uid) {
+            entry.received_at = received_at;
+        }
+    }
+
     pub fn upsert_location(&mut self, update: &PliLocationUpdate) -> PliRecord {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -114,6 +122,7 @@ impl PliState {
                 lat: update.lat,
                 lon: update.lon,
                 ts: update.ts,
+                received_at: update.received_at,
                 stale,
                 unread: false,
             });
@@ -122,6 +131,7 @@ impl PliState {
         entry.lat = update.lat;
         entry.lon = update.lon;
         entry.ts = update.ts;
+        entry.received_at = update.received_at;
         entry.stale = stale;
         entry.clone()
     }
@@ -193,6 +203,7 @@ mod tests {
             lat: 59.0,
             lon: 24.0,
             ts,
+            received_at: ts,
         }
     }
 

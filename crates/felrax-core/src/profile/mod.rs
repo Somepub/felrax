@@ -12,7 +12,8 @@ pub(crate) use identity::uid_for_public_key;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{
-    CoordinateFormat, LocationSource, MapTilePreference, ReportingRate, ScreenOrientation, Settings,
+    CoordinateFormat, LocationMode, ManualIntervalUnit, MapTilePreference, NativeLocationPlatform,
+    ReportingRate, ScreenOrientation, Settings,
 };
 use std::sync::Arc;
 

@@ -42,6 +42,7 @@ pub(super) fn map_object_from_info(
         revision: 0,
         created_at: info.created_at,
         updated_at: info.updated_at,
+        received_at: info.last_report_at(),
         sender_uid: info.sender_uid.clone(),
         groups: info.groups.iter().map(|id| display_group_id(*id)).collect(),
         internal: info.internal,

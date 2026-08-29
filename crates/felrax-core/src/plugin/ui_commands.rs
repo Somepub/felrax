@@ -6,7 +6,11 @@ use super::{
 use crate::{
     group::{discovery, display_group_id},
     map::{ChatInput, MaintenanceInput},
-    platform::plugins::{PluginLifecycleState, PluginManager},
+    platform::{
+        gps::apply_profile_settings,
+        plugins::{PluginLifecycleState, PluginManager},
+        try_get_platform_context,
+    },
     profile::{MapCamera, Settings},
     time::now_ts,
 };
@@ -38,12 +42,23 @@ impl PluginHost {
             .cloned()
             .collect::<Vec<_>>();
         map_objects.sort_by(|left, right| left.id.cmp(&right.id));
+        let (location_status, current_gps) = {
+            let map_state = self.map_state.read();
+            (
+                map_state.location_status.read().clone(),
+                map_state.current_gps.read().clone(),
+            )
+        };
+        let mut settings = profile.settings.clone();
+        settings.apply_platform_location_capabilities();
         Ok(PluginResult::UiSnapshot {
             snapshot: PluginUiSnapshot {
                 device_id: profile.identity.uid.clone(),
                 callsign: profile.identity.callsign.clone(),
-                settings: profile.settings.clone(),
+                settings,
                 map_camera: profile.map_camera,
+                location_status,
+                current_gps,
                 groups,
                 map_objects,
                 nearby_devices: discovery::visible(now_seconds()),
@@ -63,6 +78,19 @@ impl PluginHost {
         map_camera: Option<MapCamera>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut settings = settings;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            settings.apply_platform_location_capabilities();
+        }
+        log::info!(
+            "Applying hosted location settings enabled={} mode={} interval={}s native_available={}",
+            settings.location_enabled,
+            settings.location_mode.label(),
+            settings.location_interval_seconds(),
+            settings.native_location_available,
+        );
         let callsign = callsign.trim();
         if callsign.is_empty() || callsign.len() > 64 {
             return Err(plugin_error(
@@ -70,12 +98,29 @@ impl PluginHost {
                 "callsign must contain 1 to 64 bytes",
             ));
         }
-        self.profile_store.edit(|profile| {
+        let location_source_changed = self.profile_store.edit(|profile| {
+            let changed = profile.settings.location_mode != settings.location_mode;
             profile.identity.callsign = callsign.to_owned();
-            profile.settings = settings;
+            profile.settings = settings.clone();
             profile.map_camera = map_camera;
+            changed
         });
+        if location_source_changed {
+            let map_state = self.map_state.read();
+            *map_state.current_gps.write() = None;
+            *map_state.location_status.write() =
+                crate::platform::gps::searching_status(settings.location_mode);
+        }
+        if let Some(platform) = try_get_platform_context()
+            && let Some(gps) = &platform.gps
+            && let Err(error) = apply_profile_settings(gps, &settings)
+        {
+            log::warn!("Unable to apply hosted location settings: {error}");
+        }
         self.refresh_ui_profile();
+        if location_source_changed {
+            self.refresh_location_status();
+        }
         Ok(PluginResult::Accepted)
     }
 

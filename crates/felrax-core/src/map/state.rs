@@ -7,7 +7,7 @@ use crate::{
         object_info::MapObjectInfoStore,
         pli::PliStateHandle,
     },
-    platform::gps::GpsStateHandle,
+    platform::gps::{GpsStateHandle, LocationStatusHandle},
 };
 use egui::ahash::{HashMap, HashMapExt as _, HashSet};
 use galileo_types::cartesian::Point2;
@@ -58,6 +58,7 @@ pub struct MapState {
     pub graphic_meta: GraphicMetaHandle,
     pub drawing_in_progress: DrawingInProgressHandle,
     pub current_gps: GpsStateHandle,
+    pub location_status: LocationStatusHandle,
     pub active_streams: HashMap<(GroupId, String), StreamAnnounce>,
     pub pending_iroh_signals: Vec<(GroupId, WebRtcSignal)>,
     pub selected_features: Arc<RwLock<Vec<String>>>,
@@ -81,6 +82,7 @@ impl MapState {
             graphic_meta: GraphicMetaHandle::default(),
             drawing_in_progress: DrawingInProgressHandle::default(),
             current_gps: GpsStateHandle::default(),
+            location_status: LocationStatusHandle::default(),
             active_streams: HashMap::new(),
             pending_iroh_signals: Vec::new(),
             selected_features: Arc::new(RwLock::new(Vec::new())),

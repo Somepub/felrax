@@ -1,14 +1,17 @@
 use felrax_core::{
-    dispatcher::DispatcherHandle,
+    dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_message::{Pli, Point},
     group::{Group, GroupId, discovery},
     map::{FeatureInput, MapObjectInfo, MapStateHandle},
-    platform::try_get_platform_context,
+    platform::{
+        gps::{GpsLocation, LocationStatus, apply_profile_settings},
+        try_get_platform_context,
+    },
     plugin::{
         PluginChatConversation, PluginCommand, PluginEvent, PluginFeature, PluginGroup,
         PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginResult, PluginUiSnapshot,
     },
-    profile::ProfileHandle,
+    profile::{LocationMode, ProfileHandle, Settings},
 };
 use std::{cell::RefCell, collections::BTreeMap};
 use wasm_bindgen::prelude::*;
@@ -136,9 +139,18 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
         let state = state
             .as_ref()
             .ok_or_else(|| JsValue::from_str("hosted Felrax map is not initialized"))?;
+        let location_settings = snapshot.settings.clone();
+        let native_location_status = snapshot.location_status.clone();
+        let native_current_gps = snapshot.current_gps.clone();
         apply_identity_and_groups(&state.profile, &snapshot);
         apply_chats(&state.map_state, snapshot.chats);
         if let Some(platform) = try_get_platform_context() {
+            apply_hosted_location(
+                state,
+                &location_settings,
+                native_location_status,
+                native_current_gps,
+            );
             platform
                 .network
                 .monitor()
@@ -245,11 +257,21 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
                 discovery::take_inbound_invite(&request_id);
             }
             PluginEvent::UiProfileUpdated { profile } => {
+                let location_settings = profile.settings.clone();
                 let mut local = state.profile.write();
                 local.identity.uid = profile.device_id;
                 local.identity.callsign = profile.callsign;
                 local.settings = profile.settings;
                 local.map_camera = profile.map_camera;
+                drop(local);
+                apply_hosted_location_settings(state, &location_settings);
+            }
+            PluginEvent::LocationUpdated {
+                status,
+                current_gps,
+            } => {
+                let settings = state.profile.read().settings.clone();
+                apply_hosted_location(state, &settings, status, current_gps);
             }
             PluginEvent::ChatUpdated { chats } => apply_chats(&state.map_state, chats),
             PluginEvent::NetworkMonitorEvent { event, totals } => {
@@ -271,6 +293,45 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
         }
         Ok(())
     })
+}
+
+fn apply_hosted_location(
+    state: &HostedState,
+    settings: &Settings,
+    native_status: LocationStatus,
+    native_current_gps: Option<GpsLocation>,
+) {
+    apply_hosted_location_settings(state, settings);
+    if settings.location_mode != LocationMode::WebNetwork {
+        state
+            .dispatcher
+            .dispatch(DispatcherEvent::LocationStatus(native_status.clone()));
+        *state.map_state.read().location_status.write() = native_status;
+        *state.map_state.read().current_gps.write() = native_current_gps;
+    }
+}
+
+fn apply_hosted_location_settings(state: &HostedState, settings: &Settings) {
+    let mirrored_native = (settings.location_mode != LocationMode::WebNetwork).then(|| {
+        let map_state = state.map_state.read();
+        (
+            map_state.location_status.read().clone(),
+            map_state.current_gps.read().clone(),
+        )
+    });
+    if let Some(platform) = try_get_platform_context()
+        && let Some(gps) = &platform.gps
+        && let Err(error) = apply_profile_settings(gps, settings)
+    {
+        log::warn!("Unable to apply hosted browser location settings: {error}");
+    }
+    if let Some((status, current_gps)) = mirrored_native {
+        state
+            .dispatcher
+            .dispatch(DispatcherEvent::LocationStatus(status.clone()));
+        *state.map_state.read().location_status.write() = status;
+        *state.map_state.read().current_gps.write() = current_gps;
+    }
 }
 
 fn apply_chats(map_state: &MapStateHandle, conversations: Vec<PluginChatConversation>) {
@@ -407,6 +468,7 @@ fn map_object_info(object: PluginMapObject, own_uid: &str) -> Result<MapObjectIn
         }
     };
     info.updated_at = object.updated_at;
+    info.received_at = (object.received_at > 0).then_some(object.received_at);
     info.owner_plugin_id = object.owner_plugin_id;
     Ok(info)
 }

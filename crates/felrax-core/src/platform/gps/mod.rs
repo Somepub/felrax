@@ -10,6 +10,11 @@ mod windows;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
+mod coordinator;
+
+pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference};
+
+use crate::profile::{LocationMode, Settings};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -22,7 +27,85 @@ pub enum GpsOrigin {
     Manual,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocationProviderKind {
+    #[default]
+    Unknown,
+    AndroidGps,
+    AndroidNetwork,
+    WindowsLocation,
+    LinuxGpsd,
+    LinuxLocationApi,
+    Browser,
+}
+
+impl LocationProviderKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Unknown",
+            Self::AndroidGps => "Android GNSS",
+            Self::AndroidNetwork => "Android network",
+            Self::WindowsLocation => "Windows location",
+            Self::LinuxGpsd => "Linux GPSD",
+            Self::LinuxLocationApi => "Linux location API",
+            Self::Browser => "WebView network",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocationFixState {
+    #[default]
+    Disabled,
+    Unavailable,
+    Searching,
+    Fix,
+}
+
+impl LocationFixState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Disabled => "Disabled",
+            Self::Unavailable => "Unavailable",
+            Self::Searching => "Searching",
+            Self::Fix => "Fix",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationStatus {
+    pub provider: LocationProviderKind,
+    pub state: LocationFixState,
+    pub provider_enabled: bool,
+    pub satellites_visible: u16,
+    pub satellites_used: u16,
+    pub updated_at: u64,
+}
+
+impl LocationStatus {
+    pub fn now(
+        provider: LocationProviderKind,
+        state: LocationFixState,
+        provider_enabled: bool,
+    ) -> Self {
+        Self {
+            provider,
+            state,
+            provider_enabled,
+            updated_at: web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpsLocation {
     pub latitude: f64,
@@ -103,11 +186,95 @@ fn discard_outside(value: Option<f64>, min: f64, max: f64, field: &str) -> Optio
 }
 
 pub type GpsStateHandle = Arc<RwLock<Option<GpsLocation>>>;
+pub type LocationStatusHandle = Arc<RwLock<LocationStatus>>;
+
+pub fn searching_status(mode: LocationMode) -> LocationStatus {
+    let provider = match mode {
+        LocationMode::WebNetwork => LocationProviderKind::Browser,
+        LocationMode::Manual => LocationProviderKind::Unknown,
+        #[cfg(target_os = "android")]
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
+            LocationProviderKind::AndroidGps
+        }
+        #[cfg(target_os = "android")]
+        LocationMode::Network => LocationProviderKind::AndroidNetwork,
+        #[cfg(target_os = "windows")]
+        LocationMode::Auto
+        | LocationMode::Native
+        | LocationMode::Gnss
+        | LocationMode::Network => {
+            LocationProviderKind::WindowsLocation
+        }
+        #[cfg(target_os = "linux")]
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
+            LocationProviderKind::LinuxGpsd
+        }
+        #[cfg(target_os = "linux")]
+        LocationMode::Network => LocationProviderKind::LinuxLocationApi,
+        #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
+        LocationMode::Auto
+        | LocationMode::Native
+        | LocationMode::Gnss
+        | LocationMode::Network => {
+            LocationProviderKind::Unknown
+        }
+    };
+    LocationStatus::now(
+        provider,
+        if mode == LocationMode::Manual {
+            LocationFixState::Disabled
+        } else {
+            LocationFixState::Searching
+        },
+        mode != LocationMode::Manual,
+    )
+}
+
+pub fn apply_profile_settings(manager: &GpsManager, settings: &Settings) -> Result<(), String> {
+    manager.configure_endpoint(
+        &settings.linux_gpsd_address,
+        &settings.linux_location_api_url,
+    );
+    let interval_ms = settings.location_interval_seconds() as i64 * 1000;
+    let source = settings.location_mode.native_source().unwrap_or_default();
+    log::info!(
+        "Applying location provider mode={} enabled={} interval={}ms native_available={}",
+        settings.location_mode.label(),
+        settings.location_enabled,
+        interval_ms,
+        settings.native_location_available,
+    );
+    if !settings.location_enabled {
+        manager.apply_settings(false, interval_ms, source);
+        return manager.stop_location_updates();
+    }
+    if settings.location_mode == LocationMode::WebNetwork {
+        #[cfg(not(target_arch = "wasm32"))]
+        manager.stop_location_updates()?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            manager.apply_settings(true, interval_ms, source);
+            manager.start_location_updates()?;
+        }
+    } else if settings.location_mode == LocationMode::Manual {
+        manager.stop_location_updates()?;
+    } else {
+        #[cfg(target_arch = "wasm32")]
+        manager.stop_location_updates()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            manager.apply_settings(true, interval_ms, source);
+            manager.start_location_updates()?;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct GpsSettings {
     pub enabled: bool,
     pub interval_ms: u64,
+    pub source: i32,
 }
 
 impl Default for GpsSettings {
@@ -115,6 +282,7 @@ impl Default for GpsSettings {
         Self {
             enabled: true,
             interval_ms: 1000,
+            source: 0,
         }
     }
 }

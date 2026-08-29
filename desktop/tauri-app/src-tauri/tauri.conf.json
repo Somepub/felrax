@@ -4,8 +4,8 @@
   "version": "1.0.0",
   "identifier": "ee.felrax.desktop.webview",
   "build": {
-    "beforeDevCommand": "npm --prefix ../../web/felrax-web run build:hosted",
-    "beforeBuildCommand": "npm --prefix ../../web/felrax-web run build:hosted",
+    "beforeDevCommand": "yarn --cwd ../../web/felrax-web build:hosted",
+    "beforeBuildCommand": "yarn --cwd ../../web/felrax-web build:hosted",
     "frontendDist": "../../../web/felrax-web/dist"
   },
   "app": {

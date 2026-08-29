@@ -3,11 +3,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
 };
 use rand::RngCore;
-use std::{
-    fs,
-    io::Write,
-    path::PathBuf,
-};
+use std::{fs, io::Write, path::PathBuf};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "felrax";
