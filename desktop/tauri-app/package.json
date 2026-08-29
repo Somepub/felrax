@@ -3,10 +3,8 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "build:sdk": "cargo build --manifest-path ../../Cargo.toml -p felrax-desktop-sdk",
-    "build:sdk:release": "cargo build --manifest-path ../../Cargo.toml -p felrax-desktop-sdk --release",
-    "dev": "npm run build:sdk && tauri dev",
-    "build": "npm run build:sdk:release && tauri build"
+    "dev": "tauri dev",
+    "build": "tauri build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0"

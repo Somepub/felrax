@@ -6,7 +6,7 @@ use crate::{
         NetworkApplicationReceiver, RendererHandle,
     },
     network::mls_worker::{DecodedMlsApplication, OutboundObjectUpdate},
-    platform::gps::{GpsLocation, GpsOrigin},
+    platform::gps::{GpsLocation, LocationStatus},
     profile::ProfileHandle,
 };
 use crossbeam_channel::{Receiver, Sender};
@@ -23,6 +23,7 @@ pub enum DispatcherEvent {
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
     Gps(GpsLocation),
+    LocationStatus(LocationStatus),
     Input(InputEvent),
 }
 
@@ -62,7 +63,9 @@ impl DispatcherHandle {
             DispatcherEvent::MlsApplication(_)
             | DispatcherEvent::ProfileChanged
             | DispatcherEvent::OutboundCompleted { .. } => &self.network_tx,
-            DispatcherEvent::Gps(_) | DispatcherEvent::Input(_) => &self.interactive_tx,
+            DispatcherEvent::Gps(_)
+            | DispatcherEvent::LocationStatus(_)
+            | DispatcherEvent::Input(_) => &self.interactive_tx,
         };
         let accepted = sender.send(event).is_ok();
         if accepted {
@@ -191,14 +194,13 @@ impl Dispatcher {
         self.controller.has_local_restore()
     }
 
-    pub fn has_manual_location(&self) -> bool {
+    pub fn has_location(&self) -> bool {
         self.controller
             .map_state
             .read()
             .current_gps
             .read()
-            .as_ref()
-            .is_some_and(|gps| gps.origin == GpsOrigin::Manual)
+            .is_some()
     }
 
     pub fn poll_local_restore(&mut self) {
@@ -258,8 +260,8 @@ impl Dispatcher {
         self.controller.tick_pli(map)
     }
 
-    pub fn tick_manual_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
-        self.controller.tick_manual_location(map)
+    pub fn tick_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        self.controller.tick_location(map)
     }
 
     pub fn process(
@@ -269,6 +271,13 @@ impl Dispatcher {
     ) -> Result<ControllerResult, MapError> {
         match event {
             DispatcherEvent::Gps(gps) => self.controller.receive_gps(map, gps),
+            DispatcherEvent::LocationStatus(status) => {
+                *self.controller.map_state.read().location_status.write() = status;
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
             DispatcherEvent::NetworkControl(env) => self.controller.receive_network_control(env),
             DispatcherEvent::MlsApplication(application) => {
                 self.controller.receive_mls_application(map, application)

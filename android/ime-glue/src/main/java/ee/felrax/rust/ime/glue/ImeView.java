@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -20,6 +21,8 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @SuppressWarnings("NullableProblems")
 @SuppressLint("ViewConstructor")
@@ -103,6 +106,21 @@ public class ImeView extends View {
     }
 
     public static ImeView from(Activity activity) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            ViewGroup decorView = (ViewGroup) activity
+                .getWindow()
+                .getDecorView();
+            for (int index = 0; index < decorView.getChildCount(); index++) {
+                View view = decorView.getChildAt(index);
+                if (view instanceof ImeView) {
+                    return (ImeView) view;
+                }
+            }
+            ImeView view = new ImeView(activity);
+            decorView.addView(view, 0);
+            return view;
+        }
+
         final CompletableFuture<ImeView> future = new CompletableFuture<>();
         activity.runOnUiThread(() -> {
             ViewGroup decorView = (ViewGroup) activity
@@ -120,7 +138,9 @@ public class ImeView extends View {
             future.complete(view);
         });
         try {
-            return future.get();
+            return future.get(1000L, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw new RuntimeException("Timed out creating IME view during activity transition", e);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

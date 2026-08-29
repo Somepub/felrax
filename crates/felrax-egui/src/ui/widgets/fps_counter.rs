@@ -21,7 +21,10 @@ impl Default for FpsCounter {
 }
 
 impl FpsCounter {
-    pub fn show(&mut self, ui: &mut Ui, panel_open: bool) {
+    pub fn show(&mut self, ui: &mut Ui, panel_open: bool, visible: bool) {
+        if !visible {
+            return;
+        }
         let now = ui.ctx().input(|i| i.time);
 
         if self.last_time > 0.0 {

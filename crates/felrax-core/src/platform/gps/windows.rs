@@ -1,6 +1,8 @@
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{GpsLocation, GpsOrigin, GpsSettings},
+    platform::gps::{
+        GpsLocation, GpsOrigin, GpsSettings, LocationFixState, LocationProviderKind, LocationStatus,
+    },
 };
 use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
 use std::{
@@ -65,6 +67,8 @@ impl WindowsGpsManager {
 
         Ok(())
     }
+
+    pub fn configure_endpoint(&self, _address: &str, _location_api: &str) {}
 }
 
 fn run_windows_location(
@@ -72,6 +76,11 @@ fn run_windows_location(
     settings: Arc<Mutex<GpsSettings>>,
     stop_rx: mpsc::Receiver<()>,
 ) {
+    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+        LocationProviderKind::WindowsLocation,
+        LocationFixState::Searching,
+        true,
+    )));
     let api = match WindowsLocationAPI::connect() {
         Ok(api) => {
             log::info!("Connected to Windows Location API");
@@ -80,6 +89,11 @@ fn run_windows_location(
 
         Err(error) => {
             log::error!("Failed to initialize Windows Location API: {}", error);
+            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                LocationProviderKind::WindowsLocation,
+                LocationFixState::Unavailable,
+                false,
+            )));
             return;
         }
     };
@@ -114,6 +128,11 @@ fn run_windows_location(
         if let Some(location) = windows_coord_to_location(&windows_coord) {
             log::trace!("Got Windows location: {:?}", location);
             dispatcher_cb.dispatch(DispatcherEvent::Gps(location));
+            dispatcher_cb.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                LocationProviderKind::WindowsLocation,
+                LocationFixState::Fix,
+                true,
+            )));
             *last_sent_cb.lock().unwrap() = Instant::now();
         }
     }) {
@@ -130,6 +149,11 @@ fn run_windows_location(
             Ok(coord) => {
                 if let Some(location) = windows_coord_to_location(&coord) {
                     dispatcher.dispatch(DispatcherEvent::Gps(location));
+                    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                        LocationProviderKind::WindowsLocation,
+                        LocationFixState::Fix,
+                        true,
+                    )));
                 }
             }
 
@@ -149,6 +173,11 @@ fn run_windows_location(
     }
 
     drop(handler);
+    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+        LocationProviderKind::WindowsLocation,
+        LocationFixState::Disabled,
+        false,
+    )));
 }
 
 fn windows_coord_to_location(windows_coord: &WindowsCoordinate) -> Option<GpsLocation> {

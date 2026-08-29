@@ -49,6 +49,7 @@ impl NetworkApplicationReceiver for MapController {
             self_sender,
             member_activated,
             transport_size,
+            ..
         } = application;
         let content_clone = content.clone();
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
@@ -268,6 +269,34 @@ impl NetworkApplicationReceiver for MapController {
                 if self.object_is_newer(&location.uid, location.ts) {
                     return Ok(ControllerResult::unchanged());
                 }
+                let duplicate = self
+                    .map_state
+                    .read()
+                    .object_info
+                    .read()
+                    .get(&location.uid)
+                    .is_some_and(|existing| {
+                        existing.updated_at == location.ts
+                            && existing.groups.contains(&group_id)
+                            && existing.position() == Some((pos.lat, pos.lon))
+                    });
+                if duplicate {
+                    let state = self.map_state.read();
+                    state
+                        .object_info
+                        .write()
+                        .mark_received(&location.uid, now);
+                    state.pli.write().mark_received(&location.uid, now);
+                    log::trace!(
+                        "Network PLI ignored source=network sender={} group=\"{}\" reason=duplicate-observation",
+                        short_id(&location.uid),
+                        group_name
+                    );
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: true,
+                    });
+                }
                 self.discard_pending_local(&location.uid);
 
                 self.map_state
@@ -297,6 +326,7 @@ impl NetworkApplicationReceiver for MapController {
                         lat: pos.lat,
                         lon: pos.lon,
                         ts: location.ts,
+                        received_at: now,
                     }),
                 )?;
 
@@ -304,7 +334,7 @@ impl NetworkApplicationReceiver for MapController {
                 let pli_uid = location.uid.clone();
                 let info = MapObjectInfo::pli(
                     location,
-                    content_timestamp(&content_clone),
+                    now,
                     sender_uid.clone(),
                     vec![group_id],
                     sender_uid == own_uid,

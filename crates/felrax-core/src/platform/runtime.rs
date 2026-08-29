@@ -7,7 +7,7 @@ use crate::{
         mls_worker::{MlsWorker, MlsWorkerHandle},
     },
     plugin::PluginHost,
-    profile::{LocationSource, ProfileHandle, ProfileStoreHandle},
+    profile::{ProfileHandle, ProfileStoreHandle},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,6 +27,7 @@ use std::path::Path;
 #[derive(Debug, Clone)]
 pub struct PlatformConfig {
     pub gps: bool,
+    pub defer_gps_start: bool,
     pub ipc: bool,
     pub discovery: bool,
     pub ipc_namespace: String,
@@ -38,6 +39,7 @@ impl Default for PlatformConfig {
     fn default() -> Self {
         Self {
             gps: true,
+            defer_gps_start: false,
             ipc: true,
             discovery: true,
             ipc_namespace: "default".to_owned(),
@@ -112,38 +114,11 @@ fn init_platform_with_store(
 
     let gps = if config.gps {
         let gps = Arc::new(gps::GpsManager::new(dispatcher.handle()));
-        let settings = profile.read().settings.clone();
-        let interval_ms = settings
-            .reporting_rate
-            .interval_seconds(settings.manual_interval_seconds) as i64
-            * 1000;
-        let source = match settings.location_source {
-            LocationSource::Auto => 0,
-            LocationSource::GpsOnly => 1,
-            LocationSource::NetworkOnly => 2,
-        };
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            gps.apply_settings(settings.location_enabled, interval_ms, source);
-            if let Err(err) = gps.start_location_updates() {
-                log::warn!("Failed to start WASM GPS: {err}");
-            }
+        if !config.defer_gps_start {
+            let settings = profile.read().settings.clone();
+            gps::apply_profile_settings(&gps, &settings)?;
+            log::info!("GPS location updates started");
         }
-
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        {
-            gps.apply_settings(settings.location_enabled, interval_ms, source);
-            gps.start_location_updates()?;
-        }
-
-        #[cfg(target_os = "android")]
-        {
-            gps.start_location_updates()?;
-            gps.apply_settings(settings.location_enabled, interval_ms, source);
-        }
-
-        log::info!("GPS location updates started");
         Some(gps)
     } else {
         None

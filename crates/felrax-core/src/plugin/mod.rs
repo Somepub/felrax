@@ -11,7 +11,7 @@ use crate::{
     group::{GroupId, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
-    profile::ProfileStoreHandle,
+    profile::{LocationMode, ProfileStoreHandle},
     time::{self, now_ts},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -121,6 +121,8 @@ struct HostState {
     inbound_invites: HashMap<String, discovery::NearbyInviteRequest>,
     nearby_devices: HashMap<String, discovery::NearbyDevice>,
     ui_profile: Option<PluginUiProfile>,
+    location_status: Option<crate::platform::gps::LocationStatus>,
+    current_gps: Option<crate::platform::gps::GpsLocation>,
     chats: Vec<PluginChatConversation>,
     network_monitor_sequence: Option<u64>,
     managed_plugins: Vec<PluginManagedPlugin>,
@@ -352,6 +354,7 @@ impl PluginHost {
 
     pub(crate) fn refresh_observed_state(&self) {
         self.refresh_ui_profile();
+        self.refresh_location_status();
         self.refresh_groups();
         self.refresh_map_objects();
         self.refresh_chats();
@@ -447,10 +450,12 @@ impl PluginHost {
     fn refresh_ui_profile(&self) {
         let profile = self.profile_store.profile();
         let profile = profile.read();
+        let mut settings = profile.settings.clone();
+        settings.apply_platform_location_capabilities();
         let current = PluginUiProfile {
             device_id: profile.identity.uid.clone(),
             callsign: profile.identity.callsign.clone(),
-            settings: profile.settings.clone(),
+            settings,
             map_camera: profile.map_camera,
         };
         drop(profile);
@@ -462,6 +467,33 @@ impl PluginHost {
         };
         if changed {
             self.publish(PluginEvent::UiProfileUpdated { profile: current });
+        }
+    }
+
+    fn refresh_location_status(&self) {
+        if !self.has_web_ui_session() {
+            return;
+        }
+        let (status, current_gps) = {
+            let map_state = self.map_state.read();
+            (
+                map_state.location_status.read().clone(),
+                map_state.current_gps.read().clone(),
+            )
+        };
+        let changed = {
+            let mut state = self.state.lock();
+            let changed =
+                state.location_status.as_ref() != Some(&status) || state.current_gps != current_gps;
+            state.location_status = Some(status.clone());
+            state.current_gps.clone_from(&current_gps);
+            changed
+        };
+        if changed {
+            self.publish(PluginEvent::LocationUpdated {
+                status,
+                current_gps,
+            });
         }
     }
 
@@ -962,6 +994,15 @@ impl PluginHost {
         location: crate::platform::gps::GpsLocation,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::LOCATION_WRITE)?;
+        if capabilities.contains(capability::WEB_UI) {
+            let profile = self.profile_store.profile();
+            let profile = profile.read();
+            let browser_source_allowed =
+                profile.settings.location_mode == LocationMode::WebNetwork;
+            if !profile.settings.location_enabled || !browser_source_allowed {
+                return Ok(PluginResult::Accepted);
+            }
+        }
         if !self.dispatcher.dispatch_gps(location) {
             return Err(plugin_error(
                 "invalidLocation",

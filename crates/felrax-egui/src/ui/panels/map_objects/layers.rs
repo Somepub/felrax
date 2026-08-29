@@ -326,7 +326,7 @@ pub(super) fn object_row(
     deleting: bool,
     selected: &mut HashSet<String>,
 ) {
-    let (age, repaint_after) = format_device_last_report(info.updated_at);
+    let (age, repaint_after) = format_device_last_report(info.last_report_at());
     ui.ctx().request_repaint_after(repaint_after);
     let name = object_name(info);
     let kind = object_kind(info);

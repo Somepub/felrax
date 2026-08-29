@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::ui::components::InputWidth;
 
 impl SettingsPanel {
     pub(super) fn show_body(
@@ -27,8 +29,7 @@ impl SettingsPanel {
 
                 ui.add_space(S6);
 
-                let draft =
-                    callsign_draft.get_or_insert_with(|| profile.identity.callsign.clone());
+                let draft = callsign_draft.get_or_insert_with(|| profile.identity.callsign.clone());
 
                 ComponentInputs::text_input(
                     ui,
@@ -41,10 +42,8 @@ impl SettingsPanel {
                 if trimmed != profile.identity.callsign {
                     ui.add_space(S6);
 
-                    let (row, _) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), BUTTON_H),
-                        Sense::hover(),
-                    );
+                    let (row, _) = ui
+                        .allocate_exact_size(vec2(ui.available_width(), BUTTON_H), Sense::hover());
                     let half = (row.width() - S6) * 0.5;
                     let save_rect = Rect::from_min_size(row.min, vec2(half, row.height()));
                     let revert_rect = Rect::from_min_size(
@@ -94,149 +93,194 @@ impl SettingsPanel {
             UiIcon::MapPin,
             "LOCATION",
             |ui| {
-                changed |=
-                    enabled_toggle(ui, theme, "Enabled", &mut profile.settings.location_enabled);
-
-                ui.add_space(S16);
-
-                let device_enabled = profile.settings.location_enabled;
-
-                ui.add_enabled_ui(device_enabled, |ui| {
-                    let before_source = profile.settings.location_source;
-
-                    ComponentInputs::select_row(ui, theme, "Source", |ui| {
-                        ComponentInputs::combo(
-                            ui,
-                            "settings.source",
-                            profile.settings.location_source.label(),
-                            InputWidth::Exact(180.0),
-                            theme,
-                            |ui| {
-                                ui.selectable_value(
-                                    &mut profile.settings.location_source,
-                                    LocationSource::Auto,
-                                    LocationSource::Auto.label(),
-                                );
-
-                                ui.selectable_value(
-                                    &mut profile.settings.location_source,
-                                    LocationSource::GpsOnly,
-                                    LocationSource::GpsOnly.label(),
-                                );
-
-                                ui.selectable_value(
-                                    &mut profile.settings.location_source,
-                                    LocationSource::NetworkOnly,
-                                    LocationSource::NetworkOnly.label(),
-                                );
-                            },
-                        );
-                    });
-
-                    if profile.settings.location_source != before_source {
-                        changed = true;
+                let status = self.location_status.read().clone();
+                let gps_fix = self.gps_state.read().clone();
+                let manual_active = self.map_state.read().is_manual_location_mode()
+                    || gps_fix
+                        .as_ref()
+                        .is_some_and(|fix| fix.origin == felrax_core::platform::gps::GpsOrigin::Manual);
+                let status_matches_selection = if manual_active {
+                    true
+                } else {
+                    location_status_matches(profile.settings.location_mode, status.provider)
+                };
+                let effective_state = if manual_active {
+                    if gps_fix.is_some() {
+                        LocationFixState::Fix
+                    } else {
+                        LocationFixState::Disabled
                     }
+                } else if profile.settings.location_enabled && !status_matches_selection {
+                    LocationFixState::Searching
+                } else {
+                    status.state
+                };
+                changed |= location_share_card(
+                    ui,
+                    theme,
+                    &mut profile.settings.location_enabled,
+                );
+                ui.add_space(S12);
+                active_location_card(
+                    ui,
+                    theme,
+                    profile.settings.location_enabled,
+                    manual_active,
+                    profile.settings.location_mode,
+                    status.provider,
+                    effective_state,
+                    status.satellites_visible,
+                    status.satellites_used,
+                    gps_fix.as_ref(),
+                );
 
-                    ui.add_space(S12);
-
-                    let before_rate = profile.settings.reporting_rate;
-
-                    ComponentInputs::select_row(ui, theme, "Rate", |ui| {
-                        ComponentInputs::combo(
-                            ui,
-                            "settings.rate",
-                            profile.settings.reporting_rate.label(),
-                            InputWidth::Exact(180.0),
-                            theme,
-                            |ui| {
-                                for &rate in ReportingRate::ALL {
-                                    ui.selectable_value(
-                                        &mut profile.settings.reporting_rate,
-                                        rate,
-                                        rate.label(),
-                                    );
-                                }
-                            },
-                        );
-                    });
-
-                    if profile.settings.reporting_rate != before_rate {
-                        changed = true;
+                ui.add_space(S12);
+                let mut source_modes = vec![LocationMode::Auto];
+                if profile.settings.native_location_available {
+                    if profile.settings.native_gnss_available {
+                        source_modes.push(LocationMode::Gnss);
+                        source_modes.push(LocationMode::Network);
+                    } else {
+                        source_modes.push(LocationMode::Native);
                     }
+                }
+                if cfg!(target_arch = "wasm32") || self.profile_store.is_hosted_view() {
+                    source_modes.push(LocationMode::WebNetwork);
+                }
+                source_modes.push(LocationMode::Manual);
 
-                    if profile.settings.reporting_rate == ReportingRate::Manual {
-                        ui.add_space(S12);
-
-                        ComponentInputs::select_row(ui, theme, "Interval", |ui| {
-                            let response = ui.add_sized(
-                                [180.0, 34.0],
-                                DragValue::new(&mut profile.settings.manual_interval_seconds)
-                                    .range(5..=3600)
-                                    .speed(1.0)
-                                    .suffix(" s"),
+                ui.label(RichText::new("Source").size(FS).strong().color(theme.text_muted));
+                ui.add_space(S6);
+                let selected_source = if manual_active {
+                    LocationMode::Manual
+                } else {
+                    profile.settings.location_mode
+                };
+                let manual_description = if let Some(fix) = gps_fix
+                    .as_ref()
+                    .filter(|fix| fix.origin == felrax_core::platform::gps::GpsOrigin::Manual)
+                {
+                    let now = web_time::SystemTime::now()
+                        .duration_since(web_time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    format!("Last fix: {} s ago · Fixed map location", now.saturating_sub(fix.timestamp))
+                } else {
+                    "Keep a fixed chosen position".to_owned()
+                };
+                let source_width = ((ui.available_width() - S8) / 2.0).max(120.0);
+                for row in source_modes.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = S8;
+                        for mode in row {
+                            let clicked = location_option_card(
+                                ui,
+                                theme,
+                                source_width,
+                                selected_source == *mode,
+                                profile.settings.location_enabled,
+                                location_source_title(*mode),
+                                if *mode == LocationMode::Manual {
+                                    &manual_description
+                                } else {
+                                    location_source_description(*mode)
+                                },
+                                location_source_badge(*mode),
                             );
-
-                            if response.changed() {
-                                changed = true;
+                            if clicked {
+                                if *mode == LocationMode::Manual {
+                                    self.map_state.read().set_manual_location_mode(true);
+                                } else {
+                                    self.map_state.read().set_manual_location_mode(false);
+                                    if profile.settings.location_mode != *mode {
+                                        profile.settings.location_mode = *mode;
+                                        changed = true;
+                                    }
+                                }
                             }
-                        });
-                    }
-                });
-
-                ui.add_space(S16);
-                ui.separator();
-                ui.add_space(S12);
-                ui.label(
-                    RichText::new("MANUAL LOCATION")
-                        .size(10.0)
-                        .strong()
-                        .color(theme.text_muted),
-                );
-                ui.add_space(S8);
-                ui.label(
-                    RichText::new(
-                        "A manually placed position can keep reporting when device location is disabled.",
-                    )
-                    .size(10.0)
-                    .color(theme.text_muted),
-                );
-                ui.add_space(S12);
-
-                let before_manual_rate = profile.settings.manual_location_reporting_rate;
-                ComponentInputs::select_row(ui, theme, "Manual rate", |ui| {
-                    ComponentInputs::combo(
-                        ui,
-                        "settings.manual_location_rate",
-                        profile.settings.manual_location_reporting_rate.label(),
-                        InputWidth::Exact(180.0),
-                        theme,
-                        |ui| {
-                            for &rate in ReportingRate::ALL {
-                                ui.selectable_value(
-                                    &mut profile.settings.manual_location_reporting_rate,
-                                    rate,
-                                    rate.label(),
-                                );
-                            }
-                        },
-                    );
-                });
-                if profile.settings.manual_location_reporting_rate != before_manual_rate {
-                    changed = true;
+                        }
+                    });
+                    ui.add_space(S8);
                 }
 
-                if profile.settings.manual_location_reporting_rate == ReportingRate::Manual {
-                    ui.add_space(S12);
-                    ComponentInputs::select_row(ui, theme, "Manual interval", |ui| {
-                        let response = ui.add_sized(
-                            [180.0, 34.0],
-                            DragValue::new(&mut profile.settings.manual_location_interval_seconds)
-                                .range(5..=3600)
-                                .speed(1.0)
-                                .suffix(" s"),
+                #[cfg(target_os = "linux")]
+                if matches!(profile.settings.location_mode, LocationMode::Auto | LocationMode::Native | LocationMode::Gnss) {
+                    ComponentInputs::select_row(ui, theme, "GPSD address", |ui| {
+                        changed |= ComponentInputs::text_input(
+                            ui,
+                            theme,
+                            TextInputSpec::text("settings.gpsd_address", "127.0.0.1:2947")
+                                .width(InputWidth::Exact(180.0))
+                                .max_chars(128),
+                            &mut profile.settings.linux_gpsd_address,
+                        );
+                    });
+                }
+
+                ui.add_space(S4);
+                ui.label(RichText::new("Reporting rate").size(FS).strong().color(theme.text_muted));
+                ui.add_space(S6);
+                let rates = [
+                    ReportingRate::Realtime,
+                    ReportingRate::VeryFast,
+                    ReportingRate::Fast,
+                    ReportingRate::Default,
+                    ReportingRate::Slow,
+                    ReportingRate::BatterySaver,
+                    ReportingRate::Manual,
+                ];
+                let rate_width = ((ui.available_width() - S8) / 2.0).max(120.0);
+                for row in rates.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = S8;
+                        for rate in row {
+                            if location_option_card(
+                                ui,
+                                theme,
+                                rate_width,
+                                profile.settings.reporting_rate == *rate,
+                                profile.settings.location_enabled,
+                                reporting_rate_title(*rate),
+                                reporting_rate_description(*rate),
+                                &reporting_rate_badge(*rate, &profile.settings),
+                            ) && profile.settings.reporting_rate != *rate {
+                                profile.settings.reporting_rate = *rate;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.add_space(S8);
+                }
+                if profile.settings.reporting_rate == ReportingRate::Manual {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Custom").size(FS).color(theme.text_muted));
+                        let response = ui.add(
+                            DragValue::new(&mut profile.settings.manual_interval_seconds)
+                                .range(1..=86_400)
+                                .speed(1.0),
                         );
                         if response.changed() {
                             changed = true;
+                        }
+                        for (unit, label) in [
+                            (ManualIntervalUnit::Seconds, "s"),
+                            (ManualIntervalUnit::Minutes, "min"),
+                        ] {
+                            let selected = profile.settings.manual_interval_unit == unit;
+                            let response = ui.add_sized(
+                                [if label == "min" { 34.0 } else { 24.0 }, 28.0],
+                                Button::new(
+                                    RichText::new(label)
+                                        .size(10.0)
+                                        .color(if selected { theme.text } else { theme.text_muted }),
+                                )
+                                .fill(if selected { theme.primary_soft } else { theme.secondary })
+                                .stroke(Stroke::new(SW, theme.primary_soft)),
+                            );
+                            if response.clicked() && !selected {
+                                profile.settings.manual_interval_unit = unit;
+                                changed = true;
+                            }
                         }
                     });
                 }
@@ -253,62 +297,113 @@ impl SettingsPanel {
             UiIcon::Map,
             "MAP DISPLAY",
             |ui| {
-                changed |= enabled_toggle(
+                let active_count = [
+                    profile.settings.show_map_controls,
+                    profile.settings.show_info_overlay,
+                    profile.settings.show_scale_bar,
+                    profile.settings.show_map_grid,
+                    profile.settings.show_favorites,
+                    profile.settings.show_fps_widget,
+                    profile.settings.confirm_map_object_delete,
+                ]
+                .into_iter()
+                .filter(|value| *value)
+                .count();
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} active", active_count))
+                            .size(10.0)
+                            .color(theme.text_muted),
+                    );
+                });
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
                     ui,
                     theme,
                     "Map controls",
+                    "Show zoom and map action controls",
                     &mut profile.settings.show_map_controls,
                 );
                 ui.add_space(S8);
-                let before_coordinates = profile.settings.coordinate_format;
-                ComponentInputs::select_row(ui, theme, "Coordinates", |ui| {
-                    ComponentInputs::combo(
-                        ui,
-                        "settings.coordinate_format",
-                        profile.settings.coordinate_format.label(),
-                        InputWidth::Exact(180.0),
-                        theme,
-                        |ui| {
-                            for &format in CoordinateFormat::ALL {
-                                ui.selectable_value(
-                                    &mut profile.settings.coordinate_format,
-                                    format,
-                                    format.label(),
-                                );
-                            }
-                        },
-                    );
-                });
-                if profile.settings.coordinate_format != before_coordinates {
-                    changed = true;
-                }
-                ui.add_space(S8);
-                changed |= enabled_toggle(
+                changed |= setting_toggle_card(
                     ui,
                     theme,
                     "Callsign and coordinates",
+                    "Display identity and position labels",
                     &mut profile.settings.show_info_overlay,
                 );
                 ui.add_space(S8);
-                changed |=
-                    enabled_toggle(ui, theme, "Scale bar", &mut profile.settings.show_scale_bar);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Scale bar",
+                    "Show distance scale at the map edge",
+                    &mut profile.settings.show_scale_bar,
+                );
                 ui.add_space(S8);
-                changed |=
-                    enabled_toggle(ui, theme, "Grid lines", &mut profile.settings.show_map_grid);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Grid lines",
+                    "Overlay a coordinate reference grid",
+                    &mut profile.settings.show_map_grid,
+                );
                 ui.add_space(S8);
-                changed |= enabled_toggle(
+                changed |= setting_toggle_card(
                     ui,
                     theme,
                     "Favorites widget",
+                    "Keep pinned map objects within reach",
                     &mut profile.settings.show_favorites,
                 );
                 ui.add_space(S8);
-                changed |= enabled_toggle(
+                changed |= setting_toggle_card(
                     ui,
                     theme,
-                    "Confirm before deleting map objects",
+                    "FPS widget",
+                    "Show the current map frame rate",
+                    &mut profile.settings.show_fps_widget,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Confirm before deleting",
+                    "Ask before removing map objects",
                     &mut profile.settings.confirm_map_object_delete,
                 );
+                ui.add_space(S12);
+                ui.label(
+                    RichText::new("Coordinate format")
+                        .size(FS)
+                        .strong()
+                        .color(theme.text),
+                );
+                ui.add_space(S6);
+                let formats = CoordinateFormat::ALL;
+                let format_width = ((ui.available_width() - S8) / 2.0).max(120.0);
+                for row in formats.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = S8;
+                        for format in row {
+                            if location_option_card(
+                                ui,
+                                theme,
+                                format_width,
+                                profile.settings.coordinate_format == *format,
+                                true,
+                                coordinate_format_title(*format),
+                                coordinate_format_description(*format),
+                                coordinate_format_badge(*format),
+                            ) && profile.settings.coordinate_format != *format
+                            {
+                                profile.settings.coordinate_format = *format;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.add_space(S8);
+                }
             },
         );
 
@@ -418,5 +513,404 @@ impl SettingsPanel {
             self.profile_store.save();
         }
         self.open_sections = open_sections;
+    }
+}
+
+fn setting_toggle_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    label: &str,
+    description: &str,
+    value: &mut bool,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
+    ui.painter().rect(
+        rect,
+        R8,
+        if *value { theme.card_hover } else { theme.card },
+        Stroke::new(SW, theme.primary_soft),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 10.0),
+        Align2::LEFT_TOP,
+        label,
+        FontId::proportional(FM),
+        theme.text,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 32.0),
+        Align2::LEFT_TOP,
+        description,
+        FontId::proportional(10.0),
+        theme.text_muted,
+    );
+    let switch_rect = Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
+    ui.painter().rect(
+        switch_rect,
+        12.0,
+        if *value { theme.accent_green } else { theme.input },
+        Stroke::new(SW, if *value { theme.accent_green } else { theme.border }),
+        StrokeKind::Inside,
+    );
+    ui.painter().circle_filled(
+        pos2(
+            if *value { switch_rect.right() - 12.0 } else { switch_rect.left() + 12.0 },
+            switch_rect.center().y,
+        ),
+        8.0,
+        if *value { theme.primary_text } else { theme.text_muted },
+    );
+    if response.clicked() {
+        *value = !*value;
+        true
+    } else {
+        false
+    }
+}
+
+fn location_share_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    enabled: &mut bool,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+    let fill = if *enabled { theme.card_hover } else { theme.card };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(SW, if *enabled { theme.border_active } else { theme.border }),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 12.0),
+        Align2::LEFT_TOP,
+        "Share device location",
+        FontId::proportional(FM),
+        theme.text,
+    );
+    let subtitle = "Allow this device to send position updates";
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 32.0),
+        Align2::LEFT_TOP,
+        subtitle,
+        FontId::proportional(10.0),
+        theme.text_muted,
+    );
+    let switch_rect = Rect::from_center_size(
+        pos2(rect.right() - 28.0, rect.center().y),
+        vec2(42.0, 24.0),
+    );
+    ui.painter().rect(
+        switch_rect,
+        12.0,
+        if *enabled { theme.accent_green } else { theme.input },
+        Stroke::new(SW, if *enabled { theme.accent_green } else { theme.border }),
+        StrokeKind::Inside,
+    );
+    ui.painter().circle_filled(
+        pos2(
+            if *enabled { switch_rect.right() - 12.0 } else { switch_rect.left() + 12.0 },
+            switch_rect.center().y,
+        ),
+        8.0,
+        if *enabled { theme.primary_text } else { theme.text_muted },
+    );
+    if response.clicked() {
+        *enabled = !*enabled;
+        true
+    } else {
+        false
+    }
+}
+
+fn coordinate_format_title(format: CoordinateFormat) -> &'static str {
+    match format {
+        CoordinateFormat::DecimalDegrees => "Latitude / longitude",
+        CoordinateFormat::DegreesMinutes => "Degrees / minutes",
+        CoordinateFormat::Mgrs => "Military grid",
+        CoordinateFormat::Utm => "UTM",
+    }
+}
+
+fn coordinate_format_description(format: CoordinateFormat) -> &'static str {
+    match format {
+        CoordinateFormat::DecimalDegrees => "Universal decimal coordinates",
+        CoordinateFormat::DegreesMinutes => "Traditional navigation format",
+        CoordinateFormat::Mgrs => "Compact tactical grid reference",
+        CoordinateFormat::Utm => "Metric projected coordinates",
+    }
+}
+
+fn coordinate_format_badge(format: CoordinateFormat) -> &'static str {
+    match format {
+        CoordinateFormat::DecimalDegrees => "DD",
+        CoordinateFormat::DegreesMinutes => "DMS",
+        CoordinateFormat::Mgrs => "MGRS",
+        CoordinateFormat::Utm => "UTM",
+    }
+}
+
+fn active_location_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    location_enabled: bool,
+    manual: bool,
+    selected_mode: LocationMode,
+    provider: LocationProviderKind,
+    state: LocationFixState,
+    satellites_visible: u16,
+    satellites_used: u16,
+    fix: Option<&felrax_core::platform::gps::GpsLocation>,
+) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+    let active = location_enabled && state == LocationFixState::Fix;
+    let fill = theme.card;
+    let border = if location_enabled {
+        theme.border_active
+    } else {
+        theme.border
+    };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(SW, border),
+        StrokeKind::Inside,
+    );
+    let dot = if active { theme.accent_green } else { theme.text_muted };
+    ui.painter().circle_filled(pos2(rect.left() + 16.0, rect.top() + 16.0), 3.0, dot);
+    let title = if manual {
+        "Manual position"
+    } else if provider == LocationProviderKind::Unknown {
+        location_source_title(selected_mode)
+    } else {
+        provider.label()
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(26.0, 10.0),
+        Align2::LEFT_TOP,
+        title,
+        FontId::proportional(FM),
+        theme.text,
+    );
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let subtitle = if !location_enabled {
+        "Location reporting is disabled".to_owned()
+    } else if let Some(fix) = fix {
+        let mut value = if manual {
+            format!("Last fix: {} s ago · Fixed map location", now.saturating_sub(fix.timestamp))
+        } else {
+            format!("Last fix: {} s ago", now.saturating_sub(fix.timestamp))
+        };
+        if !manual
+            && provider != LocationProviderKind::WindowsLocation
+            && fix.accuracy > 0.0
+        {
+            value.push_str(&format!(" · accuracy {:.0} m", fix.accuracy));
+        }
+        value
+    } else {
+        format!("{} · waiting for a fix", state.label())
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(26.0, 31.0),
+        Align2::LEFT_TOP,
+        subtitle,
+        FontId::proportional(10.0),
+        theme.text_muted,
+    );
+    if matches!(provider, LocationProviderKind::AndroidGps | LocationProviderKind::LinuxGpsd) {
+        ui.painter().text(
+            rect.left_top() + vec2(26.0, 47.0),
+            Align2::LEFT_TOP,
+            format!("GNSS: {} visible · {} used", satellites_visible, satellites_used),
+            FontId::proportional(9.0),
+            theme.text_muted,
+        );
+    }
+    let badge = if active { "FIX" } else { "PAUSED" };
+    let badge_rect = Rect::from_min_size(pos2(rect.right() - 58.0, rect.top() + 10.0), vec2(46.0, 18.0));
+    ui.painter().rect(
+        badge_rect,
+        8.0,
+        if active { theme.primary_soft } else { theme.secondary },
+        Stroke::new(SW, border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        badge_rect.center(),
+        Align2::CENTER_CENTER,
+        badge,
+        FontId::proportional(8.0),
+        if active { theme.accent_green } else { theme.text_muted },
+    );
+}
+
+fn location_option_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    width: f32,
+    selected: bool,
+    enabled: bool,
+    title: &str,
+    subtitle: &str,
+    badge: &str,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width, 64.0),
+        if enabled { Sense::click() } else { Sense::hover() },
+    );
+    let fill = if selected { theme.group_row_active } else { theme.card };
+    let border = if selected { theme.accent_green } else { theme.primary_soft };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(if selected { 1.5 } else { SW }, border),
+        StrokeKind::Inside,
+    );
+    let text_color = if enabled {
+        if selected { theme.accent_green } else { theme.text }
+    } else {
+        theme.text_muted
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 11.0),
+        Align2::LEFT_TOP,
+        title,
+        FontId::proportional(if cfg!(target_os = "android") && title.len() > 15 {
+            10.0
+        } else {
+            FM
+        }),
+        text_color,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 35.0),
+        Align2::LEFT_TOP,
+        subtitle,
+        FontId::proportional(9.0),
+        if enabled { theme.text_muted } else { theme.text_muted.gamma_multiply(0.65) },
+    );
+    if !badge.is_empty() {
+        let badge_rect = Rect::from_min_size(
+            pos2(rect.right() - 42.0, rect.top() + 10.0),
+            vec2(32.0, 18.0),
+        );
+        ui.painter().rect(
+            badge_rect,
+            8.0,
+            if selected { theme.primary_soft } else { theme.secondary },
+            Stroke::new(SW, theme.border),
+            StrokeKind::Inside,
+        );
+        ui.painter().text(
+            badge_rect.center(),
+            Align2::CENTER_CENTER,
+            badge,
+            FontId::proportional(8.0),
+            text_color,
+        );
+    }
+    response.clicked()
+}
+
+fn location_source_title(mode: LocationMode) -> &'static str {
+    match mode {
+        LocationMode::Auto => "Automatic",
+        LocationMode::Native if cfg!(target_os = "windows") => "Windows location",
+        LocationMode::Gnss if cfg!(target_os = "android") => "Android GNSS",
+        LocationMode::Gnss if cfg!(target_os = "linux") => "Linux GPSD",
+        LocationMode::Native | LocationMode::Gnss => "Device GPS",
+        LocationMode::Network => "Network",
+        LocationMode::WebNetwork => "Browser",
+        LocationMode::Manual => "Manual",
+    }
+}
+
+fn location_source_description(mode: LocationMode) -> &'static str {
+    match mode {
+        LocationMode::Auto => "Uses the best available signal",
+        LocationMode::Native | LocationMode::Gnss => "Highest outdoor accuracy",
+        LocationMode::Network => "Wi-Fi and cellular position",
+        LocationMode::WebNetwork => "Browser-provided position",
+        LocationMode::Manual => "Keep a fixed chosen position",
+    }
+}
+
+fn location_source_badge(mode: LocationMode) -> &'static str {
+    match mode {
+        LocationMode::Auto => "AUTO",
+        LocationMode::Native | LocationMode::Gnss => "GPS",
+        LocationMode::Network => "NET",
+        LocationMode::WebNetwork => "WEB",
+        LocationMode::Manual => "PIN",
+    }
+}
+
+fn reporting_rate_title(rate: ReportingRate) -> &'static str {
+    match rate {
+        ReportingRate::Realtime => "Realtime",
+        ReportingRate::VeryFast => "Very fast",
+        ReportingRate::Fast => "Fast",
+        ReportingRate::Default => "Default",
+        ReportingRate::Slow => "Slow",
+        ReportingRate::BatterySaver => "Battery saver",
+        ReportingRate::Manual => "Custom",
+    }
+}
+
+fn reporting_rate_description(rate: ReportingRate) -> &'static str {
+    match rate {
+        ReportingRate::Realtime => "Continuous tactical tracking",
+        ReportingRate::VeryFast => "Near-live team movement",
+        ReportingRate::Fast => "Frequent active updates",
+        ReportingRate::Default => "Balanced accuracy and power",
+        ReportingRate::Slow => "Reduced background activity",
+        ReportingRate::BatterySaver => "Lowest power consumption",
+        ReportingRate::Manual => "Your own interval",
+    }
+}
+
+fn reporting_rate_badge(rate: ReportingRate, settings: &felrax_core::profile::Settings) -> String {
+    match rate {
+        ReportingRate::Realtime => "1s".to_owned(),
+        ReportingRate::VeryFast => "30s".to_owned(),
+        ReportingRate::Fast => "1min".to_owned(),
+        ReportingRate::Default => "5min".to_owned(),
+        ReportingRate::Slow => "10min".to_owned(),
+        ReportingRate::BatterySaver => "15min".to_owned(),
+        ReportingRate::Manual => format!(
+            "{}{}",
+            settings.manual_interval_seconds,
+            match settings.manual_interval_unit {
+                ManualIntervalUnit::Seconds => "s",
+                ManualIntervalUnit::Minutes => "m",
+            }
+        ),
+    }
+}
+
+fn location_status_matches(mode: LocationMode, provider: LocationProviderKind) -> bool {
+    match mode {
+        LocationMode::Auto => provider != LocationProviderKind::Unknown,
+        LocationMode::Native => provider != LocationProviderKind::Browser,
+        LocationMode::Gnss => matches!(
+            provider,
+            LocationProviderKind::AndroidGps
+                | LocationProviderKind::WindowsLocation
+                | LocationProviderKind::LinuxGpsd
+        ),
+        LocationMode::Network => matches!(
+            provider,
+            LocationProviderKind::AndroidNetwork | LocationProviderKind::LinuxLocationApi
+        ),
+        LocationMode::WebNetwork => provider == LocationProviderKind::Browser,
+        LocationMode::Manual => provider == LocationProviderKind::Unknown,
     }
 }

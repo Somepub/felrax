@@ -135,6 +135,7 @@ fn main() {
         profile_dir,
         PlatformConfig {
             gps: true,
+            defer_gps_start: false,
             ipc: true,
             discovery: true,
             ipc_namespace: "default".to_owned(),

@@ -2,6 +2,7 @@ use crate::{
     felrax_message::{ApplicationContent, Envelope},
     group::GroupId,
     network::bus::{PublishObserver, PublishPolicy},
+    network::monitor::NetworkIngressSource,
 };
 use crossbeam_channel::Sender;
 
@@ -16,6 +17,7 @@ pub struct DecodedMlsApplication {
     pub self_sender: bool,
     pub member_activated: bool,
     pub transport_size: usize,
+    pub source: NetworkIngressSource,
 }
 
 #[derive(Debug)]
@@ -45,7 +47,10 @@ pub struct OutboundMlsMessage {
 }
 
 pub(super) enum MlsWorkerJob {
-    Inbound(Envelope),
+    Inbound {
+        envelope: Envelope,
+        source: NetworkIngressSource,
+    },
     Outbound(Vec<OutboundMlsMessage>),
     Barrier(Sender<()>),
     Stop(Sender<()>),

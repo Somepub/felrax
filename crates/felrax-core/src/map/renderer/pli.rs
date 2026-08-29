@@ -78,11 +78,19 @@ impl PliRenderer {
         match self.features.get(&update.uid).copied() {
             Some(id) => {
                 if let Some(feature) = layer.features_mut().get_mut(id) {
+                    let visual_changed = feature.geom != geom
+                        || feature.callsign != record.callsign
+                        || feature.stale != record.stale
+                        || feature.has_unread != record.unread;
                     feature.geom = geom;
                     feature.callsign = record.callsign.clone();
                     feature.stale = record.stale;
                     feature.ts = record.ts;
                     feature.has_unread = record.unread;
+
+                    if !visual_changed {
+                        return false;
+                    }
                 }
 
                 layer.update_feature(id);

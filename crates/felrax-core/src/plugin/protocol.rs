@@ -388,6 +388,10 @@ pub enum PluginEvent {
     UiProfileUpdated {
         profile: PluginUiProfile,
     },
+    LocationUpdated {
+        status: crate::platform::gps::LocationStatus,
+        current_gps: Option<crate::platform::gps::GpsLocation>,
+    },
     ChatUpdated {
         chats: Vec<PluginChatConversation>,
     },
@@ -446,6 +450,8 @@ pub struct PluginUiSnapshot {
     pub callsign: String,
     pub settings: Settings,
     pub map_camera: Option<MapCamera>,
+    pub location_status: crate::platform::gps::LocationStatus,
+    pub current_gps: Option<crate::platform::gps::GpsLocation>,
     pub groups: Vec<PluginGroupSnapshot>,
     pub map_objects: Vec<PluginMapObject>,
     pub nearby_devices: Vec<NearbyDevice>,
@@ -532,6 +538,7 @@ pub struct PluginMapObject {
     pub revision: u64,
     pub created_at: u64,
     pub updated_at: u64,
+    pub received_at: u64,
     pub sender_uid: String,
     pub groups: Vec<String>,
     pub internal: bool,

@@ -408,8 +408,7 @@ class FelraxActivity : NativeActivity() {
         taskWatcherStartRequested = true
         try {
             startService(
-                Intent(this, FelraxTaskWatchService::class.java)
-                    .putExtra(FelraxTaskWatchService.EXTRA_MAIN_PID, Process.myPid()),
+                Intent(this, FelraxTaskWatchService::class.java),
             )
         } catch (error: Throwable) {
             taskWatcherStartRequested = false

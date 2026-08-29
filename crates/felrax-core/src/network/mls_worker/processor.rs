@@ -25,10 +25,14 @@ use std::{
 };
 use web_time::Instant;
 
+const PROFILE_PERSIST_INTERVAL: web_time::Duration = web_time::Duration::from_millis(250);
+
 pub(super) struct MlsProcessor {
     profile_store: ProfileStoreHandle,
     network: Arc<NetworkBus>,
     replay_guard: ReplayGuard,
+    profile_dirty: bool,
+    last_profile_persist: Instant,
 }
 
 impl MlsProcessor {
@@ -37,6 +41,8 @@ impl MlsProcessor {
             profile_store,
             network,
             replay_guard: ReplayGuard::default(),
+            profile_dirty: false,
+            last_profile_persist: Instant::now(),
         }
     }
 
@@ -47,9 +53,16 @@ impl MlsProcessor {
         runtime_waker: &RuntimeWaker,
         metrics: &MlsWorkerMetrics,
     ) {
+        let persist_after = matches!(
+            &job,
+            MlsWorkerJob::Inbound { .. } | MlsWorkerJob::Outbound(_)
+        );
+        if persist_after {
+            self.profile_dirty = true;
+        }
         match job {
-            MlsWorkerJob::Inbound(envelope) => {
-                if let Some(result) = self.process_inbound(envelope, metrics) {
+            MlsWorkerJob::Inbound { envelope, source } => {
+                if let Some(result) = self.process_inbound(envelope, source, metrics) {
                     if results.send(result).is_ok() {
                         wake(runtime_waker);
                     }
@@ -59,18 +72,31 @@ impl MlsProcessor {
                 self.process_outbound(messages, metrics, results, runtime_waker)
             }
             MlsWorkerJob::Barrier(done) => {
+                self.persist_profile(true);
                 let _ = done.send(());
             }
             MlsWorkerJob::Stop(done) => {
-                self.profile_store.save();
+                self.persist_profile(true);
                 let _ = done.send(());
             }
+        }
+        self.persist_profile(false);
+    }
+
+    fn persist_profile(&mut self, force: bool) {
+        if self.profile_dirty
+            && (force || self.last_profile_persist.elapsed() >= PROFILE_PERSIST_INTERVAL)
+        {
+            self.profile_store.save();
+            self.last_profile_persist = Instant::now();
+            self.profile_dirty = false;
         }
     }
 
     fn process_inbound(
         &mut self,
         envelope: Envelope,
+        source: crate::network::monitor::NetworkIngressSource,
         metrics: &MlsWorkerMetrics,
     ) -> Option<MlsWorkerResult> {
         let transport_size = envelope.encoded_len();
@@ -86,14 +112,14 @@ impl MlsProcessor {
         match kind {
             MlsMessageKind::MlsCommit => self.process_commit(group_id, payload),
             MlsMessageKind::MlsApplication => {
-                self.process_application(envelope, group_id, transport_size, metrics)
+                self.process_application(envelope, group_id, transport_size, source, metrics)
             }
             _ => None,
         }
     }
 
     fn process_commit(&self, group_id: GroupId, payload: &MlsPayload) -> Option<MlsWorkerResult> {
-        let result = self.profile_store.edit(|profile| {
+        let result = self.profile_store.edit_without_save(|profile| {
             let Some(group) = profile.groups.receive_group(group_id) else {
                 anyhow::bail!("unknown or disabled group");
             };
@@ -178,9 +204,10 @@ impl MlsProcessor {
         envelope: Envelope,
         group_id: GroupId,
         transport_size: usize,
+        source: crate::network::monitor::NetworkIngressSource,
         metrics: &MlsWorkerMetrics,
     ) -> Option<MlsWorkerResult> {
-        let transaction = self.profile_store.edit(|profile| {
+        let transaction = self.profile_store.edit_without_save(|profile| {
             let group = profile
                 .groups
                 .receive_group(group_id)
@@ -253,7 +280,7 @@ impl MlsProcessor {
                         "Ignoring echoed local MLS application message={}",
                         short_binary_id(&envelope.transport_uid)
                     ),
-                    Some(mls_rs::error::MlsError::KeyMissing(generation)) => log::debug!(
+                    Some(mls_rs::error::MlsError::KeyMissing(generation)) => log::trace!(
                         "Ignoring MLS application message={} group={} generation={generation}: this device already consumed it, so its ratchet key is gone (expected for replayed history)",
                         short_binary_id(&envelope.transport_uid),
                         display_group_id(group_id)
@@ -304,7 +331,7 @@ impl MlsProcessor {
                     return None;
                 }
             };
-            let updated = self.profile_store.edit(|profile| {
+            let updated = self.profile_store.edit_without_save(|profile| {
                 let group = profile
                     .groups
                     .entries
@@ -329,6 +356,7 @@ impl MlsProcessor {
             self_sender,
             member_activated,
             transport_size,
+            source,
         }))
     }
 
@@ -344,7 +372,7 @@ impl MlsProcessor {
         for message in &mut messages {
             message.content.sequence = self.profile_store.next_sequence();
         }
-        let encrypted = self.profile_store.edit(|profile| {
+        let encrypted = self.profile_store.edit_without_save(|profile| {
             messages
                 .iter()
                 .map(|message| {

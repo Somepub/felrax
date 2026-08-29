@@ -5,7 +5,7 @@
   },
   "settings": {
     "location_enabled": true,
-    "location_source": "Auto",
+    "location_mode": "Native",
     "reporting_rate": "Default",
     "manual_interval_seconds": 30
   },

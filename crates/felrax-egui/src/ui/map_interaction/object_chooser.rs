@@ -49,14 +49,14 @@ impl FelraxUi {
                                 "Self marker".to_owned(),
                                 UiIcon::Crosshair,
                                 theme.map.self_marker,
-                                pli.ts,
+                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
                             ),
                             Some(MapObjectPayload::Pli(pli)) => (
                                 pli.callsign.clone(),
                                 "PLI".to_owned(),
                                 UiIcon::Compass,
                                 theme.map.pli,
-                                pli.ts,
+                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
                             ),
                             Some(MapObjectPayload::Feature(feature)) => {
                                 let (kind, icon, accent) = match feature.geom.as_ref() {

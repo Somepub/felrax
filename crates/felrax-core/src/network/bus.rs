@@ -28,6 +28,12 @@ pub struct TransportStatus {
     pub pending_envelopes: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct InboundEnvelope {
+    pub envelope: Envelope,
+    pub source: NetworkIngressSource,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublishDisposition {
     Delivered { transports: usize },
@@ -87,10 +93,10 @@ pub struct NetworkBus {
 }
 
 struct Inner {
-    tx_inbound_priority: Sender<Envelope>,
-    rx_inbound_priority: Receiver<Envelope>,
-    tx_inbound: Sender<Envelope>,
-    rx_inbound: Receiver<Envelope>,
+    tx_inbound_priority: Sender<InboundEnvelope>,
+    rx_inbound_priority: Receiver<InboundEnvelope>,
+    tx_inbound: Sender<InboundEnvelope>,
+    rx_inbound: Receiver<InboundEnvelope>,
     transports: Mutex<TransportState>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
@@ -134,8 +140,9 @@ pub struct PublishPolicy {
 
 impl NetworkBus {
     pub fn new() -> Self {
-        let (tx_inbound_priority, rx_inbound_priority) = bounded::<Envelope>(INBOUND_CAPACITY);
-        let (tx_inbound, rx_inbound) = bounded::<Envelope>(INBOUND_CAPACITY);
+        let (tx_inbound_priority, rx_inbound_priority) =
+            bounded::<InboundEnvelope>(INBOUND_CAPACITY);
+        let (tx_inbound, rx_inbound) = bounded::<InboundEnvelope>(INBOUND_CAPACITY);
         Self {
             inner: Arc::new(Inner {
                 tx_inbound_priority,
@@ -233,7 +240,15 @@ impl NetworkBus {
                     return self.encode_ack(&env.transport_uid, false);
                 }
 
-                if self.inner.tx_inbound_priority.send(env.clone()).is_err() {
+                if self
+                    .inner
+                    .tx_inbound_priority
+                    .send(InboundEnvelope {
+                        envelope: env.clone(),
+                        source,
+                    })
+                    .is_err()
+                {
                     log::warn!(
                         "Unable to queue inbound discovery message={}",
                         short_binary_id(&env.transport_uid)
@@ -248,7 +263,15 @@ impl NetworkBus {
                 return self.encode_ack(&env.transport_uid, false);
             }
         }
-        if self.inner.tx_inbound.send(env.clone()).is_err() {
+        if self
+            .inner
+            .tx_inbound
+            .send(InboundEnvelope {
+                envelope: env.clone(),
+                source,
+            })
+            .is_err()
+        {
             log::error!("Failed to queue inbound envelope");
             return self.encode_ack(&env.transport_uid, false);
         }
@@ -256,7 +279,7 @@ impl NetworkBus {
         self.encode_ack(&env.transport_uid, true)
     }
 
-    pub fn try_recv_inbound(&self) -> Option<Envelope> {
+    pub fn try_recv_inbound(&self) -> Option<InboundEnvelope> {
         self.inner
             .rx_inbound_priority
             .try_recv()
@@ -591,7 +614,7 @@ mod tests {
             ack.body,
             Some(envelope::Body::Ack(Ack { ok: true, .. }))
         ));
-        assert_eq!(bus.try_recv_inbound().unwrap(), envelope);
+        assert_eq!(bus.try_recv_inbound().unwrap().envelope, envelope);
     }
 
     #[test]
@@ -618,8 +641,8 @@ mod tests {
             Some(envelope::Body::Ack(Ack { ok: true, .. }))
         ));
         assert_eq!(wakes.load(Ordering::Relaxed), wakes_before_discovery + 1);
-        assert_eq!(bus.try_recv_inbound().unwrap(), control);
-        assert_eq!(bus.try_recv_inbound().unwrap(), historical);
+        assert_eq!(bus.try_recv_inbound().unwrap().envelope, control);
+        assert_eq!(bus.try_recv_inbound().unwrap().envelope, historical);
     }
 
     #[test]

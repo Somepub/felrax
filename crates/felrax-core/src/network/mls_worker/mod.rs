@@ -1,4 +1,8 @@
-use crate::{felrax_message::Envelope, network::bus::NetworkBus, profile::ProfileStoreHandle};
+use crate::{
+    felrax_message::Envelope,
+    network::{bus::NetworkBus, monitor::NetworkIngressSource},
+    profile::ProfileStoreHandle,
+};
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use parking_lot::RwLock;
 use processor::MlsProcessor;
@@ -52,8 +56,8 @@ pub struct MlsWorkerHandle {
 }
 
 impl MlsWorkerHandle {
-    pub fn submit_inbound(&self, envelope: Envelope) -> bool {
-        self.try_submit(MlsWorkerJob::Inbound(envelope), "inbound")
+    pub fn submit_inbound(&self, envelope: Envelope, source: NetworkIngressSource) -> bool {
+        self.try_submit(MlsWorkerJob::Inbound { envelope, source }, "inbound")
     }
 
     pub fn submit_outbound(&self, messages: Vec<OutboundMlsMessage>) -> bool {
@@ -209,7 +213,10 @@ impl MlsWorker {
 
     #[cfg(target_arch = "wasm32")]
     fn process_inline(&mut self, job: MlsWorkerJob) {
-        if matches!(&job, MlsWorkerJob::Inbound(_) | MlsWorkerJob::Outbound(_)) {
+        if matches!(
+            &job,
+            MlsWorkerJob::Inbound { .. } | MlsWorkerJob::Outbound(_)
+        ) {
             self.handle.metrics.queued.fetch_sub(1, Ordering::Relaxed);
         }
         let job = if let MlsWorkerJob::Outbound(messages) = job {
@@ -292,18 +299,27 @@ fn run_worker(
                 Err(_) => break,
             },
         };
-        if matches!(&job, MlsWorkerJob::Inbound(_) | MlsWorkerJob::Outbound(_)) {
+        if matches!(
+            &job,
+            MlsWorkerJob::Inbound { .. } | MlsWorkerJob::Outbound(_)
+        ) {
             metrics.queued.fetch_sub(1, Ordering::Relaxed);
         }
         let job = if let MlsWorkerJob::Outbound(mut messages) = job {
             while let Ok(next) = jobs.try_recv() {
-                if matches!(&next, MlsWorkerJob::Inbound(_) | MlsWorkerJob::Outbound(_)) {
+                if matches!(
+                    &next,
+                    MlsWorkerJob::Inbound { .. } | MlsWorkerJob::Outbound(_)
+                ) {
                     metrics.queued.fetch_sub(1, Ordering::Relaxed);
                 }
                 match next {
                     MlsWorkerJob::Outbound(next_messages) => messages.extend(next_messages),
                     other => {
-                        if matches!(&other, MlsWorkerJob::Inbound(_) | MlsWorkerJob::Outbound(_)) {
+                        if matches!(
+                            &other,
+                            MlsWorkerJob::Inbound { .. } | MlsWorkerJob::Outbound(_)
+                        ) {
                             metrics.queued.fetch_add(1, Ordering::Relaxed);
                         }
                         pending = Some(other);

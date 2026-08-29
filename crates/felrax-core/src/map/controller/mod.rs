@@ -197,19 +197,7 @@ impl MapController {
             (
                 (manual || profile.settings.location_enabled)
                     && !profile.groups.active_location_groups().is_empty(),
-                if manual {
-                    profile
-                        .settings
-                        .manual_location_reporting_rate
-                        .interval_seconds(profile.settings.manual_location_interval_seconds)
-                        as u64
-                } else {
-                    profile
-                        .settings
-                        .reporting_rate
-                        .interval_seconds(profile.settings.manual_interval_seconds)
-                        as u64
-                },
+                profile.settings.location_interval_seconds() as u64,
             )
         };
 
@@ -217,33 +205,29 @@ impl MapController {
             return false;
         }
 
+        let now = now_ts().seconds.max(0) as u64;
         if self.last_pli_origin == Some(location.origin)
             && let Some(last) = self.last_pli_broadcast_at
         {
-            if location.timestamp >= last && location.timestamp - last < interval {
+            if now.saturating_sub(last) < interval {
                 return false;
             }
         }
 
-        self.last_pli_broadcast_at = Some(location.timestamp);
+        self.last_pli_broadcast_at = Some(now);
         self.last_pli_origin = Some(location.origin);
         true
     }
 
-    fn manual_pli_refresh_due(&self, location: &GpsLocation, now: u64) -> bool {
-        if location.origin != GpsOrigin::Manual {
-            return false;
-        }
+    fn pli_refresh_due(&self, location: &GpsLocation, now: u64) -> bool {
         let profile = self.profile.read();
-        if profile.groups.active_location_groups().is_empty() {
+        if (location.origin != GpsOrigin::Manual && !profile.settings.location_enabled)
+            || profile.groups.active_location_groups().is_empty()
+        {
             return false;
         }
-        let interval = profile
-            .settings
-            .manual_location_reporting_rate
-            .interval_seconds(profile.settings.manual_location_interval_seconds)
-            as u64;
-        self.last_pli_origin != Some(GpsOrigin::Manual)
+        let interval = profile.settings.location_interval_seconds() as u64;
+        self.last_pli_origin != Some(location.origin)
             || self
                 .last_pli_broadcast_at
                 .is_none_or(|last| now.saturating_sub(last) >= interval)
@@ -341,6 +325,7 @@ impl MapController {
                         lat: position.lat,
                         lon: position.lon,
                         ts: pli.ts,
+                        received_at: info.last_report_at(),
                     }),
                 )?;
             }
@@ -385,6 +370,7 @@ impl MapController {
                         lat: position.lat,
                         lon: position.lon,
                         ts: pli.ts,
+                        received_at: info.last_report_at(),
                     }),
                 )?
             }
@@ -492,13 +478,15 @@ impl MapController {
         })
     }
 
-    pub fn tick_manual_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+    pub fn tick_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
         let now = now_ts().seconds.max(0) as u64;
-        let manual_location = self.map_state.read().current_gps.read().clone();
-        if let Some(mut location) = manual_location
-            && self.manual_pli_refresh_due(&location, now)
+        let location = self.map_state.read().current_gps.read().clone();
+        if let Some(mut location) = location
+            && self.pli_refresh_due(&location, now)
         {
-            location.timestamp = now;
+            if location.origin == GpsOrigin::Manual {
+                location.timestamp = now;
+            }
             return GpsReceiver::receive_gps(self, map, location);
         }
         Ok(ControllerResult::unchanged())
@@ -606,6 +594,9 @@ impl MapController {
     }
 
     pub fn broadcast_pli(&self, gps: &GpsLocation) -> usize {
+        if self.profile_store.is_hosted_view() {
+            return 0;
+        }
         let groups = self
             .profile
             .read()
@@ -681,6 +672,9 @@ impl MapController {
     where
         F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
     {
+        if self.profile_store.is_hosted_view() {
+            return 0;
+        }
         let profile = self.profile.read();
         let destinations = groups
             .iter()

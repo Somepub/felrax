@@ -241,7 +241,7 @@ impl PluginHost {
                 | PluginEvent::NearbyInviteUpdated { .. }
                 | PluginEvent::NearbyInviteRemoved { .. } => session.discovery,
                 PluginEvent::GroupPresenceUpdated { .. } => session.presence,
-                PluginEvent::UiProfileUpdated { .. } => {
+                PluginEvent::UiProfileUpdated { .. } | PluginEvent::LocationUpdated { .. } => {
                     session.capabilities.contains(super::capability::WEB_UI)
                 }
                 PluginEvent::ChatUpdated { .. }

@@ -6,6 +6,7 @@ use crate::{
         renderer::{RenderEvent, RenderReceiver},
     },
     platform::gps::{GpsLocation, GpsOrigin},
+    time::now_ts,
 };
 use galileo::Map;
 
@@ -26,6 +27,10 @@ impl GpsReceiver for MapController {
         if gps.origin == GpsOrigin::Device && !self.profile.read().settings.location_enabled {
             log::debug!("Ignoring device GPS update while device location is disabled");
             return Ok(ControllerResult::unchanged());
+        }
+
+        if gps.origin == GpsOrigin::Device {
+            self.map_state.read().set_manual_location_mode(false);
         }
 
         let manual_position_changed = {
@@ -70,7 +75,7 @@ impl GpsReceiver for MapController {
                 .collect::<Vec<_>>();
             MapObjectInfo::self_marker(
                 pli,
-                gps.timestamp,
+                now_ts().seconds.max(0) as u64,
                 profile.identity.uid.clone(),
                 groups,
                 envelope_size,

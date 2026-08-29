@@ -10,7 +10,7 @@ use eframe::egui::{
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
     platform::gps::{
-        GpsOrigin, GpsStateHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
+        GpsLocation, GpsOrigin, GpsStateHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
         MIN_ALTITUDE_METERS, MIN_SPEED_METERS_PER_SECOND, within,
     },
     profile::{CoordinateFormat, Identity},
@@ -111,7 +111,9 @@ impl Info {
                         let values = gps_values(location.as_ref(), self.coordinate_format);
                         let coordinate_labels = match self.coordinate_format {
                             CoordinateFormat::DecimalDegrees => ("LAT", "LON"),
+                            CoordinateFormat::DegreesMinutes => ("LAT", "LON"),
                             CoordinateFormat::Mgrs => ("GRID", "POS"),
+                            CoordinateFormat::Utm => ("UTM", "POS"),
                         };
                         if !compact {
                             ui.add_space(5.0);
@@ -286,7 +288,7 @@ impl Info {
 }
 
 fn gps_values(
-    gps: Option<&felrax_core::platform::gps::GpsLocation>,
+    gps: Option<&GpsLocation>,
     coordinate_format: CoordinateFormat,
 ) -> (String, String, String, String) {
     match gps {
@@ -296,6 +298,14 @@ fn gps_values(
                     format!("{:.6}", gps.latitude),
                     format!("{:.6}", gps.longitude),
                 ),
+                CoordinateFormat::DegreesMinutes => format_coordinates(
+                    CoordinateFormat::DegreesMinutes,
+                    gps.latitude,
+                    gps.longitude,
+                )
+                .split_once(", ")
+                .map(|(first, second)| (first.to_owned(), second.to_owned()))
+                .unwrap_or_else(|| ("—".to_owned(), "—".to_owned())),
                 CoordinateFormat::Mgrs => format_mgrs(gps.latitude, gps.longitude)
                     .map(|value| {
                         let groups = value.split_whitespace().collect::<Vec<_>>();
@@ -318,6 +328,14 @@ fn gps_values(
                             String::new(),
                         )
                     }),
+                CoordinateFormat::Utm => format_coordinates(
+                    CoordinateFormat::Utm,
+                    gps.latitude,
+                    gps.longitude,
+                )
+                .split_once(" · ")
+                .map(|(first, second)| (first.to_owned(), second.to_owned()))
+                .unwrap_or_else(|| ("—".to_owned(), "—".to_owned())),
             };
             (
                 first,

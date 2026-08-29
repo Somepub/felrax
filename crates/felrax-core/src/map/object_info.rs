@@ -16,6 +16,7 @@ pub struct MapObjectInfo {
     pub object_id: String,
     pub created_at: u64,
     pub updated_at: u64,
+    pub received_at: Option<u64>,
     pub sender_uid: String,
     pub groups: Vec<GroupId>,
     pub internal: bool,
@@ -26,6 +27,10 @@ pub struct MapObjectInfo {
 }
 
 impl MapObjectInfo {
+    pub fn last_report_at(&self) -> u64 {
+        self.received_at.unwrap_or(self.updated_at)
+    }
+
     pub fn is_remote_feature(&self, own_uid: &str) -> bool {
         self.sender_uid != own_uid && matches!(&self.payload, MapObjectPayload::Feature(_))
     }
@@ -131,6 +136,7 @@ impl MapObjectInfo {
             object_id: feature.uid.clone(),
             created_at: timestamp,
             updated_at: timestamp,
+            received_at: None,
             sender_uid,
             groups,
             internal,
@@ -197,6 +203,7 @@ impl MapObjectInfo {
             object_id: pli.uid.clone(),
             created_at: timestamp,
             updated_at: pli.ts,
+            received_at: Some(timestamp),
             sender_uid,
             groups,
             internal,
@@ -232,6 +239,12 @@ impl MapObjectInfoStore {
         self.entries.get(uid)
     }
 
+    pub fn mark_received(&mut self, uid: &str, received_at: u64) {
+        if let Some(info) = self.entries.get_mut(uid) {
+            info.received_at = Some(received_at);
+        }
+    }
+
     pub fn upsert(&mut self, mut info: MapObjectInfo) {
         let object_id = info.object_id.clone();
         let is_point_overlay = matches!(
@@ -251,6 +264,7 @@ impl MapObjectInfoStore {
             existing.groups.sort_unstable();
 
             existing.updated_at = info.updated_at;
+            existing.received_at = info.received_at;
             existing.sender_uid = info.sender_uid;
             existing.internal = info.internal;
             existing.encoded_size = info.encoded_size;

@@ -1,6 +1,8 @@
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{GpsLocation, GpsOrigin, GpsSettings},
+    platform::gps::{
+        GpsLocation, GpsOrigin, GpsSettings, LocationFixState, LocationProviderKind, LocationStatus,
+    },
 };
 use std::{
     cell::{Cell, RefCell},
@@ -16,8 +18,10 @@ thread_local! {
 
 struct WasmGpsWatch {
     watch_id: i32,
+    poll_id: i32,
     _success: Closure<dyn FnMut(web_sys::Position)>,
     _error: Closure<dyn FnMut(web_sys::PositionError)>,
+    _poll: Closure<dyn FnMut()>,
 }
 
 pub struct WasmGpsManager {
@@ -39,9 +43,15 @@ impl WasmGpsManager {
 
     pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
         let mut settings = self.settings.lock().unwrap();
-
+        let interval_ms = interval_ms.max(100) as u64;
+        let changed = settings.enabled != enabled || settings.interval_ms != interval_ms;
         settings.enabled = enabled;
-        settings.interval_ms = interval_ms.max(100) as u64;
+        settings.interval_ms = interval_ms;
+        drop(settings);
+
+        if changed {
+            stop_browser_gps();
+        }
     }
 
     pub fn start_location_updates(&self) -> Result<(), String> {
@@ -56,6 +66,8 @@ impl WasmGpsManager {
         stop_browser_gps();
         Ok(())
     }
+
+    pub fn configure_endpoint(&self, _address: &str, _location_api: &str) {}
 }
 
 #[wasm_bindgen(js_name = felraxPushGps)]
@@ -91,6 +103,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
         .navigator()
         .geolocation()
         .map_err(|err| format!("geolocation unavailable: {err:?}"))?;
+    dispatch_status(LocationFixState::Searching, true);
 
     let last_sent_ms = Rc::new(Cell::new(0.0));
 
@@ -101,7 +114,6 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
         Closure::<dyn FnMut(web_sys::Position)>::new(move |position: web_sys::Position| {
             let (enabled, interval_ms) = {
                 let settings = success_settings.lock().unwrap();
-
                 (settings.enabled, settings.interval_ms)
             };
 
@@ -128,6 +140,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
                 timestamp: (position.timestamp() / 1000.0) as u64,
                 origin: GpsOrigin::Device,
             });
+            dispatch_status(LocationFixState::Fix, true);
 
             success_last_sent_ms.set(now_ms);
         });
@@ -144,11 +157,22 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
                     err.message()
                 ),
             }
+            let state = if err.code() == 3 {
+                LocationFixState::Searching
+            } else {
+                LocationFixState::Unavailable
+            };
+            dispatch_status(state, false);
         });
 
+    let interval_ms = settings.lock().unwrap().interval_ms.max(1_000);
     let options = web_sys::PositionOptions::new();
     options.set_enable_high_accuracy(true);
-    options.set_maximum_age(60_000);
+    options.set_maximum_age(if interval_ms <= 1_000 {
+        0
+    } else {
+        interval_ms.min(60_000) as u32
+    });
     options.set_timeout(30_000);
 
     let _ = geolocation.get_current_position_with_error_callback_and_options(
@@ -165,11 +189,31 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
         )
         .map_err(|err| format!("watch_position failed: {err:?}"))?;
 
+    let poll_geolocation = geolocation.clone();
+    let poll_options = options.clone();
+    let poll_success = success.as_ref().unchecked_ref::<js_sys::Function>().clone();
+    let poll_error = error.as_ref().unchecked_ref::<js_sys::Function>().clone();
+    let poll = Closure::<dyn FnMut()>::new(move || {
+        let _ = poll_geolocation.get_current_position_with_error_callback_and_options(
+            &poll_success,
+            Some(&poll_error),
+            &poll_options,
+        );
+    });
+    let poll_id = window
+        .set_interval_with_callback_and_timeout_and_arguments_0(
+            poll.as_ref().unchecked_ref(),
+            interval_ms.min(i32::MAX as u64) as i32,
+        )
+        .map_err(|err| format!("location polling timer failed: {err:?}"))?;
+
     WATCH.with(|cell| {
         *cell.borrow_mut() = Some(WasmGpsWatch {
             watch_id,
+            poll_id,
             _success: success,
             _error: error,
+            _poll: poll,
         });
     });
 
@@ -182,16 +226,30 @@ fn stop_browser_gps() {
     };
 
     if let Some(window) = web_sys::window() {
+        window.clear_interval_with_handle(watch.poll_id);
         if let Ok(geolocation) = window.navigator().geolocation() {
             geolocation.clear_watch(watch.watch_id);
         }
     }
+    dispatch_status(LocationFixState::Disabled, false);
 }
 
 fn dispatch_location(location: GpsLocation) {
     DISPATCHER.with(|cell| {
         if let Some(dispatcher) = cell.borrow().as_ref() {
             dispatcher.dispatch(DispatcherEvent::Gps(location));
+        }
+    });
+}
+
+fn dispatch_status(state: LocationFixState, provider_enabled: bool) {
+    DISPATCHER.with(|cell| {
+        if let Some(dispatcher) = cell.borrow().as_ref() {
+            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                LocationProviderKind::Browser,
+                state,
+                provider_enabled,
+            )));
         }
     });
 }

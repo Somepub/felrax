@@ -5,7 +5,7 @@ mod sections;
 
 use crate::ui::{
     components::{
-        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, InputWidth, PanelShell,
+        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, PanelShell,
         TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
@@ -13,13 +13,19 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, Button, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use felrax_core::dispatcher::DispatcherHandle;
-use felrax_core::map::MaintenanceInput;
-use felrax_core::platform::gps::GpsManager;
+use felrax_core::map::{MapStateHandle, MaintenanceInput};
+use felrax_core::platform::gps::{
+    GpsManager, GpsStateHandle, LocationFixState, LocationProviderKind, LocationStatusHandle,
+    apply_profile_settings,
+};
 use felrax_core::plugin::PluginCommand;
-use felrax_core::profile::{CoordinateFormat, LocationSource, ProfileStoreHandle, ReportingRate};
+use felrax_core::profile::{
+    CoordinateFormat, LocationMode, ManualIntervalUnit, ProfileStoreHandle, ReportingRate,
+};
 use std::sync::Arc;
 
 const SECTION_DEVICE: u8 = 1 << 0;
@@ -40,6 +46,9 @@ pub struct SettingsPanel {
     profile_store: ProfileStoreHandle,
     gps: Option<Arc<GpsManager>>,
     dispatcher: DispatcherHandle,
+    location_status: LocationStatusHandle,
+    gps_state: GpsStateHandle,
+    map_state: MapStateHandle,
     confirm_clear_local_objects: bool,
     open_sections: u8,
     callsign_draft: Option<String>,
@@ -51,6 +60,9 @@ impl SettingsPanel {
         profile_store: ProfileStoreHandle,
         gps: Option<Arc<GpsManager>>,
         dispatcher: DispatcherHandle,
+        location_status: LocationStatusHandle,
+        gps_state: GpsStateHandle,
+        map_state: MapStateHandle,
         open_sections: u8,
     ) -> Self {
         Self {
@@ -58,6 +70,9 @@ impl SettingsPanel {
             profile_store,
             gps,
             dispatcher,
+            location_status,
+            gps_state,
+            map_state,
             confirm_clear_local_objects: false,
             open_sections,
             callsign_draft: None,
@@ -123,16 +138,8 @@ impl SettingsPanel {
         let Some(gps) = &self.gps else {
             return;
         };
-        let interval_ms = settings
-            .reporting_rate
-            .interval_seconds(settings.manual_interval_seconds) as i64
-            * 1000;
-        let source = match settings.location_source {
-            LocationSource::Auto => 0,
-            LocationSource::GpsOnly => 1,
-            LocationSource::NetworkOnly => 2,
-        };
-
-        gps.apply_settings(settings.location_enabled, interval_ms, source);
+        if let Err(error) = apply_profile_settings(gps, settings) {
+            log::warn!("Unable to apply location settings: {error}");
+        }
     }
 }

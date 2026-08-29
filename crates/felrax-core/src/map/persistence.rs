@@ -529,6 +529,7 @@ fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         object_id: object.object_id,
         created_at: object.created_at,
         updated_at: object.updated_at,
+        received_at: None,
         sender_uid: object.sender_uid,
         groups,
         internal: object.internal,

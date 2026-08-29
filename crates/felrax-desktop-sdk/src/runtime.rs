@@ -39,6 +39,7 @@ impl DesktopRuntime {
             config.data_dir,
             PlatformConfig {
                 gps: config.gps,
+                defer_gps_start: false,
                 ipc: true,
                 discovery: true,
                 ipc_namespace: config.ipc_namespace,
@@ -134,7 +135,11 @@ impl DesktopRuntime {
             .and_then(|transport| transport.wait_outbound(timeout))
     }
 
-    pub fn set_host_transport_connected(&self, connected: bool, detail: &str) -> Result<(), String> {
+    pub fn set_host_transport_connected(
+        &self,
+        connected: bool,
+        detail: &str,
+    ) -> Result<(), String> {
         let transport = self
             .host_transport
             .lock()
@@ -337,7 +342,8 @@ pub unsafe extern "C" fn felrax_runtime_wait_outbound(
         set_last_error("runtime is required");
         return crate::FELRAX_ERR;
     };
-    let Some(bytes) = runtime.wait_host_outbound(Duration::from_millis(timeout_ms.min(30_000))) else {
+    let Some(bytes) = runtime.wait_host_outbound(Duration::from_millis(timeout_ms.min(30_000)))
+    else {
         return crate::FELRAX_NO_MSG;
     };
     let buffer = FelraxBuffer::from_vec(bytes);
