@@ -509,6 +509,8 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         }
     }
 
+    build_wasm(workspace, &[])?;
+
     let mut cargo = Command::new("cargo");
     cargo.args(["build", "-p", "felrax-desktop-sdk"]);
     if release {

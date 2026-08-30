@@ -91,14 +91,14 @@ fn keyring_load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
 }
 
 fn keyring_load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
-    let entry = entry()?;
+    let keyring_entry = entry()?;
 
-    match entry.get_secret() {
+    match keyring_entry.get_secret() {
         Ok(secret) => parse_key(&Zeroizing::new(secret)),
         Err(keyring::Error::NoEntry) => {
             let mut key = Zeroizing::new([0_u8; KEY_LEN]);
             rand::rng().fill_bytes(key.as_mut());
-            entry
+            keyring_entry
                 .set_secret(key.as_ref())
                 .map_err(|error| format!("Unable to store the Linux profile key: {error}"))?;
             Ok(key)

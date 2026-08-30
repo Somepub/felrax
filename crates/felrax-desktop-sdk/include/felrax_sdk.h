@@ -86,6 +86,13 @@ bool felrax_runtime_deliver_inbound(
     uint32_t source
 );
 
+bool felrax_runtime_report_replay_status(
+    FelraxRuntime* runtime,
+    bool active,
+    uint64_t scanned,
+    uint64_t total
+);
+
 void felrax_runtime_detach_host_transport(FelraxRuntime* runtime);
 
 FelraxResult felrax_runtime_wait_outbound(

@@ -167,6 +167,13 @@ impl DesktopRuntime {
             .network
             .receive_bytes(envelope, source);
     }
+
+    pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
+        self.runtime
+            .context()
+            .network
+            .report_replay_status(active, scanned, total);
+    }
 }
 
 #[repr(C)]
@@ -305,6 +312,27 @@ pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
             unsafe { std::slice::from_raw_parts(envelope, envelope_len) },
             source,
         );
+        Ok::<_, String>(())
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            set_last_error(error);
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_report_replay_status(
+    runtime: *mut DesktopRuntime,
+    active: bool,
+    scanned: u64,
+    total: u64,
+) -> bool {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        runtime.report_replay_status(active, scanned, total);
         Ok::<_, String>(())
     })();
     match result {

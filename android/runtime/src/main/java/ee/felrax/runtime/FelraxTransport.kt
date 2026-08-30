@@ -23,6 +23,7 @@ interface FelraxTransportSession {
     fun receive(envelope: ByteArray, source: FelraxIngressSource = FelraxIngressSource.STREAM)
     fun connected()
     fun disconnected(detail: String? = null)
+    fun replayStatus(active: Boolean, scanned: Long, total: Long)
 }
 
 interface FelraxTransport : AutoCloseable {

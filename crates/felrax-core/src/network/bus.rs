@@ -232,16 +232,7 @@ impl NetworkBus {
                 return self.encode_ack(&env.transport_uid, true);
             }
             Some(envelope::Body::ReplayStatus(status)) => {
-                if !status.active && status.total > 0 {
-                    self.inner.replay_draining.store(true, Ordering::Release);
-                    let mut draining = status.clone();
-                    draining.active = true;
-                    *self.inner.replay_status.write() = draining;
-                } else {
-                    self.inner.replay_draining.store(false, Ordering::Release);
-                    *self.inner.replay_status.write() = status.clone();
-                }
-                self.wake();
+                self.apply_replay_status(status);
             }
             Some(envelope::Body::Discovery(payload)) => {
                 if let Err(error) = receive_discovery_packet(&payload.packet) {
@@ -315,6 +306,27 @@ impl NetworkBus {
     pub fn finish_replay_if_idle(&self, idle: bool) {
         if idle && self.inner.replay_draining.swap(false, Ordering::AcqRel) {
             self.inner.replay_status.write().active = false;
+        }
+    }
+
+    pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
+        self.apply_replay_status(&ReplayStatus {
+            active,
+            scanned,
+            total,
+        });
+        self.wake();
+    }
+
+    fn apply_replay_status(&self, status: &ReplayStatus) {
+        if !status.active && status.total > 0 {
+            self.inner.replay_draining.store(true, Ordering::Release);
+            let mut draining = status.clone();
+            draining.active = true;
+            *self.inner.replay_status.write() = draining;
+        } else {
+            self.inner.replay_draining.store(false, Ordering::Release);
+            *self.inner.replay_status.write() = status.clone();
         }
     }
 

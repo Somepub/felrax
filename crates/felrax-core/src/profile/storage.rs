@@ -2,7 +2,10 @@ use super::LocalProfile;
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -38,6 +41,7 @@ pub struct ProfileStore {
     profile: ProfileHandle,
     sequence: Mutex<SequenceState>,
     hosted_command_tx: Mutex<Option<crossbeam_channel::Sender<PluginCommand>>>,
+    hosted_ready: AtomicBool,
 }
 
 const SEQUENCE_BLOCK_SIZE: u64 = 1024;
@@ -69,31 +73,48 @@ impl ProfileStore {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
-        let (mut profile, writable) = if let Ok(protected) = fs::read(&protected_path) {
-            match unprotect(&protected).and_then(|plaintext| {
-                let plaintext = Zeroizing::new(plaintext);
-                serde_json::from_slice::<LocalProfile>(&plaintext)
-                    .map_err(|error| format!("Protected profile is invalid: {error}"))
-            }) {
-                Ok(profile) => {
-                    log::debug!(
-                        "Loaded protected profile callsign={:?} uid={}",
-                        profile.identity.callsign,
-                        profile.identity.uid.chars().take(8).collect::<String>(),
-                    );
-                    (profile, true)
-                }
-                Err(error) => {
-                    log::error!(
-                        "Unable to unlock protected profile {}; refusing to overwrite it: {}",
-                        protected_path.display(),
-                        error
-                    );
-                    (LocalProfile::default(), false)
+        log::debug!(
+            "ProfileStore::load: reading {}",
+            protected_path.display()
+        );
+        let (mut profile, writable) = match fs::read(&protected_path) {
+            Ok(protected) => {
+                log::debug!(
+                    "ProfileStore::load: found {} bytes at {}",
+                    protected.len(),
+                    protected_path.display()
+                );
+                match unprotect(&protected).and_then(|plaintext| {
+                    let plaintext = Zeroizing::new(plaintext);
+                    serde_json::from_slice::<LocalProfile>(&plaintext)
+                        .map_err(|error| format!("Protected profile is invalid: {error}"))
+                }) {
+                    Ok(profile) => {
+                        log::debug!(
+                            "Loaded protected profile callsign={:?} uid={}",
+                            profile.identity.callsign,
+                            profile.identity.uid.chars().take(8).collect::<String>(),
+                        );
+                        (profile, true)
+                    }
+                    Err(error) => {
+                        log::error!(
+                            "Unable to unlock protected profile {}; refusing to overwrite it: {}",
+                            protected_path.display(),
+                            error
+                        );
+                        (LocalProfile::default(), false)
+                    }
                 }
             }
-        } else {
-            (LocalProfile::default(), true)
+            Err(read_error) => {
+                log::error!(
+                    "[felrax-debug] ProfileStore::load: no file at {} ({}); starting fresh",
+                    protected_path.display(),
+                    read_error
+                );
+                (LocalProfile::default(), true)
+            }
         };
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
@@ -108,6 +129,7 @@ impl ProfileStore {
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
             hosted_command_tx: Mutex::new(None),
+            hosted_ready: AtomicBool::new(false),
         };
 
         store.save();
@@ -166,6 +188,7 @@ impl ProfileStore {
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
             hosted_command_tx: Mutex::new(None),
+            hosted_ready: AtomicBool::new(false),
         };
 
         store.save();
@@ -219,6 +242,10 @@ impl ProfileStore {
         *self.hosted_command_tx.lock() = Some(sender);
     }
 
+    pub fn mark_hosted_ready(&self) {
+        self.hosted_ready.store(true, Ordering::Release);
+    }
+
     pub fn is_hosted_view(&self) -> bool {
         self.hosted_command_tx.lock().is_some()
     }
@@ -237,7 +264,11 @@ impl ProfileStore {
     }
 
     pub fn edit_without_save<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
-        let hosted_command_tx = self.hosted_command_tx.lock().clone();
+        let hosted_command_tx = self
+            .hosted_ready
+            .load(Ordering::Acquire)
+            .then(|| self.hosted_command_tx.lock().clone())
+            .flatten();
         let (result, profile_update) = {
             let mut profile = self.profile.write();
             let before = hosted_command_tx.as_ref().map(|_| {

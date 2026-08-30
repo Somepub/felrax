@@ -952,6 +952,15 @@ impl PluginHost {
                     data_base64: BASE64.encode(ack),
                 }
             }
+            PluginCommand::ReportReplayStatus {
+                active,
+                scanned,
+                total,
+            } => {
+                require(&capabilities, capability::NETWORK_TRANSPORT)?;
+                self.network.report_replay_status(active, scanned, total);
+                PluginResult::Accepted
+            }
             PluginCommand::Heartbeat => PluginResult::Heartbeat {
                 server_time: now_seconds(),
             },
