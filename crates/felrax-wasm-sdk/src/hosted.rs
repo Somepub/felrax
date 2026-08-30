@@ -138,7 +138,11 @@ pub fn complete_command(command: JsValue, result: JsValue) -> Result<(), JsValue
         let state = state
             .as_ref()
             .ok_or_else(|| JsValue::from_str("hosted Felrax map is not initialized"))?;
-        if let Some(groups) = state.pending_shared_groups.borrow_mut().remove(&feature.uid) {
+        if let Some(groups) = state
+            .pending_shared_groups
+            .borrow_mut()
+            .remove(&feature.uid)
+        {
             return Ok((!groups.is_empty()).then_some(groups));
         }
         if state.profile.read().groups.auto_send_group().is_some() {

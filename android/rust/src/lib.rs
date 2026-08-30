@@ -8,29 +8,29 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        PlatformConfig,
-        ime::{AndroidImeContext, AndroidImeEditableHandler, init_global, with_ime},
+        ime::{init_global, with_ime, AndroidImeContext, AndroidImeEditableHandler},
         init_platform, jni as platform_jni,
-        plugins::{PluginManager, android as android_plugins},
+        plugins::{android as android_plugins, PluginManager},
+        PlatformConfig,
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
-    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
+    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
 use jni::{
-    JNIEnv,
     objects::{JClass, JObject, JString},
-    sys::{JNI_FALSE, JNI_TRUE, jboolean},
+    sys::{jboolean, JNI_FALSE, JNI_TRUE},
+    JNIEnv,
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    OnceLock,
     atomic::{AtomicBool, Ordering},
+    OnceLock,
 };
 use wgpu::Backends;
 

@@ -1074,13 +1074,15 @@ fn location_option_card(
         rect.left_top() + vec2(12.0, 11.0),
         Align2::LEFT_TOP,
         title,
-        FontId::proportional(if (cfg!(target_os = "android") || cfg!(target_arch = "wasm32"))
-            && title.chars().count() >= 12
-        {
-            10.0
-        } else {
-            FM
-        }),
+        FontId::proportional(
+            if (cfg!(target_os = "android") || cfg!(target_arch = "wasm32"))
+                && title.chars().count() >= 12
+            {
+                10.0
+            } else {
+                FM
+            },
+        ),
         text_color,
     );
     ui.painter().text(
@@ -1156,17 +1158,15 @@ fn location_source_description(
 ) -> &'static str {
     match mode {
         LocationMode::Auto => "Uses the best available signal",
-        LocationMode::Native if platform == felrax_core::profile::NativeLocationPlatform::Windows => {
+        LocationMode::Native
+            if platform == felrax_core::profile::NativeLocationPlatform::Windows =>
+        {
             "Windows location services"
         }
-        LocationMode::Gnss
-            if platform == felrax_core::profile::NativeLocationPlatform::Android =>
-        {
+        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Android => {
             "Satellite positioning"
         }
-        LocationMode::Gnss
-            if platform == felrax_core::profile::NativeLocationPlatform::Linux =>
-        {
+        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Linux => {
             "GPSD satellite feed"
         }
         LocationMode::Native | LocationMode::Gnss => "System location services",

@@ -230,7 +230,10 @@ mod native_runtime {
                                 }
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
-                                    sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
+                                    sink.deliver(
+                                        replay_status(false, 0, 0),
+                                        DeliverySource::Control,
+                                    );
                                 }
                             }
                             state.history_syncing = false;
@@ -243,7 +246,8 @@ mod native_runtime {
                             total,
                         } if state.history_syncing
                             && state.host_generation == host_generation
-                            && state.stream_generation == stream_generation => {
+                            && state.stream_generation == stream_generation =>
+                        {
                             sink.deliver(
                                 replay_status(true, scanned, total),
                                 DeliverySource::Control,
@@ -308,8 +312,8 @@ mod native_runtime {
                     total,
                 });
             })
-                .await
-                .map_err(|error| format!("{error:#}"));
+            .await
+            .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
                 host_generation,
                 stream_generation,
@@ -527,7 +531,10 @@ mod wasm_runtime {
                                 }
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
-                                    sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
+                                    sink.deliver(
+                                        replay_status(false, 0, 0),
+                                        DeliverySource::Control,
+                                    );
                                 }
                             }
                             state.history_syncing = false;
@@ -540,7 +547,8 @@ mod wasm_runtime {
                             total,
                         } if state.history_syncing
                             && state.host_generation == host_generation
-                            && state.stream_generation == stream_generation => {
+                            && state.stream_generation == stream_generation =>
+                        {
                             sink.deliver(
                                 replay_status(true, scanned, total),
                                 DeliverySource::Control,
@@ -619,8 +627,8 @@ mod wasm_runtime {
                     total,
                 });
             })
-                .await
-                .map_err(|error| format!("{error:#}"));
+            .await
+            .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
                 host_generation,
                 stream_generation,

@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import ee.felrax.webview.FelraxWebView
+import ee.felrax.runtime.FelraxRuntimeService
 
 class FelraxWebViewActivity : AppCompatActivity() {
     private lateinit var felraxView: FelraxWebView
@@ -36,16 +37,14 @@ class FelraxWebViewActivity : AppCompatActivity() {
     }
 
     private fun startFelrax() {
-        val runtime = Intent(this, FelraxWebViewRuntimeService::class.java).apply {
-            putExtra(
-                FelraxWebViewRuntimeService.EXTRA_SERVER_URL,
-                intent.getStringExtra(FelraxWebView.EXTRA_SERVER_URL),
-            )
+        val serverUrl = intent.getStringExtra(FelraxWebView.EXTRA_SERVER_URL)
+            ?.takeIf(String::isNotBlank)
+            ?: FelraxWebView.DEFAULT_SERVER_URL
+        val runtime = Intent(this, FelraxRuntimeService::class.java).apply {
+            putExtra(FelraxRuntimeService.EXTRA_SERVER_URL, serverUrl)
         }
         ContextCompat.startForegroundService(this, runtime)
-        felraxView.start(
-            serverUrl = intent.getStringExtra(FelraxWebView.EXTRA_SERVER_URL),
-        )
+        felraxView.start(serverUrl = serverUrl)
     }
 
     override fun onDestroy() {

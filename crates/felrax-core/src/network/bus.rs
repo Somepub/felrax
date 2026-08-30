@@ -15,7 +15,10 @@ use parking_lot::{Mutex, RwLock};
 use prost::Message;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const INBOUND_CAPACITY: usize = 4_096;

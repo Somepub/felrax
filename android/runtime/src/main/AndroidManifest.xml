@@ -3,6 +3,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
         <intent>
@@ -14,24 +19,17 @@
         <service
             android:name="ee.felrax.android.ipc.FelraxBusService"
             android:enabled="true"
-            android:exported="false" />
-
+            android:exported="true">
+            <intent-filter>
+                <action android:name="ee.felrax.android.ipc.BIND_BUS" />
+            </intent-filter>
+        </service>
         <service
-            android:name="com.felrax.networkplugin.NetworkPluginService"
+            android:name="ee.felrax.runtime.FelraxRuntimeService"
             android:enabled="true"
             android:exported="false"
-            android:stopWithTask="false">
-            <intent-filter>
-                <action android:name="ee.felrax.PLUGIN" />
-            </intent-filter>
-            <meta-data android:name="felrax.plugin.id" android:value="network" />
-            <meta-data android:name="felrax.plugin.name" android:value="Felrax WASM Network" />
-            <meta-data android:name="felrax.plugin.version" android:value="1.0.0" />
-            <meta-data android:name="felrax.plugin.apiVersion" android:value="1" />
-            <meta-data android:name="felrax.plugin.development" android:value="true" />
-            <meta-data
-                android:name="felrax.plugin.capabilities"
-                android:value="network.transport,discovery.nearby,groups.presence,groups.read" />
-        </service>
+            android:foregroundServiceType="location"
+            android:stopWithTask="false" />
+
     </application>
 </manifest>

@@ -170,14 +170,12 @@ pub(super) fn show_members_view(
         ComponentLayout::section_title(ui, theme, "PENDING INVITES");
         ui.add_space(S8);
         for member in pending_members {
-            let retry_at = member
-                .invite_id
-                .as_deref()
-                .and_then(|invite_id| {
-                    felrax_core::group::discovery::outbound_invite_retry_at(invite_id, now)
-                });
+            let retry_at = member.invite_id.as_deref().and_then(|invite_id| {
+                felrax_core::group::discovery::outbound_invite_retry_at(invite_id, now)
+            });
             if retry_at.is_some_and(|retry_at| retry_at > now) {
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(1));
             }
             let status = match retry_at {
                 Some(retry_at) if retry_at > now => {
@@ -480,7 +478,13 @@ pub(super) fn member_row(
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(retry_rect, R6, retry_fill);
-        ComponentIcons::paint(ui, retry_rect.center(), UiIcon::Refresh, theme.accent_green, 12.0);
+        ComponentIcons::paint(
+            ui,
+            retry_rect.center(),
+            UiIcon::Refresh,
+            theme.accent_green,
+            12.0,
+        );
         retry_response
             .clone()
             .on_hover_text("Resend invite when the timeout has elapsed");

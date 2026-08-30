@@ -21,12 +21,7 @@ pub struct LoadingIndicator {
 }
 
 impl LoadingIndicator {
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        text: Option<&str>,
-        progress: Option<(u64, u64)>,
-    ) {
+    pub fn show(&mut self, ui: &mut Ui, text: Option<&str>, progress: Option<(u64, u64)>) {
         let now = Instant::now();
         if let Some(text) = text {
             self.active_since.get_or_insert(now);
@@ -35,7 +30,8 @@ impl LoadingIndicator {
             self.last_progress = progress;
         } else if let Some(visible_since) = self.visible_since {
             if visible_since.elapsed() < MIN_VISIBLE {
-                ui.ctx().request_repaint_after(MIN_VISIBLE - visible_since.elapsed());
+                ui.ctx()
+                    .request_repaint_after(MIN_VISIBLE - visible_since.elapsed());
             } else {
                 self.active_since = None;
                 self.visible_since = None;
@@ -54,7 +50,8 @@ impl LoadingIndicator {
             return;
         };
         if self.visible_since.is_none() && active_since.elapsed() < SHOW_DELAY {
-            ui.ctx().request_repaint_after(SHOW_DELAY - active_since.elapsed());
+            ui.ctx()
+                .request_repaint_after(SHOW_DELAY - active_since.elapsed());
             return;
         }
         self.visible_since.get_or_insert(now);
@@ -85,7 +82,9 @@ impl LoadingIndicator {
                             ui.add_space(S6);
                             ui.label(RichText::new(display_text).size(S11).color(theme.text));
                         });
-                        if let Some((completed, total)) = display_progress.filter(|(_, total)| *total > 0) {
+                        if let Some((completed, total)) =
+                            display_progress.filter(|(_, total)| *total > 0)
+                        {
                             let fraction = (completed as f32 / total as f32).clamp(0.0, 1.0);
                             ui.add_space(S4);
                             ui.add(

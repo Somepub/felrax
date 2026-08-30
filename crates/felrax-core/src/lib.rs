@@ -22,10 +22,10 @@ pub mod platform;
 pub mod plugin;
 pub mod profile;
 pub mod runtime;
-pub mod text;
-pub mod time;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stress;
+pub mod text;
+pub mod time;
 
 use crate::{map::MapError, network::NetworkError, platform::PlatformError};
 use thiserror::Error;

@@ -119,10 +119,8 @@ pub struct MapController {
 
 impl MapController {
     pub fn new(profile_store: ProfileStoreHandle, mls_worker: MlsWorkerHandle) -> Self {
-        let last_known_location = LastKnownLocationStore::open(
-            profile_store.data_dir(),
-            profile_store.is_persistent(),
-        );
+        let last_known_location =
+            LastKnownLocationStore::open(profile_store.data_dir(), profile_store.is_persistent());
         Self::new_with_last_known_location(profile_store, mls_worker, last_known_location)
     }
 
@@ -1387,10 +1385,9 @@ impl MapController {
                 );
                 let invite_id = request.invite_id.clone();
                 discovery::stage_inbound_invite(request);
-                if let Some((resolved_group_id, accepted)) = discovery::resolved_invite_decision(
-                    &invite_id,
-                    now_ts().seconds.max(0) as u64,
-                ) {
+                if let Some((resolved_group_id, accepted)) =
+                    discovery::resolved_invite_decision(&invite_id, now_ts().seconds.max(0) as u64)
+                {
                     let identity = self.profile.read().identity.clone();
                     discovery::publish_invite_decision(
                         &identity,

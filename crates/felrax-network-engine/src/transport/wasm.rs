@@ -1,8 +1,8 @@
-use crate::proto::discovery::{discovery_packet, DiscoveryPacket};
+use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
-    envelope, Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope,
+    Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use prost::Message as _;
 use std::collections::{HashMap, HashSet};

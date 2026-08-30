@@ -1,7 +1,10 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.internal.os.OperatingSystem
+import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.Exec
-import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.publish.maven.MavenPublication
+import java.util.Properties
 
 plugins {
     id("com.android.library")
@@ -12,19 +15,14 @@ plugins {
 android {
     namespace = "ee.felrax.runtime"
     compileSdk = 36
+    ndkVersion = "30.0.14904198"
 
     defaultConfig {
         minSdk = 24
-        targetSdk = 34
     }
 
     sourceSets.getByName("main") {
-        jniLibs.srcDir(rootProject.file("app/src/main/jniLibs"))
         jniLibs.srcDir("src/main/jniLibs")
-        java.srcDir(
-            rootProject.file("plugins/felrax-android-network-plugin/app/src/main/java")
-        )
-        java.include("ee/felrax/networkplugin/**")
     }
 
     compileOptions {
@@ -52,28 +50,90 @@ afterEvaluate {
     }
 }
 
-val sharedRuntimeSources = layout.buildDirectory.dir("generated/shared-runtime-sources")
-val syncSharedRuntimeSources = tasks.register<Sync>("syncSharedRuntimeSources") {
-    from(rootProject.file("app/src/main/java"))
-    include(
-        "ee/felrax/android/LocationProvider.kt",
-        "ee/felrax/android/Plugin.kt",
-        "ee/felrax/android/PluginDiscovery.kt",
-        "ee/felrax/android/ProfileProtection.kt",
-        "ee/felrax/android/ipc/FelraxBusService.kt",
-    )
-    into(sharedRuntimeSources)
-}
-
-android.sourceSets.getByName("main").java.srcDir(sharedRuntimeSources)
-
 val repositoryRoot = rootProject.projectDir.parentFile
+val rustProjectDir = rootProject.file("rust")
+val embeddedImeDex = repositoryRoot.resolve("crates/felrax-core/src/platform/ime/classes.dex")
 val felraxAndroidAbi = System.getenv("FELRAX_ANDROID_ABI") ?: "arm64-v8a"
 val felraxRustTarget = when (felraxAndroidAbi) {
     "x86_64" -> "x86_64-linux-android"
     "x86" -> "i686-linux-android"
     else -> "aarch64-linux-android"
 }
+
+val felraxRustTargetDir = repositoryRoot.resolve("target/$felraxRustTarget")
+
+fun findNdkDir(): File? {
+    System.getenv("ANDROID_NDK_HOME")?.let { return file(it).takeIf { value -> value.isDirectory } }
+    System.getenv("ANDROID_NDK_ROOT")?.let { return file(it).takeIf { value -> value.isDirectory } }
+    val localProps = Properties()
+    val localPropsFile = rootProject.file("local.properties")
+    if (localPropsFile.exists()) localProps.load(localPropsFile.inputStream())
+    val sdkDir = localProps.getProperty("sdk.dir")
+        ?.let(::file)
+        ?.takeIf(File::isDirectory)
+        ?: return null
+    val managed = file("$sdkDir/ndk/30.0.14904198")
+    if (managed.isDirectory) return managed
+    val bundle = file("$sdkDir/ndk-bundle")
+    return bundle.takeIf(File::isDirectory)
+}
+
+val prepareImeDex = tasks.register<Copy>("prepareImeDex") {
+    dependsOn(":ime-glue:buildClassesDexRelease")
+    from(rootProject.file("ime-glue/build/outputs/dex/release/classes.dex"))
+    into(embeddedImeDex.parentFile)
+}
+
+fun registerRustTask(
+    variant: String,
+    profile: String,
+    release: Boolean,
+    imeDexTask: TaskProvider<Copy>,
+) = tasks.register<Exec>("buildRust${variant.replaceFirstChar(Char::uppercaseChar)}") {
+    dependsOn(imeDexTask)
+    workingDir = rustProjectDir
+    val args = mutableListOf(
+        "cargo", "ndk", "-t", felraxAndroidAbi, "build", "-p", "felrax-android",
+    )
+    if (release) args += "--release" else args += listOf("--profile", profile)
+    if (System.getenv("FELRAX_STRESS_VISUAL") == "1") {
+        args += listOf("--features", "stress-visual")
+        environment("FELRAX_STRESS_VISUAL_MODE", System.getenv("FELRAX_STRESS_VISUAL_MODE") ?: "stream-burst")
+        environment("FELRAX_STRESS_VISUAL_OBJECTS", System.getenv("FELRAX_STRESS_VISUAL_OBJECTS") ?: "1000")
+        environment("FELRAX_STRESS_VISUAL_SEED", System.getenv("FELRAX_STRESS_VISUAL_SEED") ?: "24301")
+    }
+    commandLine(args)
+    inputs.files(repositoryRoot.resolve("Cargo.toml"), repositoryRoot.resolve("Cargo.lock"), embeddedImeDex)
+    inputs.property("stressVisual", System.getenv("FELRAX_STRESS_VISUAL") ?: "0")
+    inputs.property("androidAbi", felraxAndroidAbi)
+    inputs.property("stressVisualMode", System.getenv("FELRAX_STRESS_VISUAL_MODE") ?: "stream-burst")
+    inputs.property("stressVisualObjects", System.getenv("FELRAX_STRESS_VISUAL_OBJECTS") ?: "1000")
+    inputs.property("stressVisualSeed", System.getenv("FELRAX_STRESS_VISUAL_SEED") ?: "24301")
+    inputs.dir(repositoryRoot.resolve("android/rust/src"))
+    inputs.files(fileTree(repositoryRoot.resolve("crates")) { exclude("felrax-wasm-sdk/pkg/**") })
+    inputs.dir(repositoryRoot.resolve("galileo"))
+    outputs.file(felraxRustTargetDir.resolve("$profile/libfelrax_android.so"))
+    doLast {
+        val source = felraxRustTargetDir.resolve("$profile/libfelrax_android.so")
+        check(source.isFile) { "Rust build did not produce $source" }
+        val destinationDir = file("src/main/jniLibs/$felraxAndroidAbi").apply { mkdirs() }
+        source.copyTo(destinationDir.resolve("libfelrax_android.so"), overwrite = true)
+        val ndkDir = findNdkDir() ?: throw GradleException("Android NDK 30.0.14904198 was not found")
+        val hostTag = when {
+            OperatingSystem.current().isWindows -> "windows-x86_64"
+            OperatingSystem.current().isMacOsX -> "darwin-x86_64"
+            else -> "linux-x86_64"
+        }
+        val cxx = ndkDir.resolve(
+            "toolchains/llvm/prebuilt/$hostTag/sysroot/usr/lib/$felraxRustTarget/libc++_shared.so",
+        )
+        check(cxx.isFile) { "NDK C++ runtime was not found: $cxx" }
+        cxx.copyTo(destinationDir.resolve("libc++_shared.so"), overwrite = true)
+    }
+}
+
+val buildRustDebug = registerRustTask("debug", "android-dev", false, prepareImeDex)
+val buildRustRelease = registerRustTask("release", "release", true, prepareImeDex)
 
 fun registerNetworkEngineBuild(variant: String, release: Boolean) =
     tasks.register<Exec>("buildEmbeddedNetworkEngine${variant.replaceFirstChar(Char::uppercaseChar)}") {
@@ -110,9 +170,8 @@ val buildEmbeddedNetworkEngineRelease = registerNetworkEngineBuild("release", tr
 
 tasks.configureEach {
     when (name) {
-        "preDebugBuild" -> dependsOn(":app:buildRustDebug", buildEmbeddedNetworkEngineDebug)
-        "preReleaseBuild" -> dependsOn(":app:buildRustRelease", buildEmbeddedNetworkEngineRelease)
-        "compileDebugKotlin", "compileReleaseKotlin" -> dependsOn(syncSharedRuntimeSources)
+        "preDebugBuild" -> dependsOn(buildRustDebug, buildEmbeddedNetworkEngineDebug)
+        "preReleaseBuild" -> dependsOn(buildRustRelease, buildEmbeddedNetworkEngineRelease)
     }
 }
 

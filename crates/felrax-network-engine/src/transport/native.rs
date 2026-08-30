@@ -1,6 +1,6 @@
-use crate::proto::discovery::{discovery_packet, DiscoveryPacket};
+use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
-    envelope, felrax_bus_client::FelraxBusClient, Envelope, FetchPage, FetchRequest, ReplayCache,
+    Envelope, FetchPage, FetchRequest, ReplayCache, envelope, felrax_bus_client::FelraxBusClient,
 };
 use anyhow::{Context, Result};
 use prost::Message as _;

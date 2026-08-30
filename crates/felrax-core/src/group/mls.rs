@@ -1,12 +1,12 @@
-use crate::profile::{uid_for_public_key, Identity};
+use crate::profile::{Identity, uid_for_public_key};
 use mls_rs::{
+    CipherSuite, Client, GroupStateStorage, KeyPackageStorage, MlsMessage,
     client_builder::MlsConfig,
     identity::{
-        basic::{BasicCredential, BasicIdentityProvider},
         SigningIdentity,
+        basic::{BasicCredential, BasicIdentityProvider},
     },
     time::MlsTime,
-    CipherSuite, Client, GroupStateStorage, KeyPackageStorage, MlsMessage,
 };
 use mls_rs_core::{
     crypto::HpkeSecretKey,
@@ -559,7 +559,7 @@ fn device_id_from_signing_identity(signing_identity: &SigningIdentity) -> Option
 }
 
 fn storage_id(bytes: &[u8]) -> String {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -568,7 +568,7 @@ mod tests {
     use super::*;
     use crate::{
         envelope::EnvelopeBuilder,
-        felrax_message::{feature::Geom, Dot, MlsMessageKind},
+        felrax_message::{Dot, MlsMessageKind, feature::Geom},
         platform::gps::GpsLocation,
     };
     use prost::Message as _;
@@ -649,10 +649,12 @@ mod tests {
 
         assert_eq!(owner_state.epoch, add.epoch);
         assert_eq!(owner_state.epoch, invited_state.epoch);
-        assert!(owner_state
-            .member_device_ids
-            .iter()
-            .any(|device_id| device_id == invited.device_id()));
+        assert!(
+            owner_state
+                .member_device_ids
+                .iter()
+                .any(|device_id| device_id == invited.device_id())
+        );
 
         let encrypted = encrypt_application_message(&mut owner, group_id, b"after-invite").unwrap();
         assert_eq!(

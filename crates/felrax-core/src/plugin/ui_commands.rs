@@ -99,15 +99,24 @@ impl PluginHost {
             ));
         }
         {
-            let current_callsign = self.profile_store.profile().read().identity.callsign.clone();
+            let current_callsign = self
+                .profile_store
+                .profile()
+                .read()
+                .identity
+                .callsign
+                .clone();
             log::debug!(
                 "[felrax-debug] update_ui_profile: current={:?} incoming={:?} caps={:?}",
-                current_callsign, callsign, capabilities
+                current_callsign,
+                callsign,
+                capabilities
             );
             if current_callsign != callsign {
                 log::debug!(
                     "[felrax-debug] update_ui_profile: CALLSIGN CHANGE {:?} -> {:?}",
-                    current_callsign, callsign
+                    current_callsign,
+                    callsign
                 );
             }
         }

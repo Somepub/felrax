@@ -102,7 +102,9 @@ fn run_test(workspace: &Path, options: &[String]) -> Result<()> {
     }
     let end_to_end = requested_end_to_end;
     if sandbox && android {
-        eprintln!("Felrax test: Android sandbox enabled; an AVD will be started/selected before build and install");
+        eprintln!(
+            "Felrax test: Android sandbox enabled; an AVD will be started/selected before build and install"
+        );
     } else if sandbox && end_to_end {
         eprintln!("Felrax test: desktop and Android sandboxes enabled; isolated data");
     } else if sandbox {
@@ -113,7 +115,9 @@ fn run_test(workspace: &Path, options: &[String]) -> Result<()> {
         eprintln!("Felrax test: using real desktop data");
     }
     let mut command = Command::new(if cfg!(windows) { "python" } else { "python3" });
-    command.current_dir(workspace).arg("tools/stress/harness.py");
+    command
+        .current_dir(workspace)
+        .arg("tools/stress/harness.py");
     if end_to_end {
         command.arg("--platform").arg("desktop").arg("--end-to-end");
     } else if android {
@@ -450,6 +454,11 @@ fn start_webview(workspace: &Path) -> Result<()> {
     }
     let project = workspace.join("desktop/tauri-app");
     build_wasm(workspace, &[])?;
+    let mut sdk_build = Command::new("cargo");
+    sdk_build
+        .args(["build", "-p", "felrax-desktop-sdk"])
+        .current_dir(workspace);
+    run_step("Building the Desktop SDK library", &mut sdk_build)?;
     if !project.join("node_modules").is_dir() {
         run_step(
             "Installing the Desktop WebView toolchain",
@@ -607,6 +616,7 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
         ":webview-runtime:assembleDebug"
     };
     run_step("Building Felrax Android SDK", gradle(&android).arg(task))?;
+    publish_android_sdk(workspace)?;
 
     let aar = android.join(format!(
         "webview-runtime/build/outputs/aar/webview-runtime-{variant}.aar"
@@ -626,6 +636,17 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
         bytes as f64 / (1024.0 * 1024.0)
     );
     Ok(())
+}
+
+fn publish_android_sdk(workspace: &Path) -> Result<()> {
+    let android = workspace.join("android");
+    let mut command = gradle(&android);
+    command.args([
+        ":sdk:publishReleasePublicationToFelraxRepository",
+        ":runtime:publishReleasePublicationToFelraxRepository",
+        ":webview-runtime:publishReleasePublicationToFelraxRepository",
+    ]);
+    run_step("Building Felrax Android SDK locally", &mut command)
 }
 
 #[cfg(windows)]
@@ -821,6 +842,7 @@ fn start_android_webview(workspace: &Path) -> Result<()> {
     adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
     adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
+    publish_android_sdk(workspace)?;
     run_step(
         "Building and installing Felrax Android WebView",
         gradle(&android).arg(":webview:installDebug"),

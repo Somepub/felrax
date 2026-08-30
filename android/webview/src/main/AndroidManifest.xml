@@ -16,12 +16,6 @@
         android:usesCleartextTraffic="true"
     >
 
-        <service
-            android:name=".FelraxWebViewRuntimeService"
-            android:exported="false"
-            android:foregroundServiceType="location"
-            android:stopWithTask="false" />
-
         <activity
             android:name=".FelraxWebViewActivity"
             android:exported="true"

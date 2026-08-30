@@ -17,7 +17,7 @@ pub fn init() -> Result<(), String> {
 fn with_env<R>(
     f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
 ) -> JniResult<R> {
-    platform_jni::with_activity(f)
+    platform_jni::with_context(f)
 }
 
 fn call_get_string(env: &mut JNIEnv<'_>, object: &JObject<'_>, getter: &str) -> JniResult<String> {
