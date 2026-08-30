@@ -276,6 +276,14 @@ struct PendingOutboundInvite {
     manual_retry_at: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboundInviteRetry {
+    Sent,
+    Waiting { retry_at: u64 },
+    Expired,
+    Missing,
+}
+
 #[derive(Debug, Default)]
 pub struct DiscoveryRegistry {
     devices: BTreeMap<String, NearbyDevice>,
@@ -295,7 +303,14 @@ static KEY_PACKAGE_RESPONSES: LazyLock<Mutex<BTreeMap<Vec<u8>, KeyPackageRespons
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static OUTBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, PendingOutboundInvite>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
-static RESOLVED_INBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, u64>>> =
+#[derive(Debug, Clone, Copy)]
+struct ResolvedInvite {
+    group_id: GroupId,
+    accepted: bool,
+    expires_at: u64,
+}
+
+static RESOLVED_INBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, ResolvedInvite>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static LOCAL_DISCOVERY: LazyLock<Mutex<LocalDiscoverySchedule>> =
     LazyLock::new(|| Mutex::new(LocalDiscoverySchedule::default()));
@@ -543,9 +558,11 @@ pub fn begin_key_package_request(
     group_id: GroupId,
     now: u64,
 ) -> Vec<u8> {
-    let request = request_key_package(identity, device, group_id, now);
+    let (request, created) = queue_key_package_request(identity, device, group_id, now);
     let request_id = request.request_id.clone();
-    publish_packet(discovery_packet::Body::KeyPackageRequest(request));
+    if created {
+        publish_packet(discovery_packet::Body::KeyPackageRequest(request));
+    }
     request_id
 }
 
@@ -555,6 +572,23 @@ pub fn request_key_package(
     group_id: GroupId,
     now: u64,
 ) -> KeyPackageRequest {
+    queue_key_package_request(identity, device, group_id, now).0
+}
+
+fn queue_key_package_request(
+    identity: &Identity,
+    device: NearbyDevice,
+    group_id: GroupId,
+    now: u64,
+) -> (KeyPackageRequest, bool) {
+    let mut pending = PENDING_KEY_PACKAGES.lock();
+    if let Some(existing) = pending.values().find(|request| {
+        request.request.expires_at >= now
+            && request.group_id == group_id
+            && request.device.device_id == device.device_id
+    }) {
+        return (existing.request.clone(), false);
+    }
     let mut request = KeyPackageRequest {
         request_id: uuid::Uuid::new_v4().as_bytes().to_vec(),
         target_discovery_id: uuid_bytes(&device.discovery_id).unwrap_or_default(),
@@ -564,7 +598,7 @@ pub fn request_key_package(
         signature: Vec::new(),
     };
     request.signature = identity.sign_bytes(&request.encode_to_vec()).to_vec();
-    PENDING_KEY_PACKAGES.lock().insert(
+    pending.insert(
         request.request_id.clone(),
         PendingKeyPackageRequest {
             device,
@@ -574,7 +608,7 @@ pub fn request_key_package(
             next_retry_at: now.saturating_add(KEY_PACKAGE_RETRY_DELAYS_SECONDS[0]),
         },
     );
-    request
+    (request, true)
 }
 
 pub fn verify_key_package_request(request: &KeyPackageRequest, now: u64) -> bool {
@@ -712,7 +746,11 @@ pub fn publish_invite_decision(
 ) {
     RESOLVED_INBOUND_INVITES.lock().insert(
         invite_id.to_owned(),
-        now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+        ResolvedInvite {
+            group_id,
+            accepted,
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+        },
     );
     let mut decision = InviteDecision {
         invite_id: uuid_bytes(invite_id).unwrap_or_default(),
@@ -777,6 +815,50 @@ pub fn complete_outbound_invite(invite_id: &str) {
     OUTBOUND_INVITES.lock().remove(invite_id);
 }
 
+pub fn outbound_invite_retry_at(invite_id: &str, now: u64) -> Option<u64> {
+    let mut pending = OUTBOUND_INVITES.lock();
+    let invite = pending.get(invite_id)?;
+    if invite.expires_at < now {
+        pending.remove(invite_id);
+        return None;
+    }
+    Some(invite.manual_retry_at)
+}
+
+pub fn retry_outbound_invite(invite_id: &str, now: u64) -> OutboundInviteRetry {
+    let (packet, retry_at) = {
+        let mut pending = OUTBOUND_INVITES.lock();
+        let Some(invite) = pending.get_mut(invite_id) else {
+            return OutboundInviteRetry::Missing;
+        };
+        if invite.expires_at < now || invite.request.expires_at < now {
+            pending.remove(invite_id);
+            return OutboundInviteRetry::Expired;
+        }
+        if invite.manual_retry_at > now {
+            return OutboundInviteRetry::Waiting {
+                retry_at: invite.manual_retry_at,
+            };
+        }
+        let Some(packet) = invite.request.to_proto() else {
+            return OutboundInviteRetry::Missing;
+        };
+        invite.manual_retry_at = now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS);
+        (packet, invite.manual_retry_at)
+    };
+
+    if publish_packet(discovery_packet::Body::Invite(packet)) {
+        log::info!(
+            "Resent MLS invite invite={} retry_after={}s",
+            short_binary_id(invite_id.as_bytes()),
+            retry_at.saturating_sub(now)
+        );
+        OutboundInviteRetry::Sent
+    } else {
+        OutboundInviteRetry::Waiting { retry_at }
+    }
+}
+
 pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
     let now = time::now_ts().seconds.max(0) as u64;
     let awaiting_key_package = PENDING_KEY_PACKAGES.lock().values().any(|request| {
@@ -832,14 +914,20 @@ pub fn start_outbound_invite(request: NearbyInviteRequest) {
             manual_retry_at: now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS),
         },
     );
-    publish_packet(discovery_packet::Body::Invite(packet));
+    if !publish_packet(discovery_packet::Body::Invite(packet)) {
+        log::warn!(
+            "Unable to publish MLS invite invite={} group={}",
+            request.invite_id,
+            group::display_group_id(request.group_id)
+        );
+    }
 }
 
 pub fn stage_inbound_invite(request: NearbyInviteRequest) {
     if request.verify() {
         let now = time::now_ts().seconds.max(0) as u64;
         let mut resolved = RESOLVED_INBOUND_INVITES.lock();
-        resolved.retain(|_, expires_at| *expires_at >= now);
+        resolved.retain(|_, decision| decision.expires_at >= now);
         if resolved.contains_key(&request.invite_id) {
             return;
         }
@@ -863,6 +951,13 @@ pub fn stage_inbound_invite(request: NearbyInviteRequest) {
     } else {
         log::warn!("Dropping nearby invite with an invalid owner signature");
     }
+}
+
+pub fn resolved_invite_decision(invite_id: &str, now: u64) -> Option<(GroupId, bool)> {
+    let mut resolved = RESOLVED_INBOUND_INVITES.lock();
+    resolved.retain(|_, decision| decision.expires_at >= now);
+    let decision = resolved.get(invite_id)?;
+    Some((decision.group_id, decision.accepted))
 }
 
 pub fn pending_inbound_invites() -> Vec<NearbyInviteRequest> {
@@ -1138,6 +1233,16 @@ mod tests {
         tampered.key_package.push(4);
         assert!(take_key_package_response(&tampered, 101).is_none());
         assert!(take_key_package_response(&response, 101).is_some());
+    }
+
+    #[test]
+    fn key_package_request_is_not_recreated_while_pending() {
+        let requester = Identity::generate();
+        let responder = Identity::generate();
+        let device = nearby(&responder, "00000000-0000-0000-0000-000000000000", 700);
+        let first = request_key_package(&requester, device.clone(), 77, 100);
+        let second = request_key_package(&requester, device, 77, 101);
+        assert_eq!(first.request_id, second.request_id);
     }
 
     #[test]

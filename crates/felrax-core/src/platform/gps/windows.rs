@@ -32,10 +32,18 @@ impl WindowsGpsManager {
     }
 
     pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
-        let mut settings = self.settings.lock().unwrap();
-
-        settings.enabled = enabled;
-        settings.interval_ms = interval_ms.max(100) as u64;
+        let interval_ms = interval_ms.max(100) as u64;
+        let restart = {
+            let mut settings = self.settings.lock().unwrap();
+            let restart = settings.enabled != enabled || settings.interval_ms != interval_ms;
+            settings.enabled = enabled;
+            settings.interval_ms = interval_ms;
+            restart
+        };
+        if restart && self.thread_handle.lock().unwrap().is_some() {
+            let _ = self.stop_location_updates();
+            let _ = self.start_location_updates();
+        }
     }
 
     pub fn start_location_updates(&self) -> Result<(), String> {
@@ -134,7 +142,7 @@ fn run_windows_location(
         }
     };
 
-        if settings.lock().unwrap().enabled {
+    if settings.lock().unwrap().enabled {
         match api.get_location() {
             Ok(coord) => {
                 startup_fix = dispatch_windows_location(&dispatcher, &coord, &last_sent, 0);

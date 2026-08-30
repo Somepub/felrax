@@ -30,6 +30,7 @@ struct HostedState {
     dispatcher: DispatcherHandle,
     profile: ProfileHandle,
     map_state: MapStateHandle,
+    applied_location_settings: RefCell<Option<Settings>>,
 }
 
 pub(crate) fn install(
@@ -42,6 +43,7 @@ pub(crate) fn install(
             dispatcher,
             profile,
             map_state,
+            applied_location_settings: RefCell::new(None),
         });
     });
 }
@@ -145,6 +147,7 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
         apply_identity_and_groups(&state.profile, &snapshot);
         apply_chats(&state.map_state, snapshot.chats);
         if let Some(platform) = try_get_platform_context() {
+            apply_hosted_location_settings(state, &location_settings);
             apply_hosted_location(
                 state,
                 &location_settings,
@@ -301,7 +304,6 @@ fn apply_hosted_location(
     native_status: LocationStatus,
     native_current_gps: Option<GpsLocation>,
 ) {
-    apply_hosted_location_settings(state, settings);
     if settings.location_mode != LocationMode::WebNetwork {
         state
             .dispatcher
@@ -315,15 +317,29 @@ fn apply_hosted_location_settings(state: &HostedState, settings: &Settings) {
     let mirrored_native = (settings.location_mode != LocationMode::WebNetwork).then(|| {
         let map_state = state.map_state.read();
         (
-            map_state.location_status.read().clone(),
+            felrax_core::platform::gps::searching_status_for(
+                settings.location_mode,
+                settings.native_location_platform,
+            ),
             map_state.current_gps.read().clone(),
         )
     });
-    if let Some(platform) = try_get_platform_context()
-        && let Some(gps) = &platform.gps
-        && let Err(error) = apply_profile_settings(gps, settings)
-    {
-        log::warn!("Unable to apply hosted browser location settings: {error}");
+    let already_applied = state
+        .applied_location_settings
+        .borrow()
+        .as_ref()
+        .is_some_and(|applied| applied == settings);
+    if !already_applied {
+        if let Some(platform) = try_get_platform_context()
+            && let Some(gps) = &platform.gps
+        {
+            match apply_profile_settings(gps, settings) {
+                Ok(()) => *state.applied_location_settings.borrow_mut() = Some(settings.clone()),
+                Err(error) => {
+                    log::warn!("Unable to apply hosted browser location settings: {error}");
+                }
+            }
+        }
     }
     if let Some((status, current_gps)) = mirrored_native {
         state

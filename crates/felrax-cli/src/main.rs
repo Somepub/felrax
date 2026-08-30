@@ -26,6 +26,7 @@ fn main() -> Result<()> {
         [command] if command == "start" => start_desktop(&workspace),
         [command, options @ ..] if command == "start" => start_selected(&workspace, options),
         [command] if command == "restart" => restart_desktop(&workspace),
+        [command, options @ ..] if command == "test" => run_test(&workspace, options),
         [build, target, options @ ..] if build == "build" && target == "wasm" => {
             build_wasm(&workspace, options)
         }
@@ -49,8 +50,219 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --emulator [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
+}
+
+fn run_test(workspace: &Path, options: &[String]) -> Result<()> {
+    if options.iter().any(|option| option == "--headless") {
+        return run_headless_test(options);
+    }
+    let mut android = false;
+    let mut desktop = false;
+    let mut requested_end_to_end = false;
+    let mut mode = None::<&str>;
+    let mut objects = "medium".to_owned();
+    let mut emulator = false;
+    let mut index = 0;
+    while index < options.len() {
+        match options[index].as_str() {
+            "--emulator" => emulator = true,
+            "--android" => android = true,
+            "--desktop" => desktop = true,
+            "--end-to-end" => requested_end_to_end = true,
+            "--stream-burst" => mode = Some("stream-burst"),
+            "--history" => mode = Some("history"),
+            "--cache" => mode = Some("cache"),
+            "--visual-objects" => {
+                index += 1;
+                objects = options
+                    .get(index)
+                    .context("--visual-objects requires low, medium, or high")?
+                    .to_ascii_lowercase();
+                if !matches!(objects.as_str(), "low" | "medium" | "high") {
+                    bail!("invalid --visual-objects value: {objects}");
+                }
+            }
+            value if value.starts_with("--visual-objects=") => {
+                objects = value["--visual-objects=".len()..].to_ascii_lowercase();
+                if !matches!(objects.as_str(), "low" | "medium" | "high") {
+                    bail!("invalid --visual-objects value: {objects}");
+                }
+            }
+            value => bail!("unknown test option: {value}"),
+        }
+        index += 1;
+    }
+    if android && desktop {
+        bail!("choose one platform or use --end-to-end without --android/--desktop");
+    }
+    if requested_end_to_end && (android || desktop) {
+        bail!("--end-to-end cannot be combined with --android or --desktop");
+    }
+    let end_to_end = requested_end_to_end;
+    if emulator && android {
+        eprintln!("Felrax test: Android emulator mode enabled; an AVD will be started/selected before build and install");
+    } else if emulator && end_to_end {
+        eprintln!("Felrax test: desktop and Android emulator mode enabled; isolated sandbox data");
+    } else if emulator {
+        eprintln!("Felrax test: desktop emulator mode enabled; using isolated sandbox data");
+    } else if android || end_to_end {
+        eprintln!("Felrax test: using the connected physical Android device and real desktop data");
+    } else {
+        eprintln!("Felrax test: using real desktop data");
+    }
+    let mut command = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    command.current_dir(workspace).arg("tools/stress/harness.py");
+    if end_to_end {
+        command.arg("--platform").arg("desktop").arg("--end-to-end");
+    } else if android {
+        command.arg("--platform").arg("android");
+    } else {
+        command.arg("--platform").arg("desktop");
+    }
+    if emulator {
+        command.arg("--sandbox");
+        if android || end_to_end {
+            command.arg("--android-sandbox");
+        }
+    }
+    command.arg("--visual-objects").arg(objects);
+    if let Some(mode) = mode {
+        command.arg(format!("--{mode}"));
+    }
+    run_checked(&mut command)
+}
+
+fn run_headless_test(options: &[String]) -> Result<()> {
+    let mut config = felrax_core::stress::StressConfig::default();
+    let mut json_path = None;
+    let mut index = 0;
+    while index < options.len() {
+        match options[index].as_str() {
+            "--mode" => {
+                index += 1;
+                let value = options
+                    .get(index)
+                    .context("--mode requires all, history, stream-burst or cache")?;
+                config.mode = match value.as_str() {
+                    "all" => felrax_core::stress::StressMode::All,
+                    "history" => felrax_core::stress::StressMode::History,
+                    "stream-burst" => felrax_core::stress::StressMode::StreamBurst,
+                    "cache" => felrax_core::stress::StressMode::Cache,
+                    _ => bail!("invalid --mode value: {value}"),
+                };
+            }
+            "--messages" => {
+                index += 1;
+                config.message_counts = parse_stress_counts(options.get(index), "messages")?;
+            }
+            "--object-rates" => {
+                index += 1;
+                config.object_rates = parse_stress_counts(options.get(index), "object-rates")?;
+            }
+            "--camera-steps" => {
+                index += 1;
+                config.camera_steps = parse_stress_number(options.get(index), "camera-steps")?;
+            }
+            "--seed" => {
+                index += 1;
+                let value = options.get(index).context("--seed requires a number")?;
+                config.seed = value
+                    .strip_prefix("0x")
+                    .or_else(|| value.strip_prefix("0X"))
+                    .map(|hex| u64::from_str_radix(hex, 16))
+                    .unwrap_or_else(|| value.parse())
+                    .with_context(|| format!("invalid seed: {value}"))?;
+            }
+            "--json" => {
+                index += 1;
+                json_path = Some(PathBuf::from(
+                    options.get(index).context("--json requires a path")?,
+                ));
+            }
+            "--fixture" => {
+                index += 1;
+                config.fixture_dir = Some(PathBuf::from(
+                    options.get(index).context("--fixture requires a path")?,
+                ));
+            }
+            "--fixture-objects" => {
+                index += 1;
+                config.fixture_objects =
+                    parse_stress_number(options.get(index), "fixture-objects")?;
+            }
+            "--duration-ms" => {
+                index += 1;
+                config.object_duration_ms =
+                    parse_stress_number(options.get(index), "duration-ms")? as u64;
+            }
+            "--headless" => {}
+            value => bail!("unknown test option: {value}"),
+        }
+        index += 1;
+    }
+
+    eprintln!(
+        "Felrax test headless started mode={} message_counts={:?}",
+        match config.mode {
+            felrax_core::stress::StressMode::All => "all",
+            felrax_core::stress::StressMode::History => "history",
+            felrax_core::stress::StressMode::StreamBurst => "stream-burst",
+            felrax_core::stress::StressMode::Cache => "cache",
+        },
+        config.message_counts,
+    );
+    let report = felrax_core::stress::run(&config);
+    for scenario in &report.scenarios {
+        eprintln!(
+            "Felrax test scenario={} items={} retained={} bytes={} elapsed_ms={}",
+            scenario.name, scenario.items, scenario.retained, scenario.bytes, scenario.elapsed_ms,
+        );
+    }
+    let output = serde_json::to_string_pretty(&report).context("serialize stress report")?;
+    println!("{output}");
+    if let Some(path) = json_path {
+        fs::write(&path, format!("{output}\n"))
+            .with_context(|| format!("write stress report {}", path.display()))?;
+    }
+    if report.checks.iter().any(|check| !check.passed) {
+        bail!("test invariants failed")
+    }
+    eprintln!(
+        "Felrax test headless finished mode={} scenarios={} checks=passed",
+        match config.mode {
+            felrax_core::stress::StressMode::All => "all",
+            felrax_core::stress::StressMode::History => "history",
+            felrax_core::stress::StressMode::StreamBurst => "stream-burst",
+            felrax_core::stress::StressMode::Cache => "cache",
+        },
+        report.scenarios.len(),
+    );
+    Ok(())
+}
+
+fn parse_stress_number(value: Option<&String>, name: &str) -> Result<usize> {
+    value
+        .with_context(|| format!("--{name} requires a number"))?
+        .parse()
+        .with_context(|| format!("invalid --{name} value"))
+}
+
+fn parse_stress_counts(value: Option<&String>, name: &str) -> Result<Vec<usize>> {
+    let value = value.with_context(|| format!("--{name} requires comma-separated numbers"))?;
+    let values = value
+        .split(',')
+        .map(|item| {
+            item.trim()
+                .parse()
+                .with_context(|| format!("invalid --{name} value: {item}"))
+        })
+        .collect::<Result<Vec<usize>>>()?;
+    if values.is_empty() || values.contains(&0) {
+        bail!("--{name} must contain positive numbers")
+    }
+    Ok(values)
 }
 
 fn start_selected(workspace: &Path, options: &[String]) -> Result<()> {
@@ -203,7 +415,8 @@ fn remember_workspace(workspace: &Path) {
 
 fn start_desktop(workspace: &Path) -> Result<()> {
     let running = native_desktop_processes(workspace);
-    if !running.is_empty() {
+    let sandbox = env::var_os("FELRAX_STRESS_SANDBOX").is_some_and(|value| value == "1");
+    if !running.is_empty() && !sandbox {
         println!(
             "Felrax Desktop is already running (PID {}). Use `felrax restart` to rebuild and restart it.",
             display_pids(&running)

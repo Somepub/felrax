@@ -47,6 +47,30 @@ struct ResourceSampler {
     sample: ResourceSample,
 }
 
+#[cfg(target_arch = "wasm32")]
+fn native_power_sample() -> ResourceSample {
+    use wasm_bindgen::{JsCast, JsValue};
+    let global = js_sys::global();
+    let function = js_sys::Reflect::get(&global, &JsValue::from_str("__felraxPowerSnapshot"))
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok());
+    let Some(function) = function else {
+        return ResourceSample::default();
+    };
+    let value = function.call0(&JsValue::NULL).ok().unwrap_or(JsValue::NULL);
+    let number = |name: &str| {
+        js_sys::Reflect::get(&value, &JsValue::from_str(name))
+            .ok()
+            .and_then(|value| value.as_f64())
+    };
+    ResourceSample {
+        cpu_percent: number("cpuPercent").map(|value| value.clamp(0.0, 100.0) as f32),
+        gpu_percent: number("gpuPercent").map(|value| value.clamp(0.0, 100.0) as f32),
+        memory_bytes: number("memoryBytes").map(|value| value.max(0.0) as u64),
+        battery_percent: number("batteryPercent").map(|value| value.clamp(0.0, 100.0) as u8),
+    }
+}
+
 const BATTERY_SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
 const BATTERY_CALIBRATION_SECONDS: u64 = 5 * 60;
 
@@ -117,9 +141,28 @@ impl ResourceSampler {
         }
         self.last_sample = Instant::now();
 
+        #[cfg(target_arch = "wasm32")]
+        {
+            let native = native_power_sample();
+            if native.cpu_percent.is_some() {
+                self.sample.cpu_percent = native.cpu_percent;
+            }
+            if native.gpu_percent.is_some() {
+                self.sample.gpu_percent = native.gpu_percent;
+            }
+            if native.memory_bytes.is_some() {
+                self.sample.memory_bytes = native.memory_bytes;
+            }
+            if native.battery_percent.is_some() {
+                self.sample.battery_percent = native.battery_percent;
+            }
+        }
+
         if self.last_battery_sample.elapsed() >= BATTERY_SAMPLE_INTERVAL {
             self.last_battery_sample = Instant::now();
-            self.sample.battery_percent = felrax_core::platform::battery_percent();
+            if let Some(value) = felrax_core::platform::battery_percent() {
+                self.sample.battery_percent = Some(value);
+            }
         }
 
         #[cfg(target_os = "android")]

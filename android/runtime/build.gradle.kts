@@ -68,30 +68,37 @@ val syncSharedRuntimeSources = tasks.register<Sync>("syncSharedRuntimeSources") 
 android.sourceSets.getByName("main").java.srcDir(sharedRuntimeSources)
 
 val repositoryRoot = rootProject.projectDir.parentFile
+val felraxAndroidAbi = System.getenv("FELRAX_ANDROID_ABI") ?: "arm64-v8a"
+val felraxRustTarget = when (felraxAndroidAbi) {
+    "x86_64" -> "x86_64-linux-android"
+    "x86" -> "i686-linux-android"
+    else -> "aarch64-linux-android"
+}
 
 fun registerNetworkEngineBuild(variant: String, release: Boolean) =
     tasks.register<Exec>("buildEmbeddedNetworkEngine${variant.replaceFirstChar(Char::uppercaseChar)}") {
         workingDir = repositoryRoot
         val arguments = mutableListOf(
-            "cargo", "ndk", "-t", "arm64-v8a", "build",
+            "cargo", "ndk", "-t", felraxAndroidAbi, "build",
             "-p", "felrax-android-network-engine",
         )
         if (release) arguments += "--release"
         commandLine(arguments)
         inputs.files(repositoryRoot.resolve("Cargo.toml"), repositoryRoot.resolve("Cargo.lock"))
+        inputs.property("androidAbi", felraxAndroidAbi)
         inputs.dir(repositoryRoot.resolve("proto"))
         inputs.dir(repositoryRoot.resolve("crates/felrax-network-engine"))
         inputs.dir(repositoryRoot.resolve("crates/felrax-network-plugin"))
         inputs.dir(repositoryRoot.resolve("android/plugins/felrax-android-network-plugin/rust"))
         val profile = if (release) "release" else "debug"
         val source = repositoryRoot.resolve(
-            "target/aarch64-linux-android/$profile/libfelrax_android_network_engine.so"
+            "target/$felraxRustTarget/$profile/libfelrax_android_network_engine.so"
         )
         outputs.file(source)
         doLast {
             check(source.isFile) { "Android network engine build did not produce $source" }
             val destination = layout.projectDirectory.file(
-                "src/main/jniLibs/arm64-v8a/libfelrax_android_network_engine.so"
+                "src/main/jniLibs/$felraxAndroidAbi/libfelrax_android_network_engine.so"
             ).asFile
             destination.parentFile.mkdirs()
             source.copyTo(destination, overwrite = true)

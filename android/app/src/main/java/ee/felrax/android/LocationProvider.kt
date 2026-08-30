@@ -70,7 +70,7 @@ object LocationProvider : LocationListener {
         } else if (locationManager == null) {
             appContext?.let { startLocationInternal(it) }
         } else {
-            startSelectedProvider(fireLastKnown = false)
+            restartSelectedProvider()
         }
     }
 
@@ -80,7 +80,7 @@ object LocationProvider : LocationListener {
         if (selectedProvider == provider) return
         selectedProvider = provider
         if (!enabled || locationManager == null || handlerThread == null) return
-        startSelectedProvider(fireLastKnown = false)
+        restartSelectedProvider()
     }
 
     @JvmStatic
@@ -125,6 +125,7 @@ object LocationProvider : LocationListener {
     @JvmStatic
     @Synchronized
     fun stop() {
+        val stoppedProvider = activeProviderCode
         usingGps = false
         hasGpsFix = false
         stopUpdates()
@@ -140,7 +141,7 @@ object LocationProvider : LocationListener {
         handler = null
         locationManager = null
         activeProviderCode = 0
-        nativeOnGnssStatus(selectedProvider, 3, 0, 0, false)
+        nativeOnGnssStatus(if (stoppedProvider == 0) selectedProvider else stoppedProvider, 3, 0, 0, false)
     }
 
     private fun waitForPermission(activity: Activity) {
@@ -226,6 +227,11 @@ object LocationProvider : LocationListener {
                 activeProviderCode = 0
             }
         }
+    }
+
+    private fun restartSelectedProvider() {
+        stopUpdates()
+        startSelectedProvider(fireLastKnown = true)
     }
 
     private fun startGps(fireLastKnown: Boolean = false) {

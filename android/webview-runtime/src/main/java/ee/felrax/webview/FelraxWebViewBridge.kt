@@ -1,6 +1,10 @@
 package ee.felrax.webview
 
 import android.content.Context
+import android.os.BatteryManager
+import android.os.Debug
+import android.os.Process
+import android.os.PowerManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.view.inputmethod.InputMethodManager
@@ -22,6 +26,8 @@ internal class FelraxWebViewBridge(
     private var browserSessionId: Long? = null
     private var nativeSessionId: Long? = null
     private var connectRequest: JSONObject? = null
+    private var lastCpuNanos = 0L
+    private var lastWallNanos = 0L
 
     fun attach(client: FelraxBusClient) {
         this.client = client
@@ -106,6 +112,35 @@ internal class FelraxWebViewBridge(
                 as? InputMethodManager
             input?.hideSoftInputFromWindow(webView.windowToken, 0)
         }
+    }
+
+    @JavascriptInterface
+    @Synchronized
+    fun powerSnapshot(): String {
+        val nowWall = System.nanoTime()
+        val nowCpu = Process.getElapsedCpuTime() * 1_000_000L
+        val cpu = if (lastWallNanos == 0L || nowWall <= lastWallNanos) {
+            null
+        } else {
+            ((nowCpu - lastCpuNanos).toDouble() / (nowWall - lastWallNanos).toDouble() * 100.0)
+                .coerceIn(0.0, 100.0)
+        }
+        lastWallNanos = nowWall
+        lastCpuNanos = nowCpu
+        val memoryInfo = Debug.MemoryInfo()
+        Debug.getMemoryInfo(memoryInfo)
+        val memory = memoryInfo.totalPss.toLong() * 1024L
+        val battery = (webView.context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager)
+            ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 }
+        val interactive = (webView.context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.isInteractive ?: true
+        return JSONObject()
+            .put("cpuPercent", cpu)
+            .put("memoryBytes", memory)
+            .put("batteryPercent", battery)
+            .put("activity", if (interactive) "Foreground" else "Background")
+            .toString()
     }
 
     private fun registerPlugin(pluginId: String) {

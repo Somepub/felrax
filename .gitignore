@@ -6,10 +6,13 @@ target
 build
 node_modules
 web/*/dist
-tools
+android/tools
 *.aar
 profile.enc
 map-objects.encfx
+stress-artifacts/
+stress-report*.json
+__pycache__/
 local.properties
 android/webview/src/main/assets/
 felrax_message_pb*

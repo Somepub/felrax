@@ -18,3 +18,4 @@ tauri = { version = "2", features = [] }
 log = { workspace = true }
 parking_lot = "0.12"
 crossbeam-channel = "0.5"
+sysinfo = "0.37"

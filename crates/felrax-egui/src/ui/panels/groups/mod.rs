@@ -221,6 +221,46 @@ impl GroupsPanel {
                             Err(error) => log::warn!("Unable to remove MLS group member: {error}"),
                         }
                     }
+                    MemberViewAction::RetryInvite(device_id) => {
+                        let invite_id = group
+                            .members
+                            .get(&device_id)
+                            .and_then(|member| member.invite_id.clone())
+                            .unwrap_or_default();
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::InviteGroupMember {
+                                    id: display_group_id(group.id),
+                                    device_id,
+                                },
+                            );
+                        } else {
+                            match felrax_core::group::discovery::retry_outbound_invite(
+                                &invite_id,
+                                felrax_core::time::now_ts().seconds.max(0) as u64,
+                            ) {
+                                felrax_core::group::discovery::OutboundInviteRetry::Sent => {
+                                    toasts.add(Toast::success("Invite resent"));
+                                }
+                                felrax_core::group::discovery::OutboundInviteRetry::Waiting {
+                                    retry_at,
+                                } => {
+                                    toasts.add(Toast::info(format!(
+                                        "Invite can be resent in {}s",
+                                        retry_at.saturating_sub(
+                                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                                        )
+                                    )));
+                                }
+                                felrax_core::group::discovery::OutboundInviteRetry::Expired
+                                | felrax_core::group::discovery::OutboundInviteRetry::Missing => {
+                                    toasts.add(Toast::error(
+                                        "Invite expired; remove the pending member before inviting again",
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     MemberViewAction::Invite(device) => {
                         if self.profile_store.is_hosted_view() {
                             self.profile_store.forward_hosted_command(

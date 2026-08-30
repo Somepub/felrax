@@ -18,6 +18,7 @@ use std::{
     thread,
     time::Duration,
 };
+use sysinfo::{Pid, ProcessesToUpdate, System};
 use tauri::{Manager as _, Runtime, State};
 
 struct FelraxRuntime {
@@ -266,6 +267,28 @@ struct AppState {
     runtime: Arc<FelraxRuntime>,
 }
 
+static POWER_SYSTEM: std::sync::OnceLock<Mutex<System>> = std::sync::OnceLock::new();
+
+#[tauri::command]
+fn power_snapshot() -> serde_json::Value {
+    let system = POWER_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+    let mut system = system.lock();
+    let pid = Pid::from_u32(std::process::id());
+    system.refresh_cpu_usage();
+    system.refresh_memory();
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
+    let cpu = system
+        .process(pid)
+        .map(|process| process.cpu_usage().clamp(0.0, 100.0));
+    let memory = system.process(pid).map(|process| process.memory());
+    serde_json::json!({
+        "cpuPercent": cpu,
+        "memoryBytes": memory,
+        "batteryPercent": felrax_core::platform::battery_percent(),
+        "activity": felrax_core::platform::activity_state().label(),
+    })
+}
+
 #[tauri::command]
 fn plugin_request(request_json: String, state: State<'_, AppState>) -> Result<String, String> {
     if let Ok(request) = serde_json::from_str::<serde_json::Value>(&request_json)
@@ -306,7 +329,10 @@ async fn wait_plugin_event(
 pub fn configure<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .setup(|app| {
-            let data_dir = app.path().app_local_data_dir()?;
+            let data_dir = std::env::var_os("FELRAX_DATA_DIR")
+                .map(PathBuf::from)
+                .map(Ok)
+                .unwrap_or_else(|| app.path().app_local_data_dir())?;
             log::info!("Using Felrax Tauri data directory {}", data_dir.display());
             let runtime = FelraxRuntime::start(data_dir).map_err(std::io::Error::other)?;
             app.manage(AppState {
@@ -314,5 +340,9 @@ pub fn configure<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![plugin_request, wait_plugin_event])
+        .invoke_handler(tauri::generate_handler![
+            plugin_request,
+            wait_plugin_event,
+            power_snapshot
+        ])
 }

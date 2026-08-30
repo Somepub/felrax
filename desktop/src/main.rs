@@ -91,6 +91,10 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
 }
 
 fn felrax_data_dir() -> PathBuf {
+    if let Some(path) = std::env::var_os("FELRAX_DATA_DIR") {
+        return PathBuf::from(path);
+    }
+
     #[cfg(target_os = "windows")]
     if let Some(root) = std::env::var_os("LOCALAPPDATA") {
         return PathBuf::from(root).join("Felrax");
@@ -147,7 +151,8 @@ fn main() {
             defer_gps_start: false,
             ipc: true,
             discovery: true,
-            ipc_namespace: "default".to_owned(),
+            ipc_namespace: std::env::var("FELRAX_IPC_NAMESPACE")
+                .unwrap_or_else(|_| "default".to_owned()),
         },
     )
     .expect("Failed to initialize platform");
@@ -156,6 +161,9 @@ fn main() {
 
     let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)
         .expect("Failed to start Felrax runtime");
+
+    #[cfg(feature = "stress-visual")]
+    felrax_core::stress::start_visual_workload(&runtime, true);
 
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
@@ -200,7 +208,23 @@ fn main() {
 
         #[cfg(target_os = "windows")]
         {
-            create_new.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+            let backend = std::env::var("FELRAX_WGPU_BACKEND")
+                .ok()
+                .map(|value| value.to_ascii_lowercase())
+                .as_deref()
+                .map(|value| match value {
+                    "dx12" => eframe::wgpu::Backends::DX12,
+                    "vulkan" | "vk" => eframe::wgpu::Backends::VULKAN,
+                    "gl" | "gles" | "opengl" => eframe::wgpu::Backends::GL,
+                    _ => eframe::wgpu::Backends::VULKAN,
+                })
+                .unwrap_or(if cfg!(debug_assertions) {
+                    eframe::wgpu::Backends::GL
+                } else {
+                    eframe::wgpu::Backends::VULKAN
+                });
+            log::info!("Using wgpu backend preference={backend:?}");
+            create_new.instance_descriptor.backends = backend;
         }
 
         #[cfg(target_os = "windows")]

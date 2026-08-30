@@ -59,6 +59,7 @@ impl AndroidGpsManager {
         if let Some(handle) = self.thread_handle.lock().take() {
             let _ = handle.join();
         }
+        self.coordinator.lock().stop();
         let _transition = self.transition.lock();
         android_gps::stop_location_updates()
     }
@@ -177,7 +178,22 @@ mod android_gps {
             )
             .map_err(|e| format!("LocationProvider.configure failed: {e:?}"))?;
             Ok(())
-        })
+        })?;
+        if let Some(dispatcher) = dispatcher().read().clone() {
+            let provider = selected
+                .map(provider_kind_for_channel)
+                .unwrap_or(LocationProviderKind::Unknown);
+            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                provider,
+                if enabled {
+                    LocationFixState::Searching
+                } else {
+                    LocationFixState::Disabled
+                },
+                enabled && selected.is_some(),
+            )));
+        }
+        Ok(())
     }
 
     pub fn apply_action(action: ProviderAction) {
@@ -330,6 +346,13 @@ mod android_gps {
             1 => LocationProviderKind::AndroidGps,
             2 => LocationProviderKind::AndroidNetwork,
             _ => LocationProviderKind::Unknown,
+        }
+    }
+
+    fn provider_kind_for_channel(provider: ProviderChannel) -> LocationProviderKind {
+        match provider {
+            ProviderChannel::Satellite => LocationProviderKind::AndroidGps,
+            ProviderChannel::Network => LocationProviderKind::AndroidNetwork,
         }
     }
 
