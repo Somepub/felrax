@@ -77,6 +77,12 @@ mod native_runtime {
             stream_generation: u64,
             result: Result<transport::HistorySync, String>,
         },
+        HistoryProgress {
+            host_generation: u64,
+            stream_generation: u64,
+            scanned: usize,
+            total: u64,
+        },
         Stop,
     }
 
@@ -190,7 +196,7 @@ mod native_runtime {
                                 );
                                 state.history_syncing = false;
                                 state.synced = None;
-                                sink.deliver(replay_status(false, 0), DeliverySource::Control);
+                                sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
                                 flush_live(&mut state, &sink);
                                 start_history_if_ready(
                                     &mut state,
@@ -214,7 +220,7 @@ mod native_runtime {
                                         sink.deliver(envelope, DeliverySource::History);
                                     }
                                     sink.deliver(
-                                        replay_status(false, sync.scanned),
+                                        replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
                                     log::info!(
@@ -224,12 +230,26 @@ mod native_runtime {
                                 }
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
-                                    sink.deliver(replay_status(false, 0), DeliverySource::Control);
+                                    sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
                                 }
                             }
                             state.history_syncing = false;
                             flush_live(&mut state, &sink);
                         }
+                        Command::HistoryProgress {
+                            host_generation,
+                            stream_generation,
+                            scanned,
+                            total,
+                        } if state.history_syncing
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation => {
+                            sink.deliver(
+                                replay_status(true, scanned, total),
+                                DeliverySource::Control,
+                            );
+                        }
+                        Command::HistoryProgress { .. } => {}
                         Command::Stop => break,
                     }
                 }
@@ -271,7 +291,7 @@ mod native_runtime {
         }
         state.synced = Some(pair);
         state.history_syncing = true;
-        sink.deliver(replay_status(true, 0), DeliverySource::Control);
+        sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
         let address = address.to_owned();
         let commands = commands.clone();
@@ -279,7 +299,15 @@ mod native_runtime {
         let stream_generation = state.stream_generation;
         let _ = cache_store;
         spawn_task(async move {
-            let result = transport::sync_history(&address, cached)
+            let progress_commands = commands.clone();
+            let result = transport::sync_history(&address, cached, move |scanned, total| {
+                let _ = progress_commands.send(Command::HistoryProgress {
+                    host_generation,
+                    stream_generation,
+                    scanned,
+                    total,
+                });
+            })
                 .await
                 .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
@@ -300,7 +328,7 @@ mod native_runtime {
         matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_)))
     }
 
-    fn replay_status(active: bool, scanned: usize) -> Envelope {
+    fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
@@ -308,6 +336,7 @@ mod native_runtime {
             body: Some(envelope::Body::ReplayStatus(ReplayStatus {
                 active,
                 scanned: scanned as u64,
+                total,
             })),
         }
     }
@@ -360,6 +389,12 @@ mod wasm_runtime {
             host_generation: u64,
             stream_generation: u64,
             result: Result<transport::HistorySync, String>,
+        },
+        HistoryProgress {
+            host_generation: u64,
+            stream_generation: u64,
+            scanned: usize,
+            total: u64,
         },
         Stop,
     }
@@ -458,7 +493,7 @@ mod wasm_runtime {
                                 );
                                 state.history_syncing = false;
                                 state.synced = None;
-                                sink.deliver(replay_status(false, 0), DeliverySource::Control);
+                                sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
                                 flush_live(&mut state, &sink);
                                 start_history_if_ready(
                                     &mut state,
@@ -482,7 +517,7 @@ mod wasm_runtime {
                                         sink.deliver(envelope, DeliverySource::History);
                                     }
                                     sink.deliver(
-                                        replay_status(false, sync.scanned),
+                                        replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
                                     log::info!(
@@ -492,12 +527,26 @@ mod wasm_runtime {
                                 }
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
-                                    sink.deliver(replay_status(false, 0), DeliverySource::Control);
+                                    sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
                                 }
                             }
                             state.history_syncing = false;
                             flush_live(&mut state, &sink);
                         }
+                        Command::HistoryProgress {
+                            host_generation,
+                            stream_generation,
+                            scanned,
+                            total,
+                        } if state.history_syncing
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation => {
+                            sink.deliver(
+                                replay_status(true, scanned, total),
+                                DeliverySource::Control,
+                            );
+                        }
+                        Command::HistoryProgress { .. } => {}
                         Command::Stop => break,
                     }
                 }
@@ -553,7 +602,7 @@ mod wasm_runtime {
         }
         state.synced = Some(pair);
         state.history_syncing = true;
-        sink.deliver(replay_status(true, 0), DeliverySource::Control);
+        sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
         let commands = commands.clone();
         let host_generation = state.host_generation;
@@ -561,7 +610,15 @@ mod wasm_runtime {
         let _ = cache_store;
         let transport = transport.clone();
         spawn_task(async move {
-            let result = transport::sync_history(&transport, cached)
+            let progress_commands = commands.clone();
+            let result = transport::sync_history(&transport, cached, move |scanned, total| {
+                let _ = progress_commands.send(Command::HistoryProgress {
+                    host_generation,
+                    stream_generation,
+                    scanned,
+                    total,
+                });
+            })
                 .await
                 .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
@@ -582,7 +639,7 @@ mod wasm_runtime {
         matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_)))
     }
 
-    fn replay_status(active: bool, scanned: usize) -> Envelope {
+    fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: wasm_transport_uid(),
@@ -590,6 +647,7 @@ mod wasm_runtime {
             body: Some(envelope::Body::ReplayStatus(ReplayStatus {
                 active,
                 scanned: scanned as u64,
+                total,
             })),
         }
     }

@@ -14,23 +14,43 @@ use crate::{
         display_group_id, mls,
     },
     network::bus::{NetworkBus, PublishUpdateKind},
+    network::monitor::NetworkIngressSource,
     profile::ProfileStoreHandle,
     time::now_ts,
 };
 use crossbeam_channel::Sender;
 use prost::Message as _;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet, VecDeque},
     sync::{Arc, atomic::Ordering},
 };
 use web_time::Instant;
 
 const PROFILE_PERSIST_INTERVAL: web_time::Duration = web_time::Duration::from_millis(250);
+const INBOUND_DEDUP_CAPACITY: usize = 16_384;
+const PENDING_GAP_CAPACITY: usize = 2_048;
+const PENDING_GAP_TTL: web_time::Duration = web_time::Duration::from_secs(15);
+const PENDING_GAP_RETRY: web_time::Duration = web_time::Duration::from_millis(100);
+
+struct PendingInbound {
+    envelope: Envelope,
+    source: NetworkIngressSource,
+    queued_at: Instant,
+}
+
+enum InboundOutcome {
+    Complete(Option<MlsWorkerResult>),
+    Pending,
+}
 
 pub(super) struct MlsProcessor {
     profile_store: ProfileStoreHandle,
     network: Arc<NetworkBus>,
     replay_guard: ReplayGuard,
+    seen_transport_uids: HashSet<Vec<u8>>,
+    seen_transport_order: VecDeque<Vec<u8>>,
+    pending_gaps: VecDeque<PendingInbound>,
+    last_gap_retry: Instant,
     profile_dirty: bool,
     last_profile_persist: Instant,
 }
@@ -41,6 +61,10 @@ impl MlsProcessor {
             profile_store,
             network,
             replay_guard: ReplayGuard::default(),
+            seen_transport_uids: HashSet::with_capacity(INBOUND_DEDUP_CAPACITY),
+            seen_transport_order: VecDeque::with_capacity(INBOUND_DEDUP_CAPACITY),
+            pending_gaps: VecDeque::new(),
+            last_gap_retry: Instant::now(),
             profile_dirty: false,
             last_profile_persist: Instant::now(),
         }
@@ -53,19 +77,25 @@ impl MlsProcessor {
         runtime_waker: &RuntimeWaker,
         metrics: &MlsWorkerMetrics,
     ) {
-        let persist_after = matches!(
-            &job,
-            MlsWorkerJob::Inbound { .. } | MlsWorkerJob::Outbound(_)
-        );
+        self.retry_pending_gaps(results, runtime_waker, metrics);
+        let persist_after = matches!(&job, MlsWorkerJob::Outbound(_));
         if persist_after {
             self.profile_dirty = true;
         }
         match job {
             MlsWorkerJob::Inbound { envelope, source } => {
-                if let Some(result) = self.process_inbound(envelope, source, metrics) {
-                    if results.send(result).is_ok() {
-                        wake(runtime_waker);
+                let pending_envelope = envelope.clone();
+                let pending_source = source.clone();
+                match self.process_inbound(envelope, source, metrics, true) {
+                    InboundOutcome::Complete(Some(result)) => {
+                        if results.send(result).is_ok() {
+                            wake(runtime_waker);
+                        }
                     }
+                    InboundOutcome::Pending => {
+                        self.enqueue_gap(pending_envelope, pending_source, metrics);
+                    }
+                    _ => {}
                 }
             }
             MlsWorkerJob::Outbound(messages) => {
@@ -83,6 +113,73 @@ impl MlsProcessor {
         self.persist_profile(false);
     }
 
+    fn enqueue_gap(
+        &mut self,
+        envelope: Envelope,
+        source: NetworkIngressSource,
+        metrics: &MlsWorkerMetrics,
+    ) {
+        if self.pending_gaps.len() >= PENDING_GAP_CAPACITY {
+            if let Some(expired) = self.pending_gaps.pop_front() {
+                self.network
+                    .monitor()
+                    .mark_discarded(&expired.envelope.transport_uid, "mls-gap-overflow");
+                metrics.gaps_expired.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        self.pending_gaps.push_back(PendingInbound {
+            envelope,
+            source,
+            queued_at: Instant::now(),
+        });
+        metrics.gaps_held.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn retry_pending_gaps(
+        &mut self,
+        results: &Sender<MlsWorkerResult>,
+        runtime_waker: &RuntimeWaker,
+        metrics: &MlsWorkerMetrics,
+    ) {
+        if self.pending_gaps.is_empty() || self.last_gap_retry.elapsed() < PENDING_GAP_RETRY {
+            return;
+        }
+        self.last_gap_retry = Instant::now();
+        let attempts = self.pending_gaps.len().min(64);
+        for _ in 0..attempts {
+            let Some(pending) = self.pending_gaps.pop_front() else {
+                break;
+            };
+            if pending.queued_at.elapsed() >= PENDING_GAP_TTL {
+                self.network.monitor().mark_discarded(
+                    &pending.envelope.transport_uid,
+                    "mls-gap-timeout",
+                );
+                metrics.gaps_expired.fetch_add(1, Ordering::Relaxed);
+                log::warn!(
+                    "MLS gap recovery expired message={} after {}s; group resynchronization is required",
+                    short_binary_id(&pending.envelope.transport_uid),
+                    PENDING_GAP_TTL.as_secs()
+                );
+                continue;
+            }
+            let retry_envelope = pending.envelope.clone();
+            let retry_source = pending.source.clone();
+            match self.process_inbound(retry_envelope, retry_source, metrics, false) {
+                InboundOutcome::Pending => self.pending_gaps.push_back(pending),
+                InboundOutcome::Complete(Some(result)) => {
+                    metrics.gaps_recovered.fetch_add(1, Ordering::Relaxed);
+                    if results.send(result).is_ok() {
+                        wake(runtime_waker);
+                    }
+                }
+                InboundOutcome::Complete(None) => {
+                    metrics.gaps_recovered.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
     fn persist_profile(&mut self, force: bool) {
         if self.profile_dirty
             && (force || self.last_profile_persist.elapsed() >= PROFILE_PERSIST_INTERVAL)
@@ -98,26 +195,66 @@ impl MlsProcessor {
         envelope: Envelope,
         source: crate::network::monitor::NetworkIngressSource,
         metrics: &MlsWorkerMetrics,
-    ) -> Option<MlsWorkerResult> {
+        check_duplicate: bool,
+    ) -> InboundOutcome {
+        if check_duplicate
+            && !envelope.transport_uid.is_empty()
+            && !self.accept_transport_uid(&envelope.transport_uid)
+        {
+            metrics.deduplicated.fetch_add(1, Ordering::Relaxed);
+            self.network
+                .monitor()
+                .mark_discarded(&envelope.transport_uid, "duplicate-envelope");
+            log::trace!(
+                "Ignoring duplicate inbound MLS envelope={}",
+                short_binary_id(&envelope.transport_uid)
+            );
+            return InboundOutcome::Complete(None);
+        }
         let transport_size = envelope.encoded_len();
         let Some(Body::Mls(payload)) = envelope.body.as_ref() else {
-            return None;
+            return InboundOutcome::Complete(None);
         };
         let group_id = decode_group_id(&envelope.group_id)
-            .or_else(|| mls::message_group_id(&payload.message).ok())?;
+            .or_else(|| mls::message_group_id(&payload.message).ok());
+        let Some(group_id) = group_id else {
+            return InboundOutcome::Complete(None);
+        };
         if group_id == group::UNSET {
-            return None;
+            return InboundOutcome::Complete(None);
         }
         let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
         match kind {
             MlsMessageKind::MlsCommit => {
-                self.process_commit(group_id, payload, &envelope.transport_uid)
+                self.profile_dirty = true;
+                InboundOutcome::Complete(self.process_commit(
+                    group_id,
+                    payload,
+                    &envelope.transport_uid,
+                ))
             }
             MlsMessageKind::MlsApplication => {
+                self.profile_dirty = true;
                 self.process_application(envelope, group_id, transport_size, source, metrics)
             }
-            _ => None,
+            _ => InboundOutcome::Complete(None),
         }
+    }
+
+    fn accept_transport_uid(&mut self, transport_uid: &[u8]) -> bool {
+        if !self
+            .seen_transport_uids
+            .insert(transport_uid.to_vec())
+        {
+            return false;
+        }
+        self.seen_transport_order.push_back(transport_uid.to_vec());
+        if self.seen_transport_order.len() > INBOUND_DEDUP_CAPACITY {
+            if let Some(oldest) = self.seen_transport_order.pop_front() {
+                self.seen_transport_uids.remove(&oldest);
+            }
+        }
+        true
     }
 
     fn process_commit(
@@ -216,7 +353,7 @@ impl MlsProcessor {
         transport_size: usize,
         source: crate::network::monitor::NetworkIngressSource,
         metrics: &MlsWorkerMetrics,
-    ) -> Option<MlsWorkerResult> {
+    ) -> InboundOutcome {
         let transaction = self.profile_store.edit_without_save(|profile| {
             let group = profile
                 .groups
@@ -305,6 +442,15 @@ impl MlsProcessor {
                             display_group_id(group_id)
                         )
                     }
+                    Some(mls_rs::error::MlsError::InvalidFutureGeneration(_))
+                    | Some(mls_rs::error::MlsError::InvalidEpoch) => {
+                        log::debug!(
+                            "Holding MLS application message={} group={} until history/commit recovery (error={error})",
+                            short_binary_id(&envelope.transport_uid),
+                            display_group_id(group_id)
+                        );
+                        return InboundOutcome::Pending;
+                    }
                     _ => {
                         metrics.failed.fetch_add(1, Ordering::Relaxed);
                         self.network
@@ -317,7 +463,7 @@ impl MlsProcessor {
                         );
                     }
                 }
-                return None;
+                return InboundOutcome::Complete(None);
             }
         };
         self.network.monitor().annotate_inbound_application(
@@ -338,7 +484,7 @@ impl MlsProcessor {
                 group_name,
                 content.sequence
             );
-            return None;
+            return InboundOutcome::Complete(None);
         }
         self.network
             .monitor()
@@ -354,7 +500,7 @@ impl MlsProcessor {
                 Some(GroupMemberRole::GroupMember) => MemberRole::Member,
                 _ => {
                     log::warn!("Dropping invalid group member role update");
-                    return None;
+                    return InboundOutcome::Complete(None);
                 }
             };
             let updated = self.profile_store.edit_without_save(|profile| {
@@ -368,11 +514,11 @@ impl MlsProcessor {
             });
             if let Err(error) = updated {
                 log::warn!("Dropping unauthorized group member role update: {error}");
-                return None;
+                return InboundOutcome::Complete(None);
             }
-            return Some(MlsWorkerResult::ProfileChanged);
+            return InboundOutcome::Complete(Some(MlsWorkerResult::ProfileChanged));
         }
-        Some(MlsWorkerResult::Application(DecodedMlsApplication {
+        InboundOutcome::Complete(Some(MlsWorkerResult::Application(DecodedMlsApplication {
             envelope,
             group_id,
             group_name,
@@ -383,7 +529,7 @@ impl MlsProcessor {
             member_activated,
             transport_size,
             source,
-        }))
+        })))
     }
 
     fn process_outbound(
@@ -398,19 +544,20 @@ impl MlsProcessor {
         for message in &mut messages {
             message.content.sequence = self.profile_store.next_sequence();
         }
+        let encryption_inputs = messages
+            .iter()
+            .map(|message| (message.group_id, message.content.encode_to_vec()))
+            .collect::<Vec<_>>();
         let encrypted = self.profile_store.edit_without_save(|profile| {
-            messages
-                .iter()
-                .map(|message| {
-                    let plaintext = message.content.encode_to_vec();
-                    mls::encrypt_application_message(
-                        &mut profile.identity,
-                        message.group_id,
-                        &plaintext,
-                    )
-                })
-                .collect::<Vec<_>>()
+            mls::encrypt_application_messages(&mut profile.identity, &encryption_inputs)
         });
+        let encrypted = match encrypted {
+            Ok(encrypted) => encrypted,
+            Err(error) => messages
+                .iter()
+                .map(|_| Err(anyhow::anyhow!("MLS encryption batch failed: {error}")))
+                .collect(),
+        };
         for (message, encrypted) in messages.into_iter().zip(encrypted) {
             match encrypted {
                 Ok(ciphertext) => {
@@ -490,5 +637,25 @@ impl MlsProcessor {
 fn wake(runtime_waker: &RuntimeWaker) {
     if let Some(wake_tx) = runtime_waker.read().as_ref() {
         let _ = wake_tx.try_send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::load_profile_store;
+
+    #[test]
+    fn inbound_transport_uid_is_accepted_once() {
+        let directory = std::env::temp_dir().join(format!(
+            "felrax-mls-dedup-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let profile_store = load_profile_store(directory);
+        let mut processor = MlsProcessor::new(profile_store, Arc::new(NetworkBus::new()));
+
+        assert!(processor.accept_transport_uid(b"message-1"));
+        assert!(!processor.accept_transport_uid(b"message-1"));
+        assert!(processor.accept_transport_uid(b"message-2"));
     }
 }

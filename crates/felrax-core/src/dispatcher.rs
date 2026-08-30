@@ -215,6 +215,10 @@ impl Dispatcher {
         self.controller.local_restore_remaining()
     }
 
+    pub fn local_restore_total(&self) -> usize {
+        self.controller.local_restore_total()
+    }
+
     pub fn local_persistence_snapshot(&self) -> crate::map::LocalPersistenceSnapshot {
         self.controller.local_persistence_snapshot()
     }

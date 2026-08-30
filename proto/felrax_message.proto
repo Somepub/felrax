@@ -49,6 +49,7 @@ message Ack {
 message ReplayStatus {
   bool active = 1;
   uint64 scanned = 2;
+  uint64 total = 3;
 }
 
 message FetchRequest {

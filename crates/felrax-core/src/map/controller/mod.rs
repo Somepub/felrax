@@ -112,6 +112,7 @@ pub struct MapController {
     local_map_store: LocalMapStore,
     last_known_location: LastKnownLocationStore,
     local_restore: VecDeque<MapObjectInfo>,
+    local_restore_total: usize,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
     feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
 }
@@ -148,6 +149,7 @@ impl MapController {
             local_map_store,
             last_known_location,
             local_restore: VecDeque::new(),
+            local_restore_total: 0,
             pending_feature_removals: BTreeMap::new(),
             feature_forwarder: None,
         }
@@ -319,10 +321,15 @@ impl MapController {
         let own_uid = self.profile.read().identity.uid.clone();
         self.local_restore =
             prepare_local_restore(objects, &self.local_map_store, own_uid.as_str());
+        self.local_restore_total = self.local_restore.len();
     }
 
     pub fn local_restore_remaining(&self) -> usize {
         self.local_restore.len()
+    }
+
+    pub fn local_restore_total(&self) -> usize {
+        self.local_restore_total
     }
 
     pub fn local_persistence_snapshot(&self) -> LocalPersistenceSnapshot {

@@ -1,12 +1,12 @@
-use crate::profile::{Identity, uid_for_public_key};
+use crate::profile::{uid_for_public_key, Identity};
 use mls_rs::{
-    CipherSuite, Client, GroupStateStorage, KeyPackageStorage, MlsMessage,
     client_builder::MlsConfig,
     identity::{
-        SigningIdentity,
         basic::{BasicCredential, BasicIdentityProvider},
+        SigningIdentity,
     },
     time::MlsTime,
+    CipherSuite, Client, GroupStateStorage, KeyPackageStorage, MlsMessage,
 };
 use mls_rs_core::{
     crypto::HpkeSecretKey,
@@ -14,12 +14,9 @@ use mls_rs_core::{
     key_package::KeyPackageData,
 };
 use mls_rs_crypto_rustcrypto::RustCryptoProvider;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    convert::Infallible,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, convert::Infallible, sync::Arc};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const CIPHER_SUITE: CipherSuite = CipherSuite::CURVE25519_AES128;
@@ -117,8 +114,8 @@ impl MlsStorage {
 
     fn into_data(self) -> MlsStorageData {
         match Arc::try_unwrap(self.inner) {
-            Ok(inner) => inner.into_inner().expect("MLS storage poisoned"),
-            Err(inner) => inner.lock().expect("MLS storage poisoned").clone(),
+            Ok(inner) => inner.into_inner(),
+            Err(inner) => inner.lock().clone(),
         }
     }
 }
@@ -140,7 +137,6 @@ impl GroupStateStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .group_states
             .get(&storage_id(group_id))
             .cloned()
@@ -155,7 +151,6 @@ impl GroupStateStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .epochs
             .get(&storage_id(group_id))
             .and_then(|epochs| epochs.get(&epoch_id))
@@ -170,11 +165,17 @@ impl GroupStateStorage for MlsStorage {
         epoch_updates: Vec<EpochRecord>,
     ) -> Result<(), Self::Error> {
         let id = storage_id(&state.id);
-        let mut storage = self.inner.lock().expect("MLS storage poisoned");
-        storage.group_states.insert(id.clone(), state.data.to_vec());
+        let state_bytes = state.data.to_vec();
+        let epoch_bytes = epoch_inserts
+            .into_iter()
+            .chain(epoch_updates)
+            .map(|epoch| (epoch.id, epoch.data.to_vec()))
+            .collect::<Vec<_>>();
+        let mut storage = self.inner.lock();
+        storage.group_states.insert(id.clone(), state_bytes);
         let epochs = storage.epochs.entry(id).or_default();
-        for epoch in epoch_inserts.into_iter().chain(epoch_updates) {
-            epochs.insert(epoch.id, epoch.data.to_vec());
+        for (epoch_id, epoch_bytes) in epoch_bytes {
+            epochs.insert(epoch_id, epoch_bytes);
         }
         while epochs.len() > 32 {
             let Some(oldest) = epochs.keys().next().copied() else {
@@ -189,7 +190,6 @@ impl GroupStateStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .epochs
             .get(&storage_id(group_id))
             .and_then(|epochs| epochs.keys().next_back().copied()))
@@ -200,28 +200,20 @@ impl KeyPackageStorage for MlsStorage {
     type Error = Infallible;
 
     fn delete(&mut self, id: &[u8]) -> Result<(), Self::Error> {
-        self.inner
-            .lock()
-            .expect("MLS storage poisoned")
-            .key_packages
-            .remove(&storage_id(id));
+        self.inner.lock().key_packages.remove(&storage_id(id));
         Ok(())
     }
 
     fn insert(&mut self, id: Vec<u8>, package: KeyPackageData) -> Result<(), Self::Error> {
-        self.inner
-            .lock()
-            .expect("MLS storage poisoned")
-            .key_packages
-            .insert(
-                storage_id(&id),
-                StoredKeyPackage {
-                    key_package_bytes: package.key_package_bytes,
-                    init_key: package.init_key.as_ref().to_vec(),
-                    leaf_node_key: package.leaf_node_key.as_ref().to_vec(),
-                    expiration: package.expiration,
-                },
-            );
+        self.inner.lock().key_packages.insert(
+            storage_id(&id),
+            StoredKeyPackage {
+                key_package_bytes: package.key_package_bytes,
+                init_key: package.init_key.as_ref().to_vec(),
+                leaf_node_key: package.leaf_node_key.as_ref().to_vec(),
+                expiration: package.expiration,
+            },
+        );
         Ok(())
     }
 
@@ -229,7 +221,6 @@ impl KeyPackageStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .key_packages
             .get(&storage_id(id))
             .cloned()
@@ -454,6 +445,26 @@ pub fn encrypt_application_message(
     })
 }
 
+pub fn encrypt_application_messages(
+    identity: &mut Identity,
+    messages: &[(u128, Vec<u8>)],
+) -> anyhow::Result<Vec<anyhow::Result<Vec<u8>>>> {
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut encrypted = Vec::with_capacity(messages.len());
+        for (group_id, plaintext) in messages {
+            let result = (|| {
+                let mut group = client.load_group(&group_id.to_be_bytes())?;
+                let message = group.encrypt_application_message(plaintext, Default::default())?;
+                group.write_to_storage()?;
+                Ok(message.to_bytes()?)
+            })();
+            encrypted.push(result);
+        }
+        Ok(encrypted)
+    })
+}
+
 pub fn process_application_message(
     identity: &mut Identity,
     group_id: u128,
@@ -548,7 +559,7 @@ fn device_id_from_signing_identity(signing_identity: &SigningIdentity) -> Option
 }
 
 fn storage_id(bytes: &[u8]) -> String {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -557,7 +568,7 @@ mod tests {
     use super::*;
     use crate::{
         envelope::EnvelopeBuilder,
-        felrax_message::{Dot, MlsMessageKind, feature::Geom},
+        felrax_message::{feature::Geom, Dot, MlsMessageKind},
         platform::gps::GpsLocation,
     };
     use prost::Message as _;
@@ -638,12 +649,10 @@ mod tests {
 
         assert_eq!(owner_state.epoch, add.epoch);
         assert_eq!(owner_state.epoch, invited_state.epoch);
-        assert!(
-            owner_state
-                .member_device_ids
-                .iter()
-                .any(|device_id| device_id == invited.device_id())
-        );
+        assert!(owner_state
+            .member_device_ids
+            .iter()
+            .any(|device_id| device_id == invited.device_id()));
 
         let encrypted = encrypt_application_message(&mut owner, group_id, b"after-invite").unwrap();
         assert_eq!(
