@@ -50,7 +50,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --emulator [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
 }
 
@@ -63,11 +63,11 @@ fn run_test(workspace: &Path, options: &[String]) -> Result<()> {
     let mut requested_end_to_end = false;
     let mut mode = None::<&str>;
     let mut objects = "medium".to_owned();
-    let mut emulator = false;
+    let mut sandbox = false;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
-            "--emulator" => emulator = true,
+            "--sandbox" => sandbox = true,
             "--android" => android = true,
             "--desktop" => desktop = true,
             "--end-to-end" => requested_end_to_end = true,
@@ -101,12 +101,12 @@ fn run_test(workspace: &Path, options: &[String]) -> Result<()> {
         bail!("--end-to-end cannot be combined with --android or --desktop");
     }
     let end_to_end = requested_end_to_end;
-    if emulator && android {
-        eprintln!("Felrax test: Android emulator mode enabled; an AVD will be started/selected before build and install");
-    } else if emulator && end_to_end {
-        eprintln!("Felrax test: desktop and Android emulator mode enabled; isolated sandbox data");
-    } else if emulator {
-        eprintln!("Felrax test: desktop emulator mode enabled; using isolated sandbox data");
+    if sandbox && android {
+        eprintln!("Felrax test: Android sandbox enabled; an AVD will be started/selected before build and install");
+    } else if sandbox && end_to_end {
+        eprintln!("Felrax test: desktop and Android sandboxes enabled; isolated data");
+    } else if sandbox {
+        eprintln!("Felrax test: desktop sandbox enabled; using isolated data");
     } else if android || end_to_end {
         eprintln!("Felrax test: using the connected physical Android device and real desktop data");
     } else {
@@ -121,11 +121,8 @@ fn run_test(workspace: &Path, options: &[String]) -> Result<()> {
     } else {
         command.arg("--platform").arg("desktop");
     }
-    if emulator {
+    if sandbox {
         command.arg("--sandbox");
-        if android || end_to_end {
-            command.arg("--android-sandbox");
-        }
     }
     command.arg("--visual-objects").arg(objects);
     if let Some(mode) = mode {

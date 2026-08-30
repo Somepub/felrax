@@ -234,7 +234,7 @@ def wait_for_emulator_boot(serial: str, timeout: float) -> None:
 
 
 def ensure_android_target(args: argparse.Namespace, artifact_dir: Path) -> subprocess.Popen[str] | None:
-    if not args.android_sandbox:
+    if not args.sandbox:
         devices = adb(["devices"]).stdout.splitlines()
         physical_serial = next(
             (
@@ -245,7 +245,7 @@ def ensure_android_target(args: argparse.Namespace, artifact_dir: Path) -> subpr
             None,
         )
         if physical_serial is None:
-            raise RuntimeError("no physical Android device is available; omit --emulator only when a device is connected")
+            raise RuntimeError("no physical Android device is available; omit --sandbox only when a device is connected")
         os.environ["ANDROID_SERIAL"] = physical_serial
         print(f"Using physical Android device serial={physical_serial}", flush=True)
         return None
@@ -258,13 +258,13 @@ def ensure_android_target(args: argparse.Namespace, artifact_dir: Path) -> subpr
     if emulator_serial is None:
         executable = emulator_executable()
         if executable is None:
-            raise RuntimeError("--emulator was requested, but the Android emulator executable was not found")
+            raise RuntimeError("--sandbox was requested for Android, but the emulator executable was not found")
         avd = os.environ.get("FELRAX_AVD")
         if not avd:
             listed = subprocess.run([executable, "-list-avds"], capture_output=True, text=True, check=False)
             avd = next((line.strip() for line in listed.stdout.splitlines() if line.strip()), None)
         if not avd:
-            raise RuntimeError("--emulator was requested, but no Android Virtual Device is configured (set FELRAX_AVD)")
+            raise RuntimeError("--sandbox was requested for Android, but no Android Virtual Device is configured (set FELRAX_AVD)")
         emulator_log = artifact_dir / "android-emulator.log"
         with emulator_log.open("w", encoding="utf-8") as log_file:
             process = subprocess.Popen(
@@ -360,7 +360,7 @@ def start_android(args: argparse.Namespace, artifact_dir: Path):
     if not command_exists("adb"):
         raise RuntimeError("adb is not available on PATH")
     ensure_android_target(args, artifact_dir)
-    if args.android_sandbox:
+    if args.sandbox:
         serial = os.environ.get("ANDROID_SERIAL", "")
         emulator = adb(["shell", "getprop", "ro.kernel.qemu"])
         if not serial.startswith("emulator-") or emulator.stdout.strip() != "1":
@@ -368,7 +368,7 @@ def start_android(args: argparse.Namespace, artifact_dir: Path):
                 f"Android emulator sandbox target was not selected (serial={serial or 'default'}); refusing to install on a physical device"
             )
     build_android_stress(args, artifact_dir)
-    if args.android_sandbox or args.clear_android_data:
+    if args.sandbox or args.clear_android_data:
         cleared = adb(["shell", "pm", "clear", args.android_package])
         if cleared.returncode != 0:
             raise RuntimeError(f"unable to clear Android package data: {cleared.stdout}{cleared.stderr}")
@@ -418,7 +418,7 @@ def visual_object_count(value: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Felrax isolated stress and emulator harness")
+    parser = argparse.ArgumentParser(description="Felrax isolated stress and sandbox harness")
     parser.add_argument("--platform", choices=("desktop", "android"), default="desktop")
     parser.add_argument("--end-to-end", action="store_true")
     parser.add_argument("--headless-only", action="store_true")
@@ -437,7 +437,6 @@ def main() -> int:
     parser.add_argument("--run-seconds", type=float, default=20)
     parser.add_argument("--keep-open", action="store_true")
     parser.add_argument("--close", action="store_true", help="close the desktop sandbox after the workload")
-    parser.add_argument("--emulator", action="store_true", help="use an Android emulator and isolated data")
     parser.add_argument("--visual-objects", type=visual_object_count, default=10_000)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--stream-burst", dest="visual_mode", action="store_const", const="stream-burst")
@@ -445,15 +444,10 @@ def main() -> int:
     modes.add_argument("--cache", dest="visual_mode", action="store_const", const="cache")
     parser.set_defaults(visual_mode="stream-burst")
     parser.add_argument("--clear-android-data", action="store_true")
-    parser.add_argument("--android-sandbox", action="store_true")
     parser.add_argument("--sandbox", action="store_true")
     parser.add_argument("--android-package", default="ee.felrax.android")
     parser.add_argument("--android-activity", default="FelraxRestartActivity")
     args = parser.parse_args()
-    if args.emulator:
-        args.sandbox = True
-        if args.platform == "android" or args.end_to_end:
-            args.android_sandbox = True
     args.workspace = str(Path(args.workspace).resolve())
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -465,7 +459,7 @@ def main() -> int:
     result = {
         "platform": args.platform,
         "end_to_end": args.end_to_end,
-        "sandbox": args.sandbox or args.android_sandbox,
+        "sandbox": args.sandbox,
         "artifact_dir": str(artifact_dir),
         "data_dir": str(data_dir),
         "visual_workload": {

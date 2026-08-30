@@ -31,6 +31,7 @@ struct HostedState {
     profile: ProfileHandle,
     map_state: MapStateHandle,
     applied_location_settings: RefCell<Option<Settings>>,
+    pending_shared_groups: RefCell<BTreeMap<String, Vec<GroupId>>>,
 }
 
 pub(crate) fn install(
@@ -44,6 +45,7 @@ pub(crate) fn install(
             profile,
             map_state,
             applied_location_settings: RefCell::new(None),
+            pending_shared_groups: RefCell::new(BTreeMap::new()),
         });
     });
 }
@@ -58,6 +60,25 @@ pub(crate) fn forward_feature(event: FeatureInput) -> Result<(), JsValue> {
             PluginCommand::CreateMapObject {
                 object: PluginFeature::from_feature(&feature)
                     .map_err(|error| JsValue::from_str(&error.message))?,
+                persistence: PluginObjectPersistence::Persistent,
+            }
+        }
+        FeatureInput::AddAndPublish { feature, groups } => {
+            let object = PluginFeature::from_feature(&feature)
+                .map_err(|error| JsValue::from_str(&error.message))?;
+            HOSTED_STATE.with(|state| {
+                let state = state.borrow();
+                let state = state
+                    .as_ref()
+                    .ok_or_else(|| JsValue::from_str("hosted Felrax map is not initialized"))?;
+                state
+                    .pending_shared_groups
+                    .borrow_mut()
+                    .insert(feature.uid.clone(), groups);
+                Ok::<(), JsValue>(())
+            })?;
+            PluginCommand::CreateMapObject {
+                object,
                 persistence: PluginObjectPersistence::Persistent,
             }
         }
@@ -112,13 +133,16 @@ pub fn complete_command(command: JsValue, result: JsValue) -> Result<(), JsValue
     let feature = object
         .to_feature()
         .map_err(|error| JsValue::from_str(&error.message))?;
-    HOSTED_STATE.with(|state| {
+    let shared_groups = HOSTED_STATE.with(|state| -> Result<Option<Vec<GroupId>>, JsValue> {
         let state = state.borrow();
         let state = state
             .as_ref()
             .ok_or_else(|| JsValue::from_str("hosted Felrax map is not initialized"))?;
+        if let Some(groups) = state.pending_shared_groups.borrow_mut().remove(&feature.uid) {
+            return Ok((!groups.is_empty()).then_some(groups));
+        }
         if state.profile.read().groups.auto_send_group().is_some() {
-            return Ok(());
+            return Ok(None);
         }
         let pending = state.map_state.read().pending_feature_shares.clone();
         if !pending
@@ -128,8 +152,18 @@ pub fn complete_command(command: JsValue, result: JsValue) -> Result<(), JsValue
         {
             pending.write().push_back(feature);
         }
-        Ok(())
-    })
+        Ok(None)
+    })?;
+    if let Some(groups) = shared_groups {
+        forward_command(PluginCommand::PublishMapObject {
+            id: object.id,
+            groups: groups
+                .into_iter()
+                .map(felrax_core::group::display_group_id)
+                .collect(),
+        })?;
+    }
+    Ok(())
 }
 
 #[wasm_bindgen(js_name = apply_hosted_snapshot)]

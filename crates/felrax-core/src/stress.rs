@@ -169,7 +169,7 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                 } else if mode == "cache" {
                     dispatcher.dispatch_feature(FeatureInput::Add { feature })
                 } else {
-                    dispatcher.dispatch_feature(FeatureInput::AddShared {
+                    dispatcher.dispatch_feature(FeatureInput::AddAndPublish {
                         feature,
                         groups: groups.clone(),
                     })
