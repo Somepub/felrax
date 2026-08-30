@@ -267,6 +267,24 @@ impl NetworkApplicationReceiver for MapController {
                     return Ok(ControllerResult::unchanged());
                 }
                 if self.object_is_newer(&location.uid, location.ts) {
+                    let group_added = self
+                        .map_state
+                        .read()
+                        .object_info
+                        .write()
+                        .add_group(&location.uid, group_id);
+                    if group_added {
+                        self.persist_object(&location.uid);
+                        log::trace!(
+                            "Network PLI group association merged sender={} group=\"{}\" reason=older-observation",
+                            short_id(&location.uid),
+                            group_name
+                        );
+                        return Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        });
+                    }
                     return Ok(ControllerResult::unchanged());
                 }
                 let duplicate = self
@@ -282,10 +300,7 @@ impl NetworkApplicationReceiver for MapController {
                     });
                 if duplicate {
                     let state = self.map_state.read();
-                    state
-                        .object_info
-                        .write()
-                        .mark_received(&location.uid, now);
+                    state.object_info.write().mark_received(&location.uid, now);
                     state.pli.write().mark_received(&location.uid, now);
                     log::trace!(
                         "Network PLI ignored source=network sender={} group=\"{}\" reason=duplicate-observation",

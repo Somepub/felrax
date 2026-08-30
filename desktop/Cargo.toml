@@ -27,5 +27,6 @@ subsecond = { version = "0.8.0-alpha.0", optional = true }
 dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
 log = { workspace = true }
 env_logger = { workspace = true }
+ctrlc = "3.4"
 parking_lot = { workspace = true }
 web-time = { workspace = true }

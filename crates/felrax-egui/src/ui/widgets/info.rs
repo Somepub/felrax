@@ -23,6 +23,7 @@ enum GpsFix {
     None,
     Acquiring,
     Fix,
+    Cached,
     Manual,
 }
 
@@ -30,6 +31,7 @@ pub struct Info {
     gps: GpsStateHandle,
     identity: Identity,
     coordinate_format: CoordinateFormat,
+    cached: bool,
 }
 
 impl Info {
@@ -37,11 +39,13 @@ impl Info {
         gps: GpsStateHandle,
         identity: Identity,
         coordinate_format: CoordinateFormat,
+        cached: bool,
     ) -> Self {
         Self {
             gps,
             identity,
             coordinate_format,
+            cached,
         }
     }
 
@@ -82,7 +86,7 @@ impl Info {
         let bottom_inset = if panel_bottom > 0.0 { 0.0 } else { bottom };
         let right_inset = if panel_right > 0.0 { 0.0 } else { right };
         let location = self.gps.read().clone();
-        let fix = self.gps_fix(ui, location.is_some(), manual_location_active);
+        let fix = self.gps_fix(ui, location.is_some(), self.cached, manual_location_active);
         let can_set_manual = location
             .as_ref()
             .is_none_or(|gps| gps.origin == GpsOrigin::Manual);
@@ -146,10 +150,13 @@ impl Info {
             .inner
     }
 
-    fn gps_fix(&self, ui: &Ui, has_fix: bool, manual_active: bool) -> GpsFix {
+    fn gps_fix(&self, ui: &Ui, has_fix: bool, cached: bool, manual_active: bool) -> GpsFix {
         let id = Id::new("gps_acquiring_started_at");
         if manual_active {
             return GpsFix::Manual;
+        }
+        if cached {
+            return GpsFix::Cached;
         }
         if has_fix {
             ui.ctx().data_mut(|data| data.remove::<f64>(id));
@@ -208,6 +215,12 @@ impl Info {
                 theme.accent_green,
                 Color32::from_rgba_unmultiplied(74, 222, 128, 35),
                 UiIcon::Navigation,
+            ),
+            GpsFix::Cached => (
+                "LAST KNOWN",
+                Color32::from_rgb(251, 191, 36),
+                Color32::from_rgba_unmultiplied(251, 191, 36, 35),
+                UiIcon::Clock,
             ),
             GpsFix::Acquiring => (
                 "ACQUIRING",
@@ -328,14 +341,12 @@ fn gps_values(
                             String::new(),
                         )
                     }),
-                CoordinateFormat::Utm => format_coordinates(
-                    CoordinateFormat::Utm,
-                    gps.latitude,
-                    gps.longitude,
-                )
-                .split_once(" · ")
-                .map(|(first, second)| (first.to_owned(), second.to_owned()))
-                .unwrap_or_else(|| ("—".to_owned(), "—".to_owned())),
+                CoordinateFormat::Utm => {
+                    format_coordinates(CoordinateFormat::Utm, gps.latitude, gps.longitude)
+                        .split_once(" · ")
+                        .map(|(first, second)| (first.to_owned(), second.to_owned()))
+                        .unwrap_or_else(|| ("—".to_owned(), "—".to_owned()))
+                }
             };
             (
                 first,

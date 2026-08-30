@@ -32,7 +32,7 @@ pub enum NetworkDirection {
     Outbound,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     rename_all = "camelCase",
     tag = "type",
@@ -44,6 +44,7 @@ pub enum NetworkEventStatus {
     Queued,
     Coalesced,
     Failed,
+    Discarded { reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,13 +66,15 @@ pub struct NetworkEvent {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct NetworkTotals {
     pub inbound_count: u64,
     pub inbound_bytes: u64,
     pub outbound_count: u64,
     pub outbound_bytes: u64,
     pub omitted_events: u64,
+    pub discarded_count: u64,
+    pub discarded_bytes: u64,
 }
 
 impl NetworkTotals {
@@ -198,7 +201,9 @@ impl NetworkMonitor {
             message_id: "invalid".to_owned(),
             direction: NetworkDirection::Inbound,
             source,
-            status: NetworkEventStatus::Failed,
+            status: NetworkEventStatus::Discarded {
+                reason: "invalid-envelope".to_owned(),
+            },
             message_type: "invalid-envelope".to_owned(),
             group_id: None,
             group_ids: Vec::new(),
@@ -213,7 +218,39 @@ impl NetworkMonitor {
             .totals
             .inbound_bytes
             .saturating_add(envelope_bytes as u64);
+        state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
+        state.totals.discarded_bytes = state
+            .totals
+            .discarded_bytes
+            .saturating_add(envelope_bytes as u64);
         push_event(&mut state, event);
+    }
+
+    pub fn mark_discarded(&self, transport_uid: &[u8], reason: impl Into<String>) -> bool {
+        let mut state = self.inner.lock();
+        let Some(slot) = state
+            .events
+            .iter()
+            .rposition(|event| event.transport_uid.as_slice() == transport_uid)
+        else {
+            return false;
+        };
+        let mut event = (*state.events[slot]).clone();
+        if matches!(&event.status, NetworkEventStatus::Discarded { .. }) {
+            return false;
+        }
+        let reason = reason.into();
+        event.status = NetworkEventStatus::Discarded {
+            reason: reason.clone(),
+        };
+        event.protobuf_detail = format!("{}\n\nDiscarded: {reason}", event.protobuf_detail);
+        state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
+        state.totals.discarded_bytes = state
+            .totals
+            .discarded_bytes
+            .saturating_add(event.envelope_bytes as u64);
+        state.events[slot] = Arc::new(event);
+        true
     }
 
     pub fn record_outbound(
@@ -239,6 +276,33 @@ impl NetworkMonitor {
             .outbound_bytes
             .saturating_add(envelope_bytes as u64);
         push_event(&mut state, event);
+    }
+
+    pub fn record_cache_restore(&self, objects: usize) {
+        if objects == 0 {
+            return;
+        }
+        let mut state = self.inner.lock();
+        let sequence = next_sequence(&mut state);
+        push_event(
+            &mut state,
+            NetworkEvent {
+                sequence,
+                observed_at_ms: now_millis(),
+                message_id: format!("cache-{sequence}"),
+                direction: NetworkDirection::Inbound,
+                source: NetworkIngressSource::Cache,
+                status: NetworkEventStatus::Received,
+                message_type: "cache/map-objects".to_owned(),
+                group_id: None,
+                group_ids: Vec::new(),
+                payload_bytes: 0,
+                envelope_bytes: 0,
+                self_sent: false,
+                protobuf_detail: format!("Restored {objects} map object(s) from local cache"),
+                transport_uid: Vec::new(),
+            },
+        );
     }
 
     pub fn annotate_application(
@@ -336,8 +400,8 @@ impl From<&NetworkEvent> for NetworkEventWire {
             observed_at_ms: event.observed_at_ms,
             message_id: event.message_id.clone(),
             direction: event.direction,
-            source: event.source,
-            status: event.status,
+            source: event.source.clone(),
+            status: event.status.clone(),
             message_type: event.message_type.clone(),
             group_id: event.group_id.map(crate::group::display_group_id),
             group_ids: event

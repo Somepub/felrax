@@ -31,6 +31,7 @@ pub use handler::{
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
 pub(crate) use persistence::LocalMapStore;
+pub use persistence::LocalPersistenceSnapshot;
 pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
 pub use query::{FeatureHit, FeatureQuery};
 pub use renderer::{

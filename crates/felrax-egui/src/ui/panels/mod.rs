@@ -4,6 +4,7 @@ mod map_objects;
 mod network_monitor;
 mod object_info;
 mod plugins;
+mod power_profiler;
 mod settings;
 mod tiles;
 
@@ -21,6 +22,7 @@ pub(crate) use map_objects::paint_object_preview;
 pub use network_monitor::NetworkMonitorPanel;
 pub use object_info::ObjectInfoPanel;
 pub use plugins::PluginsPanel;
+pub use power_profiler::PowerProfilerPanel;
 pub use settings::SettingsPanel;
 pub use tiles::TileSwitch;
 pub(crate) use tiles::{ACTIVE_LOCAL_TILE_ID, LOCAL_TILES_ID};

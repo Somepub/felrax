@@ -165,13 +165,12 @@ pub enum CoordinateFormat {
 }
 
 impl CoordinateFormat {
-    pub const ALL: &'static [CoordinateFormat] =
-        &[
-            CoordinateFormat::DecimalDegrees,
-            CoordinateFormat::DegreesMinutes,
-            CoordinateFormat::Mgrs,
-            CoordinateFormat::Utm,
-        ];
+    pub const ALL: &'static [CoordinateFormat] = &[
+        CoordinateFormat::DecimalDegrees,
+        CoordinateFormat::DegreesMinutes,
+        CoordinateFormat::Mgrs,
+        CoordinateFormat::Utm,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -190,6 +189,12 @@ pub struct Settings {
 
     #[serde(default)]
     pub location_mode: LocationMode,
+
+    #[serde(default = "default_true")]
+    pub manual_location_device_override: bool,
+
+    #[serde(default)]
+    pub manual_location_resume_mode: LocationMode,
 
     #[serde(default = "default_native_location_available")]
     pub native_location_available: bool,
@@ -250,6 +255,8 @@ impl Default for Settings {
         Self {
             location_enabled: true,
             location_mode: LocationMode::default(),
+            manual_location_device_override: true,
+            manual_location_resume_mode: LocationMode::default(),
             native_location_available: default_native_location_available(),
             native_gnss_available: default_native_gnss_available(),
             native_location_platform: native_location_platform(),
@@ -311,6 +318,27 @@ impl Settings {
         match self.manual_interval_unit {
             ManualIntervalUnit::Seconds => self.manual_interval_seconds.max(1),
             ManualIntervalUnit::Minutes => self.manual_interval_seconds.max(1).saturating_mul(60),
+        }
+    }
+
+    pub fn location_movement_threshold_meters(&self) -> f64 {
+        match self.reporting_rate {
+            ReportingRate::Realtime => 2.0,
+            ReportingRate::VeryFast => 2.5,
+            ReportingRate::Fast => 3.0,
+            ReportingRate::Default => 3.0,
+            ReportingRate::Slow | ReportingRate::BatterySaver | ReportingRate::Manual => 3.0,
+        }
+    }
+
+    pub fn location_max_silence_seconds(&self) -> u64 {
+        let interval = self.location_interval_seconds() as u64;
+        match self.reporting_rate {
+            ReportingRate::Realtime => 30,
+            ReportingRate::VeryFast => 120,
+            ReportingRate::Fast => 300,
+            ReportingRate::Default | ReportingRate::Slow | ReportingRate::BatterySaver => interval,
+            ReportingRate::Manual => interval.max(30),
         }
     }
 

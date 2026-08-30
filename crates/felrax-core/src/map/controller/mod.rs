@@ -19,7 +19,7 @@ use crate::{
         presence::DEFAULT_PRESENCE_TTL_SECS,
     },
     map::{
-        LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
+        LocalMapStore, LocalPersistenceSnapshot, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
@@ -29,7 +29,7 @@ use crate::{
         mls_worker::{MlsWorkerHandle, OutboundMlsMessage, OutboundObjectUpdate},
         publish,
     },
-    platform::gps::{GpsLocation, GpsOrigin},
+    platform::gps::{GpsLocation, GpsOrigin, LastKnownLocationStore},
     profile::{Identity, ProfileHandle, ProfileStoreHandle, uid_for_public_key},
     time::now_ts,
 };
@@ -44,6 +44,19 @@ use prost::Message as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const REMOVE_BATCH_MAX_IDS: usize = 3;
+const PLI_GROUP_SPACING: web_time::Duration = web_time::Duration::from_millis(300);
+const EARTH_RADIUS_METERS: f64 = 6_371_000.0;
+
+fn distance_meters(a: &GpsLocation, b: &GpsLocation) -> f64 {
+    let latitude_delta = (b.latitude - a.latitude).to_radians();
+    let longitude_delta = (b.longitude - a.longitude).to_radians();
+    let latitude_a = a.latitude.to_radians();
+    let latitude_b = b.latitude.to_radians();
+    let haversine = ((latitude_delta * 0.5).sin().powi(2)
+        + latitude_a.cos() * latitude_b.cos() * (longitude_delta * 0.5).sin().powi(2))
+    .clamp(0.0, 1.0);
+    2.0 * EARTH_RADIUS_METERS * haversine.sqrt().atan2((1.0 - haversine).sqrt())
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -92,8 +105,12 @@ pub struct MapController {
     mls_worker: MlsWorkerHandle,
     last_pli_broadcast_at: Option<u64>,
     last_pli_origin: Option<GpsOrigin>,
+    last_pli_location: Option<GpsLocation>,
+    pending_pli: BTreeMap<GroupId, GpsLocation>,
+    next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
     local_map_store: LocalMapStore,
+    last_known_location: LastKnownLocationStore,
     local_restore: VecDeque<MapObjectInfo>,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
     feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
@@ -101,6 +118,18 @@ pub struct MapController {
 
 impl MapController {
     pub fn new(profile_store: ProfileStoreHandle, mls_worker: MlsWorkerHandle) -> Self {
+        let last_known_location = LastKnownLocationStore::open(
+            profile_store.data_dir(),
+            profile_store.is_persistent(),
+        );
+        Self::new_with_last_known_location(profile_store, mls_worker, last_known_location)
+    }
+
+    pub fn new_with_last_known_location(
+        profile_store: ProfileStoreHandle,
+        mls_worker: MlsWorkerHandle,
+        last_known_location: LastKnownLocationStore,
+    ) -> Self {
         let profile = profile_store.profile();
         let local_map_store =
             LocalMapStore::open(profile_store.data_dir(), profile_store.is_persistent());
@@ -112,8 +141,12 @@ impl MapController {
             mls_worker,
             last_pli_broadcast_at: None,
             last_pli_origin: None,
+            last_pli_location: None,
+            pending_pli: BTreeMap::new(),
+            next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),
             local_map_store,
+            last_known_location,
             local_restore: VecDeque::new(),
             pending_feature_removals: BTreeMap::new(),
             feature_forwarder: None,
@@ -191,13 +224,26 @@ impl MapController {
     }
 
     fn pli_report_due(&mut self, location: &GpsLocation) -> bool {
-        let (enabled, interval) = {
+        if !self.pli_should_report(location) {
+            return false;
+        }
+        let now = now_ts().seconds.max(0) as u64;
+        self.last_pli_broadcast_at = Some(now);
+        self.last_pli_origin = Some(location.origin);
+        self.last_pli_location = Some(location.clone());
+        true
+    }
+
+    fn pli_should_report(&self, location: &GpsLocation) -> bool {
+        let (enabled, interval, movement_threshold, max_silence) = {
             let profile = self.profile.read();
             let manual = location.origin == GpsOrigin::Manual;
             (
                 (manual || profile.settings.location_enabled)
                     && !profile.groups.active_location_groups().is_empty(),
                 profile.settings.location_interval_seconds() as u64,
+                profile.settings.location_movement_threshold_meters(),
+                profile.settings.location_max_silence_seconds(),
             )
         };
 
@@ -206,37 +252,54 @@ impl MapController {
         }
 
         let now = now_ts().seconds.max(0) as u64;
-        if self.last_pli_origin == Some(location.origin)
-            && let Some(last) = self.last_pli_broadcast_at
-        {
-            if now.saturating_sub(last) < interval {
-                return false;
-            }
+        if self.last_pli_origin != Some(location.origin) {
+            return true;
         }
-
-        self.last_pli_broadcast_at = Some(now);
-        self.last_pli_origin = Some(location.origin);
-        true
-    }
-
-    fn pli_refresh_due(&self, location: &GpsLocation, now: u64) -> bool {
-        let profile = self.profile.read();
-        if (location.origin != GpsOrigin::Manual && !profile.settings.location_enabled)
-            || profile.groups.active_location_groups().is_empty()
-        {
+        let Some(last_at) = self.last_pli_broadcast_at else {
+            return true;
+        };
+        let elapsed = now.saturating_sub(last_at);
+        if elapsed < interval {
             return false;
         }
-        let interval = profile.settings.location_interval_seconds() as u64;
-        self.last_pli_origin != Some(location.origin)
-            || self
-                .last_pli_broadcast_at
-                .is_none_or(|last| now.saturating_sub(last) >= interval)
+        if elapsed >= max_silence {
+            return true;
+        }
+        let Some(previous) = self.last_pli_location.as_ref() else {
+            return true;
+        };
+        if location.origin == GpsOrigin::Manual {
+            return previous.latitude != location.latitude
+                || previous.longitude != location.longitude;
+        }
+        let accuracy_threshold = (previous.accuracy.min(location.accuracy) * 0.35).clamp(0.0, 5.0);
+        distance_meters(previous, location) >= movement_threshold.max(accuracy_threshold)
+    }
+
+    fn pli_refresh_due(&self, location: &GpsLocation) -> bool {
+        self.pli_should_report(location)
     }
 
     pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
         self.renderer
             .write()
             .render(map, &self.map_state, RenderEvent::InitLayers)?;
+
+        if let Some(location) = self.last_known_location.location() {
+            let state = self.map_state.read();
+            *state.current_gps.write() = Some(location.clone());
+            state.set_current_gps_cached(true);
+            drop(state);
+            self.renderer.write().render(
+                map,
+                &self.map_state,
+                RenderEvent::SelfLocation(location.clone()),
+            )?;
+            log::debug!(
+                "Restored last-known self location for display timestamp={} (stale until live fix)",
+                location.timestamp
+            );
+        }
 
         Ok(())
     }
@@ -260,6 +323,10 @@ impl MapController {
 
     pub fn local_restore_remaining(&self) -> usize {
         self.local_restore.len()
+    }
+
+    pub fn local_persistence_snapshot(&self) -> LocalPersistenceSnapshot {
+        self.local_map_store.persistence_snapshot()
     }
 
     pub fn restore_local_page(
@@ -479,13 +546,15 @@ impl MapController {
     }
 
     pub fn tick_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
-        let now = now_ts().seconds.max(0) as u64;
+        if self.map_state.read().is_current_gps_cached() {
+            return Ok(ControllerResult::unchanged());
+        }
         let location = self.map_state.read().current_gps.read().clone();
         if let Some(mut location) = location
-            && self.pli_refresh_due(&location, now)
+            && self.pli_refresh_due(&location)
         {
             if location.origin == GpsOrigin::Manual {
-                location.timestamp = now;
+                location.timestamp = now_ts().seconds.max(0) as u64;
             }
             return GpsReceiver::receive_gps(self, map, location);
         }
@@ -593,9 +662,9 @@ impl MapController {
         }
     }
 
-    pub fn broadcast_pli(&self, gps: &GpsLocation) -> usize {
+    pub fn queue_pli(&mut self, gps: &GpsLocation) {
         if self.profile_store.is_hosted_view() {
-            return 0;
+            return;
         }
         let groups = self
             .profile
@@ -605,9 +674,39 @@ impl MapController {
             .into_iter()
             .map(|group| group.id)
             .collect::<Vec<_>>();
-        self.broadcast_to(&groups, |identity, group, sequence| {
-            EnvelopeBuilder::pli_command(identity, group, sequence, gps)
-        })
+        let count = groups.len();
+        for group in groups {
+            self.pending_pli.insert(group, gps.clone());
+        }
+        if count > 0 && self.next_pli_group_send_at.is_none() {
+            self.next_pli_group_send_at = Some(web_time::Instant::now());
+        }
+    }
+
+    pub fn pli_send_due(&self) -> bool {
+        !self.pending_pli.is_empty()
+            && self
+                .next_pli_group_send_at
+                .is_none_or(|deadline| web_time::Instant::now() >= deadline)
+    }
+
+    pub fn flush_pending_pli(&mut self) -> usize {
+        if self.pending_pli.is_empty() || !self.pli_send_due() {
+            return 0;
+        }
+        let Some((group, gps)) = self.pending_pli.pop_first() else {
+            self.next_pli_group_send_at = None;
+            return 0;
+        };
+        let sent = self.broadcast_to(&[group], |identity, group, sequence| {
+            EnvelopeBuilder::pli_command(identity, group, sequence, &gps)
+        });
+        self.next_pli_group_send_at = if self.pending_pli.is_empty() {
+            None
+        } else {
+            Some(web_time::Instant::now() + PLI_GROUP_SPACING)
+        };
+        sent
     }
 
     pub fn broadcast_stream_announce_to(
@@ -1026,6 +1125,11 @@ impl MapController {
                             .values()
                             .find(|group| group.id == group_id)
                         else {
+                            log::debug!(
+                                "Ignoring group presence for unknown group group={} member={}",
+                                display_group_id(group_id),
+                                short_binary_id(&member_id)
+                            );
                             continue;
                         };
                         let matches = group
@@ -1040,12 +1144,16 @@ impl MapController {
                         match matches.as_slice() {
                             [member] => members.push((group_id, (*member).clone())),
                             [] => log::debug!(
-                                "Ignoring group presence for an unknown group member group={}",
-                                display_group_id(group_id)
+                                "Ignoring group presence for unknown member group=\"{}\" ({}) member={}",
+                                group.name,
+                                display_group_id(group_id),
+                                short_binary_id(&member_id)
                             ),
                             _ => log::warn!(
-                                "Ignoring group presence with ambiguous member ID group={}",
-                                display_group_id(group_id)
+                                "Ignoring group presence with ambiguous member ID group=\"{}\" ({}) member={}",
+                                group.name,
+                                display_group_id(group_id),
+                                short_binary_id(&member_id)
                             ),
                         }
                     }

@@ -50,7 +50,8 @@ fn format_utm(latitude: f64, longitude: f64) -> String {
             - (35.0 * ecc_sq.powi(3) / 3072.0) * (6.0 * lat_rad).sin());
     let east = k0
         * n
-        * (aa + (1.0 - t + c) * aa.powi(3) / 6.0
+        * (aa
+            + (1.0 - t + c) * aa.powi(3) / 6.0
             + (5.0 - 18.0 * t + t * t + 72.0 * c - 58.0 * ecc_prime_sq) * aa.powi(5) / 120.0)
         + 500_000.0;
     let mut north = k0
@@ -58,8 +59,7 @@ fn format_utm(latitude: f64, longitude: f64) -> String {
             * tan_lat
             * (aa.powi(2) / 2.0
                 + (5.0 - t + 9.0 * c + 4.0 * c * c) * aa.powi(4) / 24.0
-                + (61.0 - 58.0 * t + t * t + 600.0 * c - 330.0 * ecc_prime_sq)
-                    * aa.powi(6)
+                + (61.0 - 58.0 * t + t * t + 600.0 * c - 330.0 * ecc_prime_sq) * aa.powi(6)
                     / 720.0));
     if latitude < 0.0 {
         north += 10_000_000.0;

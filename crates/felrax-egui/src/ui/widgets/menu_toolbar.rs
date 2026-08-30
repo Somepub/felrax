@@ -56,11 +56,18 @@ const TOOLBAR: &[ToolbarItem] = &[
     },
 ];
 
-const MORE_MENU: &[ToolbarItem] = &[ToolbarItem {
-    panel: Panel::NetworkMonitor,
-    icon: UiIcon::Pulse,
-    label: "Network monitor",
-}];
+const MORE_MENU: &[ToolbarItem] = &[
+    ToolbarItem {
+        panel: Panel::NetworkMonitor,
+        icon: UiIcon::Pulse,
+        label: "Network monitor",
+    },
+    ToolbarItem {
+        panel: Panel::PowerProfiler,
+        icon: UiIcon::Power,
+        label: "Power profiler",
+    },
+];
 
 pub struct MenuToolbar {
     ui_state: UiStateHandle,

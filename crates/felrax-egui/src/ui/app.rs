@@ -7,7 +7,8 @@ use crate::{
         get_main_frame,
         panels::{
             ACTIVE_LOCAL_TILE_ID, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID, MapObjectsPanel,
-            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, SettingsPanel, TileSwitch,
+            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel,
+            TileSwitch,
         },
         state::{UiState, UiStateHandle},
         toast::{Toast, Toasts},
@@ -17,6 +18,7 @@ use crate::{
         },
     },
 };
+use crate::{register_shutdown_context, shutdown_requested};
 use eframe::{
     CreationContext, Frame,
     egui::{Align2, CentralPanel, Id, Rect, Ui, pos2},
@@ -28,9 +30,10 @@ use felrax_core::{
         FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload, MarkerStateHandle,
         web_mercator_to_lat_lon,
     },
-    platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle},
+    platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
     platform::plugins::PluginManager,
-    profile::{Identity, MapCamera, MapTilePreference, ProfileStoreHandle},
+    plugin::PluginCommand,
+    profile::{Identity, LocationMode, MapCamera, MapTilePreference, ProfileStoreHandle},
     runtime::RuntimeHandle,
     time::now_ts,
 };
@@ -86,6 +89,7 @@ pub struct FelraxUi {
     pub(super) object_info: ObjectInfoPanel,
     pub(super) map_objects: MapObjectsPanel,
     pub(super) network_monitor: NetworkMonitorPanel,
+    pub(super) power_profiler: PowerProfilerPanel,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
@@ -118,6 +122,7 @@ impl FelraxUi {
         menu_state: UiStateHandle,
     ) -> Self {
         log::info!("Starting Felrax UI");
+        register_shutdown_context(cc.egui_ctx.clone());
 
         egui_extras::install_image_loaders(&cc.egui_ctx);
         ComponentIcons::install_fonts(&cc.egui_ctx);
@@ -282,6 +287,13 @@ impl FelraxUi {
             platform.profile_store.clone(),
             platform.mls_worker.clone(),
         );
+        let power_profiler = PowerProfilerPanel::new(
+            menu_state.clone(),
+            runtime.clone(),
+            platform.network.monitor(),
+            platform.mls_worker.clone(),
+            map_state_handle.clone(),
+        );
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
 
@@ -326,6 +338,7 @@ impl FelraxUi {
             object_info,
             map_objects,
             network_monitor,
+            power_profiler,
             favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
             loading_indicator: LoadingIndicator::default(),
@@ -338,6 +351,11 @@ impl FelraxUi {
     }
 
     pub fn update_inner(&mut self, ui: &mut Ui, _frame: &mut Frame) {
+        if shutdown_requested() {
+            ui.ctx()
+                .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+            return;
+        }
         if self.last_plugin_refresh_at.elapsed() >= Duration::from_secs(1) {
             self.plugins.refresh_development(&mut self.storage);
             self.last_plugin_refresh_at = Instant::now();
@@ -350,9 +368,7 @@ impl FelraxUi {
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
 
-        if self.manual_location_placement
-            && !map_state_handle.read().is_manual_location_mode()
-        {
+        if self.manual_location_placement && !map_state_handle.read().is_manual_location_mode() {
             self.manual_location_placement = false;
         }
 
@@ -548,7 +564,14 @@ impl FelraxUi {
         let settings = self.profile_store.profile().read().settings.clone();
         self.feature_tools
             .set_favorites_enabled(settings.show_favorites);
-        if Info::new(current_gps.clone(), identity, settings.coordinate_format).show(
+        let current_gps_cached = self.runtime.map_state().read().is_current_gps_cached();
+        if Info::new(
+            current_gps.clone(),
+            identity,
+            settings.coordinate_format,
+            current_gps_cached,
+        )
+        .show(
             ui,
             panel_open,
             settings.show_info_overlay,
@@ -637,10 +660,46 @@ impl FelraxUi {
             &dispatcher,
         );
 
-        self.fps_counter.show(ui, panel_open, settings.show_fps_widget);
+        self.fps_counter
+            .show(ui, panel_open, settings.show_fps_widget);
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {
+        let hosted_update = {
+            let profile_handle = self.profile_store.profile();
+            let mut profile = profile_handle.write();
+            if !profile.settings.manual_location_device_override
+                && profile.settings.location_mode != LocationMode::Manual
+            {
+                profile.settings.manual_location_resume_mode = profile.settings.location_mode;
+                profile.settings.location_mode = LocationMode::Manual;
+                Some((
+                    profile.identity.callsign.clone(),
+                    profile.settings.clone(),
+                    profile.map_camera,
+                ))
+            } else {
+                None
+            }
+        };
+        if let Some((callsign, settings, map_camera)) = hosted_update {
+            if self.profile_store.is_hosted_view() {
+                self.profile_store
+                    .forward_hosted_command(PluginCommand::UpdateUiProfile {
+                        callsign,
+                        settings,
+                        map_camera,
+                    });
+            } else {
+                let context = self.runtime.context();
+                if let Some(gps) = &context.gps
+                    && let Err(error) = apply_profile_settings(gps, &settings)
+                {
+                    log::warn!("Unable to pause device location for manual position: {error}");
+                }
+                self.profile_store.save();
+            }
+        }
         dispatcher.dispatch_gps(GpsLocation {
             latitude: context.latitude,
             longitude: context.longitude,
@@ -676,6 +735,7 @@ impl FelraxUi {
         }
         self.object_info.show(ui, &self.runtime);
         self.network_monitor.show(ui);
+        self.power_profiler.show(ui);
 
         if self.chat.is_open() {
             let mut map = self.map_state.map_mut();

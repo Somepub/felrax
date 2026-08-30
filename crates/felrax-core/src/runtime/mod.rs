@@ -37,6 +37,12 @@ pub struct RuntimeSnapshot {
     pub tick: u64,
     pub last_tick_ms: u128,
     pub local_restore_remaining: usize,
+    pub last_work_ms: u64,
+    pub last_wait_ms: u64,
+    pub queued: bool,
+    pub queued_events: usize,
+    pub persistence_pending: usize,
+    pub persistence_last_flush_ms: u64,
 }
 
 #[derive(Clone)]

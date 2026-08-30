@@ -38,7 +38,7 @@ eframe     = { version = "=0.34.1", default-features = false }
 egui       = { version = "=0.34.1", default-features = false }
 egui-wgpu  = { version = "=0.34.1", default-features = false }
 egui-winit = { version = "=0.34.1", default-features = false }
-wgpu       = { version = "=29.0.0", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles"] }
+wgpu       = { version = "=29.0.0", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
 winit      = { version = "=0.30.13", default-features = false }
 
 log         = "0.4"

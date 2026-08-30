@@ -997,8 +997,7 @@ impl PluginHost {
         if capabilities.contains(capability::WEB_UI) {
             let profile = self.profile_store.profile();
             let profile = profile.read();
-            let browser_source_allowed =
-                profile.settings.location_mode == LocationMode::WebNetwork;
+            let browser_source_allowed = profile.settings.location_mode == LocationMode::WebNetwork;
             if !profile.settings.location_enabled || !browser_source_allowed {
                 return Ok(PluginResult::Accepted);
             }

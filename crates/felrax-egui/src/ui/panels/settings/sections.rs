@@ -95,10 +95,11 @@ impl SettingsPanel {
             |ui| {
                 let status = self.location_status.read().clone();
                 let gps_fix = self.gps_state.read().clone();
-                let manual_active = self.map_state.read().is_manual_location_mode()
+                let manual_active = profile.settings.location_mode == LocationMode::Manual
+                    || self.map_state.read().is_manual_location_mode()
                     || gps_fix
                         .as_ref()
-                        .is_some_and(|fix| fix.origin == felrax_core::platform::gps::GpsOrigin::Manual);
+                        .is_some_and(|fix| fix.origin == GpsOrigin::Manual);
                 let status_matches_selection = if manual_active {
                     true
                 } else {
@@ -115,11 +116,7 @@ impl SettingsPanel {
                 } else {
                     status.state
                 };
-                changed |= location_share_card(
-                    ui,
-                    theme,
-                    &mut profile.settings.location_enabled,
-                );
+                changed |= location_share_card(ui, theme, &mut profile.settings.location_enabled);
                 ui.add_space(S12);
                 active_location_card(
                     ui,
@@ -132,6 +129,7 @@ impl SettingsPanel {
                     status.satellites_visible,
                     status.satellites_used,
                     gps_fix.as_ref(),
+                    self.map_state.read().is_current_gps_cached(),
                 );
 
                 ui.add_space(S12);
@@ -147,24 +145,22 @@ impl SettingsPanel {
                 if cfg!(target_arch = "wasm32") || self.profile_store.is_hosted_view() {
                     source_modes.push(LocationMode::WebNetwork);
                 }
-                source_modes.push(LocationMode::Manual);
 
-                ui.label(RichText::new("Source").size(FS).strong().color(theme.text_muted));
+                ui.label(
+                    RichText::new("Source")
+                        .size(FS)
+                        .strong()
+                        .color(theme.text_muted),
+                );
                 ui.add_space(S6);
-                let selected_source = if manual_active {
-                    LocationMode::Manual
-                } else {
-                    profile.settings.location_mode
-                };
                 let manual_description = if let Some(fix) = gps_fix
                     .as_ref()
-                    .filter(|fix| fix.origin == felrax_core::platform::gps::GpsOrigin::Manual)
+                    .filter(|fix| fix.origin == GpsOrigin::Manual)
                 {
-                    let now = web_time::SystemTime::now()
-                        .duration_since(web_time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs();
-                    format!("Last fix: {} s ago · Fixed map location", now.saturating_sub(fix.timestamp))
+                    format!(
+                        "Last fix: {} · Fixed map location",
+                        format_device_last_report(fix.timestamp).0
+                    )
                 } else {
                     "Keep a fixed chosen position".to_owned()
                 };
@@ -177,25 +173,24 @@ impl SettingsPanel {
                                 ui,
                                 theme,
                                 source_width,
-                                selected_source == *mode,
+                                !manual_active && profile.settings.location_mode == *mode,
                                 profile.settings.location_enabled,
                                 location_source_title(*mode),
-                                if *mode == LocationMode::Manual {
-                                    &manual_description
-                                } else {
-                                    location_source_description(*mode)
-                                },
+                                location_source_description(*mode),
                                 location_source_badge(*mode),
                             );
                             if clicked {
-                                if *mode == LocationMode::Manual {
-                                    self.map_state.read().set_manual_location_mode(true);
-                                } else {
-                                    self.map_state.read().set_manual_location_mode(false);
-                                    if profile.settings.location_mode != *mode {
-                                        profile.settings.location_mode = *mode;
-                                        changed = true;
-                                    }
+                                self.map_state.read().set_manual_location_mode(false);
+                                if gps_fix
+                                    .as_ref()
+                                    .is_some_and(|fix| fix.origin == GpsOrigin::Manual)
+                                {
+                                    *self.gps_state.write() = None;
+                                }
+                                profile.settings.manual_location_resume_mode = *mode;
+                                if profile.settings.location_mode != *mode {
+                                    profile.settings.location_mode = *mode;
+                                    changed = true;
                                 }
                             }
                         }
@@ -203,8 +198,51 @@ impl SettingsPanel {
                     ui.add_space(S8);
                 }
 
+                let (manual_clicked, override_clicked) = manual_location_card(
+                    ui,
+                    theme,
+                    manual_active,
+                    profile.settings.location_enabled,
+                    profile.settings.manual_location_device_override,
+                    &manual_description,
+                );
+                if override_clicked {
+                    profile.settings.manual_location_device_override =
+                        !profile.settings.manual_location_device_override;
+                    if manual_active {
+                        if profile.settings.manual_location_device_override {
+                            if profile.settings.location_mode == LocationMode::Manual {
+                                profile.settings.location_mode = manual_resume_mode(
+                                    profile.settings.manual_location_resume_mode,
+                                );
+                            }
+                        } else if profile.settings.location_mode != LocationMode::Manual {
+                            profile.settings.manual_location_resume_mode =
+                                profile.settings.location_mode;
+                            profile.settings.location_mode = LocationMode::Manual;
+                        }
+                    }
+                    changed = true;
+                }
+                if manual_clicked {
+                    self.map_state.read().set_manual_location_mode(true);
+                    if profile.settings.location_mode != LocationMode::Manual {
+                        profile.settings.manual_location_resume_mode =
+                            profile.settings.location_mode;
+                    }
+                    if !profile.settings.manual_location_device_override
+                        && profile.settings.location_mode != LocationMode::Manual
+                    {
+                        profile.settings.location_mode = LocationMode::Manual;
+                        changed = true;
+                    }
+                }
+
                 #[cfg(target_os = "linux")]
-                if matches!(profile.settings.location_mode, LocationMode::Auto | LocationMode::Native | LocationMode::Gnss) {
+                if matches!(
+                    profile.settings.location_mode,
+                    LocationMode::Auto | LocationMode::Native | LocationMode::Gnss
+                ) {
                     ComponentInputs::select_row(ui, theme, "GPSD address", |ui| {
                         changed |= ComponentInputs::text_input(
                             ui,
@@ -218,7 +256,12 @@ impl SettingsPanel {
                 }
 
                 ui.add_space(S4);
-                ui.label(RichText::new("Reporting rate").size(FS).strong().color(theme.text_muted));
+                ui.label(
+                    RichText::new("Reporting rate")
+                        .size(FS)
+                        .strong()
+                        .color(theme.text_muted),
+                );
                 ui.add_space(S6);
                 let rates = [
                     ReportingRate::Realtime,
@@ -243,7 +286,8 @@ impl SettingsPanel {
                                 reporting_rate_title(*rate),
                                 reporting_rate_description(*rate),
                                 &reporting_rate_badge(*rate, &profile.settings),
-                            ) && profile.settings.reporting_rate != *rate {
+                            ) && profile.settings.reporting_rate != *rate
+                            {
                                 profile.settings.reporting_rate = *rate;
                                 changed = true;
                             }
@@ -269,12 +313,16 @@ impl SettingsPanel {
                             let selected = profile.settings.manual_interval_unit == unit;
                             let response = ui.add_sized(
                                 [if label == "min" { 34.0 } else { 24.0 }, 28.0],
-                                Button::new(
-                                    RichText::new(label)
-                                        .size(10.0)
-                                        .color(if selected { theme.text } else { theme.text_muted }),
-                                )
-                                .fill(if selected { theme.primary_soft } else { theme.secondary })
+                                Button::new(RichText::new(label).size(10.0).color(if selected {
+                                    theme.text
+                                } else {
+                                    theme.text_muted
+                                }))
+                                .fill(if selected {
+                                    theme.primary_soft
+                                } else {
+                                    theme.secondary
+                                })
                                 .stroke(Stroke::new(SW, theme.primary_soft)),
                             );
                             if response.clicked() && !selected {
@@ -545,21 +593,41 @@ fn setting_toggle_card(
         FontId::proportional(10.0),
         theme.text_muted,
     );
-    let switch_rect = Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
+    let switch_rect =
+        Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
     ui.painter().rect(
         switch_rect,
         12.0,
-        if *value { theme.accent_green } else { theme.input },
-        Stroke::new(SW, if *value { theme.accent_green } else { theme.border }),
+        if *value {
+            theme.accent_green
+        } else {
+            theme.input
+        },
+        Stroke::new(
+            SW,
+            if *value {
+                theme.accent_green
+            } else {
+                theme.border
+            },
+        ),
         StrokeKind::Inside,
     );
     ui.painter().circle_filled(
         pos2(
-            if *value { switch_rect.right() - 12.0 } else { switch_rect.left() + 12.0 },
+            if *value {
+                switch_rect.right() - 12.0
+            } else {
+                switch_rect.left() + 12.0
+            },
             switch_rect.center().y,
         ),
         8.0,
-        if *value { theme.primary_text } else { theme.text_muted },
+        if *value {
+            theme.primary_text
+        } else {
+            theme.text_muted
+        },
     );
     if response.clicked() {
         *value = !*value;
@@ -569,18 +637,25 @@ fn setting_toggle_card(
     }
 }
 
-fn location_share_card(
-    ui: &mut Ui,
-    theme: UiTheme,
-    enabled: &mut bool,
-) -> bool {
+fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
-    let fill = if *enabled { theme.card_hover } else { theme.card };
+    let fill = if *enabled {
+        theme.card_hover
+    } else {
+        theme.card
+    };
     ui.painter().rect(
         rect,
         R8,
         fill,
-        Stroke::new(SW, if *enabled { theme.border_active } else { theme.border }),
+        Stroke::new(
+            SW,
+            if *enabled {
+                theme.border_active
+            } else {
+                theme.border
+            },
+        ),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -598,24 +673,41 @@ fn location_share_card(
         FontId::proportional(10.0),
         theme.text_muted,
     );
-    let switch_rect = Rect::from_center_size(
-        pos2(rect.right() - 28.0, rect.center().y),
-        vec2(42.0, 24.0),
-    );
+    let switch_rect =
+        Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
     ui.painter().rect(
         switch_rect,
         12.0,
-        if *enabled { theme.accent_green } else { theme.input },
-        Stroke::new(SW, if *enabled { theme.accent_green } else { theme.border }),
+        if *enabled {
+            theme.accent_green
+        } else {
+            theme.input
+        },
+        Stroke::new(
+            SW,
+            if *enabled {
+                theme.accent_green
+            } else {
+                theme.border
+            },
+        ),
         StrokeKind::Inside,
     );
     ui.painter().circle_filled(
         pos2(
-            if *enabled { switch_rect.right() - 12.0 } else { switch_rect.left() + 12.0 },
+            if *enabled {
+                switch_rect.right() - 12.0
+            } else {
+                switch_rect.left() + 12.0
+            },
             switch_rect.center().y,
         ),
         8.0,
-        if *enabled { theme.primary_text } else { theme.text_muted },
+        if *enabled {
+            theme.primary_text
+        } else {
+            theme.text_muted
+        },
     );
     if response.clicked() {
         *enabled = !*enabled;
@@ -662,25 +754,30 @@ fn active_location_card(
     state: LocationFixState,
     satellites_visible: u16,
     satellites_used: u16,
-    fix: Option<&felrax_core::platform::gps::GpsLocation>,
+    fix: Option<&GpsLocation>,
+    cached: bool,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
     let active = location_enabled && state == LocationFixState::Fix;
-    let fill = theme.card;
+    let fill = if location_enabled {
+        theme.card_hover
+    } else {
+        theme.card
+    };
     let border = if location_enabled {
         theme.border_active
     } else {
         theme.border
     };
-    ui.painter().rect(
-        rect,
-        R8,
-        fill,
-        Stroke::new(SW, border),
-        StrokeKind::Inside,
-    );
-    let dot = if active { theme.accent_green } else { theme.text_muted };
-    ui.painter().circle_filled(pos2(rect.left() + 16.0, rect.top() + 16.0), 3.0, dot);
+    ui.painter()
+        .rect(rect, R8, fill, Stroke::new(SW, border), StrokeKind::Inside);
+    let dot = if active {
+        theme.accent_green
+    } else {
+        theme.text_muted
+    };
+    ui.painter()
+        .circle_filled(pos2(rect.left() + 16.0, rect.top() + 16.0), 3.0, dot);
     let title = if manual {
         "Manual position"
     } else if provider == LocationProviderKind::Unknown {
@@ -695,22 +792,24 @@ fn active_location_card(
         FontId::proportional(FM),
         theme.text,
     );
-    let now = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    ui.ctx()
+        .request_repaint_after(web_time::Duration::from_secs(5));
     let subtitle = if !location_enabled {
         "Location reporting is disabled".to_owned()
     } else if let Some(fix) = fix {
         let mut value = if manual {
-            format!("Last fix: {} s ago · Fixed map location", now.saturating_sub(fix.timestamp))
+            format!(
+                "Last fix: {} · Fixed map location",
+                format_device_last_report(fix.timestamp).0
+            )
         } else {
-            format!("Last fix: {} s ago", now.saturating_sub(fix.timestamp))
+            format!(
+                "{}: {}",
+                if cached { "Last known" } else { "Last fix" },
+                format_device_last_report(fix.timestamp).0
+            )
         };
-        if !manual
-            && provider != LocationProviderKind::WindowsLocation
-            && fix.accuracy > 0.0
-        {
+        if !manual && provider != LocationProviderKind::WindowsLocation && fix.accuracy > 0.0 {
             value.push_str(&format!(" · accuracy {:.0} m", fix.accuracy));
         }
         value
@@ -724,21 +823,34 @@ fn active_location_card(
         FontId::proportional(10.0),
         theme.text_muted,
     );
-    if matches!(provider, LocationProviderKind::AndroidGps | LocationProviderKind::LinuxGpsd) {
+    if matches!(
+        provider,
+        LocationProviderKind::AndroidGps | LocationProviderKind::LinuxGpsd
+    ) {
         ui.painter().text(
             rect.left_top() + vec2(26.0, 47.0),
             Align2::LEFT_TOP,
-            format!("GNSS: {} visible · {} used", satellites_visible, satellites_used),
+            format!(
+                "GNSS: {} visible · {} used",
+                satellites_visible, satellites_used
+            ),
             FontId::proportional(9.0),
             theme.text_muted,
         );
     }
     let badge = if active { "FIX" } else { "PAUSED" };
-    let badge_rect = Rect::from_min_size(pos2(rect.right() - 58.0, rect.top() + 10.0), vec2(46.0, 18.0));
+    let badge_rect = Rect::from_min_size(
+        pos2(rect.right() - 58.0, rect.top() + 10.0),
+        vec2(46.0, 18.0),
+    );
     ui.painter().rect(
         badge_rect,
         8.0,
-        if active { theme.primary_soft } else { theme.secondary },
+        if active {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        },
         Stroke::new(SW, border),
         StrokeKind::Inside,
     );
@@ -747,8 +859,163 @@ fn active_location_card(
         Align2::CENTER_CENTER,
         badge,
         FontId::proportional(8.0),
-        if active { theme.accent_green } else { theme.text_muted },
+        if active {
+            theme.accent_green
+        } else {
+            theme.text_muted
+        },
     );
+}
+
+fn manual_location_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    selected: bool,
+    enabled: bool,
+    device_override: bool,
+    subtitle: &str,
+) -> (bool, bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 82.0), Sense::hover());
+    let select_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + 48.0));
+    let override_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 48.0), rect.max);
+    let select = ui.interact(
+        select_rect,
+        ui.make_persistent_id("settings_manual_location_select"),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let override_response = ui.interact(
+        override_rect,
+        ui.make_persistent_id("settings_manual_location_override"),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    ui.painter().rect(
+        rect,
+        R8,
+        if selected {
+            theme.group_row_active
+        } else {
+            theme.card
+        },
+        Stroke::new(
+            if selected { 1.5 } else { SW },
+            if selected {
+                theme.accent_green
+            } else {
+                theme.primary_soft
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    let text = if enabled {
+        if selected {
+            theme.accent_green
+        } else {
+            theme.text
+        }
+    } else {
+        theme.text_muted
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 10.0),
+        Align2::LEFT_TOP,
+        "Manual position",
+        FontId::proportional(FM),
+        text,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 30.0),
+        Align2::LEFT_TOP,
+        subtitle,
+        FontId::proportional(9.0),
+        theme.text_muted,
+    );
+    ui.painter().text(
+        rect.left_bottom() + vec2(12.0, -9.0),
+        Align2::LEFT_BOTTOM,
+        if device_override {
+            "Device fix can override"
+        } else {
+            "GNSS/network paused"
+        },
+        FontId::proportional(9.0),
+        theme.text_muted,
+    );
+    let badge_rect = Rect::from_min_size(
+        pos2(rect.right() - 42.0, rect.top() + 9.0),
+        vec2(32.0, 18.0),
+    );
+    ui.painter().rect(
+        badge_rect,
+        8.0,
+        if selected {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        },
+        Stroke::new(SW, theme.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        badge_rect.center(),
+        Align2::CENTER_CENTER,
+        "PIN",
+        FontId::proportional(8.0),
+        text,
+    );
+    let switch_rect = Rect::from_center_size(
+        pos2(rect.right() - 24.0, rect.bottom() - 17.0),
+        vec2(36.0, 20.0),
+    );
+    ui.painter().rect(
+        switch_rect,
+        10.0,
+        if device_override {
+            theme.accent_green
+        } else {
+            theme.input
+        },
+        Stroke::new(
+            SW,
+            if device_override {
+                theme.accent_green
+            } else {
+                theme.border
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    ui.painter().circle_filled(
+        pos2(
+            if device_override {
+                switch_rect.right() - 10.0
+            } else {
+                switch_rect.left() + 10.0
+            },
+            switch_rect.center().y,
+        ),
+        7.0,
+        if device_override {
+            theme.primary_text
+        } else {
+            theme.text_muted
+        },
+    );
+    (select.clicked(), override_response.clicked())
+}
+
+fn manual_resume_mode(mode: LocationMode) -> LocationMode {
+    match mode {
+        LocationMode::Manual => LocationMode::Auto,
+        mode => mode,
+    }
 }
 
 fn location_option_card(
@@ -763,10 +1030,22 @@ fn location_option_card(
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, 64.0),
-        if enabled { Sense::click() } else { Sense::hover() },
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
-    let fill = if selected { theme.group_row_active } else { theme.card };
-    let border = if selected { theme.accent_green } else { theme.primary_soft };
+    let fill = if selected {
+        theme.group_row_active
+    } else {
+        theme.card
+    };
+    let border = if selected {
+        theme.accent_green
+    } else {
+        theme.primary_soft
+    };
     ui.painter().rect(
         rect,
         R8,
@@ -775,7 +1054,11 @@ fn location_option_card(
         StrokeKind::Inside,
     );
     let text_color = if enabled {
-        if selected { theme.accent_green } else { theme.text }
+        if selected {
+            theme.accent_green
+        } else {
+            theme.text
+        }
     } else {
         theme.text_muted
     };
@@ -795,7 +1078,11 @@ fn location_option_card(
         Align2::LEFT_TOP,
         subtitle,
         FontId::proportional(9.0),
-        if enabled { theme.text_muted } else { theme.text_muted.gamma_multiply(0.65) },
+        if enabled {
+            theme.text_muted
+        } else {
+            theme.text_muted.gamma_multiply(0.65)
+        },
     );
     if !badge.is_empty() {
         let badge_rect = Rect::from_min_size(
@@ -805,7 +1092,11 @@ fn location_option_card(
         ui.painter().rect(
             badge_rect,
             8.0,
-            if selected { theme.primary_soft } else { theme.secondary },
+            if selected {
+                theme.primary_soft
+            } else {
+                theme.secondary
+            },
             Stroke::new(SW, theme.border),
             StrokeKind::Inside,
         );

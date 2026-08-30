@@ -13,19 +13,20 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    Align2, Button, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    Align2, Button, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
+    vec2,
 };
 use felrax_core::dispatcher::DispatcherHandle;
-use felrax_core::map::{MapStateHandle, MaintenanceInput};
+use felrax_core::map::{MaintenanceInput, MapStateHandle};
 use felrax_core::platform::gps::{
-    GpsManager, GpsStateHandle, LocationFixState, LocationProviderKind, LocationStatusHandle,
-    apply_profile_settings,
+    GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
+    LocationStatusHandle, apply_profile_settings,
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
     CoordinateFormat, LocationMode, ManualIntervalUnit, ProfileStoreHandle, ReportingRate,
 };
+use felrax_core::time::format_device_last_report;
 use std::sync::Arc;
 
 const SECTION_DEVICE: u8 = 1 << 0;

@@ -1,4 +1,4 @@
-use crate::platform::gps;
+use crate::platform::gps::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
     map::MapController,
@@ -83,26 +83,39 @@ pub fn init_platform(
     config: PlatformConfig,
 ) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store(profile_dir);
+    let last_known_location = LastKnownLocationStore::open(
+        profile_store.data_dir(),
+        profile_store.is_persistent(),
+    );
 
-    init_platform_with_store(profile_store, config)
+    init_platform_with_store(profile_store, config, last_known_location)
 }
 
 #[cfg(target_arch = "wasm32")]
 pub async fn init_platform_wasm(config: PlatformConfig) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store_wasm("felrax.profile", config.wasm_storage).await;
+    let last_known_location = LastKnownLocationStore::open_wasm(
+        !matches!(config.wasm_storage, WasmProfileStorage::Memory),
+    )
+    .await;
 
-    init_platform_with_store(profile_store, config)
+    init_platform_with_store(profile_store, config, last_known_location)
 }
 
 fn init_platform_with_store(
     profile_store: ProfileStoreHandle,
     config: PlatformConfig,
+    last_known_location: LastKnownLocationStore,
 ) -> Result<PlatformRuntime, String> {
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
     let mls_worker = MlsWorker::start(profile_store.clone(), network.clone());
 
-    let controller = MapController::new(profile_store.clone(), mls_worker.handle());
+    let controller = MapController::new_with_last_known_location(
+        profile_store.clone(),
+        mls_worker.handle(),
+        last_known_location,
+    );
     let dispatcher = Dispatcher::new(controller);
     let plugins = PluginHost::new(
         profile_store.clone(),

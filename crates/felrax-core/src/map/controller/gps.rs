@@ -30,8 +30,27 @@ impl GpsReceiver for MapController {
         }
 
         if gps.origin == GpsOrigin::Device {
+            let device_override = self.profile.read().settings.manual_location_device_override;
+            let manual_locked = !device_override
+                && self
+                    .map_state
+                    .read()
+                    .current_gps
+                    .read()
+                    .as_ref()
+                    .is_some_and(|current| current.origin == GpsOrigin::Manual);
+            if manual_locked {
+                log::debug!("Ignoring device GPS update while manual position is locked");
+                return Ok(ControllerResult::unchanged());
+            }
+        }
+
+        if gps.origin == GpsOrigin::Device {
             self.map_state.read().set_manual_location_mode(false);
         }
+
+        self.map_state.read().set_current_gps_cached(false);
+        self.last_known_location.record(&gps);
 
         let manual_position_changed = {
             let state = self.map_state.read();
@@ -51,7 +70,8 @@ impl GpsReceiver for MapController {
         }
 
         let envelope_size = if self.pli_report_due(&gps) {
-            self.broadcast_pli(&gps)
+            self.queue_pli(&gps);
+            0
         } else {
             0
         };

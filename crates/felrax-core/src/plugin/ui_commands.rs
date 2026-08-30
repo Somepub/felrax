@@ -108,6 +108,7 @@ impl PluginHost {
         if location_source_changed {
             let map_state = self.map_state.read();
             *map_state.current_gps.write() = None;
+            map_state.set_current_gps_cached(false);
             *map_state.location_status.write() =
                 crate::platform::gps::searching_status(settings.location_mode);
         }

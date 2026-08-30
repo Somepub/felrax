@@ -22,6 +22,12 @@ object LocationProvider : LocationListener {
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
     private var gnssCallback: GnssStatus.Callback? = null
+    private var scheduledRequest: Runnable? = null
+    private var requestTimeout: Runnable? = null
+    private var startupWarmupTimeout: Runnable? = null
+    private var requestGeneration = 0L
+    private var dutyCycled = false
+    private var activeProviderCode = 0
 
     private var appContext: Context? = null
 
@@ -36,6 +42,10 @@ object LocationProvider : LocationListener {
     private var selectedProvider = 1
 
     private const val PERMISSION_CHECK_INTERVAL_MS = 500L
+    private const val DUTY_CYCLE_THRESHOLD_MS = 300_000L
+    private const val SINGLE_FIX_TIMEOUT_MS = 30_000L
+    private const val STARTUP_WARMUP_MS = 30_000L
+    private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
 
     @JvmStatic
     @Synchronized
@@ -117,8 +127,8 @@ object LocationProvider : LocationListener {
     fun stop() {
         usingGps = false
         hasGpsFix = false
+        stopUpdates()
         handler?.removeCallbacksAndMessages(null)
-        locationManager?.removeUpdates(this)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
             gnssCallback?.let { callback ->
                 try { locationManager?.unregisterGnssStatusCallback(callback) } catch (_: SecurityException) {}
@@ -129,6 +139,7 @@ object LocationProvider : LocationListener {
         handlerThread = null
         handler = null
         locationManager = null
+        activeProviderCode = 0
         nativeOnGnssStatus(selectedProvider, 3, 0, 0, false)
     }
 
@@ -212,6 +223,7 @@ object LocationProvider : LocationListener {
                 stopUpdates()
                 usingGps = false
                 hasGpsFix = false
+                activeProviderCode = 0
             }
         }
     }
@@ -221,27 +233,38 @@ object LocationProvider : LocationListener {
         hasGpsFix = false
         stopUpdates()
         usingGps = true
+        activeProviderCode = 1
         try {
             if (locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) != true) {
+                usingGps = false
                 Log.w("ee.felrax.android", "GPS provider is disabled")
                 nativeOnGnssStatus(1, 0, 0, 0, false)
                 return
             }
-            locationManager?.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
-                intervalMs,
-                0f,
-                this,
-                handlerThread!!.looper
-            )
+            if (usesDutyCycle()) {
+                startDutyCycledProvider(LocationManager.GPS_PROVIDER)
+            } else {
+                locationManager?.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    startupIntervalMs(),
+                    startupDistanceMeters(),
+                    this,
+                    handlerThread!!.looper
+                )
+            }
+            scheduleStartupWarmup(LocationManager.GPS_PROVIDER, requestGeneration)
             nativeOnGnssStatus(1, 1, 0, 0, true)
-            if (fireLastKnown) {
+            if (fireLastKnown && !dutyCycled) {
                 locationManager
                     ?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                     ?.let { onLocationChanged(it) }
             }
-            Log.i("ee.felrax.android", "Using GPS provider, interval=${intervalMs}ms")
+            Log.i(
+                "ee.felrax.android",
+                "Using GPS provider, interval=${intervalMs}ms dutyCycled=$dutyCycled warmup=$startupWarmup"
+            )
         } catch (e: Exception) {
+            usingGps = false
             Log.e("ee.felrax.android", "GPS provider unavailable", e)
             nativeOnGnssStatus(1, 0, 0, 0, false)
         }
@@ -251,25 +274,34 @@ object LocationProvider : LocationListener {
         usingGps = false
         hasGpsFix = false
         stopUpdates()
+        activeProviderCode = 2
         try {
             if (locationManager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) != true) {
                 Log.w("ee.felrax.android", "Network location provider is disabled")
                 nativeOnGnssStatus(2, 0, 0, 0, false)
                 return
             }
-            locationManager?.requestLocationUpdates(
-                LocationManager.NETWORK_PROVIDER,
-                intervalMs,
-                0f,
-                this,
-                handlerThread!!.looper
-            )
-            if (fireLastKnown) {
+            if (usesDutyCycle()) {
+                startDutyCycledProvider(LocationManager.NETWORK_PROVIDER)
+            } else {
+                locationManager?.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    startupIntervalMs(),
+                    startupDistanceMeters(),
+                    this,
+                    handlerThread!!.looper
+                )
+            }
+            scheduleStartupWarmup(LocationManager.NETWORK_PROVIDER, requestGeneration)
+            if (fireLastKnown && !dutyCycled) {
                 locationManager
                     ?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                     ?.let { onLocationChanged(it) }
             }
-            Log.i("ee.felrax.android", "Using NETWORK provider, interval=${intervalMs}ms")
+            Log.i(
+                "ee.felrax.android",
+                "Using NETWORK provider, interval=${intervalMs}ms dutyCycled=$dutyCycled warmup=$startupWarmup"
+            )
             nativeOnGnssStatus(2, 1, 0, 0, true)
         } catch (e: Exception) {
             Log.e("ee.felrax.android", "Network location provider unavailable", e)
@@ -278,11 +310,107 @@ object LocationProvider : LocationListener {
     }
 
     private fun stopUpdates() {
+        requestGeneration++
+        dutyCycled = false
+        scheduledRequest?.let { handler?.removeCallbacks(it) }
+        requestTimeout?.let { handler?.removeCallbacks(it) }
+        startupWarmupTimeout?.let { handler?.removeCallbacks(it) }
+        scheduledRequest = null
+        requestTimeout = null
+        startupWarmupTimeout = null
+        startupWarmup = false
         try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
     }
 
+    @Volatile
+    private var startupWarmup = false
+
+    private fun startupIntervalMs(): Long {
+        startupWarmup = true
+        return STARTUP_ACQUISITION_INTERVAL_MS
+    }
+
+    private fun startupDistanceMeters(): Float = if (startupWarmup) 0f else minimumDistanceMeters()
+
+    private fun scheduleStartupWarmup(provider: String, generation: Long) {
+        if (!startupWarmup || dutyCycled) return
+        val timeout = Runnable {
+            if (generation != requestGeneration || !startupWarmup || !enabled) return@Runnable
+            startupWarmup = false
+            startupWarmupTimeout = null
+            try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
+            try {
+                locationManager?.requestLocationUpdates(
+                    provider,
+                    intervalMs,
+                    minimumDistanceMeters(),
+                    this,
+                    handlerThread!!.looper
+                )
+                Log.d(
+                    "ee.felrax.android",
+                    "Startup location warm-up complete provider=$provider interval=${intervalMs}ms"
+                )
+            } catch (error: Exception) {
+                Log.w("ee.felrax.android", "Unable to restore normal location cadence", error)
+            }
+        }
+        startupWarmupTimeout = timeout
+        handler?.postDelayed(timeout, STARTUP_WARMUP_MS)
+    }
+
+    private fun usesDutyCycle(): Boolean = intervalMs >= DUTY_CYCLE_THRESHOLD_MS
+
+    private fun minimumDistanceMeters(): Float = when {
+        intervalMs <= 1_000L -> 1f
+        intervalMs <= 30_000L -> 2f
+        intervalMs <= 60_000L -> 3f
+        else -> 3f
+    }
+
+    private fun startDutyCycledProvider(provider: String) {
+        dutyCycled = true
+        requestSingleFix(provider, requestGeneration)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestSingleFix(provider: String, generation: Long) {
+        if (
+            generation != requestGeneration ||
+            !enabled ||
+            providerCode(provider) != activeProviderCode
+        ) {
+            return
+        }
+        try {
+            locationManager?.requestSingleUpdate(provider, this, handlerThread!!.looper)
+            val timeout = Runnable {
+                if (generation != requestGeneration) return@Runnable
+                try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
+                scheduleNextSingleFix(provider, generation)
+            }
+            requestTimeout = timeout
+            handler?.postDelayed(timeout, SINGLE_FIX_TIMEOUT_MS)
+        } catch (error: Exception) {
+            Log.e("ee.felrax.android", "Single location request failed provider=$provider", error)
+            scheduleNextSingleFix(provider, generation)
+        }
+    }
+
+    private fun scheduleNextSingleFix(provider: String, generation: Long) {
+        if (generation != requestGeneration || !enabled) return
+        scheduledRequest?.let { handler?.removeCallbacks(it) }
+        val request = Runnable { requestSingleFix(provider, generation) }
+        scheduledRequest = request
+        handler?.postDelayed(request, intervalMs)
+    }
+
+    private fun providerCode(provider: String): Int =
+        if (provider == LocationManager.GPS_PROVIDER) 1 else 2
+
     override fun onLocationChanged(location: Location) {
-        val gpsFix = location.provider == LocationManager.GPS_PROVIDER
+        val provider = location.provider ?: return
+        val gpsFix = provider == LocationManager.GPS_PROVIDER
         val expectedGps = selectedProvider == 1
         if (gpsFix != expectedGps) {
             Log.d(
@@ -290,6 +418,12 @@ object LocationProvider : LocationListener {
                 "Ignoring stale ${location.provider} location; selectedProvider=$selectedProvider"
             )
             return
+        }
+        if (dutyCycled) {
+            requestTimeout?.let { handler?.removeCallbacks(it) }
+            requestTimeout = null
+            try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
+            scheduleNextSingleFix(provider, requestGeneration)
         }
         if (gpsFix) {
             hasGpsFix = true

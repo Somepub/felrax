@@ -40,7 +40,7 @@ impl AndroidGpsManager {
         let transition = self.transition.clone();
         *self.stop_tx.lock() = Some(stop_tx);
         *self.thread_handle.lock() = Some(thread::spawn(move || {
-            while stop_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+            while stop_rx.recv_timeout(Duration::from_secs(5)).is_err() {
                 let _transition = transition.lock();
                 let action = { coordinator.lock().tick() };
                 if let Some(action) = action {
@@ -66,7 +66,6 @@ impl AndroidGpsManager {
     pub fn apply_settings(&self, enabled: bool, interval_ms: i64, source: i32) {
         let _transition = self.transition.lock();
         let interval_ms = interval_ms.max(100) as u64;
-        let sample_interval_ms = interval_ms.min(5_000);
         let preference = ProviderPreference::from_source(source);
         {
             let mut coordinator = self.coordinator.lock();
@@ -84,7 +83,7 @@ impl AndroidGpsManager {
                 coordinator.active()
             }
         };
-        if let Err(e) = android_gps::configure(enabled, sample_interval_ms as i64, selected) {
+        if let Err(e) = android_gps::configure(enabled, interval_ms as i64, selected) {
             log::warn!("apply_settings failed: {e}");
         }
     }
@@ -188,7 +187,10 @@ mod android_gps {
             .clone()
             .is_some_and(|coordinator| coordinator.lock().action_is_current(action));
         if !is_current {
-            log::debug!("Ignoring stale Android location provider transition: {:?}", action);
+            log::debug!(
+                "Ignoring stale Android location provider transition: {:?}",
+                action
+            );
             return;
         }
         let provider = match action {
@@ -304,6 +306,14 @@ mod android_gps {
         status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
         if let Some(dispatcher) = dispatcher().read().clone() {
             dispatcher.dispatch(DispatcherEvent::LocationStatus(status));
+        }
+        if provider == 1 {
+            if let Some(coordinator) = coordinator().read().clone() {
+                coordinator.lock().observe_signal(
+                    ProviderChannel::Satellite,
+                    provider_enabled != 0 && state == 2,
+                );
+            }
         }
         let action = coordinator().read().clone().and_then(|coordinator| {
             coordinator

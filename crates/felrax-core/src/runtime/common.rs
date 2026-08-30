@@ -12,7 +12,7 @@ use web_time::Duration;
 use web_time::Instant;
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
-const LOCATION_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
+const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(100);
 #[cfg(not(target_arch = "wasm32"))]
 const NETWORK_DRAIN_BUDGET: usize = 512;
 #[cfg(target_arch = "wasm32")]
@@ -56,18 +56,33 @@ pub(crate) fn process_runtime_once(
             false
         }
     };
+    let location_interval = Duration::from_secs(
+        platform
+            .context
+            .profile
+            .read()
+            .settings
+            .location_interval_seconds()
+            .max(1) as u64,
+    );
     let location_maintenance_due = platform.dispatcher.has_location() && {
         let last = *shared.last_location_maintenance.read();
-        if last.elapsed() >= LOCATION_MAINTENANCE_INTERVAL {
+        if last.elapsed() >= location_interval {
             *shared.last_location_maintenance.write() = Instant::now();
             true
         } else {
             false
         }
     };
+    let pli_send_due = platform.dispatcher.pli_send_due();
     let has_queued = platform.dispatcher.has_queued();
     let has_local_restore = platform.dispatcher.has_local_restore();
-    if !has_queued && !has_local_restore && !pli_maintenance_due && !location_maintenance_due {
+    if !has_queued
+        && !has_local_restore
+        && !pli_maintenance_due
+        && !location_maintenance_due
+        && !pli_send_due
+    {
         return;
     }
 
@@ -79,11 +94,18 @@ pub(crate) fn process_runtime_once(
     let result = (|| {
         let mut result = ControllerResult::unchanged();
         if has_local_restore {
+            let restore_before = platform.dispatcher.local_restore_remaining();
             result.merge(platform.dispatcher.restore_local_page(
                 &mut *map_guard,
                 LOCAL_RESTORE_BUDGET,
                 MAP_LOCK_WORK_BUDGET,
             )?);
+            let restored = restore_before.saturating_sub(platform.dispatcher.local_restore_remaining());
+            platform
+                .context
+                .network
+                .monitor()
+                .record_cache_restore(restored);
         }
         if has_queued {
             result.merge(platform.dispatcher.process_queued(
@@ -105,7 +127,6 @@ pub(crate) fn process_runtime_once(
         Ok(result) => {
             if result.map_changed || result.ui_changed {
                 map_guard.redraw();
-                update_snapshot(shared, platform.dispatcher.local_restore_remaining());
             }
             result.map_changed || result.ui_changed
         }
@@ -118,14 +139,26 @@ pub(crate) fn process_runtime_once(
 
     let map_work = map_work_started.elapsed();
     drop(map_guard);
-    if map_work >= Duration::from_millis(16) {
+    update_snapshot(
+        shared,
+        platform.dispatcher.local_restore_remaining(),
+        map_wait.as_millis() as u64,
+        map_work.as_millis() as u64,
+        platform.dispatcher.has_queued(),
+        platform.dispatcher.queued_len(),
+        platform.dispatcher.local_persistence_snapshot(),
+    );
+    if pli_send_due {
+        platform.dispatcher.flush_pending_pli();
+    }
+    if map_work >= SLOW_PASS_THRESHOLD {
         log::warn!(
             "Runtime slow map work wait={}ms work={}ms queued={}",
             map_wait.as_millis(),
             map_work.as_millis(),
             platform.dispatcher.has_queued()
         );
-    } else if map_wait >= Duration::from_millis(16) {
+    } else if map_wait >= SLOW_PASS_THRESHOLD {
         if shared.started_at.elapsed() < STARTUP_CONTENTION_WINDOW {
             log::debug!(
                 "Runtime startup map lock contention wait={}ms queued={}",
@@ -150,6 +183,7 @@ pub(crate) fn process_runtime_once(
         || platform.mls_worker.has_results()
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
+        || platform.dispatcher.pli_send_due()
     {
         let _ = shared.wake_tx.try_send(());
         #[cfg(not(target_arch = "wasm32"))]
@@ -181,6 +215,11 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         let env = inbound.envelope;
         let source = inbound.source;
         if !should_dispatch_network(&env, &known_groups, &receive_groups) {
+            platform
+                .context
+                .network
+                .monitor()
+                .mark_discarded(&env.transport_uid, "unknown-or-disabled-group");
             log::trace!(
                 "Runtime dropped network message={} before dispatch reason=unknown-or-disabled-group",
                 short_binary_id(&env.transport_uid)
@@ -327,12 +366,26 @@ fn should_dispatch_network(
     }
 }
 
-fn update_snapshot(shared: &RuntimeShared, local_restore_remaining: usize) {
+fn update_snapshot(
+    shared: &RuntimeShared,
+    local_restore_remaining: usize,
+    wait_ms: u64,
+    work_ms: u64,
+    queued: bool,
+    queued_events: usize,
+    persistence: crate::map::LocalPersistenceSnapshot,
+) {
     let mut snapshot = shared.snapshot.write();
 
     snapshot.tick = snapshot.tick.saturating_add(1);
     snapshot.last_tick_ms = shared.started_at.elapsed().as_millis();
     snapshot.local_restore_remaining = local_restore_remaining;
+    snapshot.last_wait_ms = wait_ms;
+    snapshot.last_work_ms = work_ms;
+    snapshot.queued = queued;
+    snapshot.queued_events = queued_events;
+    snapshot.persistence_pending = persistence.pending;
+    snapshot.persistence_last_flush_ms = persistence.last_flush_ms;
 }
 
 #[cfg(test)]

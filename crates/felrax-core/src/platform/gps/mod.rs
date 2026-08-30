@@ -11,8 +11,10 @@ mod windows;
 pub mod wasm;
 
 mod coordinator;
+mod cache;
 
 pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference};
+pub use cache::LastKnownLocationStore;
 
 use crate::profile::{LocationMode, Settings};
 use parking_lot::RwLock;
@@ -199,10 +201,7 @@ pub fn searching_status(mode: LocationMode) -> LocationStatus {
         #[cfg(target_os = "android")]
         LocationMode::Network => LocationProviderKind::AndroidNetwork,
         #[cfg(target_os = "windows")]
-        LocationMode::Auto
-        | LocationMode::Native
-        | LocationMode::Gnss
-        | LocationMode::Network => {
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss | LocationMode::Network => {
             LocationProviderKind::WindowsLocation
         }
         #[cfg(target_os = "linux")]
@@ -212,10 +211,7 @@ pub fn searching_status(mode: LocationMode) -> LocationStatus {
         #[cfg(target_os = "linux")]
         LocationMode::Network => LocationProviderKind::LinuxLocationApi,
         #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
-        LocationMode::Auto
-        | LocationMode::Native
-        | LocationMode::Gnss
-        | LocationMode::Network => {
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss | LocationMode::Network => {
             LocationProviderKind::Unknown
         }
     };

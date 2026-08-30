@@ -110,7 +110,9 @@ impl MlsProcessor {
         }
         let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
         match kind {
-            MlsMessageKind::MlsCommit => self.process_commit(group_id, payload),
+            MlsMessageKind::MlsCommit => {
+                self.process_commit(group_id, payload, &envelope.transport_uid)
+            }
             MlsMessageKind::MlsApplication => {
                 self.process_application(envelope, group_id, transport_size, source, metrics)
             }
@@ -118,7 +120,12 @@ impl MlsProcessor {
         }
     }
 
-    fn process_commit(&self, group_id: GroupId, payload: &MlsPayload) -> Option<MlsWorkerResult> {
+    fn process_commit(
+        &self,
+        group_id: GroupId,
+        payload: &MlsPayload,
+        transport_uid: &[u8],
+    ) -> Option<MlsWorkerResult> {
         let result = self.profile_store.edit_without_save(|profile| {
             let Some(group) = profile.groups.receive_group(group_id) else {
                 anyhow::bail!("unknown or disabled group");
@@ -190,6 +197,9 @@ impl MlsProcessor {
                 Some(MlsWorkerResult::ProfileChanged)
             }
             Err(error) => {
+                self.network
+                    .monitor()
+                    .mark_discarded(transport_uid, "mls-commit-failed");
                 log::warn!(
                     "Dropping invalid MLS commit group={}: {error}",
                     display_group_id(group_id)
@@ -276,17 +286,30 @@ impl MlsProcessor {
             Ok(result) => result,
             Err(error) => {
                 match error.downcast_ref::<mls_rs::error::MlsError>() {
-                    Some(mls_rs::error::MlsError::CantProcessMessageFromSelf) => log::trace!(
-                        "Ignoring echoed local MLS application message={}",
-                        short_binary_id(&envelope.transport_uid)
-                    ),
-                    Some(mls_rs::error::MlsError::KeyMissing(generation)) => log::trace!(
-                        "Ignoring MLS application message={} group={} generation={generation}: this device already consumed it, so its ratchet key is gone (expected for replayed history)",
-                        short_binary_id(&envelope.transport_uid),
-                        display_group_id(group_id)
-                    ),
+                    Some(mls_rs::error::MlsError::CantProcessMessageFromSelf) => {
+                        self.network
+                            .monitor()
+                            .mark_discarded(&envelope.transport_uid, "self-echo");
+                        log::trace!(
+                            "Ignoring echoed local MLS application message={}",
+                            short_binary_id(&envelope.transport_uid)
+                        )
+                    }
+                    Some(mls_rs::error::MlsError::KeyMissing(generation)) => {
+                        self.network
+                            .monitor()
+                            .mark_discarded(&envelope.transport_uid, "history-key-unavailable");
+                        log::trace!(
+                            "Ignoring MLS application message={} group={} generation={generation}: this device already consumed it, so its ratchet key is gone (expected for replayed history)",
+                            short_binary_id(&envelope.transport_uid),
+                            display_group_id(group_id)
+                        )
+                    }
                     _ => {
                         metrics.failed.fetch_add(1, Ordering::Relaxed);
+                        self.network
+                            .monitor()
+                            .mark_discarded(&envelope.transport_uid, "mls-processing-failed");
                         log::warn!(
                             "Dropping MLS application message={} group={} error={error}",
                             short_binary_id(&envelope.transport_uid),
@@ -306,6 +329,9 @@ impl MlsProcessor {
             .replay_guard
             .accept(group_id, application.sender_public_key, content.sequence)
         {
+            self.network
+                .monitor()
+                .mark_discarded(&envelope.transport_uid, "replayed-sequence");
             log::warn!(
                 "Dropping replayed MLS application message={} group=\"{}\" sequence={}",
                 short_binary_id(&envelope.transport_uid),
