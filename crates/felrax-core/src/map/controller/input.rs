@@ -42,7 +42,7 @@ pub enum FeatureInput {
     Add {
         feature: Feature,
     },
-    AddShared {
+    AddAndPublish {
         feature: Feature,
         groups: Vec<GroupId>,
     },
@@ -543,7 +543,7 @@ impl MapController {
         }
         match event {
             FeatureInput::Add { feature } => self.add_feature(map, feature, None),
-            FeatureInput::AddShared { feature, groups } => {
+            FeatureInput::AddAndPublish { feature, groups } => {
                 self.add_feature_shared(map, feature, groups)
             }
             FeatureInput::AddPlugin {

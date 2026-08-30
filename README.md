@@ -79,6 +79,32 @@ builds, stages, and runs it in the foreground. Use `felrax plugin --android` for
 the Android network plugin, or pass an explicit plugin ID such as
 `felrax plugin network --desktop`. Development plugins are enabled automatically.
 
+## Stress testing
+
+Run the deterministic headless checks with:
+
+```shell
+felrax test --headless
+```
+
+Visual tests leave the target open with generated map objects so the workload
+can be inspected:
+
+```shell
+felrax test --desktop --stream-burst --visual-objects=medium
+felrax test --android --history --visual-objects=medium
+felrax test --sandbox --android --stream-burst --visual-objects=medium
+felrax test --sandbox --end-to-end --stream-burst --visual-objects=low
+```
+
+`--android` without `--sandbox` uses a connected physical device. With
+`--sandbox`, an Android Virtual Device is started or reused and selected before
+the APK is built or installed; physical devices are never used. `--sandbox`
+without a platform runs only the isolated desktop sandbox. Use `FELRAX_AVD` to
+select a specific AVD, `--screenshots` to capture frames, and `--close` to stop
+the desktop sandbox. See [the stress harness guide](tools/stress/README.md) for
+all modes and artifacts.
+
 `felrax build wasm` delegates to `crates/felrax-wasm-sdk/build-wasm.sh`, including
 its `wasm-bindgen` generation and output cleanup. Use `--fast` (or `--dev`) for the
 faster-to-compile `wasm-dev` profile; omit it for the optimized `wasm-release`

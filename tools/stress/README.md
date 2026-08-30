@@ -20,34 +20,35 @@ Full matrix:
 
     felrax test --headless --messages 1000,10000,100000 --object-rates 10,100,1000,10000 --camera-steps 5000 --json stress-report.json
 
-The CLI visual test uses real targets by default and defaults to the desktop when no platform is specified. Add `--emulator` to isolate desktop data and automatically start or select an Android Virtual Device for Android runs:
+## Visual tests
 
-    felrax test --emulator --stream-burst --visual-objects=medium
+The CLI defaults to the desktop. A visual test injects deterministic map objects over the Tallinn area and leaves the app open so the workload can be inspected. `low`, `medium`, and `high` mean 1,000, 10,000, and 100,000 objects. The workload mode is selected explicitly:
 
-Use `--desktop` or `--android` to run one side explicitly. Add `--end-to-end` without a platform flag to launch both. `low`, `medium`, and `high` select 1,000, 10,000, and 100,000 visual objects. Without `--emulator`, Android uses the connected physical device. With `--emulator`, the harness ignores physical devices, starts the first configured AVD (or the one named by `FELRAX_AVD`), waits for boot completion, selects its `emulator-*` serial, and only then builds/installs the test APK.
+    felrax test --desktop --stream-burst --visual-objects=medium
+    felrax test --desktop --history --visual-objects=medium
+    felrax test --desktop --cache --visual-objects=medium
 
-Run an isolated desktop sandbox. The harness generates map fixtures in a timestamped data directory, then starts a `stress-visual` feature build of `felrax-desktop` with `FELRAX_DATA_DIR` and a private IPC namespace set only for that child process. Normal app builds/startup cannot include the visual injector. Once the UI initializes, the child receives a real visual workload: deterministic map objects are added across the Tallinn area using the selected stream-burst, history, or cache mode, so the objects are visible in the running map. The sandbox stays open by default after the JSON report is written; pass `--close` to terminate it, or `--visual-objects` to change the workload size:
+Target selection is strict:
 
-    python tools/stress/harness.py --platform desktop --visual-objects 1000 --stream-burst
+* `felrax test --desktop` uses the real desktop data directory (not a sandbox).
+* `felrax test --android` uses a connected physical Android device.
+* `felrax test --sandbox --android` ignores phones, starts or reuses an Android Virtual Device, waits for boot, selects its `emulator-*` serial, and only then builds/installs the APK in isolated app data.
+* `felrax test --sandbox` runs only the isolated desktop sandbox; it does not build Android.
+* `felrax test --sandbox --end-to-end` runs the isolated desktop sandbox and Android emulator together.
 
-    python tools/stress/harness.py --platform desktop --visual-objects 10000 --history
+Examples:
 
-    python tools/stress/harness.py --platform desktop --visual-objects 10000 --cache
+    felrax test --android --stream-burst --visual-objects=low
+    felrax test --sandbox --android --history --visual-objects=medium
+    felrax test --sandbox --end-to-end --stream-burst --visual-objects=low
 
-    python tools/stress/harness.py --platform desktop --visual-objects 10000 --stream-burst --run-seconds 30 --close
+Android sandbox mode finds `emulator` through `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or the default Windows SDK directory. It starts the first AVD returned by `emulator -list-avds`; set `FELRAX_AVD` to choose a specific one. If no AVD is available, the command fails before any Android build or install and never falls back to a physical device.
 
-Run against a clean Android emulator sandbox (the package data is cleared on the emulator before launch; set `FELRAX_AVD` when more than one AVD is installed):
+The desktop sandbox sets `FELRAX_DATA_DIR`, `FELRAX_STRESS_SANDBOX`, and a private IPC namespace only for the test process. Normal app startup does not include the visual injector. The sandbox remains open after the report is written; use `--close` to terminate it. Add `--screenshots` to capture frames and `--run-seconds` to choose the minimum observation period. Each run writes logs, reports, screenshots, and checkpoints under `stress-artifacts/<platform>-<timestamp>`.
 
-    python tools/stress/harness.py --platform android --android-sandbox --visual-objects 1000 --stream-burst
+The Python harness exposes the same behavior when the CLI is unavailable:
 
-Add --screenshots to capture desktop or emulator frames. Add --end-to-end to launch both isolated endpoints and verify transport activity in their logs. `--run-seconds` is the minimum observation time; the harness waits longer when needed for the selected workload to finish. Use --clear-android-data only with a dedicated emulator package.
-
-Desktop plus Android end-to-end launch:
-
-    python tools/stress/harness.py --platform desktop --end-to-end --android-sandbox --visual-objects 1000 --stream-burst --run-seconds 15
-
-The PowerShell entry point remains a compatibility wrapper:
-
-    pwsh ./tools/stress/emulator.ps1 -Platform desktop -VisualObjects 1000 -StreamBurst -Screenshots
+    python tools/stress/harness.py --platform desktop --visual-objects 10000 --stream-burst
+    python tools/stress/harness.py --platform android --sandbox --visual-objects 10000 --history
 
 Each run creates a timestamped directory containing the generated fixture, report, logs, screenshots, and checkpoints.json. Headless checks prove state transitions; screenshots are visual checkpoints for self marker, PLI, map objects, and removal state. The visual workload uses the shared core `stress-visual` path on desktop and Android, creates a local `Stress test` MLS group when the sandbox has no sendable group, bypasses the publish dialog, and shares directly to active secure groups without blocking the map.
