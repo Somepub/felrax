@@ -587,8 +587,33 @@ impl FelraxUi {
         }
 
         let replay = self.runtime.context().network.replay_status();
+        let runtime_snapshot = self.runtime.snapshot();
+        let (loading_text, loading_progress) = if replay.active {
+            let text = if replay.scanned == 0 {
+                "Syncing map history…".to_owned()
+            } else {
+                format!("Syncing map history · {} scanned", replay.scanned)
+            };
+            (Some(text), (replay.total > 0).then_some((replay.scanned, replay.total)))
+        } else if runtime_snapshot.local_restore_remaining > 0 {
+            (
+                Some(format!(
+                    "Restoring map objects · {} remaining",
+                    runtime_snapshot.local_restore_remaining
+                )),
+                (runtime_snapshot.local_restore_total > 0).then_some((
+                    runtime_snapshot
+                        .local_restore_total
+                        .saturating_sub(runtime_snapshot.local_restore_remaining)
+                        as u64,
+                    runtime_snapshot.local_restore_total as u64,
+                )),
+            )
+        } else {
+            (None, None)
+        };
         self.loading_indicator
-            .show(ui, replay.active.then_some("Syncing map history…"));
+            .show(ui, loading_text.as_deref(), loading_progress);
 
         if settings.show_scale_bar {
             let map = self.map_state.map();

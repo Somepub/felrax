@@ -15,7 +15,7 @@ use parking_lot::{Mutex, RwLock};
 use prost::Message;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Arc,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 
 const INBOUND_CAPACITY: usize = 4_096;
@@ -100,6 +100,7 @@ struct Inner {
     transports: Mutex<TransportState>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
+    replay_draining: AtomicBool,
     monitor: NetworkMonitor,
 }
 
@@ -152,6 +153,7 @@ impl NetworkBus {
                 transports: Mutex::new(TransportState::default()),
                 on_wake: RwLock::new(None),
                 replay_status: RwLock::new(ReplayStatus::default()),
+                replay_draining: AtomicBool::new(false),
                 monitor: NetworkMonitor::default(),
             }),
         }
@@ -217,9 +219,10 @@ impl NetworkBus {
 
         if let Some(envelope::Body::ReplayStatus(status)) = env.body.as_ref() {
             log::debug!(
-                "Received local history status active={} scanned={}",
+                "Received local history status active={} scanned={} total={}",
                 status.active,
-                status.scanned
+                status.scanned,
+                status.total
             );
         }
 
@@ -229,7 +232,16 @@ impl NetworkBus {
                 return self.encode_ack(&env.transport_uid, true);
             }
             Some(envelope::Body::ReplayStatus(status)) => {
-                *self.inner.replay_status.write() = status.clone()
+                if !status.active && status.total > 0 {
+                    self.inner.replay_draining.store(true, Ordering::Release);
+                    let mut draining = status.clone();
+                    draining.active = true;
+                    *self.inner.replay_status.write() = draining;
+                } else {
+                    self.inner.replay_draining.store(false, Ordering::Release);
+                    *self.inner.replay_status.write() = status.clone();
+                }
+                self.wake();
             }
             Some(envelope::Body::Discovery(payload)) => {
                 if let Err(error) = receive_discovery_packet(&payload.packet) {
@@ -298,6 +310,12 @@ impl NetworkBus {
 
     pub fn replay_status(&self) -> ReplayStatus {
         self.inner.replay_status.read().clone()
+    }
+
+    pub fn finish_replay_if_idle(&self, idle: bool) {
+        if idle && self.inner.replay_draining.swap(false, Ordering::AcqRel) {
+            self.inner.replay_status.write().active = false;
+        }
     }
 
     pub fn monitor(&self) -> NetworkMonitor {

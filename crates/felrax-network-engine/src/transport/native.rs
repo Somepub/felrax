@@ -1,11 +1,11 @@
-use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
+use crate::proto::discovery::{discovery_packet, DiscoveryPacket};
 use crate::proto::message::{
-    Envelope, FetchPage, FetchRequest, ReplayCache, envelope, felrax_bus_client::FelraxBusClient,
+    envelope, felrax_bus_client::FelraxBusClient, Envelope, FetchPage, FetchRequest, ReplayCache,
 };
 use anyhow::{Context, Result};
 use prost::Message as _;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt::Write as _,
     path::PathBuf,
     sync::Arc,
@@ -18,6 +18,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
+const FETCH_MAX_BYTES: u32 = 256 * 1024;
 const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
@@ -26,6 +27,7 @@ pub struct HistorySync {
     pub replay: Vec<Envelope>,
     pub cache: ReplayCache,
     pub scanned: usize,
+    pub total: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -112,10 +114,21 @@ pub fn default_replay_cache_store() -> Option<ReplayCacheStore> {
 }
 
 pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
-    envelopes.into_iter().collect()
+    let mut seen = HashSet::new();
+    envelopes
+        .into_iter()
+        .filter(|envelope| seen.insert(envelope.encode_to_vec()))
+        .collect()
 }
 
-pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<HistorySync> {
+pub async fn sync_history<F>(
+    addr: &str,
+    cached: Option<ReplayCache>,
+    mut on_progress: F,
+) -> Result<HistorySync>
+where
+    F: FnMut(usize, u64) + Send,
+{
     let channel = configured_endpoint(format!("http://{addr}"))?
         .connect()
         .await
@@ -124,37 +137,52 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
 
     if let Some(cache) = cached {
         let cached_replay = compact_discovery(cache.snapshot);
-        let mut discovery_snapshot = cached_replay.clone();
+        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay);
         let first = fetch_page(&mut client, cache.cursor, 0, false).await?;
         if first.store_id == cache.store_id {
             let mut replay = Vec::new();
+            let mut replay_seen = HashSet::new();
             let mut scanned = 0;
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
+            let total = high_watermark.saturating_sub(cache.cursor);
             let mut page = first;
             loop {
                 scanned += page.items.len();
-                let page_replay: Vec<_> = history_replay(&page).collect();
-                discovery_snapshot
-                    .extend(page_replay.iter().filter(|env| is_discovery(env)).cloned());
-                replay.extend(page_replay);
-                after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+                on_progress(scanned, total);
+                for envelope in history_replay(&page) {
+                    if is_discovery(&envelope) {
+                        discovery_snapshot.push(envelope);
+                    } else if replay_seen.insert(envelope.encode_to_vec()) {
+                        replay.push(envelope);
+                    }
+                }
+                let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+                if page.has_more && next_after == after {
+                    return Err(anyhow::anyhow!(
+                        "history fetch made no cursor progress at {}",
+                        after
+                    ));
+                }
+                after = next_after;
                 if !page.has_more {
                     break;
                 }
                 page =
                     fetch_page(&mut client, after, high_watermark.saturating_add(1), false).await?;
             }
+            let snapshot = discovery_snapshot.into_vec();
             return Ok(HistorySync {
-                cached_replay,
+                cached_replay: snapshot.clone(),
                 replay,
                 cache: ReplayCache {
                     store_id: page.store_id,
                     cursor: high_watermark,
-                    snapshot: compact_discovery(discovery_snapshot),
+                    snapshot,
                     discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
                 },
                 scanned,
+                total,
             });
         }
         log::info!("server store changed; rebuilding replay cache");
@@ -165,7 +193,8 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
     let mut scanned = 0;
     let mut store_id = String::new();
     let mut high_watermark = 0;
-    let mut discovery_snapshot = Vec::new();
+    let mut discovery_snapshot = DiscoverySnapshot::default();
+    let mut replay_seen = HashSet::new();
     loop {
         let page = fetch_page(&mut client, after, 0, false).await?;
         if store_id.is_empty() {
@@ -173,24 +202,38 @@ pub async fn sync_history(addr: &str, cached: Option<ReplayCache>) -> Result<His
             high_watermark = page.high_watermark;
         }
         scanned += page.items.len();
-        let page_replay: Vec<_> = history_replay(&page).collect();
-        discovery_snapshot.extend(page_replay.iter().filter(|env| is_discovery(env)).cloned());
-        replay.extend(page_replay);
-        after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+        on_progress(scanned, high_watermark);
+        for envelope in history_replay(&page) {
+            if is_discovery(&envelope) {
+                discovery_snapshot.push(envelope);
+            } else if replay_seen.insert(envelope.encode_to_vec()) {
+                replay.push(envelope);
+            }
+        }
+        let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+        if page.has_more && next_after == after {
+            return Err(anyhow::anyhow!(
+                "history fetch made no cursor progress at {}",
+                after
+            ));
+        }
+        after = next_after;
         if !page.has_more {
             break;
         }
     }
+    let snapshot = discovery_snapshot.into_vec();
     Ok(HistorySync {
-        cached_replay: Vec::new(),
+        cached_replay: snapshot.clone(),
         replay,
         cache: ReplayCache {
             store_id,
             cursor: high_watermark,
-            snapshot: compact_discovery(discovery_snapshot),
+            snapshot,
             discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
         },
         scanned,
+        total: high_watermark,
     })
 }
 
@@ -213,30 +256,73 @@ fn is_discovery(envelope: &Envelope) -> bool {
 }
 
 fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
-    let now = unix_seconds();
-    let mut positions = HashMap::new();
-    let mut compact = Vec::new();
-
+    let mut snapshot = DiscoverySnapshot::default();
     for envelope in envelopes {
-        let keys = discovery_snapshot_keys(&envelope, now);
-        if keys.is_empty() {
-            continue;
+        snapshot.push(envelope);
+    }
+    snapshot.into_vec()
+}
+
+struct DiscoverySnapshot {
+    positions: HashMap<String, usize>,
+    entries: Vec<DiscoverySnapshotEntry>,
+}
+
+struct DiscoverySnapshotEntry {
+    envelope: Envelope,
+    active_keys: usize,
+}
+
+impl Default for DiscoverySnapshot {
+    fn default() -> Self {
+        Self {
+            positions: HashMap::new(),
+            entries: Vec::new(),
         }
-        let index = compact.len();
-        for key in keys {
-            positions.insert(key, index);
+    }
+}
+
+impl FromIterator<Envelope> for DiscoverySnapshot {
+    fn from_iter<T: IntoIterator<Item = Envelope>>(iter: T) -> Self {
+        let mut snapshot = Self::default();
+        for envelope in iter {
+            snapshot.push(envelope);
         }
-        compact.push(envelope);
+        snapshot
+    }
+}
+
+impl DiscoverySnapshot {
+    fn from(envelopes: impl IntoIterator<Item = Envelope>) -> Self {
+        envelopes.into_iter().collect()
     }
 
-    let latest = positions
-        .into_values()
-        .collect::<std::collections::HashSet<_>>();
-    compact
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, envelope)| latest.contains(&index).then_some(envelope))
-        .collect()
+    fn push(&mut self, envelope: Envelope) {
+        let keys = discovery_snapshot_keys(&envelope, unix_seconds());
+        if keys.is_empty() {
+            return;
+        }
+        let index = self.entries.len();
+        let mut active_keys = 0;
+        for key in keys {
+            if let Some(previous) = self.positions.insert(key, index) {
+                self.entries[previous].active_keys =
+                    self.entries[previous].active_keys.saturating_sub(1);
+            }
+            active_keys += 1;
+        }
+        self.entries.push(DiscoverySnapshotEntry {
+            envelope,
+            active_keys,
+        });
+    }
+
+    fn into_vec(self) -> Vec<Envelope> {
+        self.entries
+            .into_iter()
+            .filter_map(|entry| (entry.active_keys != 0).then_some(entry.envelope))
+            .collect()
+    }
 }
 
 fn unix_seconds() -> u64 {
@@ -329,7 +415,7 @@ async fn fetch_page(
             before_cursor,
             limit: FETCH_PAGE_SIZE,
             newest_first,
-            max_bytes: 256 * 1024,
+            max_bytes: FETCH_MAX_BYTES,
         }))
         .await?
         .into_inner())
@@ -353,6 +439,10 @@ pub struct TransportClient {
 }
 
 impl TransportClient {
+    pub const fn capabilities() -> crate::transport::TransportCapabilities {
+        crate::transport::TransportCapabilities::history_stream()
+    }
+
     pub async fn start<F, G, H>(
         addr: &str,
         on_event: F,
@@ -519,6 +609,35 @@ mod tests {
         assert_eq!(ordered.len(), 450);
         assert_eq!(ordered[0].transport_uid, b"history-0");
         assert_eq!(ordered[449].transport_uid, b"history-449");
+    }
+
+    #[test]
+    fn replay_deduplicates_exact_echoes_without_dropping_distinct_messages() {
+        let envelope = Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: b"same-id".to_vec(),
+            group_id: vec![7; 16],
+            body: Some(envelope::Body::Mls(MlsPayload {
+                kind: MlsMessageKind::MlsApplication as i32,
+                epoch: 1,
+                message: vec![1, 2, 3],
+            })),
+        };
+        let mut distinct = envelope.clone();
+        if let Some(envelope::Body::Mls(payload)) = distinct.body.as_mut() {
+            payload.message = vec![4, 5, 6];
+        }
+
+        let replay = ordered_replay([envelope.clone(), envelope, distinct]);
+        assert_eq!(replay.len(), 2);
+        let messages: Vec<_> = replay
+            .iter()
+            .filter_map(|envelope| match envelope.body.as_ref() {
+                Some(envelope::Body::Mls(payload)) => Some(payload.message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages, vec![vec![1, 2, 3], vec![4, 5, 6]]);
     }
 
     #[test]

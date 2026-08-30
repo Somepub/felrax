@@ -32,6 +32,10 @@ struct MlsWorkerMetrics {
     processed: AtomicU64,
     failed: AtomicU64,
     coalesced: AtomicU64,
+    deduplicated: AtomicU64,
+    gaps_held: AtomicU64,
+    gaps_recovered: AtomicU64,
+    gaps_expired: AtomicU64,
     last_work_ms: AtomicU64,
 }
 
@@ -42,6 +46,10 @@ impl MlsWorkerMetrics {
             processed: self.processed.load(Ordering::Relaxed),
             failed: self.failed.load(Ordering::Relaxed),
             coalesced: self.coalesced.load(Ordering::Relaxed),
+            deduplicated: self.deduplicated.load(Ordering::Relaxed),
+            gaps_held: self.gaps_held.load(Ordering::Relaxed),
+            gaps_recovered: self.gaps_recovered.load(Ordering::Relaxed),
+            gaps_expired: self.gaps_expired.load(Ordering::Relaxed),
             last_work_ms: self.last_work_ms.load(Ordering::Relaxed),
         }
     }

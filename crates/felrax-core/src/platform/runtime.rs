@@ -20,6 +20,7 @@ use crate::platform::ipc;
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
 use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -65,6 +66,8 @@ pub struct PlatformRuntime {
     pub context: PlatformContextHandle,
     pub dispatcher: Dispatcher,
     pub mls_worker: MlsWorker,
+    pub(crate) history_transients:
+        HashMap<(u8, crate::group::GroupId, String), crate::network::mls_worker::MlsWorkerResult>,
 }
 
 static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
@@ -164,5 +167,6 @@ fn init_platform_with_store(
         context,
         dispatcher,
         mls_worker,
+        history_transients: HashMap::new(),
     })
 }

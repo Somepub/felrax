@@ -46,6 +46,11 @@ pub(crate) fn process_runtime_once(
     let mls_results_remaining = drain_mls_results_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
     platform.dispatcher.flush_local_store();
+    platform.context.network.finish_replay_if_idle(
+        !platform.context.network.has_inbound()
+            && !platform.mls_worker.has_results()
+            && !platform.dispatcher.has_queued(),
+    );
 
     let pli_maintenance_due = {
         let last = *shared.last_pli_maintenance.read();
@@ -142,6 +147,7 @@ pub(crate) fn process_runtime_once(
     update_snapshot(
         shared,
         platform.dispatcher.local_restore_remaining(),
+        platform.dispatcher.local_restore_total(),
         map_wait.as_millis() as u64,
         map_work.as_millis() as u64,
         platform.dispatcher.has_queued(),
@@ -262,6 +268,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 
 fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let dispatcher = platform.dispatcher.handle();
+    let history_active = platform.context.network.replay_status().active;
     let mut results = Vec::with_capacity(MLS_RESULT_DRAIN_BUDGET);
     for _ in 0..MLS_RESULT_DRAIN_BUDGET {
         let Some(result) = platform.mls_worker.try_recv() else {
@@ -319,6 +326,14 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         let Some(key) = key else {
             continue;
         };
+        if history_active {
+            if let Some(result) = results[index].take()
+                && platform.history_transients.insert(key, result).is_some()
+            {
+                coalesced += 1;
+            }
+            continue;
+        }
         if let Some(previous) = latest_transient.insert(key, index) {
             results[previous] = None;
             coalesced += 1;
@@ -326,6 +341,10 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     }
     if coalesced > 0 {
         log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
+    }
+
+    if !history_active {
+        results.extend(platform.history_transients.drain().map(|(_, result)| Some(result)));
     }
 
     for result in results.into_iter().flatten() {
@@ -369,6 +388,7 @@ fn should_dispatch_network(
 fn update_snapshot(
     shared: &RuntimeShared,
     local_restore_remaining: usize,
+    local_restore_total: usize,
     wait_ms: u64,
     work_ms: u64,
     queued: bool,
@@ -380,6 +400,7 @@ fn update_snapshot(
     snapshot.tick = snapshot.tick.saturating_add(1);
     snapshot.last_tick_ms = shared.started_at.elapsed().as_millis();
     snapshot.local_restore_remaining = local_restore_remaining;
+    snapshot.local_restore_total = local_restore_total;
     snapshot.last_wait_ms = wait_ms;
     snapshot.last_work_ms = work_ms;
     snapshot.queued = queued;

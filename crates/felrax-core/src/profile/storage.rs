@@ -272,11 +272,19 @@ impl ProfileStore {
     }
 
     pub fn save(&self) {
-        let profile = self.profile.read();
-
-        let Ok(json) = serde_json::to_string(&*profile) else {
-            return;
+        let (json, group_count, epoch_count) = {
+            let profile = self.profile.read();
+            let Ok(json) = serde_json::to_string(&*profile) else {
+                return;
+            };
+            (
+                json,
+                profile.identity.mls_storage_group_count(),
+                profile.identity.mls_storage_epoch_count(),
+            )
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (group_count, epoch_count);
         #[cfg(not(target_arch = "wasm32"))]
         let json = Zeroizing::new(json);
 
@@ -315,8 +323,8 @@ impl ProfileStore {
                 log::trace!(
                     "queueing profile write ({} bytes, {} group state(s), {} retained epoch blob(s))",
                     json.len(),
-                    profile.identity.mls_storage_group_count(),
-                    profile.identity.mls_storage_epoch_count()
+                    group_count,
+                    epoch_count
                 );
                 super::web_store::queue_save(key, json);
             }

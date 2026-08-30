@@ -62,5 +62,9 @@ pub struct MlsWorkerSnapshot {
     pub processed: u64,
     pub failed: u64,
     pub coalesced: u64,
+    pub deduplicated: u64,
+    pub gaps_held: u64,
+    pub gaps_recovered: u64,
+    pub gaps_expired: u64,
     pub last_work_ms: u64,
 }

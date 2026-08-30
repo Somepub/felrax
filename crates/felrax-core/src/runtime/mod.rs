@@ -37,6 +37,7 @@ pub struct RuntimeSnapshot {
     pub tick: u64,
     pub last_tick_ms: u128,
     pub local_restore_remaining: usize,
+    pub local_restore_total: usize,
     pub last_work_ms: u64,
     pub last_wait_ms: u64,
     pub queued: bool,
