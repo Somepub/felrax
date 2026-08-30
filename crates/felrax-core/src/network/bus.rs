@@ -203,7 +203,9 @@ impl NetworkBus {
             }
         };
 
-        self.inner.monitor.record_inbound(&env, bytes.len(), source);
+        self.inner
+            .monitor
+            .record_inbound(&env, bytes.len(), source.clone());
 
         log::debug!(
             "APP RX message={} group={} type={} env={}B",
@@ -231,6 +233,9 @@ impl NetworkBus {
             }
             Some(envelope::Body::Discovery(payload)) => {
                 if let Err(error) = receive_discovery_packet(&payload.packet) {
+                    self.inner
+                        .monitor
+                        .mark_discarded(&env.transport_uid, "invalid-discovery");
                     log::warn!(
                         "Dropping invalid discovery message={}: {}",
                         short_binary_id(&env.transport_uid),

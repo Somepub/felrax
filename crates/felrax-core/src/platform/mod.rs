@@ -1,6 +1,8 @@
 pub mod gps;
+pub mod gpu;
 pub mod ipc;
 pub mod plugins;
+pub mod power;
 mod runtime;
 pub mod secure_storage;
 pub mod ui_profile;
@@ -23,6 +25,8 @@ pub use runtime::init_platform_wasm;
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::init_platform;
 
+pub use gpu::gpu_percent;
+pub use power::{PowerActivityState, activity_state, battery_percent};
 pub use runtime::{
     PlatformConfig, PlatformContext, PlatformContextHandle, PlatformRuntime, get_platform_context,
     try_get_platform_context,

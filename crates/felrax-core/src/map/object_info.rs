@@ -235,6 +235,18 @@ impl MapObjectInfoStore {
         info.encoded_size = envelope_size;
     }
 
+    pub fn add_group(&mut self, uid: &str, group: GroupId) -> bool {
+        let Some(info) = self.entries.get_mut(uid) else {
+            return false;
+        };
+        if info.groups.contains(&group) {
+            return false;
+        }
+        info.groups.push(group);
+        info.groups.sort_unstable();
+        true
+    }
+
     pub fn get(&self, uid: &str) -> Option<&MapObjectInfo> {
         self.entries.get(uid)
     }

@@ -1,7 +1,7 @@
 use web_time::{Duration, Instant};
 
-const SATELLITE_FIX_TIMEOUT: Duration = Duration::from_secs(15);
-const SATELLITE_RETRY: Duration = Duration::from_secs(30);
+const SATELLITE_SIGNAL_TIMEOUT: Duration = Duration::from_secs(90);
+const SATELLITE_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderPreference {
@@ -37,10 +37,13 @@ pub struct LocationCoordinator {
     preference: ProviderPreference,
     active: Option<ProviderChannel>,
     satellite_available: bool,
+    satellite_signal: bool,
+    satellite_signal_since: Instant,
     network_available: bool,
     active_since: Instant,
     last_fix: Option<Instant>,
     retry_satellite_at: Instant,
+    satellite_timeout: Duration,
 }
 
 impl LocationCoordinator {
@@ -51,10 +54,13 @@ impl LocationCoordinator {
             preference: ProviderPreference::Auto,
             active: None,
             satellite_available: true,
+            satellite_signal: false,
+            satellite_signal_since: now,
             network_available: true,
             active_since: now,
             last_fix: None,
             retry_satellite_at: now,
+            satellite_timeout: SATELLITE_SIGNAL_TIMEOUT,
         }
     }
 
@@ -70,12 +76,20 @@ impl LocationCoordinator {
     pub fn configure_at(
         &mut self,
         enabled: bool,
-        _interval: Duration,
+        interval: Duration,
         preference: ProviderPreference,
         now: Instant,
     ) -> Option<ProviderAction> {
         self.enabled = enabled;
         self.preference = preference;
+        let satellite_timeout = interval + satellite_fallback_backoff(interval);
+        if self.active == Some(ProviderChannel::Satellite)
+            && self.satellite_timeout != satellite_timeout
+        {
+            self.satellite_signal = false;
+            self.satellite_signal_since = now;
+        }
+        self.satellite_timeout = satellite_timeout;
         if !enabled {
             self.active = None;
             self.last_fix = None;
@@ -92,6 +106,10 @@ impl LocationCoordinator {
     pub fn observe_fix_age(&mut self, provider: ProviderChannel, age: Duration) {
         let now = Instant::now();
         self.set_available(provider, true);
+        if provider == ProviderChannel::Satellite {
+            self.satellite_signal = true;
+            self.satellite_signal_since = now;
+        }
         if self.active.is_none() {
             self.active = Some(provider);
             self.active_since = now;
@@ -103,6 +121,10 @@ impl LocationCoordinator {
 
     pub fn observe_fix_at(&mut self, provider: ProviderChannel, now: Instant) {
         self.set_available(provider, true);
+        if provider == ProviderChannel::Satellite {
+            self.satellite_signal = true;
+            self.satellite_signal_since = now;
+        }
         if self.active.is_none() {
             self.active = Some(provider);
             self.active_since = now;
@@ -139,6 +161,18 @@ impl LocationCoordinator {
         None
     }
 
+    pub fn observe_signal(&mut self, provider: ProviderChannel, available: bool) {
+        self.observe_signal_at(provider, available, Instant::now());
+    }
+
+    pub fn observe_signal_at(&mut self, provider: ProviderChannel, available: bool, now: Instant) {
+        if provider != ProviderChannel::Satellite || self.satellite_signal == available {
+            return;
+        }
+        self.satellite_signal = available;
+        self.satellite_signal_since = now;
+    }
+
     pub fn tick(&mut self) -> Option<ProviderAction> {
         self.tick_at(Instant::now())
     }
@@ -149,8 +183,8 @@ impl LocationCoordinator {
         }
         match self.active {
             Some(ProviderChannel::Satellite) => {
-                let last_activity = self.last_fix.unwrap_or(self.active_since);
-                if now.duration_since(last_activity) > SATELLITE_FIX_TIMEOUT
+                if !self.satellite_signal
+                    && now.duration_since(self.satellite_signal_since) >= self.satellite_timeout
                     && self.network_available
                 {
                     self.retry_satellite_at = now + SATELLITE_RETRY;
@@ -191,6 +225,10 @@ impl LocationCoordinator {
         self.active = provider;
         self.active_since = now;
         self.last_fix = None;
+        if provider == Some(ProviderChannel::Satellite) {
+            self.satellite_signal = false;
+            self.satellite_signal_since = now;
+        }
         provider
             .map(ProviderAction::Select)
             .or_else(|| had_active.then_some(ProviderAction::Stop))
@@ -233,6 +271,18 @@ impl LocationCoordinator {
     }
 }
 
+fn satellite_fallback_backoff(interval: Duration) -> Duration {
+    let seconds = interval.as_secs();
+    let backoff = if seconds <= 30 {
+        3 * 60
+    } else if seconds <= 5 * 60 {
+        4 * 60
+    } else {
+        5 * 60
+    };
+    Duration::from_secs(backoff)
+}
+
 impl Default for LocationCoordinator {
     fn default() -> Self {
         Self::new()
@@ -256,13 +306,15 @@ mod tests {
             ),
             Some(ProviderAction::Select(ProviderChannel::Satellite))
         );
+        coordinator.observe_signal_at(ProviderChannel::Satellite, false, start);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(180)), None);
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(16)),
+            coordinator.tick_at(start + Duration::from_secs(181)),
             Some(ProviderAction::Select(ProviderChannel::Network))
         );
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(45)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(240)), None);
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(46)),
+            coordinator.tick_at(start + Duration::from_secs(241)),
             Some(ProviderAction::Select(ProviderChannel::Satellite))
         );
     }
@@ -298,11 +350,8 @@ mod tests {
             ProviderPreference::Auto,
             start,
         );
+        coordinator.observe_signal_at(ProviderChannel::Satellite, true, start);
         coordinator.observe_fix_at(ProviderChannel::Satellite, start + Duration::from_secs(10));
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(25)), None);
-        assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(26)),
-            Some(ProviderAction::Select(ProviderChannel::Network))
-        );
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(120)), None);
     }
 }

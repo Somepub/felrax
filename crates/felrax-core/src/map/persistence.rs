@@ -9,7 +9,10 @@ use prost::Message as _;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -39,8 +42,21 @@ struct CacheState {
     replace_file: bool,
 }
 
+#[derive(Default)]
+struct CacheMetrics {
+    pending: AtomicUsize,
+    last_flush_ms: AtomicU64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct LocalPersistenceSnapshot {
+    pub pending: usize,
+    pub last_flush_ms: u64,
+}
+
 pub struct LocalMapStore {
     state: Arc<RwLock<CacheState>>,
+    metrics: Arc<CacheMetrics>,
     wake: crossbeam_channel::Sender<()>,
     restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
     #[cfg(target_arch = "wasm32")]
@@ -52,6 +68,7 @@ pub struct LocalMapStore {
 impl LocalMapStore {
     pub fn open(directory: Option<PathBuf>, persistent: bool) -> Self {
         let state = Arc::new(RwLock::new(CacheState::default()));
+        let metrics = Arc::new(CacheMetrics::default());
         let (wake, receiver) = crossbeam_channel::bounded(1);
         let (restore_sender, restore) = crossbeam_channel::bounded(1);
 
@@ -62,8 +79,14 @@ impl LocalMapStore {
                 "Local map cache loading in background path={}",
                 path.display()
             );
-            spawn_loader_and_writer(path, state.clone(), receiver, restore_sender);
-            return Self::from_parts(state, wake, restore, persistent);
+            spawn_loader_and_writer(
+                path,
+                state.clone(),
+                metrics.clone(),
+                receiver,
+                restore_sender,
+            );
+            return Self::from_parts(state, metrics, wake, restore, persistent);
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -75,19 +98,20 @@ impl LocalMapStore {
             } else {
                 drop(restore_sender);
             }
-            Self::from_parts(state, wake, restore, persistent)
+            Self::from_parts(state, metrics, wake, restore, persistent)
         }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
             drop(receiver);
             drop(restore_sender);
-            Self::from_parts(state, wake, restore, persistent)
+            Self::from_parts(state, metrics, wake, restore, persistent)
         }
     }
 
     fn from_parts(
         state: Arc<RwLock<CacheState>>,
+        metrics: Arc<CacheMetrics>,
         wake: crossbeam_channel::Sender<()>,
         restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
         persistent: bool,
@@ -96,6 +120,7 @@ impl LocalMapStore {
         let _ = persistent;
         Self {
             state,
+            metrics,
             wake,
             restore,
             #[cfg(target_arch = "wasm32")]
@@ -133,6 +158,7 @@ impl LocalMapStore {
             return;
         }
         *self.dirty_since.lock() = None;
+        let started = web_time::Instant::now();
 
         let upserts = {
             let mut state = self.state.write();
@@ -152,6 +178,10 @@ impl LocalMapStore {
             removed_ids: Vec::new(),
         };
         web_store::queue_save_bytes(WEB_RECORD_ID, batch.encode_to_vec());
+        self.metrics.pending.store(0, Ordering::Relaxed);
+        self.metrics
+            .last_flush_ms
+            .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -174,6 +204,7 @@ impl LocalMapStore {
         state.entries.insert(uid.clone(), info);
         state.removed.remove(&uid);
         state.dirty.insert(uid);
+        self.update_pending(&state);
         drop(state);
         let _ = self.wake.try_send(());
     }
@@ -185,6 +216,7 @@ impl LocalMapStore {
         }
         state.dirty.remove(uid);
         state.removed.insert(uid.to_owned());
+        self.update_pending(&state);
         drop(state);
         let _ = self.wake.try_send(());
     }
@@ -196,9 +228,24 @@ impl LocalMapStore {
         state.dirty.clear();
         state.removed.clear();
         state.replace_file = true;
+        self.update_pending(&state);
         drop(state);
         let _ = self.wake.try_send(());
         removed
+    }
+
+    pub fn persistence_snapshot(&self) -> LocalPersistenceSnapshot {
+        LocalPersistenceSnapshot {
+            pending: self.metrics.pending.load(Ordering::Relaxed),
+            last_flush_ms: self.metrics.last_flush_ms.load(Ordering::Relaxed),
+        }
+    }
+
+    fn update_pending(&self, state: &CacheState) {
+        self.metrics.pending.store(
+            state.dirty.len() + state.removed.len() + usize::from(state.replace_file),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -268,6 +315,7 @@ fn decode_batch(bytes: &[u8]) -> HashMap<String, MapObjectInfo> {
 fn spawn_loader_and_writer(
     path: PathBuf,
     state: Arc<RwLock<CacheState>>,
+    metrics: Arc<CacheMetrics>,
     receiver: crossbeam_channel::Receiver<()>,
     restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
 ) {
@@ -311,11 +359,11 @@ fn spawn_loader_and_writer(
 
             while receiver.recv().is_ok() {
                 while receiver.recv_timeout(Duration::from_millis(150)).is_ok() {}
-                if let Err(error) = flush_changes(&path, &state) {
+                if let Err(error) = flush_changes(&path, &state, &metrics) {
                     log::warn!("Unable to persist local map objects: {error}");
                 }
             }
-            let _ = flush_changes(&path, &state);
+            let _ = flush_changes(&path, &state, &metrics);
         });
 }
 
@@ -333,10 +381,16 @@ fn should_compact(path: &Path, state: &RwLock<CacheState>) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> {
+fn flush_changes(
+    path: &Path,
+    state: &RwLock<CacheState>,
+    metrics: &CacheMetrics,
+) -> Result<(), String> {
+    let started = web_time::Instant::now();
     let (replace_file, batch, current) = {
         let mut state = state.write();
         if !state.replace_file && state.dirty.is_empty() && state.removed.is_empty() {
+            metrics.pending.store(0, Ordering::Relaxed);
             return Ok(());
         }
         let replace_file = std::mem::take(&mut state.replace_file);
@@ -367,6 +421,10 @@ fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> 
             state.write().replace_file = true;
             return Err(error);
         }
+        metrics.pending.store(0, Ordering::Relaxed);
+        metrics
+            .last_flush_ms
+            .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
         return Ok(());
     }
 
@@ -392,6 +450,15 @@ fn flush_changes(path: &Path, state: &RwLock<CacheState>) -> Result<(), String> 
     if length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3)) {
         compact(path, current)?;
     }
+    metrics.pending.store(
+        state.read().dirty.len()
+            + state.read().removed.len()
+            + usize::from(state.read().replace_file),
+        Ordering::Relaxed,
+    );
+    metrics
+        .last_flush_ms
+        .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
     Ok(())
 }
 

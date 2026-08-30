@@ -1,4 +1,4 @@
-use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::Backends};
+use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::PowerPreference};
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
@@ -14,10 +14,15 @@ use galileo::{
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-#[cfg(feature = "hotreload")]
-use std::sync::Arc;
+#[cfg(target_os = "windows")]
+#[unsafe(no_mangle)]
+pub static NvOptimusEnablement: u32 = 1;
+
+#[cfg(target_os = "windows")]
+#[unsafe(no_mangle)]
+pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
 
 fn load_icon() -> IconData {
     let icon_bytes = include_bytes!("../assets/felrax_logo.png");
@@ -121,6 +126,10 @@ fn main() {
     ))
     .init();
 
+    if let Err(error) = ctrlc::set_handler(felrax_egui::request_shutdown) {
+        log::warn!("Unable to install Ctrl+C shutdown handler: {error}");
+    }
+
     #[cfg(feature = "hotreload")]
     dioxus_devtools::connect_subsecond();
 
@@ -186,11 +195,43 @@ fn main() {
         window_size[1]
     );
 
-    match &mut native_options.wgpu_options.wgpu_setup {
-        WgpuSetup::CreateNew(create_new) => {
-            create_new.instance_descriptor.backends = Backends::GL;
+    if let WgpuSetup::CreateNew(create_new) = &mut native_options.wgpu_options.wgpu_setup {
+        create_new.power_preference = PowerPreference::HighPerformance;
+
+        #[cfg(target_os = "windows")]
+        {
+            create_new.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
         }
-        WgpuSetup::Existing(_) => {}
+
+        #[cfg(target_os = "windows")]
+        {
+            create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+                let adapter = adapters
+                    .iter()
+                    .filter(|adapter| {
+                        surface.map_or(true, |surface| {
+                            !surface.get_capabilities(adapter).formats.is_empty()
+                        })
+                    })
+                    .min_by_key(|adapter| match adapter.get_info().device_type {
+                        eframe::wgpu::DeviceType::DiscreteGpu => 0,
+                        eframe::wgpu::DeviceType::IntegratedGpu => 1,
+                        eframe::wgpu::DeviceType::VirtualGpu => 2,
+                        eframe::wgpu::DeviceType::Other => 3,
+                        eframe::wgpu::DeviceType::Cpu => 4,
+                    })
+                    .cloned()
+                    .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
+                let info = adapter.get_info();
+                log::info!(
+                    "Using graphics adapter name={} backend={:?} device_type={:?}",
+                    info.name,
+                    info.backend,
+                    info.device_type
+                );
+                Ok(adapter)
+            }));
+        }
     }
 
     let shared_map = runtime.map();

@@ -190,17 +190,17 @@ impl Dispatcher {
             || !self.network_rx.is_empty()
     }
 
+    pub fn queued_len(&self) -> usize {
+        self.priority_rx.len() + self.interactive_rx.len() + self.network_rx.len()
+    }
+
     pub fn has_local_restore(&self) -> bool {
         self.controller.has_local_restore()
     }
 
     pub fn has_location(&self) -> bool {
-        self.controller
-            .map_state
-            .read()
-            .current_gps
-            .read()
-            .is_some()
+        let state = self.controller.map_state.read();
+        state.current_gps.read().is_some() && !state.is_current_gps_cached()
     }
 
     pub fn poll_local_restore(&mut self) {
@@ -215,8 +215,20 @@ impl Dispatcher {
         self.controller.local_restore_remaining()
     }
 
+    pub fn local_persistence_snapshot(&self) -> crate::map::LocalPersistenceSnapshot {
+        self.controller.local_persistence_snapshot()
+    }
+
     pub fn flush_deferred_network(&mut self) -> usize {
         self.controller.flush_deferred_network()
+    }
+
+    pub fn pli_send_due(&self) -> bool {
+        self.controller.pli_send_due()
+    }
+
+    pub fn flush_pending_pli(&mut self) -> usize {
+        self.controller.flush_pending_pli()
     }
 
     pub fn restore_local_page(
