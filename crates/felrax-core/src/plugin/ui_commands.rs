@@ -109,8 +109,10 @@ impl PluginHost {
             let map_state = self.map_state.read();
             *map_state.current_gps.write() = None;
             map_state.set_current_gps_cached(false);
-            *map_state.location_status.write() =
-                crate::platform::gps::searching_status(settings.location_mode);
+            *map_state.location_status.write() = crate::platform::gps::searching_status_for(
+                settings.location_mode,
+                settings.native_location_platform,
+            );
         }
         if let Some(platform) = try_get_platform_context()
             && let Some(gps) = &platform.gps
@@ -177,6 +179,36 @@ impl PluginHost {
                 "groupNotFound",
                 format!("Group {} does not exist", display_group_id(group_id)),
             ));
+        }
+
+        if let Some(invite_id) = profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+            .and_then(|group| group.members.get(&device_id))
+            .filter(|member| member.status == crate::group::MemberStatus::Pending)
+            .and_then(|member| member.invite_id.as_deref())
+        {
+            match discovery::retry_outbound_invite(invite_id, now_seconds()) {
+                discovery::OutboundInviteRetry::Sent => return Ok(PluginResult::Accepted),
+                discovery::OutboundInviteRetry::Waiting { retry_at } => {
+                    return Err(plugin_error(
+                        "invitePending",
+                        format!(
+                            "invite is still awaiting a decision; retry in {}s",
+                            retry_at.saturating_sub(now_seconds())
+                        ),
+                    ));
+                }
+                discovery::OutboundInviteRetry::Expired
+                | discovery::OutboundInviteRetry::Missing => {
+                    return Err(plugin_error(
+                        "inviteExpired",
+                        "the previous invite expired; remove the pending member before inviting again",
+                    ));
+                }
+            }
         }
         discovery::begin_key_package_request(&profile.identity, device, group_id, now_seconds());
         Ok(PluginResult::Accepted)

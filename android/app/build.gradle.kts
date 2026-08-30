@@ -86,9 +86,13 @@ fun findNdkDir(): File? {
 val repositoryRoot = rootProject.projectDir.parentFile
 val rustProjectDir = rootProject.file("rust")
 val embeddedImeDex = repositoryRoot.resolve("crates/felrax-core/src/platform/ime/classes.dex")
-val arm64RustTarget = repositoryRoot.resolve(
-    "target/aarch64-linux-android"
-)
+val felraxAndroidAbi = System.getenv("FELRAX_ANDROID_ABI") ?: "arm64-v8a"
+val felraxRustTarget = when (felraxAndroidAbi) {
+    "x86_64" -> "x86_64-linux-android"
+    "x86" -> "i686-linux-android"
+    else -> "aarch64-linux-android"
+}
+val felraxRustTargetDir = repositoryRoot.resolve("target/$felraxRustTarget")
 
 fun registerImeDexTask(variant: String) =
     tasks.register<Copy>("prepareImeDex${variant.replaceFirstChar(Char::uppercaseChar)}") {
@@ -112,7 +116,7 @@ fun registerRustTask(
             "cargo",
             "ndk",
             "-t",
-            "arm64-v8a",
+            felraxAndroidAbi,
             "build",
             "-p",
             "felrax-android",
@@ -122,6 +126,12 @@ fun registerRustTask(
         } else {
             args += listOf("--profile", profile)
         }
+        if (System.getenv("FELRAX_STRESS_VISUAL") == "1") {
+            args += listOf("--features", "stress-visual")
+            environment("FELRAX_STRESS_VISUAL_MODE", System.getenv("FELRAX_STRESS_VISUAL_MODE") ?: "stream-burst")
+            environment("FELRAX_STRESS_VISUAL_OBJECTS", System.getenv("FELRAX_STRESS_VISUAL_OBJECTS") ?: "1000")
+            environment("FELRAX_STRESS_VISUAL_SEED", System.getenv("FELRAX_STRESS_VISUAL_SEED") ?: "24301")
+        }
         commandLine(args)
 
         inputs.files(
@@ -129,6 +139,11 @@ fun registerRustTask(
             repositoryRoot.resolve("Cargo.lock"),
             embeddedImeDex,
         )
+        inputs.property("stressVisual", System.getenv("FELRAX_STRESS_VISUAL") ?: "0")
+        inputs.property("androidAbi", felraxAndroidAbi)
+        inputs.property("stressVisualMode", System.getenv("FELRAX_STRESS_VISUAL_MODE") ?: "stream-burst")
+        inputs.property("stressVisualObjects", System.getenv("FELRAX_STRESS_VISUAL_OBJECTS") ?: "1000")
+        inputs.property("stressVisualSeed", System.getenv("FELRAX_STRESS_VISUAL_SEED") ?: "24301")
         inputs.dir(repositoryRoot.resolve("android/rust/src"))
         inputs.files(
             fileTree(repositoryRoot.resolve("crates")) {
@@ -137,14 +152,14 @@ fun registerRustTask(
         )
         inputs.dir(repositoryRoot.resolve("galileo"))
         outputs.file(
-            arm64RustTarget.resolve("$profile/libfelrax_android.so")
+            felraxRustTargetDir.resolve("$profile/libfelrax_android.so")
         )
 
         doLast {
-            val source = arm64RustTarget.resolve("$profile/libfelrax_android.so")
+            val source = felraxRustTargetDir.resolve("$profile/libfelrax_android.so")
             check(source.isFile) { "Rust build did not produce $source" }
 
-            val destinationDir = file("src/main/jniLibs/arm64-v8a")
+            val destinationDir = file("src/main/jniLibs/$felraxAndroidAbi")
             destinationDir.mkdirs()
             source.copyTo(
                 destinationDir.resolve("libfelrax_android.so"),
@@ -176,7 +191,7 @@ fun registerRustTask(
             }
             val runtime = ndkDir.resolve(
                 "toolchains/llvm/prebuilt/$hostTag/sysroot/usr/lib/" +
-                    "aarch64-linux-android/libc++_shared.so"
+                    "$felraxRustTarget/libc++_shared.so"
             )
             check(runtime.isFile) { "NDK runtime was not found: $runtime" }
             runtime.copyTo(

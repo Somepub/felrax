@@ -69,7 +69,7 @@ impl LocationMode {
             Self::Native if cfg!(target_os = "windows") => "Windows location",
             Self::Native => "System location",
             Self::Gnss if cfg!(target_os = "android") => "Android GNSS",
-            Self::Network if cfg!(target_os = "android") => "Android network",
+            Self::Network if cfg!(target_os = "android") => "Android Network",
             Self::Gnss if cfg!(target_os = "linux") => "Linux GPSD",
             Self::Network if cfg!(target_os = "linux") => "Linux location API",
             Self::Gnss => "GNSS",

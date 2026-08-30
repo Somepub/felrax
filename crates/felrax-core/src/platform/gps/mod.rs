@@ -10,11 +10,11 @@ mod windows;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
-mod coordinator;
 mod cache;
+mod coordinator;
 
-pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference};
 pub use cache::LastKnownLocationStore;
+pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference};
 
 use crate::profile::{LocationMode, Settings};
 use parking_lot::RwLock;
@@ -47,7 +47,7 @@ impl LocationProviderKind {
         match self {
             Self::Unknown => "Unknown",
             Self::AndroidGps => "Android GNSS",
-            Self::AndroidNetwork => "Android network",
+            Self::AndroidNetwork => "Android Network",
             Self::WindowsLocation => "Windows location",
             Self::LinuxGpsd => "Linux GPSD",
             Self::LinuxLocationApi => "Linux location API",
@@ -191,9 +191,42 @@ pub type GpsStateHandle = Arc<RwLock<Option<GpsLocation>>>;
 pub type LocationStatusHandle = Arc<RwLock<LocationStatus>>;
 
 pub fn searching_status(mode: LocationMode) -> LocationStatus {
+    searching_status_for(mode, crate::profile::NativeLocationPlatform::default())
+}
+
+pub fn searching_status_for(
+    mode: LocationMode,
+    native_platform: crate::profile::NativeLocationPlatform,
+) -> LocationStatus {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = native_platform;
     let provider = match mode {
         LocationMode::WebNetwork => LocationProviderKind::Browser,
         LocationMode::Manual => LocationProviderKind::Unknown,
+        #[cfg(target_arch = "wasm32")]
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss
+            if native_platform == crate::profile::NativeLocationPlatform::Android =>
+        {
+            LocationProviderKind::AndroidGps
+        }
+        #[cfg(target_arch = "wasm32")]
+        LocationMode::Network
+            if native_platform == crate::profile::NativeLocationPlatform::Android =>
+        {
+            LocationProviderKind::AndroidNetwork
+        }
+        #[cfg(target_arch = "wasm32")]
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss
+            if native_platform == crate::profile::NativeLocationPlatform::Windows =>
+        {
+            LocationProviderKind::WindowsLocation
+        }
+        #[cfg(target_arch = "wasm32")]
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss | LocationMode::Network
+            if native_platform == crate::profile::NativeLocationPlatform::Linux =>
+        {
+            LocationProviderKind::LinuxGpsd
+        }
         #[cfg(target_os = "android")]
         LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
             LocationProviderKind::AndroidGps

@@ -124,6 +124,7 @@ impl SettingsPanel {
                     profile.settings.location_enabled,
                     manual_active,
                     profile.settings.location_mode,
+                    profile.settings.native_location_platform,
                     status.provider,
                     effective_state,
                     status.satellites_visible,
@@ -175,8 +176,14 @@ impl SettingsPanel {
                                 source_width,
                                 !manual_active && profile.settings.location_mode == *mode,
                                 profile.settings.location_enabled,
-                                location_source_title(*mode),
-                                location_source_description(*mode),
+                                location_source_title(
+                                    *mode,
+                                    profile.settings.native_location_platform,
+                                ),
+                                location_source_description(
+                                    *mode,
+                                    profile.settings.native_location_platform,
+                                ),
                                 location_source_badge(*mode),
                             );
                             if clicked {
@@ -750,6 +757,7 @@ fn active_location_card(
     location_enabled: bool,
     manual: bool,
     selected_mode: LocationMode,
+    native_platform: felrax_core::profile::NativeLocationPlatform,
     provider: LocationProviderKind,
     state: LocationFixState,
     satellites_visible: u16,
@@ -781,7 +789,7 @@ fn active_location_card(
     let title = if manual {
         "Manual position"
     } else if provider == LocationProviderKind::Unknown {
-        location_source_title(selected_mode)
+        location_source_title(selected_mode, native_platform)
     } else {
         provider.label()
     };
@@ -1066,7 +1074,9 @@ fn location_option_card(
         rect.left_top() + vec2(12.0, 11.0),
         Align2::LEFT_TOP,
         title,
-        FontId::proportional(if cfg!(target_os = "android") && title.len() > 15 {
+        FontId::proportional(if (cfg!(target_os = "android") || cfg!(target_arch = "wasm32"))
+            && title.chars().count() >= 12
+        {
             10.0
         } else {
             FM
@@ -1111,23 +1121,55 @@ fn location_option_card(
     response.clicked()
 }
 
-fn location_source_title(mode: LocationMode) -> &'static str {
+fn location_source_title(
+    mode: LocationMode,
+    platform: felrax_core::profile::NativeLocationPlatform,
+) -> &'static str {
     match mode {
         LocationMode::Auto => "Automatic",
-        LocationMode::Native if cfg!(target_os = "windows") => "Windows location",
-        LocationMode::Gnss if cfg!(target_os = "android") => "Android GNSS",
-        LocationMode::Gnss if cfg!(target_os = "linux") => "Linux GPSD",
-        LocationMode::Native | LocationMode::Gnss => "Device GPS",
-        LocationMode::Network => "Network",
-        LocationMode::WebNetwork => "Browser",
+        LocationMode::Native
+            if platform == felrax_core::profile::NativeLocationPlatform::Windows =>
+        {
+            "Windows location"
+        }
+        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Android => {
+            "Android GNSS"
+        }
+        LocationMode::Network
+            if platform == felrax_core::profile::NativeLocationPlatform::Android =>
+        {
+            "Android Network"
+        }
+        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Linux => {
+            "Linux GPSD"
+        }
+        LocationMode::Native | LocationMode::Gnss => "Native location",
+        LocationMode::Network => "Network location",
+        LocationMode::WebNetwork => "WebView network",
         LocationMode::Manual => "Manual",
     }
 }
 
-fn location_source_description(mode: LocationMode) -> &'static str {
+fn location_source_description(
+    mode: LocationMode,
+    platform: felrax_core::profile::NativeLocationPlatform,
+) -> &'static str {
     match mode {
         LocationMode::Auto => "Uses the best available signal",
-        LocationMode::Native | LocationMode::Gnss => "Highest outdoor accuracy",
+        LocationMode::Native if platform == felrax_core::profile::NativeLocationPlatform::Windows => {
+            "Windows location services"
+        }
+        LocationMode::Gnss
+            if platform == felrax_core::profile::NativeLocationPlatform::Android =>
+        {
+            "Satellite positioning"
+        }
+        LocationMode::Gnss
+            if platform == felrax_core::profile::NativeLocationPlatform::Linux =>
+        {
+            "GPSD satellite feed"
+        }
+        LocationMode::Native | LocationMode::Gnss => "System location services",
         LocationMode::Network => "Wi-Fi and cellular position",
         LocationMode::WebNetwork => "Browser-provided position",
         LocationMode::Manual => "Keep a fixed chosen position",
@@ -1158,12 +1200,12 @@ fn reporting_rate_title(rate: ReportingRate) -> &'static str {
 
 fn reporting_rate_description(rate: ReportingRate) -> &'static str {
     match rate {
-        ReportingRate::Realtime => "Continuous tactical tracking",
-        ReportingRate::VeryFast => "Near-live team movement",
+        ReportingRate::Realtime => "Continuous tracking",
+        ReportingRate::VeryFast => "Near-live movement",
         ReportingRate::Fast => "Frequent active updates",
-        ReportingRate::Default => "Balanced accuracy and power",
-        ReportingRate::Slow => "Reduced background activity",
-        ReportingRate::BatterySaver => "Lowest power consumption",
+        ReportingRate::Default => "Balanced power",
+        ReportingRate::Slow => "Low power consumption",
+        ReportingRate::BatterySaver => "Lower power consumption",
         ReportingRate::Manual => "Your own interval",
     }
 }

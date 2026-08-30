@@ -1385,7 +1385,21 @@ impl MapController {
                     display_group_id(group_id),
                     request.sender_device_id
                 );
+                let invite_id = request.invite_id.clone();
                 discovery::stage_inbound_invite(request);
+                if let Some((resolved_group_id, accepted)) = discovery::resolved_invite_decision(
+                    &invite_id,
+                    now_ts().seconds.max(0) as u64,
+                ) {
+                    let identity = self.profile.read().identity.clone();
+                    discovery::publish_invite_decision(
+                        &identity,
+                        &invite_id,
+                        resolved_group_id,
+                        accepted,
+                        now_ts().seconds.max(0) as u64,
+                    );
+                }
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,

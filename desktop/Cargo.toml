@@ -12,6 +12,7 @@ hotreload = [
     "dep:dioxus-devtools",
     "felrax-egui/hotreload",
 ]
+stress-visual = ["felrax-core/stress-visual"]
 
 [dependencies]
 felrax-egui = { workspace = true }

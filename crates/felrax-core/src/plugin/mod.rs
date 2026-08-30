@@ -881,7 +881,21 @@ impl PluginHost {
                         "nearby invite owner signature is invalid",
                     ));
                 }
+                let invite_id = request.invite_id.clone();
                 discovery::stage_inbound_invite(request);
+                if let Some((group_id, accepted)) = discovery::resolved_invite_decision(
+                    &invite_id,
+                    time::now_ts().seconds.max(0) as u64,
+                ) {
+                    let identity = self.profile_store.profile().read().identity.clone();
+                    discovery::publish_invite_decision(
+                        &identity,
+                        &invite_id,
+                        group_id,
+                        accepted,
+                        time::now_ts().seconds.max(0) as u64,
+                    );
+                }
                 PluginResult::Accepted
             }
             PluginCommand::ListGroupPresence { id } => {

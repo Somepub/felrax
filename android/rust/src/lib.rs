@@ -8,29 +8,29 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        ime::{init_global, with_ime, AndroidImeContext, AndroidImeEditableHandler},
-        init_platform, jni as platform_jni,
-        plugins::{android as android_plugins, PluginManager},
         PlatformConfig,
+        ime::{AndroidImeContext, AndroidImeEditableHandler, init_global, with_ime},
+        init_platform, jni as platform_jni,
+        plugins::{PluginManager, android as android_plugins},
     },
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiStateHandle};
 use galileo::{
-    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
+    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
 use galileo_egui::InitBuilder;
 use jni::{
-    objects::{JClass, JObject, JString},
-    sys::{jboolean, JNI_FALSE, JNI_TRUE},
     JNIEnv,
+    objects::{JClass, JObject, JString},
+    sys::{JNI_FALSE, JNI_TRUE, jboolean},
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     OnceLock,
+    atomic::{AtomicBool, Ordering},
 };
 use wgpu::Backends;
 
@@ -211,8 +211,11 @@ fn ensure_android_runtime(data_dir: impl AsRef<Path>) -> RuntimeHandle {
 
             let map = create_map(tile_cache_dir);
 
-            RuntimeHost::start(RuntimeOptions::android(), platform, map)
-                .expect("Failed to start Android runtime")
+            let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
+                .expect("Failed to start Android runtime");
+            #[cfg(feature = "stress-visual")]
+            felrax_core::stress::start_visual_workload(&runtime, false);
+            runtime
         })
         .clone()
 }

@@ -99,6 +99,12 @@ impl LocationCoordinator {
         self.select_at(target, now)
     }
 
+    pub fn stop(&mut self) {
+        self.enabled = false;
+        self.active = None;
+        self.last_fix = None;
+    }
+
     pub fn observe_fix(&mut self, provider: ProviderChannel) {
         self.observe_fix_at(provider, Instant::now());
     }

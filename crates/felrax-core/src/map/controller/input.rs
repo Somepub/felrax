@@ -42,6 +42,10 @@ pub enum FeatureInput {
     Add {
         feature: Feature,
     },
+    AddShared {
+        feature: Feature,
+        groups: Vec<GroupId>,
+    },
     AddPlugin {
         feature: Feature,
         owner_plugin_id: String,
@@ -257,6 +261,58 @@ impl MapController {
             }
             Err(err) => {
                 log::error!("Failed to add feature: {}", err);
+                Err(err)
+            }
+        }
+    }
+
+    fn add_feature_shared(
+        &mut self,
+        map: &mut Map,
+        mut feature: Feature,
+        groups: Vec<GroupId>,
+    ) -> Result<ControllerResult, MapError> {
+        normalize_feature_text(&mut feature);
+        let (identity, valid_groups) = {
+            let profile = self.profile.read();
+            let groups = groups
+                .into_iter()
+                .filter(|group| profile.groups.send_group(*group).is_some())
+                .collect::<Vec<_>>();
+            (profile.identity.clone(), groups)
+        };
+        let envelope_size = self.broadcast_feature_added_to(feature.clone(), &valid_groups);
+        let info = MapObjectInfo::feature(
+            feature.clone(),
+            now_ts().seconds.max(0) as u64,
+            identity.uid.clone(),
+            valid_groups.clone(),
+            true,
+            envelope_size,
+        );
+        let feature_uid = feature.uid.clone();
+        let group_names = {
+            let profile = self.profile.read();
+            valid_groups
+                .iter()
+                .filter_map(|id| profile.groups.name_for_id(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match self.receive_feature(map, feature, true) {
+            Ok(result) => {
+                self.map_state.read().object_info.write().upsert(info);
+                self.persist_object(&feature_uid);
+                log::trace!(
+                    "Map object created by stress source=local object={} groups=[{}] sharing={}",
+                    short_id(&feature_uid),
+                    group_names,
+                    if valid_groups.is_empty() { "local" } else { "sent" }
+                );
+                Ok(result)
+            }
+            Err(err) => {
+                log::error!("Failed to add shared feature: {}", err);
                 Err(err)
             }
         }
@@ -487,6 +543,9 @@ impl MapController {
         }
         match event {
             FeatureInput::Add { feature } => self.add_feature(map, feature, None),
+            FeatureInput::AddShared { feature, groups } => {
+                self.add_feature_shared(map, feature, groups)
+            }
             FeatureInput::AddPlugin {
                 feature,
                 owner_plugin_id,

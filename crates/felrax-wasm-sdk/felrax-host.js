@@ -1,6 +1,15 @@
 export function installAndroidFelraxHost(nativeBridge = globalThis.FelraxNative) {
   if (!nativeBridge) return null;
 
+  globalThis.__felraxPowerSnapshot = () => {
+    try {
+      const raw = nativeBridge.powerSnapshot?.();
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
+    }
+  };
+
   let nextRequestId = 0;
   const pending = new Map();
   const subscribers = new Map();
@@ -105,6 +114,14 @@ function createPythonHost(api) {
 }
 
 function createTauriHost(invoke) {
+  globalThis.__felraxPowerCache = globalThis.__felraxPowerCache ?? {};
+  globalThis.__felraxPowerSnapshot = () => globalThis.__felraxPowerCache;
+  const refreshPower = () => invoke("power_snapshot")
+    .then(value => { globalThis.__felraxPowerCache = value ?? {}; })
+    .catch(() => {});
+  refreshPower();
+  globalThis.setInterval(refreshPower, 2_000);
+
   return {
     kind: "tauri",
     persistent: true,
