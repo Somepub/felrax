@@ -1,28 +1,10 @@
-import com.google.protobuf.gradle.*
 import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.api.tasks.Exec
-import org.gradle.api.tasks.Sync
 
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
-    id("com.google.protobuf")
     id("maven-publish")
-}
-
-val protoSrcDir = project.rootDir.resolve("../proto")
-val sharedRuntimeSources = layout.buildDirectory.dir("generated/shared-runtime-sources")
-
-val syncSharedRuntimeSources = tasks.register<Sync>("syncSharedRuntimeSources") {
-    from(rootProject.file("app/src/main/java"))
-    include(
-        "ee/felrax/android/LocationProvider.kt",
-        "ee/felrax/android/Plugin.kt",
-        "ee/felrax/android/PluginDiscovery.kt",
-        "ee/felrax/android/ProfileProtection.kt",
-        "ee/felrax/android/ipc/FelraxBusService.kt",
-    )
-    into(sharedRuntimeSources)
 }
 
 android {
@@ -31,20 +13,12 @@ android {
 
     defaultConfig { minSdk = 24 }
 
-    buildFeatures { aidl = true }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
 
     sourceSets.getByName("main") {
-        java.srcDir(rootProject.file("sdk/src/main/java"))
-        java.srcDir(rootProject.file("runtime/src/main/java"))
-        java.srcDir(sharedRuntimeSources)
-        aidl.srcDir(rootProject.file("sdk/src/main/aidl"))
-        proto { srcDir(protoSrcDir) }
-        jniLibs.srcDir(rootProject.file("app/src/main/jniLibs"))
         assets.srcDir(rootProject.projectDir.resolve("../web/felrax-web/dist"))
     }
 
@@ -53,31 +27,6 @@ android {
     }
 
     publishing { singleVariant("release") { withSourcesJar() } }
-}
-
-protobuf {
-    protoc {
-        artifact = "com.google.protobuf:protoc:4.33.4"
-    }
-    plugins {
-        create("grpc") {
-            artifact = "io.grpc:protoc-gen-grpc-java:1.78.0"
-        }
-    }
-    generateProtoTasks {
-        all().configureEach {
-            builtins {
-                create("java") {
-                    option("lite")
-                }
-            }
-            plugins {
-                create("grpc") {
-                    option("lite")
-                }
-            }
-        }
-    }
 }
 
 afterEvaluate {
@@ -97,12 +46,9 @@ afterEvaluate {
 }
 
 dependencies {
+    api(project(":runtime"))
     api("androidx.core:core-ktx:1.13.1")
     api("androidx.webkit:webkit:1.13.0")
-    api("com.google.protobuf:protobuf-javalite:4.33.4")
-    api("io.grpc:grpc-protobuf-lite:1.78.0")
-    api("io.grpc:grpc-stub:1.78.0")
-    api("io.grpc:grpc-okhttp:1.78.0")
 }
 
 val repositoryDir = rootProject.projectDir.resolve("..")
@@ -113,7 +59,7 @@ val wasmTarget = repositoryDir.resolve(
 )
 
 val buildWasmCanvas = tasks.register<Exec>("buildWasmCanvas") {
-    dependsOn(":app:prepareImeDexDebug")
+    dependsOn(":runtime:prepareImeDex")
     workingDir = repositoryDir
     commandLine(
         "cargo", "build", "-p", "felrax-wasm-sdk",
@@ -180,10 +126,7 @@ tasks.named("preBuild").configure { dependsOn(buildWebCanvas) }
 
 tasks.configureEach {
     when (name) {
-        "preDebugBuild" -> dependsOn(":app:buildRustDebug")
-        "preReleaseBuild" -> dependsOn(":app:buildRustRelease")
-        "compileDebugKotlin", "compileReleaseKotlin" -> dependsOn(syncSharedRuntimeSources)
-        "compileDebugJavaWithJavac", "compileReleaseJavaWithJavac" ->
-            dependsOn(syncSharedRuntimeSources)
+        "preDebugBuild" -> dependsOn(":runtime:buildRustDebug")
+        "preReleaseBuild" -> dependsOn(":runtime:buildRustRelease")
     }
 }

@@ -1,13 +1,39 @@
-# Felrax Android SDK
+# Felrax Android WebView SDK
 
-The public Android integration is one Gradle dependency:
+The public Android WebView integration is one Gradle dependency:
 
 ```kotlin
 implementation("ee.felrax:felrax-android-sdk:1.0.0")
 ```
 
 The protocol, native runtime, network engine, Plugin API and WebView canvas are internal parts of
-that SDK. Applications do not start a Felrax Activity or Felrax service.
+that SDK. Applications do not need to start a Felrax Activity or use the example service.
+
+## Build the local SDK
+
+From the repository root:
+
+```shell
+felrax build android --release
+```
+
+The CLI builds the WebView SDK and publishes the public SDK plus its internal Maven components to
+`android/build/repository`. The same publication can be run directly from `android`:
+
+```shell
+./gradlew :sdk:publishReleasePublicationToFelraxRepository \
+          :runtime:publishReleasePublicationToFelraxRepository \
+          :webview-runtime:publishReleasePublicationToFelraxRepository
+```
+
+A local host can resolve it with:
+
+```kotlin
+repositories { maven { url = uri("../build/repository") } }
+dependencies { implementation("ee.felrax:felrax-android-sdk:1.0.0") }
+```
+
+## Runtime ownership
 
 Start the process runtime from an application component:
 
@@ -34,9 +60,10 @@ class IcpService : Service() {
 }
 ```
 
-Felrax does not create a service, notification or wake lock. The host service is responsible for
-its own foreground notification and for keeping the application process awake when continuous
-screen-off networking is required.
+The SDK does not require the host to use `FelraxRuntimeService`, a notification, or a wake lock.
+The host service owns those lifecycle and background-execution decisions. The supplied generic
+service is available for the example app; a third-party app can instead attach Felrax to its own
+service.
 
 `FelraxTransport` is the only network boundary. It receives complete protobuf envelopes from
 Felrax through `send` and gives complete inbound envelopes back through
@@ -59,11 +86,6 @@ class IcpTransport(private val client: IcpClient) : FelraxTransport {
 }
 ```
 
-The supplied `FelraxRestTransport` is used by the Felrax Android WebView app. The native Felrax
-Android app continues to use its gRPC network plugin. Hosted JavaScript never starts another
-transport; browser-owned transport is available only when the canvas runs in a regular standalone
-browser.
-
 Attach a canvas to the same process runtime:
 
 ```kotlin
@@ -73,18 +95,11 @@ setContentView(felraxView)
 ```
 
 Calling `FelraxWebView.start()` without a handle starts or reuses the process runtime with
-`FelraxRestTransport`. It still does not create a service.
+`FelraxRestTransport`. Hosted JavaScript never starts another transport; browser-owned transport
+is available only when the canvas runs in a regular standalone browser.
 
 Each embedding application uses its own private files and Android Keystore identity. It does not
 share the native Felrax application's profile.
-
-Publish the SDK and its internal Maven components to `android/build/repository` with:
-
-```text
-gradlew :sdk:publishReleasePublicationToFelraxRepository \
-        :runtime:publishReleasePublicationToFelraxRepository \
-        :webview-runtime:publishReleasePublicationToFelraxRepository
-```
 
 JavaScript plugins use the normal Felrax Plugin API:
 

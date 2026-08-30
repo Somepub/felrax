@@ -22,6 +22,7 @@ serde_json = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 base64 = "0.22"
 reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+sysinfo = "0.37"
 
 [target.'cfg(windows)'.dependencies]
 named_pipe = "0.4"

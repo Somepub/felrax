@@ -36,6 +36,14 @@ class FelraxRuntimeHandle internal constructor(
     fun transportStatuses(): List<FelraxTransportStatus> =
         transports.values.map(FelraxTransportBinding::status).sortedBy(FelraxTransportStatus::id)
 
+    fun startLocation() {
+        ee.felrax.android.LocationProvider.startFromContext(applicationContext)
+    }
+
+    fun stopLocation() {
+        ee.felrax.android.LocationProvider.stop()
+    }
+
     fun stop() {
         transports.values.toList().forEach(FelraxTransportBinding::close)
         transports.clear()
@@ -80,5 +88,12 @@ object FelraxRuntime {
 
     @JvmStatic
     fun current(): FelraxRuntimeHandle? = handle?.takeIf { isRunning }
+
+    @JvmStatic
+    @Synchronized
+    fun stop() {
+        handle?.close()
+        handle = null
+    }
 
 }

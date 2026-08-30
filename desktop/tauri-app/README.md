@@ -14,4 +14,11 @@ Start its development network plugin with:
 felrax plugin --webview
 ```
 
-The reusable Tauri host integration lives in `crates/felrax-tauri-runtime`.
+The Tauri host is intentionally thin: its runtime, REST transport, profile, plugin bridge and
+power snapshot come from `crates/felrax-desktop-sdk`. `src-tauri/build.rs` links the SDK's real
+`felrax_desktop_sdk.dll`/`libfelrax_desktop_sdk.so` artifact and stages the runtime library next
+to the executable. The CLI builds the SDK before launching Tauri; direct Cargo builds require
+`cargo build -p felrax-desktop-sdk` first.
+
+This is the same C ABI boundary available to third-party native hosts. Tauri does not link the
+SDK as a Rust path dependency and does not maintain a second Felrax runtime implementation.

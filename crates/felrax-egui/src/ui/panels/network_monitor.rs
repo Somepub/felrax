@@ -21,8 +21,8 @@ use felrax_core::{
     },
     plugin::PluginCommand,
     profile::ProfileStoreHandle,
-    time::format_timestamp_local_millis,
     text::ellipsize,
+    time::format_timestamp_local_millis,
 };
 use parking_lot::Mutex;
 use std::{
@@ -179,7 +179,8 @@ impl NetworkMonitorPanel {
         let source = *self.source_filter.lock();
         let query = self.query.lock().clone();
         let chrome_visible = *self.chrome_visible.lock();
-        let filtered_totals = visible_totals(&snapshot.events, direction, kind, source, &query, &groups);
+        let filtered_totals =
+            visible_totals(&snapshot.events, direction, kind, source, &query, &groups);
         let subtitle = format!(
             "{} · {} events · MLS q{} · {} ms · {} errors",
             if paused { "PAUSED" } else { "LIVE" },
@@ -360,10 +361,16 @@ impl NetworkMonitorPanel {
                     *source = SourceFilter::Stream;
                     *self.page.lock() = 0;
                 });
-                source_button(ui, theme, "HISTORY", *source == SourceFilter::History, || {
-                    *source = SourceFilter::History;
-                    *self.page.lock() = 0;
-                });
+                source_button(
+                    ui,
+                    theme,
+                    "HISTORY",
+                    *source == SourceFilter::History,
+                    || {
+                        *source = SourceFilter::History;
+                        *self.page.lock() = 0;
+                    },
+                );
                 source_button(ui, theme, "CACHE", *source == SourceFilter::Cache, || {
                     *source = SourceFilter::Cache;
                     *self.page.lock() = 0;
@@ -764,12 +771,7 @@ fn show_event_row(
     } else {
         direction_color(theme, event.direction)
     };
-    paint_icon_box(
-        ui,
-        rect,
-        event_icon(event),
-        direction_color,
-    );
+    paint_icon_box(ui, rect, event_icon(event), direction_color);
 
     let text_left = rect.left() + 48.0;
     let text_right = rect.right() - 28.0;
@@ -1043,10 +1045,22 @@ fn event_visible(
     };
     let source_matches = match source {
         SourceFilter::All => true,
-        SourceFilter::Stream => event.direction == NetworkDirection::Inbound && event.source == NetworkIngressSource::Stream,
-        SourceFilter::History => event.direction == NetworkDirection::Inbound && event.source == NetworkIngressSource::History,
-        SourceFilter::Cache => event.direction == NetworkDirection::Inbound && event.source == NetworkIngressSource::Cache,
-        SourceFilter::Control => event.direction == NetworkDirection::Inbound && event.source == NetworkIngressSource::Control,
+        SourceFilter::Stream => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::Stream
+        }
+        SourceFilter::History => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::History
+        }
+        SourceFilter::Cache => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::Cache
+        }
+        SourceFilter::Control => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::Control
+        }
     };
     if !direction_matches || !kind_matches || !source_matches {
         return false;

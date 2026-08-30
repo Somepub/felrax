@@ -1,0 +1,26 @@
+# Felrax Android runtime
+
+This library owns the reusable Android host runtime. It contains the JNI entry points,
+Android location adapter, profile protection, plugin discovery, and bus service used by both
+the native Felrax application and WebView hosts.
+
+Host applications own their lifecycle. They decide whether the runtime is attached to a
+foreground service, an existing application service, or only the foreground UI:
+
+```kotlin
+val runtime = FelraxRuntime.start(
+    applicationContext,
+    FelraxConfig(FelraxRestTransport("https://felrax.example.com")),
+)
+```
+
+`android/app` contains only the native Felrax application UI and its optional services.
+`android/webview-runtime` contains only the WebView canvas and JavaScript bridge; it depends on
+this library instead of copying Android application sources.
+
+The public WebView SDK is published locally by `felrax build android --release` (or the Gradle
+publication tasks in `android/webview-runtime/README.md`). Hosts consume one dependency,
+`ee.felrax:felrax-android-sdk:1.0.0`; the runtime AAR and Plugin API are resolved transitively.
+Hosts that keep location running while the app is backgrounded must request the location and
+notification permissions required by their Android target, including background location where
+the platform requires it.

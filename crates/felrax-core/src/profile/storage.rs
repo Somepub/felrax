@@ -73,10 +73,7 @@ impl ProfileStore {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
-        log::debug!(
-            "ProfileStore::load: reading {}",
-            protected_path.display()
-        );
+        log::debug!("ProfileStore::load: reading {}", protected_path.display());
         let (mut profile, writable) = match fs::read(&protected_path) {
             Ok(protected) => {
                 log::debug!(

@@ -436,6 +436,9 @@ struct JImeView {
 impl JImeView {
     pub fn from<'a>(env: &mut JNIEnv<'a>, activity: &JObject<'a>) -> anyhow::Result<Self> {
         log::trace!("JImeView::from");
+        if !env.is_instance_of(activity, "android/app/Activity")? {
+            anyhow::bail!("Android IME requires an Activity JNI object");
+        }
         let jni = JImeViewJni::load(env)?;
 
         let object = unsafe {
@@ -443,7 +446,7 @@ impl JImeView {
                 &jni.class,
                 jni.m_from,
                 ReturnType::Object,
-                &[JValue::from(&activity).as_jni()],
+                &[JValue::Object(activity).as_jni()],
             )?
         };
 

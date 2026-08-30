@@ -20,6 +20,7 @@ import android.view.WindowInsets
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
+import ee.felrax.runtime.FelraxRuntimeService
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -472,7 +473,10 @@ class FelraxActivity : NativeActivity() {
         try {
             ContextCompat.startForegroundService(
                 this,
-                Intent(this, FelraxLocationService::class.java),
+                Intent(this, FelraxRuntimeService::class.java).putExtra(
+                    FelraxRuntimeService.EXTRA_KILL_PROCESS,
+                    true,
+                ),
             )
             requestBatteryExemptionOnce()
         } catch (t: Throwable) {

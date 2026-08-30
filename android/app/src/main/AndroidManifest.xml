@@ -102,13 +102,6 @@
         </service>
 
         <service
-            android:name=".FelraxLocationService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="location"
-        />
-
-        <service
             android:name=".FelraxTaskWatchService"
             android:enabled="true"
             android:exported="false"

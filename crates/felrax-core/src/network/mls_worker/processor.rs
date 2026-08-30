@@ -151,10 +151,9 @@ impl MlsProcessor {
                 break;
             };
             if pending.queued_at.elapsed() >= PENDING_GAP_TTL {
-                self.network.monitor().mark_discarded(
-                    &pending.envelope.transport_uid,
-                    "mls-gap-timeout",
-                );
+                self.network
+                    .monitor()
+                    .mark_discarded(&pending.envelope.transport_uid, "mls-gap-timeout");
                 metrics.gaps_expired.fetch_add(1, Ordering::Relaxed);
                 log::warn!(
                     "MLS gap recovery expired message={} after {}s; group resynchronization is required",
@@ -242,10 +241,7 @@ impl MlsProcessor {
     }
 
     fn accept_transport_uid(&mut self, transport_uid: &[u8]) -> bool {
-        if !self
-            .seen_transport_uids
-            .insert(transport_uid.to_vec())
-        {
+        if !self.seen_transport_uids.insert(transport_uid.to_vec()) {
             return false;
         }
         self.seen_transport_order.push_back(transport_uid.to_vec());
@@ -647,10 +643,8 @@ mod tests {
 
     #[test]
     fn inbound_transport_uid_is_accepted_once() {
-        let directory = std::env::temp_dir().join(format!(
-            "felrax-mls-dedup-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("felrax-mls-dedup-{}", uuid::Uuid::new_v4()));
         let profile_store = load_profile_store(directory);
         let mut processor = MlsProcessor::new(profile_store, Arc::new(NetworkBus::new()));
 

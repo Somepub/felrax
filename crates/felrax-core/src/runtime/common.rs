@@ -105,7 +105,8 @@ pub(crate) fn process_runtime_once(
                 LOCAL_RESTORE_BUDGET,
                 MAP_LOCK_WORK_BUDGET,
             )?);
-            let restored = restore_before.saturating_sub(platform.dispatcher.local_restore_remaining());
+            let restored =
+                restore_before.saturating_sub(platform.dispatcher.local_restore_remaining());
             platform
                 .context
                 .network
@@ -344,7 +345,12 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     }
 
     if !history_active {
-        results.extend(platform.history_transients.drain().map(|(_, result)| Some(result)));
+        results.extend(
+            platform
+                .history_transients
+                .drain()
+                .map(|(_, result)| Some(result)),
+        );
     }
 
     for result in results.into_iter().flatten() {

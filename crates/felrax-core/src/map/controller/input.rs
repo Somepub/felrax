@@ -307,7 +307,11 @@ impl MapController {
                     "Map object created by stress source=local object={} groups=[{}] sharing={}",
                     short_id(&feature_uid),
                     group_names,
-                    if valid_groups.is_empty() { "local" } else { "sent" }
+                    if valid_groups.is_empty() {
+                        "local"
+                    } else {
+                        "sent"
+                    }
                 );
                 Ok(result)
             }

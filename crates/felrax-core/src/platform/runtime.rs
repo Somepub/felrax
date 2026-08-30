@@ -19,8 +19,8 @@ use crate::platform::ipc;
 #[cfg(target_arch = "wasm32")]
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
-use std::sync::{Arc, OnceLock};
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -86,10 +86,8 @@ pub fn init_platform(
     config: PlatformConfig,
 ) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store(profile_dir);
-    let last_known_location = LastKnownLocationStore::open(
-        profile_store.data_dir(),
-        profile_store.is_persistent(),
-    );
+    let last_known_location =
+        LastKnownLocationStore::open(profile_store.data_dir(), profile_store.is_persistent());
 
     init_platform_with_store(profile_store, config, last_known_location)
 }
@@ -97,9 +95,10 @@ pub fn init_platform(
 #[cfg(target_arch = "wasm32")]
 pub async fn init_platform_wasm(config: PlatformConfig) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store_wasm("felrax.profile", config.wasm_storage).await;
-    let last_known_location = LastKnownLocationStore::open_wasm(
-        !matches!(config.wasm_storage, WasmProfileStorage::Memory),
-    )
+    let last_known_location = LastKnownLocationStore::open_wasm(!matches!(
+        config.wasm_storage,
+        WasmProfileStorage::Memory
+    ))
     .await;
 
     init_platform_with_store(profile_store, config, last_known_location)

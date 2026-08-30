@@ -28,6 +28,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":webview-runtime"))
+    implementation("ee.felrax:felrax-android-sdk:1.0.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
 }

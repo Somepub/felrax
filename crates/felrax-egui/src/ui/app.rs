@@ -594,7 +594,10 @@ impl FelraxUi {
             } else {
                 format!("Syncing map history · {} scanned", replay.scanned)
             };
-            (Some(text), (replay.total > 0).then_some((replay.scanned, replay.total)))
+            (
+                Some(text),
+                (replay.total > 0).then_some((replay.scanned, replay.total)),
+            )
         } else if runtime_snapshot.local_restore_remaining > 0 {
             (
                 Some(format!(

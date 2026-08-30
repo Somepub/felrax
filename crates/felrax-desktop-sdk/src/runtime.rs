@@ -1,3 +1,4 @@
+use crate::rest_transport::RestTransport;
 use crate::{
     DesktopTransport, HostTransport, HostTransportHandle, transport::DesktopTransportBinding,
 };
@@ -16,6 +17,9 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use sysinfo::{Pid, ProcessesToUpdate, System};
+
+static POWER_SYSTEM: std::sync::OnceLock<Mutex<System>> = std::sync::OnceLock::new();
 
 pub struct DesktopRuntimeConfig {
     pub data_dir: PathBuf,
@@ -115,6 +119,10 @@ impl DesktopRuntime {
         Ok(())
     }
 
+    pub fn attach_rest_transport(&self, endpoint: impl Into<String>) -> Result<(), String> {
+        self.attach_transport(Box::new(RestTransport::new(endpoint)?))
+    }
+
     pub fn attach_host_transport(&self, transport_id: impl Into<String>) -> Result<(), String> {
         let (transport, handle) = HostTransport::new(transport_id);
         let binding = DesktopTransportBinding::start(
@@ -173,6 +181,25 @@ impl DesktopRuntime {
             .context()
             .network
             .report_replay_status(active, scanned, total);
+    }
+
+    pub fn power_snapshot(&self) -> serde_json::Value {
+        let system = POWER_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+        let mut system = system.lock();
+        let pid = Pid::from_u32(std::process::id());
+        system.refresh_cpu_usage();
+        system.refresh_memory();
+        system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
+        let cpu = system
+            .process(pid)
+            .map(|process| process.cpu_usage().clamp(0.0, 100.0));
+        let memory = system.process(pid).map(|process| process.memory());
+        serde_json::json!({
+            "cpuPercent": cpu,
+            "memoryBytes": memory,
+            "batteryPercent": felrax_core::platform::battery_percent(),
+            "activity": felrax_core::platform::activity_state().label(),
+        })
     }
 }
 
@@ -439,6 +466,36 @@ pub unsafe extern "C" fn felrax_runtime_wait_event(
         .wait_event(session_id, Duration::from_millis(timeout_ms.min(30_000)))
         .map(FelraxBuffer::from_vec)
         .unwrap_or_else(FelraxBuffer::empty)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_attach_rest_transport(
+    runtime: *mut DesktopRuntime,
+    endpoint: *const c_char,
+) -> bool {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        let endpoint = unsafe { required_string(endpoint, "endpoint") }?;
+        runtime.attach_rest_transport(endpoint)
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            set_last_error(error);
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_power_snapshot(
+    runtime: *mut DesktopRuntime,
+) -> FelraxBuffer {
+    let Some(runtime) = (unsafe { runtime.as_ref() }) else {
+        set_last_error("runtime is required");
+        return FelraxBuffer::empty();
+    };
+    FelraxBuffer::from_vec(runtime.power_snapshot().to_string().into_bytes())
 }
 
 #[unsafe(no_mangle)]

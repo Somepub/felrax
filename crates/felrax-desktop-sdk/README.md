@@ -14,6 +14,11 @@ The same library supports both integration directions:
 - `felrax_runtime_*` embeds and owns a Felrax runtime inside a third-party desktop application.
 - `felrax_client_*` and `felrax_plugin_*` connect an external native plugin to a running Felrax host.
 
+The Tauri WebView example links this library through the C ABI at build time. Its `build.rs`
+stages the platform library and import library, while `felrax start --webview` builds the SDK
+before starting Tauri. A host that already manages native libraries can link the same artifacts
+directly instead.
+
 Tauri is an adapter over this SDK and does not contain a separate Felrax runtime.
 
 Rust hosts can supply a `DesktopTransport` through `DesktopRuntimeConfig::transport`. The native
