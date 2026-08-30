@@ -718,7 +718,7 @@ mod tests {
             let envelope =
                 EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 0, encrypted);
             let size = envelope.encoded_len();
-            eprintln!("radio packet {name}: {size} bytes");
+            log::debug!("radio packet {name}: {size} bytes");
             assert!(
                 size <= RADIO_PACKET_BUDGET,
                 "{name} envelope is {size} bytes (budget {RADIO_PACKET_BUDGET})",

@@ -181,6 +181,7 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
         apply_identity_and_groups(&state.profile, &snapshot);
         apply_chats(&state.map_state, snapshot.chats);
         if let Some(platform) = try_get_platform_context() {
+            platform.profile_store.mark_hosted_ready();
             apply_hosted_location_settings(state, &location_settings);
             apply_hosted_location(
                 state,

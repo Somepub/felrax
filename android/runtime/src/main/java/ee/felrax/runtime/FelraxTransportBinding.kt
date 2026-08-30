@@ -56,6 +56,19 @@ internal class FelraxTransportBinding(
                 Log.w(TAG, "Transport disconnected id=${transport.id} detail=${detail ?: "none"}")
             }
         }
+
+        override fun replayStatus(active: Boolean, scanned: Long, total: Long) {
+            check(this@FelraxTransportBinding.active.get()) {
+                "Felrax transport ${transport.id} is not active"
+            }
+            request(
+                "reportReplayStatus",
+                JSONObject()
+                    .put("active", active)
+                    .put("scanned", scanned)
+                    .put("total", total),
+            )
+        }
     }
 
     fun start() {

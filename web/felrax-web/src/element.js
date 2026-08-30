@@ -41,7 +41,12 @@ class FelraxMapElement extends HTMLElement {
       this.getAttribute("wasm_url") || this.getAttribute("wasm-url") || undefined;
     connectRuntime({ wasmUrl })
       .then(runtime => {
+        if (!this._started) {
+          runtime.close();
+          return;
+        }
         status.remove();
+        this._runtime = runtime;
         globalThis.felraxRuntime = runtime;
         globalThis.dispatchEvent(
           new CustomEvent("felrax-runtime-ready", { detail: runtime }),
@@ -58,6 +63,18 @@ class FelraxMapElement extends HTMLElement {
           new CustomEvent("felrax-error", { detail: error, bubbles: true }),
         );
       });
+  }
+
+  disconnectedCallback() {
+    this._started = false;
+
+    if (globalThis.felraxRuntime === this._runtime) {
+      globalThis.felraxRuntime = null;
+    }
+
+    const runtime = this._runtime;
+    this._runtime = null;
+    runtime?.close();
   }
 }
 

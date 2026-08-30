@@ -16,8 +16,25 @@ use galileo_egui::InitBuilder;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
+thread_local! {
+    static RUNTIME_GENERATION: std::cell::Cell<u64> = std::cell::Cell::new(0);
+}
+
+fn next_runtime_generation() -> u64 {
+    RUNTIME_GENERATION.with(|generation| {
+        let next = generation.get() + 1;
+        generation.set(next);
+        next
+    })
+}
+
+fn is_current_runtime_generation(generation: u64) -> bool {
+    RUNTIME_GENERATION.with(|current| current.get() == generation)
+}
+
 fn start_runtime_loop(
     runtime: WasmRuntime,
+    generation: u64,
     forwarded_features: Option<crossbeam_channel::Receiver<felrax_core::map::FeatureInput>>,
     forwarded_commands: Option<crossbeam_channel::Receiver<felrax_core::plugin::PluginCommand>>,
 ) {
@@ -33,6 +50,10 @@ fn start_runtime_loop(
     let commands_for_loop = forwarded_commands.clone();
 
     let closure = Closure::wrap(Box::new(move || {
+        if !is_current_runtime_generation(generation) {
+            return;
+        }
+
         runtime_for_loop.borrow_mut().tick();
         if let Some(receiver) = forwarded_for_loop.as_ref() {
             while let Ok(event) = receiver.try_recv() {
@@ -47,6 +68,10 @@ fn start_runtime_loop(
                     log::error!("Unable to forward hosted UI command: {error:?}");
                 }
             }
+        }
+
+        if !is_current_runtime_generation(generation) {
+            return;
         }
 
         if let Some(callback) = callback_for_loop.borrow().as_ref() {
@@ -203,7 +228,8 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
     let menu_state = UiStateHandle::default();
     let handle_for_app = handle.clone();
 
-    start_runtime_loop(runtime, forwarded_features, forwarded_commands);
+    let generation = next_runtime_generation();
+    start_runtime_loop(runtime, generation, forwarded_features, forwarded_commands);
 
     let web_options = eframe::WebOptions::default();
 

@@ -224,6 +224,11 @@ pub enum PluginCommand {
         data_base64: String,
         source: NetworkIngressSource,
     },
+    ReportReplayStatus {
+        active: bool,
+        scanned: u64,
+        total: u64,
+    },
     Heartbeat,
     Disconnect,
 }
