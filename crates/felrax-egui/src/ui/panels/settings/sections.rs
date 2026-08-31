@@ -8,11 +8,12 @@ impl SettingsPanel {
         ui: &mut Ui,
         theme: UiTheme,
         clear_local_objects_clicked: &mut bool,
-    ) {
+    ) -> Option<TileCacheLimit> {
         let mut changed = false;
         let mut open_sections = self.open_sections;
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
+        let previous_tile_cache_limit = profile.settings.tile_cache_limit;
 
         let callsign_draft = &mut self.callsign_draft;
         let mut callsign_saved = false;
@@ -459,6 +460,13 @@ impl SettingsPanel {
                     });
                     ui.add_space(S8);
                 }
+
+                ui.add_space(S4);
+                changed |= tile_cache_limit_card(
+                    ui,
+                    theme,
+                    &mut profile.settings.tile_cache_limit,
+                );
             },
         );
 
@@ -557,18 +565,67 @@ impl SettingsPanel {
                 self.profile_store
                     .forward_hosted_command(PluginCommand::UpdateUiProfile {
                         callsign,
-                        settings: location_settings,
+                        settings: location_settings.clone(),
                         map_camera,
                     });
                 self.open_sections = open_sections;
-                return;
+                return (location_settings.tile_cache_limit != previous_tile_cache_limit)
+                    .then_some(location_settings.tile_cache_limit);
             }
             self.apply_location_settings(&location_settings);
 
             self.profile_store.save();
+            return (location_settings.tile_cache_limit != previous_tile_cache_limit)
+                .then_some(location_settings.tile_cache_limit);
         }
         self.open_sections = open_sections;
+        None
     }
+}
+
+fn tile_cache_limit_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    value: &mut TileCacheLimit,
+) -> bool {
+    let before = *value;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+    ui.painter().rect(
+        rect,
+        R8,
+        theme.card,
+        Stroke::new(SW, theme.primary_soft),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 11.0),
+        Align2::LEFT_TOP,
+        "Tile cache",
+        FontId::proportional(FM),
+        theme.text,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 35.0),
+        Align2::LEFT_TOP,
+        "Limit decoded map tile memory",
+        FontId::proportional(9.0),
+        theme.text_muted,
+    );
+    let combo_rect = Rect::from_min_size(
+        pos2(rect.right() - 132.0, rect.top() + 18.0),
+        vec2(120.0, 28.0),
+    );
+    ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(combo_rect), |ui| {
+        ComboBox::from_id_salt("settings_tile_cache_limit")
+            .selected_text(value.label())
+            .width(112.0)
+            .show_ui(ui, |ui| {
+                for limit in TileCacheLimit::ALL {
+                    ui.selectable_value(value, *limit, limit.label());
+                }
+            });
+    });
+    *value != before
 }
 
 fn setting_toggle_card(

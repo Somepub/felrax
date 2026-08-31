@@ -20,6 +20,7 @@ class FelraxRuntimeConnection internal constructor(
     private val handler = Handler(Looper.getMainLooper())
     private var bound = false
     private var closed = false
+    private var retryAttempt = 0
     private val retry = Runnable { bind() }
 
     @Synchronized
@@ -37,6 +38,7 @@ class FelraxRuntimeConnection internal constructor(
     override fun onServiceConnected(name: ComponentName, service: IBinder) {
         if (closed) return
         try {
+            retryAttempt = 0
             onConnected(FelraxRuntimeClient(IFelraxRuntime.Stub.asInterface(service)))
         } catch (error: Throwable) {
             onError(error)
@@ -70,7 +72,10 @@ class FelraxRuntimeConnection internal constructor(
     private fun scheduleRetry() {
         if (!closed) {
             handler.removeCallbacks(retry)
-            handler.postDelayed(retry, 1_000)
+            val attempt = retryAttempt.coerceAtMost(5)
+            val delay = (1_000L shl attempt).coerceAtMost(30_000L)
+            retryAttempt = (retryAttempt + 1).coerceAtMost(6)
+            handler.postDelayed(retry, delay)
         }
     }
 
@@ -85,6 +90,7 @@ class FelraxRuntimeConnection internal constructor(
     override fun close() {
         if (closed) return
         closed = true
+        retryAttempt = 0
         handler.removeCallbacks(retry)
         releaseBinding()
     }

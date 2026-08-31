@@ -69,7 +69,7 @@ class FelraxLauncherActivity : Activity() {
 
     companion object {
         private const val TAG = "felrax_launcher"
-        private const val PROCESS_EXIT_TIMEOUT_MS = 1_500L
+        private const val PROCESS_EXIT_TIMEOUT_MS = 5_000L
         private const val PROCESS_EXIT_POLL_MS = 25L
     }
 }

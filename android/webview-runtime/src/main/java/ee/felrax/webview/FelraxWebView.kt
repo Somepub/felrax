@@ -245,6 +245,17 @@ class FelraxWebView @JvmOverloads constructor(
         )
     }
 
+    fun pause() {
+        webView.onPause()
+    }
+
+    fun resume() {
+        webView.onResume()
+        if (started && pageLoaded) {
+            webView.post { webView.evaluateJavascript("window.dispatchEvent(new Event('pageshow'))", null) }
+        }
+    }
+
     override fun close() {
         busConnection?.close()
         busConnection = null

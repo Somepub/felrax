@@ -17,8 +17,8 @@ use crate::{
     },
 };
 use eframe::egui::{
-    Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 use form::*;
 use local::*;
@@ -284,6 +284,19 @@ enum TileSelection {
     Local(LocalTileSource),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn format_cache_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 pub struct TileSwitch<'a, F, L>
 where
     F: FnMut(BaseTile),
@@ -292,6 +305,7 @@ where
     pub menu_state: UiStateHandle,
     pub current: BaseTile,
     pub current_local: Option<&'a str>,
+    pub tile_cache_dir: Option<std::path::PathBuf>,
     pub on_change: F,
     pub on_local_change: L,
 }
@@ -388,6 +402,7 @@ where
         source: TileSource,
     ) -> Option<TileSelection> {
         let selected_tile_id = Id::new("tiles_panel_selected_tile");
+        let cache_label = self.cache_usage_label(ui);
 
         let selected_tile: BaseTile = ui
             .ctx()
@@ -399,6 +414,7 @@ where
                     ui,
                     theme,
                     self.current_local.is_none().then_some(selected_tile),
+                    cache_label.as_deref(),
                 )
                 .map(TileSelection::Online),
             TileSource::Local => self.show_local(ui, theme).map(TileSelection::Local),
@@ -412,15 +428,68 @@ where
         selected
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cache_usage_label(&self, ui: &mut Ui) -> Option<String> {
+        let path = self.tile_cache_dir.as_ref()?;
+        let now = ui.input(|input| input.time);
+        let cached = ui.ctx().data(|data| {
+            data.get_temp::<(f64, crate::map::TileCacheStats)>(Id::new(
+                "tiles_panel_cache_stats",
+            ))
+        });
+        let pending = ui.ctx().data(|data| {
+            data.get_temp::<bool>(Id::new("tiles_panel_cache_stats_pending"))
+                .unwrap_or(false)
+        });
+        if cached.is_none_or(|(at, _)| now - at > 2.0) && !pending {
+            let path = path.clone();
+            let ctx = ui.ctx().clone();
+            ctx.data_mut(|data| {
+                data.insert_temp(Id::new("tiles_panel_cache_stats_pending"), true);
+            });
+            std::thread::spawn(move || {
+                let stats = crate::map::tile_cache_stats(&path);
+                ctx.data_mut(|data| {
+                    data.insert_temp(Id::new("tiles_panel_cache_stats"), (now, stats));
+                    data.insert_temp(Id::new("tiles_panel_cache_stats_pending"), false);
+                });
+                ctx.request_repaint();
+            });
+        }
+        let stats = cached
+            .as_ref()
+            .map(|(_, stats)| *stats)
+            .unwrap_or_default();
+        if pending || cached.is_none() {
+            return Some("Checking cache…".to_owned());
+        }
+        Some(format!(
+            "{} cached · {} files",
+            format_cache_bytes(stats.bytes), stats.files
+        ))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn cache_usage_label(&self, _ui: &mut Ui) -> Option<String> {
+        None
+    }
+
     fn show_online(
         &self,
         ui: &mut Ui,
         theme: UiTheme,
         selected_tile: Option<BaseTile>,
+        cache_label: Option<&str>,
     ) -> Option<BaseTile> {
         let mut selected = None;
         for tile in ONLINE_TILES {
-            if online_tile_card(ui, theme, *tile, selected_tile == Some(tile.tile)) {
+            if online_tile_card(
+                ui,
+                theme,
+                *tile,
+                selected_tile == Some(tile.tile),
+                cache_label,
+            ) {
                 selected = Some(tile.tile);
             }
             ui.add_space(S8);

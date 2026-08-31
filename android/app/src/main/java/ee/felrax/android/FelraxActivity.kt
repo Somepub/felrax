@@ -92,6 +92,7 @@ class FelraxActivity : NativeActivity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        setNativeRenderingActiveSafe(true)
         Log.d(TAG, "onResume")
         ensureLocationService()
         scheduleFelraxRedraws()
@@ -103,6 +104,7 @@ class FelraxActivity : NativeActivity() {
 
     override fun onPause() {
         activityResumed = false
+        setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
         Log.d(TAG, "onPause")
@@ -128,6 +130,7 @@ class FelraxActivity : NativeActivity() {
     }
 
     private external fun nativeRequestRedraw()
+    private external fun nativeSetRenderingActive(active: Boolean)
 
     fun markNativeUiReady() {
         nativeUiReady = true
@@ -143,6 +146,9 @@ class FelraxActivity : NativeActivity() {
     }
 
     private fun requestFelraxRedrawNow() {
+        if (!activityResumed) {
+            return
+        }
         val decor = window.decorView
         if (!decor.isAttachedToWindow) {
             return
@@ -154,6 +160,14 @@ class FelraxActivity : NativeActivity() {
             nativeRequestRedraw()
         } catch (error: UnsatisfiedLinkError) {
             Log.e(TAG, "Native redraw entry point is unavailable", error)
+        }
+    }
+
+    private fun setNativeRenderingActiveSafe(active: Boolean) {
+        try {
+            nativeSetRenderingActive(active)
+        } catch (error: UnsatisfiedLinkError) {
+            Log.e(TAG, "Native renderer lifecycle entry point is unavailable", error)
         }
     }
 
@@ -351,6 +365,7 @@ class FelraxActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
         if (::runtimeHost.isInitialized) {

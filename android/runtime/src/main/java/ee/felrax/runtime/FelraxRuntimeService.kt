@@ -21,6 +21,7 @@ import ee.felrax.android.ipc.IFelraxRuntime
 import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class FelraxRuntimeService : Service() {
     private var runtime: FelraxRuntimeHandle? = null
@@ -33,6 +34,7 @@ class FelraxRuntimeService : Service() {
     }
     private val subscriptions = ConcurrentHashMap<IBinder, RuntimeSubscription>()
     private val uiLeases = ConcurrentHashMap<IBinder, IBinder.DeathRecipient>()
+    private val runtimeGeneration = AtomicLong(0L)
 
     private val runtimeBinder = object : IFelraxRuntime.Stub() {
         override fun protocolVersion(): Int = 1
@@ -87,7 +89,7 @@ class FelraxRuntimeService : Service() {
             if (!callerHasHostSignature()) return
             val key = callback.asBinder()
             subscriptions.remove(key)?.close()
-            RuntimeSubscription(busHandle, sessionId, callback).also {
+            RuntimeSubscription(busHandle, sessionId, runtimeGeneration.get(), callback).also {
                 subscriptions[key] = it
                 it.start()
             }
@@ -176,6 +178,7 @@ class FelraxRuntimeService : Service() {
     private inner class RuntimeSubscription(
         private val busHandle: Long,
         private val sessionId: Long,
+        private val generation: Long,
         private val callback: IFelraxRuntimeEventCallback,
     ) : IBinder.DeathRecipient, AutoCloseable {
         private val active = AtomicBoolean(true)
@@ -194,7 +197,7 @@ class FelraxRuntimeService : Service() {
         }
 
         private fun pump() {
-            while (active.get()) {
+            while (active.get() && runtimeGeneration.get() == generation) {
                 try {
                     if (!FelraxNative.isReady()) {
                         Thread.sleep(100)
@@ -202,7 +205,9 @@ class FelraxRuntimeService : Service() {
                     }
                     val event = FelraxNative.waitPluginEvent(busHandle, sessionId, 30_000)
                         ?: continue
-                    callback.onRuntimeEvent(sessionId, event)
+                    if (active.get() && runtimeGeneration.get() == generation) {
+                        callback.onRuntimeEvent(sessionId, event)
+                    }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
@@ -224,6 +229,7 @@ class FelraxRuntimeService : Service() {
     }
 
     private fun stopRuntime() {
+        runtimeGeneration.incrementAndGet()
         runCatching { runtime?.stopLocation() }
             .onFailure { Log.w(TAG, "Unable to stop location", it) }
         runtime = null

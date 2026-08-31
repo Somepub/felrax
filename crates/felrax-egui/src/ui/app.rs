@@ -1,3 +1,4 @@
+use crate::ui_runtime::UiRuntime;
 use crate::{
     map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer},
     storage::AppStorage,
@@ -19,7 +20,6 @@ use crate::{
     },
 };
 use crate::{register_shutdown_context, shutdown_requested};
-use crate::ui_runtime::UiRuntime;
 use eframe::{
     CreationContext, Frame,
     egui::{Align2, CentralPanel, Id, Rect, Ui, pos2},
@@ -55,9 +55,27 @@ use crate::ui::panels::CameraFeedPanel;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::util::polling;
+#[cfg(not(target_arch = "wasm32"))]
+use sysinfo::{Pid, ProcessesToUpdate, System};
 
 pub const STORAGE_KEY: &str = "FELRAX";
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn process_memory_label() -> String {
+    let mut system = System::new();
+    let pid = Pid::from_u32(std::process::id());
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
+    system
+        .process(pid)
+        .map(|process| format!("{}B", process.memory()))
+        .unwrap_or_else(|| "n/a".to_owned())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn process_memory_label() -> String {
+    "n/a".to_owned()
+}
 
 pub struct FelraxUi {
     pub(super) map_state: EguiMapState,
@@ -80,6 +98,7 @@ pub struct FelraxUi {
     pub(super) last_camera_save_at: Instant,
     pub(super) last_map_dpi: f32,
     pub(super) last_plugin_refresh_at: Instant,
+    pub(super) last_memory_log_at: Instant,
     pub(super) manual_location_placement: bool,
 
     pub(super) feature_tools: FeatureToolsPanel,
@@ -171,9 +190,14 @@ impl FelraxUi {
             switch_local_base_layer(&mut map_state, &source).map_err(|error| error.to_string())
         } else {
             active_local_tile = None;
-            switch_base_layer(&mut map_state, base_tile, Some(tile_cache_dir.as_path()))
-                .map(|_| ())
-                .map_err(|error| error.to_string())
+            switch_base_layer(
+                &mut map_state,
+                base_tile,
+                Some(tile_cache_dir.as_path()),
+                profile_store.profile().read().settings.tile_cache_limit,
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
         };
         if let Err(error) = tile_restore {
             log::error!("Failed to restore saved map tile: {error}");
@@ -330,6 +354,7 @@ impl FelraxUi {
             last_camera_save_at: Instant::now(),
             last_map_dpi,
             last_plugin_refresh_at: Instant::now(),
+            last_memory_log_at: Instant::now(),
             manual_location_placement: false,
             feature_tools,
             plugins,
@@ -359,6 +384,30 @@ impl FelraxUi {
         if self.last_plugin_refresh_at.elapsed() >= Duration::from_secs(1) {
             self.plugins.refresh_development(&mut self.storage);
             self.last_plugin_refresh_at = Instant::now();
+        }
+
+        if self.last_memory_log_at.elapsed() >= Duration::from_secs(5) {
+            self.last_memory_log_at = Instant::now();
+            let stats = self.map_state.memory_stats();
+            log::debug!(
+                "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
+                process_memory_label(),
+                stats.layer_count,
+                stats.raster_layers,
+                stats.tile_states,
+                stats.tile_state_capacity,
+                stats.tile_images,
+                stats.decoded_image_bytes,
+                stats.decoded_image_capacity_bytes,
+                stats.active_tile_loads,
+                stats.displayed_tiles,
+                stats.gpu_texture_entries,
+                stats.gpu_live_texture_entries,
+                stats.gpu_image_bytes,
+                stats.gpu_render_target_bytes,
+                stats.gpu_packed_bundles,
+                stats.gpu_packed_buffer_bytes,
+            );
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -750,7 +799,9 @@ impl FelraxUi {
         self.show_tile_switch(ui);
 
         self.plugins.show(ui, &mut self.storage, &mut self.toasts);
-        self.settings.show(ui);
+        if let Some(limit) = self.settings.show(ui) {
+            self.apply_tile_cache_limit(limit);
+        }
         self.groups.show(ui, &mut self.toasts);
         let bulk_deleted = self
             .map_objects
@@ -795,10 +846,16 @@ impl FelraxUi {
             menu_state,
             current,
             current_local: current_local.as_deref(),
+            tile_cache_dir: Some(tile_cache_dir.clone()),
             on_change: |tile| match switch_base_layer(
                 &mut *map_state.borrow_mut(),
                 tile,
                 Some(tile_cache_dir.as_path()),
+                online_profile_store
+                    .profile()
+                    .read()
+                    .settings
+                    .tile_cache_limit,
             ) {
                 Ok(tile) => {
                     *base_tile = tile;
@@ -834,6 +891,20 @@ impl FelraxUi {
             },
         }
         .show(ui);
+    }
+
+    fn apply_tile_cache_limit(&mut self, limit: felrax_core::profile::TileCacheLimit) {
+        if self.active_local_tile.is_some() {
+            return;
+        }
+        if let Err(error) = switch_base_layer(
+            &mut self.map_state,
+            self.base_tile,
+            Some(self.tile_cache_dir.as_path()),
+            limit,
+        ) {
+            log::error!("Failed to apply tile cache limit: {error}");
+        }
     }
 
     pub fn get_storage(&self) -> &AppStorage {

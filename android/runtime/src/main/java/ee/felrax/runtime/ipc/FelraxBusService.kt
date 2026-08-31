@@ -29,22 +29,26 @@ class FelraxBusService : Service() {
     private val runtimeConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             remoteRuntime = IFelraxRuntime.Stub.asInterface(service)
+            subscriptions.values.forEach(EventSubscription::remoteConnectionChanged)
             Log.d(TAG, "Runtime gateway connected")
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             remoteRuntime = null
+            subscriptions.values.forEach(EventSubscription::remoteConnectionChanged)
             scheduleRuntimeBind()
         }
 
         override fun onBindingDied(name: ComponentName) {
             remoteRuntime = null
+            subscriptions.values.forEach(EventSubscription::remoteConnectionChanged)
             releaseRuntimeBinding()
             scheduleRuntimeBind()
         }
 
         override fun onNullBinding(name: ComponentName) {
             remoteRuntime = null
+            subscriptions.values.forEach(EventSubscription::remoteConnectionChanged)
             releaseRuntimeBinding()
             scheduleRuntimeBind()
         }
@@ -158,6 +162,10 @@ class FelraxBusService : Service() {
             } catch (_: Throwable) {
                 close()
             }
+        }
+
+        fun remoteConnectionChanged() {
+            remoteSubscribed.set(false)
         }
 
         private fun pump() {
