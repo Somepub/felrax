@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,7 +21,8 @@ import android.view.WindowInsets
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
-import ee.felrax.runtime.FelraxRuntimeService
+import ee.felrax.sdk.FelraxRuntimeHost
+import java.util.concurrent.atomic.AtomicBoolean
 
 class FelraxActivity : NativeActivity() {
     private companion object {
@@ -33,6 +35,7 @@ class FelraxActivity : NativeActivity() {
         const val REQ_OPEN_XYZ_DIRECTORY = 1006
         const val STARTUP_TIMEOUT_MS = 15_000L
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
+        val NATIVE_ACTIVITY_STARTED = AtomicBoolean(false)
     }
 
     private val redrawHandler = Handler(Looper.getMainLooper())
@@ -47,6 +50,8 @@ class FelraxActivity : NativeActivity() {
     @Volatile private var activityResumed = false
     @Volatile private var nativeRecoveryStarted = false
     private var locationServiceStartRequested = false
+    private val uiLeaseToken = Binder()
+    private lateinit var runtimeHost: FelraxRuntimeHost
 
     private var notificationPermissionRequested = false
     private var batteryExemptionRequested = false
@@ -59,13 +64,24 @@ class FelraxActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")
+        if (!NATIVE_ACTIVITY_STARTED.compareAndSet(false, true)) {
+            Log.w(TAG, "Native activity recreated in retained process; requesting clean relaunch")
+            sendBroadcast(
+                Intent(this, FelraxRecoveryReceiver::class.java)
+                    .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI),
+            )
+            Process.killProcess(Process.myPid())
+            return
+        }
         packageManager.setComponentEnabledSetting(
             ComponentName(this, ee.felrax.runtime.ipc.FelraxBusService::class.java),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP,
         )
         super.onCreate(savedInstanceState)
+        runtimeHost = FelraxRuntimeHost(this)
         ensureLocationService()
+        attachRuntimeLease()
     }
 
     override fun onStart() {
@@ -337,11 +353,24 @@ class FelraxActivity : NativeActivity() {
     override fun onDestroy() {
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
+        if (::runtimeHost.isInitialized) {
+            runtimeHost.close()
+        }
+        val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
+        if (!shouldRetireUiProcess) {
+            NATIVE_ACTIVITY_STARTED.set(false)
+        }
+        if (shouldRetireUiProcess) {
+            Log.i(TAG, "Retiring native UI process after activity removal")
+        }
         Log.i(
             TAG,
             "onDestroy finishing=$isFinishing changingConfiguration=$isChangingConfigurations",
         )
         super.onDestroy()
+        if (shouldRetireUiProcess) {
+            Process.killProcess(Process.myPid())
+        }
     }
 
     fun recoverNativeRecreation() {
@@ -430,18 +459,25 @@ class FelraxActivity : NativeActivity() {
         }
         locationServiceStartRequested = true
         try {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, FelraxRuntimeService::class.java).putExtra(
-                    FelraxRuntimeService.EXTRA_KILL_PROCESS,
-                    true,
-                ),
-            )
+            runtimeHost.startService(attachUi = true, killProcessOnExit = true)
             requestBatteryExemptionOnce()
         } catch (t: Throwable) {
             locationServiceStartRequested = false
             Log.e("FelraxActivity", "Unable to start location service", t)
         }
+    }
+
+    private fun attachRuntimeLease() {
+        runtimeHost.bind(
+            uiToken = uiLeaseToken,
+            onConnected = { client ->
+                Log.d(TAG, "Runtime service connected")
+            },
+            onDisconnected = {
+                Log.w(TAG, "Runtime service disconnected")
+            },
+            onError = { error -> Log.w(TAG, "Runtime service bind failed: ${error.message}") },
+        )
     }
 
     private fun requestBatteryExemptionOnce() {

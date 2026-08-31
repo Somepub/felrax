@@ -10,6 +10,7 @@ import android.location.GnssStatus
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 
 object LocationProvider : LocationListener {
@@ -25,9 +26,12 @@ object LocationProvider : LocationListener {
     private var scheduledRequest: Runnable? = null
     private var requestTimeout: Runnable? = null
     private var startupWarmupTimeout: Runnable? = null
+    private var providerWatchdog: Runnable? = null
     private var requestGeneration = 0L
     private var dutyCycled = false
     private var activeProviderCode = 0
+    private var lastFixElapsedMs = 0L
+    private var nextSingleFixAtElapsedMs = 0L
 
     private var appContext: Context? = null
 
@@ -46,6 +50,8 @@ object LocationProvider : LocationListener {
     private const val SINGLE_FIX_TIMEOUT_MS = 30_000L
     private const val STARTUP_WARMUP_MS = 30_000L
     private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
+    private const val CONTINUOUS_WATCHDOG_MIN_MS = 15_000L
+    private const val CONTINUOUS_WATCHDOG_MAX_MS = 120_000L
 
     @JvmStatic
     @Synchronized
@@ -259,6 +265,8 @@ object LocationProvider : LocationListener {
                 )
             }
             scheduleStartupWarmup(LocationManager.GPS_PROVIDER, requestGeneration)
+            lastFixElapsedMs = SystemClock.elapsedRealtime()
+            scheduleProviderWatchdog(LocationManager.GPS_PROVIDER, requestGeneration)
             nativeOnGnssStatus(1, 1, 0, 0, true)
             if (fireLastKnown && !dutyCycled) {
                 locationManager
@@ -299,6 +307,8 @@ object LocationProvider : LocationListener {
                 )
             }
             scheduleStartupWarmup(LocationManager.NETWORK_PROVIDER, requestGeneration)
+            lastFixElapsedMs = SystemClock.elapsedRealtime()
+            scheduleProviderWatchdog(LocationManager.NETWORK_PROVIDER, requestGeneration)
             if (fireLastKnown && !dutyCycled) {
                 locationManager
                     ?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
@@ -321,10 +331,14 @@ object LocationProvider : LocationListener {
         scheduledRequest?.let { handler?.removeCallbacks(it) }
         requestTimeout?.let { handler?.removeCallbacks(it) }
         startupWarmupTimeout?.let { handler?.removeCallbacks(it) }
+        providerWatchdog?.let { handler?.removeCallbacks(it) }
         scheduledRequest = null
         requestTimeout = null
         startupWarmupTimeout = null
+        providerWatchdog = null
         startupWarmup = false
+        lastFixElapsedMs = 0L
+        nextSingleFixAtElapsedMs = 0L
         try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
     }
 
@@ -336,7 +350,7 @@ object LocationProvider : LocationListener {
         return STARTUP_ACQUISITION_INTERVAL_MS
     }
 
-    private fun startupDistanceMeters(): Float = if (startupWarmup) 0f else minimumDistanceMeters()
+    private fun startupDistanceMeters(): Float = 0f
 
     private fun scheduleStartupWarmup(provider: String, generation: Long) {
         if (!startupWarmup || dutyCycled) return
@@ -349,7 +363,7 @@ object LocationProvider : LocationListener {
                 locationManager?.requestLocationUpdates(
                     provider,
                     intervalMs,
-                    minimumDistanceMeters(),
+                    0f,
                     this,
                     handlerThread!!.looper
                 )
@@ -367,15 +381,9 @@ object LocationProvider : LocationListener {
 
     private fun usesDutyCycle(): Boolean = intervalMs >= DUTY_CYCLE_THRESHOLD_MS
 
-    private fun minimumDistanceMeters(): Float = when {
-        intervalMs <= 1_000L -> 1f
-        intervalMs <= 30_000L -> 2f
-        intervalMs <= 60_000L -> 3f
-        else -> 3f
-    }
-
     private fun startDutyCycledProvider(provider: String) {
         dutyCycled = true
+        nextSingleFixAtElapsedMs = SystemClock.elapsedRealtime()
         requestSingleFix(provider, requestGeneration)
     }
 
@@ -388,6 +396,12 @@ object LocationProvider : LocationListener {
         ) {
             return
         }
+        val now = SystemClock.elapsedRealtime()
+        if (nextSingleFixAtElapsedMs > now) {
+            scheduleNextSingleFix(provider, generation)
+            return
+        }
+        nextSingleFixAtElapsedMs = now + intervalMs
         try {
             locationManager?.requestSingleUpdate(provider, this, handlerThread!!.looper)
             val timeout = Runnable {
@@ -408,7 +422,63 @@ object LocationProvider : LocationListener {
         scheduledRequest?.let { handler?.removeCallbacks(it) }
         val request = Runnable { requestSingleFix(provider, generation) }
         scheduledRequest = request
-        handler?.postDelayed(request, intervalMs)
+        val delay = (nextSingleFixAtElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        handler?.postDelayed(request, delay)
+    }
+
+    private fun scheduleProviderWatchdog(provider: String, generation: Long) {
+        if (dutyCycled || !enabled || generation != requestGeneration) return
+        providerWatchdog?.let { handler?.removeCallbacks(it) }
+        val watchdogDelay = intervalMs * 2L
+            .coerceAtLeast(CONTINUOUS_WATCHDOG_MIN_MS)
+            .coerceAtMost(CONTINUOUS_WATCHDOG_MAX_MS)
+        val watchdog = Runnable {
+            if (
+                generation != requestGeneration ||
+                !enabled ||
+                dutyCycled ||
+                providerCode(provider) != activeProviderCode
+            ) return@Runnable
+            val age = if (lastFixElapsedMs == 0L) {
+                Long.MAX_VALUE
+            } else {
+                (SystemClock.elapsedRealtime() - lastFixElapsedMs).coerceAtLeast(0L)
+            }
+            if (age >= watchdogDelay) {
+                Log.w(
+                    "ee.felrax.android",
+                    "Location callback watchdog expired provider=$provider ageMs=$age; re-registering"
+                )
+                reRegisterContinuousProvider(provider, generation)
+            } else {
+                scheduleProviderWatchdog(provider, generation)
+            }
+        }
+        providerWatchdog = watchdog
+        handler?.postDelayed(watchdog, watchdogDelay)
+    }
+
+    private fun reRegisterContinuousProvider(provider: String, generation: Long) {
+        if (generation != requestGeneration || !enabled || dutyCycled) return
+        try {
+            locationManager?.removeUpdates(this)
+            locationManager?.requestLocationUpdates(
+                provider,
+                if (startupWarmup) STARTUP_ACQUISITION_INTERVAL_MS else intervalMs,
+                0f,
+                this,
+                handlerThread!!.looper
+            )
+            lastFixElapsedMs = SystemClock.elapsedRealtime()
+            scheduleProviderWatchdog(provider, generation)
+            Log.i("ee.felrax.android", "Location callback watchdog re-registered provider=$provider")
+        } catch (error: Exception) {
+            Log.e("ee.felrax.android", "Location watchdog re-register failed provider=$provider", error)
+            handler?.postDelayed(
+                { reRegisterContinuousProvider(provider, generation) },
+                CONTINUOUS_WATCHDOG_MIN_MS
+            )
+        }
     }
 
     private fun providerCode(provider: String): Int =
@@ -433,6 +503,10 @@ object LocationProvider : LocationListener {
         }
         if (gpsFix) {
             hasGpsFix = true
+        }
+        lastFixElapsedMs = SystemClock.elapsedRealtime()
+        if (!dutyCycled) {
+            scheduleProviderWatchdog(provider, requestGeneration)
         }
         nativeOnLocationChanged(
             location.latitude,
@@ -470,6 +544,7 @@ object LocationProvider : LocationListener {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
 
     @JvmStatic

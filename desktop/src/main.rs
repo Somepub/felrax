@@ -8,7 +8,7 @@ use felrax_core::{
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
-use felrax_egui::{FelraxUi, UiStateHandle};
+use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
     Map, MapBuilder,
     control::UserEventHandler,
@@ -219,7 +219,7 @@ fn main() {
                     _ => eframe::wgpu::Backends::VULKAN,
                 })
                 .unwrap_or(if cfg!(debug_assertions) {
-                    eframe::wgpu::Backends::GL
+                    eframe::wgpu::Backends::VULKAN
                 } else {
                     eframe::wgpu::Backends::VULKAN
                 });
@@ -278,7 +278,7 @@ fn main() {
 
             Box::new(FelraxUi::new(
                 map_state,
-                runtime_for_app.clone(),
+                UiRuntime::embedded(runtime_for_app.clone()),
                 cc,
                 cache_path_for_app.clone(),
                 menu_state.clone(),

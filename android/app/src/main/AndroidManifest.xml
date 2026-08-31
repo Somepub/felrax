@@ -52,10 +52,25 @@
         />
 
         <activity
+            android:name=".FelraxLauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:process=":relauncher"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        >
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".FelraxActivity"
             android:alwaysRetainTaskState="true"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|fontScale|uiMode|screenSize|smallestScreenSize|density|layoutDirection|colorMode"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask"
             android:windowLayoutInDisplayCutoutMode="never"
             android:fitsSystemWindows="true"
@@ -65,10 +80,6 @@
                 android:name="android.app.lib_name"
                 android:value="felrax_android"
             />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
     </application>
 

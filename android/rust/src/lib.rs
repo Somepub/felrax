@@ -16,7 +16,7 @@ use felrax_core::{
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
-use felrax_egui::{FelraxUi, UiStateHandle};
+use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
@@ -176,7 +176,7 @@ pub fn android_main(app: AndroidApp) {
 
             let ui = FelraxUi::new(
                 map_state,
-                runtime_for_app.clone(),
+                UiRuntime::embedded(runtime_for_app.clone()),
                 cc,
                 tile_cache_dir_for_app.clone(),
                 menu_state.clone(),

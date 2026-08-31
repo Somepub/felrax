@@ -94,6 +94,24 @@ felraxView.start(runtime = FelraxRuntime.current())
 setContentView(felraxView)
 ```
 
+For a WebView-only host that wants the runtime to survive UI recreation, start
+`FelraxRuntimeService` from the host's foreground service and call the canvas with
+`startRuntime = false`. The SDK bus forwards requests and event subscriptions to that
+runtime process; the host does not start a second Rust runtime:
+
+```kotlin
+ContextCompat.startForegroundService(
+    this,
+    Intent(this, FelraxRuntimeService::class.java)
+        .putExtra(FelraxRuntimeService.EXTRA_SERVER_URL, endpoint),
+)
+felraxView.start(serverUrl = endpoint, startRuntime = false)
+```
+
+The example WebView application uses this mode and declares the runtime service in
+the `:runtime` process. A host that owns its own service can keep using
+`FelraxRuntime.start(...)` in that service instead.
+
 Calling `FelraxWebView.start()` without a handle starts or reuses the process runtime with
 `FelraxRestTransport`. Hosted JavaScript never starts another transport; browser-owned transport
 is available only when the canvas runs in a regular standalone browser.

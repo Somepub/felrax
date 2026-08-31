@@ -19,6 +19,7 @@ use crate::{
     },
 };
 use crate::{register_shutdown_context, shutdown_requested};
+use crate::ui_runtime::UiRuntime;
 use eframe::{
     CreationContext, Frame,
     egui::{Align2, CentralPanel, Id, Rect, Ui, pos2},
@@ -34,7 +35,6 @@ use felrax_core::{
     platform::plugins::PluginManager,
     plugin::PluginCommand,
     profile::{Identity, LocationMode, MapCamera, MapTilePreference, ProfileStoreHandle},
-    runtime::RuntimeHandle,
     time::now_ts,
 };
 use galileo::Map;
@@ -61,7 +61,7 @@ const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 
 pub struct FelraxUi {
     pub(super) map_state: EguiMapState,
-    pub(super) runtime: RuntimeHandle,
+    pub(super) runtime: UiRuntime,
     pub(super) storage: AppStorage,
     pub(super) menu_state: UiStateHandle,
     pub(super) tile_cache_dir: PathBuf,
@@ -116,7 +116,7 @@ impl FelraxUi {
 
     pub fn new(
         mut map_state: EguiMapState,
-        runtime: RuntimeHandle,
+        runtime: UiRuntime,
         cc: &CreationContext<'_>,
         tile_cache_dir: PathBuf,
         menu_state: UiStateHandle,

@@ -1,10 +1,12 @@
 mod map;
 mod storage;
 mod ui;
+mod ui_runtime;
 mod util;
 
 use crate::ui::STORAGE_KEY;
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
+pub use crate::ui_runtime::UiRuntime;
 
 use eframe::egui::Ui;
 use galileo::error::GalileoError;
