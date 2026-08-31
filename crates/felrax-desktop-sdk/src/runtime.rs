@@ -31,6 +31,7 @@ pub struct DesktopRuntimeConfig {
 pub struct DesktopRuntime {
     runtime: RuntimeHandle,
     plugins: Arc<PluginHost>,
+    data_dir: PathBuf,
     transport: Mutex<Option<DesktopTransportBinding>>,
     host_transport: Mutex<Option<HostTransportHandle>>,
 }
@@ -38,6 +39,7 @@ pub struct DesktopRuntime {
 impl DesktopRuntime {
     pub fn start(config: DesktopRuntimeConfig) -> Result<Self, String> {
         std::fs::create_dir_all(&config.data_dir).map_err(|error| error.to_string())?;
+        let data_dir = config.data_dir.clone();
         PluginManager::init()?;
         let platform = init_platform(
             config.data_dir,
@@ -68,6 +70,7 @@ impl DesktopRuntime {
         Ok(Self {
             runtime,
             plugins,
+            data_dir,
             transport: Mutex::new(transport),
             host_transport: Mutex::new(None),
         })
@@ -120,7 +123,10 @@ impl DesktopRuntime {
     }
 
     pub fn attach_rest_transport(&self, endpoint: impl Into<String>) -> Result<(), String> {
-        self.attach_transport(Box::new(RestTransport::new(endpoint)?))
+        self.attach_transport(Box::new(RestTransport::with_replay_cache(
+            endpoint,
+            self.data_dir.join("rest-replay.pb"),
+        )?))
     }
 
     pub fn attach_host_transport(&self, transport_id: impl Into<String>) -> Result<(), String> {

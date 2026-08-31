@@ -3,6 +3,10 @@ target
 .idea
 .kotlin
 .gradle
+.gradle-ci
+.cargo-ci
+.gitlab-ci-local
+.npm
 build
 node_modules
 web/*/dist

@@ -41,7 +41,7 @@ afterEvaluate {
                 from(components["release"])
                 groupId = "ee.felrax"
                 artifactId = "felrax-android-runtime"
-                version = "1.0.0"
+                version = project.version.toString()
             }
         }
         repositories {

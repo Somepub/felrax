@@ -168,7 +168,15 @@ class FelraxWebView @JvmOverloads constructor(
             runtime != null -> runtime
             !startRuntime -> null
             else -> try {
-                FelraxRuntime.start(context, FelraxConfig(FelraxRestTransport(endpoint)))
+                FelraxRuntime.start(
+                    context,
+                    FelraxConfig(
+                        FelraxRestTransport(
+                            endpoint,
+                            cacheFile = context.filesDir.resolve("rest-replay.pb"),
+                        ),
+                    ),
+                )
             } catch (error: Throwable) {
                 started = false
                 showError("Unable to start Felrax runtime: ${error.message}")

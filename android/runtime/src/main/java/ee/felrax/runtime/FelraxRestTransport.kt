@@ -10,6 +10,8 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
+import java.io.File
+import java.util.LinkedHashMap
 import java.util.LinkedHashSet
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -17,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong
 class FelraxRestTransport(
     serverUrl: String,
     override val id: String = "rest",
+    private val cacheFile: File? = null,
 ) : FelraxTransport {
     private val endpoint = serverUrl.trim().trimEnd('/')
     private val active = AtomicBoolean(false)
@@ -85,11 +88,20 @@ class FelraxRestTransport(
     }
 
     private fun receiveLoop(generation: Long) {
-        var cursor = 0L
-        var storeId = ""
+        val cached = loadReplayCache()
+        var cursor = cached?.cursor ?: 0L
+        var storeId = cached?.storeId ?: ""
         var history = true
         var discardedHistory = 0
         var retryAttempt = 0
+        var scanned = 0L
+        var cachedSnapshotDelivered = false
+        val discoverySnapshot = DiscoverySnapshot()
+        cached?.snapshotList?.forEach {
+            val bytes = it.toByteArray()
+            if (isLiveHistoryEnvelope(bytes)) discoverySnapshot.push(bytes)
+        }
+        session?.replayStatus(true, 0L, 0L)
         while (isCurrent(generation)) {
             try {
                 val route = if (history) "v1/envelopes" else "v1/live"
@@ -109,39 +121,51 @@ class FelraxRestTransport(
                     storeId = nextStoreId
                     cursor = 0
                     history = true
+                    scanned = 0L
+                    cachedSnapshotDelivered = false
+                    discoverySnapshot.clear()
                     continue
                 }
                 storeId = nextStoreId
+                if (!cachedSnapshotDelivered) {
+                    discoverySnapshot.values().forEach { deliverInbound(it, FelraxIngressSource.CACHE) }
+                    cachedSnapshotDelivered = true
+                }
                 val items = page.getJSONArray("items")
+                val cursorBeforePage = cursor
                 for (index in 0 until items.length()) {
                     val item = items.getJSONObject(index)
                     cursor = maxOf(cursor, item.getLong("cursor"))
+                    scanned += 1
                     val bytes = Base64.decode(item.getString("bytes"), Base64.DEFAULT)
-                    val messageId = envelopeId(bytes)
-                    if (messageId != null && consumeOutbound(messageId)) continue
-                    if (messageId != null && !rememberInbound(messageId)) {
-                        Log.d(TAG, "REST RX duplicate id=${messageId.take(8)} skipped")
+                    if (history && isDiscovery(bytes)) {
+                        if (isLiveHistoryEnvelope(bytes)) discoverySnapshot.push(bytes)
+                        else discardedHistory += 1
                         continue
                     }
-                    if (history && !isLiveHistoryEnvelope(bytes)) {
-                        discardedHistory += 1
-                        continue
-                    }
-                    session?.receive(
-                        bytes,
-                        if (history) FelraxIngressSource.HISTORY else FelraxIngressSource.STREAM,
-                    )
-                    Log.d(
-                        TAG,
-                        "REST RX id=${messageId?.take(8) ?: "unknown"} " +
-                            "source=${if (history) "history" else "stream"} env=${bytes.size}B",
-                    )
+                    deliverInbound(bytes, if (history) FelraxIngressSource.HISTORY else FelraxIngressSource.STREAM)
                 }
+                if (history && page.getBoolean("hasMore") && cursor == cursorBeforePage) {
+                    Log.w(TAG, "REST history page made no cursor progress at $cursor")
+                    retryAttempt = sleepRetry(retryAttempt)
+                    continue
+                }
+                if (history) session?.replayStatus(true, scanned, page.getLong("highWatermark"))
                 if (history && (!page.getBoolean("hasMore") || cursor >= page.getLong("highWatermark"))) {
                     history = false
+                    discoverySnapshot.values().forEach { deliverInbound(it, FelraxIngressSource.HISTORY) }
+                    saveReplayCache(
+                        FelraxMessage.ReplayCache.newBuilder()
+                            .setStoreId(storeId)
+                            .setCursor(cursor)
+                            .addAllSnapshot(discoverySnapshot.values().mapNotNull { runCatching { FelraxMessage.Envelope.parseFrom(it) }.getOrNull() })
+                            .setDiscoverySchemaVersion(DISCOVERY_CACHE_SCHEMA_VERSION)
+                            .build(),
+                    )
+                    session?.replayStatus(false, scanned, page.getLong("highWatermark"))
                     Log.i(
                         TAG,
-                        "REST history sync complete cursor=$cursor discarded=$discardedHistory",
+                        "REST history sync complete cursor=$cursor scanned=$scanned discarded=$discardedHistory",
                     )
                 }
             } catch (error: Throwable) {
@@ -151,6 +175,17 @@ class FelraxRestTransport(
                 retryAttempt = sleepRetry(retryAttempt)
             }
         }
+    }
+
+    private fun deliverInbound(bytes: ByteArray, source: FelraxIngressSource) {
+        val messageId = envelopeId(bytes)
+        if (messageId != null && consumeOutbound(messageId)) return
+        if (messageId != null && !rememberInbound(messageId)) {
+            Log.d(TAG, "REST RX duplicate id=${messageId.take(8)} skipped")
+            return
+        }
+        session?.receive(bytes, source)
+        Log.d(TAG, "REST RX id=${messageId?.take(8) ?: "unknown"} source=${source.wireName} env=${bytes.size}B")
     }
 
     private fun isCurrent(generation: Long): Boolean =
@@ -224,6 +259,67 @@ class FelraxRestTransport(
         }
     }.getOrNull()
 
+    private fun isDiscovery(bytes: ByteArray): Boolean = runCatching {
+        FelraxMessage.Envelope.parseFrom(bytes).hasDiscovery()
+    }.getOrDefault(false)
+
+    private fun discoveryKeys(bytes: ByteArray): List<String> = runCatching {
+        val envelope = FelraxMessage.Envelope.parseFrom(bytes)
+        if (!envelope.hasDiscovery()) return@runCatching emptyList()
+        val packet = FelraxDiscovery.DiscoveryPacket.parseFrom(envelope.discovery.packet)
+        when (packet.bodyCase) {
+            FelraxDiscovery.DiscoveryPacket.BodyCase.ANNOUNCEMENT ->
+                listOf("announcement:${hexId(packet.announcement.signingPublicKey.toByteArray())}")
+            FelraxDiscovery.DiscoveryPacket.BodyCase.PRESENCE -> packet.presence.groupIdsList.map {
+                "presence:${hexId(it.toByteArray())}:${hexId(packet.presence.memberId.toByteArray())}"
+            }
+            FelraxDiscovery.DiscoveryPacket.BodyCase.KEY_PACKAGE_REQUEST ->
+                listOf("key-package-request:${hexId(packet.keyPackageRequest.requestId.toByteArray())}")
+            FelraxDiscovery.DiscoveryPacket.BodyCase.KEY_PACKAGE_RESPONSE ->
+                listOf("key-package-response:${hexId(packet.keyPackageResponse.requestId.toByteArray())}")
+            FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE ->
+                listOf("invite:${hexId(packet.invite.inviteId.toByteArray())}")
+            FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE_DECISION -> listOf(
+                "invite-decision:${hexId(packet.inviteDecision.inviteId.toByteArray())}:" +
+                    hexId(packet.inviteDecision.signingPublicKey.toByteArray()),
+            )
+            FelraxDiscovery.DiscoveryPacket.BodyCase.BODY_NOT_SET -> emptyList()
+        }
+    }.getOrDefault(emptyList())
+
+    private fun hexId(bytes: ByteArray): String = bytes.joinToString("") {
+        (it.toInt() and 0xff).toString(16).padStart(2, '0')
+    }
+
+    private fun loadReplayCache(): FelraxMessage.ReplayCache? = cacheFile
+        ?.takeIf { it.isFile }
+        ?.let { runCatching { FelraxMessage.ReplayCache.parseFrom(it.readBytes()) }.getOrNull() }
+        ?.takeIf { it.discoverySchemaVersion == DISCOVERY_CACHE_SCHEMA_VERSION }
+
+    private fun saveReplayCache(cache: FelraxMessage.ReplayCache) {
+        val file = cacheFile ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val temporary = File(file.parentFile, "${file.name}.tmp")
+            temporary.writeBytes(cache.toByteArray())
+            if (file.exists()) file.delete()
+            check(temporary.renameTo(file)) { "unable to install replay cache" }
+        }.onFailure { Log.w(TAG, "Unable to save REST replay cache", it) }
+    }
+
+    private inner class DiscoverySnapshot {
+        private val entries = LinkedHashMap<String, ByteArray>()
+
+        fun push(bytes: ByteArray) {
+            discoveryKeys(bytes).forEach { entries[it] = bytes.copyOf() }
+        }
+
+        fun values(): List<ByteArray> = entries.toSortedMap().values
+            .distinctBy { envelopeId(it) }
+
+        fun clear() = entries.clear()
+    }
+
     private fun isLiveHistoryEnvelope(bytes: ByteArray): Boolean = runCatching {
         val envelope = FelraxMessage.Envelope.parseFrom(bytes)
         if (!envelope.hasDiscovery()) return@runCatching true
@@ -263,5 +359,6 @@ class FelraxRestTransport(
         const val READ_TIMEOUT_MILLIS = 35_000
         const val OUTBOUND_ID_CAPACITY = 4_096
         const val INBOUND_ID_CAPACITY = 16_384
+        const val DISCOVERY_CACHE_SCHEMA_VERSION = 2
     }
 }
