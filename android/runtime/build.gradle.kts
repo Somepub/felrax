@@ -40,7 +40,7 @@ afterEvaluate {
             create<MavenPublication>("release") {
                 from(components["release"])
                 groupId = "ee.felrax"
-                artifactId = "felrax-android-internal-runtime"
+                artifactId = "felrax-android-runtime"
                 version = "1.0.0"
             }
         }

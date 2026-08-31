@@ -21,9 +21,6 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
 import ee.felrax.runtime.FelraxRuntimeService
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 class FelraxActivity : NativeActivity() {
     private companion object {
@@ -50,7 +47,6 @@ class FelraxActivity : NativeActivity() {
     @Volatile private var activityResumed = false
     @Volatile private var nativeRecoveryStarted = false
     private var locationServiceStartRequested = false
-    private var taskWatcherStartRequested = false
 
     private var notificationPermissionRequested = false
     private var batteryExemptionRequested = false
@@ -64,19 +60,17 @@ class FelraxActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")
         packageManager.setComponentEnabledSetting(
-            ComponentName(this, ee.felrax.android.ipc.FelraxBusService::class.java),
+            ComponentName(this, ee.felrax.runtime.ipc.FelraxBusService::class.java),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP,
         )
         super.onCreate(savedInstanceState)
-        ensureTaskWatcher()
         ensureLocationService()
     }
 
     override fun onStart() {
         super.onStart()
         Log.d(TAG, "onStart")
-        ensureTaskWatcher()
     }
 
     override fun onResume() {
@@ -162,30 +156,11 @@ class FelraxActivity : NativeActivity() {
     }
 
     fun hasQrCamera(): Boolean =
-        packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        CameraCapture.hasQrCamera(this)
 
     fun startQrScan() {
         runOnUiThread {
-            if (!hasQrCamera()) {
-                qrScanResult = "error:No camera is available on this device."
-                return@runOnUiThread
-            }
-            val options = GmsBarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                .enableAutoZoom()
-                .build()
-            GmsBarcodeScanning.getClient(this, options)
-                .startScan()
-                .addOnSuccessListener { barcode ->
-                    qrScanResult = barcode.rawValue
-                        ?: "error:The scanned QR code did not contain Felrax data."
-                }
-                .addOnCanceledListener {
-                    qrScanResult = "error:QR scanning was cancelled."
-                }
-                .addOnFailureListener { error ->
-                    qrScanResult = "error:${error.message ?: "QR scanning failed."}"
-                }
+            CameraCapture.startQrScan(this) { result -> qrScanResult = result }
         }
     }
 
@@ -375,10 +350,9 @@ class FelraxActivity : NativeActivity() {
         }
         nativeRecoveryStarted = true
         Log.w(TAG, "Stale native process detected; relaunching cleanly")
-        startActivity(
-            Intent(this, FelraxRestartActivity::class.java)
-                .putExtra(FelraxRestartActivity.EXTRA_FORCE_RESTART, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        sendBroadcast(
+            Intent(this, FelraxRecoveryReceiver::class.java)
+                .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI),
         )
     }
 
@@ -400,21 +374,6 @@ class FelraxActivity : NativeActivity() {
         }
 
         ensureLocationPermissionAndStartService()
-    }
-
-    private fun ensureTaskWatcher() {
-        if (taskWatcherStartRequested) {
-            return
-        }
-        taskWatcherStartRequested = true
-        try {
-            startService(
-                Intent(this, FelraxTaskWatchService::class.java),
-            )
-        } catch (error: Throwable) {
-            taskWatcherStartRequested = false
-            Log.e(TAG, "Unable to start task watcher", error)
-        }
     }
 
     private fun ensureLocationPermissionAndStartService() {

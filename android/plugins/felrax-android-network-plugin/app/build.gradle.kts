@@ -38,44 +38,13 @@ android {
 }
 
 dependencies {
-    implementation(files("libs/felrax-sdk.aar"))
+    implementation("ee.felrax:felrax-android-plugin-api:1.0.0")
 
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
 }
 
 val felraxAndroidRoot = rootProject.rootDir.resolve("../..").canonicalFile
 val felraxRepositoryRoot = felraxAndroidRoot.parentFile
-val felraxGradle = felraxAndroidRoot.resolve(
-    if (org.gradle.internal.os.OperatingSystem.current().isWindows) {
-        "gradlew.bat"
-    } else {
-        "gradlew"
-    }
-)
-
-fun registerSdkPreparation(variant: String): TaskProvider<Copy> {
-    val taskVariant = variant.replaceFirstChar(Char::uppercaseChar)
-    val buildSdk = tasks.register<Exec>("buildFelraxSdk$taskVariant") {
-        workingDir = felraxAndroidRoot
-        commandLine(felraxGradle.absolutePath, ":sdk:assemble$taskVariant")
-        inputs.files(
-            felraxAndroidRoot.resolve("build.gradle.kts"),
-            felraxAndroidRoot.resolve("settings.gradle.kts"),
-        )
-        inputs.dir(felraxAndroidRoot.resolve("sdk/src"))
-        outputs.file(felraxAndroidRoot.resolve("sdk/build/outputs/aar/sdk-$variant.aar"))
-    }
-
-    return tasks.register<Copy>("prepareFelraxSdk$taskVariant") {
-        dependsOn(buildSdk)
-        from(felraxAndroidRoot.resolve("sdk/build/outputs/aar/sdk-$variant.aar"))
-        into(layout.projectDirectory.dir("libs"))
-        rename { "felrax-sdk.aar" }
-    }
-}
-
-val prepareFelraxSdkDebug = registerSdkPreparation("debug")
-val prepareFelraxSdkRelease = registerSdkPreparation("release")
 
 fun registerNetworkEngineBuild(variant: String, release: Boolean): TaskProvider<Exec> {
     val taskVariant = variant.replaceFirstChar(Char::uppercaseChar)
@@ -123,7 +92,7 @@ val buildNetworkEngineRelease = registerNetworkEngineBuild("release", true)
 
 tasks.configureEach {
     when (name) {
-        "preDebugBuild" -> dependsOn(prepareFelraxSdkDebug, buildNetworkEngineDebug)
-        "preReleaseBuild" -> dependsOn(prepareFelraxSdkRelease, buildNetworkEngineRelease)
+        "preDebugBuild" -> dependsOn(buildNetworkEngineDebug)
+        "preReleaseBuild" -> dependsOn(buildNetworkEngineRelease)
     }
 }

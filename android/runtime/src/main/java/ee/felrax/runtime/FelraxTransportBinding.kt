@@ -2,7 +2,6 @@ package ee.felrax.runtime
 
 import android.util.Base64
 import android.util.Log
-import ee.felrax.android.PluginNative
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -73,7 +72,7 @@ internal class FelraxTransportBinding(
 
     fun start() {
         check(active.compareAndSet(false, true)) { "Transport ${transport.id} is already active" }
-        check(PluginNative.registerTrustedTransport(pluginId)) {
+        check(FelraxNative.registerTrustedTransport(pluginId)) {
             "Unable to register Felrax transport ${transport.id}"
         }
         val response = requestRaw(
@@ -113,7 +112,7 @@ internal class FelraxTransportBinding(
         var heartbeatAt = System.nanoTime()
         while (active.get()) {
             try {
-                PluginNative.waitPluginEvent(busHandle, sessionId, 1_000)?.let(::handleEvent)
+                FelraxNative.waitPluginEvent(busHandle, sessionId, 30_000)?.let(::handleEvent)
                 if (System.nanoTime() - heartbeatAt >= HEARTBEAT_NANOS) {
                     request("heartbeat")
                     heartbeatAt = System.nanoTime()
@@ -184,7 +183,7 @@ internal class FelraxTransportBinding(
 
     private fun requestRaw(request: JSONObject, checkSession: Boolean): JSONObject {
         val response = JSONObject(
-            PluginNative.pluginRequest(
+            FelraxNative.pluginRequest(
                 busHandle,
                 request.toString().toByteArray(Charsets.UTF_8),
             ).toString(Charsets.UTF_8),
@@ -212,7 +211,7 @@ internal class FelraxTransportBinding(
         }
         sendExecutor.shutdownNow()
         runCatching(transport::close)
-        PluginNative.pluginDisconnected(pluginId)
+        FelraxNative.pluginDisconnected(pluginId)
     }
 
     private fun JSONObject.toTransportGroup(): FelraxTransportGroup = FelraxTransportGroup(

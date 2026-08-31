@@ -649,6 +649,13 @@ fn publish_android_sdk(workspace: &Path) -> Result<()> {
     run_step("Building Felrax Android SDK locally", &mut command)
 }
 
+fn publish_android_plugin_api(workspace: &Path) -> Result<()> {
+    let android = workspace.join("android");
+    let mut command = gradle(&android);
+    command.arg(":sdk:publishReleasePublicationToFelraxRepository");
+    run_step("Building Felrax Android Plugin API locally", &mut command)
+}
+
 #[cfg(windows)]
 fn windows_bash() -> Result<PathBuf> {
     if let Some(path) = env::var_os("PATH")
@@ -829,7 +836,7 @@ fn start_android(workspace: &Path) -> Result<()> {
                 "start",
                 "-W",
                 "-n",
-                "ee.felrax.android/.FelraxRestartActivity",
+                "ee.felrax.android/.FelraxActivity",
             ])
             .current_dir(workspace),
     )?;
@@ -842,7 +849,6 @@ fn start_android_webview(workspace: &Path) -> Result<()> {
     adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
     adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
-    publish_android_sdk(workspace)?;
     run_step(
         "Building and installing Felrax Android WebView",
         gradle(&android).arg(":webview:installDebug"),
@@ -1014,6 +1020,7 @@ fn plugin_android_dev(workspace: &Path, id: &str) -> Result<()> {
     if id != "network" {
         bail!("unknown workspace Android plugin '{id}'");
     }
+    publish_android_plugin_api(workspace)?;
     let plugin = workspace.join("android/plugins/felrax-android-network-plugin");
     run_step(
         "Building and installing the Android network plugin",

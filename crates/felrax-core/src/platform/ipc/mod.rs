@@ -6,6 +6,9 @@ use crate::plugin::PluginHost;
 
 pub mod frame;
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod host_common;
+
 #[cfg(target_os = "windows")]
 pub mod win_pipe;
 

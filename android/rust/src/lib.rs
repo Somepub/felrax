@@ -221,7 +221,7 @@ fn ensure_android_runtime(data_dir: impl AsRef<Path>) -> RuntimeHandle {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_startRuntime(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
     mut env: JNIEnv,
     _class: JClass,
     context: JObject,

@@ -10,7 +10,7 @@ use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginDisconnected(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginDisconnected(
     mut env: JNIEnv,
     _class: JClass,
     plugin_id: JString,
@@ -26,7 +26,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginDisconnected(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_isReady(
     _env: JNIEnv,
     _class: JClass,
 ) -> jboolean {
@@ -38,7 +38,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_registerTrustedWebUi(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedWebUi(
     mut env: JNIEnv,
     _class: JClass,
     plugin_id: JString,
@@ -57,7 +57,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_registerTrustedWebUi(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_registerTrustedTransport(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedTransport(
     mut env: JNIEnv,
     _class: JClass,
     plugin_id: JString,
@@ -79,7 +79,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_registerTrustedTransp
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginRequest(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginRequest(
     env: JNIEnv,
     _class: JClass,
     _bus_handle: i64,
@@ -99,25 +99,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginRequest(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pollPluginEvent(
-    env: JNIEnv,
-    _class: JClass,
-    _bus_handle: i64,
-    session_id: i64,
-) -> jbyteArray {
-    let Some(context) = try_get_platform_context() else {
-        return std::ptr::null_mut();
-    };
-    let Some(output) = context.plugins.poll_json(session_id as u64) else {
-        return std::ptr::null_mut();
-    };
-    env.byte_array_from_slice(&output)
-        .map(|array| array.into_raw())
-        .unwrap_or(std::ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_waitPluginEvent(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitPluginEvent(
     env: JNIEnv,
     _class: JClass,
     _bus_handle: i64,

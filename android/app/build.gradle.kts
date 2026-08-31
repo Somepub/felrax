@@ -9,16 +9,6 @@ android {
     namespace = "ee.felrax.android"
     compileSdk = 36
 
-    buildFeatures {
-        aidl = true
-    }
-
-    sourceSets {
-        getByName("main") {
-            aidl.srcDir("src/main/aidl")
-        }
-    }
-
     defaultConfig {
         applicationId = "ee.felrax.android"
         minSdk = 26
@@ -55,6 +45,7 @@ android {
 
 dependencies {
     implementation(project(":runtime"))
+    implementation(project(":camera"))
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
@@ -63,7 +54,6 @@ dependencies {
     implementation("io.grpc:grpc-protobuf-lite:1.78.0")
     implementation("io.grpc:grpc-stub:1.78.0")
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
