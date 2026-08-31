@@ -49,6 +49,11 @@ int32_t felrax_plugin_wait_event(
 void felrax_client_close(void* client);
 
 typedef struct DesktopRuntime FelraxRuntime;
+typedef enum FelraxGroupProtocol {
+    FELRAX_GROUP_PROTOCOL_MLS = 0,
+    FELRAX_GROUP_PROTOCOL_STATIC_GROUP_KEY = 1,
+    FELRAX_GROUP_PROTOCOL_TRANSPORT_ONLY = 2
+} FelraxGroupProtocol;
 typedef struct FelraxBuffer {
     uint8_t* data;
     size_t len;
@@ -77,6 +82,13 @@ bool felrax_runtime_register_web_ui(
 bool felrax_runtime_attach_host_transport(
     FelraxRuntime* runtime,
     const char* transport_id
+);
+
+FelraxRuntime* felrax_runtime_start_with_protocol(
+    const char* data_dir,
+    const char* ipc_namespace,
+    bool gps,
+    uint32_t protocol
 );
 
 /* Attach the SDK's built-in REST transport. */

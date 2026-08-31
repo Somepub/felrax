@@ -15,10 +15,11 @@ struct FelraxBuffer {
 type FelraxRuntime = c_void;
 
 unsafe extern "C" {
-    fn felrax_runtime_start(
+    fn felrax_runtime_start_with_protocol(
         data_dir: *const c_char,
         ipc_namespace: *const c_char,
         gps: bool,
+        protocol: u32,
     ) -> *mut FelraxRuntime;
     fn felrax_runtime_register_web_ui(
         runtime: *mut FelraxRuntime,
@@ -54,10 +55,21 @@ unsafe impl Sync for FelraxSdk {}
 
 impl FelraxSdk {
     pub fn open(data_dir: &Path) -> Result<Self, String> {
+        Self::open_with_protocol(data_dir, 0)
+    }
+
+    pub fn open_with_protocol(data_dir: &Path, protocol: u32) -> Result<Self, String> {
         let data_dir = CString::new(data_dir.to_string_lossy().as_bytes())
             .map_err(|_| "Felrax data path contains a NUL byte".to_owned())?;
         let namespace = CString::new("tauri").expect("static namespace");
-        let runtime = unsafe { felrax_runtime_start(data_dir.as_ptr(), namespace.as_ptr(), true) };
+        let runtime = unsafe {
+            felrax_runtime_start_with_protocol(
+                data_dir.as_ptr(),
+                namespace.as_ptr(),
+                true,
+                protocol,
+            )
+        };
         if runtime.is_null() {
             return Err(last_error());
         }

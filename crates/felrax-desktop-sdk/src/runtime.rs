@@ -3,6 +3,7 @@ use crate::{
     DesktopTransport, HostTransport, HostTransportHandle, transport::DesktopTransportBinding,
 };
 use felrax_core::{
+    group::{GroupProtocol, GroupProtocolConfig},
     platform::{PlatformConfig, init_platform, plugins::PluginManager},
     plugin::{PluginHost, capability},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
@@ -21,34 +22,71 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 
 static POWER_SYSTEM: std::sync::OnceLock<Mutex<System>> = std::sync::OnceLock::new();
 
+fn protocol_from_code(code: u32) -> Result<GroupProtocol, String> {
+    match code {
+        0 => Ok(GroupProtocol::Mls),
+        1 => Ok(GroupProtocol::StaticGroupKey),
+        2 => Ok(GroupProtocol::TransportOnly),
+        _ => Err(format!("unsupported group protocol code {code}")),
+    }
+}
+
+fn protocol_storage_namespace(protocol: GroupProtocol) -> &'static str {
+    match protocol {
+        GroupProtocol::Mls => "mls",
+        GroupProtocol::StaticGroupKey => "static-group-key",
+        GroupProtocol::TransportOnly => "transport-only",
+    }
+}
+
 pub struct DesktopRuntimeConfig {
     pub data_dir: PathBuf,
     pub ipc_namespace: String,
     pub gps: bool,
     pub transport: Option<Box<dyn DesktopTransport>>,
+    pub group_protocol: GroupProtocol,
+    pub group_protocols: GroupProtocolConfig,
 }
 
 pub struct DesktopRuntime {
     runtime: RuntimeHandle,
     plugins: Arc<PluginHost>,
     data_dir: PathBuf,
+    group_protocol: GroupProtocol,
     transport: Mutex<Option<DesktopTransportBinding>>,
     host_transport: Mutex<Option<HostTransportHandle>>,
 }
 
 impl DesktopRuntime {
     pub fn start(config: DesktopRuntimeConfig) -> Result<Self, String> {
-        std::fs::create_dir_all(&config.data_dir).map_err(|error| error.to_string())?;
-        let data_dir = config.data_dir.clone();
+        let protocol = config.group_protocol;
+        Self::start_with_protocol(config, protocol)
+    }
+
+    pub fn start_with_protocol(
+        config: DesktopRuntimeConfig,
+        group_protocol: GroupProtocol,
+    ) -> Result<Self, String> {
+        let data_dir = if group_protocol == GroupProtocol::Mls {
+            config.data_dir.clone()
+        } else {
+            config
+                .data_dir
+                .join("protocols")
+                .join(protocol_storage_namespace(group_protocol))
+        };
+        std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         PluginManager::init()?;
         let platform = init_platform(
-            config.data_dir,
+            data_dir.clone(),
             PlatformConfig {
                 gps: config.gps,
                 defer_gps_start: false,
                 ipc: true,
                 discovery: true,
                 ipc_namespace: config.ipc_namespace,
+                group_protocol,
+                group_protocols: config.group_protocols,
             },
         )?;
         let plugins = platform.context.plugins.clone();
@@ -71,6 +109,7 @@ impl DesktopRuntime {
             runtime,
             plugins,
             data_dir,
+            group_protocol,
             transport: Mutex::new(transport),
             host_transport: Mutex::new(None),
         })
@@ -103,6 +142,10 @@ impl DesktopRuntime {
 
     pub fn plugins(&self) -> &Arc<PluginHost> {
         &self.plugins
+    }
+
+    pub fn group_protocol(&self) -> GroupProtocol {
+        self.group_protocol
     }
 
     pub fn transport_status(&self) -> Option<crate::DesktopTransportStatus> {
@@ -268,7 +311,38 @@ pub unsafe extern "C" fn felrax_runtime_start(
             ipc_namespace,
             gps,
             transport: None,
+            group_protocol: GroupProtocol::Mls,
+            group_protocols: GroupProtocolConfig::default(),
         })
+    })();
+    match result {
+        Ok(runtime) => Box::into_raw(Box::new(runtime)),
+        Err(error) => {
+            set_last_error(error);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_start_with_protocol(
+    data_dir: *const c_char,
+    ipc_namespace: *const c_char,
+    gps: bool,
+    protocol: u32,
+) -> *mut DesktopRuntime {
+    let result = (|| {
+        let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
+        let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
+        let group_protocol = protocol_from_code(protocol)?;
+        DesktopRuntime::start_with_protocol(DesktopRuntimeConfig {
+            data_dir: PathBuf::from(data_dir),
+            ipc_namespace,
+            gps,
+            transport: None,
+            group_protocol,
+            group_protocols: GroupProtocolConfig::default(),
+        }, group_protocol)
     })();
     match result {
         Ok(runtime) => Box::into_raw(Box::new(runtime)),

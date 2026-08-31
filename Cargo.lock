@@ -3016,6 +3016,7 @@ dependencies = [
 name = "felrax-core"
 version = "0.1.0-beta1"
 dependencies = [
+ "aes-gcm",
  "android-activity",
  "anyhow",
  "base64 0.22.1",
@@ -3057,6 +3058,7 @@ dependencies = [
  "rust_h264",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "short-uuid",
  "socket2 0.5.10",
  "thiserror 2.0.18",

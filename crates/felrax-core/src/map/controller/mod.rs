@@ -11,7 +11,7 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, MlsMessageKind, StreamAnnounce, StreamTransport, WebRtcSignal,
+        GroupMemberStatus, GroupProtocol, MlsMessageKind, StreamAnnounce, StreamTransport, WebRtcSignal,
         command::Cmd,
     },
     group::{
@@ -786,7 +786,7 @@ impl MapController {
                 profile
                     .groups
                     .send_group(*group_id)
-                    .map(|group| (group.id, group.name.clone(), group.key_epoch))
+                    .map(|group| (group.id, group.name.clone(), group.key_epoch, group.protocol))
             })
             .collect::<Vec<_>>();
         let identity = profile.identity.clone();
@@ -794,13 +794,13 @@ impl MapController {
 
         let outbound = destinations
             .into_iter()
-            .map(|(group, group_name, epoch)| {
+            .map(|(group, group_name, epoch, protocol)| {
                 let content = build(&identity, group, 0);
                 let summary = command_log_summary(&content);
                 let object_id = command_object_id(&content, &identity.uid);
                 let policy = command_publish_policy(&content, group);
                 (
-                    group, group_name, epoch, summary, object_id, policy, content,
+                    group, group_name, epoch, protocol, summary, object_id, policy, content,
                 )
             })
             .collect::<Vec<_>>();
@@ -810,10 +810,11 @@ impl MapController {
         let messages = outbound
             .into_iter()
             .map(
-                |(group_id, group_name, epoch, summary, object_id, policy, content)| {
+                |(group_id, group_name, epoch, protocol, summary, object_id, policy, content)| {
                     OutboundMlsMessage {
                         group_id,
                         group_name,
+                        protocol,
                         epoch,
                         summary,
                         content,
@@ -966,6 +967,8 @@ impl MapController {
                         sender_signing_public_key: [0; 32],
                         target_signing_public_key: pending.device.signing_public_key,
                         expires_at: now.saturating_add(600),
+                        protocol: group.protocol,
+                        static_key_packages: Vec::new(),
                         signature: Vec::new(),
                     };
                     invite.sign(&profile.identity);
@@ -1335,6 +1338,12 @@ impl MapController {
                     sender_signing_public_key,
                     target_signing_public_key,
                     expires_at: invite.expires_at,
+                    protocol: match GroupProtocol::try_from(invite.protocol).unwrap_or(GroupProtocol::Mls) {
+                        GroupProtocol::StaticGroupKey => group::GroupProtocol::StaticGroupKey,
+                        GroupProtocol::TransportOnly => group::GroupProtocol::TransportOnly,
+                        _ => group::GroupProtocol::Mls,
+                    },
+                    static_key_packages: invite.static_key_packages.into_iter().map(Into::into).collect(),
                     signature: invite.signature,
                 };
 

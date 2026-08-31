@@ -1,4 +1,5 @@
 use super::*;
+use felrax_core::group::GroupProtocol;
 
 pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
@@ -18,6 +19,7 @@ pub(super) fn group_row(
     ui: &mut Ui,
     theme: UiTheme,
     name: &str,
+    protocol: GroupProtocol,
     _is_public: bool,
     receive: bool,
     send: bool,
@@ -62,7 +64,7 @@ pub(super) fn group_row(
     let display_name =
         felrax_core::text::ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
     ui.painter().with_clip_rect(name_rect).text(
-        name_rect.left_center(),
+        pos2(name_rect.left(), name_rect.top() + 12.0),
         Align2::LEFT_CENTER,
         display_name,
         FontId::proportional(FM),
@@ -71,6 +73,13 @@ pub(super) fn group_row(
         } else {
             theme.text_muted
         },
+    );
+    ui.painter().with_clip_rect(name_rect).text(
+        pos2(name_rect.left(), name_rect.top() + 30.0),
+        Align2::LEFT_CENTER,
+        protocol.label(),
+        FontId::proportional(FS),
+        theme.text_muted,
     );
     name_response.on_hover_text(name);
 

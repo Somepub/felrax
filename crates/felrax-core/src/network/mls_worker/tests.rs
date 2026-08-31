@@ -12,6 +12,7 @@ fn message(sequence: u64, key: Option<&[u8]>) -> OutboundMlsMessage {
     OutboundMlsMessage {
         group_id: 7,
         group_name: "test".to_owned(),
+        protocol: crate::group::GroupProtocol::Mls,
         epoch: 0,
         summary: sequence.to_string(),
         content: ApplicationContent::default(),

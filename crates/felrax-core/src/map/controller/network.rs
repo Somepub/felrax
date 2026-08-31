@@ -448,6 +448,8 @@ fn body_kind(env: &Envelope) -> &'static str {
 
         Some(Body::ReplayStatus(_)) => "replay-status",
         Some(Body::Discovery(_)) => "discovery",
+        Some(Body::StaticGroup(_)) => "static-group",
+        Some(Body::Transport(_)) => "transport",
         None => "none",
     }
 }

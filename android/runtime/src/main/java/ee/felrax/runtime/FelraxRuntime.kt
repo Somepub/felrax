@@ -3,8 +3,26 @@ package ee.felrax.runtime
 import android.content.Context
 import java.util.concurrent.ConcurrentHashMap
 
+enum class FelraxGroupProtocol(val code: Int, val storageNamespace: String) {
+    MLS(0, "mls"),
+    STATIC_GROUP_KEY(1, "static-group-key"),
+    TRANSPORT_ONLY(2, "transport-only"),
+}
+
+data class FelraxGroupProtocolConfig(
+    val mls: Boolean = true,
+    val staticGroupKey: Boolean = true,
+    val transportOnly: Boolean = true,
+) {
+    internal val mask: Int
+        get() = (if (mls) 1 else 0) or (if (staticGroupKey) 2 else 0) or (if (transportOnly) 4 else 0)
+}
+
 data class FelraxConfig(
     val transport: FelraxTransport? = null,
+    val groupProtocol: FelraxGroupProtocol = FelraxGroupProtocol.MLS,
+    val groupProtocols: FelraxGroupProtocolConfig = FelraxGroupProtocolConfig(),
+    val dataNamespace: String? = null,
 )
 
 class FelraxRuntimeHandle internal constructor(
@@ -70,11 +88,22 @@ object FelraxRuntime {
             return existing
         }
         val appContext = context.applicationContext
+        val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
+            ?: config.groupProtocol.storageNamespace
+        val runtimeDataDir = if (config.groupProtocol == FelraxGroupProtocol.MLS &&
+            config.dataNamespace == null
+        ) {
+            appContext.filesDir
+        } else {
+            appContext.filesDir.resolve("protocols").resolve(namespace)
+        }
         check(
-            FelraxNative.startRuntime(
+            FelraxNative.startRuntimeWithProtocol(
                 appContext,
-                appContext.filesDir.absolutePath,
+                runtimeDataDir.absolutePath,
                 config.transport == null,
+                config.groupProtocol.code,
+                config.groupProtocols.mask,
             ),
         ) {
             "Unable to start Felrax runtime"

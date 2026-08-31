@@ -2,6 +2,7 @@ syntax = "proto3";
 package felrax_message;
 
 import "felrax_command.proto";
+import "felrax_group.proto";
 
 option java_multiple_files = false;
 option java_outer_classname = "FelraxMessage";
@@ -22,6 +23,8 @@ message Envelope {
     ReplayStatus replay_status = 12;
     MlsPayload mls = 13;
     DiscoveryPayload discovery = 14;
+    StaticGroupPayload static_group = 15;
+    TransportPayload transport = 16;
   }
 }
 
@@ -33,6 +36,22 @@ message MlsPayload {
   MlsMessageKind kind = 1;
   uint64 epoch = 2;
   bytes message = 3;
+}
+
+message StaticGroupPayload {
+  bytes key_id = 1;
+  string sender_device_id = 2;
+  uint64 sequence = 3;
+  bytes nonce = 4;
+  bytes ciphertext = 5;
+  bytes signature = 6;
+}
+
+message TransportPayload {
+  string sender_device_id = 1;
+  uint64 sequence = 2;
+  bytes payload = 3;
+  bytes signature = 4;
 }
 
 enum MlsMessageKind {

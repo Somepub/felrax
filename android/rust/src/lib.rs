@@ -23,7 +23,7 @@ use galileo::{
 use galileo_egui::InitBuilder;
 use jni::{
     objects::{JClass, JObject, JString},
-    sys::{jboolean, JNI_FALSE, JNI_TRUE},
+    sys::{jboolean, jint, JNI_FALSE, JNI_TRUE},
     JNIEnv,
 };
 use log::LevelFilter;
@@ -167,7 +167,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let runtime = ensure_android_runtime(&data_dir)?;
+    let runtime = ensure_android_runtime(&data_dir, felrax_core::group::GroupProtocol::Mls, felrax_core::group::GroupProtocolConfig::default())?;
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
         startup_started.elapsed()
@@ -266,7 +266,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_android_runtime(data_dir: impl AsRef<Path>) -> Result<RuntimeHandle, String> {
+fn ensure_android_runtime(data_dir: impl AsRef<Path>, group_protocol: felrax_core::group::GroupProtocol, group_protocols: felrax_core::group::GroupProtocolConfig) -> Result<RuntimeHandle, String> {
     if let Some(runtime) = ANDROID_RUNTIME.get() {
         return Ok(runtime.clone());
     }
@@ -284,7 +284,7 @@ fn ensure_android_runtime(data_dir: impl AsRef<Path>) -> Result<RuntimeHandle, S
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let platform = init_platform(data_dir.clone(), PlatformConfig::default())
+    let platform = init_platform(data_dir.clone(), PlatformConfig { group_protocol, group_protocols, ..PlatformConfig::default() })
         .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
     let map = create_map(tile_cache_dir)?;
     let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
@@ -304,9 +304,47 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
     data_dir: JString,
     activate_embedded_transport: jboolean,
 ) -> jboolean {
+    start_runtime_internal(
+        &mut env,
+        context,
+        data_dir,
+        activate_embedded_transport,
+        0,
+        7,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntimeWithProtocol(
+    mut env: JNIEnv,
+    _class: JClass,
+    context: JObject,
+    data_dir: JString,
+    activate_embedded_transport: jboolean,
+    protocol: jint,
+    protocol_mask: jint,
+) -> jboolean {
+    start_runtime_internal(
+        &mut env,
+        context,
+        data_dir,
+        activate_embedded_transport,
+        protocol as u32,
+        protocol_mask as u32,
+    )
+}
+
+fn start_runtime_internal(
+    env: &mut JNIEnv,
+    context: JObject,
+    data_dir: JString,
+    activate_embedded_transport: jboolean,
+    protocol: u32,
+    protocol_mask: u32,
+) -> jboolean {
     let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         init_android_logger();
-        platform_jni::init_from_context(&mut env, context)?;
+        platform_jni::init_from_context(env, context)?;
         android_plugins::init()?;
         let data_dir = env
             .get_string(&data_dir)
@@ -314,7 +352,21 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
         let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
-        ensure_android_runtime(data_dir)?;
+        let group_protocol = match protocol {
+            0 => felrax_core::group::GroupProtocol::Mls,
+            1 => felrax_core::group::GroupProtocol::StaticGroupKey,
+            2 => felrax_core::group::GroupProtocol::TransportOnly,
+            _ => return Err(format!("unsupported group protocol code {protocol}")),
+        };
+        let group_protocols = felrax_core::group::GroupProtocolConfig {
+            mls: protocol_mask & 1 != 0,
+            static_group_key: protocol_mask & 2 != 0,
+            transport_only: protocol_mask & 4 != 0,
+        };
+        if !group_protocols.allows(group_protocol) {
+            return Err("selected Android group protocol is disabled".to_owned());
+        }
+        ensure_android_runtime(data_dir, group_protocol, group_protocols)?;
         if activate_embedded_transport == JNI_TRUE {
             for plugin in PluginManager::discover()
                 .into_iter()

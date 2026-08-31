@@ -11,6 +11,7 @@ mod transport;
 
 pub use rest_transport::RestTransport;
 pub use runtime::{DesktopRuntime, DesktopRuntimeConfig};
+pub use felrax_core::group::{GroupProtocol, GroupProtocolConfig};
 pub use transport::{
     DesktopTransport, DesktopTransportSession, DesktopTransportStatus, HostTransport,
     HostTransportHandle,
