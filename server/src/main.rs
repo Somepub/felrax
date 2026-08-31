@@ -558,6 +558,8 @@ fn body_kind(env: &Envelope) -> &'static str {
         Some(envelope::Body::Ack(_)) => "ack",
         Some(envelope::Body::ReplayStatus(_)) => "replay-status",
         Some(envelope::Body::Discovery(_)) => "discovery",
+        Some(envelope::Body::StaticGroup(_)) => "static-group",
+        Some(envelope::Body::Transport(_)) => "transport-only",
         None => "none",
     }
 }
