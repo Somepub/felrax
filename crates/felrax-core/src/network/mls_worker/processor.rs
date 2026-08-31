@@ -660,6 +660,16 @@ impl MlsProcessor {
                 Ok(envelope) => {
                     let envelope_bytes = envelope.encoded_len();
                     let transport_uid = envelope.transport_uid.clone();
+                    log::debug!(
+                        "APP TX {} protocol={} group=\"{}\" message={} sequence={} payload={}B env={}B",
+                        message.summary,
+                        message.protocol.label(),
+                        message.group_name,
+                        short_binary_id(&transport_uid),
+                        message.content.sequence,
+                        message.content.encoded_len(),
+                        envelope_bytes,
+                    );
                     self.network.send_envelope_with_policy(envelope, message.publication.map(|p| (p, message.group_id)), message.policy);
                     group::discovery::observe_local_group_activity(message.group_id, now_ts().seconds.max(0) as u64);
                     self.network.monitor().annotate_application(&transport_uid, message.group_id, &message.content);

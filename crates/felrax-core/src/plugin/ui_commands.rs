@@ -166,16 +166,27 @@ impl PluginHost {
         let group_id = u128::from_str_radix(group.id.trim_start_matches("0x"), 16)
             .map_err(|_| plugin_error("invalidGroup", "created Group ID is invalid"))?;
         let devices = discovery::visible(now_seconds());
-        let profile = self.profile_store.profile();
-        let profile = profile.read();
+        let profile_handle = self.profile_store.profile();
+        let identity = profile_handle.read().identity.clone();
+        let protocol = group.protocol;
         for device_id in device_ids {
             if let Some(device) = devices.iter().find(|device| device.device_id == device_id) {
-                discovery::begin_key_package_request(
-                    &profile.identity,
-                    device.clone(),
-                    group_id,
-                    now_seconds(),
-                );
+                if protocol == crate::group::GroupProtocol::Mls {
+                    discovery::begin_key_package_request(
+                        &identity,
+                        device.clone(),
+                        group_id,
+                        now_seconds(),
+                    );
+                } else {
+                    discovery::begin_static_invite(
+                        &self.profile_store,
+                        device.clone(),
+                        group_id,
+                        now_seconds(),
+                    )
+                    .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
+                }
             }
         }
         Ok(result)

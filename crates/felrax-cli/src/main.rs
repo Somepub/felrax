@@ -1,4 +1,4 @@
-use anyhow::{bail, Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -8,6 +8,8 @@ use std::{
 };
 use sysinfo::{Pid, System};
 
+mod versioning;
+
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if matches!(args.as_slice(), [command] if matches!(command.as_str(), "help" | "--help" | "-h"))
@@ -15,8 +17,7 @@ fn main() -> Result<()> {
         print_usage();
         return Ok(());
     }
-    if matches!(args.as_slice(), [command] if matches!(command.as_str(), "version" | "--version" | "-V"))
-    {
+    if matches!(args.as_slice(), [command] if matches!(command.as_str(), "--version" | "-V")) {
         println!("felrax {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
@@ -26,6 +27,12 @@ fn main() -> Result<()> {
         [command, options @ ..] if command == "start" => start_selected(&workspace, options),
         [command] if command == "restart" => restart_desktop(&workspace),
         [command, options @ ..] if command == "test" => run_test(&workspace, options),
+        [command, options @ ..] if command == "version" => {
+            versioning::run_version_command(&workspace, options)
+        }
+        [command, options @ ..] if command == "release" => {
+            versioning::run_release_command(&workspace, options)
+        }
         [build, target, options @ ..] if build == "build" && target == "wasm" => {
             build_wasm(&workspace, options)
         }
@@ -52,7 +59,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release] [--target <triple>] [--no-canvas]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release] [--target <triple>] [--no-canvas]\n  felrax version [show|check]\n  felrax version set <version> [--dry-run]\n  felrax release [prepare] <version> [--dry-run]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
 }
 
