@@ -27,3 +27,27 @@ callback; there is no public polling API.
 Hosts that keep location running while the app is backgrounded must request the location and
 notification permissions required by their Android target, including background location where
 the platform requires it.
+
+For hosts that own the service lifecycle, use the SDK host wrapper instead of constructing
+service intents or Binder connections directly:
+
+```kotlin
+import android.os.Binder
+
+val uiLeaseToken = Binder()
+val host = FelraxRuntimeHost(this)
+host.start(
+    serverUrl = "https://felrax.example.com",
+    uiToken = uiLeaseToken,
+    onError = { error -> Log.e("Felrax", "Runtime unavailable", error) },
+)
+
+override fun onDestroy() {
+    host.close()
+    super.onDestroy()
+}
+```
+
+The wrapper reconnects after a runtime process death and releases the UI lease when the host
+is destroyed. A host can call `startService()` without a UI token when only a background runtime
+is needed.

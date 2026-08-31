@@ -446,7 +446,7 @@ def main() -> int:
     parser.add_argument("--clear-android-data", action="store_true")
     parser.add_argument("--sandbox", action="store_true")
     parser.add_argument("--android-package", default="ee.felrax.android")
-    parser.add_argument("--android-activity", default="FelraxRestartActivity")
+    parser.add_argument("--android-activity", default="FelraxLauncherActivity")
     args = parser.parse_args()
     args.workspace = str(Path(args.workspace).resolve())
 

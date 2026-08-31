@@ -1,17 +1,17 @@
 package ee.felrax.android.webview
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import ee.felrax.sdk.FelraxRuntimeHost
 import ee.felrax.webview.FelraxWebView
-import ee.felrax.runtime.FelraxRuntimeService
 
 class FelraxWebViewActivity : AppCompatActivity() {
     private lateinit var felraxView: FelraxWebView
+    private lateinit var runtimeHost: FelraxRuntimeHost
     private val locationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
@@ -20,6 +20,7 @@ class FelraxWebViewActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runtimeHost = FelraxRuntimeHost(this)
         felraxView = FelraxWebView(this)
         setContentView(felraxView)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -40,15 +41,13 @@ class FelraxWebViewActivity : AppCompatActivity() {
         val serverUrl = intent.getStringExtra(FelraxWebView.EXTRA_SERVER_URL)
             ?.takeIf(String::isNotBlank)
             ?: FelraxWebView.DEFAULT_SERVER_URL
-        val runtime = Intent(this, FelraxRuntimeService::class.java).apply {
-            putExtra(FelraxRuntimeService.EXTRA_SERVER_URL, serverUrl)
-        }
-        ContextCompat.startForegroundService(this, runtime)
-        felraxView.start(serverUrl = serverUrl)
+        runtimeHost.startService(serverUrl = serverUrl)
+        felraxView.start(serverUrl = serverUrl, startRuntime = false)
     }
 
     override fun onDestroy() {
         felraxView.close()
+        runtimeHost.close()
         super.onDestroy()
     }
 }

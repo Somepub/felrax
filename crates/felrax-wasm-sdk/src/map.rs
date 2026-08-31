@@ -8,7 +8,7 @@ use felrax_core::{
     runtime::wasm::WasmRuntime,
     text::init_fonts,
 };
-use felrax_egui::{FelraxUi, UiStateHandle};
+use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
     MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
@@ -241,7 +241,7 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
         .with_app_builder(move |map_state, cc| {
             Box::new(FelraxUi::new(
                 map_state,
-                handle_for_app.clone(),
+                UiRuntime::embedded(handle_for_app.clone()),
                 cc,
                 PathBuf::new(),
                 menu_state.clone(),

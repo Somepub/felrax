@@ -2,6 +2,7 @@ use crate::ui::{
     components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
     state::{Panel, UiStateHandle},
 };
+use crate::ui_runtime::UiRuntime;
 use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, vec2};
 use felrax_core::{
     map::MapStateHandle,
@@ -10,7 +11,6 @@ use felrax_core::{
         monitor::{NetworkMonitor, NetworkTotals},
     },
     platform::gps::LocationStatus,
-    runtime::RuntimeHandle,
 };
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -226,7 +226,7 @@ struct ProfilerSnapshot {
 
 pub struct PowerProfilerPanel {
     menu_state: UiStateHandle,
-    runtime: RuntimeHandle,
+    runtime: UiRuntime,
     monitor: NetworkMonitor,
     mls_worker: MlsWorkerHandle,
     map_state: MapStateHandle,
@@ -249,7 +249,7 @@ pub struct PowerProfilerPanel {
 impl PowerProfilerPanel {
     pub fn new(
         menu_state: UiStateHandle,
-        runtime: RuntimeHandle,
+        runtime: UiRuntime,
         monitor: NetworkMonitor,
         mls_worker: MlsWorkerHandle,
         map_state: MapStateHandle,

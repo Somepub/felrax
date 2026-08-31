@@ -1,3 +1,4 @@
+use anyhow::{Context as _, Result, bail};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -5,8 +6,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-use anyhow::{Context as _, Result, bail};
 use sysinfo::{Pid, System};
 
 fn main() -> Result<()> {
@@ -836,7 +835,7 @@ fn start_android(workspace: &Path) -> Result<()> {
                 "start",
                 "-W",
                 "-n",
-                "ee.felrax.android/.FelraxActivity",
+                "ee.felrax.android/.FelraxLauncherActivity",
             ])
             .current_dir(workspace),
     )?;

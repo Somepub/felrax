@@ -194,7 +194,14 @@ class FelraxPluginClient private constructor(
                 .put("apiVersion", 1)
                 .put("capabilities", JSONArray(capabilities))
             token?.let { request.put("token", it) }
-            val response = JSONObject(bus.pluginRequest(request.toString()))
+            val responseText = bus.pluginRequest(request.toString())
+            if (responseText.isBlank()) {
+                throw FelraxPluginException(
+                    "runtimeUnavailable",
+                    "Felrax runtime returned an empty Plugin API response",
+                )
+            }
+            val response = JSONObject(responseText)
             if (!response.optBoolean("ok")) {
                 val error = response.optJSONObject("error")
                 throw FelraxPluginException(

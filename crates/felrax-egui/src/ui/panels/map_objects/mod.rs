@@ -2,6 +2,7 @@ mod layers;
 mod preview;
 
 use crate::ui::widgets::{Confirmation, ConfirmationResult};
+use crate::ui_runtime::UiRuntime;
 use crate::ui::{
     components::{
         BulkAction, ComponentButtons, ComponentIcons, ComponentMedia, ComponentPanelControls,
@@ -25,7 +26,6 @@ use felrax_core::{
         rasterize_symbol_rgba,
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
-    runtime::RuntimeHandle,
     time::format_device_last_report,
 };
 use galileo_egui::EguiMapState;
@@ -109,7 +109,7 @@ impl MapObjectsPanel {
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        runtime: &RuntimeHandle,
+        runtime: &UiRuntime,
         map_state: &mut EguiMapState,
     ) -> Vec<String> {
         self.apply_visibility(runtime, map_state);
@@ -385,7 +385,7 @@ impl MapObjectsPanel {
         Vec::new()
     }
 
-    fn apply_visibility(&mut self, runtime: &RuntimeHandle, map_state: &mut EguiMapState) {
+    fn apply_visibility(&mut self, runtime: &UiRuntime, map_state: &mut EguiMapState) {
         if self.applied_visibility == Some(self.visibility) {
             return;
         }
