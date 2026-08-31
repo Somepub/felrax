@@ -1,4 +1,4 @@
-package ee.felrax.android
+package ee.felrax.runtime
 
 import android.content.ComponentName
 import android.content.Context
@@ -133,7 +133,7 @@ object PluginDiscovery {
                         false
                     }
                 }
-                if (disconnected) PluginNative.pluginDisconnected(pluginId)
+                if (disconnected) FelraxNative.pluginDisconnected(pluginId)
             }
 
             override fun onBindingDied(name: ComponentName) {
@@ -147,7 +147,7 @@ object PluginDiscovery {
                         false
                     }
                 }
-                if (disconnected) PluginNative.pluginDisconnected(pluginId)
+                if (disconnected) FelraxNative.pluginDisconnected(pluginId)
                 try {
                     appCtx.unbindService(this)
                 } catch (t: Throwable) {
@@ -169,7 +169,7 @@ object PluginDiscovery {
                         false
                     }
                 }
-                if (disconnected) PluginNative.pluginDisconnected(pluginId)
+                if (disconnected) FelraxNative.pluginDisconnected(pluginId)
                 try {
                     appCtx.unbindService(this)
                 } catch (t: Throwable) {

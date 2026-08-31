@@ -17,7 +17,7 @@
 
     <application>
         <service
-            android:name="ee.felrax.android.ipc.FelraxBusService"
+            android:name="ee.felrax.runtime.ipc.FelraxBusService"
             android:enabled="true"
             android:exported="true">
             <intent-filter>

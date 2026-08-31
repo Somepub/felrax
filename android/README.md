@@ -5,6 +5,7 @@ The Android integration is split into thin host modules:
 ```text
 runtime/          shared Felrax runtime, JNI, location, profile protection and bus
 sdk/              shared Plugin API, AIDL and protobuf bindings
+camera/           optional camera capture, H.264 transport and QR scanning
 webview-runtime/  WebView canvas and JavaScript bridge
 app/              native Felrax application UI and app-owned services
 webview/           WebView example application
@@ -48,8 +49,8 @@ cd android
 felrax build android --release
 ```
 
-The CLI builds the WebView SDK, publishes the public SDK plus its internal Maven components to
-`android/build/repository`, and then the example resolves it as:
+The CLI builds the WebView SDK, publishes the public SDK plus its runtime and Plugin API Maven
+components to `android/build/repository`, and then the example resolves it as:
 
 ```kotlin
 implementation("ee.felrax:felrax-android-sdk:1.0.0")

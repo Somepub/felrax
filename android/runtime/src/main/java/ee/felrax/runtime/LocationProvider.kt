@@ -1,4 +1,4 @@
-package ee.felrax.android
+package ee.felrax.runtime
 
 import android.app.Activity
 import android.content.Context

@@ -136,7 +136,7 @@ mod android_gps {
     pub fn start_location_updates() -> Result<(), String> {
         let _transition = transition_lock().lock();
         platform::jni::with_context(|env, context| {
-            let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
+            let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
                 "startFromContext",
@@ -151,7 +151,7 @@ mod android_gps {
     pub fn stop_location_updates() -> Result<(), String> {
         let _transition = transition_lock().lock();
         platform::jni::with_env(|env| {
-            let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
+            let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(class, "stop", "()V", &[])
                 .map_err(|e| format!("LocationProvider.stop failed: {e:?}"))?;
             Ok(())
@@ -165,7 +165,7 @@ mod android_gps {
     ) -> Result<(), String> {
         let _transition = transition_lock().lock();
         platform::jni::with_env(|env| {
-            let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
+            let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
                 "configure",
@@ -220,7 +220,7 @@ mod android_gps {
 
     fn select_provider(provider: Option<ProviderChannel>) -> Result<(), String> {
         platform::jni::with_env(|env| {
-            let class = platform::jni::find_app_class(env, "ee.felrax.android.LocationProvider")?;
+            let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
                 "selectProvider",
@@ -241,7 +241,7 @@ mod android_gps {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_ee_felrax_android_LocationProvider_nativeOnLocationChanged(
+    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnLocationChanged(
         _env: JNIEnv,
         _class: JClass,
         latitude: jdouble,
@@ -293,7 +293,7 @@ mod android_gps {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_ee_felrax_android_LocationProvider_nativeOnGnssStatus(
+    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnGnssStatus(
         _env: JNIEnv,
         _class: JClass,
         provider: i32,

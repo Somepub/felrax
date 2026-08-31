@@ -1,4 +1,4 @@
-package ee.felrax.android
+package ee.felrax.runtime
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties

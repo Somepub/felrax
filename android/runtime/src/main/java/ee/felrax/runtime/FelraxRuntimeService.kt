@@ -68,7 +68,7 @@ class FelraxRuntimeService : Service() {
 
     private fun requestExit() {
         stopRuntime()
-        runCatching { ee.felrax.android.PluginDiscovery.shutdown(applicationContext) }
+        runCatching { PluginDiscovery.shutdown(applicationContext) }
             .onFailure { Log.w(TAG, "Unable to stop plugin discovery", it) }
         stopSelf()
         if (killProcessOnExit) {

@@ -1,7 +1,6 @@
 package ee.felrax.runtime
 
 import android.content.Context
-import ee.felrax.android.PluginNative
 import java.util.concurrent.ConcurrentHashMap
 
 data class FelraxConfig(
@@ -37,11 +36,11 @@ class FelraxRuntimeHandle internal constructor(
         transports.values.map(FelraxTransportBinding::status).sortedBy(FelraxTransportStatus::id)
 
     fun startLocation() {
-        ee.felrax.android.LocationProvider.startFromContext(applicationContext)
+        LocationProvider.startFromContext(applicationContext)
     }
 
     fun stopLocation() {
-        ee.felrax.android.LocationProvider.stop()
+        LocationProvider.stop()
     }
 
     fun stop() {
@@ -57,7 +56,7 @@ object FelraxRuntime {
     private var handle: FelraxRuntimeHandle? = null
 
     val isRunning: Boolean
-        get() = runCatching(PluginNative::isReady).getOrDefault(false)
+        get() = runCatching(FelraxNative::isReady).getOrDefault(false)
 
     @JvmStatic
     @JvmOverloads
@@ -72,7 +71,7 @@ object FelraxRuntime {
         }
         val appContext = context.applicationContext
         check(
-            PluginNative.startRuntime(
+            FelraxNative.startRuntime(
                 appContext,
                 appContext.filesDir.absolutePath,
                 config.transport == null,

@@ -21,6 +21,9 @@ this library instead of copying Android application sources.
 The public WebView SDK is published locally by `felrax build android --release` (or the Gradle
 publication tasks in `android/webview-runtime/README.md`). Hosts consume one dependency,
 `ee.felrax:felrax-android-sdk:1.0.0`; the runtime AAR and Plugin API are resolved transitively.
+Native or non-WebView plugin hosts can consume `ee.felrax:felrax-android-runtime:1.0.0` and
+`ee.felrax:felrax-android-plugin-api:1.0.0` directly. Plugin events use the Binder subscription
+callback; there is no public polling API.
 Hosts that keep location running while the app is backgrounded must request the location and
 notification permissions required by their Android target, including background location where
 the platform requires it.

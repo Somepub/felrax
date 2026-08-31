@@ -1,11 +1,13 @@
-package ee.felrax.android.ipc
+package ee.felrax.runtime.ipc
 
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.IBinder
-import ee.felrax.android.PluginNative
+import ee.felrax.runtime.FelraxNative
+import ee.felrax.android.ipc.IFelraxBus
+import ee.felrax.android.ipc.IFelraxPluginEventCallback
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -14,27 +16,13 @@ class FelraxBusService : Service() {
 
     private val binder = object : IFelraxBus.Stub() {
         override fun registerTrustedWebUi(busHandle: Long, pluginId: String): Boolean {
-            if (!PluginNative.isReady() || !callerHasHostSignature()) return false
-            return PluginNative.registerTrustedWebUi(pluginId)
+            if (!FelraxNative.isReady() || !callerHasHostSignature()) return false
+            return FelraxNative.registerTrustedWebUi(pluginId)
         }
 
         override fun sendPluginRequest(busHandle: Long, request: ByteArray): ByteArray {
-            if (!PluginNative.isReady()) return ByteArray(0)
-            return PluginNative.pluginRequest(busHandle, request)
-        }
-
-        override fun pollPluginEvent(busHandle: Long, sessionId: Long): ByteArray? {
-            if (!PluginNative.isReady()) return null
-            return PluginNative.pollPluginEvent(busHandle, sessionId)
-        }
-
-        override fun waitPluginEvent(
-            busHandle: Long,
-            sessionId: Long,
-            timeoutMillis: Long
-        ): ByteArray? {
-            if (!PluginNative.isReady()) return null
-            return PluginNative.waitPluginEvent(busHandle, sessionId, timeoutMillis)
+            if (!FelraxNative.isReady()) return ByteArray(0)
+            return FelraxNative.pluginRequest(busHandle, request)
         }
 
         override fun subscribePluginEvents(
@@ -90,11 +78,11 @@ class FelraxBusService : Service() {
         private fun pump() {
             while (active.get()) {
                 try {
-                    if (!PluginNative.isReady()) {
+                    if (!FelraxNative.isReady()) {
                         Thread.sleep(100)
                         continue
                     }
-                    val event = PluginNative.waitPluginEvent(busHandle, sessionId, 1_000)
+                    val event = FelraxNative.waitPluginEvent(busHandle, sessionId, 30_000)
                         ?: continue
                     callback.onPluginEvent(event)
                 } catch (_: InterruptedException) {

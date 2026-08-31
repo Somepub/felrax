@@ -11,7 +11,7 @@ pub(super) fn unprotect(protected: &[u8]) -> Result<Vec<u8>, String> {
 
 fn call_helper(method: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
     platform::jni::with_env(|env| {
-        let class = platform::jni::find_app_class(env, "ee.felrax.android.ProfileProtection")?;
+        let class = platform::jni::find_app_class(env, "ee.felrax.runtime.ProfileProtection")?;
         let input = env
             .byte_array_from_slice(bytes)
             .map_err(|error| format!("{method}: unable to allocate input: {error:?}"))?;
