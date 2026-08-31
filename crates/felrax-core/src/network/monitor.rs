@@ -535,6 +535,8 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                     },
                 )
         }
+        Some(envelope::Body::StaticGroup(_)) => "static/application".to_owned(),
+        Some(envelope::Body::Transport(_)) => "transport/application".to_owned(),
         Some(envelope::Body::ReplayStatus(_)) => "control/replay-status".to_owned(),
         Some(envelope::Body::Ack(_)) => "control/ack".to_owned(),
         None => "empty".to_owned(),
@@ -565,6 +567,8 @@ fn envelope_protobuf_detail(envelope: &Envelope) -> String {
             "DiscoveryPayload {{\n    packet: {},\n  }}",
             compact_bytes(&payload.packet)
         ),
+        Some(envelope::Body::StaticGroup(payload)) => compact_protobuf_debug(payload),
+        Some(envelope::Body::Transport(payload)) => compact_protobuf_debug(payload),
         Some(envelope::Body::ReplayStatus(payload)) => compact_protobuf_debug(payload),
         Some(envelope::Body::Ack(payload)) => format!(
             "Ack {{\n    uid: {},\n    ok: {},\n  }}",
@@ -700,6 +704,8 @@ fn payload_bytes(envelope: &Envelope) -> usize {
     match envelope.body.as_ref() {
         Some(envelope::Body::Mls(payload)) => payload.encoded_len(),
         Some(envelope::Body::Discovery(payload)) => payload.encoded_len(),
+        Some(envelope::Body::StaticGroup(payload)) => payload.encoded_len(),
+        Some(envelope::Body::Transport(payload)) => payload.encoded_len(),
         Some(envelope::Body::ReplayStatus(payload)) => payload.encoded_len(),
         Some(envelope::Body::Ack(payload)) => payload.encoded_len(),
         None => 0,

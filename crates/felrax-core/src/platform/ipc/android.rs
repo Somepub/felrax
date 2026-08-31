@@ -182,6 +182,15 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
 
         let mut messages = Vec::with_capacity(destinations.len());
         for (group, epoch) in destinations {
+            let protocol = ctx
+                .profile
+                .read()
+                .groups
+                .entries
+                .values()
+                .find(|candidate| candidate.id == group)
+                .map(|candidate| candidate.protocol)
+                .unwrap_or(crate::group::GroupProtocol::Mls);
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
             messages.push(OutboundMlsMessage {
@@ -193,6 +202,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                     .name_for_id(group)
                     .map(str::to_owned)
                     .unwrap_or_else(|| group.to_string()),
+                protocol,
                 epoch,
                 summary: "action=send kind=webrtc-signal".to_owned(),
                 content,

@@ -53,6 +53,18 @@ message GroupInvite {
   bytes invite_id = 7;
   uint64 expires_at = 8;
   bytes target_signing_public_key = 9;
+  felrax_message.GroupProtocol protocol = 10;
+  repeated StaticGroupKeyPackage static_key_packages = 11;
+}
+
+message StaticGroupKeyPackage {
+  bytes key_id = 1;
+  bytes recipient_device_id = 2;
+  bytes ephemeral_public_key = 3;
+  bytes nonce = 4;
+  bytes ciphertext = 5;
+  bytes sender_signing_public_key = 6;
+  bytes signature = 7;
 }
 
 message GroupMemberSnapshot {

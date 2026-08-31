@@ -1,6 +1,6 @@
 use crate::{
     group::{
-        Group, GroupMember, MemberRole, MemberStatus,
+        Group, GroupMember, GroupProtocol, MemberRole, MemberStatus,
         discovery::{NearbyDevice, NearbyInviteRequest},
         display_group_id,
         presence::GroupPresence,
@@ -121,6 +121,8 @@ pub enum PluginCommand {
     CreateGroupWithMembers {
         name: String,
         device_ids: Vec<String>,
+        #[serde(default)]
+        protocol: Option<GroupProtocol>,
     },
     InviteGroupMember {
         id: String,
@@ -147,6 +149,8 @@ pub enum PluginCommand {
     ListGroups,
     CreateGroup {
         name: String,
+        #[serde(default)]
+        protocol: Option<GroupProtocol>,
     },
     UpdateGroup {
         id: String,
@@ -438,6 +442,8 @@ pub struct PluginGroup {
     pub key_epoch: u64,
     pub owner_device_id: String,
     pub active_members: usize,
+    #[serde(default)]
+    pub protocol: GroupProtocol,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -524,6 +530,7 @@ impl From<&Group> for PluginGroup {
                 .values()
                 .filter(|member| member.status == MemberStatus::Active)
                 .count(),
+            protocol: group.protocol,
         }
     }
 }

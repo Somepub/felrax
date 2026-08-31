@@ -244,7 +244,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
             break;
         }
-        if matches!(env.body, Some(Body::Mls(_))) {
+        if matches!(env.body, Some(Body::Mls(_) | Body::StaticGroup(_) | Body::Transport(_))) {
             if !platform.mls_worker.handle().submit_inbound(env, source) {
                 log::error!("Runtime failed to queue inbound MLS message");
             }
@@ -258,6 +258,8 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 Some(Body::ReplayStatus(_)) => "replay-status",
                 Some(Body::Discovery(_)) => "discovery",
                 Some(Body::Ack(_)) => "ack",
+                Some(Body::StaticGroup(_)) => "static-group",
+                Some(Body::Transport(_)) => "transport",
                 None => "none",
             }
         );

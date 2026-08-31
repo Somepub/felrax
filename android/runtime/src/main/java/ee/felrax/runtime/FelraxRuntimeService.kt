@@ -28,6 +28,7 @@ class FelraxRuntimeService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var killProcessOnExit = false
     private var lastEndpoint: String? = null
+    private var lastGroupProtocol = FelraxGroupProtocol.MLS
     private val lifecycleHandler = Handler(Looper.getMainLooper())
     private val backgroundFallback = Runnable {
         if (uiLeases.isEmpty()) startRuntimeIfNeeded()
@@ -123,6 +124,9 @@ class FelraxRuntimeService : Service() {
             startForegroundCompat(buildNotification())
             lastEndpoint = intent?.getStringExtra(EXTRA_SERVER_URL)
                 ?.takeIf(String::isNotBlank)
+            lastGroupProtocol = intent?.getStringExtra(EXTRA_GROUP_PROTOCOL)
+                ?.let(::parseGroupProtocol)
+                ?: FelraxGroupProtocol.MLS
             if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
                 scheduleBackgroundFallback()
             } else {
@@ -169,11 +173,12 @@ class FelraxRuntimeService : Service() {
                 FelraxConfig(
                     FelraxRestTransport(
                         it,
-                        cacheFile = applicationContext.filesDir.resolve("rest-replay.pb"),
+                        cacheFile = replayCacheFile(lastGroupProtocol),
                     ),
+                    groupProtocol = lastGroupProtocol,
                 )
             }
-                ?: FelraxConfig()
+                ?: FelraxConfig(groupProtocol = lastGroupProtocol)
             runtime = FelraxRuntime.start(applicationContext, config)
             runtime?.startLocation()
             Log.i(TAG, "Background Felrax runtime attached")
@@ -330,9 +335,30 @@ class FelraxRuntimeService : Service() {
         }
     }
 
+    private fun replayCacheFile(protocol: FelraxGroupProtocol): java.io.File =
+        if (protocol == FelraxGroupProtocol.MLS) {
+            applicationContext.filesDir.resolve("rest-replay.pb")
+        } else {
+            applicationContext.filesDir.resolve("protocols")
+                .resolve(protocol.storageNamespace)
+                .resolve("rest-replay.pb")
+        }
+
+    private fun parseGroupProtocol(value: String): FelraxGroupProtocol? = when (
+        value.trim().lowercase()
+    ) {
+        "mls" -> FelraxGroupProtocol.MLS
+        "static", "static-group-key", "staticgroupkey" ->
+            FelraxGroupProtocol.STATIC_GROUP_KEY
+        "transport", "transport-only", "transportonly" ->
+            FelraxGroupProtocol.TRANSPORT_ONLY
+        else -> null
+    }
+
     companion object {
         const val ACTION_EXIT = "ee.felrax.runtime.action.EXIT"
         const val EXTRA_SERVER_URL = "felrax.serverUrl"
+        const val EXTRA_GROUP_PROTOCOL = "felrax.groupProtocol"
         const val EXTRA_KILL_PROCESS = "felrax.killProcessOnExit"
         const val EXTRA_UI_ATTACHED = "felrax.uiAttached"
         private const val UI_ATTACH_TIMEOUT_MS = 5_000L

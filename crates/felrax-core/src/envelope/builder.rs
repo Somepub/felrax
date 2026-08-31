@@ -4,6 +4,7 @@ use crate::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
         CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
         MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
+        StaticGroupPayload, TransportPayload,
         StreamAnnounce, Style, UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal,
         command::Cmd, compact_feature, envelope::Body, feature::Geom,
     },
@@ -27,6 +28,24 @@ impl EnvelopeBuilder {
                 epoch,
                 message,
             })),
+        }
+    }
+
+    pub fn static_group(group: GroupId, payload: StaticGroupPayload) -> Envelope {
+        Envelope {
+            version: Version::Version1.into(),
+            transport_uid: random_message_id(),
+            group_id: encode_group_id(group),
+            body: Some(Body::StaticGroup(payload)),
+        }
+    }
+
+    pub fn transport(group: GroupId, payload: TransportPayload) -> Envelope {
+        Envelope {
+            version: Version::Version1.into(),
+            transport_uid: random_message_id(),
+            group_id: encode_group_id(group),
+            body: Some(Body::Transport(payload)),
         }
     }
 

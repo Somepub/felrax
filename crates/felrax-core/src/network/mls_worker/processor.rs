@@ -11,7 +11,7 @@ use crate::{
     },
     group::{
         self, GroupId, GroupMember, MemberRole, MemberStatus, MembershipError, decode_group_id,
-        display_group_id, mls,
+        display_group_id, mls, static_key, GroupProtocol,
     },
     network::bus::{NetworkBus, PublishUpdateKind},
     network::monitor::NetworkIngressSource,
@@ -211,9 +211,13 @@ impl MlsProcessor {
             return InboundOutcome::Complete(None);
         }
         let transport_size = envelope.encoded_len();
-        let Some(Body::Mls(payload)) = envelope.body.as_ref() else {
-            return InboundOutcome::Complete(None);
-        };
+        let Some(body) = envelope.body.as_ref() else { return InboundOutcome::Complete(None); };
+        if matches!(body, Body::StaticGroup(_) | Body::Transport(_)) {
+            self.profile_dirty = true;
+            let Some(group_id) = decode_group_id(&envelope.group_id) else { return InboundOutcome::Complete(None); };
+            return self.process_plain_group_application(envelope, group_id, transport_size, source, metrics);
+        }
+        let Body::Mls(payload) = body else { return InboundOutcome::Complete(None); };
         let group_id = decode_group_id(&envelope.group_id)
             .or_else(|| mls::message_group_id(&payload.message).ok());
         let Some(group_id) = group_id else {
@@ -238,6 +242,90 @@ impl MlsProcessor {
             }
             _ => InboundOutcome::Complete(None),
         }
+    }
+
+    fn process_plain_group_application(
+        &mut self,
+        envelope: Envelope,
+        group_id: GroupId,
+        transport_size: usize,
+        source: NetworkIngressSource,
+        metrics: &MlsWorkerMetrics,
+    ) -> InboundOutcome {
+        let transaction = self.profile_store.edit_without_save(|profile| {
+            let group = profile.groups.receive_group(group_id)
+                .ok_or_else(|| anyhow::anyhow!("unknown or disabled group"))?;
+            let group_name = group.name.clone();
+            let expected_protocol = match envelope.body.as_ref() {
+                Some(Body::StaticGroup(_)) => GroupProtocol::StaticGroupKey,
+                Some(Body::Transport(_)) => GroupProtocol::TransportOnly,
+                _ => anyhow::bail!("not a plain group payload"),
+            };
+            anyhow::ensure!(group.protocol == expected_protocol, "group protocol mismatch");
+            let sender_device_id = match envelope.body.as_ref() {
+                Some(Body::StaticGroup(payload)) => payload.sender_device_id.clone(),
+                Some(Body::Transport(payload)) => payload.sender_device_id.clone(),
+                _ => anyhow::bail!("not a plain group payload"),
+            };
+            let member = group.members.get(&sender_device_id)
+                .ok_or_else(|| anyhow::anyhow!("sender is not a known group member"))?;
+            if member.status == MemberStatus::Revoked { anyhow::bail!("sender is revoked"); }
+            let plaintext = match envelope.body.as_ref() {
+                Some(Body::StaticGroup(payload)) => {
+                    let key = group.static_key().ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
+                    if payload.signature.is_empty() || !static_key::verify_signature(group_id, payload, &member.signing_public_key) {
+                        anyhow::bail!("invalid static group signature");
+                    }
+                    static_key::decrypt(key, group_id, payload)?
+                }
+                Some(Body::Transport(payload)) => payload.payload.clone(),
+                _ => unreachable!(),
+            };
+            let content = ApplicationContent::decode(plaintext.as_slice())?;
+            let sender_public_key = member.signing_public_key;
+            let seen_at = now_ts().seconds.max(0) as u64;
+            let mut member_activated = false;
+            if let Some(member) = profile.groups.entries.values_mut().find(|g| g.id == group_id).and_then(|g| g.members.get_mut(&sender_device_id)) {
+                if member.status == MemberStatus::Pending {
+                    if let Some(invite_id) = member.invite_id.take() {
+                        group::discovery::complete_outbound_invite(&invite_id);
+                    }
+                    member.status = MemberStatus::Active;
+                    member.revoked_at = None;
+                    member_activated = true;
+                }
+                member.last_seen = Some(seen_at);
+            }
+            let self_sender = sender_device_id == profile.identity.device_id();
+            anyhow::Ok((group_name, sender_device_id, sender_public_key, content, self_sender, member_activated))
+        });
+        let (group_name, sender_device_id, sender_public_key, content, self_sender, member_activated) = match transaction {
+            Ok(value) => value,
+            Err(error) => {
+                metrics.failed.fetch_add(1, Ordering::Relaxed);
+                self.network.monitor().mark_discarded(&envelope.transport_uid, "plain-group-processing-failed");
+                log::debug!("Dropping group application message={} group={} error={error}", short_binary_id(&envelope.transport_uid), display_group_id(group_id));
+                return InboundOutcome::Complete(None);
+            }
+        };
+        if !self.replay_guard.accept(group_id, sender_public_key, content.sequence) {
+            self.network.monitor().mark_discarded(&envelope.transport_uid, "replayed-sequence");
+            return InboundOutcome::Complete(None);
+        }
+        self.network.monitor().annotate_inbound_application(&envelope.transport_uid, &content, Some(group_id));
+        self.network.monitor().annotate_application(&envelope.transport_uid, group_id, &content);
+        InboundOutcome::Complete(Some(MlsWorkerResult::Application(DecodedMlsApplication {
+            envelope,
+            group_id,
+            group_name,
+            content,
+            sender_device_id,
+            sender_public_key,
+            self_sender,
+            member_activated,
+            transport_size,
+            source,
+        })))
     }
 
     fn accept_transport_uid(&mut self, transport_uid: &[u8]) -> bool {
@@ -539,6 +627,50 @@ impl MlsProcessor {
         let mut completed = Vec::new();
         for message in &mut messages {
             message.content.sequence = self.profile_store.next_sequence();
+        }
+        let mut plain_messages = Vec::new();
+        messages.retain(|message| {
+            if message.protocol == GroupProtocol::Mls { true } else { plain_messages.push(message.clone()); false }
+        });
+        for message in plain_messages {
+            let result = self.profile_store.edit_without_save(|profile| {
+                let group = profile.groups.send_group(message.group_id)
+                    .ok_or_else(|| anyhow::anyhow!("unknown or disabled group"))?;
+                let identity = profile.identity.clone();
+                let envelope = match message.protocol {
+                    GroupProtocol::StaticGroupKey => {
+                        let key = group.static_key().ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
+                        let payload = crate::group::static_key::encrypt_signed(&identity, key, group.id, message.content.sequence, &message.content.encode_to_vec())?;
+                        EnvelopeBuilder::static_group(group.id, payload)
+                    }
+                    GroupProtocol::TransportOnly => {
+                        let payload = crate::felrax_message::TransportPayload {
+                            sender_device_id: identity.device_id().to_owned(),
+                            sequence: message.content.sequence,
+                            payload: message.content.encode_to_vec(),
+                            signature: Vec::new(),
+                        };
+                        EnvelopeBuilder::transport(group.id, payload)
+                    }
+                    GroupProtocol::Mls => unreachable!(),
+                };
+                anyhow::Ok(envelope)
+            });
+            match result {
+                Ok(envelope) => {
+                    let envelope_bytes = envelope.encoded_len();
+                    let transport_uid = envelope.transport_uid.clone();
+                    self.network.send_envelope_with_policy(envelope, message.publication.map(|p| (p, message.group_id)), message.policy);
+                    group::discovery::observe_local_group_activity(message.group_id, now_ts().seconds.max(0) as u64);
+                    self.network.monitor().annotate_application(&transport_uid, message.group_id, &message.content);
+                    if let Some(object_id) = message.object_id { completed.push(OutboundObjectUpdate { object_id, group_id: message.group_id, envelope_bytes }); }
+                }
+                Err(error) => {
+                    metrics.failed.fetch_add(1, Ordering::Relaxed);
+                    log::error!("Failed to publish {} group message group=\"{}\": {error}", message.protocol.label(), message.group_name);
+                    if let Some(publication) = message.publication { publication.update(message.group_id, PublishUpdateKind::Failed { reason: error.to_string() }); }
+                }
+            }
         }
         let encryption_inputs = messages
             .iter()

@@ -1,6 +1,6 @@
 use crate::{
     felrax_message::{ApplicationContent, Envelope},
-    group::GroupId,
+    group::{GroupId, GroupProtocol},
     network::bus::{PublishObserver, PublishPolicy},
     network::monitor::NetworkIngressSource,
 };
@@ -38,6 +38,7 @@ pub struct OutboundObjectUpdate {
 pub struct OutboundMlsMessage {
     pub group_id: GroupId,
     pub group_name: String,
+    pub protocol: GroupProtocol,
     pub epoch: u64,
     pub summary: String,
     pub content: ApplicationContent,

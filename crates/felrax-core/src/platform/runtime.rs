@@ -1,6 +1,7 @@
 use crate::platform::gps::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
+    group::{GroupProtocol, GroupProtocolConfig},
     map::MapController,
     network::{
         bus::NetworkBus,
@@ -32,6 +33,8 @@ pub struct PlatformConfig {
     pub ipc: bool,
     pub discovery: bool,
     pub ipc_namespace: String,
+    pub group_protocol: GroupProtocol,
+    pub group_protocols: GroupProtocolConfig,
     #[cfg(target_arch = "wasm32")]
     pub wasm_storage: WasmProfileStorage,
 }
@@ -44,6 +47,8 @@ impl Default for PlatformConfig {
             ipc: true,
             discovery: true,
             ipc_namespace: "default".to_owned(),
+            group_protocol: GroupProtocol::Mls,
+            group_protocols: GroupProtocolConfig::default(),
             #[cfg(target_arch = "wasm32")]
             wasm_storage: WasmProfileStorage::LocalStorage,
         }
@@ -58,6 +63,8 @@ pub struct PlatformContext {
     pub plugins: Arc<PluginHost>,
     pub gps: Option<Arc<gps::GpsManager>>,
     pub ipc_namespace: String,
+    pub group_protocol: GroupProtocol,
+    pub group_protocols: GroupProtocolConfig,
 }
 
 pub type PlatformContextHandle = Arc<PlatformContext>;
@@ -125,6 +132,8 @@ fn init_platform_with_store(
         dispatcher.handle(),
         network.clone(),
     );
+    plugins.set_default_group_protocol(config.group_protocol);
+    plugins.set_group_protocol_config(config.group_protocols);
     plugins.set_local_discovery(config.discovery);
 
     let gps = if config.gps {
@@ -147,6 +156,8 @@ fn init_platform_with_store(
         plugins: plugins.clone(),
         gps,
         ipc_namespace: config.ipc_namespace.clone(),
+        group_protocol: config.group_protocol,
+        group_protocols: config.group_protocols,
     });
 
     let _ = PLATFORM_CONTEXT.set(context.clone());

@@ -18,7 +18,7 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
-use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId, discovery, display_group_id};
+use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id};
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
 use members::*;
@@ -66,6 +66,7 @@ pub struct GroupsPanel {
     delete_mode: bool,
     selected_for_delete: BTreeSet<String>,
     new_group_member_ids: BTreeSet<String>,
+    new_group_protocol: GroupProtocol,
     tab: GroupTab,
 }
 
@@ -80,6 +81,7 @@ impl GroupsPanel {
             delete_mode: false,
             selected_for_delete: BTreeSet::new(),
             new_group_member_ids: BTreeSet::new(),
+            new_group_protocol: GroupProtocol::Mls,
             tab: GroupTab::List,
         }
     }
@@ -446,6 +448,16 @@ impl GroupsPanel {
             );
 
             ui.add_space(S16);
+            ui.label(RichText::new("PROTOCOL").size(F10).color(theme.text_muted));
+            ui.horizontal(|ui| {
+                for protocol in [GroupProtocol::Mls, GroupProtocol::StaticGroupKey, GroupProtocol::TransportOnly] {
+                    if ui.selectable_label(self.new_group_protocol == protocol, protocol.label()).clicked() {
+                        self.new_group_protocol = protocol;
+                    }
+                }
+            });
+
+            ui.add_space(S10);
             ComponentLayout::section_title(ui, theme, "ADD MEMBERS (OPTIONAL)");
             ui.add_space(S8);
 
@@ -502,6 +514,7 @@ impl GroupsPanel {
                                 .into_iter()
                                 .map(|device| device.device_id)
                                 .collect(),
+                            protocol: Some(self.new_group_protocol),
                         },
                     );
                     self.new_group_member_ids.clear();
@@ -512,21 +525,42 @@ impl GroupsPanel {
                     drop(profile);
                     return;
                 }
-                let group_id = match groups.add(&trimmed, stored_identity) {
+                let group_id = match groups.add_with_protocol(&trimmed, stored_identity, self.new_group_protocol) {
                     Ok(group_id) => group_id,
                     Err(error) => {
-                        self.join_error = Some(format!("Unable to create MLS group: {error}"));
+                        self.join_error = Some(format!("Unable to create group: {error}"));
                         return;
                     }
                 };
 
-                for device in selected_devices {
-                    felrax_core::group::discovery::begin_key_package_request(
-                        stored_identity,
-                        device,
-                        group_id,
-                        felrax_core::time::now_ts().seconds.max(0) as u64,
-                    );
+                if self.new_group_protocol == GroupProtocol::Mls {
+                    for device in selected_devices {
+                        felrax_core::group::discovery::begin_key_package_request(
+                            stored_identity,
+                            device,
+                            group_id,
+                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                        );
+                    }
+                } else {
+                    drop(profile);
+                    for device in selected_devices {
+                        if let Err(error) = felrax_core::group::discovery::begin_static_invite(
+                            &self.profile_store,
+                            device,
+                            group_id,
+                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                        ) {
+                            self.join_error = Some(format!("Unable to invite member: {error}"));
+                        }
+                    }
+                    new_name.clear();
+                    self.new_group_member_ids.clear();
+                    ui.ctx().data_mut(|data| data.insert_temp(new_name_id, new_name));
+                    self.tab = GroupTab::List;
+                    self.member_group_id = Some(group_id);
+                    finish_group_changes(&self.profile_store, hosted_groups_before);
+                    return;
                 }
 
                 new_name.clear();
@@ -604,6 +638,7 @@ impl GroupsPanel {
                     ui,
                     theme,
                     &name,
+                    group.protocol,
                     is_public,
                     group.receive,
                     group.send,

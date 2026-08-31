@@ -1,5 +1,5 @@
 use crate::{
-    group::{GROUP_NAME_MAX_CHARS, Group, GroupId, mls, random_group_id, validate_group_name},
+    group::{GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, mls, random_group_id, validate_group_name},
     profile::Identity,
 };
 use serde::{Deserialize, Serialize};
@@ -25,15 +25,30 @@ impl Groups {
         name: impl Into<String>,
         identity: &mut Identity,
     ) -> anyhow::Result<GroupId> {
+        self.add_with_protocol(name, identity, GroupProtocol::Mls)
+    }
+
+    pub fn add_with_protocol(
+        &mut self,
+        name: impl Into<String>,
+        identity: &mut Identity,
+        protocol: GroupProtocol,
+    ) -> anyhow::Result<GroupId> {
         let mut id = random_group_id();
         while self.is_in_group(id) {
             id = random_group_id();
         }
         let name = name.into();
         let name = validate_group_name(&name)?.to_owned();
-        let epoch = mls::create_group(identity, id)?;
-        let id = self.add_with_id(id, name.clone(), identity);
-        if let Some(group) = self.entries.get_mut(&name) {
+        let epoch = if protocol == GroupProtocol::Mls {
+            Some(mls::create_group(identity, id)?)
+        } else {
+            None
+        };
+        let id = self.add_with_id_and_protocol(id, name.clone(), identity, protocol);
+        if let Some(epoch) = epoch
+            && let Some(group) = self.entries.get_mut(&name)
+        {
             group.key_epoch = epoch;
         }
         Ok(id)
@@ -56,6 +71,16 @@ impl Groups {
         name: impl Into<String>,
         identity: &Identity,
     ) -> GroupId {
+        self.add_with_id_and_protocol(id, name, identity, GroupProtocol::Mls)
+    }
+
+    pub fn add_with_id_and_protocol(
+        &mut self,
+        id: GroupId,
+        name: impl Into<String>,
+        identity: &Identity,
+        protocol: GroupProtocol,
+    ) -> GroupId {
         let had_one_group = self.entries.len() == 1;
         let name = name.into();
         let name = name.trim();
@@ -65,7 +90,7 @@ impl Groups {
             name
         };
         let name: String = name.chars().take(GROUP_NAME_MAX_CHARS).collect();
-        let mut group = Group::new_with_id(id, &name, identity);
+        let mut group = Group::new_with_protocol(id, &name, identity, protocol);
         group.auto_send = self.entries.is_empty();
         let id = group.id;
 

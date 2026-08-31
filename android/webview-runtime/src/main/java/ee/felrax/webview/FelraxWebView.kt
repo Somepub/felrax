@@ -26,6 +26,7 @@ import ee.felrax.runtime.FelraxRuntime
 import ee.felrax.runtime.FelraxConfig
 import ee.felrax.runtime.FelraxRestTransport
 import ee.felrax.runtime.FelraxRuntimeHandle
+import ee.felrax.runtime.FelraxGroupProtocol
 import ee.felrax.sdk.FelraxBusConnection
 import org.json.JSONObject
 
@@ -48,6 +49,7 @@ class FelraxWebView @JvmOverloads constructor(
     private var lastServerUrl: String? = null
     private var lastRuntime: FelraxRuntimeHandle? = null
     private var lastStartRuntime = true
+    private var lastGroupProtocol = FelraxGroupProtocol.MLS
     private val pendingPluginModules = linkedSetOf<String>()
     private var busConnection: FelraxBusConnection? = null
     private var runtimeHandle: FelraxRuntimeHandle? = null
@@ -138,7 +140,7 @@ class FelraxWebView @JvmOverloads constructor(
         addView(statusView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         statusView.setOnClickListener {
             started = false
-            start(lastServerUrl, lastRuntime, lastStartRuntime)
+            start(lastServerUrl, lastRuntime, lastStartRuntime, lastGroupProtocol)
         }
     }
 
@@ -147,6 +149,7 @@ class FelraxWebView @JvmOverloads constructor(
         serverUrl: String? = null,
         runtime: FelraxRuntimeHandle? = null,
         startRuntime: Boolean = true,
+        groupProtocol: FelraxGroupProtocol = FelraxGroupProtocol.MLS,
     ) {
         if (started) return
         started = true
@@ -154,6 +157,7 @@ class FelraxWebView @JvmOverloads constructor(
         lastServerUrl = endpoint
         lastRuntime = runtime
         lastStartRuntime = startRuntime
+        lastGroupProtocol = groupProtocol
         Log.i(
             LOG_TAG,
             when {
@@ -173,8 +177,9 @@ class FelraxWebView @JvmOverloads constructor(
                     FelraxConfig(
                         FelraxRestTransport(
                             endpoint,
-                            cacheFile = context.filesDir.resolve("rest-replay.pb"),
+                            cacheFile = replayCacheFile(groupProtocol),
                         ),
+                        groupProtocol = groupProtocol,
                     ),
                 )
             } catch (error: Throwable) {
@@ -252,6 +257,15 @@ class FelraxWebView @JvmOverloads constructor(
             })()""".trimIndent(),
         )
     }
+
+    private fun replayCacheFile(protocol: FelraxGroupProtocol): java.io.File =
+        if (protocol == FelraxGroupProtocol.MLS) {
+            context.filesDir.resolve("rest-replay.pb")
+        } else {
+            context.filesDir.resolve("protocols")
+                .resolve(protocol.storageNamespace)
+                .resolve("rest-replay.pb")
+        }
 
     fun pause() {
         webView.onPause()

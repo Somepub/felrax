@@ -48,14 +48,14 @@ pub fn publish_group_command(
     group_id: GroupId,
     command: Command,
 ) -> anyhow::Result<()> {
-    let (identity, epoch) = {
+    let (identity, epoch, protocol) = {
         let profile = profile_store.profile();
         let profile = profile.read();
         let group = profile
             .groups
             .send_group(group_id)
             .ok_or_else(|| anyhow::anyhow!("group is not enabled for sending"))?;
-        (profile.identity.clone(), group.key_epoch)
+        (profile.identity.clone(), group.key_epoch, group.protocol)
     };
     let content = EnvelopeBuilder::command(&identity, group_id, 0, command);
     let queued = get_platform_context()
@@ -69,6 +69,7 @@ pub fn publish_group_command(
                 .name_for_id(group_id)
                 .map(str::to_owned)
                 .unwrap_or_else(|| group_id.to_string()),
+            protocol,
             epoch,
             summary: "action=update kind=group-member".to_owned(),
             content,

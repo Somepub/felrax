@@ -156,9 +156,10 @@ impl PluginHost {
         capabilities: &BTreeSet<String>,
         name: String,
         device_ids: Vec<String>,
+        protocol: Option<crate::group::GroupProtocol>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
-        let result = self.create_group(plugin_id, request_id, capabilities, name)?;
+        let result = self.create_group(plugin_id, request_id, capabilities, name, protocol)?;
         let PluginResult::Group { group } = &result else {
             return Ok(result);
         };
@@ -232,7 +233,14 @@ impl PluginHost {
                 }
             }
         }
-        discovery::begin_key_package_request(&profile.identity, device, group_id, now_seconds());
+        let protocol = profile.groups.entries.values().find(|group| group.id == group_id).map(|group| group.protocol).unwrap_or(crate::group::GroupProtocol::Mls);
+        if protocol != crate::group::GroupProtocol::Mls {
+            drop(profile);
+            discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
+                .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
+        } else {
+            discovery::begin_key_package_request(&profile.identity, device, group_id, now_seconds());
+        }
         Ok(PluginResult::Accepted)
     }
 

@@ -4,13 +4,13 @@ use crate::{
     felrax_discovery::{
         DeviceAnnouncement, DiscoveryPacket, GroupInvite, GroupMemberSnapshot,
         GroupPresence as WireGroupPresence, InviteDecision, KeyPackageRequest, KeyPackageResponse,
-        discovery_packet,
+        StaticGroupKeyPackage, discovery_packet,
     },
     felrax_message::{
-        DiscoveryPayload, Envelope, GroupMemberRole, GroupMemberStatus, Version, envelope,
+        DiscoveryPayload, Envelope, GroupMemberRole, GroupMemberStatus, GroupProtocol as WireGroupProtocol, Version, envelope,
     },
     group::{
-        self, GroupId, GroupMember, MemberRole, MemberStatus,
+        self, static_key, GroupId, GroupMember, MemberRole, MemberStatus,
         presence::{DEFAULT_PRESENCE_TTL_SECS, PRESENCE_REFRESH_INTERVAL_SECS},
     },
     network,
@@ -58,6 +58,25 @@ pub struct NearbyDevice {
     pub expires_at: u64,
     #[serde(default)]
     pub signature: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StaticKeyPackageData {
+    pub key_id: Vec<u8>,
+    pub recipient_device_id: Vec<u8>,
+    pub ephemeral_public_key: Vec<u8>,
+    pub nonce: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+    pub sender_signing_public_key: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+impl From<StaticGroupKeyPackage> for StaticKeyPackageData {
+    fn from(p: StaticGroupKeyPackage) -> Self { Self { key_id:p.key_id, recipient_device_id:p.recipient_device_id, ephemeral_public_key:p.ephemeral_public_key, nonce:p.nonce, ciphertext:p.ciphertext, sender_signing_public_key:p.sender_signing_public_key, signature:p.signature } }
+}
+impl From<StaticKeyPackageData> for StaticGroupKeyPackage {
+    fn from(p: StaticKeyPackageData) -> Self { Self { key_id:p.key_id, recipient_device_id:p.recipient_device_id, ephemeral_public_key:p.ephemeral_public_key, nonce:p.nonce, ciphertext:p.ciphertext, sender_signing_public_key:p.sender_signing_public_key, signature:p.signature } }
 }
 
 impl NearbyDevice {
@@ -138,6 +157,10 @@ pub struct NearbyInviteRequest {
     pub sender_signing_public_key: [u8; 32],
     pub target_signing_public_key: [u8; 32],
     pub expires_at: u64,
+    #[serde(default)]
+    pub protocol: group::GroupProtocol,
+    #[serde(default)]
+    pub static_key_packages: Vec<StaticKeyPackageData>,
 
     #[serde(default)]
     pub signature: Vec<u8>,
@@ -265,6 +288,12 @@ impl NearbyInviteRequest {
             invite_id: uuid_bytes(&self.invite_id)?,
             expires_at: self.expires_at,
             target_signing_public_key: self.target_signing_public_key.to_vec(),
+            protocol: match self.protocol {
+                group::GroupProtocol::Mls => WireGroupProtocol::Mls.into(),
+                group::GroupProtocol::StaticGroupKey => WireGroupProtocol::StaticGroupKey.into(),
+                group::GroupProtocol::TransportOnly => WireGroupProtocol::TransportOnly.into(),
+            },
+            static_key_packages: self.static_key_packages.clone().into_iter().map(Into::into).collect(),
         })
     }
 }
@@ -573,6 +602,50 @@ pub fn request_key_package(
     now: u64,
 ) -> KeyPackageRequest {
     queue_key_package_request(identity, device, group_id, now).0
+}
+
+pub fn begin_static_invite(
+    profile_store: &ProfileStoreHandle,
+    device: NearbyDevice,
+    group_id: GroupId,
+    now: u64,
+) -> anyhow::Result<()> {
+    let request = profile_store.edit(|profile| {
+        let identity = profile.identity.clone();
+        let group = profile.groups.entries.values_mut().find(|group| group.id == group_id)
+            .ok_or_else(|| anyhow::anyhow!("group not found"))?;
+        anyhow::ensure!(group.protocol != group::GroupProtocol::Mls, "group uses MLS protocol");
+        anyhow::ensure!(group.members.get(identity.device_id()).is_some_and(|member| member.role.can_manage_members() && member.status == MemberStatus::Active), "not authorized to invite");
+        let invite_id = uuid::Uuid::new_v4().to_string();
+        let member = GroupMember {
+            device_id: device.device_id.clone(),
+            display_name: device.display_name.clone(),
+            signing_public_key: device.signing_public_key,
+            encryption_public_key: device.encryption_public_key,
+            role: MemberRole::Member,
+            status: MemberStatus::Pending,
+            joined_at: now,
+            invite_id: Some(invite_id.clone()),
+            revoked_at: None,
+            last_seen: None,
+        };
+        let package = if group.protocol == group::GroupProtocol::StaticGroupKey {
+            let key = group.static_key().ok_or_else(|| anyhow::anyhow!("static key missing"))?;
+            Some(static_key::wrap_key(&identity, group_id, key, device.device_id.as_bytes().to_vec(), &device.encryption_public_key)?)
+        } else { None };
+        group.add_or_update_member(member);
+        let mut request = NearbyInviteRequest {
+            request_id: invite_id.clone(), invite_id, discovery_id: device.discovery_id,
+            group_id, welcome: Vec::new(), group_name: group.name.clone(), owner_device_id: group.owner_device_id.clone(),
+            members: group.members.clone(), sender_device_id: String::new(), sender_signing_public_key: [0;32], target_signing_public_key: device.signing_public_key,
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS), protocol: group.protocol,
+            static_key_packages: package.into_iter().map(Into::into).collect(), signature: Vec::new(),
+        };
+        request.sign(&identity);
+        anyhow::Ok(request)
+    })?;
+    start_outbound_invite(request);
+    Ok(())
 }
 
 fn queue_key_package_request(
@@ -916,7 +989,8 @@ pub fn start_outbound_invite(request: NearbyInviteRequest) {
     );
     if !publish_packet(discovery_packet::Body::Invite(packet)) {
         log::warn!(
-            "Unable to publish MLS invite invite={} group={}",
+            "Unable to publish {:?} invite invite={} group={}",
+            request.protocol,
             request.invite_id,
             group::display_group_id(request.group_id)
         );
@@ -999,28 +1073,24 @@ pub fn accept_invite(
     let group_id = request.group_id;
 
     log::trace!(
-        "Accepting inbound MLS invite group={} name=\"{}\" request={}",
+        "Accepting inbound {:?} invite group={} name=\"{}\" request={}",
+        request.protocol,
         group::display_group_id(group_id),
         request.group_name,
         request.request_id
     );
 
     let result = profile_store.edit(|profile| -> anyhow::Result<(u64, Identity)> {
-        let state = group::mls::join_group(&mut profile.identity, &request.welcome)?;
-
-        if state.group_id != group_id {
-            anyhow::bail!(
-                "MLS Welcome group ID mismatch: expected {}, got {}",
-                group::display_group_id(group_id),
-                group::display_group_id(state.group_id)
-            );
-        }
-
+        let state = if request.protocol == group::GroupProtocol::Mls {
+            let state = group::mls::join_group(&mut profile.identity, &request.welcome)?;
+            anyhow::ensure!(state.group_id == group_id, "MLS Welcome group ID mismatch");
+            state.epoch
+        } else { 1 };
         let identity = profile.identity.clone();
         let local_group_id =
             profile
                 .groups
-                .add_with_id(group_id, request.group_name.clone(), &identity);
+                .add_with_id_and_protocol(group_id, request.group_name.clone(), &identity, request.protocol);
 
         let joined = profile
             .groups
@@ -1029,7 +1099,13 @@ pub fn accept_invite(
             .find(|group| group.id == local_group_id)
             .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
 
-        joined.key_epoch = state.epoch;
+        joined.key_epoch = state;
+        if request.protocol == group::GroupProtocol::StaticGroupKey {
+            let package = request.static_key_packages.iter().map(|p| p.clone().into()).find(|package: &StaticGroupKeyPackage| package.recipient_device_id == identity.device_id().as_bytes())
+                .ok_or_else(|| anyhow::anyhow!("static group key package is missing"))?;
+            anyhow::ensure!(static_key::verify_key_package_signature(group_id, &package, &request.sender_signing_public_key), "invalid static group key package");
+            joined.static_group_key = Some(static_key::unwrap_key(&identity, group_id, &package)?);
+        }
         joined.owner_device_id = request.owner_device_id.clone();
 
         joined.enabled = true;
@@ -1043,7 +1119,7 @@ pub fn accept_invite(
         }
         joined.activate_identity_member(&identity, MemberRole::Member);
 
-        Ok((state.epoch, identity))
+        Ok((state, identity))
     });
 
     match result {
@@ -1395,6 +1471,8 @@ mod tests {
             sender_signing_public_key: [0; 32],
             target_signing_public_key: invited_identity.signing_public_key(),
             expires_at: time::now_ts().seconds.max(0) as u64 + 600,
+            protocol: group::GroupProtocol::Mls,
+            static_key_packages: Vec::new(),
             signature: Vec::new(),
         };
 

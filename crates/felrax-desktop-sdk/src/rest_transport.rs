@@ -369,6 +369,8 @@ fn envelope_kind(envelope: &Envelope) -> &'static str {
         Some(Body::Discovery(_)) => "discovery",
         Some(Body::ReplayStatus(_)) => "replay-status",
         Some(Body::Ack(_)) => "ack",
+        Some(Body::StaticGroup(_)) => "static-group",
+        Some(Body::Transport(_)) => "transport",
         None => "none",
     }
 }
