@@ -76,6 +76,8 @@ fn envelope_summary(env: &Envelope) -> String {
         Some(envelope::Body::Discovery(value)) => ("discovery", value.encoded_len()),
         Some(envelope::Body::ReplayStatus(value)) => ("replay-status", value.encoded_len()),
         Some(envelope::Body::Ack(value)) => ("ack", value.encoded_len()),
+        Some(envelope::Body::StaticGroup(value)) => ("static-group", value.encoded_len()),
+        Some(envelope::Body::Transport(value)) => ("transport-only", value.encoded_len()),
         None => ("none", 0),
     };
     format!(
