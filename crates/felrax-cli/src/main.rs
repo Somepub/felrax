@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result, bail};
+use anyhow::{bail, Context as _, Result};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -29,6 +29,9 @@ fn main() -> Result<()> {
         [build, target, options @ ..] if build == "build" && target == "wasm" => {
             build_wasm(&workspace, options)
         }
+        [build, target, options @ ..] if build == "build" && target == "npm" => {
+            build_npm(&workspace, options)
+        }
         [build, target, options @ ..]
             if build == "build" && matches!(target.as_str(), "android" | "--android") =>
         {
@@ -49,7 +52,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release] [--target <triple>] [--no-canvas]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
 }
 
@@ -507,35 +510,155 @@ fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
         .with_context(|| format!("WASM build script failed: {}", script.display()))
 }
 
-fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
-    let mut release = false;
-    for option in options {
-        match option.as_str() {
-            "--release" => release = true,
-            "--debug" => release = false,
-            _ => bail!("usage: felrax build desktop [--debug|--release]"),
-        }
+fn build_npm(workspace: &Path, options: &[String]) -> Result<()> {
+    build_wasm(workspace, options)?;
+
+    let source = workspace.join("crates/felrax-wasm-sdk");
+    let generated = source.join("pkg");
+    let dist = workspace.join("target/felrax-dist/npm");
+    let package = dist.join("package");
+    if dist.is_dir() {
+        fs::remove_dir_all(&dist)
+            .with_context(|| format!("remove previous npm output {}", dist.display()))?;
+    }
+    fs::create_dir_all(&package)
+        .with_context(|| format!("create npm output {}", package.display()))?;
+
+    for filename in [
+        "felrax-plugin.js",
+        "felrax-plugin.d.ts",
+        "felrax-host.js",
+        "felrax-runtime.js",
+        "felrax-rest-transport.js",
+    ] {
+        copy_required(&source.join(filename), &package.join(filename))?;
+    }
+    for filename in [
+        "felrax_wasm_sdk.js",
+        "felrax_wasm_sdk.d.ts",
+        "felrax_wasm_sdk_bg.wasm",
+        "felrax_wasm_sdk_bg.wasm.d.ts",
+    ] {
+        copy_required(&generated.join(filename), &package.join(filename))?;
     }
 
-    build_wasm(workspace, &[])?;
+    let manifest_path = source.join("package.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(&manifest_path)
+            .with_context(|| format!("read npm manifest {}", manifest_path.display()))?,
+    )
+    .context("parse npm manifest")?;
+    let version = env::var("FELRAX_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
+    manifest["version"] = serde_json::Value::String(version.clone());
+    manifest["exports"]["./wasm"] = serde_json::Value::String("./felrax_wasm_sdk.js".into());
+    manifest["files"] = serde_json::json!([
+        "felrax-plugin.js",
+        "felrax-plugin.d.ts",
+        "felrax-host.js",
+        "felrax-runtime.js",
+        "felrax-rest-transport.js",
+        "felrax_wasm_sdk.js",
+        "felrax_wasm_sdk.d.ts",
+        "felrax_wasm_sdk_bg.wasm",
+        "felrax_wasm_sdk_bg.wasm.d.ts"
+    ]);
+    fs::write(
+        package.join("package.json"),
+        format!("{}\n", serde_json::to_string_pretty(&manifest)?),
+    )
+    .context("write packaged npm manifest")?;
 
+    let mut pack = Command::new(npm_command());
+    pack.args(["pack", "--pack-destination"])
+        .arg(&dist)
+        .current_dir(&package);
+    run_step("Packing Felrax npm SDK", &mut pack)?;
+    println!("Felrax npm SDK: {} (version {version})", dist.display());
+    Ok(())
+}
+
+fn copy_required(source: &Path, destination: &Path) -> Result<()> {
+    if !source.is_file() {
+        bail!("required build output is missing: {}", source.display());
+    }
+    fs::copy(source, destination).with_context(|| {
+        format!(
+            "copy build output {} to {}",
+            source.display(),
+            destination.display()
+        )
+    })?;
+    Ok(())
+}
+
+fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
+    let mut release = false;
+    let mut target = None::<String>;
+    let mut build_canvas = true;
+    let mut index = 0;
+    while index < options.len() {
+        match options[index].as_str() {
+            "--release" => release = true,
+            "--debug" => release = false,
+            "--no-canvas" => build_canvas = false,
+            "--target" => {
+                index += 1;
+                target = Some(
+                    options
+                        .get(index)
+                        .context("--target requires a Rust target triple")?
+                        .clone(),
+                );
+            }
+            value if value.starts_with("--target=") => {
+                target = Some(value["--target=".len()..].to_owned());
+            }
+            _ => bail!(
+                "usage: felrax build desktop [--debug|--release] [--target <triple>] [--no-canvas]"
+            ),
+        }
+        index += 1;
+    }
+
+    if build_canvas {
+        build_wasm(workspace, &[])?;
+    }
+
+    let cross_windows_msvc = target
+        .as_deref()
+        .is_some_and(|value| value.ends_with("-pc-windows-msvc"))
+        && !cfg!(windows);
     let mut cargo = Command::new("cargo");
-    cargo.args(["build", "-p", "felrax-desktop-sdk"]);
+    if cross_windows_msvc {
+        cargo.args(["xwin", "build"]);
+    } else {
+        cargo.arg("build");
+    }
+    cargo.args(["-p", "felrax-desktop-sdk"]);
     if release {
         cargo.arg("--release");
+    }
+    if let Some(target) = &target {
+        cargo.args(["--target", target]);
     }
     cargo.current_dir(workspace);
     run_step("Building Felrax Desktop SDK", &mut cargo)?;
 
     let profile = if release { "release" } else { "debug" };
-    let filename = if cfg!(target_os = "windows") {
+    let target_name = target.as_deref().unwrap_or(env::consts::ARCH);
+    let filename = if target_name.contains("windows") || (target.is_none() && cfg!(windows)) {
         "felrax_desktop_sdk.dll"
-    } else if cfg!(target_os = "macos") {
+    } else if target_name.contains("apple") || (target.is_none() && cfg!(target_os = "macos")) {
         "libfelrax_desktop_sdk.dylib"
     } else {
         "libfelrax_desktop_sdk.so"
     };
-    let library = workspace.join("target").join(profile).join(filename);
+    let mut build_dir = workspace.join("target");
+    if let Some(target) = &target {
+        build_dir.push(target);
+    }
+    build_dir.push(profile);
+    let library = build_dir.join(filename);
     if !library.is_file() {
         bail!(
             "Cargo succeeded but the SDK library is missing at {}",
@@ -548,7 +671,37 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         bail!("Felrax SDK header is missing at {}", header.display());
     }
 
-    let canvas = build_web_canvas(workspace)?;
+    let stage = workspace
+        .join("target/felrax-dist/desktop")
+        .join(target.as_deref().unwrap_or(env::consts::OS));
+    if stage.is_dir() {
+        fs::remove_dir_all(&stage)
+            .with_context(|| format!("remove previous Desktop SDK output {}", stage.display()))?;
+    }
+    fs::create_dir_all(&stage)
+        .with_context(|| format!("create Desktop SDK output {}", stage.display()))?;
+    copy_required(&library, &stage.join(filename))?;
+    copy_required(&header, &stage.join("felrax_sdk.h"))?;
+    fs::write(
+        stage.join("VERSION"),
+        format!(
+            "{}\n",
+            env::var("FELRAX_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into())
+        ),
+    )?;
+    for auxiliary in ["felrax_desktop_sdk.dll.lib", "felrax_desktop_sdk.lib"] {
+        let source = build_dir.join(auxiliary);
+        if source.is_file() {
+            fs::copy(&source, stage.join(auxiliary))
+                .with_context(|| format!("copy Desktop SDK auxiliary file {}", source.display()))?;
+        }
+    }
+
+    let canvas = if build_canvas {
+        Some(build_web_canvas(workspace)?)
+    } else {
+        None
+    };
 
     let bytes = fs::metadata(&library)
         .map(|metadata| metadata.len())
@@ -559,7 +712,10 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         bytes as f64 / (1024.0 * 1024.0)
     );
     println!("Felrax SDK header:  {}", header.display());
-    println!("Felrax web canvas:  {}", canvas.display());
+    println!("Felrax Desktop SDK package: {}", stage.display());
+    if let Some(canvas) = canvas {
+        println!("Felrax web canvas:  {}", canvas.display());
+    }
     Ok(())
 }
 

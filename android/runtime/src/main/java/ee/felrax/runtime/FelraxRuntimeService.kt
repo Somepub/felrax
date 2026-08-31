@@ -165,7 +165,14 @@ class FelraxRuntimeService : Service() {
     private fun startRuntimeIfNeeded() {
         if (runtime != null || uiLeases.isNotEmpty()) return
         runCatching {
-            val config = lastEndpoint?.let { FelraxConfig(FelraxRestTransport(it)) }
+            val config = lastEndpoint?.let {
+                FelraxConfig(
+                    FelraxRestTransport(
+                        it,
+                        cacheFile = applicationContext.filesDir.resolve("rest-replay.pb"),
+                    ),
+                )
+            }
                 ?: FelraxConfig()
             runtime = FelraxRuntime.start(applicationContext, config)
             runtime?.startLocation()
