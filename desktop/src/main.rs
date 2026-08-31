@@ -216,20 +216,26 @@ fn main() {
                     "dx12" => eframe::wgpu::Backends::DX12,
                     "vulkan" | "vk" => eframe::wgpu::Backends::VULKAN,
                     "gl" | "gles" | "opengl" => eframe::wgpu::Backends::GL,
-                    _ => eframe::wgpu::Backends::VULKAN,
+                    _ => eframe::wgpu::Backends::DX12,
                 })
-                .unwrap_or(if cfg!(debug_assertions) {
-                    eframe::wgpu::Backends::VULKAN
-                } else {
-                    eframe::wgpu::Backends::VULKAN
-                });
-            log::info!("Using wgpu backend preference={backend:?}");
-            create_new.instance_descriptor.backends = backend;
-        }
+                .unwrap_or(eframe::wgpu::Backends::DX12);
 
-        #[cfg(target_os = "windows")]
-        {
+            log::info!("Using wgpu backend preference={backend:?}");
+
+            create_new.instance_descriptor.backends = backend;
+
             create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+                for adapter in adapters {
+                    let info = adapter.get_info();
+
+                    log::info!(
+                        "Available GPU: name={} backend={:?} type={:?}",
+                        info.name,
+                        info.backend,
+                        info.device_type
+                    );
+                }
+
                 let adapter = adapters
                     .iter()
                     .filter(|adapter| {
@@ -246,13 +252,16 @@ fn main() {
                     })
                     .cloned()
                     .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
+
                 let info = adapter.get_info();
+
                 log::info!(
-                    "Using graphics adapter name={} backend={:?} device_type={:?}",
+                    "SELECTED GPU: name={} backend={:?} type={:?}",
                     info.name,
                     info.backend,
                     info.device_type
                 );
+
                 Ok(adapter)
             }));
         }

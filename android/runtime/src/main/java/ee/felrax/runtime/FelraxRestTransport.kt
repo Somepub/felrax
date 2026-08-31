@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.LinkedHashSet
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class FelraxRestTransport(
     serverUrl: String,
@@ -21,6 +22,9 @@ class FelraxRestTransport(
     private val active = AtomicBoolean(false)
     private val outboundIds = LinkedHashSet<String>()
     private val outboundOrder = ArrayDeque<String>()
+    private val inboundIds = LinkedHashSet<String>()
+    private val inboundOrder = ArrayDeque<String>()
+    private val connectionGeneration = AtomicLong(0L)
     @Volatile private var session: FelraxTransportSession? = null
     @Volatile private var receiveThread: Thread? = null
     @Volatile private var activeConnection: HttpURLConnection? = null
@@ -35,7 +39,8 @@ class FelraxRestTransport(
     override fun start(session: FelraxTransportSession) {
         check(active.compareAndSet(false, true)) { "Felrax REST transport is already active" }
         this.session = session
-        receiveThread = Thread(::receiveLoop, "felrax-rest-rx").apply {
+        val generation = connectionGeneration.incrementAndGet()
+        receiveThread = Thread({ receiveLoop(generation) }, "felrax-rest-rx").apply {
             isDaemon = true
             start()
         }
@@ -45,23 +50,26 @@ class FelraxRestTransport(
     override fun send(envelope: ByteArray) {
         val messageId = envelopeId(envelope)
         if (messageId != null) rememberOutbound(messageId)
-        while (active.get()) {
+        val generation = connectionGeneration.get()
+        var retryAttempt = 0
+        while (active.get() && connectionGeneration.get() == generation) {
             try {
                 request("POST", "$endpoint/v1/envelopes", envelope, "application/x-protobuf")
                 session?.connected()
                 Log.d(TAG, "REST TX id=${messageId?.take(8) ?: "unknown"} env=${envelope.size}B")
                 return
             } catch (error: Throwable) {
-                if (!active.get()) return
+                if (!isCurrent(generation)) return
                 session?.disconnected(error.message)
                 Log.w(TAG, "REST send failed; retrying", error)
-                sleepRetry()
+                retryAttempt = sleepRetry(retryAttempt)
             }
         }
     }
 
     override fun close() {
         if (!active.compareAndSet(true, false)) return
+        connectionGeneration.incrementAndGet()
         activeConnection?.disconnect()
         activeConnection = null
         receiveThread?.interrupt()
@@ -71,15 +79,18 @@ class FelraxRestTransport(
         synchronized(outboundIds) {
             outboundIds.clear()
             outboundOrder.clear()
+            inboundIds.clear()
+            inboundOrder.clear()
         }
     }
 
-    private fun receiveLoop() {
+    private fun receiveLoop(generation: Long) {
         var cursor = 0L
         var storeId = ""
         var history = true
         var discardedHistory = 0
-        while (active.get()) {
+        var retryAttempt = 0
+        while (isCurrent(generation)) {
             try {
                 val route = if (history) "v1/envelopes" else "v1/live"
                 val query = query(
@@ -92,6 +103,7 @@ class FelraxRestTransport(
                     request("GET", "$endpoint/$route?$query").toString(Charsets.UTF_8),
                 )
                 session?.connected()
+                retryAttempt = 0
                 val nextStoreId = page.getString("storeId")
                 if (storeId.isNotEmpty() && nextStoreId != storeId) {
                     storeId = nextStoreId
@@ -107,6 +119,10 @@ class FelraxRestTransport(
                     val bytes = Base64.decode(item.getString("bytes"), Base64.DEFAULT)
                     val messageId = envelopeId(bytes)
                     if (messageId != null && consumeOutbound(messageId)) continue
+                    if (messageId != null && !rememberInbound(messageId)) {
+                        Log.d(TAG, "REST RX duplicate id=${messageId.take(8)} skipped")
+                        continue
+                    }
                     if (history && !isLiveHistoryEnvelope(bytes)) {
                         discardedHistory += 1
                         continue
@@ -129,13 +145,16 @@ class FelraxRestTransport(
                     )
                 }
             } catch (error: Throwable) {
-                if (!active.get()) return
+                if (!isCurrent(generation)) return
                 session?.disconnected(error.message)
                 Log.w(TAG, "REST receive failed; reconnecting", error)
-                sleepRetry()
+                retryAttempt = sleepRetry(retryAttempt)
             }
         }
     }
+
+    private fun isCurrent(generation: Long): Boolean =
+        active.get() && connectionGeneration.get() == generation
 
     private fun request(
         method: String,
@@ -189,6 +208,15 @@ class FelraxRestTransport(
         true
     }
 
+    private fun rememberInbound(id: String): Boolean = synchronized(inboundIds) {
+        if (!inboundIds.add(id)) return@synchronized false
+        inboundOrder.addLast(id)
+        while (inboundOrder.size > INBOUND_ID_CAPACITY) {
+            inboundIds.remove(inboundOrder.removeFirst())
+        }
+        true
+    }
+
     private fun envelopeId(bytes: ByteArray): String? = runCatching {
         val id = FelraxMessage.Envelope.parseFrom(bytes).transportUid.toByteArray()
         id.joinToString("") {
@@ -215,12 +243,15 @@ class FelraxRestTransport(
         expiresAt >= System.currentTimeMillis() / 1_000
     }.getOrDefault(false)
 
-    private fun sleepRetry() {
+    private fun sleepRetry(previousAttempt: Int): Int {
+        val attempt = (previousAttempt + 1).coerceAtMost(6)
+        val delay = (1L shl (attempt - 1)).coerceAtMost(30L) * 1_000L
         try {
-            Thread.sleep(RECONNECT_MILLIS)
+            Thread.sleep(delay)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
+        return attempt
     }
 
     private companion object {
@@ -230,7 +261,7 @@ class FelraxRestTransport(
         const val WAIT_MILLIS = 25_000
         const val CONNECT_TIMEOUT_MILLIS = 5_000
         const val READ_TIMEOUT_MILLIS = 35_000
-        const val RECONNECT_MILLIS = 1_000L
         const val OUTBOUND_ID_CAPACITY = 4_096
+        const val INBOUND_ID_CAPACITY = 16_384
     }
 }

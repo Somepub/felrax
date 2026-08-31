@@ -299,7 +299,10 @@ mod tests {
             .as_ref()
             .unwrap()
             .receive(&inbound.encode_to_vec(), NetworkIngressSource::Stream);
-        assert_eq!(network.try_recv_inbound(), Some(inbound));
+        assert_eq!(
+            network.try_recv_inbound().map(|queued| queued.envelope),
+            Some(inbound)
+        );
 
         binding.stop();
         assert!(transport.stopped.load(Ordering::SeqCst));

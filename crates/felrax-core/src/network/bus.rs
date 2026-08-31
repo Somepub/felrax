@@ -24,6 +24,7 @@ use std::{
 const INBOUND_CAPACITY: usize = 4_096;
 const TRANSPORT_CAPACITY: usize = 4_096;
 const OUTBOX_CAPACITY: usize = 4_096;
+const INBOUND_DEDUP_CAPACITY: usize = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransportStatus {
@@ -105,6 +106,13 @@ struct Inner {
     replay_status: RwLock<ReplayStatus>,
     replay_draining: AtomicBool,
     monitor: NetworkMonitor,
+    inbound_ids: Mutex<InboundIds>,
+}
+
+#[derive(Default)]
+struct InboundIds {
+    values: std::collections::HashSet<Vec<u8>>,
+    order: VecDeque<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -158,6 +166,7 @@ impl NetworkBus {
                 replay_status: RwLock::new(ReplayStatus::default()),
                 replay_draining: AtomicBool::new(false),
                 monitor: NetworkMonitor::default(),
+                inbound_ids: Mutex::new(InboundIds::default()),
             }),
         }
     }
@@ -212,6 +221,17 @@ impl NetworkBus {
             .monitor
             .record_inbound(&env, bytes.len(), source.clone());
 
+        if !env.transport_uid.is_empty() && !self.accept_inbound_id(&env.transport_uid) {
+            self.inner
+                .monitor
+                .mark_discarded(&env.transport_uid, "duplicate-envelope");
+            log::trace!(
+                "Ignoring duplicate inbound envelope={}",
+                short_binary_id(&env.transport_uid)
+            );
+            return self.encode_ack(&env.transport_uid, true);
+        }
+
         log::debug!(
             "APP RX message={} group={} type={} env={}B",
             short_binary_id(&env.transport_uid),
@@ -251,19 +271,19 @@ impl NetworkBus {
                     return self.encode_ack(&env.transport_uid, false);
                 }
 
-                if self
-                    .inner
-                    .tx_inbound_priority
-                    .send(InboundEnvelope {
-                        envelope: env.clone(),
-                        source,
-                    })
-                    .is_err()
-                {
+                if let Err(error) = self.inner.tx_inbound_priority.try_send(InboundEnvelope {
+                    envelope: env.clone(),
+                    source,
+                }) {
+                    self.inner
+                        .monitor
+                        .mark_discarded(&env.transport_uid, "inbound-queue-full");
                     log::warn!(
-                        "Unable to queue inbound discovery message={}",
-                        short_binary_id(&env.transport_uid)
+                        "Unable to queue inbound discovery message={} reason={}",
+                        short_binary_id(&env.transport_uid),
+                        queue_error_name(&error)
                     );
+                    return self.encode_ack(&env.transport_uid, false);
                 }
 
                 self.wake();
@@ -274,16 +294,18 @@ impl NetworkBus {
                 return self.encode_ack(&env.transport_uid, false);
             }
         }
-        if self
-            .inner
-            .tx_inbound
-            .send(InboundEnvelope {
-                envelope: env.clone(),
-                source,
-            })
-            .is_err()
-        {
-            log::error!("Failed to queue inbound envelope");
+        if let Err(error) = self.inner.tx_inbound.try_send(InboundEnvelope {
+            envelope: env.clone(),
+            source,
+        }) {
+            self.inner
+                .monitor
+                .mark_discarded(&env.transport_uid, "inbound-queue-full");
+            log::warn!(
+                "Failed to queue inbound message={} reason={}",
+                short_binary_id(&env.transport_uid),
+                queue_error_name(&error)
+            );
             return self.encode_ack(&env.transport_uid, false);
         }
         self.wake();
@@ -335,6 +357,20 @@ impl NetworkBus {
 
     pub fn monitor(&self) -> NetworkMonitor {
         self.inner.monitor.clone()
+    }
+
+    fn accept_inbound_id(&self, id: &[u8]) -> bool {
+        let mut state = self.inner.inbound_ids.lock();
+        if !state.values.insert(id.to_vec()) {
+            return false;
+        }
+        state.order.push_back(id.to_vec());
+        while state.order.len() > INBOUND_DEDUP_CAPACITY {
+            if let Some(oldest) = state.order.pop_front() {
+                state.values.remove(&oldest);
+            }
+        }
+        true
     }
 
     pub fn register_transport(&self, transport_id: u64) -> Receiver<Vec<u8>> {
@@ -597,6 +633,13 @@ fn body_kind(env: &Envelope) -> &'static str {
         Some(envelope::Body::ReplayStatus(_)) => "replay_status",
         Some(envelope::Body::Discovery(_)) => "discovery",
         None => "none",
+    }
+}
+
+fn queue_error_name<T>(error: &TrySendError<T>) -> &'static str {
+    match error {
+        TrySendError::Full(_) => "full",
+        TrySendError::Disconnected(_) => "disconnected",
     }
 }
 

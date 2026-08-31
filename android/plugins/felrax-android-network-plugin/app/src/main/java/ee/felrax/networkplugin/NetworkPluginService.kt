@@ -23,6 +23,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class NetworkPluginService : Service() {
     private lateinit var client: GrpcClient
@@ -34,7 +35,9 @@ class NetworkPluginService : Service() {
     private val pendingHost = BoundedEnvelopeQueue(MAX_PENDING_HOST, MAX_PENDING_HOST_BYTES)
     private val maintenance: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val reconnectScheduled = AtomicBoolean(false)
+    private val reconnectAttempt = AtomicInteger(0)
     private val destroyed = AtomicBoolean(false)
+    private val connectionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     override fun onCreate() {
         super.onCreate()
@@ -94,6 +97,7 @@ class NetworkPluginService : Service() {
         if (destroyed.get()) return
         val bus = busClient ?: return
         val token = pluginToken ?: return
+        val generation = connectionGeneration.incrementAndGet()
         pluginClient?.close()
         pluginClient = null
         val api = try {
@@ -110,23 +114,34 @@ class NetworkPluginService : Service() {
             )
         } catch (error: Throwable) {
             Log.e(TAG, "Plugin API connection failed", error)
+            client.setHostAvailable(false)
             scheduleReconnect()
             return
         }
-        api.addEventListener { event ->
-            if (event.optString("type") != "networkEnvelope") return@addEventListener
-            try {
-                val envelope = FelraxMessage.Envelope.parseFrom(
-                    Base64.decode(event.getString("dataBase64"), Base64.NO_WRAP)
-                )
-                Log.d(TAG, "APP→PLUGIN ${envelope.compactLog()}")
-                client.sendEnvelope(envelope)
-            } catch (error: Throwable) {
-                Log.e(TAG, "Invalid outbound network event", error)
+        try {
+            api.addEventListener { event ->
+                if (connectionGeneration.get() != generation) return@addEventListener
+                if (event.optString("type") != "networkEnvelope") return@addEventListener
+                try {
+                    val envelope = FelraxMessage.Envelope.parseFrom(
+                        Base64.decode(event.getString("dataBase64"), Base64.NO_WRAP)
+                    )
+                    Log.d(TAG, "APP→PLUGIN ${envelope.compactLog()}")
+                    client.sendEnvelope(envelope)
+                } catch (error: Throwable) {
+                    Log.e(TAG, "Invalid outbound network event", error)
+                }
             }
+            api.subscribe(network = true, presence = true, discovery = true)
+        } catch (error: Throwable) {
+            api.close()
+            Log.e(TAG, "Plugin API subscription failed", error)
+            client.setHostAvailable(false)
+            scheduleReconnect()
+            return
         }
-        api.subscribe(network = true, presence = true, discovery = true)
         pluginClient = api
+        reconnectAttempt.set(0)
         client.setHostAvailable(true)
         flushPendingHost()
         Log.i(TAG, "Network transport registered with Plugin API")
@@ -206,10 +221,12 @@ class NetworkPluginService : Service() {
 
     private fun scheduleReconnect() {
         if (!reconnectScheduled.compareAndSet(false, true)) return
+        val attempt = reconnectAttempt.getAndIncrement().coerceAtMost(5)
+        val delay = (1L shl attempt).coerceAtMost(30L)
         maintenance.schedule({
             reconnectScheduled.set(false)
             connectPluginApi()
-        }, 1, TimeUnit.SECONDS)
+        }, delay, TimeUnit.SECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY

@@ -23,9 +23,7 @@ class FelraxWebViewActivity : AppCompatActivity() {
         runtimeHost = FelraxRuntimeHost(this)
         felraxView = FelraxWebView(this)
         setContentView(felraxView)
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
+        if (hasLocationPermission()) {
             startFelrax()
         } else {
             locationPermission.launch(
@@ -43,6 +41,22 @@ class FelraxWebViewActivity : AppCompatActivity() {
             ?: FelraxWebView.DEFAULT_SERVER_URL
         runtimeHost.startService(serverUrl = serverUrl)
         felraxView.start(serverUrl = serverUrl, startRuntime = false)
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    override fun onPause() {
+        felraxView.pause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::felraxView.isInitialized) felraxView.resume()
     }
 
     override fun onDestroy() {

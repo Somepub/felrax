@@ -13,8 +13,8 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    Align2, Button, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
-    vec2,
+    Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind,
+    Ui, pos2, vec2,
 };
 use felrax_core::dispatcher::DispatcherHandle;
 use felrax_core::map::{MaintenanceInput, MapStateHandle};
@@ -25,6 +25,7 @@ use felrax_core::platform::gps::{
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
     CoordinateFormat, LocationMode, ManualIntervalUnit, ProfileStoreHandle, ReportingRate,
+    TileCacheLimit,
 };
 use felrax_core::time::format_device_last_report;
 use std::sync::Arc;
@@ -80,19 +81,21 @@ impl SettingsPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui) -> Option<TileCacheLimit> {
         if !self.menu_state.read().show_settings {
-            return;
+            return None;
         }
 
         let mut clear_local_objects_clicked = false;
+        let mut tile_cache_limit_changed = None;
 
         let response = PanelShell::new("settings_panel")
             .title("Settings")
             .subtitle("Device & reporting")
             .icon(UiIcon::Settings)
             .show(ui, |ui, theme| {
-                self.show_body(ui, theme, &mut clear_local_objects_clicked);
+                tile_cache_limit_changed =
+                    self.show_body(ui, theme, &mut clear_local_objects_clicked);
             });
 
         if response.close_clicked {
@@ -129,6 +132,8 @@ impl SettingsPanel {
                 None => {}
             }
         }
+
+        tile_cache_limit_changed
     }
 
     pub fn open_sections(&self) -> u8 {

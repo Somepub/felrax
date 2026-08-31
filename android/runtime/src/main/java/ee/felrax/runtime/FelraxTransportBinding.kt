@@ -110,6 +110,7 @@ internal class FelraxTransportBinding(
 
     private fun pumpEvents() {
         var heartbeatAt = System.nanoTime()
+        var failures = 0
         while (active.get()) {
             try {
                 FelraxNative.waitPluginEvent(busHandle, sessionId, 30_000)?.let(::handleEvent)
@@ -117,13 +118,22 @@ internal class FelraxTransportBinding(
                     request("heartbeat")
                     heartbeatAt = System.nanoTime()
                 }
+                failures = 0
             } catch (error: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
             } catch (error: Throwable) {
                 if (active.get()) {
+                    failures++
                     detail.set(error.message)
                     Log.w(TAG, "Transport event pump failed id=${transport.id}", error)
+                    val backoff = (250L shl failures.coerceAtMost(6)).coerceAtMost(15_000L)
+                    try {
+                        Thread.sleep(backoff)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return
+                    }
                 }
             }
         }

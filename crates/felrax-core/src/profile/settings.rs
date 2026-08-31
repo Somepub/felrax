@@ -164,6 +164,38 @@ pub enum CoordinateFormat {
     Utm,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TileCacheLimit {
+    #[default]
+    Unlimited,
+    Mb256,
+    Mb500,
+    Gb1,
+}
+
+impl TileCacheLimit {
+    pub const ALL: &'static [Self] = &[Self::Unlimited, Self::Mb256, Self::Mb500, Self::Gb1];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mb256 => "256 MB",
+            Self::Mb500 => "500 MB",
+            Self::Gb1 => "1 GB",
+            Self::Unlimited => "Unlimited",
+        }
+    }
+
+    pub fn bytes(self) -> Option<u64> {
+        match self {
+            Self::Mb256 => Some(256 * 1024 * 1024),
+            Self::Mb500 => Some(500 * 1024 * 1024),
+            Self::Gb1 => Some(1024 * 1024 * 1024),
+            Self::Unlimited => None,
+        }
+    }
+
+}
+
 impl CoordinateFormat {
     pub const ALL: &'static [CoordinateFormat] = &[
         CoordinateFormat::DecimalDegrees,
@@ -245,6 +277,9 @@ pub struct Settings {
     #[serde(default)]
     pub active_map_tile: Option<MapTilePreference>,
 
+    #[serde(default)]
+    pub tile_cache_limit: TileCacheLimit,
+
     #[cfg(target_os = "android")]
     #[serde(default)]
     pub screen_orientation: ScreenOrientation,
@@ -274,6 +309,7 @@ impl Default for Settings {
             show_fps_widget: false,
             confirm_map_object_delete: true,
             active_map_tile: None,
+            tile_cache_limit: TileCacheLimit::default(),
             #[cfg(target_os = "android")]
             screen_orientation: ScreenOrientation::Auto,
         }
@@ -393,5 +429,14 @@ mod tests {
         assert_eq!(settings.location_interval_seconds(), 2);
         settings.manual_interval_unit = ManualIntervalUnit::Minutes;
         assert_eq!(settings.location_interval_seconds(), 120);
+    }
+
+    #[test]
+    fn tile_cache_limits_have_expected_budgets() {
+        assert_eq!(TileCacheLimit::default(), TileCacheLimit::Unlimited);
+        assert_eq!(TileCacheLimit::Mb256.bytes(), Some(256 * 1024 * 1024));
+        assert_eq!(TileCacheLimit::Mb500.bytes(), Some(500 * 1024 * 1024));
+        assert_eq!(TileCacheLimit::Gb1.bytes(), Some(1024 * 1024 * 1024));
+        assert_eq!(TileCacheLimit::Unlimited.bytes(), None);
     }
 }

@@ -28,28 +28,42 @@ use jni::{
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    OnceLock,
+    Mutex as StdMutex, OnceLock,
 };
 use wgpu::Backends;
 
 static ANDROID_RUNTIME: OnceLock<RuntimeHandle> = OnceLock::new();
+static ANDROID_RUNTIME_INIT: OnceLock<StdMutex<()>> = OnceLock::new();
 static ANDROID_EGUI_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
 static ANDROID_UI_STARTED: AtomicBool = AtomicBool::new(false);
+static ANDROID_RENDERING_ACTIVE: AtomicBool = AtomicBool::new(true);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw(
     _env: ::jni::JNIEnv,
     _activity: ::jni::objects::JObject,
 ) {
+    if !ANDROID_RENDERING_ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
     if let Some(ctx) = ANDROID_EGUI_CONTEXT.get() {
         ctx.request_repaint();
     }
     if let Some(runtime) = ANDROID_RUNTIME.get() {
-        runtime.map().write().redraw();
         runtime.wake();
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingActive(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+    active: jboolean,
+) {
+    ANDROID_RENDERING_ACTIVE.store(active == JNI_TRUE, Ordering::Release);
 }
 
 pub struct EguiImeHandler {
@@ -90,6 +104,21 @@ impl AndroidImeEditableHandler for EguiImeHandler {
 
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_android_main(app)));
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            ANDROID_UI_STARTED.store(false, Ordering::Release);
+            log::error!("Android startup failed: {error}");
+        }
+        Err(_) => {
+            ANDROID_UI_STARTED.store(false, Ordering::Release);
+            log::error!("Android startup panicked");
+        }
+    }
+}
+
+fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let startup_started = web_time::Instant::now();
     init_android_logger();
 
@@ -98,7 +127,8 @@ pub fn android_main(app: AndroidApp) {
         startup_started.elapsed()
     );
 
-    platform_jni::init(&app).expect("Failed to initialize Android JNI");
+    platform_jni::init(&app)
+        .map_err(|error| format!("Failed to initialize Android JNI: {error:?}"))?;
 
     // winit only permits one Android event loop per process. A foreground
     // service can keep the process alive after the NativeActivity task is
@@ -113,10 +143,11 @@ pub fn android_main(app: AndroidApp) {
         }) {
             log::error!("Unable to schedule native recreation recovery: {err}");
         }
-        return;
+        return Ok(());
     }
 
-    android_plugins::init().expect("Failed to initialize Android plugin JNI");
+    android_plugins::init()
+        .map_err(|error| format!("Failed to initialize Android plugin JNI: {error:?}"))?;
     log::debug!(
         "Android startup JNI ready elapsed={:?}",
         startup_started.elapsed()
@@ -130,12 +161,13 @@ pub fn android_main(app: AndroidApp) {
 
     let data_dir = app
         .internal_data_path()
-        .expect("Android internal data path missing");
+        .ok_or_else(|| "Android internal data path missing".to_owned())?;
 
     let tile_cache_dir = data_dir.join("tile_cache");
-    std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
+    std::fs::create_dir_all(&tile_cache_dir)
+        .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let runtime = ensure_android_runtime(&data_dir);
+    let runtime = ensure_android_runtime(&data_dir)?;
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
         startup_started.elapsed()
@@ -154,7 +186,41 @@ pub fn android_main(app: AndroidApp) {
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
             create_new.instance_descriptor.backends = Backends::GL;
+
+            create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+                for adapter in adapters {
+                    let info = adapter.get_info();
+
+                    log::info!(
+                        "Available GPU: name={} backend={:?} type={:?}",
+                        info.name,
+                        info.backend,
+                        info.device_type,
+                    );
+                }
+
+                let adapter = adapters
+                    .iter()
+                    .find(|adapter| {
+                        surface.map_or(true, |surface| {
+                            !surface.get_capabilities(adapter).formats.is_empty()
+                        })
+                    })
+                    .ok_or_else(|| "No compatible graphics adapter found".to_owned())?;
+
+                let info = adapter.get_info();
+
+                log::info!(
+                    "Selected GPU: name={} backend={:?} type={:?}",
+                    info.name,
+                    info.backend,
+                    info.device_type,
+                );
+
+                Ok(adapter.clone())
+            }));
         }
+
         WgpuSetup::Existing(_) => {}
     }
 
@@ -195,29 +261,39 @@ pub fn android_main(app: AndroidApp) {
             Box::new(ui)
         })
         .init()
-        .expect("Couldn't create Android window");
+        .map_err(|error| format!("Couldn't create Android window: {error:?}"))?;
+
+    Ok(())
 }
 
-fn ensure_android_runtime(data_dir: impl AsRef<Path>) -> RuntimeHandle {
-    ANDROID_RUNTIME
-        .get_or_init(|| {
-            let data_dir = data_dir.as_ref().to_path_buf();
+fn ensure_android_runtime(data_dir: impl AsRef<Path>) -> Result<RuntimeHandle, String> {
+    if let Some(runtime) = ANDROID_RUNTIME.get() {
+        return Ok(runtime.clone());
+    }
+    let init_guard = ANDROID_RUNTIME_INIT
+        .get_or_init(|| StdMutex::new(()))
+        .lock()
+        .map_err(|_| "Android runtime initialization lock poisoned".to_owned())?;
+    if let Some(runtime) = ANDROID_RUNTIME.get() {
+        drop(init_guard);
+        return Ok(runtime.clone());
+    }
 
-            let tile_cache_dir = data_dir.join("tile_cache");
-            std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
+    let data_dir = data_dir.as_ref().to_path_buf();
+    let tile_cache_dir = data_dir.join("tile_cache");
+    std::fs::create_dir_all(&tile_cache_dir)
+        .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-            let platform = init_platform(data_dir.clone(), PlatformConfig::default())
-                .expect("Failed to initialize Android platform");
-
-            let map = create_map(tile_cache_dir);
-
-            let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
-                .expect("Failed to start Android runtime");
-            #[cfg(feature = "stress-visual")]
-            felrax_core::stress::start_visual_workload(&runtime, false);
-            runtime
-        })
-        .clone()
+    let platform = init_platform(data_dir.clone(), PlatformConfig::default())
+        .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
+    let map = create_map(tile_cache_dir)?;
+    let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
+        .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;
+    #[cfg(feature = "stress-visual")]
+    felrax_core::stress::start_visual_workload(&runtime, false);
+    let _ = ANDROID_RUNTIME.set(runtime.clone());
+    drop(init_guard);
+    Ok(runtime)
 }
 
 #[unsafe(no_mangle)]
@@ -238,7 +314,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
         let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
-        let _ = ensure_android_runtime(data_dir);
+        ensure_android_runtime(data_dir)?;
         if activate_embedded_transport == JNI_TRUE {
             for plugin in PluginManager::discover()
                 .into_iter()
@@ -277,22 +353,22 @@ fn init_android_logger() {
     );
 }
 
-fn create_map(tile_cache_dir: std::path::PathBuf) -> Map {
+fn create_map(tile_cache_dir: std::path::PathBuf) -> Result<Map, String> {
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_modifier_checked(
             tile_cache_dir,
             Box::new(galileo::layer::data_provider::remove_parameters_modifier),
         )
         .build()
-        .expect("failed to create raster tile layer");
+        .map_err(|error| format!("failed to create raster tile layer: {error:?}"))?;
 
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
-    MapBuilder::default()
+    Ok(MapBuilder::default()
         .with_latlon(59.437, 24.7536)
         .with_z_level(8)
         .with_layer(raster_layer)
-        .build()
+        .build())
 }
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {

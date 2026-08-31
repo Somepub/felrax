@@ -10,6 +10,7 @@ use std::sync::{
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -330,7 +331,7 @@ impl ProfileStore {
                 }
                 match protect(json.as_bytes()) {
                     Ok(protected) => {
-                        if let Err(error) = fs::write(protected_path, protected) {
+                        if let Err(error) = atomic_write(protected_path, &protected) {
                             log::error!(
                                 "Unable to save protected profile {}: {}",
                                 protected_path.display(),
@@ -361,6 +362,40 @@ impl ProfileStore {
             ProfileStoreBackend::Memory => {}
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    let suffix = std::process::id();
+    let temporary = path.with_extension(format!("enc.tmp.{suffix}"));
+    let backup = path.with_extension(format!("enc.bak.{suffix}"));
+
+    let result = (|| {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+
+        let had_existing = path.exists();
+        if had_existing {
+            let _ = fs::remove_file(&backup);
+            fs::rename(path, &backup)?;
+        }
+        if let Err(error) = fs::rename(&temporary, path) {
+            if had_existing {
+                let _ = fs::rename(&backup, path);
+            }
+            return Err(error);
+        }
+        if had_existing {
+            let _ = fs::remove_file(&backup);
+        }
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {
