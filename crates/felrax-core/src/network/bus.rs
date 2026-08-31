@@ -250,7 +250,9 @@ impl NetworkBus {
         }
 
         match env.body.as_ref() {
-            Some(envelope::Body::Mls(_)) => {}
+            Some(envelope::Body::Mls(_))
+            | Some(envelope::Body::StaticGroup(_))
+            | Some(envelope::Body::Transport(_)) => {}
             Some(envelope::Body::Ack(_)) => {
                 return self.encode_ack(&env.transport_uid, true);
             }

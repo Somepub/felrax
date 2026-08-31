@@ -389,7 +389,7 @@ impl FelraxUi {
         if self.last_memory_log_at.elapsed() >= Duration::from_secs(5) {
             self.last_memory_log_at = Instant::now();
             let stats = self.map_state.memory_stats();
-            log::debug!(
+            log::trace!(
                 "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
                 process_memory_label(),
                 stats.layer_count,

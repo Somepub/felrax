@@ -27,6 +27,8 @@ impl RuntimeSink for WasmNetworkSink {
             envelope.body.as_ref(),
             Some(
                 envelope::Body::Mls(_)
+                    | envelope::Body::StaticGroup(_)
+                    | envelope::Body::Transport(_)
                     | envelope::Body::ReplayStatus(_)
                     | envelope::Body::Discovery(_)
             )

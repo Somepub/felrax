@@ -158,7 +158,11 @@ class NetworkPluginService : Service() {
         envelope: FelraxMessage.Envelope,
         source: NetworkIngressSource
     ) {
-        if (!(envelope.hasMls() || envelope.hasReplayStatus() || envelope.hasDiscovery())) return
+        if (!(envelope.hasMls()
+                    || envelope.hasStaticGroup()
+                    || envelope.hasTransport()
+                    || envelope.hasReplayStatus()
+                    || envelope.hasDiscovery())) return
         val api = pluginClient
         if (api == null) {
             if (!envelope.hasReplayStatus()) queuePendingHost(envelope, source)
