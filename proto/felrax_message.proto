@@ -119,6 +119,8 @@ message LocalMapBatch {
   uint32 version = 1;
   repeated LocalMapObject upserts = 2;
   repeated string removed_ids = 3;
+  bytes checksum = 4;
+  uint32 record_count = 5;
 }
 
 service FelraxBus {

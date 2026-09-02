@@ -7,9 +7,9 @@ use crate::{
         components::ComponentIcons,
         get_main_frame,
         panels::{
-            ACTIVE_LOCAL_TILE_ID, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID, MapObjectsPanel,
-            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel,
-            TileSwitch,
+            ACTIVE_LOCAL_TILE_ID, AboutPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
+            MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
+            PowerProfilerPanel, SettingsPanel, TileSwitch,
         },
         state::{UiState, UiStateHandle},
         toast::{Toast, Toasts},
@@ -109,6 +109,7 @@ pub struct FelraxUi {
     pub(super) map_objects: MapObjectsPanel,
     pub(super) network_monitor: NetworkMonitorPanel,
     pub(super) power_profiler: PowerProfilerPanel,
+    pub(super) about: AboutPanel,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
@@ -318,6 +319,7 @@ impl FelraxUi {
             platform.group_worker.clone(),
             map_state_handle.clone(),
         );
+        let about = AboutPanel::new(menu_state.clone());
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
 
@@ -364,6 +366,7 @@ impl FelraxUi {
             map_objects,
             network_monitor,
             power_profiler,
+            about,
             favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
             loading_indicator: LoadingIndicator::default(),
@@ -524,6 +527,19 @@ impl FelraxUi {
         marker_meta: MarkerStateHandle,
         dispatcher: DispatcherHandle,
     ) {
+        if let Some(notice) = self.profile_store.recovery_notice() {
+            egui::Area::new(Id::new("profile_recovery_notice"))
+                .anchor(Align2::CENTER_TOP, [0.0, 12.0])
+                .order(egui::Order::Foreground)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgb(92, 62, 20))
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(notice).color(egui::Color32::WHITE));
+                        });
+                });
+        }
         MenuToolbar::new(
             self.menu_state.clone(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -815,6 +831,7 @@ impl FelraxUi {
         self.object_info.show(ui, &self.runtime);
         self.network_monitor.show(ui);
         self.power_profiler.show(ui);
+        self.about.show(ui);
 
         if self.chat.is_open() {
             let mut map = self.map_state.map_mut();

@@ -1,4 +1,4 @@
-use super::LocalProfile;
+use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
@@ -97,11 +97,12 @@ impl ProfileStore {
                     }
                     Err(error) => {
                         log::error!(
-                            "Unable to unlock protected profile {}; refusing to overwrite it: {}",
+                            "Unable to unlock protected profile {}: {}",
                             protected_path.display(),
                             error
                         );
-                        (LocalProfile::default(), false)
+                        recover_damaged_profile(&protected_path);
+                        (LocalProfile::default(), true)
                     }
                 }
             }
@@ -114,6 +115,7 @@ impl ProfileStore {
                 (LocalProfile::default(), true)
             }
         };
+        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
@@ -171,6 +173,7 @@ impl ProfileStore {
             }
             LocalProfile::default()
         });
+        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
@@ -219,6 +222,27 @@ impl ProfileStore {
             #[cfg(target_arch = "wasm32")]
             ProfileStoreBackend::Memory => None,
         }
+    }
+
+    /// Returns a user-facing recovery notice when a damaged profile was preserved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recovery_notice(&self) -> Option<String> {
+        let directory = self.data_dir()?;
+        let found = std::fs::read_dir(&directory).ok()?.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("profile.recovery.")
+        });
+        found.then(|| {
+            "A damaged profile was preserved as a recovery copy. Review it before deleting it."
+                .to_owned()
+        })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn recovery_notice(&self) -> Option<String> {
+        None
     }
 
     pub fn next_sequence(&self) -> u64 {
@@ -369,7 +393,7 @@ impl ProfileStore {
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
     let suffix = std::process::id();
     let temporary = path.with_extension(format!("enc.tmp.{suffix}"));
-    let backup = path.with_extension(format!("enc.bak.{suffix}"));
+    let backup = path.with_extension("enc.bak");
 
     let result = (|| {
         let mut file = fs::File::create(&temporary)?;
@@ -387,9 +411,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
             }
             return Err(error);
         }
-        if had_existing {
-            let _ = fs::remove_file(&backup);
-        }
+        // Retain the previous generation as a recoverable backup.
         Ok(())
     })();
 
@@ -397,6 +419,50 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn recover_damaged_profile(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
+    let recovery = path.with_extension(format!("recovery.{stamp}"));
+    match fs::rename(path, &recovery) {
+        Ok(()) => log::warn!(
+            "Moved damaged profile to {} and created fresh state",
+            recovery.display()
+        ),
+        Err(error) => log::error!(
+            "Unable to preserve damaged profile {}: {error}",
+            path.display()
+        ),
+    }
+}
+
+fn migrate_profile(profile: &mut LocalProfile) {
+    if profile.format_version == 0 {
+        profile.format_version = PROFILE_FORMAT_VERSION;
+    }
+    if profile.schema_version == 0 {
+        profile.schema_version = PROFILE_SCHEMA_VERSION;
+    }
+    if profile.format_version != PROFILE_FORMAT_VERSION
+        || profile.schema_version != PROFILE_SCHEMA_VERSION
+    {
+        log::warn!(
+            "Migrating profile format/schema {} / {} to {} / {}",
+            profile.format_version,
+            profile.schema_version,
+            PROFILE_FORMAT_VERSION,
+            PROFILE_SCHEMA_VERSION
+        );
+        profile.format_version = PROFILE_FORMAT_VERSION;
+        profile.schema_version = PROFILE_SCHEMA_VERSION;
+    }
 }
 
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {

@@ -13,6 +13,7 @@ pub enum Panel {
     MapObjects,
     NetworkMonitor,
     PowerProfiler,
+    About,
 }
 
 #[derive(Clone, Debug)]
@@ -28,6 +29,7 @@ pub struct UiState {
     pub show_map_objects: bool,
     pub show_network_monitor: bool,
     pub show_power_profiler: bool,
+    pub show_about: bool,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -52,6 +54,7 @@ impl UiState {
             show_map_objects: false,
             show_network_monitor: false,
             show_power_profiler: false,
+            show_about: false,
         }
     }
 
@@ -76,6 +79,8 @@ impl UiState {
             Some(Panel::NetworkMonitor)
         } else if self.show_power_profiler {
             Some(Panel::PowerProfiler)
+        } else if self.show_about {
+            Some(Panel::About)
         } else {
             None
         }
@@ -127,6 +132,7 @@ impl UiState {
             Panel::PowerProfiler => {
                 self.show_power_profiler = true;
             }
+            Panel::About => self.show_about = true,
         }
     }
 
@@ -163,6 +169,7 @@ impl UiState {
             Panel::PowerProfiler => {
                 self.show_power_profiler = false;
             }
+            Panel::About => self.show_about = false,
         }
     }
 
@@ -178,5 +185,6 @@ impl UiState {
         self.show_map_objects = false;
         self.show_network_monitor = false;
         self.show_power_profiler = false;
+        self.show_about = false;
     }
 }

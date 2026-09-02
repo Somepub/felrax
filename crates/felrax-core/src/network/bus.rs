@@ -144,6 +144,7 @@ struct QueuedEnvelope {
     snapshot_key: Option<(Vec<u8>, Vec<u8>)>,
     expires_at: u64,
     attempts: u32,
+    retry_at: u64,
     tracking: Option<(PublishObserver, GroupId)>,
 }
 
@@ -224,7 +225,8 @@ impl NetworkBus {
             .monitor
             .record_inbound(&env, bytes.len(), source.clone());
 
-        if !env.transport_uid.is_empty() && !self.accept_inbound_id(&env.transport_uid) {
+        let inbound_id_reserved = !env.transport_uid.is_empty();
+        if inbound_id_reserved && !self.accept_inbound_id(&env.transport_uid) {
             self.inner
                 .monitor
                 .mark_discarded(&env.transport_uid, "duplicate-envelope");
@@ -256,7 +258,8 @@ impl NetworkBus {
             Some(envelope::Body::Mls(_))
             | Some(envelope::Body::StaticGroup(_))
             | Some(envelope::Body::Transport(_)) => {}
-            Some(envelope::Body::Ack(_)) => {
+            Some(envelope::Body::Ack(ack)) => {
+                self.inner.monitor.mark_acknowledged(&ack.uid, ack.ok);
                 return self.encode_ack(&env.transport_uid, true);
             }
             Some(envelope::Body::ReplayStatus(status)) => {
@@ -288,6 +291,7 @@ impl NetworkBus {
                         short_binary_id(&env.transport_uid),
                         queue_error_name(&error)
                     );
+                    self.forget_inbound_id(&env.transport_uid);
                     return self.encode_ack(&env.transport_uid, false);
                 }
 
@@ -311,6 +315,7 @@ impl NetworkBus {
                 short_binary_id(&env.transport_uid),
                 queue_error_name(&error)
             );
+            self.forget_inbound_id(&env.transport_uid);
             return self.encode_ack(&env.transport_uid, false);
         }
         self.wake();
@@ -378,6 +383,18 @@ impl NetworkBus {
         true
     }
 
+    fn forget_inbound_id(&self, id: &[u8]) {
+        if id.is_empty() {
+            return;
+        }
+        let mut state = self.inner.inbound_ids.lock();
+        if state.values.remove(id) {
+            if let Some(position) = state.order.iter().position(|value| value.as_slice() == id) {
+                state.order.remove(position);
+            }
+        }
+    }
+
     pub fn register_transport(&self, transport_id: u64) -> Receiver<Vec<u8>> {
         self.register_transport_with_wake(transport_id, None)
     }
@@ -395,11 +412,16 @@ impl NetworkBus {
         let mut state = self.inner.transports.lock();
         remove_expired(&mut state.outbox);
         while let Some(mut queued) = state.outbox.pop_front() {
+            if queued.retry_at > now_ts().seconds.max(0) as u64 {
+                state.outbox.push_front(queued);
+                break;
+            }
             match transport.try_send(queued.bytes) {
                 Ok(()) => notify_dispatched(queued.tracking.take(), 1),
                 Err(TrySendError::Full(bytes)) | Err(TrySendError::Disconnected(bytes)) => {
                     queued.bytes = bytes;
                     queued.attempts = queued.attempts.saturating_add(1);
+                    queued.retry_at = retry_deadline(queued.attempts);
                     notify_retried(queued.tracking.as_ref(), queued.attempts);
                     state.outbox.push_front(queued);
                     break;
@@ -421,11 +443,16 @@ impl NetworkBus {
             return;
         };
         while let Some(mut queued) = state.outbox.pop_front() {
+            if queued.retry_at > now_ts().seconds.max(0) as u64 {
+                state.outbox.push_front(queued);
+                break;
+            }
             match transport.try_send(queued.bytes) {
                 Ok(()) => notify_dispatched(queued.tracking.take(), 1),
                 Err(TrySendError::Full(bytes)) => {
                     queued.bytes = bytes;
                     queued.attempts = queued.attempts.saturating_add(1);
+                    queued.retry_at = retry_deadline(queued.attempts);
                     notify_retried(queued.tracking.as_ref(), queued.attempts);
                     state.outbox.push_front(queued);
                     break;
@@ -433,6 +460,7 @@ impl NetworkBus {
                 Err(TrySendError::Disconnected(bytes)) => {
                     queued.bytes = bytes;
                     queued.attempts = queued.attempts.saturating_add(1);
+                    queued.retry_at = retry_deadline(queued.attempts);
                     notify_retried(queued.tracking.as_ref(), queued.attempts);
                     state.outbox.push_front(queued);
                     state.active.remove(&transport_id);
@@ -567,8 +595,14 @@ fn queued_envelope(
         snapshot_key: policy.coalesce_key,
         expires_at: policy.expires_at,
         attempts: 0,
+        retry_at: 0,
         tracking,
     }
+}
+
+fn retry_deadline(attempt: u32) -> u64 {
+    let shift = attempt.saturating_sub(1).min(6);
+    now_ts().seconds.max(0) as u64 + (1_u64 << shift)
 }
 
 fn enqueue_smart(
@@ -578,9 +612,9 @@ fn enqueue_smart(
     remove_expired(outbox);
     let now = now_ts().seconds.max(0) as u64;
     if queued.expires_at != 0 && queued.expires_at < now {
-            notify_expired(
-                queued.tracking.take(),
-                "queued envelope already expired".to_owned(),
+        notify_expired(
+            queued.tracking.take(),
+            "queued envelope already expired".to_owned(),
         );
         return PublishDisposition::Failed;
     }
@@ -828,15 +862,14 @@ mod tests {
             expires_at: 1,
         };
         assert_eq!(
-            bus.send_envelope_with_policy(
-                mls("expired", 1),
-                Some((observer, 42)),
-                expired,
-            ),
+            bus.send_envelope_with_policy(mls("expired", 1), Some((observer, 42)), expired,),
             PublishDisposition::Failed
         );
         assert_eq!(
-            updates_rx.try_iter().map(|update| update.kind).collect::<Vec<_>>(),
+            updates_rx
+                .try_iter()
+                .map(|update| update.kind)
+                .collect::<Vec<_>>(),
             vec![PublishUpdateKind::Expired {
                 reason: "queued envelope already expired".to_owned()
             }]
@@ -855,7 +888,10 @@ mod tests {
             bus.send_envelope_tracked(mls("retry", 255), Some((observer, 42))),
             PublishDisposition::Queued
         );
-        assert!(matches!(updates_rx.try_recv().unwrap().kind, PublishUpdateKind::Queued));
+        assert!(matches!(
+            updates_rx.try_recv().unwrap().kind,
+            PublishUpdateKind::Queued
+        ));
         bus.flush_transport(12);
         assert!(matches!(
             updates_rx.try_recv().unwrap().kind,

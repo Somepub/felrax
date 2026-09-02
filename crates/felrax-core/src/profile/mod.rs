@@ -25,6 +25,9 @@ pub use storage::{ProfileStoreHandle, WasmProfileStorage, load_profile_store_was
 
 pub type ProfileHandle = Arc<RwLock<LocalProfile>>;
 
+pub const PROFILE_FORMAT_VERSION: u32 = 1;
+pub const PROFILE_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MapCamera {
     pub latitude: f64,
@@ -45,6 +48,10 @@ impl MapCamera {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalProfile {
+    #[serde(default = "default_profile_format_version")]
+    pub format_version: u32,
+    #[serde(default = "default_profile_schema_version")]
+    pub schema_version: u32,
     pub identity: Identity,
     pub settings: Settings,
     pub groups: Groups,
@@ -55,10 +62,19 @@ pub struct LocalProfile {
 impl Default for LocalProfile {
     fn default() -> Self {
         Self {
+            format_version: PROFILE_FORMAT_VERSION,
+            schema_version: PROFILE_SCHEMA_VERSION,
             identity: Identity::generate(),
             settings: Settings::default(),
             groups: Groups::default(),
             map_camera: None,
         }
     }
+}
+
+fn default_profile_format_version() -> u32 {
+    PROFILE_FORMAT_VERSION
+}
+fn default_profile_schema_version() -> u32 {
+    PROFILE_SCHEMA_VERSION
 }

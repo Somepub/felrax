@@ -26,6 +26,12 @@ impl SettingsPanel {
             UiIcon::Radio,
             "DEVICE",
             |ui| {
+                ui.label(
+                    RichText::new("Set a callsign that teammates can recognize. This device identity is generated locally and is used for group membership and signing.")
+                        .size(FS)
+                        .color(theme.text_muted),
+                );
+                ui.add_space(S8);
                 ui.label(RichText::new("Callsign").size(FS).color(theme.text_muted));
 
                 ui.add_space(S6);
@@ -477,11 +483,7 @@ impl SettingsPanel {
                 }
 
                 ui.add_space(S4);
-                changed |= tile_cache_limit_card(
-                    ui,
-                    theme,
-                    &mut profile.settings.tile_cache_limit,
-                );
+                changed |= tile_cache_limit_card(ui, theme, &mut profile.settings.tile_cache_limit);
             },
         );
 
@@ -548,11 +550,18 @@ impl SettingsPanel {
             |ui| {
                 ui.label(
                 RichText::new(
-                    "Clear the offline copy of map objects stored on this device. Shared objects may be downloaded again on the next network sync.",
+                    "Profile, identity secrets, and group keys are encrypted at rest. Map objects and replay data are stored separately and may be larger. Device or OS keyring loss can make protected data unrecoverable.",
                 )
                 .size(FS)
                 .color(theme.text_muted),
             );
+                ui.add_space(S12);
+
+                ui.label(
+                    RichText::new("Retention: monitor history and temporary replay data are bounded; map storage follows the selected tile/cache limits. Backups are kept to support recovery—review them before removing them.")
+                        .size(FS)
+                        .color(theme.text_muted),
+                );
                 ui.add_space(S12);
 
                 let (button_rect, _) =
@@ -598,11 +607,7 @@ impl SettingsPanel {
     }
 }
 
-fn tile_cache_limit_card(
-    ui: &mut Ui,
-    theme: UiTheme,
-    value: &mut TileCacheLimit,
-) -> bool {
+fn tile_cache_limit_card(ui: &mut Ui, theme: UiTheme, value: &mut TileCacheLimit) -> bool {
     let before = *value;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
     ui.painter().rect(

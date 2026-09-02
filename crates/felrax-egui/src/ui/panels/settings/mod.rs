@@ -13,8 +13,8 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use felrax_core::dispatcher::DispatcherHandle;
 use felrax_core::map::{MaintenanceInput, MapStateHandle};

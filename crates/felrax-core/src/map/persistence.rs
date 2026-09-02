@@ -6,6 +6,7 @@ use crate::{
 };
 use parking_lot::RwLock;
 use prost::Message as _;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -172,11 +173,13 @@ impl LocalMapStore {
                 .collect::<Vec<_>>()
         };
 
-        let batch = LocalMapBatch {
+        let batch = with_integrity(LocalMapBatch {
             version: CACHE_VERSION,
             upserts,
             removed_ids: Vec::new(),
-        };
+            checksum: Vec::new(),
+            record_count: 0,
+        });
         web_store::queue_save_bytes(WEB_RECORD_ID, batch.encode_to_vec());
         self.metrics.pending.store(0, Ordering::Relaxed);
         self.metrics
@@ -293,7 +296,7 @@ fn decode_batch(bytes: &[u8]) -> HashMap<String, MapObjectInfo> {
             return entries;
         }
     };
-    if batch.version != CACHE_VERSION {
+    if batch.version != CACHE_VERSION || !valid_integrity(&batch) {
         log::info!(
             "discarding local map cache version={} expected={CACHE_VERSION}",
             batch.version
@@ -407,11 +410,13 @@ fn flush_changes(
             .collect::<Vec<_>>();
         (
             replace_file,
-            LocalMapBatch {
+            with_integrity(LocalMapBatch {
                 version: CACHE_VERSION,
                 upserts,
                 removed_ids,
-            },
+                checksum: Vec::new(),
+                record_count: 0,
+            }),
             current,
         )
     };
@@ -487,11 +492,13 @@ fn append_record(path: &Path, batch: &LocalMapBatch) -> Result<(), String> {
 fn compact(path: &Path, current: Vec<LocalMapObject>) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
     let backup = path.with_extension("bak");
-    let batch = LocalMapBatch {
+    let batch = with_integrity(LocalMapBatch {
         version: CACHE_VERSION,
         upserts: current,
         removed_ids: Vec::new(),
-    };
+        checksum: Vec::new(),
+        record_count: 0,
+    });
     if temporary.exists() {
         let _ = std::fs::remove_file(&temporary);
     }
@@ -508,9 +515,7 @@ fn compact(path: &Path, current: Vec<LocalMapObject>) -> Result<(), String> {
         }
         return Err(error.to_string());
     }
-    if backup.exists() {
-        let _ = std::fs::remove_file(backup);
-    }
+    // Keep the previous compacted generation as a recovery copy.
     Ok(())
 }
 
@@ -518,45 +523,84 @@ fn compact(path: &Path, current: Vec<LocalMapObject>) -> Result<(), String> {
 fn load_records(path: &Path) -> HashMap<String, MapObjectInfo> {
     use std::io::Read as _;
     let backup = path.with_extension("bak");
-    let Ok(mut file) = std::fs::File::open(path).or_else(|_| std::fs::File::open(backup)) else {
-        return HashMap::new();
+    let read = |candidate: &Path| -> Option<HashMap<String, MapObjectInfo>> {
+        let mut file = std::fs::File::open(candidate).ok()?;
+        let mut entries = HashMap::new();
+        loop {
+            let mut length = [0_u8; 4];
+            match file.read_exact(&mut length) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Some(entries);
+                }
+                Err(error) => {
+                    log::warn!(
+                        "Unable to read local map cache {}: {error}",
+                        candidate.display()
+                    );
+                    return None;
+                }
+            }
+            let length = u32::from_le_bytes(length) as usize;
+            if length == 0 || length > MAX_RECORD_BYTES {
+                log::warn!("Rejecting corrupt local map cache record length {length}");
+                return None;
+            }
+            let mut protected = vec![0_u8; length];
+            if file.read_exact(&mut protected).is_err() {
+                log::warn!("Rejecting truncated local map cache record");
+                return None;
+            }
+            let batch = secure_storage::unprotect(&protected)
+                .ok()
+                .and_then(|bytes| LocalMapBatch::decode(bytes.as_slice()).ok())
+                .filter(|batch| batch.version == CACHE_VERSION && valid_integrity(batch))?;
+            for uid in batch.removed_ids {
+                entries.remove(&uid);
+            }
+            for object in batch.upserts {
+                if let Some(info) = decode_object(object) {
+                    entries.insert(info.object_id.clone(), info);
+                }
+            }
+        }
     };
-    let mut entries = HashMap::new();
-    loop {
-        let mut length = [0_u8; 4];
-        match file.read_exact(&mut length) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(error) => {
-                log::warn!("Unable to read local map cache: {error}");
-                break;
-            }
-        }
-        let length = u32::from_le_bytes(length) as usize;
-        if length == 0 || length > MAX_RECORD_BYTES {
-            log::warn!("Ignoring invalid local map cache record length {length}");
-            break;
-        }
-        let mut protected = vec![0_u8; length];
-        if file.read_exact(&mut protected).is_err() {
-            break;
-        }
-        let batch = secure_storage::unprotect(&protected)
-            .ok()
-            .and_then(|bytes| LocalMapBatch::decode(bytes.as_slice()).ok());
-        let Some(batch) = batch.filter(|batch| batch.version == CACHE_VERSION) else {
-            continue;
-        };
-        for uid in batch.removed_ids {
-            entries.remove(&uid);
-        }
-        for object in batch.upserts {
-            if let Some(info) = decode_object(object) {
-                entries.insert(info.object_id.clone(), info);
-            }
-        }
+    if let Some(entries) = read(path) {
+        return entries;
     }
-    entries
+    if path.exists() {
+        log::warn!(
+            "Primary local map cache rejected; attempting backup {}",
+            backup.display()
+        );
+    }
+    read(&backup).unwrap_or_default()
+}
+
+fn with_integrity(mut batch: LocalMapBatch) -> LocalMapBatch {
+    batch.record_count = (batch.upserts.len() + batch.removed_ids.len()) as u32;
+    batch.checksum = batch_checksum(&batch);
+    batch
+}
+
+fn valid_integrity(batch: &LocalMapBatch) -> bool {
+    batch.record_count as usize == batch.upserts.len() + batch.removed_ids.len()
+        && batch.checksum == batch_checksum(batch)
+}
+
+fn batch_checksum(batch: &LocalMapBatch) -> Vec<u8> {
+    let canonical = LocalMapBatch {
+        version: batch.version,
+        upserts: batch.upserts.clone(),
+        removed_ids: batch.removed_ids.clone(),
+        checksum: Vec::new(),
+        record_count: batch.record_count,
+    };
+    let mut bytes = Vec::with_capacity(canonical.encoded_len());
+    canonical
+        .encode(&mut bytes)
+        .expect("protobuf encoding cannot fail");
+    Sha256::digest(bytes).to_vec()
 }
 
 fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
@@ -661,5 +705,19 @@ mod tests {
 
         assert_eq!(store.clear(), 2);
         assert!(store.objects().is_empty());
+    }
+
+    #[test]
+    fn cache_integrity_rejects_modified_records() {
+        let mut batch = with_integrity(LocalMapBatch {
+            version: CACHE_VERSION,
+            upserts: Vec::new(),
+            removed_ids: vec!["removed".to_owned()],
+            checksum: Vec::new(),
+            record_count: 0,
+        });
+        assert!(valid_integrity(&batch));
+        batch.removed_ids[0] = "tampered".to_owned();
+        assert!(!valid_integrity(&batch));
     }
 }

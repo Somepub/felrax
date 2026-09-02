@@ -17,8 +17,8 @@ use crate::{
     },
 };
 use eframe::egui::{
-    Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use form::*;
 use local::*;
@@ -433,9 +433,7 @@ where
         let path = self.tile_cache_dir.as_ref()?;
         let now = ui.input(|input| input.time);
         let cached = ui.ctx().data(|data| {
-            data.get_temp::<(f64, crate::map::TileCacheStats)>(Id::new(
-                "tiles_panel_cache_stats",
-            ))
+            data.get_temp::<(f64, crate::map::TileCacheStats)>(Id::new("tiles_panel_cache_stats"))
         });
         let pending = ui.ctx().data(|data| {
             data.get_temp::<bool>(Id::new("tiles_panel_cache_stats_pending"))
@@ -456,16 +454,14 @@ where
                 ctx.request_repaint();
             });
         }
-        let stats = cached
-            .as_ref()
-            .map(|(_, stats)| *stats)
-            .unwrap_or_default();
+        let stats = cached.as_ref().map(|(_, stats)| *stats).unwrap_or_default();
         if pending || cached.is_none() {
             return Some("Checking cache…".to_owned());
         }
         Some(format!(
             "{} cached · {} files",
-            format_cache_bytes(stats.bytes), stats.files
+            format_cache_bytes(stats.bytes),
+            stats.files
         ))
     }
 

@@ -3,8 +3,11 @@ use super::{
     inbound::InboundProtocol,
     outbound,
     persistence::ProfilePersistence,
-    types::{DecodedGroupApplication, GroupMessageWorkerResult, OutboundGroupMessage, OutboundObjectUpdate},
     protocols::{decode_plain_group_application, encode_plain_group_envelope},
+    types::{
+        DecodedGroupApplication, GroupMessageWorkerResult, OutboundGroupMessage,
+        OutboundObjectUpdate,
+    },
 };
 use crate::{
     diagnostics::short_binary_id,
@@ -80,7 +83,13 @@ impl GroupMessageProcessor {
     ) {
         metrics.processed.fetch_add(1, Ordering::Relaxed);
         self.retry_pending_gaps(results, runtime_waker, metrics);
-        let persist_after = matches!(&job, GroupWorkerJob::Outbound(_));
+        // MLS ratchets and transport-facing effects are committed state. Persist them
+        // before acknowledging the worker job so a crash cannot advance in-memory
+        // state while the durable profile still contains the previous epoch.
+        let persist_after = matches!(
+            &job,
+            GroupWorkerJob::Inbound { .. } | GroupWorkerJob::Outbound(_)
+        );
         if persist_after {
             self.persistence.mark_dirty();
         }
@@ -112,7 +121,7 @@ impl GroupMessageProcessor {
                 let _ = done.send(());
             }
         }
-        self.persistence.flush(&self.profile_store, false);
+        self.persistence.flush(&self.profile_store, persist_after);
     }
 
     fn enqueue_gap(
@@ -134,6 +143,15 @@ impl GroupMessageProcessor {
             source,
             queued_at: Instant::now(),
         });
+        let transport_uid = &self
+            .pending_gaps
+            .back()
+            .expect("gap was just inserted")
+            .envelope
+            .transport_uid;
+        self.network
+            .monitor()
+            .mark_deferred(transport_uid, "mls-gap");
         metrics.gaps_held.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -170,6 +188,9 @@ impl GroupMessageProcessor {
                 InboundOutcome::Pending => self.pending_gaps.push_back(pending),
                 InboundOutcome::Complete(Some(result)) => {
                     metrics.gaps_recovered.fetch_add(1, Ordering::Relaxed);
+                    self.network
+                        .monitor()
+                        .mark_replayed(&pending.envelope.transport_uid);
                     if results.send(result).is_ok() {
                         wake(runtime_waker);
                     }
@@ -203,16 +224,28 @@ impl GroupMessageProcessor {
             return InboundOutcome::Complete(None);
         }
         let transport_size = envelope.encoded_len();
-        let Some(body) = envelope.body.as_ref() else { return InboundOutcome::Complete(None); };
+        let Some(body) = envelope.body.as_ref() else {
+            return InboundOutcome::Complete(None);
+        };
         let Some(protocol) = super::inbound::classify(body) else {
             return InboundOutcome::Complete(None);
         };
         if matches!(&protocol, InboundProtocol::Plain) {
             self.persistence.mark_dirty();
-            let Some(group_id) = decode_group_id(&envelope.group_id) else { return InboundOutcome::Complete(None); };
-            return self.process_plain_group_application(envelope, group_id, transport_size, source, metrics);
+            let Some(group_id) = decode_group_id(&envelope.group_id) else {
+                return InboundOutcome::Complete(None);
+            };
+            return self.process_plain_group_application(
+                envelope,
+                group_id,
+                transport_size,
+                source,
+                metrics,
+            );
         }
-        let Body::Mls(payload) = body else { return InboundOutcome::Complete(None); };
+        let Body::Mls(payload) = body else {
+            return InboundOutcome::Complete(None);
+        };
         let group_id = decode_group_id(&envelope.group_id)
             .or_else(|| mls::message_group_id(&payload.message).ok());
         let Some(group_id) = group_id else {
@@ -221,7 +254,9 @@ impl GroupMessageProcessor {
         if group_id == group::UNSET {
             return InboundOutcome::Complete(None);
         }
-        let InboundProtocol::Mls(kind) = protocol else { unreachable!() };
+        let InboundProtocol::Mls(kind) = protocol else {
+            unreachable!()
+        };
         match kind {
             MlsMessageKind::MlsCommit => {
                 self.persistence.mark_dirty();
@@ -248,7 +283,9 @@ impl GroupMessageProcessor {
         metrics: &GroupWorkerMetrics,
     ) -> InboundOutcome {
         let transaction = self.profile_store.edit_without_save(|profile| {
-            let group = profile.groups.receive_group(group_id)
+            let group = profile
+                .groups
+                .receive_group(group_id)
                 .ok_or_else(|| anyhow::anyhow!("unknown or disabled group"))?;
             let group_name = group.name.clone();
             let sender_device_id = match envelope.body.as_ref() {
@@ -256,15 +293,25 @@ impl GroupMessageProcessor {
                 Some(Body::Transport(payload)) => payload.sender_device_id.clone(),
                 _ => anyhow::bail!("not a plain group payload"),
             };
-            let member = group.members.get(&sender_device_id)
+            let member = group
+                .members
+                .get(&sender_device_id)
                 .ok_or_else(|| anyhow::anyhow!("sender is not a known group member"))?;
-            if member.status == MemberStatus::Revoked { anyhow::bail!("sender is revoked"); }
+            if member.status == MemberStatus::Revoked {
+                anyhow::bail!("sender is revoked");
+            }
             let plaintext = decode_plain_group_application(group_id, group, member, &envelope)?;
             let content = ApplicationContent::decode(plaintext.as_slice())?;
             let sender_public_key = member.signing_public_key;
             let seen_at = now_ts().seconds.max(0) as u64;
             let mut member_activated = false;
-            if let Some(member) = profile.groups.entries.values_mut().find(|g| g.id == group_id).and_then(|g| g.members.get_mut(&sender_device_id)) {
+            if let Some(member) = profile
+                .groups
+                .entries
+                .values_mut()
+                .find(|g| g.id == group_id)
+                .and_then(|g| g.members.get_mut(&sender_device_id))
+            {
                 if member.status == MemberStatus::Pending {
                     if let Some(invite_id) = member.invite_id.take() {
                         group::discovery::complete_outbound_invite(&invite_id);
@@ -276,35 +323,68 @@ impl GroupMessageProcessor {
                 member.last_seen = Some(seen_at);
             }
             let self_sender = sender_device_id == profile.identity.device_id();
-            anyhow::Ok((group_name, sender_device_id, sender_public_key, content, self_sender, member_activated))
+            anyhow::Ok((
+                group_name,
+                sender_device_id,
+                sender_public_key,
+                content,
+                self_sender,
+                member_activated,
+            ))
         });
-        let (group_name, sender_device_id, sender_public_key, content, self_sender, member_activated) = match transaction {
+        let (
+            group_name,
+            sender_device_id,
+            sender_public_key,
+            content,
+            self_sender,
+            member_activated,
+        ) = match transaction {
             Ok(value) => value,
             Err(error) => {
                 metrics.failed.fetch_add(1, Ordering::Relaxed);
-                self.network.monitor().mark_discarded(&envelope.transport_uid, "plain-group-processing-failed");
-                log::debug!("Dropping group application message={} group={} error={error}", short_binary_id(&envelope.transport_uid), display_group_id(group_id));
+                self.network
+                    .monitor()
+                    .mark_discarded(&envelope.transport_uid, "plain-group-processing-failed");
+                log::debug!(
+                    "Dropping group application message={} group={} error={error}",
+                    short_binary_id(&envelope.transport_uid),
+                    display_group_id(group_id)
+                );
                 return InboundOutcome::Complete(None);
             }
         };
-        if !self.replay_guard.accept(group_id, sender_public_key, content.sequence) {
-            self.network.monitor().mark_discarded(&envelope.transport_uid, "replayed-sequence");
+        if !self
+            .replay_guard
+            .accept(group_id, sender_public_key, content.sequence)
+        {
+            self.network
+                .monitor()
+                .mark_discarded(&envelope.transport_uid, "replayed-sequence");
             return InboundOutcome::Complete(None);
         }
-        self.network.monitor().annotate_inbound_application(&envelope.transport_uid, &content, Some(group_id));
-        self.network.monitor().annotate_application(&envelope.transport_uid, group_id, &content);
-        InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(DecodedGroupApplication {
-            envelope,
-            group_id,
-            group_name,
-            content,
-            sender_device_id,
-            sender_public_key,
-            self_sender,
-            member_activated,
-            transport_size,
-            source,
-        })))
+        self.network.monitor().annotate_inbound_application(
+            &envelope.transport_uid,
+            &content,
+            Some(group_id),
+        );
+        self.network
+            .monitor()
+            .annotate_application(&envelope.transport_uid, group_id, &content);
+        InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(
+            DecodedGroupApplication {
+                envelope,
+                group_id,
+                group_name,
+                content,
+                sender_device_id,
+                sender_public_key,
+                self_sender,
+                member_activated,
+                transport_size,
+                source,
+            },
+        )))
     }
 
     fn accept_transport_uid(&mut self, transport_uid: &[u8]) -> bool {
@@ -581,18 +661,20 @@ impl GroupMessageProcessor {
             }
             return InboundOutcome::Complete(Some(GroupMessageWorkerResult::ProfileChanged));
         }
-        InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(DecodedGroupApplication {
-            envelope,
-            group_id,
-            group_name,
-            content,
-            sender_device_id: application.sender_device_id,
-            sender_public_key: application.sender_public_key,
-            self_sender,
-            member_activated,
-            transport_size,
-            source,
-        })))
+        InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(
+            DecodedGroupApplication {
+                envelope,
+                group_id,
+                group_name,
+                content,
+                sender_device_id: application.sender_device_id,
+                sender_public_key: application.sender_public_key,
+                self_sender,
+                member_activated,
+                transport_size,
+                source,
+            },
+        )))
     }
 
     fn process_outbound(
@@ -611,7 +693,9 @@ impl GroupMessageProcessor {
         let (messages, plain_messages) = outbound::partition(messages);
         for message in plain_messages {
             let result = self.profile_store.edit_without_save(|profile| {
-                let group = profile.groups.send_group(message.group_id)
+                let group = profile
+                    .groups
+                    .send_group(message.group_id)
                     .ok_or_else(|| anyhow::anyhow!("unknown or disabled group"))?;
                 encode_plain_group_envelope(
                     &profile.identity,
@@ -653,17 +737,41 @@ impl GroupMessageProcessor {
                         );
                         continue;
                     }
-                    group::discovery::observe_local_group_activity(message.group_id, now_ts().seconds.max(0) as u64);
-                    self.network.monitor().annotate_application(&transport_uid, message.group_id, &message.content);
-                    if let Some(object_id) = message.object_id { completed.push(OutboundObjectUpdate { object_id, group_id: message.group_id, envelope_bytes }); }
+                    group::discovery::observe_local_group_activity(
+                        message.group_id,
+                        now_ts().seconds.max(0) as u64,
+                    );
+                    self.network.monitor().annotate_application(
+                        &transport_uid,
+                        message.group_id,
+                        &message.content,
+                    );
+                    if let Some(object_id) = message.object_id {
+                        completed.push(OutboundObjectUpdate {
+                            object_id,
+                            group_id: message.group_id,
+                            envelope_bytes,
+                        });
+                    }
                     if message.is_pli {
                         pli_completed.push((message.group_id, true));
                     }
                 }
                 Err(error) => {
                     metrics.failed.fetch_add(1, Ordering::Relaxed);
-                    log::error!("Failed to publish {} group message group=\"{}\": {error}", message.protocol.label(), message.group_name);
-                    if let Some(publication) = message.publication { publication.update(message.group_id, PublishUpdateKind::Failed { reason: error.to_string() }); }
+                    log::error!(
+                        "Failed to publish {} group message group=\"{}\": {error}",
+                        message.protocol.label(),
+                        message.group_name
+                    );
+                    if let Some(publication) = message.publication {
+                        publication.update(
+                            message.group_id,
+                            PublishUpdateKind::Failed {
+                                reason: error.to_string(),
+                            },
+                        );
+                    }
                     if message.is_pli {
                         pli_completed.push((message.group_id, false));
                     }
@@ -707,9 +815,9 @@ impl GroupMessageProcessor {
                     let tracking = message
                         .publication
                         .map(|publication| (publication, message.group_id));
-                    let disposition = self
-                        .network
-                        .send_envelope_with_policy(envelope, tracking, message.policy);
+                    let disposition =
+                        self.network
+                            .send_envelope_with_policy(envelope, tracking, message.policy);
                     if matches!(disposition, PublishDisposition::Failed) {
                         metrics.failed.fetch_add(1, Ordering::Relaxed);
                         if message.is_pli {

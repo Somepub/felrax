@@ -18,7 +18,9 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
-use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id};
+use felrax_core::group::{
+    GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
+};
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
 use members::*;
@@ -578,7 +580,8 @@ impl GroupsPanel {
                     }
                     new_name.clear();
                     self.new_group_member_ids.clear();
-                    ui.ctx().data_mut(|data| data.insert_temp(new_name_id, new_name));
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(new_name_id, new_name));
                     self.tab = GroupTab::List;
                     self.member_group_id = Some(group_id);
                     finish_group_changes(&self.profile_store, hosted_groups_before);
@@ -808,10 +811,8 @@ fn protocol_option_card(
     expanded: bool,
 ) -> bool {
     let height = if expanded { 96.0 } else { 64.0 };
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), height),
-        Sense::click(),
-    );
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let fill = if selected {
         theme.group_row_active
     } else if response.hovered() {
@@ -890,7 +891,11 @@ fn protocol_option_card(
     ui.painter().rect(
         badge_rect,
         8.0,
-        if selected { theme.primary_soft } else { theme.secondary },
+        if selected {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        },
         Stroke::new(SW, theme.border),
         StrokeKind::Inside,
     );
