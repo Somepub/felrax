@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import org.json.JSONObject
 import androidx.core.app.NotificationCompat
 import ee.felrax.android.ipc.IFelraxRuntime
 import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
@@ -31,11 +32,17 @@ class FelraxRuntimeService : Service() {
     private var lastGroupProtocol = FelraxGroupProtocol.MLS
     private val lifecycleHandler = Handler(Looper.getMainLooper())
     private val backgroundFallback = Runnable {
-        if (uiLeases.isEmpty()) startRuntimeIfNeeded()
+        if (visibleUiLeases.isEmpty()) {
+            if (FelraxNative.isReady()) startNotificationPump()
+            if (uiLeases.isEmpty()) startRuntimeIfNeeded()
+        }
     }
     private val subscriptions = ConcurrentHashMap<IBinder, RuntimeSubscription>()
     private val uiLeases = ConcurrentHashMap<IBinder, IBinder.DeathRecipient>()
+    private val visibleUiLeases = ConcurrentHashMap<IBinder, Boolean>()
     private val runtimeGeneration = AtomicLong(0L)
+    private val notificationActive = AtomicBoolean(false)
+    private var notificationThread: Thread? = null
 
     private val runtimeBinder = object : IFelraxRuntime.Stub() {
         override fun protocolVersion(): Int = 1
@@ -46,8 +53,10 @@ class FelraxRuntimeService : Service() {
             if (!callerHasHostSignature()) return
             lifecycleHandler.removeCallbacks(backgroundFallback)
             uiLeases.remove(token)?.let { runCatching { token.unlinkToDeath(it, 0) } }
+            visibleUiLeases[token] = true
             val lease = IBinder.DeathRecipient {
                 uiLeases.remove(token)
+                visibleUiLeases.remove(token)
                 Log.i(TAG, "Native UI lease ended")
                 scheduleBackgroundFallback()
             }
@@ -63,8 +72,20 @@ class FelraxRuntimeService : Service() {
         override fun detachUi(token: IBinder) {
             if (!callerHasHostSignature()) return
             uiLeases.remove(token)?.let { runCatching { token.unlinkToDeath(it, 0) } }
+            visibleUiLeases.remove(token)
             Log.d(TAG, "Native UI lease detached")
             if (uiLeases.isEmpty()) scheduleBackgroundFallback()
+        }
+
+        override fun setUiVisible(token: IBinder, visible: Boolean) {
+            if (!callerHasHostSignature() || !uiLeases.containsKey(token)) return
+            if (visible) {
+                visibleUiLeases[token] = true
+                lifecycleHandler.removeCallbacks(backgroundFallback)
+            } else {
+                visibleUiLeases.remove(token)
+                if (visibleUiLeases.isEmpty()) scheduleBackgroundFallback()
+            }
         }
 
         override fun registerTrustedWebUi(pluginId: String): Boolean {
@@ -153,6 +174,7 @@ class FelraxRuntimeService : Service() {
             runCatching { token.unlinkToDeath(recipient, 0) }
         }
         uiLeases.clear()
+        visibleUiLeases.clear()
         subscriptions.values.toList().forEach(RuntimeSubscription::close)
         subscriptions.clear()
         stopRuntime()
@@ -185,6 +207,7 @@ class FelraxRuntimeService : Service() {
                 ?: FelraxConfig(groupProtocol = lastGroupProtocol)
             runtime = FelraxRuntime.start(applicationContext, config)
             runtime?.startLocation()
+            startNotificationPump()
             Log.i(TAG, "Background Felrax runtime attached")
         }.onFailure { error ->
             Log.e(TAG, "Unable to start background Felrax runtime", error)
@@ -249,6 +272,7 @@ class FelraxRuntimeService : Service() {
         runCatching { runtime?.stopLocation() }
             .onFailure { Log.w(TAG, "Unable to stop location", it) }
         runtime = null
+        stopNotificationPump()
         FelraxRuntime.stop()
     }
 
@@ -337,6 +361,71 @@ class FelraxRuntimeService : Service() {
                 ),
             )
         }
+        if (manager.getNotificationChannel(EVENT_CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    EVENT_CHANNEL_ID,
+                    "Felrax messages",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+            )
+        }
+    }
+
+    private fun startNotificationPump() {
+        if (!notificationActive.compareAndSet(false, true)) return
+        notificationThread = Thread({
+            while (notificationActive.get()) {
+                try {
+                    val payload = FelraxNative.waitNotification(30_000L) ?: continue
+                    if (visibleUiLeases.isNotEmpty()) continue
+                    postEventNotification(JSONObject(payload.toString(Charsets.UTF_8)))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                } catch (error: Throwable) {
+                    if (notificationActive.get()) Log.w(TAG, "Notification pump failed", error)
+                }
+            }
+        }, "felrax-notifications").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun stopNotificationPump() {
+        notificationActive.set(false)
+        notificationThread?.interrupt()
+        notificationThread = null
+    }
+
+    private fun postEventNotification(event: JSONObject) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        val id = event.optString("id").ifBlank { "felrax-event" }
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                `package` = packageName
+            }
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            id.hashCode(),
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, EVENT_CHANNEL_ID)
+            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_notification)
+            .setContentTitle(event.optString("title", "Felrax"))
+            .setContentText(event.optString("body"))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(event.optString("body")))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(id.hashCode(), notification)
     }
 
     private fun replayCacheFile(protocol: FelraxGroupProtocol): java.io.File =
@@ -368,6 +457,7 @@ class FelraxRuntimeService : Service() {
         private const val UI_ATTACH_TIMEOUT_MS = 5_000L
         private const val TAG = "felrax_runtime_service"
         private const val CHANNEL_ID = "felrax_runtime"
+        private const val EVENT_CHANNEL_ID = "felrax_events"
         private const val NOTIFICATION_ID = 20_001
     }
 }

@@ -193,7 +193,6 @@ impl TileCacheLimit {
             Self::Unlimited => None,
         }
     }
-
 }
 
 impl CoordinateFormat {

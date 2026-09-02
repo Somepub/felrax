@@ -167,7 +167,11 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let runtime = ensure_android_runtime(&data_dir, felrax_core::group::GroupProtocol::Mls, felrax_core::group::GroupProtocolConfig::default())?;
+    let runtime = ensure_android_runtime(
+        &data_dir,
+        felrax_core::group::GroupProtocol::Mls,
+        felrax_core::group::GroupProtocolConfig::default(),
+    )?;
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
         startup_started.elapsed()
@@ -266,7 +270,11 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_android_runtime(data_dir: impl AsRef<Path>, group_protocol: felrax_core::group::GroupProtocol, group_protocols: felrax_core::group::GroupProtocolConfig) -> Result<RuntimeHandle, String> {
+fn ensure_android_runtime(
+    data_dir: impl AsRef<Path>,
+    group_protocol: felrax_core::group::GroupProtocol,
+    group_protocols: felrax_core::group::GroupProtocolConfig,
+) -> Result<RuntimeHandle, String> {
     if let Some(runtime) = ANDROID_RUNTIME.get() {
         return Ok(runtime.clone());
     }
@@ -284,8 +292,15 @@ fn ensure_android_runtime(data_dir: impl AsRef<Path>, group_protocol: felrax_cor
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let platform = init_platform(data_dir.clone(), PlatformConfig { group_protocol, group_protocols, ..PlatformConfig::default() })
-        .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
+    let platform = init_platform(
+        data_dir.clone(),
+        PlatformConfig {
+            group_protocol,
+            group_protocols,
+            ..PlatformConfig::default()
+        },
+    )
+    .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
     let map = create_map(tile_cache_dir)?;
     let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
         .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;

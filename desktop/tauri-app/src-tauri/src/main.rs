@@ -1,5 +1,5 @@
-mod sdk;
 mod runtime;
+mod sdk;
 
 use runtime::configure;
 

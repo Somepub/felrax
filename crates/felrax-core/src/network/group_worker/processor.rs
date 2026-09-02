@@ -130,6 +130,7 @@ impl GroupMessageProcessor {
         source: NetworkIngressSource,
         metrics: &GroupWorkerMetrics,
     ) {
+        let transport_uid = envelope.transport_uid.clone();
         if self.pending_gaps.len() >= PENDING_GAP_CAPACITY {
             if let Some(expired) = self.pending_gaps.pop_front() {
                 self.network
@@ -143,15 +144,9 @@ impl GroupMessageProcessor {
             source,
             queued_at: Instant::now(),
         });
-        let transport_uid = &self
-            .pending_gaps
-            .back()
-            .expect("gap was just inserted")
-            .envelope
-            .transport_uid;
         self.network
             .monitor()
-            .mark_deferred(transport_uid, "mls-gap");
+            .mark_deferred(&transport_uid, "mls-gap");
         metrics.gaps_held.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -255,7 +250,7 @@ impl GroupMessageProcessor {
             return InboundOutcome::Complete(None);
         }
         let InboundProtocol::Mls(kind) = protocol else {
-            unreachable!()
+            return InboundOutcome::Complete(None);
         };
         match kind {
             MlsMessageKind::MlsCommit => {
@@ -497,6 +492,10 @@ impl GroupMessageProcessor {
         source: crate::network::monitor::NetworkIngressSource,
         metrics: &GroupWorkerMetrics,
     ) -> InboundOutcome {
+        let message = match envelope.body.as_ref() {
+            Some(Body::Mls(payload)) => payload.message.clone(),
+            _ => return InboundOutcome::Complete(None),
+        };
         let transaction = self.profile_store.edit_without_save(|profile| {
             let group = profile
                 .groups
@@ -506,10 +505,7 @@ impl GroupMessageProcessor {
             let application = mls::process_application_message(
                 &mut profile.identity,
                 group_id,
-                match envelope.body.as_ref() {
-                    Some(Body::Mls(payload)) => payload.message.as_slice(),
-                    _ => unreachable!(),
-                },
+                message.as_slice(),
             )?;
             let content = ApplicationContent::decode(application.plaintext.as_slice())?;
             let member = profile

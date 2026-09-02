@@ -18,6 +18,7 @@ pub mod map;
 pub mod milgraphics;
 pub mod milsymbol;
 pub mod network;
+pub mod notifications;
 pub mod platform;
 pub mod plugin;
 pub mod profile;

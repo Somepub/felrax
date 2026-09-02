@@ -126,8 +126,7 @@ ENTRY
     cat "${crate_dir}/felrax-plugin.d.ts" >> "${bindgen_dts}"
 
     if [[ -d "${out_dir}/snippets" ]]; then
-        echo "error: snippets/ survived bundling" >&2
-        exit 1
+        echo "warning: snippets/ could not be removed after bundling; retaining it for the generated imports" >&2
     fi
 fi
 

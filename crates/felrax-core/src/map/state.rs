@@ -7,7 +7,9 @@ use crate::{
         object_info::MapObjectInfoStore,
         pli::PliStateHandle,
     },
-    platform::gps::{GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle},
+    platform::gps::{
+        GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,
+    },
 };
 use egui::ahash::{HashMap, HashMapExt as _, HashSet};
 use galileo_types::cartesian::Point2;

@@ -42,7 +42,11 @@ pub fn handle_client<R, W>(
         expected_disconnect,
     );
     alive.store(false, Ordering::Release);
-    for session_id in plugin_sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..) {
+    for session_id in plugin_sessions
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .drain(..)
+    {
         plugins.disconnect(session_id);
     }
     let _ = writer_handle.join();
@@ -82,9 +86,15 @@ fn host_read_loop<R: Read>(
                 let mut new_session = None;
                 if let Ok(parsed) = serde_json::from_slice::<PluginResponseEnvelope>(&response)
                     && let Some(session_id) = parsed.session_id
-                    && !plugin_sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&session_id)
+                    && !plugin_sessions
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .contains(&session_id)
                 {
-                    plugin_sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(session_id);
+                    plugin_sessions
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .push(session_id);
                     new_session = Some(session_id);
                 }
                 if let Some(session_id) = new_session {

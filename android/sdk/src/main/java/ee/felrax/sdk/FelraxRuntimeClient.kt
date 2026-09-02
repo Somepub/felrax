@@ -107,6 +107,8 @@ class FelraxRuntimeClient internal constructor(
 
     fun detachUi(token: IBinder) = runtime.detachUi(token)
 
+    fun setUiVisible(token: IBinder, visible: Boolean) = runtime.setUiVisible(token, visible)
+
     fun registerTrustedWebUi(pluginId: String): Boolean = runtime.registerTrustedWebUi(pluginId)
 
     fun sendRequest(busHandle: Long, request: ByteArray): ByteArray =

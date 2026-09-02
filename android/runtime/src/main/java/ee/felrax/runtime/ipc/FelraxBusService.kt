@@ -58,7 +58,9 @@ class FelraxBusService : Service() {
         override fun registerTrustedWebUi(busHandle: Long, pluginId: String): Boolean {
             if (!callerHasHostSignature()) return false
             if (FelraxNative.isReady()) return FelraxNative.registerTrustedWebUi(pluginId)
-            return remoteRuntime?.registerTrustedWebUi(pluginId) == true
+            return remoteRuntime?.let { remote ->
+                runCatching { remote.registerTrustedWebUi(pluginId) }.getOrDefault(false)
+            } ?: false
         }
 
         override fun sendPluginRequest(busHandle: Long, request: ByteArray): ByteArray {

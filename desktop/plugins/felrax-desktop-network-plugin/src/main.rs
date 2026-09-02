@@ -33,10 +33,10 @@ fn process_envelope(envelope: Envelope, source: DeliverySource, to_sdk: &SdkIngr
     match envelope.body.as_ref() {
         Some(
             envelope::Body::Mls(_)
-                | envelope::Body::StaticGroup(_)
-                | envelope::Body::Transport(_)
-                | envelope::Body::ReplayStatus(_)
-                | envelope::Body::Discovery(_),
+            | envelope::Body::StaticGroup(_)
+            | envelope::Body::Transport(_)
+            | envelope::Body::ReplayStatus(_)
+            | envelope::Body::Discovery(_),
         ) => {
             let sender = if matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_))) {
                 &to_sdk.priority

@@ -163,10 +163,7 @@ pub fn with_context<R>(
         let Some(jni) = JNI.get() else {
             return Err("Android JNI context not initialized".to_owned());
         };
-        let context = jni
-            .read()
-            .context
-            .clone();
+        let context = jni.read().context.clone();
         let context = env
             .new_local_ref(context.as_obj())
             .map_err(|e| format!("new_local_ref(context) failed: {e:?}"))?;

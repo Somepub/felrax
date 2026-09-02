@@ -25,7 +25,10 @@ impl StreamReceiver for RtpStream {
         let group: Ipv4Addr = match self.multicast_group.parse() {
             Ok(group) => group,
             Err(error) => {
-                log::error!("invalid RTP multicast address {:?}: {error}", self.multicast_group);
+                log::error!(
+                    "invalid RTP multicast address {:?}: {error}",
+                    self.multicast_group
+                );
                 return;
             }
         };
@@ -40,7 +43,9 @@ impl StreamReceiver for RtpStream {
                 }
             };
             socket.set_reuse_address(true).ok();
-            if let Err(error) = socket.bind(&SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port).into()) {
+            if let Err(error) =
+                socket.bind(&SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port).into())
+            {
                 log::error!("unable to bind RTP socket on {group}:{port}: {error}");
                 return;
             }

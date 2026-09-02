@@ -374,58 +374,35 @@ pub(super) fn invitation_card(
         pos2(rect.right() - 130.0, rect.center().y - 14.0),
         vec2(56.0, 28.0),
     );
-    let decline_response = ui.interact(
+    let decline_clicked = ComponentButtons::button(
+        ui,
         decline_rect,
-        Id::new(("invite_decline", request_id)),
-        Sense::click(),
-    );
-    let d_fill = if decline_response.hovered() {
-        theme.secondary_hover
-    } else {
-        theme.secondary
-    };
-    ui.painter().rect_filled(decline_rect, R6, d_fill);
-    ui.painter().rect_stroke(
-        decline_rect,
-        R6,
-        Stroke::new(SW, theme.border),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        decline_rect.center(),
-        Align2::CENTER_CENTER,
+        theme,
         "Decline",
-        FontId::proportional(FS),
-        theme.text_muted,
+        Id::new(("invite_decline", request_id)),
+        ButtonVariant::Secondary,
+        ButtonContent::Text,
+        true,
     );
-
     // Join button
     let join_rect = Rect::from_min_size(
         pos2(rect.right() - 68.0, rect.center().y - 14.0),
         vec2(56.0, 28.0),
     );
-    let join_response = ui.interact(
+    let join_clicked = ComponentButtons::button(
+        ui,
         join_rect,
-        Id::new(("invite_join", request_id)),
-        Sense::click(),
-    );
-    let j_fill = if join_response.hovered() {
-        theme.primary_hover
-    } else {
-        theme.primary
-    };
-    ui.painter().rect_filled(join_rect, R6, j_fill);
-    ui.painter().text(
-        join_rect.center(),
-        Align2::CENTER_CENTER,
+        theme,
         "Join",
-        FontId::proportional(FS),
-        theme.primary_text,
+        Id::new(("invite_join", request_id)),
+        ButtonVariant::Primary,
+        ButtonContent::Text,
+        true,
     );
 
-    if decline_response.clicked() {
+    if decline_clicked {
         Some(false)
-    } else if join_response.clicked() {
+    } else if join_clicked {
         Some(true)
     } else {
         None

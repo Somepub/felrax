@@ -81,6 +81,13 @@ class FelraxRuntimeHost(
         appContext.startService(intent)
     }
 
+    fun setUiVisible(visible: Boolean) {
+        synchronized(this) {
+            val token = uiToken ?: return
+            runCatching { client?.setUiVisible(token, visible) }
+        }
+    }
+
     override fun close() {
         synchronized(this) {
             client?.let { runtimeClient ->

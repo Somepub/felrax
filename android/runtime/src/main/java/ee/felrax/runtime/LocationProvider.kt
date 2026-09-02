@@ -50,7 +50,7 @@ object LocationProvider : LocationListener {
 
     private const val PERMISSION_CHECK_INTERVAL_MS = 500L
     private const val MAX_PERMISSION_RETRIES = 120
-    private const val DUTY_CYCLE_THRESHOLD_MS = 300_000L
+    private const val DUTY_CYCLE_THRESHOLD_MS = 30_000L
     private const val SINGLE_FIX_TIMEOUT_MS = 30_000L
     private const val STARTUP_WARMUP_MS = 30_000L
     private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
@@ -387,27 +387,35 @@ object LocationProvider : LocationListener {
         if (!startupWarmup || dutyCycled) return
         val timeout = Runnable {
             if (generation != requestGeneration || !startupWarmup || !enabled) return@Runnable
-            startupWarmup = false
-            startupWarmupTimeout = null
-            try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
-            try {
-                locationManager?.requestLocationUpdates(
-                    provider,
-                    intervalMs,
-                    0f,
-                    this,
-                    handlerThread!!.looper
-                )
-                Log.d(
-                    "ee.felrax.android",
-                    "Startup location warm-up complete provider=$provider interval=${intervalMs}ms"
-                )
-            } catch (error: Exception) {
-                Log.w("ee.felrax.android", "Unable to restore normal location cadence", error)
-            }
+            finishStartupWarmup(provider)
         }
         startupWarmupTimeout = timeout
         handler?.postDelayed(timeout, STARTUP_WARMUP_MS)
+    }
+
+    private fun finishStartupWarmup(provider: String) {
+        if (!startupWarmup || dutyCycled) return
+        startupWarmup = false
+        startupWarmupTimeout?.let { handler?.removeCallbacks(it) }
+        startupWarmupTimeout = null
+        try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
+        val looper = handlerThread?.looper ?: return
+        try {
+            locationManager?.requestLocationUpdates(
+                provider,
+                intervalMs,
+                0f,
+                this,
+                looper
+            )
+            scheduleProviderWatchdog(provider, requestGeneration)
+            Log.d(
+                "ee.felrax.android",
+                "Startup location warm-up complete provider=$provider interval=${intervalMs}ms"
+            )
+        } catch (error: Exception) {
+            Log.w("ee.felrax.android", "Unable to restore normal location cadence", error)
+        }
     }
 
     private fun usesDutyCycle(): Boolean = intervalMs >= DUTY_CYCLE_THRESHOLD_MS
@@ -575,7 +583,9 @@ object LocationProvider : LocationListener {
             hasGpsFix = true
         }
         lastFixElapsedMs = SystemClock.elapsedRealtime()
-        if (!dutyCycled) {
+        if (startupWarmup && !allowBeforeRequest) {
+            finishStartupWarmup(provider)
+        } else if (!dutyCycled) {
             scheduleProviderWatchdog(provider, requestGeneration)
         }
         nativeOnLocationChanged(

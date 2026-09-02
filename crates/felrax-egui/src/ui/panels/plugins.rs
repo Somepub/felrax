@@ -3,8 +3,8 @@ use crate::{
     storage::AppStorage,
     ui::{
         components::{
-            ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons,
-            ComponentPanelControls, EmptyStateContent, PanelShell, UiIcon, UiTheme,
+            ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
+            EmptyStateContent, PanelShell, UiIcon, UiTheme,
         },
         state::UiStateHandle,
         toast::{Toast, Toasts},
@@ -27,7 +27,6 @@ pub struct PluginsPanel {
     pending_uninstall: Option<InstalledPlugin>,
     pending_managed_uninstall: Option<PluginManagedPlugin>,
     known_plugin_ids: std::collections::BTreeSet<String>,
-    expanded_plugin: Option<String>,
 }
 
 impl PluginsPanel {
@@ -40,7 +39,6 @@ impl PluginsPanel {
             pending_uninstall: None,
             pending_managed_uninstall: None,
             known_plugin_ids,
-            expanded_plugin: None,
         }
     }
 
@@ -91,6 +89,19 @@ impl PluginsPanel {
             .filter(|_| !hosted)
             .map(|context| context.plugins.registered_plugins())
             .unwrap_or_default();
+        let transport_active = platform
+            .as_ref()
+            .is_some_and(|context| context.network.transport_status().active_transports > 0);
+        let embedded_managed = managed_plugins
+            .iter()
+            .filter(|plugin| is_embedded_plugin(plugin))
+            .cloned()
+            .collect::<Vec<_>>();
+        let installed_managed = managed_plugins
+            .iter()
+            .filter(|plugin| !is_embedded_plugin(plugin))
+            .cloned()
+            .collect::<Vec<_>>();
 
         let active_count = self
             .plugins
@@ -172,9 +183,17 @@ impl PluginsPanel {
                             self.refresh_development(storage);
                         }
                     }
-                    if (hosted && managed_plugins.is_empty())
-                        || (!hosted && self.plugins.is_empty() && web_plugins.is_empty())
-                    {
+                    let installed_empty = if hosted {
+                        installed_managed.is_empty()
+                    } else {
+                        self.plugins.is_empty()
+                    };
+                    let embedded_empty = if hosted {
+                        embedded_managed.is_empty()
+                    } else {
+                        web_plugins.is_empty()
+                    };
+                    if installed_empty && embedded_empty {
                         ComponentDisplay::empty_state(
                             ui,
                             theme,
@@ -188,17 +207,19 @@ impl PluginsPanel {
                         return;
                     }
 
-                    if hosted {
-                        for plugin in &managed_plugins {
-                            let expanded =
-                                self.expanded_plugin.as_deref() == Some(plugin.plugin_id.as_str());
-                            match managed_plugin_row(ui, plugin, theme, expanded) {
+                    if hosted && !installed_managed.is_empty() {
+                        plugin_section_label(ui, theme, "Installed");
+                        for plugin in &installed_managed {
+                            match managed_plugin_row(ui, plugin, theme, transport_active, true) {
                                 PluginRowAction::Toggle => {
                                     if let Some(context) = try_get_platform_context() {
                                         context.profile_store.forward_hosted_command(
                                             PluginCommand::SetManagedPluginEnabled {
                                                 plugin_id: plugin.plugin_id.clone(),
-                                                enabled: !plugin.enabled,
+                                                enabled: !managed_plugin_enabled(
+                                                    plugin,
+                                                    transport_active,
+                                                ),
                                             },
                                         );
                                     }
@@ -206,24 +227,19 @@ impl PluginsPanel {
                                 PluginRowAction::Uninstall => {
                                     self.pending_managed_uninstall = Some(plugin.clone());
                                 }
-                                PluginRowAction::Details => {
-                                    self.expanded_plugin =
-                                        (!expanded).then(|| plugin.plugin_id.clone());
-                                }
                                 PluginRowAction::None => {}
                             }
                             ui.add_space(S8);
                         }
                     }
 
-                    if !hosted {
+                    if !hosted && !self.plugins.is_empty() {
+                        plugin_section_label(ui, theme, "Installed");
                         for plugin in &self.plugins {
                             let enabled = storage.is_plugin_enabled(&plugin.id);
                             let status = PluginManager::status(plugin);
 
-                            let expanded =
-                                self.expanded_plugin.as_deref() == Some(plugin.id.as_str());
-                            match plugin_row(ui, plugin, enabled, &status, theme, expanded) {
+                            match plugin_row(ui, plugin, enabled, &status, theme) {
                                 PluginRowAction::Toggle => {
                                     if enabled {
                                         match PluginManager::stop(plugin) {
@@ -261,9 +277,6 @@ impl PluginsPanel {
                                 PluginRowAction::Uninstall => {
                                     self.pending_uninstall = Some(plugin.clone());
                                 }
-                                PluginRowAction::Details => {
-                                    self.expanded_plugin = (!expanded).then(|| plugin.id.clone());
-                                }
                                 PluginRowAction::None => {}
                             }
 
@@ -271,19 +284,32 @@ impl PluginsPanel {
                         }
                     }
 
-                    if !web_plugins.is_empty() {
-                        if !self.plugins.is_empty() {
-                            ui.add_space(S4);
+                    if hosted && !embedded_managed.is_empty() {
+                        plugin_section_label(ui, theme, "Embedded");
+                        for plugin in &embedded_managed {
+                            match managed_plugin_row(ui, plugin, theme, transport_active, false) {
+                                PluginRowAction::Toggle => {
+                                    if let Some(context) = try_get_platform_context() {
+                                        context.profile_store.forward_hosted_command(
+                                            PluginCommand::SetManagedPluginEnabled {
+                                                plugin_id: plugin.plugin_id.clone(),
+                                                enabled: !managed_plugin_enabled(
+                                                    plugin,
+                                                    transport_active,
+                                                ),
+                                            },
+                                        );
+                                    }
+                                }
+                                PluginRowAction::Uninstall => {}
+                                PluginRowAction::None => {}
+                            }
+                            ui.add_space(S8);
                         }
-                        let (label_rect, _) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), S18), Sense::hover());
-                        ui.painter().text(
-                            pos2(label_rect.left(), label_rect.center().y),
-                            Align2::LEFT_CENTER,
-                            "Embedded",
-                            FontId::proportional(F10),
-                            theme.text_muted,
-                        );
+                    }
+
+                    if !hosted && !web_plugins.is_empty() {
+                        plugin_section_label(ui, theme, "Embedded");
                         ui.add_space(S4);
 
                         for plugin in &web_plugins {
@@ -391,81 +417,163 @@ enum PluginRowAction {
     None,
     Toggle,
     Uninstall,
-    Details,
+}
+
+fn plugin_section_label(ui: &mut Ui, theme: UiTheme, label: &str) {
+    ui.add_space(S4);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), S18), Sense::hover());
+    ui.painter().text(
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        label.to_uppercase(),
+        FontId::proportional(F10),
+        theme.section,
+    );
+    ui.add_space(S4);
+}
+
+fn paint_capabilities(ui: &mut Ui, rect: Rect, capabilities: &[String], theme: UiTheme) {
+    ui.painter().line_segment(
+        [
+            pos2(rect.left(), rect.top() - S4),
+            pos2(rect.right(), rect.top() - S4),
+        ],
+        Stroke::new(SW, theme.border_soft),
+    );
+    let mut x = rect.left();
+    let mut y = rect.top();
+    let font = FontId::monospace(F9);
+    for capability in capabilities {
+        let text_width = ui
+            .painter()
+            .layout_no_wrap(capability.clone(), font.clone(), theme.text_muted)
+            .size()
+            .x;
+        let width = (text_width + S10).min(rect.width());
+        if x > rect.left() && x + width > rect.right() {
+            x = rect.left();
+            y += 22.0;
+        }
+        if y + 18.0 > rect.bottom() {
+            break;
+        }
+        let chip = Rect::from_min_size(pos2(x, y), vec2(width, 18.0));
+        ui.painter().rect_filled(chip, R5, theme.bg);
+        ui.painter()
+            .rect_stroke(chip, R5, Stroke::new(SW, theme.border), StrokeKind::Inside);
+        ui.painter()
+            .with_clip_rect(chip.shrink2(vec2(S4, 0.0)))
+            .text(
+                chip.center(),
+                Align2::CENTER_CENTER,
+                capability,
+                font.clone(),
+                theme.text_muted,
+            );
+        x += width + S6;
+    }
+}
+
+fn plugin_icon(ui: &mut Ui, rect: Rect, theme: UiTheme, enabled: bool) {
+    ui.painter().rect_filled(
+        rect,
+        R7,
+        if enabled {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        },
+    );
+    ComponentIcons::paint(
+        ui,
+        rect.center(),
+        UiIcon::Puzzle,
+        if enabled {
+            theme.accent_green
+        } else {
+            theme.text_muted
+        },
+        SECTION_ICON,
+    );
+}
+
+fn is_embedded_plugin(plugin: &PluginManagedPlugin) -> bool {
+    plugin.version.eq_ignore_ascii_case("javascript")
+        || plugin.version.eq_ignore_ascii_case("embedded")
+        || plugin
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("Embedded WebView"))
+}
+
+fn managed_plugin_enabled(plugin: &PluginManagedPlugin, transport_active: bool) -> bool {
+    plugin.enabled
+        || plugin.sessions > 0
+        || (transport_active
+            && plugin
+                .capabilities
+                .iter()
+                .any(|value| value == capability::NETWORK_TRANSPORT))
+        || matches!(
+            plugin.state,
+            PluginManagedState::Starting | PluginManagedState::Running
+        )
 }
 
 fn managed_plugin_row(
     ui: &mut Ui,
     plugin: &PluginManagedPlugin,
     theme: UiTheme,
-    expanded: bool,
+    transport_active: bool,
+    allow_uninstall: bool,
 ) -> PluginRowAction {
-    let row_height = if expanded { 116.0 } else { 64.0 };
+    let row_height = 96.0;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
+    let enabled = managed_plugin_enabled(plugin, transport_active);
     ui.painter().rect_filled(
         rect,
         R8,
-        if plugin.enabled {
-            theme.card_active
-        } else if response.hovered() {
+        if response.hovered() {
             theme.card_hover
         } else {
             theme.card
         },
     );
-    ui.painter().rect_stroke(
-        rect,
-        R8,
-        Stroke::new(
-            SW,
-            if plugin.enabled {
-                theme.border_active
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    let icon_rect = Rect::from_min_size(pos2(rect.left() + S12, rect.top() + S18), vec2(S28, S28));
-    ComponentIcons::paint(
-        ui,
-        icon_rect.center(),
-        UiIcon::Puzzle,
-        if plugin.enabled {
-            theme.primary
-        } else {
-            theme.text_muted
-        },
-        S16,
-    );
+    ui.painter()
+        .rect_stroke(rect, R8, Stroke::new(SW, theme.border), StrokeKind::Inside);
+    let icon_rect = Rect::from_min_size(pos2(rect.left() + S12, rect.top() + S14), vec2(S30, S30));
+    plugin_icon(ui, icon_rect, theme, enabled);
+    let toggle_right = rect.right() - S12;
     let trash_rect = Rect::from_min_size(
-        pos2(rect.right() - S40, rect.top() + S16 + SW),
+        pos2(toggle_right - 44.0 - S8 - S28, rect.top() + S14),
         vec2(S28, S28),
     );
-    let uninstall = ComponentButtons::icon_button(
-        ui,
-        trash_rect,
-        theme,
-        UiIcon::Trash,
-        Id::new(("managed_plugin_uninstall", &plugin.plugin_id)),
-    );
+    let uninstall = allow_uninstall
+        && ComponentButtons::icon_button(
+            ui,
+            trash_rect,
+            theme,
+            UiIcon::Trash,
+            Id::new(("managed_plugin_uninstall", &plugin.plugin_id)),
+        );
     let toggle_rect = Rect::from_min_size(
-        pos2(trash_rect.left() - S48, rect.top() + S18),
-        vec2(S40, S28),
+        pos2(
+            if allow_uninstall {
+                trash_rect.left() - 44.0 - S8
+            } else {
+                toggle_right - 44.0
+            },
+            rect.top() + S16 + S2,
+        ),
+        vec2(44.0, 26.0),
     );
-    let toggle = ComponentButtons::button(
+    let toggle = ComponentButtons::toggle(
         ui,
         toggle_rect,
         theme,
-        if plugin.enabled { "ON" } else { "OFF" },
+        enabled,
         Id::new(("managed_plugin_power", &plugin.plugin_id)),
-        if plugin.enabled {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        },
-        ButtonContent::Text,
         true,
     );
     let text_left = icon_rect.right() + S10;
@@ -491,45 +599,53 @@ fn managed_plugin_row(
         PluginManagedState::Unresponsive => "unresponsive",
         PluginManagedState::Crashed => "crashed",
     };
+    let activity = if plugin.sessions > 0 {
+        format!(
+            "{} session{}",
+            plugin.sessions,
+            if plugin.sessions == 1 { "" } else { "s" }
+        )
+    } else {
+        state.to_owned()
+    };
+    let status_line = if allow_uninstall {
+        format!("v{} · {activity}", plugin.version)
+    } else if plugin.state == PluginManagedState::Running || plugin.sessions > 0 {
+        "connected".to_owned()
+    } else if enabled {
+        "not connected".to_owned()
+    } else {
+        "disabled".to_owned()
+    };
     ui.painter()
         .with_clip_rect(Rect::from_min_max(
-            pos2(text_left, rect.top() + S30),
+            pos2(text_left, rect.top() + S30 + S2),
             pos2(text_right, rect.top() + S56),
         ))
         .text(
-            pos2(text_left, rect.top() + S40 + S2 + SW),
+            pos2(text_left, rect.top() + S40 + S2 + 1.0),
             Align2::LEFT_CENTER,
-            format!("v{} · {state}", plugin.version),
+            status_line,
             FontId::proportional(FS),
-            theme.text_muted,
-        );
-    if expanded {
-        let detail = plugin.detail.clone().unwrap_or_else(|| {
-            if plugin.capabilities.is_empty() {
-                "No declared capabilities".to_owned()
+            if enabled {
+                theme.accent_green
             } else {
-                plugin.capabilities.join(" · ")
-            }
-        });
-        ui.painter()
-            .with_clip_rect(Rect::from_min_max(
-                pos2(text_left, rect.top() + S62),
-                pos2(rect.right() - S12, rect.bottom() - S8),
-            ))
-            .text(
-                pos2(text_left, rect.top() + S76),
-                Align2::LEFT_TOP,
-                detail,
-                FontId::proportional(FS),
-                theme.text_muted,
-            );
-    }
+                theme.text_muted
+            },
+        );
+    paint_capabilities(
+        ui,
+        Rect::from_min_max(
+            pos2(text_left, rect.top() + 64.0),
+            pos2(rect.right() - S12, rect.top() + 86.0),
+        ),
+        &plugin.capabilities,
+        theme,
+    );
     if uninstall {
         PluginRowAction::Uninstall
     } else if toggle {
         PluginRowAction::Toggle
-    } else if response.clicked() {
-        PluginRowAction::Details
     } else {
         PluginRowAction::None
     }
@@ -537,61 +653,28 @@ fn managed_plugin_row(
 
 fn web_plugin_row(ui: &mut Ui, plugin: &RegisteredPlugin, theme: UiTheme) -> bool {
     let (rect, _response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-    let enabled = plugin.enabled;
+        ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
+    let enabled = plugin.enabled || plugin.connected;
 
     ui.painter().rect_filled(
         rect,
         R8,
-        if enabled {
-            theme.card_active
+        if _response.hovered() {
+            theme.card_hover
         } else {
             theme.card
         },
     );
-    ui.painter().rect_stroke(
-        rect,
-        R8,
-        Stroke::new(
-            SW,
-            if enabled {
-                theme.border_active
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect_stroke(rect, R8, Stroke::new(SW, theme.border), StrokeKind::Inside);
 
-    let icon_rect = Rect::from_min_size(
-        pos2(rect.left() + 12.0, rect.top() + 19.0),
-        vec2(28.0, 28.0),
-    );
-    ui.painter().rect_filled(
-        icon_rect,
-        R7,
-        if enabled {
-            theme.primary_soft
-        } else {
-            theme.secondary
-        },
-    );
-    ComponentIcons::paint(
-        ui,
-        icon_rect.center(),
-        UiIcon::Puzzle,
-        if enabled {
-            theme.primary
-        } else {
-            theme.text_muted
-        },
-        15.0,
-    );
+    let icon_rect = Rect::from_min_size(pos2(rect.left() + S12, rect.top() + S14), vec2(S30, S30));
+    plugin_icon(ui, icon_rect, theme, enabled);
 
-    let button_w = 56.0;
+    let button_w = 44.0;
     let status_rect = Rect::from_min_size(
-        pos2(rect.right() - 12.0 - button_w, rect.center().y - 14.0),
-        vec2(button_w, 28.0),
+        pos2(rect.right() - 12.0 - button_w, rect.top() + 17.0),
+        vec2(button_w, 26.0),
     );
     let text_left = icon_rect.right() + 10.0;
     let text_clip = Rect::from_min_max(
@@ -600,7 +683,7 @@ fn web_plugin_row(ui: &mut Ui, plugin: &RegisteredPlugin, theme: UiTheme) -> boo
     );
 
     ui.painter().with_clip_rect(text_clip).text(
-        pos2(text_left, rect.top() + 22.0),
+        pos2(text_left, rect.top() + 20.0),
         Align2::LEFT_CENTER,
         &plugin.plugin_id,
         FontId::proportional(FM),
@@ -614,31 +697,34 @@ fn web_plugin_row(ui: &mut Ui, plugin: &RegisteredPlugin, theme: UiTheme) -> boo
     } else {
         "not connected".to_owned()
     };
-    let detail = if plugin.capabilities.is_empty() {
-        format!("{state_text} · no declared capabilities")
-    } else {
-        format!("{state_text} · {}", plugin.capabilities.join(" · "))
-    };
+    let detail = state_text;
     ui.painter().with_clip_rect(text_clip).text(
         pos2(text_left, rect.top() + 43.0),
         Align2::LEFT_CENTER,
         detail,
         FontId::proportional(FS),
-        theme.text_muted,
+        if enabled {
+            theme.accent_green
+        } else {
+            theme.text_muted
+        },
     );
 
-    ComponentButtons::button(
+    paint_capabilities(
+        ui,
+        Rect::from_min_max(
+            pos2(text_left, rect.top() + 64.0),
+            pos2(rect.right() - S12, rect.top() + 86.0),
+        ),
+        &plugin.capabilities,
+        theme,
+    );
+    ComponentButtons::toggle(
         ui,
         status_rect,
         theme,
-        if enabled { "ON" } else { "OFF" },
+        enabled,
         Id::new(("web_plugin_power", plugin.plugin_id.clone())),
-        if enabled {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        },
-        ButtonContent::Text,
         true,
     )
 }
@@ -649,59 +735,26 @@ fn plugin_row(
     enabled: bool,
     status: &PluginLifecycleStatus,
     theme: UiTheme,
-    expanded: bool,
 ) -> PluginRowAction {
-    let row_h = if expanded { 126.0 } else { 64.0 };
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
 
-    let fill = if enabled {
-        theme.card_active
-    } else if response.hovered() {
+    let fill = if response.hovered() {
         theme.card_hover
     } else {
         theme.card
     };
 
-    let stroke = if enabled {
-        Stroke::new(SW, theme.border_active)
-    } else {
-        Stroke::new(SW, theme.border)
-    };
-
     ui.painter().rect_filled(rect, R8, fill);
 
     ui.painter()
-        .rect_stroke(rect, R8, stroke, StrokeKind::Inside);
+        .rect_stroke(rect, R8, Stroke::new(SW, theme.border), StrokeKind::Inside);
 
-    let icon_rect = Rect::from_min_size(
-        pos2(rect.left() + 12.0, rect.top() + 19.0),
-        vec2(28.0, 28.0),
-    );
-    ui.painter().rect_filled(
-        icon_rect,
-        R7,
-        if enabled {
-            theme.primary_soft
-        } else {
-            theme.secondary
-        },
-    );
-    ComponentIcons::paint(
-        ui,
-        icon_rect.center(),
-        UiIcon::Puzzle,
-        if enabled {
-            theme.primary
-        } else {
-            theme.text_muted
-        },
-        15.0,
-    );
-    let text_left = icon_rect.right() + 10.0;
+    let icon_rect = Rect::from_min_size(pos2(rect.left() + S12, rect.top() + S14), vec2(S30, S30));
+    plugin_icon(ui, icon_rect, theme, enabled);
+    let text_left = icon_rect.right() + S10;
 
     let trash_rect = Rect::from_min_size(
-        pos2(rect.right() - 38.0, rect.top() + 17.0),
+        pos2(rect.right() - 38.0, rect.top() + 14.0),
         vec2(28.0, 28.0),
     );
     let uninstall_clicked = ComponentButtons::icon_button(
@@ -712,8 +765,8 @@ fn plugin_row(
         Id::new(("plugin_uninstall", plugin.id.clone())),
     );
     let status_rect = Rect::from_min_size(
-        pos2(trash_rect.left() - 46.0, rect.top() + 18.0),
-        vec2(40.0, 28.0),
+        pos2(trash_rect.left() - 50.0, rect.top() + 17.0),
+        vec2(44.0, 26.0),
     );
 
     let title_clip = Rect::from_min_max(
@@ -769,57 +822,35 @@ fn plugin_row(
         Align2::LEFT_CENTER,
         detail,
         FontId::proportional(FS),
-        theme.text_muted,
+        if enabled {
+            theme.accent_green
+        } else {
+            theme.text_muted
+        },
     );
 
-    let status_label = if enabled { "ON" } else { "OFF" };
-    let toggle_clicked = ComponentButtons::button(
+    let toggle_clicked = ComponentButtons::toggle(
         ui,
         status_rect,
         theme,
-        status_label,
+        enabled,
         Id::new(("plugin_power", plugin.id.clone())),
-        if enabled {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        },
-        ButtonContent::Text,
         true,
     );
 
-    if expanded {
-        let detail_rect = Rect::from_min_max(
-            pos2(text_left, rect.top() + 68.0),
-            pos2(rect.right() - 12.0, rect.bottom() - 10.0),
-        );
-        ui.painter().with_clip_rect(detail_rect).text(
-            detail_rect.left_top(),
-            Align2::LEFT_TOP,
-            if plugin.capabilities.is_empty() {
-                "Capabilities: none declared".to_owned()
-            } else {
-                format!(
-                    "Capabilities: {}",
-                    plugin
-                        .capabilities
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                )
-            },
-            FontId::proportional(FS),
-            theme.text_muted,
-        );
-    }
-
+    paint_capabilities(
+        ui,
+        Rect::from_min_max(
+            pos2(text_left, rect.top() + 64.0),
+            pos2(rect.right() - S12, rect.top() + 86.0),
+        ),
+        &plugin.capabilities,
+        theme,
+    );
     if uninstall_clicked {
         PluginRowAction::Uninstall
     } else if toggle_clicked {
         PluginRowAction::Toggle
-    } else if response.clicked() {
-        PluginRowAction::Details
     } else {
         PluginRowAction::None
     }

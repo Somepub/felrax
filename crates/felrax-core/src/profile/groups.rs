@@ -1,5 +1,8 @@
 use crate::{
-    group::{GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, mls, random_group_id, validate_group_name},
+    group::{
+        GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, mls, random_group_id,
+        validate_group_name,
+    },
     profile::Identity,
 };
 use serde::{Deserialize, Serialize};

@@ -467,6 +467,7 @@ where
 
     #[cfg(target_arch = "wasm32")]
     fn cache_usage_label(&self, _ui: &mut Ui) -> Option<String> {
+        let _ = &self.tile_cache_dir;
         None
     }
 

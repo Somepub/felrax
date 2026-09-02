@@ -11,8 +11,8 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, GroupProtocol, MlsMessageKind, StreamAnnounce, StreamTransport, WebRtcSignal,
-        command::Cmd,
+        GroupMemberStatus, GroupProtocol, MlsMessageKind, StreamAnnounce, StreamTransport,
+        WebRtcSignal, command::Cmd,
     },
     group::{
         self, GroupId, MemberStatus, discovery, display_group_id, mls,
@@ -234,7 +234,11 @@ impl MapController {
         self.last_pli_broadcast_at = Some(now);
         self.last_pli_origin = Some(location.origin);
         self.last_pli_location = Some(location.clone());
-        self.map_state.read().location_report.write().last_pli_sent_at = Some(now);
+        self.map_state
+            .read()
+            .location_report
+            .write()
+            .last_pli_sent_at = Some(now);
     }
 
     fn pli_should_report(&self, location: &GpsLocation) -> bool {
@@ -729,10 +733,12 @@ impl MapController {
                 report.last_pli_error = Some("publish failed".to_owned());
             }
             self.pending_pli.insert(group_id, location);
-            self.next_pli_group_send_at = Some(
-                web_time::Instant::now() + web_time::Duration::from_secs(1),
+            self.next_pli_group_send_at =
+                Some(web_time::Instant::now() + web_time::Duration::from_secs(1));
+            log::warn!(
+                "PLI send failed; scheduled retry group=\"{}\"",
+                display_group_id(group_id)
             );
-            log::warn!("PLI send failed; scheduled retry group=\"{}\"", display_group_id(group_id));
         }
         ControllerResult {
             map_changed: false,
@@ -777,14 +783,17 @@ impl MapController {
             return 0;
         };
         if self.pli_in_flight.contains_key(&group) {
-            self.next_pli_group_send_at = Some(
-                web_time::Instant::now() + PLI_GROUP_SPACING,
-            );
+            self.next_pli_group_send_at = Some(web_time::Instant::now() + PLI_GROUP_SPACING);
             return 0;
         }
-        let (_, queued) = self.broadcast_to_tracked_status_kind(&[group], None, true, |identity, group, sequence| {
-            EnvelopeBuilder::pli_command(identity, group, sequence, &gps)
-        });
+        let (_, queued) = self.broadcast_to_tracked_status_kind(
+            &[group],
+            None,
+            true,
+            |identity, group, sequence| {
+                EnvelopeBuilder::pli_command(identity, group, sequence, &gps)
+            },
+        );
         if queued {
             let Some((group, gps)) = self.pending_pli.pop_first() else {
                 self.next_pli_group_send_at = None;
@@ -792,9 +801,8 @@ impl MapController {
             };
             self.pli_in_flight.insert(group, gps);
         } else {
-            self.next_pli_group_send_at = Some(
-                web_time::Instant::now() + web_time::Duration::from_secs(1),
-            );
+            self.next_pli_group_send_at =
+                Some(web_time::Instant::now() + web_time::Duration::from_secs(1));
             return 0;
         }
         self.next_pli_group_send_at = if self.pending_pli.is_empty() {
@@ -867,7 +875,8 @@ impl MapController {
     where
         F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
     {
-        self.broadcast_to_tracked_status_kind(groups, publication, false, build).0
+        self.broadcast_to_tracked_status_kind(groups, publication, false, build)
+            .0
     }
 
     fn broadcast_to_tracked_status_kind<F>(
@@ -887,10 +896,14 @@ impl MapController {
         let destinations = groups
             .iter()
             .filter_map(|group_id| {
-                profile
-                    .groups
-                    .send_group(*group_id)
-                    .map(|group| (group.id, group.name.clone(), group.key_epoch, group.protocol))
+                profile.groups.send_group(*group_id).map(|group| {
+                    (
+                        group.id,
+                        group.name.clone(),
+                        group.key_epoch,
+                        group.protocol,
+                    )
+                })
             })
             .collect::<Vec<_>>();
         let identity = profile.identity.clone();
@@ -1120,6 +1133,7 @@ impl MapController {
                 let Some(invite_id) = discovery::invite_decision_id(&decision) else {
                     return Ok(ControllerResult::unchanged());
                 };
+                discovery::complete_outbound_invite(&invite_id);
                 let Some(device_id) = discovery::invite_decision_device_id(&decision) else {
                     return Ok(ControllerResult::unchanged());
                 };
@@ -1159,7 +1173,6 @@ impl MapController {
                 let Some((changed, should_remove_from_mls)) = transition else {
                     return Ok(ControllerResult::unchanged());
                 };
-                discovery::complete_outbound_invite(&invite_id);
                 if decision.accepted {
                     let identity = self.profile.read().identity.clone();
                     let _ = discovery::publish_group_presence(&identity, group_id, now);
@@ -1443,12 +1456,18 @@ impl MapController {
                     sender_signing_public_key,
                     target_signing_public_key,
                     expires_at: invite.expires_at,
-                    protocol: match GroupProtocol::try_from(invite.protocol).unwrap_or(GroupProtocol::Mls) {
+                    protocol: match GroupProtocol::try_from(invite.protocol)
+                        .unwrap_or(GroupProtocol::Mls)
+                    {
                         GroupProtocol::StaticGroupKey => group::GroupProtocol::StaticGroupKey,
                         GroupProtocol::TransportOnly => group::GroupProtocol::TransportOnly,
                         _ => group::GroupProtocol::Mls,
                     },
-                    static_key_packages: invite.static_key_packages.into_iter().map(Into::into).collect(),
+                    static_key_packages: invite
+                        .static_key_packages
+                        .into_iter()
+                        .map(Into::into)
+                        .collect(),
                     signature: invite.signature,
                 };
 

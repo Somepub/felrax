@@ -1,6 +1,8 @@
+use crate::notifications::NotificationEvent;
 use crate::{
     camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
 };
+use crossbeam_channel::Receiver;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString},
@@ -8,6 +10,9 @@ use jni::{
 };
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
+use std::sync::OnceLock;
+
+static NOTIFICATION_RX: OnceLock<Receiver<NotificationEvent>> = OnceLock::new();
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginDisconnected(
@@ -114,6 +119,31 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitPluginEvent(
         return std::ptr::null_mut();
     };
     env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
+    mut env: JNIEnv,
+    _class: JClass,
+    timeout_millis: i64,
+) -> jbyteArray {
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let receiver = NOTIFICATION_RX.get_or_init(|| context.notifications.subscribe());
+    let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
+    let Ok(event) = receiver.recv_timeout(timeout) else {
+        return std::ptr::null_mut();
+    };
+    let output = serde_json::json!({
+        "id": event.id,
+        "title": event.title,
+        "body": event.body,
+    })
+    .to_string();
+    env.byte_array_from_slice(output.as_bytes())
         .map(|array| array.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }

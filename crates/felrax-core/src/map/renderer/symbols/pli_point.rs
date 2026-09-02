@@ -73,7 +73,11 @@ impl PliArrowSymbol {
                     let svg_size = tree.size();
                     let scale_x = bubble_render_px / svg_size.width();
                     let scale_y = bubble_render_px / svg_size.height();
-                    render(&tree, Transform::from_scale(scale_x, scale_y), &mut pixmap.as_mut());
+                    render(
+                        &tree,
+                        Transform::from_scale(scale_x, scale_y),
+                        &mut pixmap.as_mut(),
+                    );
                     match DecodedImage::from_raw(
                         pixmap.data().to_vec(),
                         Size::new(pixmap.width(), pixmap.height()),

@@ -6,21 +6,19 @@ use crate::{
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use parking_lot::RwLock;
 use processor::GroupMessageProcessor;
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use web_time::Instant;
 
-mod processor;
-mod types;
 mod coalescing;
-mod protocols;
-mod persistence;
 mod inbound;
 mod outbound;
+mod persistence;
+mod processor;
+mod protocols;
+mod types;
 
 use types::GroupWorkerJob;
 pub use types::*;
@@ -125,7 +123,10 @@ pub struct GroupMessageWorker {
 }
 
 impl GroupMessageWorker {
-    pub fn start(profile_store: ProfileStoreHandle, network: Arc<NetworkBus>) -> Result<Self, String> {
+    pub fn start(
+        profile_store: ProfileStoreHandle,
+        network: Arc<NetworkBus>,
+    ) -> Result<Self, String> {
         let (tx, jobs) = crossbeam_channel::bounded(JOB_CAPACITY);
         let (result_tx, results) = crossbeam_channel::bounded(RESULT_CAPACITY);
         let runtime_waker = RuntimeWaker::default();
@@ -291,7 +292,6 @@ impl Drop for GroupMessageWorker {
     }
 }
 
-
 #[cfg(not(target_arch = "wasm32"))]
 fn run_worker(
     mut processor: GroupMessageProcessor,
@@ -310,10 +310,12 @@ fn run_worker(
                 Err(_) => break,
             },
         };
-        if !was_pending && matches!(
-            &job,
-            GroupWorkerJob::Inbound { .. } | GroupWorkerJob::Outbound(_)
-        ) {
+        if !was_pending
+            && matches!(
+                &job,
+                GroupWorkerJob::Inbound { .. } | GroupWorkerJob::Outbound(_)
+            )
+        {
             metrics.queued.fetch_sub(1, Ordering::Relaxed);
         }
         let job = if let GroupWorkerJob::Outbound(mut messages) = job {

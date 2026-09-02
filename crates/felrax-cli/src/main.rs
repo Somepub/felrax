@@ -1247,8 +1247,9 @@ fn gradle(directory: &Path) -> Command {
             if mode & 0o111 == 0 {
                 permissions.set_mode(mode | 0o755);
 
-                fs::set_permissions(&executable, permissions)
-                    .with_context(|| format!("failed to make {} executable", executable.display()))?;
+                fs::set_permissions(&executable, permissions).with_context(|| {
+                    format!("failed to make {} executable", executable.display())
+                })?;
             }
         }
 

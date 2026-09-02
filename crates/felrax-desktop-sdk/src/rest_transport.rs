@@ -430,7 +430,8 @@ impl DiscoverySnapshot {
         keyed
             .into_iter()
             .filter_map(|(_, envelope)| {
-                seen.insert(envelope.transport_uid.clone()).then_some(envelope)
+                seen.insert(envelope.transport_uid.clone())
+                    .then_some(envelope)
             })
             .collect()
     }
@@ -451,19 +452,16 @@ fn discovery_snapshot_keys(envelope: &Envelope) -> Vec<String> {
         Some(discovery_packet::Body::Presence(value)) => value
             .group_ids
             .iter()
-            .map(|group_id| {
-                format!(
-                    "presence:{}:{}",
-                    hex_id(group_id),
-                    hex_id(&value.member_id)
-                )
-            })
+            .map(|group_id| format!("presence:{}:{}", hex_id(group_id), hex_id(&value.member_id)))
             .collect(),
         Some(discovery_packet::Body::KeyPackageRequest(value)) => {
             vec![format!("key-package-request:{}", hex_id(&value.request_id))]
         }
         Some(discovery_packet::Body::KeyPackageResponse(value)) => {
-            vec![format!("key-package-response:{}", hex_id(&value.request_id))]
+            vec![format!(
+                "key-package-response:{}",
+                hex_id(&value.request_id)
+            )]
         }
         Some(discovery_packet::Body::Invite(value)) => {
             vec![format!("invite:{}", hex_id(&value.invite_id))]

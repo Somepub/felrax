@@ -35,14 +35,23 @@ impl LinuxGpsManager {
     }
 
     pub fn apply_settings(&self, enabled: bool, interval_ms: i64, source: i32) {
-        let mut settings = self.settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let restart =
             settings.source != source || settings.interval_ms != interval_ms.max(100) as u64;
         settings.enabled = enabled;
         settings.interval_ms = interval_ms.max(100) as u64;
         settings.source = source;
         drop(settings);
-        if restart && self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some() {
+        if restart
+            && self
+                .thread_handle
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_some()
+        {
             let _ = self.stop_location_updates();
             let _ = self.start_location_updates();
         }
@@ -52,22 +61,39 @@ impl LinuxGpsManager {
         let address = address.trim();
         let mut changed = false;
         if !address.is_empty() {
-            let mut endpoint = self.endpoint.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut endpoint = self
+                .endpoint
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             changed = *endpoint != address;
             *endpoint = address.to_owned();
         }
-        let mut api = self.location_api.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut api = self
+            .location_api
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         changed |= *api != location_api.trim();
         *api = location_api.trim().to_owned();
         drop(api);
-        if changed && self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some() {
+        if changed
+            && self
+                .thread_handle
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_some()
+        {
             let _ = self.stop_location_updates();
             let _ = self.start_location_updates();
         }
     }
 
     pub fn start_location_updates(&self) -> Result<(), String> {
-        if self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some() {
+        if self
+            .thread_handle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+        {
             return Ok(());
         }
 
@@ -78,23 +104,39 @@ impl LinuxGpsManager {
         let endpoint = self.endpoint.clone();
         let location_api = self.location_api.clone();
 
-        *self.stop_tx.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stop_tx);
+        *self
+            .stop_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stop_tx);
 
         let handle = thread::spawn(move || {
             run_gpsd(dispatcher, settings, endpoint, location_api, stop_rx);
         });
 
-        *self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
+        *self
+            .thread_handle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
 
         Ok(())
     }
 
     pub fn stop_location_updates(&self) -> Result<(), String> {
-        if let Some(tx) = self.stop_tx.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+        if let Some(tx) = self
+            .stop_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
             let _ = tx.send(());
         }
 
-        if let Some(handle) = self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+        if let Some(handle) = self
+            .thread_handle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
             let _ = handle.join();
         }
 
@@ -109,9 +151,18 @@ fn run_gpsd(
     location_api: Arc<Mutex<String>>,
     stop_rx: mpsc::Receiver<()>,
 ) {
-    let address = endpoint.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-    let api_url = location_api.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-    let source = settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).source;
+    let address = endpoint
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let api_url = location_api
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let source = settings
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .source;
     if source == 2 {
         run_location_api(dispatcher, settings, api_url, stop_rx);
         return;
@@ -148,7 +199,9 @@ fn run_gpsd(
         }
 
         let (enabled, interval_ms) = {
-            let settings = settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let settings = settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
 
             (settings.enabled, settings.interval_ms)
         };
@@ -228,7 +281,9 @@ fn run_location_api(
             return;
         }
         let (enabled, interval_ms) = {
-            let settings = settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let settings = settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             (settings.enabled, settings.interval_ms)
         };
         if enabled {

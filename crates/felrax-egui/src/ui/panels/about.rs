@@ -1,5 +1,5 @@
 use crate::ui::{
-    components::{PanelShell, UiIcon, UiTheme},
+    components::{PanelShell, UiIcon},
     state::UiStateHandle,
 };
 use eframe::egui::{RichText, Ui};

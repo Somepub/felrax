@@ -34,20 +34,34 @@ impl WindowsGpsManager {
     pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
         let interval_ms = interval_ms.max(100) as u64;
         let restart = {
-            let mut settings = self.settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut settings = self
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let restart = settings.enabled != enabled || settings.interval_ms != interval_ms;
             settings.enabled = enabled;
             settings.interval_ms = interval_ms;
             restart
         };
-        if restart && self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some() {
+        if restart
+            && self
+                .thread_handle
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_some()
+        {
             let _ = self.stop_location_updates();
             let _ = self.start_location_updates();
         }
     }
 
     pub fn start_location_updates(&self) -> Result<(), String> {
-        if self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some() {
+        if self
+            .thread_handle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+        {
             return Ok(());
         }
 
@@ -56,23 +70,39 @@ impl WindowsGpsManager {
         let dispatcher = self.dispatcher.clone();
         let settings = self.settings.clone();
 
-        *self.stop_tx.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stop_tx);
+        *self
+            .stop_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stop_tx);
 
         let handle = thread::spawn(move || {
             run_windows_location(dispatcher, settings, stop_rx);
         });
 
-        *self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
+        *self
+            .thread_handle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
 
         Ok(())
     }
 
     pub fn stop_location_updates(&self) -> Result<(), String> {
-        if let Some(tx) = self.stop_tx.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+        if let Some(tx) = self
+            .stop_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
             let _ = tx.send(());
         }
 
-        if let Some(handle) = self.thread_handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+        if let Some(handle) = self
+            .thread_handle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
             let _ = handle.join();
         }
 
@@ -123,7 +153,9 @@ fn run_windows_location(
 
     let handler = match api.on_location_changed(move |windows_coord| {
         let (enabled, interval_ms) = {
-            let settings = settings_cb.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let settings = settings_cb
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
 
             (settings.enabled, settings.interval_ms)
         };
@@ -142,7 +174,11 @@ fn run_windows_location(
         }
     };
 
-    if settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).enabled {
+    if settings
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .enabled
+    {
         match api.get_location() {
             Ok(coord) => {
                 startup_fix = dispatch_windows_location(&dispatcher, &coord, &last_sent, 0);
@@ -162,7 +198,9 @@ fn run_windows_location(
         }
 
         let (enabled, interval_ms) = {
-            let settings = settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let settings = settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             (settings.enabled, settings.interval_ms.max(100))
         };
         let now = Instant::now();
@@ -201,7 +239,9 @@ fn dispatch_windows_location(
     last_sent: &Mutex<Instant>,
     interval_ms: u64,
 ) -> bool {
-    let mut last_sent = last_sent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut last_sent = last_sent
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let elapsed = last_sent.elapsed().as_millis() as u64;
     if elapsed < interval_ms {
         return false;
