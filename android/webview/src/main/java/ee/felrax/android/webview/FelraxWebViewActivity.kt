@@ -2,6 +2,7 @@ package ee.felrax.android.webview
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -16,6 +17,11 @@ class FelraxWebViewActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         startFelrax()
+    }
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        startFelraxInternal()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,10 +42,22 @@ class FelraxWebViewActivity : AppCompatActivity() {
     }
 
     private fun startFelrax() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        startFelraxInternal()
+    }
+
+    private fun startFelraxInternal() {
         val serverUrl = intent.getStringExtra(FelraxWebView.EXTRA_SERVER_URL)
             ?.takeIf(String::isNotBlank)
             ?: FelraxWebView.DEFAULT_SERVER_URL
-        runtimeHost.startService(serverUrl = serverUrl)
+        runtimeHost.startService(serverUrl = serverUrl, attachUi = false)
+        runtimeHost.bind()
         felraxView.start(serverUrl = serverUrl, startRuntime = false)
     }
 
@@ -50,12 +68,14 @@ class FelraxWebViewActivity : AppCompatActivity() {
             PackageManager.PERMISSION_GRANTED
 
     override fun onPause() {
+        runtimeHost.setUiVisible(false)
         felraxView.pause()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        runtimeHost.setUiVisible(true)
         if (::felraxView.isInitialized) felraxView.resume()
     }
 

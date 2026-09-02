@@ -4,7 +4,9 @@ use super::{
     geometry::{map_object_from_info, same_object_content},
     system_context,
 };
-use crate::{group::display_group_id, network::bus::PublishUpdateKind};
+use crate::{
+    group::display_group_id, network::bus::PublishUpdateKind, notifications::NotificationEvent,
+};
 use std::collections::HashMap;
 
 impl PluginHost {
@@ -237,6 +239,28 @@ impl PluginHost {
 
     pub(super) fn publish(&self, event: PluginEvent) {
         let mut state = self.state.lock();
+        let notification = match &event {
+            PluginEvent::NearbyInviteUpdated { invite } => Some(NotificationEvent {
+                id: format!("invite:{}", invite.request_id),
+                title: "Group invite".to_owned(),
+                body: format!("Join {}", invite.group_name),
+            }),
+            PluginEvent::ChatUpdated { chats } => chats.iter().find_map(|conversation| {
+                conversation.messages.iter().rev().find_map(|message| {
+                    if message.from_self
+                        || !state.notified_chat_messages.insert(message.uid.clone())
+                    {
+                        return None;
+                    }
+                    Some(NotificationEvent {
+                        id: format!("chat:{}", message.uid),
+                        title: format!("Message from {}", conversation.device_id),
+                        body: message.text.clone(),
+                    })
+                })
+            }),
+            _ => None,
+        };
         state.cursor = state.cursor.saturating_add(1);
         let cursor = state.cursor;
         for session in state.sessions.values_mut() {
@@ -272,6 +296,10 @@ impl PluginHost {
             }
             push_event(session, cursor, event.clone());
             session.event_signal.notify();
+        }
+        drop(state);
+        if let Some(notification) = notification {
+            self.notifications.publish(notification);
         }
     }
 }

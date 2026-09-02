@@ -8,6 +8,7 @@ interface IFelraxRuntime {
     boolean isReady();
     void attachUi(IBinder token);
     void detachUi(IBinder token);
+    void setUiVisible(IBinder token, boolean visible);
     boolean registerTrustedWebUi(String pluginId);
     byte[] sendRequest(long busHandle, in byte[] request);
     void pluginDisconnected(String pluginId);

@@ -268,14 +268,19 @@ impl PluginHost {
                 return None;
             }
             if group.protocol != crate::group::GroupProtocol::Mls {
-                let group = profile.groups.entries.values_mut().find(|group| group.id == group_id)?;
+                let group = profile
+                    .groups
+                    .entries
+                    .values_mut()
+                    .find(|group| group.id == group_id)?;
                 if let Some(member) = group.members.get_mut(&device_id) {
                     member.status = MemberStatus::Revoked;
                     member.revoked_at = Some(time::now_ts().seconds.max(0) as u64);
                 }
                 return Some((group.clone(), None));
             }
-            let bundle = mls::prepare_remove_member(&mut profile.identity, group_id, &device_id).ok()?;
+            let bundle =
+                mls::prepare_remove_member(&mut profile.identity, group_id, &device_id).ok()?;
             let state = mls::apply_pending_commit(&mut profile.identity, group_id).ok()?;
             let group = profile
                 .groups
@@ -296,7 +301,12 @@ impl PluginHost {
             ));
         };
         if let Some(bundle) = bundle {
-            network::publish(EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsCommit, bundle.epoch, bundle.commit));
+            network::publish(EnvelopeBuilder::mls(
+                group_id,
+                MlsMessageKind::MlsCommit,
+                bundle.epoch,
+                bundle.commit,
+            ));
         }
         self.refresh_groups_with_context(context(plugin_id, request_id));
         Ok(PluginResult::Group {

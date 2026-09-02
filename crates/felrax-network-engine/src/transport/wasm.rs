@@ -229,9 +229,11 @@ fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
         item.envelope
             .clone()
             .filter(|envelope| match envelope.body.as_ref() {
-                Some(envelope::Body::Mls(_)
+                Some(
+                    envelope::Body::Mls(_)
                     | envelope::Body::StaticGroup(_)
-                    | envelope::Body::Transport(_)) => true,
+                    | envelope::Body::Transport(_),
+                ) => true,
                 Some(envelope::Body::Discovery(_)) => {
                     !discovery_snapshot_keys(envelope, unix_seconds()).is_empty()
                 }

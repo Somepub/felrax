@@ -18,9 +18,9 @@ const NETWORK_DRAIN_BUDGET: usize = 512;
 #[cfg(target_arch = "wasm32")]
 const NETWORK_DRAIN_BUDGET: usize = 8;
 #[cfg(not(target_arch = "wasm32"))]
-const MLS_RESULT_DRAIN_BUDGET: usize = 4096;
+const GROUP_RESULT_DRAIN_BUDGET: usize = 4096;
 #[cfg(target_arch = "wasm32")]
-const MLS_RESULT_DRAIN_BUDGET: usize = 8;
+const GROUP_RESULT_DRAIN_BUDGET: usize = 8;
 #[cfg(not(target_arch = "wasm32"))]
 const DISPATCH_BUDGET: usize = 256;
 #[cfg(target_arch = "wasm32")]
@@ -43,7 +43,7 @@ pub(crate) fn process_runtime_once(
     platform.context.plugins.maintain();
     platform.group_worker.pump();
     let network_remaining = drain_network_into_dispatcher(platform);
-    let mls_results_remaining = drain_mls_results_into_dispatcher(platform);
+    let group_results_remaining = drain_group_results_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
     platform.dispatcher.flush_local_store();
     platform.context.network.finish_replay_if_idle(
@@ -186,7 +186,7 @@ pub(crate) fn process_runtime_once(
     }
 
     if network_remaining
-        || mls_results_remaining
+        || group_results_remaining
         || platform.group_worker.has_results()
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
@@ -244,7 +244,10 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
             break;
         }
-        if matches!(env.body, Some(Body::Mls(_) | Body::StaticGroup(_) | Body::Transport(_))) {
+        if matches!(
+            env.body,
+            Some(Body::Mls(_) | Body::StaticGroup(_) | Body::Transport(_))
+        ) {
             if !platform.group_worker.handle().submit_inbound(env, source) {
                 log::error!("Runtime failed to queue inbound MLS message");
             }
@@ -269,21 +272,23 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     platform.context.network.has_inbound()
 }
 
-fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
+fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let dispatcher = platform.dispatcher.handle();
     let history_active = platform.context.network.replay_status().active;
-    let mut results = Vec::with_capacity(MLS_RESULT_DRAIN_BUDGET);
-    for _ in 0..MLS_RESULT_DRAIN_BUDGET {
+    let mut results = Vec::with_capacity(GROUP_RESULT_DRAIN_BUDGET);
+    for _ in 0..GROUP_RESULT_DRAIN_BUDGET {
         let Some(result) = platform.group_worker.try_recv() else {
             break;
         };
         results.push(Some(result));
     }
+    let backlog = platform.group_worker.has_results();
 
     let mut latest_transient = HashMap::new();
     let mut coalesced = 0;
     for index in 0..results.len() {
-        let Some(GroupMessageWorkerResult::Application(application)) = results[index].as_ref() else {
+        let Some(GroupMessageWorkerResult::Application(application)) = results[index].as_ref()
+        else {
             continue;
         };
         if application.source == crate::network::monitor::NetworkIngressSource::History
@@ -337,6 +342,14 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
             continue;
         }
+        if backlog {
+            if let Some(result) = results[index].take()
+                && platform.pending_transients.insert(key, result).is_some()
+            {
+                coalesced += 1;
+            }
+            continue;
+        }
         if let Some(previous) = latest_transient.insert(key, index) {
             results[previous] = None;
             coalesced += 1;
@@ -346,10 +359,19 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
     }
 
-    if !history_active {
+    if !history_active && !backlog {
+        for key in latest_transient.keys() {
+            platform.pending_transients.remove(key);
+        }
         results.extend(
             platform
                 .history_transients
+                .drain()
+                .map(|(_, result)| Some(result)),
+        );
+        results.extend(
+            platform
+                .pending_transients
                 .drain()
                 .map(|(_, result)| Some(result)),
         );

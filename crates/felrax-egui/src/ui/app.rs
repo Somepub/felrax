@@ -11,8 +11,8 @@ use crate::{
             MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
             PowerProfilerPanel, SettingsPanel, TileSwitch,
         },
-        state::{UiState, UiStateHandle},
-        toast::{Toast, Toasts},
+        state::{Panel, UiState, UiStateHandle},
+        toast::{Toast, ToastAction, Toasts},
         widgets::{
             Chat, FavoritesWidget, FavoritesWidgetResult, FpsCounter, GroupSendWidget, Info,
             LoadingIndicator, MapControls, MenuToolbar, MovingObjectIndicator, ScaleBar,
@@ -22,7 +22,7 @@ use crate::{
 use crate::{register_shutdown_context, shutdown_requested};
 use eframe::{
     CreationContext, Frame,
-    egui::{Align2, CentralPanel, Id, Rect, Ui, pos2},
+    egui::{self, Align2, CentralPanel, Id, Rect, Ui, pos2},
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -40,7 +40,7 @@ use felrax_core::{
 use galileo::Map;
 use galileo_egui::{EguiMap, EguiMapState};
 use parking_lot::RwLock;
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 use web_time::{Duration, Instant};
 
 #[cfg(feature = "milgraphics")]
@@ -118,6 +118,7 @@ pub struct FelraxUi {
     pub(super) camera_feed: CameraFeedPanel,
     pub(super) fps_counter: FpsCounter,
     pub(super) toasts: Toasts,
+    pub(super) notified_group_invites: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,7 +216,12 @@ impl FelraxUi {
             });
         }
 
-        let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, 16.0));
+        let toast_top = if felrax_core::platform::ui_profile::compact_ui() {
+            112.0
+        } else {
+            16.0
+        };
+        let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, toast_top));
         for plugin in PluginManager::discover() {
             log::info!(
                 "startup plugin discovery: id={} development={} has_saved_choice={} enabled={}",
@@ -373,6 +379,7 @@ impl FelraxUi {
             chat,
             fps_counter: FpsCounter::default(),
             toasts,
+            notified_group_invites: BTreeSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }
@@ -419,6 +426,8 @@ impl FelraxUi {
         let dispatcher = self.runtime.dispatcher();
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
+
+        self.notify_pending_group_invites();
 
         if self.manual_location_placement && !map_state_handle.read().is_manual_location_mode() {
             self.manual_location_placement = false;
@@ -503,8 +512,32 @@ impl FelraxUi {
                 self.show_panels(ui);
             });
 
-        self.toasts.show(ui);
+        for action in self.toasts.show(ui) {
+            if matches!(action, ToastAction::OpenGroups) {
+                self.menu_state.write().open_panel(Panel::Groups);
+            }
+        }
         self.persist_map_camera(false);
+    }
+
+    fn notify_pending_group_invites(&mut self) {
+        for invite in felrax_core::group::discovery::pending_inbound_invites() {
+            if self
+                .notified_group_invites
+                .insert(invite.request_id.clone())
+            {
+                let group_name = if invite.group_name.is_empty() {
+                    "unnamed group"
+                } else {
+                    invite.group_name.as_str()
+                };
+                self.toasts.add(
+                    Toast::info(format!("New invite for {group_name}"))
+                        .with_duration_seconds(5.0)
+                        .with_action("Open Groups", ToastAction::OpenGroups),
+                );
+            }
+        }
     }
 
     fn show_map(&mut self, ui: &mut Ui) {

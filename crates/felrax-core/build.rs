@@ -12,12 +12,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let group_proto_file = proto_dir.join("felrax_group.proto");
     let discovery_proto_file = proto_dir.join("felrax_discovery.proto");
 
-    prost_build::Config::new()
-        .compile_protos(
-            &[proto_file.clone(), discovery_proto_file.clone()],
-            &[proto_dir.clone()],
-        )
-        ?;
+    prost_build::Config::new().compile_protos(
+        &[proto_file.clone(), discovery_proto_file.clone()],
+        &[proto_dir.clone()],
+    )?;
 
     println!("cargo:rerun-if-changed={}", proto_file.display());
     println!("cargo:rerun-if-changed={}", command_proto_file.display());

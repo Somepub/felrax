@@ -7,6 +7,7 @@ use crate::{
         bus::NetworkBus,
         group_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult},
     },
+    notifications::NotificationCenterHandle,
     plugin::PluginHost,
     profile::{ProfileHandle, ProfileStoreHandle},
 };
@@ -61,6 +62,7 @@ pub struct PlatformContext {
     pub network: Arc<NetworkBus>,
     pub group_worker: GroupMessageWorkerHandle,
     pub plugins: Arc<PluginHost>,
+    pub notifications: NotificationCenterHandle,
     pub gps: Option<Arc<gps::GpsManager>>,
     pub ipc_namespace: String,
     pub group_protocol: GroupProtocol,
@@ -74,6 +76,8 @@ pub struct PlatformRuntime {
     pub dispatcher: Dispatcher,
     pub group_worker: GroupMessageWorker,
     pub(crate) history_transients:
+        HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
+    pub(crate) pending_transients:
         HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
 }
 
@@ -132,6 +136,7 @@ fn init_platform_with_store(
         dispatcher.handle(),
         network.clone(),
     );
+    let notifications = plugins.notifications();
     plugins.set_default_group_protocol(config.group_protocol);
     plugins.set_group_protocol_config(config.group_protocols);
     plugins.set_local_discovery(config.discovery);
@@ -154,6 +159,7 @@ fn init_platform_with_store(
         network: network.clone(),
         group_worker: group_worker.handle(),
         plugins: plugins.clone(),
+        notifications,
         gps,
         ipc_namespace: config.ipc_namespace.clone(),
         group_protocol: config.group_protocol,
@@ -178,5 +184,6 @@ fn init_platform_with_store(
         dispatcher,
         group_worker,
         history_transients: HashMap::new(),
+        pending_transients: HashMap::new(),
     })
 }

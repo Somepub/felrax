@@ -12,7 +12,10 @@ use galileo::{
     Map as GalileoMap,
     layer::{FeatureId, feature_layer::Feature},
 };
-use galileo_types::{cartesian::{CartesianPoint2d as _, Point2}, geometry::Geom};
+use galileo_types::{
+    cartesian::{CartesianPoint2d as _, Point2},
+    geometry::Geom,
+};
 
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {

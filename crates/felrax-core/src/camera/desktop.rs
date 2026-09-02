@@ -86,5 +86,8 @@ pub fn stop_capture() {
 }
 
 pub fn grab_frame() -> Option<(u32, u32, Vec<u8>)> {
-    CAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref()?.grab()
+    CAM.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()?
+        .grab()
 }

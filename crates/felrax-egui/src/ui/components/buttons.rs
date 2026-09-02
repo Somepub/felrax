@@ -55,6 +55,53 @@ impl ButtonSize {
 pub struct ComponentButtons;
 
 impl ComponentButtons {
+    pub fn toggle(
+        ui: &mut Ui,
+        rect: Rect,
+        theme: UiTheme,
+        checked: bool,
+        id: Id,
+        enabled: bool,
+    ) -> bool {
+        let response = ui.interact(rect, id, Sense::click());
+        let track = if checked {
+            theme.accent_green
+        } else if response.hovered() {
+            theme.input_hover
+        } else {
+            theme.input
+        };
+        let stroke = if checked {
+            theme.accent_green
+        } else {
+            theme.border
+        };
+        let radius = rect.height() * 0.5;
+        ui.painter().rect_filled(rect, radius, track);
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(SW, stroke),
+            eframe::egui::StrokeKind::Inside,
+        );
+        let knob_radius = (rect.height() - 6.0).max(4.0) * 0.5;
+        let knob_x = if checked {
+            rect.right() - 3.0 - knob_radius
+        } else {
+            rect.left() + 3.0 + knob_radius
+        };
+        ui.painter().circle_filled(
+            pos2(knob_x, rect.center().y),
+            knob_radius,
+            if checked {
+                theme.primary_text
+            } else {
+                theme.text_muted
+            },
+        );
+        enabled && response.clicked()
+    }
+
     pub fn action_button(
         ui: &mut Ui,
         theme: UiTheme,

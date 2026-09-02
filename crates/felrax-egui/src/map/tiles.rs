@@ -526,9 +526,8 @@ pub fn build_tile_layer(
             let mut builder = RasterTileLayerBuilder::new_osm();
             #[cfg(not(target_arch = "wasm32"))]
             {
-                builder = builder.with_image_cache_limit_bytes(decoded_image_cache_limit(
-                    tile_cache_limit,
-                ));
+                builder = builder
+                    .with_image_cache_limit_bytes(decoded_image_cache_limit(tile_cache_limit));
                 if let Some(cache_dir) = tile_cache_dir {
                     builder = builder.with_cache_controller(BoundedTileCache::new(
                         cache_dir,
@@ -555,9 +554,8 @@ pub fn build_tile_layer(
             });
             #[cfg(not(target_arch = "wasm32"))]
             {
-                builder = builder.with_image_cache_limit_bytes(decoded_image_cache_limit(
-                    tile_cache_limit,
-                ));
+                builder = builder
+                    .with_image_cache_limit_bytes(decoded_image_cache_limit(tile_cache_limit));
                 if let Some(cache_dir) = tile_cache_dir {
                     builder = builder.with_cache_controller(BoundedTileCache::new(
                         cache_dir,

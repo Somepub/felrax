@@ -72,21 +72,25 @@ impl GpsReceiver for MapController {
 
         let envelope_size = if self.pli_report_due(&gps) {
             let now = now_ts().seconds.max(0) as u64;
-            self.map_state
-                .read()
-                .location_report
-                .write()
-                .last_pli_queued_at = Some(now);
+            let state = self.map_state.read();
+            let mut report = state.location_report.write();
+            report.last_pli_queued_at = Some(now);
+            report.last_pli_skip_reason = None;
+            drop(report);
+            drop(state);
             self.queue_pli(&gps);
             0
         } else {
             let reason = self.pli_skip_reason(&gps);
-            self.map_state
-                .read()
-                .location_report
-                .write()
-                .last_pli_skip_reason = Some(reason.to_owned());
-            log::debug!("PLI not queued reason={reason}");
+            let state = self.map_state.read();
+            let mut report = state.location_report.write();
+            let changed = report.last_pli_skip_reason.as_deref() != Some(reason);
+            report.last_pli_skip_reason = Some(reason.to_owned());
+            drop(report);
+            drop(state);
+            if changed {
+                log::debug!("PLI not queued reason={reason}");
+            }
             0
         };
 

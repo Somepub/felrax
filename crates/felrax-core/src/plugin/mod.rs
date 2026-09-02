@@ -11,6 +11,7 @@ use crate::{
     group::{GroupId, GroupProtocol, GroupProtocolConfig, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
+    notifications::{NotificationCenter, NotificationCenterHandle},
     profile::{LocationMode, ProfileStoreHandle},
     time::{self, now_ts},
 };
@@ -124,6 +125,9 @@ struct HostState {
     location_status: Option<crate::platform::gps::LocationStatus>,
     current_gps: Option<crate::platform::gps::GpsLocation>,
     chats: Vec<PluginChatConversation>,
+    chats_initialized: bool,
+    last_chat_refresh: Option<Instant>,
+    notified_chat_messages: HashSet<String>,
     network_monitor_sequence: Option<u64>,
     managed_plugins: Vec<PluginManagedPlugin>,
     hosted_managed_plugins: Option<Vec<PluginManagedPlugin>>,
@@ -135,6 +139,7 @@ pub struct PluginHost {
     map_state: MapStateHandle,
     dispatcher: DispatcherHandle,
     network: Arc<NetworkBus>,
+    notifications: NotificationCenterHandle,
     publication_tx: crossbeam_channel::Sender<PublishUpdate>,
     publication_rx: crossbeam_channel::Receiver<PublishUpdate>,
     local_discovery: AtomicBool,
@@ -151,11 +156,13 @@ impl PluginHost {
         network: Arc<NetworkBus>,
     ) -> Arc<Self> {
         let (publication_tx, publication_rx) = crossbeam_channel::unbounded();
+        let notifications = Arc::new(NotificationCenter::default());
         let host = Arc::new(Self {
             profile_store,
             map_state,
             dispatcher,
             network,
+            notifications,
             publication_tx,
             publication_rx,
             local_discovery: AtomicBool::new(true),
@@ -165,6 +172,10 @@ impl PluginHost {
         });
         host.refresh_observed_state();
         host
+    }
+
+    pub fn notifications(&self) -> NotificationCenterHandle {
+        self.notifications.clone()
     }
 
     pub fn set_local_discovery(&self, enabled: bool) {
@@ -384,14 +395,23 @@ impl PluginHost {
 
     pub(crate) fn refresh_chats(&self) {
         if !self.has_web_ui_session() {
-            return;
+            let mut state = self.state.lock();
+            if state
+                .last_chat_refresh
+                .is_some_and(|last| last.elapsed() < Duration::from_millis(500))
+            {
+                return;
+            }
+            state.last_chat_refresh = Some(Instant::now());
         }
         let current = self.chat_snapshot();
         let changed = {
             let mut state = self.state.lock();
             let changed = state.chats != current;
             state.chats.clone_from(&current);
-            changed
+            let should_publish = state.chats_initialized && changed;
+            state.chats_initialized = true;
+            should_publish
         };
         if changed {
             self.publish(PluginEvent::ChatUpdated { chats: current });
@@ -774,7 +794,10 @@ impl PluginHost {
                     .filter(|_| map_objects);
                 let cursor = state.cursor;
                 let Some(session) = state.sessions.get_mut(&session_id) else {
-                    return Err(plugin_error("sessionNotFound", "plugin session does not exist"));
+                    return Err(plugin_error(
+                        "sessionNotFound",
+                        "plugin session does not exist",
+                    ));
                 };
                 session.groups = groups;
                 session.map_objects = map_objects;
@@ -803,15 +826,18 @@ impl PluginHost {
                 settings,
                 map_camera,
             } => self.update_ui_profile(&capabilities, callsign, settings, map_camera)?,
-            PluginCommand::CreateGroupWithMembers { name, device_ids, protocol } => self
-                .create_group_with_members(
-                    &plugin_id,
-                    request_id,
-                    &capabilities,
-                    name,
-                    device_ids,
-                    protocol,
-                )?,
+            PluginCommand::CreateGroupWithMembers {
+                name,
+                device_ids,
+                protocol,
+            } => self.create_group_with_members(
+                &plugin_id,
+                request_id,
+                &capabilities,
+                name,
+                device_ids,
+                protocol,
+            )?,
             PluginCommand::InviteGroupMember { id, device_id } => {
                 self.invite_group_member(&capabilities, id, device_id)?
             }

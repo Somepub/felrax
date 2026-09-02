@@ -596,10 +596,7 @@ fn batch_checksum(batch: &LocalMapBatch) -> Vec<u8> {
         checksum: Vec::new(),
         record_count: batch.record_count,
     };
-    let mut bytes = Vec::with_capacity(canonical.encoded_len());
-    canonical
-        .encode(&mut bytes)
-        .expect("protobuf encoding cannot fail");
+    let bytes = canonical.encode_to_vec();
     Sha256::digest(bytes).to_vec()
 }
 

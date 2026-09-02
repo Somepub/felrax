@@ -49,7 +49,11 @@ fn barrier_waits_until_prior_jobs_finish() {
         std::env::temp_dir().join(format!("felrax-mls-worker-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(directory);
     let mut worker = GroupMessageWorker::start(profile_store, Arc::new(NetworkBus::new())).unwrap();
-    assert!(worker.handle().submit_group_messages(vec![message(1, None)]));
+    assert!(
+        worker
+            .handle()
+            .submit_group_messages(vec![message(1, None)])
+    );
     worker.barrier();
     let snapshot = worker.handle().snapshot();
     assert_eq!(snapshot.queued, 0);

@@ -15,6 +15,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.Manifest
@@ -61,6 +62,7 @@ class FelraxWebView @JvmOverloads constructor(
         isClickable = true
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
         settings.setGeolocationEnabled(true)
         settings.allowFileAccess = false
         settings.allowContentAccess = false

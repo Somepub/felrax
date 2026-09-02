@@ -39,7 +39,13 @@ impl PlainProtocolHandler for SharedKeyHandler {
         content: &ApplicationContent,
     ) -> anyhow::Result<Envelope> {
         let key = static_key.ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
-        let payload = static_key::encrypt_signed(identity, key, group_id, sequence, &content.encode_to_vec())?;
+        let payload = static_key::encrypt_signed(
+            identity,
+            key,
+            group_id,
+            sequence,
+            &content.encode_to_vec(),
+        )?;
         Ok(EnvelopeBuilder::static_group(group_id, payload))
     }
 
@@ -53,9 +59,17 @@ impl PlainProtocolHandler for SharedKeyHandler {
         let Some(Body::StaticGroup(payload)) = envelope.body.as_ref() else {
             anyhow::bail!("not a shared-key payload");
         };
-        anyhow::ensure!(group.protocol == GroupProtocol::StaticGroupKey, "group protocol mismatch");
-        anyhow::ensure!(payload.sender_device_id == member.device_id, "sender identity mismatch");
-        let key = group.static_key().ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
+        anyhow::ensure!(
+            group.protocol == GroupProtocol::StaticGroupKey,
+            "group protocol mismatch"
+        );
+        anyhow::ensure!(
+            payload.sender_device_id == member.device_id,
+            "sender identity mismatch"
+        );
+        let key = group
+            .static_key()
+            .ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
         anyhow::ensure!(
             !payload.signature.is_empty()
                 && static_key::verify_signature(group_id, payload, &member.signing_public_key),
@@ -95,8 +109,14 @@ impl PlainProtocolHandler for TransportHandler {
         let Some(Body::Transport(payload)) = envelope.body.as_ref() else {
             anyhow::bail!("not a transport payload");
         };
-        anyhow::ensure!(group.protocol == GroupProtocol::TransportOnly, "group protocol mismatch");
-        anyhow::ensure!(payload.sender_device_id == member.device_id, "sender identity mismatch");
+        anyhow::ensure!(
+            group.protocol == GroupProtocol::TransportOnly,
+            "group protocol mismatch"
+        );
+        anyhow::ensure!(
+            payload.sender_device_id == member.device_id,
+            "sender identity mismatch"
+        );
         Ok(payload.payload.clone())
     }
 }
@@ -110,8 +130,12 @@ pub(super) fn encode_plain_group_envelope(
     content: &ApplicationContent,
 ) -> anyhow::Result<Envelope> {
     match protocol {
-        GroupProtocol::StaticGroupKey => SharedKeyHandler.encode(identity, group_id, static_key_bytes, sequence, content),
-        GroupProtocol::TransportOnly => TransportHandler.encode(identity, group_id, static_key_bytes, sequence, content),
+        GroupProtocol::StaticGroupKey => {
+            SharedKeyHandler.encode(identity, group_id, static_key_bytes, sequence, content)
+        }
+        GroupProtocol::TransportOnly => {
+            TransportHandler.encode(identity, group_id, static_key_bytes, sequence, content)
+        }
         GroupProtocol::Mls => anyhow::bail!("MLS messages must use the MLS encryption path"),
     }
 }
@@ -140,8 +164,16 @@ mod tests {
         let group = Group::new_with_protocol(7, "shared", &identity, GroupProtocol::StaticGroupKey);
         let device_id = identity.device_id();
         let member = group.members.get(device_id).unwrap();
-        let first = ApplicationContent { sent_at: 1, sequence: 1, command: None };
-        let second = ApplicationContent { sent_at: 2, sequence: 2, command: None };
+        let first = ApplicationContent {
+            sent_at: 1,
+            sequence: 1,
+            command: None,
+        };
+        let second = ApplicationContent {
+            sent_at: 2,
+            sequence: 2,
+            command: None,
+        };
         let first_envelope = encode_plain_group_envelope(
             &identity,
             group.id,
@@ -160,17 +192,28 @@ mod tests {
             &second,
         )
         .unwrap();
-        assert_eq!(decode_plain_group_application(group.id, &group, member, &second_envelope).unwrap(), second.encode_to_vec());
-        assert_eq!(decode_plain_group_application(group.id, &group, member, &first_envelope).unwrap(), first.encode_to_vec());
+        assert_eq!(
+            decode_plain_group_application(group.id, &group, member, &second_envelope).unwrap(),
+            second.encode_to_vec()
+        );
+        assert_eq!(
+            decode_plain_group_application(group.id, &group, member, &first_envelope).unwrap(),
+            first.encode_to_vec()
+        );
     }
 
     #[test]
     fn transport_messages_are_order_independent_and_protocol_checked() {
         let identity = Identity::generate();
-        let group = Group::new_with_protocol(8, "transport", &identity, GroupProtocol::TransportOnly);
+        let group =
+            Group::new_with_protocol(8, "transport", &identity, GroupProtocol::TransportOnly);
         let device_id = identity.device_id();
         let member = group.members.get(device_id).unwrap();
-        let content = ApplicationContent { sent_at: 1, sequence: 9, command: None };
+        let content = ApplicationContent {
+            sent_at: 1,
+            sequence: 9,
+            command: None,
+        };
         let envelope = encode_plain_group_envelope(
             &identity,
             group.id,
@@ -180,8 +223,15 @@ mod tests {
             &content,
         )
         .unwrap();
-        assert_eq!(decode_plain_group_application(group.id, &group, member, &envelope).unwrap(), content.encode_to_vec());
-        let shared_group = Group::new_with_protocol(9, "shared", &identity, GroupProtocol::StaticGroupKey);
-        assert!(decode_plain_group_application(shared_group.id, &shared_group, member, &envelope).is_err());
+        assert_eq!(
+            decode_plain_group_application(group.id, &group, member, &envelope).unwrap(),
+            content.encode_to_vec()
+        );
+        let shared_group =
+            Group::new_with_protocol(9, "shared", &identity, GroupProtocol::StaticGroupKey);
+        assert!(
+            decode_plain_group_application(shared_group.id, &shared_group, member, &envelope)
+                .is_err()
+        );
     }
 }

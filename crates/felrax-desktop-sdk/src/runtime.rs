@@ -282,8 +282,7 @@ thread_local! {
 }
 
 fn set_last_error(error: impl ToString) {
-    let message = CString::new(error.to_string())
-        .unwrap_or_else(|_| CString::default());
+    let message = CString::new(error.to_string()).unwrap_or_else(|_| CString::default());
     LAST_ERROR.with(|slot| *slot.borrow_mut() = message);
 }
 
@@ -335,14 +334,17 @@ pub unsafe extern "C" fn felrax_runtime_start_with_protocol(
         let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
         let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
         let group_protocol = protocol_from_code(protocol)?;
-        DesktopRuntime::start_with_protocol(DesktopRuntimeConfig {
-            data_dir: PathBuf::from(data_dir),
-            ipc_namespace,
-            gps,
-            transport: None,
+        DesktopRuntime::start_with_protocol(
+            DesktopRuntimeConfig {
+                data_dir: PathBuf::from(data_dir),
+                ipc_namespace,
+                gps,
+                transport: None,
+                group_protocol,
+                group_protocols: GroupProtocolConfig::default(),
+            },
             group_protocol,
-            group_protocols: GroupProtocolConfig::default(),
-        }, group_protocol)
+        )
     })();
     match result {
         Ok(runtime) => Box::into_raw(Box::new(runtime)),

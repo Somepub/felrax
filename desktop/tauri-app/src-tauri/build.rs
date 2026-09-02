@@ -3,9 +3,8 @@ use std::{env, error::Error, fs, path::PathBuf};
 fn main() -> Result<(), Box<dyn Error>> {
     tauri_build::build();
 
-    let manifest_dir = PathBuf::from(
-        env::var_os("CARGO_MANIFEST_DIR").ok_or("CARGO_MANIFEST_DIR is not set")?,
-    );
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or("CARGO_MANIFEST_DIR is not set")?);
     let repository_root = manifest_dir
         .parent()
         .and_then(|path| path.parent())
@@ -24,9 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let profile = env::var("PROFILE")?;
     let sdk_target = repository_root.join("target").join(&profile);
-    let out_dir = PathBuf::from(
-        env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?,
-    );
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?);
     let target_dir = out_dir
         .ancestors()
         .nth(3)

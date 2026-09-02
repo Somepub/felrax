@@ -125,7 +125,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             let session_gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
             let shutdown = Arc::new(AtomicBool::new(false));
             {
-                let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut guard = STATE
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 *guard = Some(SenderState {
                     nal_txs: Vec::new(),
                     buffer: Vec::new(),
@@ -171,7 +173,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
 
                     let (nal_tx, nal_rx) = crossbeam_channel::bounded::<Vec<u8>>(256);
                     {
-                        let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut guard = STATE
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         if let Some(ref mut s) = *guard {
                             for nal in &s.buffer {
                                 let _ = nal_tx.send(nal.clone());
@@ -287,7 +291,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetFps(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).fps
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .fps
 }
 
 #[cfg(target_os = "android")]
@@ -296,7 +303,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetBitrate(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).bitrate
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .bitrate
 }
 
 #[cfg(target_os = "android")]
@@ -305,7 +315,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetWidth(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).width
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .width
 }
 
 #[cfg(target_os = "android")]
@@ -314,7 +327,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetHeight(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).height
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .height
 }
 
 #[cfg(target_os = "android")]
@@ -323,7 +339,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_isFrontCamera(
     _env: JNIEnv,
     _class: JClass,
 ) -> bool {
-    SETTINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).front_camera
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .front_camera
 }
 
 #[cfg(target_os = "android")]
@@ -332,12 +351,17 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getIFrameInterval(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iframe_interval
+    SETTINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iframe_interval
 }
 
 #[cfg(target_os = "android")]
 pub fn configure_camera(fps: i32, bitrate: i32, width: i32, height: i32, front: bool, iframe: i32) {
-    let mut s = SETTINGS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut s = SETTINGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     s.fps = fps;
     s.bitrate = bitrate;
     s.width = width;
@@ -356,14 +380,18 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_setMaxFps(
     _class: JClass,
     max_fps: i32,
 ) {
-    *MAX_FPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = max_fps;
+    *MAX_FPS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = max_fps;
     log::info!("Camera max FPS reported: {max_fps}");
 }
 
 pub fn get_max_fps() -> i32 {
     #[cfg(target_os = "android")]
     {
-        *MAX_FPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        *MAX_FPS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
     #[cfg(not(target_os = "android"))]
     {

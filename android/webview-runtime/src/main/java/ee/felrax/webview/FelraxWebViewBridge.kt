@@ -262,7 +262,7 @@ internal class FelraxWebViewBridge(
     }
 
     private companion object {
-        const val STARTUP_ATTEMPTS = 150
+        const val STARTUP_ATTEMPTS = 600
         const val STARTUP_RETRY_MS = 100L
     }
 }

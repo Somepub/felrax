@@ -1308,7 +1308,16 @@ fn status_label(status: &NetworkEventStatus) -> String {
         NetworkEventStatus::Received => "received".to_owned(),
         NetworkEventStatus::Delivered { transports } => format!("sent ×{transports}"),
         NetworkEventStatus::Queued => "queued".to_owned(),
+        NetworkEventStatus::Acknowledged { ok } => {
+            if *ok {
+                "acknowledged".to_owned()
+            } else {
+                "acknowledgement failed".to_owned()
+            }
+        }
         NetworkEventStatus::Coalesced => "coalesced".to_owned(),
+        NetworkEventStatus::Deferred { reason } => format!("deferred: {reason}"),
+        NetworkEventStatus::Replayed => "replayed".to_owned(),
         NetworkEventStatus::Failed => "failed".to_owned(),
         NetworkEventStatus::Discarded { reason } => format!("discarded: {reason}"),
     }

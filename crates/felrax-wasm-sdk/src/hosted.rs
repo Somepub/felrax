@@ -9,7 +9,8 @@ use felrax_core::{
     },
     plugin::{
         PluginChatConversation, PluginCommand, PluginEvent, PluginFeature, PluginGroup,
-        PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginResult, PluginUiSnapshot,
+        PluginManagedPlugin, PluginManagedState, PluginMapObject, PluginMapPayload,
+        PluginObjectPersistence, PluginResult, PluginUiSnapshot, capability,
     },
     profile::{LocationMode, ProfileHandle, Settings},
 };
@@ -199,7 +200,7 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
                 .replace_wire_snapshot(snapshot.network_monitor);
             platform
                 .plugins
-                .set_hosted_managed_plugins(snapshot.plugins);
+                .set_hosted_managed_plugins(hosted_plugins(snapshot.plugins));
         }
 
         for device in snapshot.nearby_devices {
@@ -328,13 +329,51 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
             }
             PluginEvent::PluginManagementUpdated { plugins } => {
                 if let Some(platform) = try_get_platform_context() {
-                    platform.plugins.set_hosted_managed_plugins(plugins);
+                    platform
+                        .plugins
+                        .set_hosted_managed_plugins(hosted_plugins(plugins));
                 }
             }
             _ => {}
         }
         Ok(())
     })
+}
+
+fn hosted_plugins(plugins: Vec<PluginManagedPlugin>) -> Vec<PluginManagedPlugin> {
+    let mut plugins = plugins
+        .into_iter()
+        .filter(|plugin| {
+            let embedded = plugin.version.eq_ignore_ascii_case("javascript")
+                || plugin
+                    .detail
+                    .as_deref()
+                    .is_some_and(|detail| detail.contains("JavaScript WebView plugin"));
+            embedded
+                || !plugin
+                    .capabilities
+                    .iter()
+                    .any(|value| value == capability::NETWORK_TRANSPORT)
+        })
+        .collect::<Vec<_>>();
+    plugins.push(PluginManagedPlugin {
+        plugin_id: "network".to_owned(),
+        name: "network".to_owned(),
+        version: "Embedded".to_owned(),
+        capabilities: vec![
+            capability::NETWORK_TRANSPORT.to_owned(),
+            capability::DISCOVERY.to_owned(),
+            capability::GROUPS_PRESENCE.to_owned(),
+            capability::GROUPS_READ.to_owned(),
+        ],
+        development: false,
+        enabled: true,
+        state: PluginManagedState::Running,
+        detail: Some("Embedded WebView transport".to_owned()),
+        sessions: 1,
+    });
+    plugins.sort_by(|left, right| left.name.cmp(&right.name));
+    plugins
 }
 
 fn apply_hosted_location(

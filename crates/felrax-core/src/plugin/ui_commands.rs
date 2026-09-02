@@ -247,13 +247,24 @@ impl PluginHost {
                 }
             }
         }
-        let protocol = profile.groups.entries.values().find(|group| group.id == group_id).map(|group| group.protocol).unwrap_or(crate::group::GroupProtocol::Mls);
+        let protocol = profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+            .map(|group| group.protocol)
+            .unwrap_or(crate::group::GroupProtocol::Mls);
         if protocol != crate::group::GroupProtocol::Mls {
             drop(profile);
             discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
                 .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
         } else {
-            discovery::begin_key_package_request(&profile.identity, device, group_id, now_seconds());
+            discovery::begin_key_package_request(
+                &profile.identity,
+                device,
+                group_id,
+                now_seconds(),
+            );
         }
         Ok(PluginResult::Accepted)
     }

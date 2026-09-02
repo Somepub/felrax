@@ -100,10 +100,18 @@ pub struct GroupProtocolConfig {
     pub transport_only: bool,
 }
 
-const fn default_true() -> bool { true }
+const fn default_true() -> bool {
+    true
+}
 
 impl Default for GroupProtocolConfig {
-    fn default() -> Self { Self { mls: true, static_group_key: true, transport_only: true } }
+    fn default() -> Self {
+        Self {
+            mls: true,
+            static_group_key: true,
+            transport_only: true,
+        }
+    }
 }
 
 impl GroupProtocolConfig {

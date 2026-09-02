@@ -8,6 +8,7 @@ object FelraxNative {
     }
     external fun pluginRequest(handle: Long, request: ByteArray): ByteArray
     external fun waitPluginEvent(handle: Long, sessionId: Long, timeoutMillis: Long): ByteArray?
+    external fun waitNotification(timeoutMillis: Long): ByteArray?
     external fun pluginDisconnected(pluginId: String)
     external fun isReady(): Boolean
     external fun registerTrustedWebUi(pluginId: String): Boolean
