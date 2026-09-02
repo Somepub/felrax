@@ -7,9 +7,9 @@ use crate::{
 use prost::Message as _;
 use std::time::Duration;
 
-use super::{MlsWorker, NetworkBus, OutboundMlsMessage, coalesce_outbound};
-fn message(sequence: u64, key: Option<&[u8]>) -> OutboundMlsMessage {
-    OutboundMlsMessage {
+use super::{GroupMessageWorker, NetworkBus, OutboundGroupMessage, coalescing::coalesce_outbound};
+fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
+    OutboundGroupMessage {
         group_id: 7,
         group_name: "test".to_owned(),
         protocol: crate::group::GroupProtocol::Mls,
@@ -22,6 +22,7 @@ fn message(sequence: u64, key: Option<&[u8]>) -> OutboundMlsMessage {
         },
         publication: None,
         object_id: None,
+        is_pli: false,
     }
 }
 
@@ -47,8 +48,8 @@ fn barrier_waits_until_prior_jobs_finish() {
     let directory =
         std::env::temp_dir().join(format!("felrax-mls-worker-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(directory);
-    let mut worker = MlsWorker::start(profile_store, Arc::new(NetworkBus::new()));
-    assert!(worker.handle().submit_outbound(vec![message(1, None)]));
+    let mut worker = GroupMessageWorker::start(profile_store, Arc::new(NetworkBus::new())).unwrap();
+    assert!(worker.handle().submit_group_messages(vec![message(1, None)]));
     worker.barrier();
     let snapshot = worker.handle().snapshot();
     assert_eq!(snapshot.queued, 0);
@@ -77,12 +78,12 @@ fn worker_encrypts_persists_and_publishes_a_valid_group_message() {
         .key_epoch;
     let network = Arc::new(NetworkBus::new());
     let transport = network.register_transport(1);
-    let mut worker = MlsWorker::start(profile_store, network);
+    let mut worker = GroupMessageWorker::start(profile_store, network).unwrap();
     let mut outbound = message(1, None);
     outbound.group_id = group_id;
     outbound.group_name = "worker-test".to_owned();
     outbound.epoch = epoch;
-    assert!(worker.handle().submit_outbound(vec![outbound]));
+    assert!(worker.handle().submit_group_messages(vec![outbound]));
     worker.barrier();
 
     let bytes = transport.recv_timeout(Duration::from_secs(5)).unwrap();

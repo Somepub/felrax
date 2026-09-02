@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     eprintln!("repo_root={}", repo_root.display());
-    let out_path = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let out_path = PathBuf::from(env::var("OUT_DIR")?);
 
     let header = repo_root
         .join("crates")
@@ -31,9 +31,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .allowlist_type("FelraxResult")
         .allowlist_var("FELRAX_.*")
         .generate()
-        .expect("bindgen failed")
+        .map_err(|error| format!("bindgen failed: {error}"))?
         .write_to_file(out_path.join("felrax_sdk.rs"))
-        .expect("write failed");
+        .map_err(|error| format!("failed to write generated SDK bindings: {error}"))?;
 
     println!("cargo:rerun-if-changed=build.rs");
 

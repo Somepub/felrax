@@ -120,6 +120,17 @@ pub struct GpsLocation {
     pub origin: GpsOrigin,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationReportState {
+    pub last_fix_at: Option<u64>,
+    pub last_pli_queued_at: Option<u64>,
+    pub last_pli_sent_at: Option<u64>,
+    pub last_pli_failed_at: Option<u64>,
+    pub last_pli_skip_reason: Option<String>,
+    pub last_pli_error: Option<String>,
+}
+
 pub const MIN_LATITUDE_DEGREES: f64 = -90.0;
 pub const MAX_LATITUDE_DEGREES: f64 = 90.0;
 pub const MIN_LONGITUDE_DEGREES: f64 = -180.0;
@@ -189,6 +200,7 @@ fn discard_outside(value: Option<f64>, min: f64, max: f64, field: &str) -> Optio
 
 pub type GpsStateHandle = Arc<RwLock<Option<GpsLocation>>>;
 pub type LocationStatusHandle = Arc<RwLock<LocationStatus>>;
+pub type LocationReportStateHandle = Arc<RwLock<LocationReportState>>;
 
 pub fn searching_status(mode: LocationMode) -> LocationStatus {
     searching_status_for(mode, crate::profile::NativeLocationPlatform::default())

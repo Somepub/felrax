@@ -12,11 +12,7 @@ use galileo::{
     Map as GalileoMap,
     layer::{FeatureId, feature_layer::Feature},
 };
-use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2},
-    geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
-    geometry::Geom,
-};
+use galileo_types::{cartesian::{CartesianPoint2d as _, Point2}, geometry::Geom};
 
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
@@ -309,10 +305,5 @@ fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64)
 }
 
 fn project_location(lat: f64, lon: f64) -> Geom<Point2> {
-    let projected = Crs::EPSG3857
-        .get_projection::<GeoPoint2d, Point2>()
-        .and_then(|projection| projection.project(&GeoPoint2d::latlon(lat, lon)))
-        .expect("projection failed");
-
-    Geom::Point(Point2::new(projected.x(), projected.y()))
+    Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
 }

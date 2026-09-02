@@ -106,7 +106,9 @@ impl SettingsPanel {
                 } else {
                     location_status_matches(profile.settings.location_mode, status.provider)
                 };
-                let effective_state = if manual_active {
+                let effective_state = if !profile.settings.location_enabled {
+                    LocationFixState::Disabled
+                } else if manual_active {
                     if gps_fix.is_some() {
                         LocationFixState::Fix
                     } else {
@@ -340,6 +342,19 @@ impl SettingsPanel {
                         }
                     });
                 }
+                ui.add_space(S4);
+                let smart_response = ui.checkbox(
+                    &mut profile.settings.location_smart_movement,
+                    RichText::new("Smart movement suppression").size(FS),
+                );
+                if smart_response.changed() {
+                    changed = true;
+                }
+                ui.label(
+                    RichText::new("Suppress unchanged positions until the maximum silence period")
+                        .size(10.0)
+                        .color(theme.text_muted),
+                );
             },
         );
 
@@ -843,7 +858,9 @@ fn active_location_card(
     };
     ui.painter()
         .circle_filled(pos2(rect.left() + 16.0, rect.top() + 16.0), 3.0, dot);
-    let title = if manual {
+    let title = if !location_enabled {
+        "Location disabled"
+    } else if manual {
         "Manual position"
     } else if provider == LocationProviderKind::Unknown {
         location_source_title(selected_mode, native_platform)
@@ -903,7 +920,13 @@ fn active_location_card(
             theme.text_muted,
         );
     }
-    let badge = if active { "FIX" } else { "PAUSED" };
+    let badge = if !location_enabled {
+        "OFF"
+    } else if active {
+        "FIX"
+    } else {
+        "PAUSED"
+    };
     let badge_rect = Rect::from_min_size(
         pos2(rect.right() - 58.0, rect.top() + 10.0),
         vec2(46.0, 18.0),

@@ -14,7 +14,7 @@ use galileo::{
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{error::Error, path::PathBuf, sync::Arc};
 
 #[cfg(target_os = "windows")]
 #[unsafe(no_mangle)]
@@ -24,35 +24,33 @@ pub static NvOptimusEnablement: u32 = 1;
 #[unsafe(no_mangle)]
 pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
 
-fn load_icon() -> IconData {
+fn load_icon() -> Result<IconData, Box<dyn Error>> {
     let icon_bytes = include_bytes!("../assets/felrax_logo.png");
 
-    let image = image::load_from_memory(icon_bytes)
-        .expect("Failed to load icon")
-        .to_rgba8();
+    let image = image::load_from_memory(icon_bytes)?.to_rgba8();
 
     let (width, height) = image.dimensions();
 
-    IconData {
+    Ok(IconData {
         rgba: image.into_raw(),
         width,
         height,
-    }
+    })
 }
 
-fn create_map(tile_cache_dir: PathBuf) -> Map {
+fn create_map(tile_cache_dir: PathBuf) -> Result<Map, Box<dyn Error>> {
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_modifier_checked(tile_cache_dir, Box::new(remove_parameters_modifier))
         .build()
-        .expect("failed to create layer");
+        .map_err(|error| format!("failed to create layer: {error}"))?;
 
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
-    MapBuilder::default()
+    Ok(MapBuilder::default()
         .with_latlon(59.437, 24.7536)
         .with_z_level(8)
         .with_layer(raster_layer)
-        .build()
+        .build())
 }
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
@@ -124,9 +122,9 @@ fn felrax_data_dir() -> PathBuf {
     std::env::temp_dir().join("felrax")
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
-        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug",
+        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,galileo=debug",
     ))
     .init();
 
@@ -140,7 +138,7 @@ fn main() {
     let _ = init_fonts();
 
     let profile_dir = felrax_data_dir();
-    std::fs::create_dir_all(&profile_dir).expect("Failed to create Felrax data directory");
+    std::fs::create_dir_all(&profile_dir)?;
     let cache_path = profile_dir.join("tile_cache");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
@@ -156,13 +154,12 @@ fn main() {
             group_protocol: felrax_core::group::GroupProtocol::Mls,
             group_protocols: felrax_core::group::GroupProtocolConfig::default(),
         },
-    )
-    .expect("Failed to initialize platform");
+    )?;
 
-    let map = create_map(cache_path.clone());
+    let map = create_map(cache_path.clone())?;
 
     let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)
-        .expect("Failed to start Felrax runtime");
+        .map_err(|error| format!("Failed to start Felrax runtime: {error}"))?;
 
     #[cfg(feature = "stress-visual")]
     felrax_core::stress::start_visual_workload(&runtime, true);
@@ -196,7 +193,7 @@ fn main() {
         .with_inner_size(window_size)
         .with_min_inner_size(min_window_size)
         .with_title(window_title)
-        .with_icon(load_icon());
+        .with_icon(load_icon()?);
 
     #[cfg(feature = "android-preview")]
     log::info!(
@@ -296,5 +293,6 @@ fn main() {
             ))
         })
         .init()
-        .expect("Couldn't create desktop window");
+        .map_err(|error| format!("Couldn't create desktop window: {error}"))?;
+    Ok(())
 }

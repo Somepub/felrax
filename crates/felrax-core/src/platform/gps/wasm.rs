@@ -43,7 +43,7 @@ impl WasmGpsManager {
     }
 
     pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
-        let mut settings = self.settings.lock().unwrap();
+        let mut settings = self.settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let interval_ms = interval_ms.max(100) as u64;
         let changed = settings.enabled != enabled || settings.interval_ms != interval_ms;
         settings.enabled = enabled;
@@ -107,7 +107,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
     dispatch_status(LocationFixState::Searching, true);
 
     let last_sent_ms = Rc::new(Cell::new(
-        js_sys::Date::now() - settings.lock().unwrap().interval_ms as f64,
+    js_sys::Date::now() - settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).interval_ms as f64,
     ));
 
     let success_last_sent_ms = last_sent_ms.clone();
@@ -116,7 +116,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
     let success =
         Closure::<dyn FnMut(web_sys::Position)>::new(move |position: web_sys::Position| {
             let (enabled, interval_ms) = {
-                let settings = success_settings.lock().unwrap();
+                let settings = success_settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 (settings.enabled, settings.interval_ms)
             };
 
@@ -168,7 +168,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
             dispatch_status(state, false);
         });
 
-    let interval_ms = settings.lock().unwrap().interval_ms.max(1_000);
+    let interval_ms = settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).interval_ms.max(1_000);
     let options = web_sys::PositionOptions::new();
     options.set_enable_high_accuracy(true);
     options.set_maximum_age(if interval_ms <= 1_000 {
@@ -214,7 +214,7 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
     let resume_last_sent_ms = last_sent_ms.clone();
     let resume = Closure::<dyn FnMut()>::new(move || {
         let (enabled, interval_ms) = {
-            let settings = resume_settings.lock().unwrap();
+            let settings = resume_settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             (settings.enabled, settings.interval_ms)
         };
         if !enabled {

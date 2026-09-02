@@ -6,7 +6,7 @@ use crate::{
     map::{MapController, MapObjectInfo, MapStateHandle},
     network::{
         bus::{NetworkBus, PublishDisposition, PublishUpdateKind},
-        mls_worker::MlsWorker,
+        group_worker::GroupMessageWorker,
     },
     profile::{Identity, load_profile_store},
 };
@@ -105,13 +105,13 @@ fn test_host(
     u64,
     PathBuf,
     Dispatcher,
-    MlsWorker,
+    GroupMessageWorker,
 ) {
     let directory =
         std::env::temp_dir().join(format!("felrax-plugin-test-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(&directory);
     let network = Arc::new(NetworkBus::new());
-    let mls_worker = MlsWorker::start(profile_store.clone(), network.clone());
+    let mls_worker = GroupMessageWorker::start(profile_store.clone(), network.clone()).unwrap();
     let dispatcher = Dispatcher::new(MapController::new(
         profile_store.clone(),
         mls_worker.handle(),

@@ -13,7 +13,7 @@ use eframe::egui::{
 use felrax_core::{
     group::{GroupId, display_group_id},
     network::{
-        mls_worker::MlsWorkerHandle,
+        group_worker::GroupMessageWorkerHandle,
         monitor::{
             NetworkDirection, NetworkEvent, NetworkEventStatus, NetworkIngressSource,
             NetworkMonitor, NetworkMonitorSnapshot, NetworkTotals,
@@ -114,7 +114,7 @@ pub struct NetworkMonitorPanel {
     menu_state: UiStateHandle,
     monitor: NetworkMonitor,
     profile_store: ProfileStoreHandle,
-    mls_worker: MlsWorkerHandle,
+    group_worker: GroupMessageWorkerHandle,
     selected_event: Mutex<Option<u64>>,
     query: Mutex<String>,
     direction_filter: Mutex<DirectionFilter>,
@@ -134,13 +134,13 @@ impl NetworkMonitorPanel {
         menu_state: UiStateHandle,
         monitor: NetworkMonitor,
         profile_store: ProfileStoreHandle,
-        mls_worker: MlsWorkerHandle,
+        group_worker: GroupMessageWorkerHandle,
     ) -> Self {
         Self {
             menu_state,
             monitor,
             profile_store,
-            mls_worker,
+            group_worker,
             selected_event: Mutex::new(None),
             query: Mutex::new(String::new()),
             direction_filter: Mutex::new(DirectionFilter::All),
@@ -173,7 +173,7 @@ impl NetworkMonitorPanel {
             live_snapshot
         };
         let groups = group_names(&self.profile_store);
-        let worker = self.mls_worker.snapshot();
+        let worker = self.group_worker.snapshot();
         let direction = *self.direction_filter.lock();
         let kind = *self.kind_filter.lock();
         let source = *self.source_filter.lock();
@@ -288,11 +288,7 @@ impl NetworkMonitorPanel {
         {
             *cached = Some((frame, self.monitor.snapshot()));
         }
-        cached
-            .as_ref()
-            .expect("frame snapshot initialized")
-            .1
-            .clone()
+        cached.as_ref().map(|(_, snapshot)| snapshot.clone()).unwrap_or_default()
     }
 
     fn show_body(
@@ -609,7 +605,7 @@ impl NetworkMonitorPanel {
             format!(
                 "{}–{} · {} RX · {}",
                 format_event_time(events[0].observed_at_ms),
-                format_event_time(events.last().expect("burst is non-empty").observed_at_ms),
+                format_event_time(events.last().map_or(events[0].observed_at_ms, |event| event.observed_at_ms)),
                 events.len(),
                 format_bytes(bytes)
             ),

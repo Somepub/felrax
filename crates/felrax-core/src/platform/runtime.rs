@@ -5,7 +5,7 @@ use crate::{
     map::MapController,
     network::{
         bus::NetworkBus,
-        mls_worker::{MlsWorker, MlsWorkerHandle},
+        group_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult},
     },
     plugin::PluginHost,
     profile::{ProfileHandle, ProfileStoreHandle},
@@ -59,7 +59,7 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
-    pub mls_worker: MlsWorkerHandle,
+    pub group_worker: GroupMessageWorkerHandle,
     pub plugins: Arc<PluginHost>,
     pub gps: Option<Arc<gps::GpsManager>>,
     pub ipc_namespace: String,
@@ -72,15 +72,15 @@ pub type PlatformContextHandle = Arc<PlatformContext>;
 pub struct PlatformRuntime {
     pub context: PlatformContextHandle,
     pub dispatcher: Dispatcher,
-    pub mls_worker: MlsWorker,
+    pub group_worker: GroupMessageWorker,
     pub(crate) history_transients:
-        HashMap<(u8, crate::group::GroupId, String), crate::network::mls_worker::MlsWorkerResult>,
+        HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
 }
 
 static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
 
-pub fn get_platform_context() -> PlatformContextHandle {
-    try_get_platform_context().expect("Platform not initialized")
+pub fn get_platform_context() -> Option<PlatformContextHandle> {
+    try_get_platform_context()
 }
 
 pub fn try_get_platform_context() -> Option<PlatformContextHandle> {
@@ -118,11 +118,11 @@ fn init_platform_with_store(
 ) -> Result<PlatformRuntime, String> {
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
-    let mls_worker = MlsWorker::start(profile_store.clone(), network.clone());
+    let group_worker = GroupMessageWorker::start(profile_store.clone(), network.clone())?;
 
     let controller = MapController::new_with_last_known_location(
         profile_store.clone(),
-        mls_worker.handle(),
+        group_worker.handle(),
         last_known_location,
     );
     let dispatcher = Dispatcher::new(controller);
@@ -152,7 +152,7 @@ fn init_platform_with_store(
         profile_store,
         profile,
         network: network.clone(),
-        mls_worker: mls_worker.handle(),
+        group_worker: group_worker.handle(),
         plugins: plugins.clone(),
         gps,
         ipc_namespace: config.ipc_namespace.clone(),
@@ -176,7 +176,7 @@ fn init_platform_with_store(
     Ok(PlatformRuntime {
         context,
         dispatcher,
-        mls_worker,
+        group_worker,
         history_transients: HashMap::new(),
     })
 }

@@ -183,7 +183,10 @@ impl AndroidImeEditable {
                 },
             )?);
         } else {
-            let id = state.connection.as_ref().unwrap().id();
+            let Some(connection) = state.connection.as_ref() else {
+                return Err(anyhow::anyhow!("IME connection disappeared"));
+            };
+            let id = connection.id();
             state.context.view.activate(id)?;
         }
 

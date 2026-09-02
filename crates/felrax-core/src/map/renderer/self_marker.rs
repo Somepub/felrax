@@ -12,7 +12,6 @@ use galileo::{
 };
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
-    geo::{Crs, NewGeoPoint, impls::GeoPoint2d},
     geometry::Geom,
 };
 use std::sync::{
@@ -71,12 +70,7 @@ impl SelfMarkerRenderer {
         self.heading_idx
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
-        let projected = Crs::EPSG3857
-            .get_projection::<GeoPoint2d, Point2>()
-            .and_then(|projection| projection.project(&GeoPoint2d::latlon(lat, lon)))
-            .expect("failed to project lat/lon to map projection");
-
-        let geom = Geom::Point(Point2::new(projected.x(), projected.y()));
+        let geom = Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon));
 
         let mut layer = layer.write();
 

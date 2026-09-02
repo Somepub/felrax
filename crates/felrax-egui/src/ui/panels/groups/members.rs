@@ -491,7 +491,7 @@ pub(super) fn member_row(
         if retry_response.clicked()
             && felrax_core::time::now_ts().seconds.max(0) as u64
                 >= felrax_core::group::discovery::outbound_invite_retry_at(
-                    invite_id.unwrap(),
+                    invite_id.unwrap_or_default(),
                     felrax_core::time::now_ts().seconds.max(0) as u64,
                 )
                 .unwrap_or(u64::MAX)

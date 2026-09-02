@@ -22,10 +22,16 @@ pub fn handle_client<R, W>(
     let (tx, rx) = bounded::<Vec<u8>>(HOST_WRITE_QUEUE_CAPACITY);
     let plugin_sessions = Arc::new(Mutex::new(Vec::new()));
     let alive = Arc::new(AtomicBool::new(true));
-    let writer_handle = thread::Builder::new()
+    let writer_handle = match thread::Builder::new()
         .name(format!("ipc-host-writer-{}", client_id))
         .spawn(move || host_write_loop(client_id, writer, rx))
-        .expect("failed to spawn host writer");
+    {
+        Ok(handle) => handle,
+        Err(error) => {
+            log::error!("failed to spawn host writer for client {client_id}: {error}");
+            return;
+        }
+    };
     host_read_loop(
         client_id,
         reader,
@@ -36,7 +42,7 @@ pub fn handle_client<R, W>(
         expected_disconnect,
     );
     alive.store(false, Ordering::Release);
-    for session_id in plugin_sessions.lock().unwrap().drain(..) {
+    for session_id in plugin_sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..) {
         plugins.disconnect(session_id);
     }
     let _ = writer_handle.join();
@@ -76,9 +82,9 @@ fn host_read_loop<R: Read>(
                 let mut new_session = None;
                 if let Ok(parsed) = serde_json::from_slice::<PluginResponseEnvelope>(&response)
                     && let Some(session_id) = parsed.session_id
-                    && !plugin_sessions.lock().unwrap().contains(&session_id)
+                    && !plugin_sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&session_id)
                 {
-                    plugin_sessions.lock().unwrap().push(session_id);
+                    plugin_sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(session_id);
                     new_session = Some(session_id);
                 }
                 if let Some(session_id) = new_session {
@@ -105,7 +111,7 @@ fn start_event_pump(
     tx: Sender<Vec<u8>>,
     alive: Arc<AtomicBool>,
 ) {
-    thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name(format!("ipc-host-plugin-events-{session_id}"))
         .spawn(move || {
             while alive.load(Ordering::Acquire) && plugins.has_session(session_id) {
@@ -121,7 +127,9 @@ fn start_event_pump(
                 }
             }
         })
-        .expect("failed to spawn ipc-host-plugin-events");
+    {
+        log::error!("failed to spawn ipc-host-plugin-events for session {session_id}: {error}");
+    }
 }
 
 fn host_write_loop<W: Write>(

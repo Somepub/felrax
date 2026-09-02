@@ -7,7 +7,7 @@ use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, v
 use felrax_core::{
     map::MapStateHandle,
     network::{
-        mls_worker::MlsWorkerHandle,
+        group_worker::GroupMessageWorkerHandle,
         monitor::{NetworkMonitor, NetworkTotals},
     },
     platform::gps::LocationStatus,
@@ -228,7 +228,7 @@ pub struct PowerProfilerPanel {
     menu_state: UiStateHandle,
     runtime: UiRuntime,
     monitor: NetworkMonitor,
-    mls_worker: MlsWorkerHandle,
+    group_worker: GroupMessageWorkerHandle,
     map_state: MapStateHandle,
     resources: Mutex<ResourceSampler>,
     previous_network: Mutex<Option<(Instant, NetworkTotals)>>,
@@ -251,14 +251,14 @@ impl PowerProfilerPanel {
         menu_state: UiStateHandle,
         runtime: UiRuntime,
         monitor: NetworkMonitor,
-        mls_worker: MlsWorkerHandle,
+        group_worker: GroupMessageWorkerHandle,
         map_state: MapStateHandle,
     ) -> Self {
         Self {
             menu_state,
             runtime,
             monitor,
-            mls_worker,
+            group_worker,
             map_state,
             resources: Mutex::new(ResourceSampler::default()),
             previous_network: Mutex::new(None),
@@ -391,7 +391,7 @@ impl PowerProfilerPanel {
         *previous_calibration_key = Some(calibration_key);
 
         let runtime = self.runtime.snapshot();
-        let worker = self.mls_worker.snapshot();
+        let worker = self.group_worker.snapshot();
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

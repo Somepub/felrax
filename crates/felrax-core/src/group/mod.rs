@@ -20,8 +20,24 @@ impl GroupProtocol {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Mls => "MLS",
-            Self::StaticGroupKey => "Static group key",
-            Self::TransportOnly => "Transport only",
+            Self::StaticGroupKey => "Shared key (AES-128-GCM)",
+            Self::TransportOnly => "Transport passthrough",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Mls => "Ordered ratcheting group encryption",
+            Self::StaticGroupKey => "Independent packets with one shared group key",
+            Self::TransportOnly => "No Felrax group encryption; transport handles security",
+        }
+    }
+
+    pub const fn compact_label(self) -> &'static str {
+        match self {
+            Self::Mls => "MLS",
+            Self::StaticGroupKey => "AES-GCM",
+            Self::TransportOnly => "Transport",
         }
     }
 }

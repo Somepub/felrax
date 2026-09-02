@@ -7,7 +7,7 @@ use crate::{
 use crossbeam_channel::Sender;
 
 #[derive(Debug, Clone)]
-pub struct DecodedMlsApplication {
+pub struct DecodedGroupApplication {
     pub envelope: Envelope,
     pub group_id: GroupId,
     pub group_name: String,
@@ -21,10 +21,11 @@ pub struct DecodedMlsApplication {
 }
 
 #[derive(Debug)]
-pub enum MlsWorkerResult {
-    Application(DecodedMlsApplication),
+pub enum GroupMessageWorkerResult {
+    Application(DecodedGroupApplication),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
+    PliCompleted { group_id: GroupId, success: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -35,7 +36,7 @@ pub struct OutboundObjectUpdate {
 }
 
 #[derive(Debug, Clone)]
-pub struct OutboundMlsMessage {
+pub struct OutboundGroupMessage {
     pub group_id: GroupId,
     pub group_name: String,
     pub protocol: GroupProtocol,
@@ -45,20 +46,21 @@ pub struct OutboundMlsMessage {
     pub policy: PublishPolicy,
     pub publication: Option<PublishObserver>,
     pub object_id: Option<String>,
+    pub is_pli: bool,
 }
 
-pub(super) enum MlsWorkerJob {
+pub(super) enum GroupWorkerJob {
     Inbound {
         envelope: Envelope,
         source: NetworkIngressSource,
     },
-    Outbound(Vec<OutboundMlsMessage>),
+    Outbound(Vec<OutboundGroupMessage>),
     Barrier(Sender<()>),
     Stop(Sender<()>),
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct MlsWorkerSnapshot {
+pub struct GroupMessageWorkerSnapshot {
     pub queued: usize,
     pub processed: u64,
     pub failed: u64,

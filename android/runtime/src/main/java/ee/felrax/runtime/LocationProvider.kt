@@ -298,6 +298,7 @@ object LocationProvider : LocationListener {
             if (fireLastKnown && !dutyCycled) {
                 locationManager
                     ?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?.takeIf { isFreshLastKnown(it) }
                     ?.let { handleLocation(it, allowBeforeRequest = true) }
             }
             Log.i(
@@ -340,6 +341,7 @@ object LocationProvider : LocationListener {
             if (fireLastKnown && !dutyCycled) {
                 locationManager
                     ?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                    ?.takeIf { isFreshLastKnown(it) }
                     ?.let { handleLocation(it, allowBeforeRequest = true) }
             }
             Log.i(
@@ -478,6 +480,7 @@ object LocationProvider : LocationListener {
                     "ee.felrax.android",
                     "Location callback watchdog expired provider=$provider ageMs=$age; re-registering"
                 )
+                nativeOnGnssStatus(providerCode(provider), 1, 0, 0, true)
                 reRegisterContinuousProvider(provider, generation)
             } else {
                 scheduleProviderWatchdog(provider, generation)
@@ -515,6 +518,26 @@ object LocationProvider : LocationListener {
 
     private fun providerCode(provider: String): Int =
         if (provider == LocationManager.GPS_PROVIDER) 1 else 2
+
+    private fun isFreshLastKnown(location: Location): Boolean {
+        val elapsedNs = location.elapsedRealtimeNanos
+        if (elapsedNs <= 0L) {
+            Log.d("ee.felrax.android", "Ignoring last-known $location without elapsed realtime")
+            return false
+        }
+        val ageMs = ((SystemClock.elapsedRealtimeNanos() - elapsedNs) / 1_000_000L)
+            .coerceAtLeast(0L)
+        val maxAgeMs = maxOf(30_000L, intervalMs * 2L)
+        if (ageMs > maxAgeMs) {
+            Log.d(
+                "ee.felrax.android",
+                "Ignoring stale last-known location age=${ageMs}ms max=${maxAgeMs}ms provider=${location.provider}"
+            )
+            return false
+        }
+        Log.d("ee.felrax.android", "Using fresh last-known location age=${ageMs}ms provider=${location.provider}")
+        return true
+    }
 
     @Synchronized
     override fun onLocationChanged(location: Location) {

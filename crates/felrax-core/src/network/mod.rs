@@ -2,12 +2,12 @@ use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Command, Envelope},
     group::GroupId,
-    network::{bus::PublishPolicy, mls_worker::OutboundMlsMessage},
-    platform::{get_platform_context, try_get_platform_context},
+    network::{bus::PublishPolicy, group_worker::OutboundGroupMessage},
+    platform::try_get_platform_context,
     profile::ProfileStoreHandle,
 };
 pub mod bus;
-pub mod mls_worker;
+pub mod group_worker;
 pub mod monitor;
 
 #[derive(Debug, thiserror::Error)]
@@ -39,7 +39,10 @@ pub fn try_publish(env: Envelope) -> bool {
 }
 
 pub fn publish_with_policy(env: Envelope, policy: bus::PublishPolicy) {
-    let ctx = get_platform_context();
+    let Some(ctx) = try_get_platform_context() else {
+        log::debug!("dropping outbound envelope before platform initialization");
+        return;
+    };
     ctx.network.send_envelope_with_policy(env, None, policy);
 }
 
@@ -58,9 +61,12 @@ pub fn publish_group_command(
         (profile.identity.clone(), group.key_epoch, group.protocol)
     };
     let content = EnvelopeBuilder::command(&identity, group_id, 0, command);
-    let queued = get_platform_context()
-        .mls_worker
-        .submit_outbound(vec![OutboundMlsMessage {
+    let Some(ctx) = try_get_platform_context() else {
+        anyhow::bail!("platform is not initialized");
+    };
+    let queued = ctx
+        .group_worker
+        .submit_group_messages(vec![OutboundGroupMessage {
             group_id,
             group_name: profile_store
                 .profile()
@@ -76,9 +82,10 @@ pub fn publish_group_command(
             policy: PublishPolicy::default(),
             publication: None,
             object_id: None,
+            is_pli: false,
         }]);
     if !queued {
-        anyhow::bail!("MLS worker queue is unavailable");
+        anyhow::bail!("group-message worker queue is unavailable");
     }
     Ok(())
 }
@@ -88,7 +95,15 @@ pub fn publish_tracked(
     observer: bus::PublishObserver,
     group_id: GroupId,
 ) -> bus::PublishDisposition {
-    let ctx = get_platform_context();
+    let Some(ctx) = try_get_platform_context() else {
+        observer.update(
+            group_id,
+            bus::PublishUpdateKind::Failed {
+                reason: "platform is not initialized".to_owned(),
+            },
+        );
+        return bus::PublishDisposition::Failed;
+    };
     ctx.network
         .send_envelope_tracked(env, Some((observer, group_id)))
 }
@@ -99,7 +114,15 @@ pub fn publish_tracked_with_policy(
     group_id: GroupId,
     policy: bus::PublishPolicy,
 ) -> bus::PublishDisposition {
-    let ctx = get_platform_context();
+    let Some(ctx) = try_get_platform_context() else {
+        observer.update(
+            group_id,
+            bus::PublishUpdateKind::Failed {
+                reason: "platform is not initialized".to_owned(),
+            },
+        );
+        return bus::PublishDisposition::Failed;
+    };
     ctx.network
         .send_envelope_with_policy(env, Some((observer, group_id)), policy)
 }

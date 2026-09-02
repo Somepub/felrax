@@ -72,7 +72,7 @@ pub fn start_capture(idx: usize, w: u32, h: u32, fps: u32) {
         return;
     }
     if let Some(cam) = DesktopCamera::open(idx, w, h, fps) {
-        *CAM.lock().unwrap() = Some(cam);
+        *CAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cam);
         log::info!("desktop camera {idx} started: {w}x{h} @{fps}fps");
     } else {
         RUNNING.store(false, Ordering::SeqCst);
@@ -82,9 +82,9 @@ pub fn start_capture(idx: usize, w: u32, h: u32, fps: u32) {
 
 pub fn stop_capture() {
     RUNNING.store(false, Ordering::SeqCst);
-    *CAM.lock().unwrap() = None;
+    *CAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
 pub fn grab_frame() -> Option<(u32, u32, Vec<u8>)> {
-    CAM.lock().unwrap().as_ref()?.grab()
+    CAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref()?.grab()
 }

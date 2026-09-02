@@ -309,13 +309,13 @@ impl FelraxUi {
             menu_state.clone(),
             platform.network.monitor(),
             platform.profile_store.clone(),
-            platform.mls_worker.clone(),
+            platform.group_worker.clone(),
         );
         let power_profiler = PowerProfilerPanel::new(
             menu_state.clone(),
             runtime.clone(),
             platform.network.monitor(),
-            platform.mls_worker.clone(),
+            platform.group_worker.clone(),
             map_state_handle.clone(),
         );
 
@@ -920,10 +920,9 @@ impl FelraxUi {
 
 fn encode_base_tile(tile: BaseTile) -> String {
     serde_json::to_value(tile)
-        .expect("BaseTile serialization cannot fail")
-        .as_str()
-        .expect("BaseTile must serialize as a string")
-        .to_owned()
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 fn decode_base_tile(tile: &str) -> Option<BaseTile> {

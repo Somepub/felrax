@@ -67,11 +67,13 @@ pub struct GroupsPanel {
     selected_for_delete: BTreeSet<String>,
     new_group_member_ids: BTreeSet<String>,
     new_group_protocol: GroupProtocol,
+    new_group_protocol_expanded: bool,
     tab: GroupTab,
 }
 
 impl GroupsPanel {
     pub fn new(menu_state: UiStateHandle, profile_store: ProfileStoreHandle) -> Self {
+        let default_protocol = default_group_protocol(&profile_store);
         Self {
             menu_state,
             profile_store,
@@ -81,7 +83,8 @@ impl GroupsPanel {
             delete_mode: false,
             selected_for_delete: BTreeSet::new(),
             new_group_member_ids: BTreeSet::new(),
-            new_group_protocol: GroupProtocol::Mls,
+            new_group_protocol: default_protocol,
+            new_group_protocol_expanded: false,
             tab: GroupTab::List,
         }
     }
@@ -448,14 +451,32 @@ impl GroupsPanel {
             );
 
             ui.add_space(S16);
-            ui.label(RichText::new("PROTOCOL").size(F10).color(theme.text_muted));
-            ui.horizontal(|ui| {
-                for protocol in [GroupProtocol::Mls, GroupProtocol::StaticGroupKey, GroupProtocol::TransportOnly] {
-                    if ui.selectable_label(self.new_group_protocol == protocol, protocol.label()).clicked() {
+            ComponentLayout::section_title(ui, theme, "PROTOCOL");
+            ui.add_space(S8);
+            let runtime_default_protocol = default_group_protocol(&self.profile_store);
+            for protocol in [
+                GroupProtocol::Mls,
+                GroupProtocol::StaticGroupKey,
+                GroupProtocol::TransportOnly,
+            ] {
+                let selected = self.new_group_protocol == protocol;
+                if protocol_option_card(
+                    ui,
+                    theme,
+                    protocol,
+                    runtime_default_protocol,
+                    selected,
+                    selected && self.new_group_protocol_expanded,
+                ) {
+                    if selected {
+                        self.new_group_protocol_expanded = !self.new_group_protocol_expanded;
+                    } else {
                         self.new_group_protocol = protocol;
+                        self.new_group_protocol_expanded = true;
                     }
                 }
-            });
+                ui.add_space(S8);
+            }
 
             ui.add_space(S10);
             ComponentLayout::section_title(ui, theme, "ADD MEMBERS (OPTIONAL)");
@@ -525,7 +546,8 @@ impl GroupsPanel {
                     drop(profile);
                     return;
                 }
-                let group_id = match groups.add_with_protocol(&trimmed, stored_identity, self.new_group_protocol) {
+                let protocol = self.new_group_protocol;
+                let group_id = match groups.add_with_protocol(&trimmed, stored_identity, protocol) {
                     Ok(group_id) => group_id,
                     Err(error) => {
                         self.join_error = Some(format!("Unable to create group: {error}"));
@@ -533,7 +555,7 @@ impl GroupsPanel {
                     }
                 };
 
-                if self.new_group_protocol == GroupProtocol::Mls {
+                if protocol == GroupProtocol::Mls {
                     for device in selected_devices {
                         felrax_core::group::discovery::begin_key_package_request(
                             stored_identity,
@@ -764,6 +786,151 @@ impl GroupsPanel {
             finish_group_changes(&self.profile_store, hosted_groups_before);
         }
     }
+}
+
+fn default_group_protocol(profile_store: &ProfileStoreHandle) -> GroupProtocol {
+    if let Some(context) = felrax_core::platform::try_get_platform_context() {
+        return context.plugins.default_group_protocol();
+    }
+    if profile_store.is_hosted_view() {
+        GroupProtocol::StaticGroupKey
+    } else {
+        GroupProtocol::Mls
+    }
+}
+
+fn protocol_option_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    protocol: GroupProtocol,
+    default_protocol: GroupProtocol,
+    selected: bool,
+    expanded: bool,
+) -> bool {
+    let height = if expanded { 96.0 } else { 64.0 };
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), height),
+        Sense::click(),
+    );
+    let fill = if selected {
+        theme.group_row_active
+    } else if response.hovered() {
+        theme.card_hover
+    } else {
+        theme.card
+    };
+    let border = if selected {
+        theme.accent_green
+    } else {
+        theme.primary_soft
+    };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(if selected { 1.5 } else { SW }, border),
+        StrokeKind::Inside,
+    );
+
+    let (title, subtitle, details, use_case, badge) = match protocol {
+        GroupProtocol::Mls => (
+            "MLS",
+            "Ordered keys with rotation",
+            "Ordered group encryption with key rotation.",
+            if default_protocol == GroupProtocol::Mls {
+                "Default for this native runtime."
+            } else {
+                "Best for reliable networks."
+            },
+            "MLS",
+        ),
+        GroupProtocol::StaticGroupKey => (
+            "Static group key",
+            "Independent AES-128-GCM packets",
+            "Each packet decrypts independently.",
+            if default_protocol == GroupProtocol::StaticGroupKey {
+                "Default for this WebView runtime."
+            } else {
+                "Best for intermittent networks."
+            },
+            "AES-GCM",
+        ),
+        GroupProtocol::TransportOnly => (
+            "Transport only",
+            "Encryption handled by transport",
+            "Felrax adds no group encryption or key state.",
+            "Use when the transport supplies security.",
+            "TRANSPORT",
+        ),
+    };
+    let text_color = if selected {
+        theme.accent_green
+    } else {
+        theme.text
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 10.0),
+        Align2::LEFT_TOP,
+        title,
+        FontId::proportional(FM),
+        text_color,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 34.0),
+        Align2::LEFT_TOP,
+        subtitle,
+        FontId::proportional(F9),
+        theme.text_muted,
+    );
+
+    let badge_rect = Rect::from_min_size(
+        pos2(rect.right() - 64.0, rect.top() + 10.0),
+        vec2(44.0, 18.0),
+    );
+    ui.painter().rect(
+        badge_rect,
+        8.0,
+        if selected { theme.primary_soft } else { theme.secondary },
+        Stroke::new(SW, theme.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        badge_rect.center(),
+        Align2::CENTER_CENTER,
+        badge,
+        FontId::proportional(8.0),
+        text_color,
+    );
+    ComponentIcons::paint(
+        ui,
+        pos2(rect.right() - 14.0, rect.top() + 19.0),
+        if expanded {
+            UiIcon::CaretDown
+        } else {
+            UiIcon::CaretRight
+        },
+        theme.text_muted,
+        12.0,
+    );
+
+    if expanded {
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 55.0),
+            Align2::LEFT_TOP,
+            details,
+            FontId::proportional(F9),
+            theme.text,
+        );
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 73.0),
+            Align2::LEFT_TOP,
+            use_case,
+            FontId::proportional(F9),
+            theme.text_muted,
+        );
+    }
+
+    response.clicked()
 }
 
 fn finish_group_changes(profile_store: &ProfileStoreHandle, before: Option<Groups>) {

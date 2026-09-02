@@ -3,7 +3,7 @@ use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
 use crate::map::{ControllerResult, MapError, PliFreshness};
-use crate::network::mls_worker::MlsWorkerResult;
+use crate::network::group_worker::GroupMessageWorkerResult;
 use crate::time::now_ts;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
@@ -41,14 +41,14 @@ pub(crate) fn process_runtime_once(
     shared: &RuntimeShared,
 ) {
     platform.context.plugins.maintain();
-    platform.mls_worker.pump();
+    platform.group_worker.pump();
     let network_remaining = drain_network_into_dispatcher(platform);
     let mls_results_remaining = drain_mls_results_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
     platform.dispatcher.flush_local_store();
     platform.context.network.finish_replay_if_idle(
         !platform.context.network.has_inbound()
-            && !platform.mls_worker.has_results()
+            && !platform.group_worker.has_results()
             && !platform.dispatcher.has_queued(),
     );
 
@@ -187,7 +187,7 @@ pub(crate) fn process_runtime_once(
 
     if network_remaining
         || mls_results_remaining
-        || platform.mls_worker.has_results()
+        || platform.group_worker.has_results()
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
         || platform.dispatcher.pli_send_due()
@@ -234,7 +234,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             continue;
         }
         if matches!(env.body, Some(Body::Discovery(_))) {
-            platform.mls_worker.barrier();
+            platform.group_worker.barrier();
             match platform.dispatcher.process_network_control(env) {
                 Ok(result) if result.ui_changed || result.map_changed => {
                     dispatcher.dispatch(DispatcherEvent::ProfileChanged);
@@ -245,7 +245,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             break;
         }
         if matches!(env.body, Some(Body::Mls(_) | Body::StaticGroup(_) | Body::Transport(_))) {
-            if !platform.mls_worker.handle().submit_inbound(env, source) {
+            if !platform.group_worker.handle().submit_inbound(env, source) {
                 log::error!("Runtime failed to queue inbound MLS message");
             }
             continue;
@@ -274,7 +274,7 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let history_active = platform.context.network.replay_status().active;
     let mut results = Vec::with_capacity(MLS_RESULT_DRAIN_BUDGET);
     for _ in 0..MLS_RESULT_DRAIN_BUDGET {
-        let Some(result) = platform.mls_worker.try_recv() else {
+        let Some(result) = platform.group_worker.try_recv() else {
             break;
         };
         results.push(Some(result));
@@ -283,7 +283,7 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let mut latest_transient = HashMap::new();
     let mut coalesced = 0;
     for index in 0..results.len() {
-        let Some(MlsWorkerResult::Application(application)) = results[index].as_ref() else {
+        let Some(GroupMessageWorkerResult::Application(application)) = results[index].as_ref() else {
             continue;
         };
         if application.source == crate::network::monitor::NetworkIngressSource::History
@@ -357,19 +357,22 @@ fn drain_mls_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 
     for result in results.into_iter().flatten() {
         let event = match result {
-            MlsWorkerResult::Application(application) => {
+            GroupMessageWorkerResult::Application(application) => {
                 DispatcherEvent::MlsApplication(application)
             }
-            MlsWorkerResult::ProfileChanged => DispatcherEvent::ProfileChanged,
-            MlsWorkerResult::OutboundCompleted(updates) => {
+            GroupMessageWorkerResult::ProfileChanged => DispatcherEvent::ProfileChanged,
+            GroupMessageWorkerResult::OutboundCompleted(updates) => {
                 DispatcherEvent::OutboundCompleted(updates)
+            }
+            GroupMessageWorkerResult::PliCompleted { group_id, success } => {
+                DispatcherEvent::PliCompleted { group_id, success }
             }
         };
         if !dispatcher.dispatch(event) {
-            log::error!("Runtime failed to queue MLS worker result");
+            log::error!("Runtime failed to queue group-message worker result");
         }
     }
-    platform.mls_worker.has_results()
+    platform.group_worker.has_results()
 }
 
 fn should_dispatch_network(

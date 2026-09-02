@@ -25,7 +25,7 @@ use crate::{
     envelope::builder::compact_feature,
     felrax_message::{AddFeature, Feature, feature::Geom},
     map::FeatureInput,
-    network::mls_worker::DecodedMlsApplication,
+    network::group_worker::DecodedGroupApplication,
     runtime::RuntimeHandle,
 };
 
@@ -148,7 +148,7 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                         }),
                     };
                     dispatcher.dispatch(DispatcherEvent::MlsApplication(
-                        DecodedMlsApplication {
+                        DecodedGroupApplication {
                             envelope: EnvelopeBuilder::mls(
                                 group_id,
                                 MlsMessageKind::MlsApplication,
@@ -408,7 +408,9 @@ fn history_scenario(count: usize, seed: u64) -> StressScenarioReport {
         };
         let encoded = stored.encode_to_vec();
         bytes = bytes.saturating_add(encoded.len() as u64);
-        let decoded_item = StoredEnvelope::decode(encoded.as_slice()).expect("stress protobuf");
+        let Ok(decoded_item) = StoredEnvelope::decode(encoded.as_slice()) else {
+            continue;
+        };
         if let Some(Envelope {
             body: Some(Body::Mls(payload)),
             ..

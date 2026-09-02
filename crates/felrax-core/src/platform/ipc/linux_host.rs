@@ -19,7 +19,7 @@ pub fn run_host_ipc(plugins: Arc<PluginHost>, endpoint: &str) -> io::Result<()> 
                 let reader = SocketStream::new(stream.try_clone()?);
                 let writer = SocketStream::new(stream);
                 let plugins = plugins.clone();
-                thread::Builder::new()
+                if let Err(error) = thread::Builder::new()
                     .name(format!("ipc-host-client-{client_id}"))
                     .spawn(move || {
                         super::host_common::handle_client(
@@ -30,7 +30,9 @@ pub fn run_host_ipc(plugins: Arc<PluginHost>, endpoint: &str) -> io::Result<()> 
                             is_expected_disconnect,
                         )
                     })
-                    .expect("failed to spawn client handler");
+                {
+                    log::error!("failed to spawn IPC client handler {client_id}: {error}");
+                }
             }
             Err(error) => log::warn!("IPC HOST accept error: {}", error),
         }

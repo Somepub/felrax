@@ -285,10 +285,8 @@ fn plugins_root() -> PathBuf {
                 manifest_dir
                     .parent()
                     .and_then(|p| p.parent())
-                    .expect("failed to locate workspace root from CARGO_MANIFEST_DIR")
-                    .join("desktop")
-                    .join(".dev")
-                    .join("plugins")
+                    .map(|root| root.join("desktop").join(".dev").join("plugins"))
+                    .unwrap_or_else(|| manifest_dir.join("desktop").join(".dev").join("plugins"))
             })
     }
 

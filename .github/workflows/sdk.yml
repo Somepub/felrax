@@ -1,0 +1,183 @@
+name: Felrax SDK CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+      - feature/icp_wasm_integration
+      - "beta/**"
+      - "rc/**"
+    tags:
+      - "*.*.*-beta*"
+      - "*.*.*-rc*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build-sdk:
+    name: Build npm, Maven, Linux and Windows SDKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          # Required only while the Galileo submodule is private. Restrict it to
+          # read-only Contents access for the Felrax and Galileo repositories.
+          token: ${{ secrets.FELRAX_CI_TOKEN || github.token }}
+
+      - name: Select SDK version
+        id: version
+        shell: bash
+        run: |
+          workspace_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\([^"]*\)"/\1/p;}' Cargo.toml | head -n 1)"
+          if [[ -z "${workspace_version}" ]]; then
+            echo "Unable to read workspace.package.version from Cargo.toml" >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(beta|rc)[0-9A-Za-z.-]*$ ]]; then
+              echo "Unsupported prerelease tag: ${GITHUB_REF_NAME}" >&2
+              exit 1
+            fi
+            if [[ "${version}" != "${workspace_version}" ]]; then
+              echo "Tag ${version} does not match workspace version ${workspace_version}" >&2
+              echo "Run 'felrax release prepare ${version}' before creating the tag." >&2
+              exit 1
+            fi
+          elif [[ "${GITHUB_REF_NAME}" == "main" || "${GITHUB_REF_NAME}" == "master" ]]; then
+            if [[ "${workspace_version}" == *-* ]]; then
+              version="${workspace_version}.${GITHUB_RUN_NUMBER}"
+            else
+              version="${workspace_version}-ci.${GITHUB_RUN_NUMBER}"
+            fi
+          else
+            if [[ "${workspace_version}" == *-* ]]; then
+              version="${workspace_version}.ci.${GITHUB_RUN_NUMBER}"
+            else
+              version="${workspace_version}-ci.${GITHUB_RUN_NUMBER}"
+            fi
+          fi
+
+          echo "FELRAX_VERSION=${version}" >> "${GITHUB_ENV}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "Building Felrax SDK ${version}"
+
+      - name: Install Rust 1.96 and build targets
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+          rustup target add \
+            wasm32-unknown-unknown \
+            aarch64-linux-android \
+            x86_64-pc-windows-msvc
+          rustup component add llvm-tools
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Restore Cargo tools and registry cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/git
+            ~/.cargo/registry
+            ~/.npm
+          key: ubuntu-cargo-tools-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ubuntu-cargo-tools-
+
+      - name: Install native build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential ca-certificates clang cmake curl git \
+            libclang-dev libfontconfig1-dev libssl-dev libsystemd-dev libudev-dev \
+            libwayland-dev libx11-dev libx11-xcb-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+            lld llvm ninja-build pkg-config protobuf-compiler
+
+      - name: Install Felrax build tools
+        shell: bash
+        run: |
+          command -v cargo-ndk >/dev/null || cargo install cargo-ndk --version 4.1.2 --locked
+          command -v cargo-xwin >/dev/null || cargo install cargo-xwin --version 0.23.1 --locked
+          npm install --global yarn@1.22.22
+
+          wasm_bindgen_version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\([^"]*\)"/\1/p;q;}' Cargo.lock)"
+          installed_wasm_bindgen="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)"
+          if [[ "${installed_wasm_bindgen}" != "${wasm_bindgen_version}" ]]; then
+            cargo install wasm-bindgen-cli --version "${wasm_bindgen_version}" --locked
+          fi
+
+      - name: Install Android NDK 30
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;30.0.14904198" >/dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+
+      - name: Build Felrax command
+        shell: bash
+        run: |
+          cargo build --locked --release -p felrax
+          target/release/felrax version check
+
+      - name: Build npm and WASM SDK
+        run: target/release/felrax build npm
+
+      - name: Build Android Maven SDK
+        run: target/release/felrax build android --release
+
+      - name: Build Linux desktop SDK
+        run: >-
+          target/release/felrax build desktop --release --no-canvas
+          --target x86_64-unknown-linux-gnu
+
+      - name: Build Windows desktop SDK
+        run: >-
+          target/release/felrax build desktop --release --no-canvas
+          --target x86_64-pc-windows-msvc
+
+      - name: Collect SDK bundle
+        shell: bash
+        run: bash scripts/ci/collect-artifacts.sh
+
+      - name: Upload SDK dry-run artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-sdk-${{ steps.version.outputs.version }}
+          path: target/felrax-release/
+          if-no-files-found: error
+          retention-days: 30

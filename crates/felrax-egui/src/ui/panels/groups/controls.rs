@@ -77,7 +77,7 @@ pub(super) fn group_row(
     ui.painter().with_clip_rect(name_rect).text(
         pos2(name_rect.left(), name_rect.top() + 30.0),
         Align2::LEFT_CENTER,
-        protocol.label(),
+        protocol.compact_label(),
         FontId::proportional(FS),
         theme.text_muted,
     );

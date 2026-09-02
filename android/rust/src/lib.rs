@@ -399,7 +399,7 @@ fn init_android_logger() {
             .with_max_level(LevelFilter::Debug)
             .with_filter(
                 android_logger::FilterBuilder::new()
-                    .parse("off,felrax_core=debug,felrax_egui=debug,felrax_android=debug")
+                    .parse("off,felrax_core=debug,felrax_egui=debug,felrax_android=debug,galileo=debug")
                     .build(),
             ),
     );

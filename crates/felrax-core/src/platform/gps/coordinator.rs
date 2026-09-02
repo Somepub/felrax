@@ -1,7 +1,6 @@
 use web_time::{Duration, Instant};
 
 const SATELLITE_SIGNAL_TIMEOUT: Duration = Duration::from_secs(90);
-const SATELLITE_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderPreference {
@@ -193,7 +192,7 @@ impl LocationCoordinator {
                     && now.duration_since(self.satellite_signal_since) >= self.satellite_timeout
                     && self.network_available
                 {
-                    self.retry_satellite_at = now + SATELLITE_RETRY;
+                    self.retry_satellite_at = now + self.satellite_timeout;
                     return self.select_at(Some(ProviderChannel::Network), now);
                 }
             }
@@ -318,9 +317,9 @@ mod tests {
             coordinator.tick_at(start + Duration::from_secs(181)),
             Some(ProviderAction::Select(ProviderChannel::Network))
         );
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(240)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(361)), None);
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(241)),
+            coordinator.tick_at(start + Duration::from_secs(362)),
             Some(ProviderAction::Select(ProviderChannel::Satellite))
         );
     }
