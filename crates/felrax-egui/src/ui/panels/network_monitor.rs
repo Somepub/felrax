@@ -288,7 +288,10 @@ impl NetworkMonitorPanel {
         {
             *cached = Some((frame, self.monitor.snapshot()));
         }
-        cached.as_ref().map(|(_, snapshot)| snapshot.clone()).unwrap_or_default()
+        cached
+            .as_ref()
+            .map(|(_, snapshot)| snapshot.clone())
+            .unwrap_or_default()
     }
 
     fn show_body(
@@ -605,7 +608,11 @@ impl NetworkMonitorPanel {
             format!(
                 "{}–{} · {} RX · {}",
                 format_event_time(events[0].observed_at_ms),
-                format_event_time(events.last().map_or(events[0].observed_at_ms, |event| event.observed_at_ms)),
+                format_event_time(
+                    events
+                        .last()
+                        .map_or(events[0].observed_at_ms, |event| event.observed_at_ms)
+                ),
                 events.len(),
                 format_bytes(bytes)
             ),

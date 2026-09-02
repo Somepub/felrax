@@ -67,6 +67,11 @@ const MORE_MENU: &[ToolbarItem] = &[
         icon: UiIcon::Power,
         label: "Power profiler",
     },
+    ToolbarItem {
+        panel: Panel::About,
+        icon: UiIcon::Info,
+        label: "About Felrax",
+    },
 ];
 
 pub struct MenuToolbar {

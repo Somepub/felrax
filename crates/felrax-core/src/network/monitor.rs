@@ -40,9 +40,12 @@ pub enum NetworkDirection {
 )]
 pub enum NetworkEventStatus {
     Received,
+    Acknowledged { ok: bool },
     Delivered { transports: usize },
     Queued,
     Coalesced,
+    Deferred { reason: String },
+    Replayed,
     Failed,
     Discarded { reason: String },
 }
@@ -249,6 +252,38 @@ impl NetworkMonitor {
             .totals
             .discarded_bytes
             .saturating_add(event.envelope_bytes as u64);
+        state.events[slot] = Arc::new(event);
+        true
+    }
+
+    pub fn mark_deferred(&self, transport_uid: &[u8], reason: impl Into<String>) -> bool {
+        self.update_status(
+            transport_uid,
+            NetworkEventStatus::Deferred {
+                reason: reason.into(),
+            },
+        )
+    }
+
+    pub fn mark_replayed(&self, transport_uid: &[u8]) -> bool {
+        self.update_status(transport_uid, NetworkEventStatus::Replayed)
+    }
+
+    pub fn mark_acknowledged(&self, transport_uid: &[u8], ok: bool) -> bool {
+        self.update_status(transport_uid, NetworkEventStatus::Acknowledged { ok })
+    }
+
+    fn update_status(&self, transport_uid: &[u8], status: NetworkEventStatus) -> bool {
+        let mut state = self.inner.lock();
+        let Some(slot) = state
+            .events
+            .iter()
+            .rposition(|event| event.transport_uid.as_slice() == transport_uid)
+        else {
+            return false;
+        };
+        let mut event = (*state.events[slot]).clone();
+        event.status = status;
         state.events[slot] = Arc::new(event);
         true
     }
