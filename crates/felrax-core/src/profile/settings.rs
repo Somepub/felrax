@@ -244,6 +244,9 @@ pub struct Settings {
     #[serde(default)]
     pub reporting_rate: ReportingRate,
 
+    #[serde(default)]
+    pub location_smart_movement: bool,
+
     #[serde(default = "default_manual_interval")]
     pub manual_interval_seconds: u32,
 
@@ -298,6 +301,7 @@ impl Default for Settings {
             linux_gpsd_address: default_gpsd_address(),
             linux_location_api_url: String::new(),
             reporting_rate: ReportingRate::Default,
+            location_smart_movement: false,
             manual_interval_seconds: 30,
             manual_interval_unit: ManualIntervalUnit::Seconds,
             coordinate_format: CoordinateFormat::DecimalDegrees,
@@ -369,6 +373,9 @@ impl Settings {
 
     pub fn location_max_silence_seconds(&self) -> u64 {
         let interval = self.location_interval_seconds() as u64;
+        if !self.location_smart_movement {
+            return interval;
+        }
         match self.reporting_rate {
             ReportingRate::Realtime => 30,
             ReportingRate::VeryFast => 120,

@@ -75,10 +75,13 @@ fn start_runtime_loop(
         }
 
         if let Some(callback) = callback_for_loop.borrow().as_ref() {
-            web_sys::window()
-                .expect("browser window is unavailable")
-                .request_animation_frame(callback.as_ref().unchecked_ref())
-                .expect("failed to schedule WASM runtime frame");
+            let Some(window) = web_sys::window() else {
+                log::error!("unable to schedule WASM runtime frame: browser window unavailable");
+                return;
+            };
+            if let Err(error) = window.request_animation_frame(callback.as_ref().unchecked_ref()) {
+                log::error!("failed to schedule WASM runtime frame: {error:?}");
+            }
         }
     }) as Box<dyn FnMut()>);
 
@@ -87,14 +90,16 @@ fn start_runtime_loop(
     {
         let callback_ref = callback.borrow();
 
-        let callback = callback_ref
-            .as_ref()
-            .expect("WASM runtime callback was not initialized");
-
-        web_sys::window()
-            .expect("browser window is unavailable")
-            .request_animation_frame(callback.as_ref().unchecked_ref())
-            .expect("failed to start WASM runtime loop");
+        let Some(callback) = callback_ref.as_ref() else {
+            return;
+        };
+        let Some(window) = web_sys::window() else {
+            log::error!("unable to start WASM runtime loop: browser window unavailable");
+            return;
+        };
+        if let Err(error) = window.request_animation_frame(callback.as_ref().unchecked_ref()) {
+            log::error!("failed to start WASM runtime loop: {error:?}");
+        }
     }
 
     std::mem::forget(callback);
@@ -134,7 +139,7 @@ pub async fn start_hosted_map() -> Result<(), JsValue> {
             ipc: false,
             discovery: false,
             ipc_namespace: "default".to_owned(),
-            group_protocol: felrax_core::group::GroupProtocol::Mls,
+            group_protocol: felrax_core::group::GroupProtocol::StaticGroupKey,
             group_protocols: felrax_core::group::GroupProtocolConfig::default(),
             wasm_storage: WasmProfileStorage::Memory,
         },

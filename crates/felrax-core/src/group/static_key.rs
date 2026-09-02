@@ -17,7 +17,9 @@ pub fn generate_key() -> [u8; KEY_LEN] {
 
 pub fn key_id(key: &[u8; KEY_LEN]) -> [u8; KEY_ID_LEN] {
     let digest = Sha256::digest(key);
-    digest[..KEY_ID_LEN].try_into().expect("fixed key ID length")
+    let mut id = [0u8; KEY_ID_LEN];
+    id.copy_from_slice(&digest[..KEY_ID_LEN]);
+    id
 }
 
 pub fn encrypt(
@@ -30,7 +32,8 @@ pub fn encrypt(
     let sender_device_id = sender_device_id.into();
     let mut nonce = [0; NONCE_LEN];
     rand::rng().fill_bytes(&mut nonce);
-    let cipher = Aes128Gcm::new_from_slice(key).expect("AES-128 key length");
+    let cipher = Aes128Gcm::new_from_slice(key)
+        .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
     let ciphertext = cipher
         .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad: &aad(group_id, &sender_device_id, sequence, key) })
         .map_err(|_| anyhow::anyhow!("static group encryption failed"))?;
@@ -70,7 +73,8 @@ pub fn decrypt(
         .as_slice()
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid static group nonce"))?;
-    let cipher = Aes128Gcm::new_from_slice(key).expect("AES-128 key length");
+    let cipher = Aes128Gcm::new_from_slice(key)
+        .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
     cipher
         .decrypt(
             Nonce::from_slice(&nonce),
@@ -108,7 +112,8 @@ pub fn wrap_key(
     let wrapping_key = wrapping_key(shared.as_bytes(), group_id, &key_id(key));
     let mut nonce = [0; NONCE_LEN];
     rand::rng().fill_bytes(&mut nonce);
-    let cipher = Aes128Gcm::new_from_slice(&wrapping_key).expect("AES-128 key length");
+    let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
+        .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
     let ciphertext = cipher
         .encrypt(Nonce::from_slice(&nonce), Payload { msg: key, aad: &recipient_device_id })
         .map_err(|_| anyhow::anyhow!("static group key wrapping failed"))?;
@@ -151,7 +156,8 @@ pub fn unwrap_key(
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid static group key ID"))?;
     let wrapping_key = wrapping_key(shared.as_bytes(), group_id, &key_id);
-    let cipher = Aes128Gcm::new_from_slice(&wrapping_key).expect("AES-128 key length");
+    let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
+        .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
     let key = cipher
         .decrypt(Nonce::from_slice(&nonce), Payload { msg: &package.ciphertext, aad: &package.recipient_device_id })
         .map_err(|_| anyhow::anyhow!("static group key unwrap authentication failed"))?;
@@ -185,7 +191,7 @@ fn signing_bytes(group_id: GroupId, payload: &StaticGroupPayload) -> Vec<u8> {
     bytes.extend_from_slice(&group_id.to_be_bytes());
     let mut unsigned = payload.clone();
     unsigned.signature.clear();
-    prost::Message::encode(&unsigned, &mut bytes).expect("in-memory protobuf encoding");
+    bytes.extend_from_slice(&unsigned.encode_to_vec());
     bytes
 }
 
@@ -194,7 +200,7 @@ fn package_signing_bytes(group_id: GroupId, package: &StaticGroupKeyPackage) -> 
     bytes.extend_from_slice(&group_id.to_be_bytes());
     let mut unsigned = package.clone();
     unsigned.signature.clear();
-    unsigned.encode(&mut bytes).expect("in-memory protobuf encoding");
+    bytes.extend_from_slice(&unsigned.encode_to_vec());
     bytes
 }
 
@@ -204,7 +210,10 @@ fn wrapping_key(shared_secret: &[u8; 32], group_id: GroupId, key_id: &[u8; KEY_I
     hasher.update(shared_secret);
     hasher.update(group_id.to_be_bytes());
     hasher.update(key_id);
-    hasher.finalize()[..KEY_LEN].try_into().expect("fixed wrapping key length")
+    let digest = hasher.finalize();
+    let mut key = [0u8; KEY_LEN];
+    key.copy_from_slice(&digest[..KEY_LEN]);
+    key
 }
 
 #[cfg(test)]

@@ -112,6 +112,7 @@ mod android_gps {
     static COORDINATOR: OnceLock<parking_lot::RwLock<Option<Arc<Mutex<LocationCoordinator>>>>> =
         OnceLock::new();
     static TRANSITION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static LAST_STATUS: OnceLock<Mutex<Option<LocationStatus>>> = OnceLock::new();
 
     fn dispatcher() -> &'static parking_lot::RwLock<Option<DispatcherHandle>> {
         DISPATCHER.get_or_init(|| parking_lot::RwLock::new(None))
@@ -123,6 +124,31 @@ mod android_gps {
 
     fn transition_lock() -> &'static Mutex<()> {
         TRANSITION_LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    fn status_changed(status: &LocationStatus) -> bool {
+        let lock = LAST_STATUS.get_or_init(|| Mutex::new(None));
+        let mut previous = lock.lock();
+        let changed = previous.as_ref().is_none_or(|old| {
+            let provider_changed = old.provider != status.provider
+                || old.state != status.state
+                || old.provider_enabled != status.provider_enabled;
+            let satellite_changed = old.satellites_visible != status.satellites_visible
+                || old.satellites_used != status.satellites_used;
+            provider_changed || (satellite_changed && old.updated_at != status.updated_at)
+        });
+        if changed {
+            *previous = Some(status.clone());
+        }
+        changed
+    }
+
+    fn dispatch_status(status: LocationStatus) {
+        if status_changed(&status) {
+            if let Some(dispatcher) = dispatcher().read().clone() {
+                dispatcher.dispatch(DispatcherEvent::LocationStatus(status));
+            }
+        }
     }
 
     pub fn set_dispatcher(dispatcher: DispatcherHandle) {
@@ -179,20 +205,18 @@ mod android_gps {
             .map_err(|e| format!("LocationProvider.configure failed: {e:?}"))?;
             Ok(())
         })?;
-        if let Some(dispatcher) = dispatcher().read().clone() {
-            let provider = selected
-                .map(provider_kind_for_channel)
-                .unwrap_or(LocationProviderKind::Unknown);
-            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                provider,
-                if enabled {
-                    LocationFixState::Searching
-                } else {
-                    LocationFixState::Disabled
-                },
-                enabled && selected.is_some(),
-            )));
-        }
+        let provider = selected
+            .map(provider_kind_for_channel)
+            .unwrap_or(LocationProviderKind::Unknown);
+        dispatch_status(LocationStatus::now(
+            provider,
+            if enabled {
+                LocationFixState::Searching
+            } else {
+                LocationFixState::Disabled
+            },
+            enabled && selected.is_some(),
+        ));
         Ok(())
     }
 
@@ -278,12 +302,12 @@ mod android_gps {
 
         if let Some(dispatcher) = dispatcher().read().clone() {
             dispatcher.dispatch(DispatcherEvent::Gps(location));
-            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                provider_kind(provider),
-                LocationFixState::Fix,
-                true,
-            )));
         }
+        dispatch_status(LocationStatus::now(
+            provider_kind(provider),
+            LocationFixState::Fix,
+            true,
+        ));
         if let Some(coordinator) = coordinator().read().clone() {
             coordinator.lock().observe_fix_age(
                 provider_channel(provider),
@@ -320,9 +344,7 @@ mod android_gps {
         );
         status.satellites_used = used_in_fix.clamp(0, u16::MAX as i32) as u16;
         status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
-        if let Some(dispatcher) = dispatcher().read().clone() {
-            dispatcher.dispatch(DispatcherEvent::LocationStatus(status));
-        }
+        dispatch_status(status);
         if provider == 1 {
             if let Some(coordinator) = coordinator().read().clone() {
                 coordinator.lock().observe_signal(

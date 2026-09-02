@@ -15,7 +15,7 @@ use crate::{
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
-    network::mls_worker::DecodedMlsApplication,
+    network::group_worker::DecodedGroupApplication,
     profile::ProfileHandle,
     text::normalize_feature_text,
     time::now_ts,
@@ -29,7 +29,7 @@ pub trait NetworkApplicationReceiver {
     fn receive_mls_application(
         &mut self,
         map: &mut Map,
-        application: DecodedMlsApplication,
+        application: DecodedGroupApplication,
     ) -> Result<ControllerResult, MapError>;
 }
 
@@ -37,9 +37,9 @@ impl NetworkApplicationReceiver for MapController {
     fn receive_mls_application(
         &mut self,
         map: &mut Map,
-        application: DecodedMlsApplication,
+        application: DecodedGroupApplication,
     ) -> Result<ControllerResult, MapError> {
-        let DecodedMlsApplication {
+        let DecodedGroupApplication {
             envelope: env,
             group_id,
             group_name,
@@ -253,7 +253,10 @@ impl NetworkApplicationReceiver for MapController {
                     }),
                     ts: location.ts,
                 };
-                let pos = location.pos.as_ref().expect("PLI position was constructed");
+                let Some(pos) = location.pos.as_ref() else {
+                    log::warn!("Network PLI ignored: decoded location has no position");
+                    return Ok(ControllerResult::unchanged());
+                };
 
                 let now = now_ts().seconds.max(0) as u64;
                 if PliFreshness::at(location.ts, now) == PliFreshness::Expired {
@@ -429,7 +432,7 @@ impl MapController {
         }
 
         log::warn!(
-            "Dropping raw MLS message={} that bypassed the MLS worker",
+            "Dropping raw group message={} that bypassed the group-message worker",
             short_binary_id(&env.transport_uid)
         );
         Ok(ControllerResult::unchanged())

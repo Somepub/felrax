@@ -3,9 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // existing: protobuf build
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let proto_dir = manifest_dir.join("../../proto");
     let proto_file = proto_dir.join("felrax_message.proto");
     let command_proto_file = proto_dir.join("felrax_command.proto");
@@ -17,7 +17,7 @@ fn main() {
             &[proto_file.clone(), discovery_proto_file.clone()],
             &[proto_dir.clone()],
         )
-        .unwrap();
+        ?;
 
     println!("cargo:rerun-if-changed={}", proto_file.display());
     println!("cargo:rerun-if-changed={}", command_proto_file.display());
@@ -25,7 +25,8 @@ fn main() {
     println!("cargo:rerun-if-changed={}", discovery_proto_file.display());
 
     // new: milsymbol TSV → Rust tables
-    build_milsymbol_tables(&manifest_dir).unwrap();
+    build_milsymbol_tables(&manifest_dir)?;
+    Ok(())
 }
 
 fn build_milsymbol_tables(manifest_dir: &Path) -> anyhow::Result<()> {

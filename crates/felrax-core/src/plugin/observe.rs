@@ -19,7 +19,9 @@ impl PluginHost {
                 let context = operation.context.clone();
                 if matches!(
                     update.kind,
-                    PublishUpdateKind::Dispatched { .. } | PublishUpdateKind::Failed { .. }
+                    PublishUpdateKind::Dispatched { .. }
+                        | PublishUpdateKind::Failed { .. }
+                        | PublishUpdateKind::Expired { .. }
                 ) {
                     operation.pending_groups.remove(&update.group_id);
                 }
@@ -38,6 +40,12 @@ impl PluginHost {
                     group_id,
                     context,
                 },
+                PublishUpdateKind::Retried { .. } => PluginEvent::MapObjectPublishQueued {
+                    operation_id,
+                    object_id,
+                    group_id,
+                    context,
+                },
                 PublishUpdateKind::Dispatched { transports } => {
                     PluginEvent::MapObjectPublishDispatched {
                         operation_id,
@@ -48,6 +56,13 @@ impl PluginHost {
                     }
                 }
                 PublishUpdateKind::Failed { reason } => PluginEvent::MapObjectPublishFailed {
+                    operation_id,
+                    object_id,
+                    group_id,
+                    reason,
+                    context,
+                },
+                PublishUpdateKind::Expired { reason } => PluginEvent::MapObjectPublishFailed {
                     operation_id,
                     object_id,
                     group_id,

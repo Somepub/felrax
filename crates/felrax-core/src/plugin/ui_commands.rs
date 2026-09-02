@@ -22,6 +22,7 @@ impl PluginHost {
         capabilities: &BTreeSet<String>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
+        self.refresh_map_objects();
         let profile = self.profile_store.profile();
         let profile = profile.read();
         let mut groups = profile
@@ -42,10 +43,11 @@ impl PluginHost {
             .cloned()
             .collect::<Vec<_>>();
         map_objects.sort_by(|left, right| left.id.cmp(&right.id));
-        let (location_status, current_gps) = {
+        let (location_status, location_report, current_gps) = {
             let map_state = self.map_state.read();
             (
                 map_state.location_status.read().clone(),
+                map_state.location_report.read().clone(),
                 map_state.current_gps.read().clone(),
             )
         };
@@ -58,6 +60,7 @@ impl PluginHost {
                 settings,
                 map_camera: profile.map_camera,
                 location_status,
+                location_report,
                 current_gps,
                 groups,
                 map_objects,

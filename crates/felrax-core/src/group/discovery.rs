@@ -503,9 +503,10 @@ pub(crate) fn decode_presence_group_ids(presence: &WireGroupPresence) -> Option<
 }
 
 pub(crate) fn member_fingerprint(signing_public_key: &[u8; 32]) -> [u8; 8] {
-    signing_public_key[..8]
-        .try_into()
-        .expect("signing public key prefix is always eight bytes")
+    let mut prefix = [0u8; 8];
+    let prefix_len = signing_public_key.len().min(prefix.len());
+    prefix[..prefix_len].copy_from_slice(&signing_public_key[..prefix_len]);
+    prefix
 }
 
 pub(crate) fn verify_group_presence(

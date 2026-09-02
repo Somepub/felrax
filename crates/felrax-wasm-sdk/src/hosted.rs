@@ -462,7 +462,7 @@ fn group_from_snapshot(
     Group {
         id,
         name: snapshot.name.clone(),
-        protocol: felrax_core::group::GroupProtocol::Mls,
+        protocol: snapshot.protocol,
         key_epoch: snapshot.key_epoch,
         static_group_key: None,
         owner_device_id: snapshot.owner_device_id.clone(),

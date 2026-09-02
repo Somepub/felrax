@@ -19,10 +19,7 @@ pub use controller::{
     NetworkApplicationReceiver,
 };
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
-use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2},
-    geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
-};
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{
     DrawMode, DrawingHandler, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerHandler,
     MarkerLabelSize, MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler,
@@ -70,10 +67,12 @@ pub fn web_mercator_zoom_for_resolution(resolution: f64, dpi_scale: f64) -> f64 
 }
 
 pub fn lat_lon_to_web_mercator(lat: f64, lon: f64) -> Point2 {
-    Crs::EPSG3857
-        .get_projection::<GeoPoint2d, Point2>()
-        .and_then(|projection| projection.project(&GeoPoint2d::latlon(lat, lon)))
-        .expect("failed to project lat/lon to EPSG:3857")
+    const R: f64 = 6_378_137.0;
+    let latitude = lat.clamp(-85.05112878, 85.05112878).to_radians();
+    Point2::new(
+        R * lon.to_radians(),
+        R * (std::f64::consts::FRAC_PI_4 + latitude / 2.0).tan().ln(),
+    )
 }
 
 pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {

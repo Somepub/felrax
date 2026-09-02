@@ -51,6 +51,7 @@ impl GpsReceiver for MapController {
 
         self.map_state.read().set_current_gps_cached(false);
         self.last_known_location.record(&gps);
+        self.map_state.read().location_report.write().last_fix_at = Some(gps.timestamp);
 
         let manual_position_changed = {
             let state = self.map_state.read();
@@ -70,9 +71,22 @@ impl GpsReceiver for MapController {
         }
 
         let envelope_size = if self.pli_report_due(&gps) {
+            let now = now_ts().seconds.max(0) as u64;
+            self.map_state
+                .read()
+                .location_report
+                .write()
+                .last_pli_queued_at = Some(now);
             self.queue_pli(&gps);
             0
         } else {
+            let reason = self.pli_skip_reason(&gps);
+            self.map_state
+                .read()
+                .location_report
+                .write()
+                .last_pli_skip_reason = Some(reason.to_owned());
+            log::debug!("PLI not queued reason={reason}");
             0
         };
 

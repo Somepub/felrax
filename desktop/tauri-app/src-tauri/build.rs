@@ -1,14 +1,16 @@
-use std::{env, fs, path::PathBuf};
+use std::{env, error::Error, fs, path::PathBuf};
 
-fn main() {
+fn main() -> Result<(), Box<dyn Error>> {
     tauri_build::build();
 
-    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    let manifest_dir = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR").ok_or("CARGO_MANIFEST_DIR is not set")?,
+    );
     let repository_root = manifest_dir
         .parent()
         .and_then(|path| path.parent())
         .and_then(|path| path.parent())
-        .expect("Felrax repository root")
+        .ok_or("unable to resolve Felrax repository root")?
         .to_owned();
     let sdk_dir = repository_root.join("crates/felrax-desktop-sdk");
     println!(
@@ -20,16 +22,18 @@ fn main() {
         "cargo:rerun-if-changed={}",
         sdk_dir.join("include").display()
     );
-    let profile = env::var("PROFILE").expect("Cargo profile");
+    let profile = env::var("PROFILE")?;
     let sdk_target = repository_root.join("target").join(&profile);
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    let out_dir = PathBuf::from(
+        env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?,
+    );
     let target_dir = out_dir
         .ancestors()
         .nth(3)
-        .expect("Tauri target directory")
+        .ok_or("unable to resolve Tauri target directory")?
         .to_owned();
     let link_dir = target_dir.join("felrax-sdk-link");
-    fs::create_dir_all(&link_dir).expect("create SDK link directory");
+    fs::create_dir_all(&link_dir)?;
 
     let (library_name, import_name) = if cfg!(target_os = "windows") {
         ("felrax_desktop_sdk.dll", Some("felrax_desktop_sdk.dll.lib"))
@@ -40,26 +44,28 @@ fn main() {
     };
     let library = sdk_target.join(library_name);
     if !library.is_file() {
-        panic!(
+        return Err(format!(
             "Felrax SDK library is missing at {}; run `cargo build -p felrax-desktop-sdk` first",
             library.display()
-        );
+        )
+        .into());
     }
     println!("cargo:rustc-link-search=native={}", link_dir.display());
     println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
     let runtime_library = target_dir.join(library_name);
     if runtime_library != library && !runtime_library.is_file() {
-        fs::copy(&library, runtime_library).expect("stage SDK runtime library");
+        fs::copy(&library, runtime_library)?;
     }
     if let Some(import_name) = import_name {
         let import = sdk_target.join(import_name);
         if !import.is_file() {
-            panic!(
+            return Err(format!(
                 "Felrax SDK import library is missing at {}",
                 import.display()
-            );
+            )
+            .into());
         }
-        fs::copy(import, link_dir.join("felrax_desktop_sdk.lib"))
-            .expect("stage SDK import library");
+        fs::copy(import, link_dir.join("felrax_desktop_sdk.lib"))?;
     }
+    Ok(())
 }

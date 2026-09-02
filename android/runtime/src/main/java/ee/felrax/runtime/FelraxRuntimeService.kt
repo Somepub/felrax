@@ -126,7 +126,11 @@ class FelraxRuntimeService : Service() {
                 ?.takeIf(String::isNotBlank)
             lastGroupProtocol = intent?.getStringExtra(EXTRA_GROUP_PROTOCOL)
                 ?.let(::parseGroupProtocol)
-                ?: FelraxGroupProtocol.MLS
+                ?: if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
+                    FelraxGroupProtocol.MLS
+                } else {
+                    FelraxGroupProtocol.STATIC_GROUP_KEY
+                }
             if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
                 scheduleBackgroundFallback()
             } else {

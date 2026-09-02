@@ -224,10 +224,11 @@ impl ProfileStore {
     pub fn next_sequence(&self) -> u64 {
         let mut state = self.sequence.lock();
         if state.next >= state.reserved_until {
-            state.reserved_until = state
-                .reserved_until
-                .checked_add(SEQUENCE_BLOCK_SIZE)
-                .expect("Felrax sender sequence exhausted");
+            let Some(reserved_until) = state.reserved_until.checked_add(SEQUENCE_BLOCK_SIZE) else {
+                log::error!("Felrax sender sequence exhausted");
+                return u64::MAX;
+            };
+            state.reserved_until = reserved_until;
             self.profile.write().identity.sequence_reservation = state.reserved_until;
             self.save();
         }
@@ -400,9 +401,10 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {
     let next = profile.identity.sequence_reservation.max(1);
-    let reserved_until = next
-        .checked_add(SEQUENCE_BLOCK_SIZE)
-        .expect("Felrax sender sequence exhausted");
+    let reserved_until = next.saturating_add(SEQUENCE_BLOCK_SIZE);
+    if reserved_until == u64::MAX {
+        log::error!("Felrax sender sequence exhausted");
+    }
     profile.identity.sequence_reservation = reserved_until;
     SequenceState {
         next,

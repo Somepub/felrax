@@ -144,7 +144,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
         use crate::{
             envelope::EnvelopeBuilder,
             felrax_message::{WebRtcSignal, WebRtcSignalType},
-            network::{bus::PublishPolicy, mls_worker::OutboundMlsMessage},
+            network::{bus::PublishPolicy, group_worker::OutboundGroupMessage},
         };
         use web_time::{SystemTime, UNIX_EPOCH};
 
@@ -193,7 +193,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 .unwrap_or(crate::group::GroupProtocol::Mls);
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
-            messages.push(OutboundMlsMessage {
+            messages.push(OutboundGroupMessage {
                 group_id: group,
                 group_name: ctx
                     .profile
@@ -209,9 +209,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 policy: PublishPolicy::default(),
                 publication: None,
                 object_id: None,
+                is_pli: false,
             });
         }
-        if !ctx.mls_worker.submit_outbound(messages) {
+        if !ctx.group_worker.submit_group_messages(messages) {
             log::error!("Failed to queue WebRTC signaling MLS batch");
         }
     }));

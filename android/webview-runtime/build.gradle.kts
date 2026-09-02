@@ -80,6 +80,9 @@ val buildWasmCanvas = tasks.register<Exec>("buildWasmCanvas") {
 val bindWasmCanvas = tasks.register<Exec>("bindWasmCanvas") {
     dependsOn(buildWasmCanvas)
     workingDir = repositoryDir
+    doFirst {
+        wasmCrateDir.resolve("pkg").mkdirs()
+    }
     commandLine(
         "wasm-bindgen", wasmTarget.absolutePath, "--target", "web",
         "--out-dir", wasmCrateDir.resolve("pkg").absolutePath,

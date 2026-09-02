@@ -1248,7 +1248,7 @@ fn gradle(directory: &Path) -> Command {
                 permissions.set_mode(mode | 0o755);
 
                 fs::set_permissions(&executable, permissions)
-                    .expect("failed to make gradlew executable");
+                    .with_context(|| format!("failed to make {} executable", executable.display()))?;
             }
         }
 

@@ -7,7 +7,7 @@ use crate::{
         object_info::MapObjectInfoStore,
         pli::PliStateHandle,
     },
-    platform::gps::{GpsStateHandle, LocationStatusHandle},
+    platform::gps::{GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle},
 };
 use egui::ahash::{HashMap, HashMapExt as _, HashSet};
 use galileo_types::cartesian::Point2;
@@ -60,6 +60,7 @@ pub struct MapState {
     pub current_gps: GpsStateHandle,
     pub current_gps_cached: Arc<AtomicBool>,
     pub location_status: LocationStatusHandle,
+    pub location_report: LocationReportStateHandle,
     pub active_streams: HashMap<(GroupId, String), StreamAnnounce>,
     pub pending_iroh_signals: Vec<(GroupId, WebRtcSignal)>,
     pub selected_features: Arc<RwLock<Vec<String>>>,
@@ -85,6 +86,7 @@ impl MapState {
             current_gps: GpsStateHandle::default(),
             current_gps_cached: Arc::new(AtomicBool::new(false)),
             location_status: LocationStatusHandle::default(),
+            location_report: Arc::new(RwLock::new(LocationReportState::default())),
             active_streams: HashMap::new(),
             pending_iroh_signals: Vec::new(),
             selected_features: Arc::new(RwLock::new(Vec::new())),

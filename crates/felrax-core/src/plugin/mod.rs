@@ -773,7 +773,9 @@ impl PluginHost {
                     .then(|| state.objects.values().cloned().collect::<Vec<_>>())
                     .filter(|_| map_objects);
                 let cursor = state.cursor;
-                let session = state.sessions.get_mut(&session_id).unwrap();
+                let Some(session) = state.sessions.get_mut(&session_id) else {
+                    return Err(plugin_error("sessionNotFound", "plugin session does not exist"));
+                };
                 session.groups = groups;
                 session.map_objects = map_objects;
                 if network && session.network_events.is_none() {

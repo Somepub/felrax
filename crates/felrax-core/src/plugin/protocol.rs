@@ -462,6 +462,7 @@ pub struct PluginUiSnapshot {
     pub settings: Settings,
     pub map_camera: Option<MapCamera>,
     pub location_status: crate::platform::gps::LocationStatus,
+    pub location_report: crate::platform::gps::LocationReportState,
     pub current_gps: Option<crate::platform::gps::GpsLocation>,
     pub groups: Vec<PluginGroupSnapshot>,
     pub map_objects: Vec<PluginMapObject>,

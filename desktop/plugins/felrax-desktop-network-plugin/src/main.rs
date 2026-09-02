@@ -258,7 +258,7 @@ fn start_sdk_thread(
     cmd_rx: crossbeam_channel::Receiver<InboundDelivery>,
     priority_rx: crossbeam_channel::Receiver<InboundDelivery>,
     network: NetworkRuntime,
-) {
+) -> anyhow::Result<()> {
     use std::collections::VecDeque;
 
     thread::Builder::new()
@@ -362,7 +362,8 @@ fn start_sdk_thread(
                 }
             }
         })
-        .expect("failed to spawn sdk-thread");
+        .map(|_| ())
+        .map_err(|error| anyhow!("failed to spawn sdk-thread: {error}"))
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -396,7 +397,7 @@ async fn main() -> Result<()> {
     )
     .await
     .context("failed to start shared network runtime")?;
-    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, network.clone());
+    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, network.clone())?;
 
     log::info!("plugin running");
     if let Err(error) = tokio::signal::ctrl_c().await {

@@ -49,7 +49,7 @@ class FelraxWebView @JvmOverloads constructor(
     private var lastServerUrl: String? = null
     private var lastRuntime: FelraxRuntimeHandle? = null
     private var lastStartRuntime = true
-    private var lastGroupProtocol = FelraxGroupProtocol.MLS
+    private var lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
     private val pendingPluginModules = linkedSetOf<String>()
     private var busConnection: FelraxBusConnection? = null
     private var runtimeHandle: FelraxRuntimeHandle? = null
@@ -149,7 +149,7 @@ class FelraxWebView @JvmOverloads constructor(
         serverUrl: String? = null,
         runtime: FelraxRuntimeHandle? = null,
         startRuntime: Boolean = true,
-        groupProtocol: FelraxGroupProtocol = FelraxGroupProtocol.MLS,
+        groupProtocol: FelraxGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY,
     ) {
         if (started) return
         started = true

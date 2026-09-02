@@ -141,9 +141,10 @@ pub fn with_activity<R>(
     f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
 ) -> JniResult<R> {
     with_env(|env| {
-        let activity = JNI
-            .get()
-            .expect("checked by with_env")
+        let Some(jni) = JNI.get() else {
+            return Err("Android JNI context not initialized".to_owned());
+        };
+        let activity = jni
             .read()
             .activity
             .clone()
@@ -159,9 +160,10 @@ pub fn with_context<R>(
     f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
 ) -> JniResult<R> {
     with_env(|env| {
-        let context = JNI
-            .get()
-            .expect("checked by with_env")
+        let Some(jni) = JNI.get() else {
+            return Err("Android JNI context not initialized".to_owned());
+        };
+        let context = jni
             .read()
             .context
             .clone();

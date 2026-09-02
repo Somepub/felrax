@@ -283,7 +283,7 @@ thread_local! {
 
 fn set_last_error(error: impl ToString) {
     let message = CString::new(error.to_string())
-        .unwrap_or_else(|_| CString::new("Felrax runtime error").expect("static string"));
+        .unwrap_or_else(|_| CString::default());
     LAST_ERROR.with(|slot| *slot.borrow_mut() = message);
 }
 
@@ -311,7 +311,7 @@ pub unsafe extern "C" fn felrax_runtime_start(
             ipc_namespace,
             gps,
             transport: None,
-            group_protocol: GroupProtocol::Mls,
+            group_protocol: GroupProtocol::StaticGroupKey,
             group_protocols: GroupProtocolConfig::default(),
         })
     })();

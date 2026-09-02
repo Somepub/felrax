@@ -22,19 +22,32 @@ impl RtpStream {
 
 impl StreamReceiver for RtpStream {
     fn start(self: Box<Self>, nal_tx: Sender<Vec<u8>>, keep_running: Arc<AtomicBool>) {
-        let group: Ipv4Addr = self.multicast_group.parse().expect("bad multicast addr");
+        let group: Ipv4Addr = match self.multicast_group.parse() {
+            Ok(group) => group,
+            Err(error) => {
+                log::error!("invalid RTP multicast address {:?}: {error}", self.multicast_group);
+                return;
+            }
+        };
         let port = self.port;
 
         std::thread::spawn(move || {
-            let socket =
-                Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).expect("socket");
+            let socket = match Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)) {
+                Ok(socket) => socket,
+                Err(error) => {
+                    log::error!("unable to create RTP socket: {error}");
+                    return;
+                }
+            };
             socket.set_reuse_address(true).ok();
-            socket
-                .bind(&SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port).into())
-                .expect("bind");
-            socket
-                .join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)
-                .expect("join");
+            if let Err(error) = socket.bind(&SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port).into()) {
+                log::error!("unable to bind RTP socket on {group}:{port}: {error}");
+                return;
+            }
+            if let Err(error) = socket.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED) {
+                log::error!("unable to join RTP multicast {group}: {error}");
+                return;
+            }
             socket
                 .set_read_timeout(Some(Duration::from_millis(200)))
                 .ok();

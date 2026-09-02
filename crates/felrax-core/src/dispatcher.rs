@@ -5,7 +5,7 @@ use crate::{
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
         NetworkApplicationReceiver, RendererHandle,
     },
-    network::mls_worker::{DecodedMlsApplication, OutboundObjectUpdate},
+    network::group_worker::{DecodedGroupApplication, OutboundObjectUpdate},
     platform::gps::{GpsLocation, LocationStatus},
     profile::ProfileHandle,
 };
@@ -19,9 +19,13 @@ type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
 #[derive(Debug, Clone)]
 pub enum DispatcherEvent {
     NetworkControl(Envelope),
-    MlsApplication(DecodedMlsApplication),
+    MlsApplication(DecodedGroupApplication),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
+    PliCompleted {
+        group_id: crate::group::GroupId,
+        success: bool,
+    },
     Gps(GpsLocation),
     LocationStatus(LocationStatus),
     Input(InputEvent),
@@ -62,7 +66,8 @@ impl DispatcherHandle {
             DispatcherEvent::NetworkControl(_) => &self.network_tx,
             DispatcherEvent::MlsApplication(_)
             | DispatcherEvent::ProfileChanged
-            | DispatcherEvent::OutboundCompleted { .. } => &self.network_tx,
+            | DispatcherEvent::OutboundCompleted(_)
+            | DispatcherEvent::PliCompleted { .. } => &self.network_tx,
             DispatcherEvent::Gps(_)
             | DispatcherEvent::LocationStatus(_)
             | DispatcherEvent::Input(_) => &self.interactive_tx,
@@ -304,6 +309,9 @@ impl Dispatcher {
             }),
             DispatcherEvent::OutboundCompleted(updates) => {
                 Ok(self.controller.observe_outbound_completed(&updates))
+            }
+            DispatcherEvent::PliCompleted { group_id, success } => {
+                Ok(self.controller.observe_pli_completed(group_id, success))
             }
             DispatcherEvent::Input(input) => self.controller.receive_input(map, input),
         }

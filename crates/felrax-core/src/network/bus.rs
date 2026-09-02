@@ -49,8 +49,10 @@ pub enum PublishDisposition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PublishUpdateKind {
     Queued,
+    Retried { attempt: u32 },
     Dispatched { transports: usize },
     Failed { reason: String },
+    Expired { reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +143,7 @@ struct QueuedEnvelope {
     bytes: Vec<u8>,
     snapshot_key: Option<(Vec<u8>, Vec<u8>)>,
     expires_at: u64,
+    attempts: u32,
     tracking: Option<(PublishObserver, GroupId)>,
 }
 
@@ -396,6 +399,8 @@ impl NetworkBus {
                 Ok(()) => notify_dispatched(queued.tracking.take(), 1),
                 Err(TrySendError::Full(bytes)) | Err(TrySendError::Disconnected(bytes)) => {
                     queued.bytes = bytes;
+                    queued.attempts = queued.attempts.saturating_add(1);
+                    notify_retried(queued.tracking.as_ref(), queued.attempts);
                     state.outbox.push_front(queued);
                     break;
                 }
@@ -420,11 +425,15 @@ impl NetworkBus {
                 Ok(()) => notify_dispatched(queued.tracking.take(), 1),
                 Err(TrySendError::Full(bytes)) => {
                     queued.bytes = bytes;
+                    queued.attempts = queued.attempts.saturating_add(1);
+                    notify_retried(queued.tracking.as_ref(), queued.attempts);
                     state.outbox.push_front(queued);
                     break;
                 }
                 Err(TrySendError::Disconnected(bytes)) => {
                     queued.bytes = bytes;
+                    queued.attempts = queued.attempts.saturating_add(1);
+                    notify_retried(queued.tracking.as_ref(), queued.attempts);
                     state.outbox.push_front(queued);
                     state.active.remove(&transport_id);
                     break;
@@ -557,6 +566,7 @@ fn queued_envelope(
         bytes,
         snapshot_key: policy.coalesce_key,
         expires_at: policy.expires_at,
+        attempts: 0,
         tracking,
     }
 }
@@ -568,9 +578,9 @@ fn enqueue_smart(
     remove_expired(outbox);
     let now = now_ts().seconds.max(0) as u64;
     if queued.expires_at != 0 && queued.expires_at < now {
-        notify_failed(
-            queued.tracking.take(),
-            "queued envelope already expired".to_owned(),
+            notify_expired(
+                queued.tracking.take(),
+                "queued envelope already expired".to_owned(),
         );
         return PublishDisposition::Failed;
     }
@@ -604,7 +614,7 @@ fn remove_expired(outbox: &mut VecDeque<QueuedEnvelope>) {
         if item.expires_at == 0 || item.expires_at >= now {
             retained.push_back(item);
         } else {
-            notify_failed(item.tracking, "queued envelope expired".to_owned());
+            notify_expired(item.tracking, "queued envelope expired".to_owned());
         }
     }
     *outbox = retained;
@@ -619,6 +629,18 @@ fn notify_queued(tracking: Option<&(PublishObserver, GroupId)>) {
 fn notify_dispatched(tracking: Option<(PublishObserver, GroupId)>, transports: usize) {
     if let Some((observer, group_id)) = tracking {
         observer.update(group_id, PublishUpdateKind::Dispatched { transports });
+    }
+}
+
+fn notify_retried(tracking: Option<&(PublishObserver, GroupId)>, attempt: u32) {
+    if let Some((observer, group_id)) = tracking {
+        observer.update(*group_id, PublishUpdateKind::Retried { attempt });
+    }
+}
+
+fn notify_expired(tracking: Option<(PublishObserver, GroupId)>, reason: String) {
+    if let Some((observer, group_id)) = tracking {
+        observer.update(group_id, PublishUpdateKind::Expired { reason });
     }
 }
 
@@ -794,5 +816,51 @@ mod tests {
             PublishDisposition::Failed
         );
         assert_eq!(bus.transport_status().pending_envelopes, 1);
+    }
+
+    #[test]
+    fn tracked_outbox_reports_expiry_and_retry_states() {
+        let bus = NetworkBus::new();
+        let (updates_tx, updates_rx) = crossbeam_channel::unbounded();
+        let observer = PublishObserver::new("operation-2", "object-2", updates_tx);
+        let expired = PublishPolicy {
+            coalesce_key: None,
+            expires_at: 1,
+        };
+        assert_eq!(
+            bus.send_envelope_with_policy(
+                mls("expired", 1),
+                Some((observer, 42)),
+                expired,
+            ),
+            PublishDisposition::Failed
+        );
+        assert_eq!(
+            updates_rx.try_iter().map(|update| update.kind).collect::<Vec<_>>(),
+            vec![PublishUpdateKind::Expired {
+                reason: "queued envelope already expired".to_owned()
+            }]
+        );
+
+        let (updates_tx, updates_rx) = crossbeam_channel::unbounded();
+        let observer = PublishObserver::new("operation-3", "object-3", updates_tx);
+        let transport = bus.register_transport(12);
+        for marker in 0..TRANSPORT_CAPACITY {
+            assert!(matches!(
+                bus.send_envelope(mls(&format!("fill-{marker}"), marker as u8)),
+                PublishDisposition::Delivered { .. }
+            ));
+        }
+        assert_eq!(
+            bus.send_envelope_tracked(mls("retry", 255), Some((observer, 42))),
+            PublishDisposition::Queued
+        );
+        assert!(matches!(updates_rx.try_recv().unwrap().kind, PublishUpdateKind::Queued));
+        bus.flush_transport(12);
+        assert!(matches!(
+            updates_rx.try_recv().unwrap().kind,
+            PublishUpdateKind::Retried { attempt: 1 }
+        ));
+        drop(transport);
     }
 }

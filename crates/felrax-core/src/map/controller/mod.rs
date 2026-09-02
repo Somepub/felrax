@@ -26,7 +26,7 @@ use crate::{
     },
     network::{
         bus::{PublishObserver, PublishPolicy, PublishUpdateKind},
-        mls_worker::{MlsWorkerHandle, OutboundMlsMessage, OutboundObjectUpdate},
+        group_worker::{GroupMessageWorkerHandle, OutboundGroupMessage, OutboundObjectUpdate},
         publish,
     },
     platform::gps::{GpsLocation, GpsOrigin, LastKnownLocationStore},
@@ -102,11 +102,12 @@ pub struct MapController {
     pub renderer: RendererHandle,
     pub profile: ProfileHandle,
     profile_store: ProfileStoreHandle,
-    mls_worker: MlsWorkerHandle,
+    group_worker: GroupMessageWorkerHandle,
     last_pli_broadcast_at: Option<u64>,
     last_pli_origin: Option<GpsOrigin>,
     last_pli_location: Option<GpsLocation>,
     pending_pli: BTreeMap<GroupId, GpsLocation>,
+    pli_in_flight: BTreeMap<GroupId, GpsLocation>,
     next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
     local_map_store: LocalMapStore,
@@ -118,15 +119,15 @@ pub struct MapController {
 }
 
 impl MapController {
-    pub fn new(profile_store: ProfileStoreHandle, mls_worker: MlsWorkerHandle) -> Self {
+    pub fn new(profile_store: ProfileStoreHandle, group_worker: GroupMessageWorkerHandle) -> Self {
         let last_known_location =
             LastKnownLocationStore::open(profile_store.data_dir(), profile_store.is_persistent());
-        Self::new_with_last_known_location(profile_store, mls_worker, last_known_location)
+        Self::new_with_last_known_location(profile_store, group_worker, last_known_location)
     }
 
     pub fn new_with_last_known_location(
         profile_store: ProfileStoreHandle,
-        mls_worker: MlsWorkerHandle,
+        group_worker: GroupMessageWorkerHandle,
         last_known_location: LastKnownLocationStore,
     ) -> Self {
         let profile = profile_store.profile();
@@ -137,11 +138,12 @@ impl MapController {
             renderer: RendererHandle::default(),
             profile,
             profile_store,
-            mls_worker,
+            group_worker,
             last_pli_broadcast_at: None,
             last_pli_origin: None,
             last_pli_location: None,
             pending_pli: BTreeMap::new(),
+            pli_in_flight: BTreeMap::new(),
             next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),
             local_map_store,
@@ -224,14 +226,15 @@ impl MapController {
     }
 
     fn pli_report_due(&mut self, location: &GpsLocation) -> bool {
-        if !self.pli_should_report(location) {
-            return false;
-        }
+        self.pli_should_report(location)
+    }
+
+    fn mark_pli_completed(&mut self, location: &GpsLocation) {
         let now = now_ts().seconds.max(0) as u64;
         self.last_pli_broadcast_at = Some(now);
         self.last_pli_origin = Some(location.origin);
         self.last_pli_location = Some(location.clone());
-        true
+        self.map_state.read().location_report.write().last_pli_sent_at = Some(now);
     }
 
     fn pli_should_report(&self, location: &GpsLocation) -> bool {
@@ -278,6 +281,29 @@ impl MapController {
 
     fn pli_refresh_due(&self, location: &GpsLocation) -> bool {
         self.pli_should_report(location)
+    }
+
+    pub(crate) fn pli_skip_reason(&self, location: &GpsLocation) -> &'static str {
+        let profile = self.profile.read();
+        if location.origin != GpsOrigin::Manual && !profile.settings.location_enabled {
+            return "location disabled";
+        }
+        if profile.groups.active_location_groups().is_empty() {
+            return "no active location groups";
+        }
+        let now = now_ts().seconds.max(0) as u64;
+        let interval = profile.settings.location_interval_seconds() as u64;
+        if self.last_pli_origin == Some(location.origin)
+            && self
+                .last_pli_broadcast_at
+                .is_some_and(|last| now.saturating_sub(last) < interval)
+        {
+            return "report interval not reached";
+        }
+        if profile.settings.location_smart_movement {
+            return "movement below threshold";
+        }
+        "waiting for PLI worker"
     }
 
     pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
@@ -420,6 +446,22 @@ impl MapController {
         info: MapObjectInfo,
     ) -> Result<ControllerResult, MapError> {
         let uid = info.object_id.clone();
+        let stale_transient = {
+            let state = self.map_state.read();
+            let objects = state.object_info.read();
+            objects.get(&uid).is_some_and(|existing| {
+                matches!(
+                    (&existing.payload, &info.payload),
+                    (
+                        MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_),
+                        MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_)
+                    )
+                ) && existing.updated_at > info.updated_at
+            })
+        };
+        if stale_transient {
+            return Ok(ControllerResult::unchanged());
+        }
         let render = match &info.payload {
             MapObjectPayload::Feature(feature) => self.renderer.write().render(
                 map,
@@ -667,6 +709,37 @@ impl MapController {
         }
     }
 
+    pub(crate) fn observe_pli_completed(
+        &mut self,
+        group_id: GroupId,
+        success: bool,
+    ) -> ControllerResult {
+        let Some(location) = self.pli_in_flight.remove(&group_id) else {
+            return ControllerResult::unchanged();
+        };
+        if success {
+            self.mark_pli_completed(&location);
+            log::debug!("PLI completed group=\"{}\"", display_group_id(group_id));
+        } else {
+            let now = now_ts().seconds.max(0) as u64;
+            {
+                let map_state = self.map_state.read();
+                let mut report = map_state.location_report.write();
+                report.last_pli_failed_at = Some(now);
+                report.last_pli_error = Some("publish failed".to_owned());
+            }
+            self.pending_pli.insert(group_id, location);
+            self.next_pli_group_send_at = Some(
+                web_time::Instant::now() + web_time::Duration::from_secs(1),
+            );
+            log::warn!("PLI send failed; scheduled retry group=\"{}\"", display_group_id(group_id));
+        }
+        ControllerResult {
+            map_changed: false,
+            ui_changed: true,
+        }
+    }
+
     pub fn queue_pli(&mut self, gps: &GpsLocation) {
         if self.profile_store.is_hosted_view() {
             return;
@@ -699,19 +772,37 @@ impl MapController {
         if self.pending_pli.is_empty() || !self.pli_send_due() {
             return 0;
         }
-        let Some((group, gps)) = self.pending_pli.pop_first() else {
+        let Some((&group, gps)) = self.pending_pli.first_key_value() else {
             self.next_pli_group_send_at = None;
             return 0;
         };
-        let sent = self.broadcast_to(&[group], |identity, group, sequence| {
+        if self.pli_in_flight.contains_key(&group) {
+            self.next_pli_group_send_at = Some(
+                web_time::Instant::now() + PLI_GROUP_SPACING,
+            );
+            return 0;
+        }
+        let (_, queued) = self.broadcast_to_tracked_status_kind(&[group], None, true, |identity, group, sequence| {
             EnvelopeBuilder::pli_command(identity, group, sequence, &gps)
         });
+        if queued {
+            let Some((group, gps)) = self.pending_pli.pop_first() else {
+                self.next_pli_group_send_at = None;
+                return 0;
+            };
+            self.pli_in_flight.insert(group, gps);
+        } else {
+            self.next_pli_group_send_at = Some(
+                web_time::Instant::now() + web_time::Duration::from_secs(1),
+            );
+            return 0;
+        }
         self.next_pli_group_send_at = if self.pending_pli.is_empty() {
             None
         } else {
             Some(web_time::Instant::now() + PLI_GROUP_SPACING)
         };
-        sent
+        0
     }
 
     pub fn broadcast_stream_announce_to(
@@ -771,13 +862,26 @@ impl MapController {
         &self,
         groups: &[GroupId],
         publication: Option<&PublishObserver>,
-        mut build: F,
+        build: F,
     ) -> usize
     where
         F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
     {
+        self.broadcast_to_tracked_status_kind(groups, publication, false, build).0
+    }
+
+    fn broadcast_to_tracked_status_kind<F>(
+        &self,
+        groups: &[GroupId],
+        publication: Option<&PublishObserver>,
+        is_pli: bool,
+        mut build: F,
+    ) -> (usize, bool)
+    where
+        F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
+    {
         if self.profile_store.is_hosted_view() {
-            return 0;
+            return (0, false);
         }
         let profile = self.profile.read();
         let destinations = groups
@@ -805,13 +909,13 @@ impl MapController {
             })
             .collect::<Vec<_>>();
         if outbound.is_empty() {
-            return 0;
+            return (0, false);
         }
         let messages = outbound
             .into_iter()
             .map(
                 |(group_id, group_name, epoch, protocol, summary, object_id, policy, content)| {
-                    OutboundMlsMessage {
+                    OutboundGroupMessage {
                         group_id,
                         group_name,
                         protocol,
@@ -821,26 +925,27 @@ impl MapController {
                         policy,
                         publication: publication.cloned(),
                         object_id,
+                        is_pli,
                     }
                 },
             )
             .collect::<Vec<_>>();
         let queued = messages.len();
-        if self.mls_worker.submit_outbound(messages) {
+        if self.group_worker.submit_group_messages(messages) {
             log::trace!("APP TX queued MLS batch groups={queued}");
-            0
+            (0, true)
         } else {
             if let Some(publication) = publication {
                 for group in groups {
                     publication.update(
                         *group,
                         PublishUpdateKind::Failed {
-                            reason: "MLS worker queue is unavailable".to_owned(),
+                            reason: "group-message worker queue is unavailable".to_owned(),
                         },
                     );
                 }
             }
-            0
+            (0, false)
         }
     }
 
