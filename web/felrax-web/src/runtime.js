@@ -5,8 +5,11 @@ export async function connectRuntime(options = {}) {
   const config = globalThis.FELRAX_CONFIG ?? {};
   const query = new URLSearchParams(globalThis.location?.search ?? "");
   const host = query.get("standalone") === "1" ? null : detectFelraxHost();
-  const wasmModuleUrl = options.wasmUrl ?? config.wasmUrl ??
-    new URL(/* @vite-ignore */ "../wasm/felrax_wasm_sdk.js", import.meta.url).href;
+  const wasmModuleUrl = new URL(
+    options.wasmUrl ?? config.wasmUrl ??
+      new URL(/* @vite-ignore */ "../wasm/felrax_wasm_sdk.js", import.meta.url).href,
+    import.meta.url,
+  ).href;
   const wasm = await import(/* @vite-ignore */ wasmModuleUrl);
   const wasmBinaryUrl = new URL("felrax_wasm_sdk_bg.wasm", wasmModuleUrl).href;
   await wasm.default({ module_or_path: wasmBinaryUrl });
