@@ -12,6 +12,8 @@ node_modules
 web/*/dist
 android/tools
 *.aar
+*.so
+*.dll
 profile.enc
 map-objects.encfx
 stress-artifacts/
