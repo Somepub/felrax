@@ -39,7 +39,7 @@ impl MapWidget {
 
 impl MapWidgetLayout {
     pub fn current(ctx: &Context) -> Self {
-        if cfg!(any(target_os = "android", feature = "android-preview")) {
+        if felrax_core::platform::ui_profile::compact_ui() {
             let content = ctx.content_rect();
             if content.height() > content.width() {
                 Self::AndroidPortrait

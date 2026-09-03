@@ -64,6 +64,14 @@ impl Identity {
         &self.uid
     }
 
+    pub fn mls_storage_group_count(&self) -> usize {
+        self.mls_storage.group_state_count()
+    }
+
+    pub fn mls_storage_epoch_count(&self) -> usize {
+        self.mls_storage.epoch_blob_count()
+    }
+
     pub fn signing_public_key(&self) -> [u8; 32] {
         self.signing_key().verifying_key().to_bytes()
     }

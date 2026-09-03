@@ -193,6 +193,8 @@ fn semicircle_wave(pts: &[Cp], target_wavelength: f64, amplitude: f64, flip: boo
             ));
         }
     }
-    result.push(*pts.last().expect("at least two points"));
+    if let Some(last) = pts.last() {
+        result.push(*last);
+    }
     result
 }

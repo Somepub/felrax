@@ -9,11 +9,38 @@ use crate::{profile::Identity, time::now_ts};
 pub mod discovery;
 pub mod mls;
 pub mod presence;
+pub mod static_key;
 
 pub type GroupId = u128;
 pub const UNSET: GroupId = 0;
 pub const GROUP_ID_LEN: usize = 16;
 pub const GROUP_NAME_MAX_CHARS: usize = 48;
+
+impl GroupProtocol {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mls => "MLS",
+            Self::StaticGroupKey => "Shared key (AES-128-GCM)",
+            Self::TransportOnly => "Transport passthrough",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Mls => "Ordered ratcheting group encryption",
+            Self::StaticGroupKey => "Independent packets with one shared group key",
+            Self::TransportOnly => "No Felrax group encryption; transport handles security",
+        }
+    }
+
+    pub const fn compact_label(self) -> &'static str {
+        match self {
+            Self::Mls => "MLS",
+            Self::StaticGroupKey => "AES-GCM",
+            Self::TransportOnly => "Transport",
+        }
+    }
+}
 
 pub fn validate_group_name(name: &str) -> anyhow::Result<&str> {
     let name = name.trim();
@@ -46,6 +73,55 @@ pub enum MemberStatus {
     Pending,
     Active,
     Revoked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupProtocol {
+    Mls,
+    StaticGroupKey,
+    TransportOnly,
+}
+
+impl Default for GroupProtocol {
+    fn default() -> Self {
+        Self::Mls
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupProtocolConfig {
+    #[serde(default = "default_true")]
+    pub mls: bool,
+    #[serde(default = "default_true")]
+    pub static_group_key: bool,
+    #[serde(default = "default_true")]
+    pub transport_only: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+impl Default for GroupProtocolConfig {
+    fn default() -> Self {
+        Self {
+            mls: true,
+            static_group_key: true,
+            transport_only: true,
+        }
+    }
+}
+
+impl GroupProtocolConfig {
+    pub fn allows(self, protocol: GroupProtocol) -> bool {
+        match protocol {
+            GroupProtocol::Mls => self.mls,
+            GroupProtocol::StaticGroupKey => self.static_group_key,
+            GroupProtocol::TransportOnly => self.transport_only,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +181,11 @@ pub struct Group {
     #[serde(default = "initial_epoch")]
     pub key_epoch: u64,
     #[serde(default)]
+    #[zeroize(skip)]
+    pub protocol: GroupProtocol,
+    #[serde(default)]
+    pub static_group_key: Option<[u8; 16]>,
+    #[serde(default)]
     pub owner_device_id: String,
     #[serde(default)]
     #[zeroize(skip)]
@@ -125,16 +206,25 @@ fn initial_epoch() -> u64 {
 impl Group {
     #[cfg(test)]
     pub(crate) fn new(name: &str, identity: &Identity) -> Self {
-        Self::new_with_id(random_group_id(), name, identity)
+        Self::new_with_protocol(random_group_id(), name, identity, GroupProtocol::Mls)
     }
 
-    pub(crate) fn new_with_id(id: GroupId, name: &str, identity: &Identity) -> Self {
+    pub(crate) fn new_with_protocol(
+        id: GroupId,
+        name: &str,
+        identity: &Identity,
+        protocol: GroupProtocol,
+    ) -> Self {
         let owner = GroupMember::from_identity(identity, MemberRole::Owner);
         let owner_device_id = owner.device_id.clone();
+        let static_group_key = (protocol == GroupProtocol::StaticGroupKey)
+            .then(crate::group::static_key::generate_key);
         Self {
             id: if id == UNSET { random_group_id() } else { id },
             name: name.to_owned(),
+            protocol,
             key_epoch: 1,
+            static_group_key,
             owner_device_id,
             members: BTreeMap::from([(owner.device_id.clone(), owner)]),
             receive: true,
@@ -143,6 +233,10 @@ impl Group {
             auto_send: false,
             location_send: false,
         }
+    }
+
+    pub fn static_key(&self) -> Option<&[u8; 16]> {
+        self.static_group_key.as_ref()
     }
 
     pub fn add_or_update_member(&mut self, member: GroupMember) {

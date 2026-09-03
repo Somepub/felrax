@@ -28,11 +28,10 @@ pub use panel_controls::{
 };
 pub use rows::{ActionRow, ComponentRows, FieldRow};
 pub use selection::{ChoiceChip, ComponentSelection, Segment, SegmentStyle};
-#[cfg(any(target_os = "android", feature = "android-preview"))]
 pub use shell::DEFAULT_LANDSCAPE_WIDTH_FRACTION;
 pub use shell::{
-    DEFAULT_FOOTER_H, DEFAULT_HEADER_H, DEFAULT_PANEL_W, DEFAULT_PORTRAIT_HEIGHT_FRACTION,
-    DEFAULT_RIGHT_MARGIN, PanelResponse, PanelShell, ResponsivePanel, ResponsivePanelContext,
+    DEFAULT_PANEL_W, DEFAULT_RIGHT_MARGIN, PanelResponse, PanelShell, ResponsivePanel,
+    ResponsivePanelContext, default_footer_h, default_header_h, default_portrait_height_fraction,
     landscape_panel_width, paint_portrait_handle,
 };
 pub(crate) use shell::{PanelHeaderSpec, show_panel_header};

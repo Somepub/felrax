@@ -1,8 +1,5 @@
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
-use crate::{
-    platform::{self, PlatformRuntime},
-    runtime::common::process_runtime_once,
-};
+use crate::{platform::PlatformRuntime, runtime::common::process_runtime_once};
 use galileo::SharedMap;
 use parking_lot::RwLock;
 use std::sync::{
@@ -37,7 +34,7 @@ impl WasmRuntime {
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
         platform
-            .mls_worker
+            .group_worker
             .handle()
             .set_runtime_waker(wake_tx.clone());
 
@@ -48,10 +45,6 @@ impl WasmRuntime {
                 let _ = wake_tx.try_send(());
             });
         }
-
-        platform::gps::wasm::WasmGpsManager::new(dispatcher_handle.clone())
-            .start_location_updates()
-            .map_err(|err| format!("Failed to start wasm GPS: {err}"))?;
 
         let map_state = platform.dispatcher.map_state();
         let renderer = platform.dispatcher.renderer();

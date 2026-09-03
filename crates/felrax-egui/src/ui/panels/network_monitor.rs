@@ -13,14 +13,16 @@ use eframe::egui::{
 use felrax_core::{
     group::{GroupId, display_group_id},
     network::{
-        mls_worker::MlsWorkerHandle,
+        group_worker::GroupMessageWorkerHandle,
         monitor::{
             NetworkDirection, NetworkEvent, NetworkEventStatus, NetworkIngressSource,
             NetworkMonitor, NetworkMonitorSnapshot, NetworkTotals,
         },
     },
+    plugin::PluginCommand,
     profile::ProfileStoreHandle,
     text::ellipsize,
+    time::format_timestamp_local_millis,
 };
 use parking_lot::Mutex;
 use std::{
@@ -33,18 +35,29 @@ const EVENT_ROW_HEIGHT: f32 = 64.0;
 const HISTORY_BURST_WINDOW_MS: u64 = 2_000;
 const HISTORY_BURST_MIN_EVENTS: usize = 6;
 const PAGE_SIZE: usize = 120;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-const TOTAL_ROW_HEIGHT: f32 = 24.0;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-const TOTAL_ROW_HEIGHT: f32 = 30.0;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-const TOTAL_LABEL_FONT: f32 = F8;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-const TOTAL_LABEL_FONT: f32 = F9;
-#[cfg(any(target_os = "android", feature = "android-preview"))]
-const TOTAL_VALUE_FONT: f32 = F8;
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
-const TOTAL_VALUE_FONT: f32 = F10;
+fn total_row_height() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() {
+        24.0
+    } else {
+        30.0
+    }
+}
+
+fn total_label_font() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() {
+        F8
+    } else {
+        F9
+    }
+}
+
+fn total_value_font() -> f32 {
+    if felrax_core::platform::ui_profile::compact_ui() {
+        F8
+    } else {
+        F10
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DirectionFilter {
@@ -65,6 +78,16 @@ enum KindFilter {
     Group,
     Discovery,
     Mls,
+    Control,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SourceFilter {
+    #[default]
+    All,
+    Stream,
+    History,
+    Cache,
     Control,
 }
 
@@ -91,11 +114,12 @@ pub struct NetworkMonitorPanel {
     menu_state: UiStateHandle,
     monitor: NetworkMonitor,
     profile_store: ProfileStoreHandle,
-    mls_worker: MlsWorkerHandle,
+    group_worker: GroupMessageWorkerHandle,
     selected_event: Mutex<Option<u64>>,
     query: Mutex<String>,
     direction_filter: Mutex<DirectionFilter>,
     kind_filter: Mutex<KindFilter>,
+    source_filter: Mutex<SourceFilter>,
     paused: Mutex<bool>,
     paused_snapshot: Mutex<Option<NetworkMonitorSnapshot>>,
     open_bursts: Mutex<BTreeSet<u64>>,
@@ -110,17 +134,18 @@ impl NetworkMonitorPanel {
         menu_state: UiStateHandle,
         monitor: NetworkMonitor,
         profile_store: ProfileStoreHandle,
-        mls_worker: MlsWorkerHandle,
+        group_worker: GroupMessageWorkerHandle,
     ) -> Self {
         Self {
             menu_state,
             monitor,
             profile_store,
-            mls_worker,
+            group_worker,
             selected_event: Mutex::new(None),
             query: Mutex::new(String::new()),
             direction_filter: Mutex::new(DirectionFilter::All),
             kind_filter: Mutex::new(KindFilter::All),
+            source_filter: Mutex::new(SourceFilter::All),
             paused: Mutex::new(false),
             paused_snapshot: Mutex::new(None),
             open_bursts: Mutex::new(BTreeSet::new()),
@@ -148,12 +173,14 @@ impl NetworkMonitorPanel {
             live_snapshot
         };
         let groups = group_names(&self.profile_store);
-        let worker = self.mls_worker.snapshot();
+        let worker = self.group_worker.snapshot();
         let direction = *self.direction_filter.lock();
         let kind = *self.kind_filter.lock();
+        let source = *self.source_filter.lock();
         let query = self.query.lock().clone();
         let chrome_visible = *self.chrome_visible.lock();
-        let filtered_totals = visible_totals(&snapshot.events, direction, kind, &query, &groups);
+        let filtered_totals =
+            visible_totals(&snapshot.events, direction, kind, source, &query, &groups);
         let subtitle = format!(
             "{} · {} events · MLS q{} · {} ms · {} errors",
             if paused { "PAUSED" } else { "LIVE" },
@@ -163,14 +190,16 @@ impl NetworkMonitorPanel {
             worker.failed
         );
 
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let header_actions_width = 128.0;
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let header_actions_width = 88.0;
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let footer_height = 42.0;
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let footer_height = 52.0;
+        let header_actions_width = if felrax_core::platform::ui_profile::compact_ui() {
+            128.0
+        } else {
+            88.0
+        };
+        let footer_height = if felrax_core::platform::ui_profile::compact_ui() {
+            42.0
+        } else {
+            52.0
+        };
 
         let response = PanelShell::new("network_monitor_panel")
             .title("Network monitor")
@@ -184,19 +213,20 @@ impl NetworkMonitorPanel {
                 ui,
                 chrome_visible,
                 |ui, theme| {
-                    #[cfg(any(target_os = "android", feature = "android-preview"))]
-                    if ComponentPanelControls::button(
-                        ui,
-                        theme,
-                        "network_monitor_chrome",
-                        UiIcon::Funnel,
-                        chrome_visible,
-                        if chrome_visible {
-                            "Hide filters and totals"
-                        } else {
-                            "Show filters and totals"
-                        },
-                    ) {
+                    if felrax_core::platform::ui_profile::compact_ui()
+                        && ComponentPanelControls::button(
+                            ui,
+                            theme,
+                            "network_monitor_chrome",
+                            UiIcon::Funnel,
+                            chrome_visible,
+                            if chrome_visible {
+                                "Hide filters and totals"
+                            } else {
+                                "Show filters and totals"
+                            },
+                        )
+                    {
                         *self.chrome_visible.lock() = !chrome_visible;
                     }
                     if ComponentPanelControls::button(
@@ -227,7 +257,12 @@ impl NetworkMonitorPanel {
                         false,
                         "Clear network monitor",
                     ) {
-                        self.monitor.clear();
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store
+                                .forward_hosted_command(PluginCommand::ClearNetworkMonitor);
+                        } else {
+                            self.monitor.clear();
+                        }
                         *self.selected_event.lock() = None;
                         *self.paused_snapshot.lock() = None;
                         self.open_bursts.lock().clear();
@@ -255,9 +290,8 @@ impl NetworkMonitorPanel {
         }
         cached
             .as_ref()
-            .expect("frame snapshot initialized")
-            .1
-            .clone()
+            .map(|(_, snapshot)| snapshot.clone())
+            .unwrap_or_default()
     }
 
     fn show_body(
@@ -314,6 +348,43 @@ impl NetworkMonitorPanel {
             }
             drop(direction);
 
+            let mut source = self.source_filter.lock();
+            let previous_source = *source;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(S4, S4);
+                source_button(ui, theme, "ALL", *source == SourceFilter::All, || {
+                    *source = SourceFilter::All;
+                    *self.page.lock() = 0;
+                });
+                source_button(ui, theme, "STREAM", *source == SourceFilter::Stream, || {
+                    *source = SourceFilter::Stream;
+                    *self.page.lock() = 0;
+                });
+                source_button(
+                    ui,
+                    theme,
+                    "HISTORY",
+                    *source == SourceFilter::History,
+                    || {
+                        *source = SourceFilter::History;
+                        *self.page.lock() = 0;
+                    },
+                );
+                source_button(ui, theme, "CACHE", *source == SourceFilter::Cache, || {
+                    *source = SourceFilter::Cache;
+                    *self.page.lock() = 0;
+                });
+                source_button(ui, theme, "CTRL", *source == SourceFilter::Control, || {
+                    *source = SourceFilter::Control;
+                    *self.page.lock() = 0;
+                });
+            });
+            if *source != previous_source {
+                *self.page.lock() = 0;
+                *self.scroll_target.lock() = Some(ScrollTarget::Bottom);
+            }
+            drop(source);
+
             let mut kind = self.kind_filter.lock();
             let previous_kind = *kind;
             ui.horizontal_wrapped(|ui| {
@@ -367,10 +438,11 @@ impl NetworkMonitorPanel {
 
         let direction = *self.direction_filter.lock();
         let kind = *self.kind_filter.lock();
+        let source = *self.source_filter.lock();
         let query = self.query.lock().clone();
         let filtered = events
             .iter()
-            .filter(|event| event_visible(event, direction, kind, &query, groups))
+            .filter(|event| event_visible(event, direction, kind, source, &query, groups))
             .cloned()
             .collect::<Vec<_>>();
 
@@ -536,7 +608,11 @@ impl NetworkMonitorPanel {
             format!(
                 "{}–{} · {} RX · {}",
                 format_event_time(events[0].observed_at_ms),
-                format_event_time(events.last().expect("burst is non-empty").observed_at_ms),
+                format_event_time(
+                    events
+                        .last()
+                        .map_or(events[0].observed_at_ms, |event| event.observed_at_ms)
+                ),
                 events.len(),
                 format_bytes(bytes)
             ),
@@ -637,6 +713,25 @@ fn kind_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select:
     }
 }
 
+fn source_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select: impl FnOnce()) {
+    if ComponentButtons::action_button(
+        ui,
+        theme,
+        label,
+        ui.id().with(("network_source", label)),
+        if selected {
+            ButtonVariant::Selected
+        } else {
+            ButtonVariant::Ghost
+        },
+        ButtonContent::Text,
+        ButtonSize::Tiny,
+        true,
+    ) {
+        select();
+    }
+}
+
 fn tiny_text_button(ui: &mut Ui, theme: UiTheme, label: &str, variant: ButtonVariant) -> bool {
     ComponentButtons::action_button(
         ui,
@@ -674,16 +769,12 @@ fn show_event_row(
         ui.allocate_exact_size(vec2(ui.available_width(), EVENT_ROW_HEIGHT), Sense::hover());
     let response = ui.interact(rect, ui.id().with("network_event"), Sense::click());
     paint_card(ui, rect, theme, response.hovered(), selected);
-    let direction_color = direction_color(theme, event.direction);
-    paint_icon_box(
-        ui,
-        rect,
-        match event.direction {
-            NetworkDirection::Inbound => UiIcon::Download,
-            NetworkDirection::Outbound => UiIcon::Upload,
-        },
-        direction_color,
-    );
+    let direction_color = if matches!(event.status, NetworkEventStatus::Discarded { .. }) {
+        theme.danger
+    } else {
+        direction_color(theme, event.direction)
+    };
+    paint_icon_box(ui, rect, event_icon(event), direction_color);
 
     let text_left = rect.left() + 48.0;
     let text_right = rect.right() - 28.0;
@@ -732,11 +823,15 @@ fn show_event_row(
         meta_left = self_badge.right() + S6;
     }
     let meta = format!(
-        "{} → {} · {} · {}",
+        "{} → {} · {} · {}{}",
         source_label(event),
         destination_label(event),
         format_bytes(event.envelope_bytes as u64),
-        group
+        group,
+        match &event.status {
+            NetworkEventStatus::Discarded { reason } => format!(" · discarded: {reason}"),
+            _ => String::new(),
+        }
     );
     painter.text(
         pos2(meta_left, rect.top() + 43.0),
@@ -894,13 +989,14 @@ fn visible_totals(
     events: &[Arc<NetworkEvent>],
     direction: DirectionFilter,
     kind: KindFilter,
+    source: SourceFilter,
     query: &str,
     groups: &BTreeMap<GroupId, String>,
 ) -> NetworkTotals {
     let mut totals = NetworkTotals::default();
     for event in events
         .iter()
-        .filter(|event| event_visible(event, direction, kind, query, groups))
+        .filter(|event| event_visible(event, direction, kind, source, query, groups))
     {
         match event.direction {
             NetworkDirection::Inbound => {
@@ -916,6 +1012,12 @@ fn visible_totals(
                     .saturating_add(event.envelope_bytes as u64);
             }
         }
+        if matches!(&event.status, NetworkEventStatus::Discarded { .. }) {
+            totals.discarded_count = totals.discarded_count.saturating_add(1);
+            totals.discarded_bytes = totals
+                .discarded_bytes
+                .saturating_add(event.envelope_bytes as u64);
+        }
     }
     totals
 }
@@ -924,6 +1026,7 @@ fn event_visible(
     event: &NetworkEvent,
     direction: DirectionFilter,
     kind: KindFilter,
+    source: SourceFilter,
     query: &str,
     groups: &BTreeMap<GroupId, String>,
 ) -> bool {
@@ -943,7 +1046,26 @@ fn event_visible(
         KindFilter::Mls => event_kind(event) == EventKind::Mls,
         KindFilter::Control => event_kind(event) == EventKind::Control,
     };
-    if !direction_matches || !kind_matches {
+    let source_matches = match source {
+        SourceFilter::All => true,
+        SourceFilter::Stream => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::Stream
+        }
+        SourceFilter::History => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::History
+        }
+        SourceFilter::Cache => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::Cache
+        }
+        SourceFilter::Control => {
+            event.direction == NetworkDirection::Inbound
+                && event.source == NetworkIngressSource::Control
+        }
+    };
+    if !direction_matches || !kind_matches || !source_matches {
         return false;
     }
     let query = query.trim().to_ascii_lowercase();
@@ -954,7 +1076,7 @@ fn event_visible(
             event.message_id,
             event_group_label(event, groups),
             source_label(event),
-            status_label(event.status)
+            status_label(&event.status)
         )
         .to_ascii_lowercase()
         .contains(&query)
@@ -1052,7 +1174,7 @@ fn event_metadata_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>)
         format_event_time(event.observed_at_ms),
         direction,
         source_label(event),
-        status_label(event.status),
+        status_label(&event.status),
         group,
         event.message_id,
         event.self_sent,
@@ -1071,7 +1193,7 @@ fn full_event_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>) -> 
 }
 
 fn show_totals(ui: &mut Ui, theme: UiTheme, totals: NetworkTotals) {
-    ui.columns(3, |columns| {
+    ui.columns(4, |columns| {
         total_column(
             &mut columns[0],
             theme,
@@ -1096,24 +1218,34 @@ fn show_totals(ui: &mut Ui, theme: UiTheme, totals: NetworkTotals) {
             totals.outbound_bytes,
             theme.public_badge,
         );
+        total_column(
+            &mut columns[3],
+            theme,
+            "DROP",
+            totals.discarded_count,
+            totals.discarded_bytes,
+            theme.danger,
+        );
     });
 }
 
 fn total_column(ui: &mut Ui, theme: UiTheme, label: &str, count: u64, bytes: u64, color: Color32) {
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), TOTAL_ROW_HEIGHT), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), total_row_height()),
+        Sense::hover(),
+    );
     ui.painter().text(
         pos2(rect.left(), rect.top()),
         Align2::LEFT_TOP,
         label,
-        FontId::proportional(TOTAL_LABEL_FONT),
+        FontId::proportional(total_label_font()),
         color,
     );
     ui.painter().text(
         pos2(rect.left(), rect.bottom()),
         Align2::LEFT_BOTTOM,
         format!("{count} · {}", format_bytes(bytes)),
-        FontId::proportional(TOTAL_VALUE_FONT),
+        FontId::proportional(total_value_font()),
         theme.text_muted,
     );
 }
@@ -1156,13 +1288,38 @@ fn direction_color(theme: UiTheme, direction: NetworkDirection) -> Color32 {
     }
 }
 
-fn status_label(status: NetworkEventStatus) -> String {
+fn event_icon(event: &NetworkEvent) -> UiIcon {
+    if matches!(event.status, NetworkEventStatus::Discarded { .. }) {
+        return UiIcon::Alert;
+    }
+    match event.direction {
+        NetworkDirection::Outbound => UiIcon::Upload,
+        NetworkDirection::Inbound => match event.source {
+            NetworkIngressSource::Stream => UiIcon::Download,
+            NetworkIngressSource::History => UiIcon::Clock,
+            NetworkIngressSource::Cache => UiIcon::Local,
+            NetworkIngressSource::Control => UiIcon::Settings,
+        },
+    }
+}
+
+fn status_label(status: &NetworkEventStatus) -> String {
     match status {
         NetworkEventStatus::Received => "received".to_owned(),
         NetworkEventStatus::Delivered { transports } => format!("sent ×{transports}"),
         NetworkEventStatus::Queued => "queued".to_owned(),
+        NetworkEventStatus::Acknowledged { ok } => {
+            if *ok {
+                "acknowledged".to_owned()
+            } else {
+                "acknowledgement failed".to_owned()
+            }
+        }
         NetworkEventStatus::Coalesced => "coalesced".to_owned(),
+        NetworkEventStatus::Deferred { reason } => format!("deferred: {reason}"),
+        NetworkEventStatus::Replayed => "replayed".to_owned(),
         NetworkEventStatus::Failed => "failed".to_owned(),
+        NetworkEventStatus::Discarded { reason } => format!("discarded: {reason}"),
     }
 }
 
@@ -1186,15 +1343,7 @@ fn destination_label(event: &NetworkEvent) -> &'static str {
 }
 
 fn format_event_time(timestamp_ms: u64) -> String {
-    let millis = timestamp_ms % 1_000;
-    let seconds = (timestamp_ms / 1_000) % 86_400;
-    format!(
-        "{:02}:{:02}:{:02}.{:03}",
-        seconds / 3_600,
-        (seconds % 3_600) / 60,
-        seconds % 60,
-        millis
-    )
+    format_timestamp_local_millis(timestamp_ms)
 }
 
 fn format_bytes(bytes: u64) -> String {

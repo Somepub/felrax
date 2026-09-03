@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 
 use crate::ui::components::tokens::{FM, FS};
+use crate::ui::components::{
+    ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, UiIcon, UiTheme,
+};
 use eframe::egui::{Align2, Area, Color32, Frame, Id, Order, Pos2, RichText, Sense, Stroke, Ui};
 use std::collections::{HashSet, VecDeque};
 
@@ -21,6 +24,18 @@ pub struct Toast {
     text: String,
     kind: ToastKind,
     seconds: f32,
+    action: Option<ToastActionSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToastActionSpec {
+    pub label: String,
+    pub action: ToastAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToastAction {
+    OpenGroups,
 }
 
 impl Toast {
@@ -40,11 +55,25 @@ impl Toast {
         Self::new(message, ToastKind::Success)
     }
 
+    pub fn with_action(mut self, label: impl Into<String>, action: ToastAction) -> Self {
+        self.action = Some(ToastActionSpec {
+            label: label.into(),
+            action,
+        });
+        self
+    }
+
+    pub fn with_duration_seconds(mut self, seconds: f32) -> Self {
+        self.seconds = seconds.max(0.1);
+        self
+    }
+
     fn new(message: impl Into<String>, kind: ToastKind) -> Self {
         Self {
             text: message.into(),
             kind,
             seconds: DEFAULT_TOAST_SECONDS,
+            action: None,
         }
     }
 
@@ -99,7 +128,7 @@ impl Toasts {
         self
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui) -> Vec<ToastAction> {
         let dt = ui.input(|input| input.unstable_dt).min(0.1);
         for active in &mut self.active {
             active.remaining -= dt;
@@ -110,8 +139,11 @@ impl Toasts {
         let max_width = (ui.ctx().content_rect().width() - 24.0).clamp(180.0, 360.0);
         let mut offset = self.offset;
         let mut close = Vec::new();
+        let mut actions = Vec::new();
         for (index, active) in self.active.iter().enumerate() {
             let palette = toast_palette(active.toast.kind);
+            let action = active.toast.action.clone();
+            let mut action_clicked = None;
             let response = Area::new(Id::new("felrax_toast").with(active.toast.key()))
                 .anchor(self.anchor, offset.to_vec2())
                 .order(Order::Tooltip)
@@ -136,12 +168,32 @@ impl Toasts {
                                         .size(FS)
                                         .color(Color32::from_rgb(232, 232, 232)),
                                 );
+                                if let Some(action) = action.as_ref()
+                                    && ComponentButtons::action_button(
+                                        ui,
+                                        UiTheme::tactical_dark(),
+                                        &action.label,
+                                        Id::new("felrax_toast_action").with(active.toast.key()),
+                                        ButtonVariant::Secondary,
+                                        ButtonContent::IconLeading(UiIcon::CaretRight),
+                                        ButtonSize::Tiny,
+                                        true,
+                                    )
+                                {
+                                    action_clicked = Some(action.action);
+                                }
                             });
                         });
                 })
                 .response;
             if response.interact(Sense::click()).clicked() {
                 close.push(index);
+            }
+            if let Some(action) = action_clicked {
+                actions.push(action);
+                if !close.contains(&index) {
+                    close.push(index);
+                }
             }
             offset.y += response.rect.height() + 8.0;
         }
@@ -154,6 +206,7 @@ impl Toasts {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
+        actions
     }
 
     fn remove_expired(&mut self) {

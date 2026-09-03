@@ -1,0 +1,24 @@
+{
+  "name": "@felrax/wasm-sdk-web",
+  "version": "0.1.0-beta1",
+  "private": false,
+  "type": "module",
+  "exports": {
+    ".": "./felrax-plugin.js",
+    "./plugin": "./felrax-plugin.js",
+    "./host": "./felrax-host.js",
+    "./runtime": "./felrax-runtime.js",
+    "./rest-transport": "./felrax-rest-transport.js"
+  },
+  "types": "./felrax-plugin.d.ts",
+  "files": [
+    "felrax-plugin.js",
+    "felrax-plugin.d.ts",
+    "felrax-host.js",
+    "felrax-runtime.js",
+    "felrax-rest-transport.js"
+  ],
+  "scripts": {
+    "test": "node --test web-tests/*.test.js"
+  }
+}

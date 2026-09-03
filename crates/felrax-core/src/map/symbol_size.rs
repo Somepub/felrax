@@ -14,9 +14,8 @@ pub enum MapSymbolSize {
 }
 
 impl MapSymbolSize {
-    pub const fn points(self) -> f32 {
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        {
+    pub fn points(self) -> f32 {
+        if crate::platform::ui_profile::compact_ui() {
             match self {
                 Self::GpsMarker => 24.0,
                 Self::PliMarker => 24.0,
@@ -28,10 +27,7 @@ impl MapSymbolSize {
                 Self::DraftPointRadius => 5.0,
                 Self::DraftPointOutline => 2.0,
             }
-        }
-
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        {
+        } else {
             match self {
                 Self::GpsMarker => 10.0,
                 Self::PliMarker => 10.0,

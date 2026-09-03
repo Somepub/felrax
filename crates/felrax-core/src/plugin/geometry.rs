@@ -42,6 +42,7 @@ pub(super) fn map_object_from_info(
         revision: 0,
         created_at: info.created_at,
         updated_at: info.updated_at,
+        received_at: info.last_report_at(),
         sender_uid: info.sender_uid.clone(),
         groups: info.groups.iter().map(|id| display_group_id(*id)).collect(),
         internal: info.internal,
@@ -51,7 +52,7 @@ pub(super) fn map_object_from_info(
 }
 
 impl PluginFeature {
-    pub(super) fn to_feature(&self) -> Result<Feature, PluginError> {
+    pub fn to_feature(&self) -> Result<Feature, PluginError> {
         if self.id.trim().is_empty() {
             return Err(plugin_error("invalidMapObject", "feature ID is required"));
         }
@@ -130,7 +131,7 @@ impl PluginFeature {
         })
     }
 
-    pub(super) fn from_feature(feature: &Feature) -> Result<Self, PluginError> {
+    pub fn from_feature(feature: &Feature) -> Result<Self, PluginError> {
         let geometry = match feature
             .geom
             .as_ref()

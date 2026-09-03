@@ -1,5 +1,5 @@
 use crate::platform::ipc::frame::{read_frame, write_frame};
-use crate::platform::ipc::{PIPE_PATH, win_pipe};
+use crate::platform::ipc::win_pipe;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +19,8 @@ pub struct ClientImpl {
 }
 
 impl ClientImpl {
-    pub fn connect() -> io::Result<Self> {
-        let (reader, writer) = win_pipe::connect_client(PIPE_PATH, Duration::from_secs(2))?;
+    pub fn connect(endpoint: &str) -> io::Result<Self> {
+        let (reader, writer) = win_pipe::connect_client(endpoint, Duration::from_secs(2))?;
 
         let queued_plugin_events = Arc::new(Mutex::new(VecDeque::new()));
         let event_ready = Arc::new(Condvar::new());
@@ -43,13 +43,17 @@ impl ClientImpl {
                         disconnected,
                     )
                 })
-                .expect("failed to spawn ipc-client-reader");
+                .map_err(|error| {
+                    io::Error::other(format!("failed to spawn ipc-client-reader: {error}"))
+                })?;
         }
 
         thread::Builder::new()
             .name("ipc-client-writer".into())
             .spawn(move || write_loop(writer, write_rx))
-            .expect("failed to spawn ipc-client-writer");
+            .map_err(|error| {
+                io::Error::other(format!("failed to spawn ipc-client-writer: {error}"))
+            })?;
 
         Ok(Self {
             write_tx,
@@ -81,16 +85,26 @@ impl ClientImpl {
         if self.disconnected.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "disconnected"));
         }
-        Ok(self.queued_plugin_events.lock().unwrap().pop_front())
+        Ok(self
+            .queued_plugin_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pop_front())
     }
 
     pub fn wait_plugin_event(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
         if self.disconnected.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "disconnected"));
         }
-        let mut events = self.queued_plugin_events.lock().unwrap();
+        let mut events = self
+            .queued_plugin_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if events.is_empty() {
-            let (guard, _) = self.event_ready.wait_timeout(events, timeout).unwrap();
+            let (guard, _) = self
+                .event_ready
+                .wait_timeout(events, timeout)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             events = guard;
         }
         Ok(events.pop_front())
@@ -116,7 +130,7 @@ fn read_loop(
                 0x12 => {
                     queued_plugin_events
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .push_back(frame[1..].to_vec());
                     event_ready.notify_one();
                 }

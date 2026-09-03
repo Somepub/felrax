@@ -1,6 +1,7 @@
 use crate::map::{
     MapSymbolSize,
     renderer::{
+        distance_to_screen_polygon,
         layers::{LayerRegistry, SelfMarkerLayer},
         symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
     },
@@ -11,7 +12,6 @@ use galileo::{
 };
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
-    geo::{Crs, NewGeoPoint, impls::GeoPoint2d},
     geometry::Geom,
 };
 use std::sync::{
@@ -70,12 +70,7 @@ impl SelfMarkerRenderer {
         self.heading_idx
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
-        let projected = Crs::EPSG3857
-            .get_projection::<GeoPoint2d, Point2>()
-            .and_then(|projection| projection.project(&GeoPoint2d::latlon(lat, lon)))
-            .expect("failed to project lat/lon to map projection");
-
-        let geom = Geom::Point(Point2::new(projected.x(), projected.y()));
+        let geom = Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon));
 
         let mut layer = layer.write();
 
@@ -131,14 +126,21 @@ impl SelfMarkerRenderer {
             return false;
         };
 
-        let dx = screen_pos.x() - screen_anchor.x();
-        let dy = screen_pos.y() - screen_anchor.y();
-        let distance = (dx * dx + dy * dy).sqrt();
-        let hit_radius = (MapSymbolSize::GpsMarker.points() as f64 * 2.0).max(18.0);
+        let size = MapSymbolSize::GpsMarker.points() as f64;
+        let angle =
+            self.heading_idx.load(Ordering::Relaxed) as f64 * (std::f64::consts::TAU / 256.0);
+        let (sin, cos) = angle.sin_cos();
+        let polygon = [(0.0, -1.55), (1.05, 1.35), (0.0, 1.05), (-1.05, 1.35)].map(|(x, y)| {
+            Point2::new(
+                screen_anchor.x() + (x * cos - y * sin) * size,
+                screen_anchor.y() + (x * sin + y * cos) * size,
+            )
+        });
+        let distance = distance_to_screen_polygon(screen_pos, &polygon);
 
-        if distance <= hit_radius {
+        if distance <= 2.0 {
             log::trace!(
-                "Self-marker hit-test matched click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}"
+                "Self-marker hit-test matched click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}"
             );
             true
         } else {

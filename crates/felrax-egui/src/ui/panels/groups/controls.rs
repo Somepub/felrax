@@ -1,4 +1,5 @@
 use super::*;
+use felrax_core::group::GroupProtocol;
 
 pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
@@ -18,6 +19,7 @@ pub(super) fn group_row(
     ui: &mut Ui,
     theme: UiTheme,
     name: &str,
+    protocol: GroupProtocol,
     _is_public: bool,
     receive: bool,
     send: bool,
@@ -62,7 +64,7 @@ pub(super) fn group_row(
     let display_name =
         felrax_core::text::ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
     ui.painter().with_clip_rect(name_rect).text(
-        name_rect.left_center(),
+        pos2(name_rect.left(), name_rect.top() + 12.0),
         Align2::LEFT_CENTER,
         display_name,
         FontId::proportional(FM),
@@ -71,6 +73,13 @@ pub(super) fn group_row(
         } else {
             theme.text_muted
         },
+    );
+    ui.painter().with_clip_rect(name_rect).text(
+        pos2(name_rect.left(), name_rect.top() + 30.0),
+        Align2::LEFT_CENTER,
+        protocol.compact_label(),
+        FontId::proportional(FS),
+        theme.text_muted,
     );
     name_response.on_hover_text(name);
 
@@ -365,58 +374,35 @@ pub(super) fn invitation_card(
         pos2(rect.right() - 130.0, rect.center().y - 14.0),
         vec2(56.0, 28.0),
     );
-    let decline_response = ui.interact(
+    let decline_clicked = ComponentButtons::button(
+        ui,
         decline_rect,
-        Id::new(("invite_decline", request_id)),
-        Sense::click(),
-    );
-    let d_fill = if decline_response.hovered() {
-        theme.secondary_hover
-    } else {
-        theme.secondary
-    };
-    ui.painter().rect_filled(decline_rect, R6, d_fill);
-    ui.painter().rect_stroke(
-        decline_rect,
-        R6,
-        Stroke::new(SW, theme.border),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        decline_rect.center(),
-        Align2::CENTER_CENTER,
+        theme,
         "Decline",
-        FontId::proportional(FS),
-        theme.text_muted,
+        Id::new(("invite_decline", request_id)),
+        ButtonVariant::Secondary,
+        ButtonContent::Text,
+        true,
     );
-
     // Join button
     let join_rect = Rect::from_min_size(
         pos2(rect.right() - 68.0, rect.center().y - 14.0),
         vec2(56.0, 28.0),
     );
-    let join_response = ui.interact(
+    let join_clicked = ComponentButtons::button(
+        ui,
         join_rect,
-        Id::new(("invite_join", request_id)),
-        Sense::click(),
-    );
-    let j_fill = if join_response.hovered() {
-        theme.primary_hover
-    } else {
-        theme.primary
-    };
-    ui.painter().rect_filled(join_rect, R6, j_fill);
-    ui.painter().text(
-        join_rect.center(),
-        Align2::CENTER_CENTER,
+        theme,
         "Join",
-        FontId::proportional(FS),
-        theme.primary_text,
+        Id::new(("invite_join", request_id)),
+        ButtonVariant::Primary,
+        ButtonContent::Text,
+        true,
     );
 
-    if decline_response.clicked() {
+    if decline_clicked {
         Some(false)
-    } else if join_response.clicked() {
+    } else if join_clicked {
         Some(true)
     } else {
         None

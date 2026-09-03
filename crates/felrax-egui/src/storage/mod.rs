@@ -59,6 +59,10 @@ impl AppStorage {
         self.disabled_plugins.insert(id.to_owned());
     }
 
+    pub fn disabled_plugin_ids(&self) -> Vec<String> {
+        self.disabled_plugins.iter().cloned().collect()
+    }
+
     pub fn plugin_has_saved_choice(&self, id: &str) -> bool {
         self.enabled_plugins.contains(id) || self.disabled_plugins.contains(id)
     }

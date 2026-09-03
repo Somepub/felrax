@@ -1,11 +1,16 @@
-use super::LocalProfile;
+use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
+use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -20,6 +25,7 @@ pub type ProfileStoreHandle = Arc<ProfileStore>;
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WasmProfileStorage {
+    Memory,
     LocalStorage,
     SessionStorage,
 }
@@ -35,6 +41,8 @@ pub struct ProfileStore {
     backend: ProfileStoreBackend,
     profile: ProfileHandle,
     sequence: Mutex<SequenceState>,
+    hosted_command_tx: Mutex<Option<crossbeam_channel::Sender<PluginCommand>>>,
+    hosted_ready: AtomicBool,
 }
 
 const SEQUENCE_BLOCK_SIZE: u64 = 1024;
@@ -56,35 +64,58 @@ enum ProfileStoreBackend {
     },
 
     #[cfg(target_arch = "wasm32")]
-    Web {
-        key: String,
-        storage: WasmProfileStorage,
-    },
+    Web { key: String },
+
+    #[cfg(target_arch = "wasm32")]
+    Memory,
 }
 
 impl ProfileStore {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
-        let (mut profile, writable) = if let Ok(protected) = fs::read(&protected_path) {
-            match unprotect(&protected).and_then(|plaintext| {
-                let plaintext = Zeroizing::new(plaintext);
-                serde_json::from_slice::<LocalProfile>(&plaintext)
-                    .map_err(|error| format!("Protected profile is invalid: {error}"))
-            }) {
-                Ok(profile) => (profile, true),
-                Err(error) => {
-                    log::error!(
-                        "Unable to unlock protected profile {}; refusing to overwrite it: {}",
-                        protected_path.display(),
-                        error
-                    );
-                    (LocalProfile::default(), false)
+        log::debug!("ProfileStore::load: reading {}", protected_path.display());
+        let (mut profile, writable) = match fs::read(&protected_path) {
+            Ok(protected) => {
+                log::debug!(
+                    "ProfileStore::load: found {} bytes at {}",
+                    protected.len(),
+                    protected_path.display()
+                );
+                match unprotect(&protected).and_then(|plaintext| {
+                    let plaintext = Zeroizing::new(plaintext);
+                    serde_json::from_slice::<LocalProfile>(&plaintext)
+                        .map_err(|error| format!("Protected profile is invalid: {error}"))
+                }) {
+                    Ok(profile) => {
+                        log::debug!(
+                            "Loaded protected profile callsign={:?} uid={}",
+                            profile.identity.callsign,
+                            profile.identity.uid.chars().take(8).collect::<String>(),
+                        );
+                        (profile, true)
+                    }
+                    Err(error) => {
+                        log::error!(
+                            "Unable to unlock protected profile {}: {}",
+                            protected_path.display(),
+                            error
+                        );
+                        recover_damaged_profile(&protected_path);
+                        (LocalProfile::default(), true)
+                    }
                 }
             }
-        } else {
-            (LocalProfile::default(), true)
+            Err(read_error) => {
+                log::error!(
+                    "[felrax-debug] ProfileStore::load: no file at {} ({}); starting fresh",
+                    protected_path.display(),
+                    read_error
+                );
+                (LocalProfile::default(), true)
+            }
         };
+        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
@@ -97,6 +128,8 @@ impl ProfileStore {
             },
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
+            hosted_command_tx: Mutex::new(None),
+            hosted_ready: AtomicBool::new(false),
         };
 
         store.save();
@@ -105,19 +138,58 @@ impl ProfileStore {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
+    pub async fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
         let key = key.into();
 
-        let mut profile = read_wasm_profile(&key, storage).unwrap_or_default();
+        let stored = if storage == WasmProfileStorage::Memory {
+            None
+        } else {
+            match super::web_store::load(&key).await {
+                Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
+                    Ok(profile) => {
+                        log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
+                        Some(profile)
+                    }
+                    Err(error) => {
+                        log::error!("stored profile is invalid; refusing to use it: {error}");
+                        None
+                    }
+                },
+                None => None,
+            }
+        };
+
+        let stored = stored.or_else(|| {
+            read_wasm_profile(&key, storage).inspect(|_| {
+                log::info!("migrating profile out of web storage into IndexedDB");
+            })
+        });
+
+        let mut profile = stored.unwrap_or_else(|| {
+            if storage == WasmProfileStorage::Memory {
+                log::debug!("starting an ephemeral hosted profile pending the native snapshot");
+            } else {
+                log::warn!("no stored profile under {key:?}; starting from a fresh identity");
+            }
+            LocalProfile::default()
+        });
+        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
         let sequence = reserve_sequence_block(&mut profile);
 
+        let backend = if storage == WasmProfileStorage::Memory {
+            ProfileStoreBackend::Memory
+        } else {
+            ProfileStoreBackend::Web { key }
+        };
         let store = Self {
-            backend: ProfileStoreBackend::Web { key, storage },
+            backend,
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
+            hosted_command_tx: Mutex::new(None),
+            hosted_ready: AtomicBool::new(false),
         };
 
         store.save();
@@ -129,6 +201,16 @@ impl ProfileStore {
         self.profile.clone()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_persistent(&self) -> bool {
+        true
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn is_persistent(&self) -> bool {
+        !matches!(self.backend, ProfileStoreBackend::Memory)
+    }
+
     pub fn data_dir(&self) -> Option<std::path::PathBuf> {
         match &self.backend {
             #[cfg(not(target_arch = "wasm32"))]
@@ -137,16 +219,40 @@ impl ProfileStore {
             }
             #[cfg(target_arch = "wasm32")]
             ProfileStoreBackend::Web { .. } => None,
+            #[cfg(target_arch = "wasm32")]
+            ProfileStoreBackend::Memory => None,
         }
+    }
+
+    /// Returns a user-facing recovery notice when a damaged profile was preserved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recovery_notice(&self) -> Option<String> {
+        let directory = self.data_dir()?;
+        let found = std::fs::read_dir(&directory).ok()?.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("profile.recovery.")
+        });
+        found.then(|| {
+            "A damaged profile was preserved as a recovery copy. Review it before deleting it."
+                .to_owned()
+        })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn recovery_notice(&self) -> Option<String> {
+        None
     }
 
     pub fn next_sequence(&self) -> u64 {
         let mut state = self.sequence.lock();
         if state.next >= state.reserved_until {
-            state.reserved_until = state
-                .reserved_until
-                .checked_add(SEQUENCE_BLOCK_SIZE)
-                .expect("Felrax sender sequence exhausted");
+            let Some(reserved_until) = state.reserved_until.checked_add(SEQUENCE_BLOCK_SIZE) else {
+                log::error!("Felrax sender sequence exhausted");
+                return u64::MAX;
+            };
+            state.reserved_until = reserved_until;
             self.profile.write().identity.sequence_reservation = state.reserved_until;
             self.save();
         }
@@ -155,23 +261,84 @@ impl ProfileStore {
         sequence
     }
 
+    pub fn set_hosted_command_forwarder(&self, sender: crossbeam_channel::Sender<PluginCommand>) {
+        *self.hosted_command_tx.lock() = Some(sender);
+    }
+
+    pub fn mark_hosted_ready(&self) {
+        self.hosted_ready.store(true, Ordering::Release);
+    }
+
+    pub fn is_hosted_view(&self) -> bool {
+        self.hosted_command_tx.lock().is_some()
+    }
+
+    pub fn forward_hosted_command(&self, command: PluginCommand) -> bool {
+        self.hosted_command_tx
+            .lock()
+            .as_ref()
+            .is_some_and(|sender| sender.send(command).is_ok())
+    }
+
     pub fn edit<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
-        let result = {
+        let result = self.edit_without_save(f);
+        self.save();
+        result
+    }
+
+    pub fn edit_without_save<R>(&self, f: impl FnOnce(&mut LocalProfile) -> R) -> R {
+        let hosted_command_tx = self
+            .hosted_ready
+            .load(Ordering::Acquire)
+            .then(|| self.hosted_command_tx.lock().clone())
+            .flatten();
+        let (result, profile_update) = {
             let mut profile = self.profile.write();
-            f(&mut profile)
+            let before = hosted_command_tx.as_ref().map(|_| {
+                (
+                    profile.identity.callsign.clone(),
+                    profile.settings.clone(),
+                    profile.map_camera,
+                )
+            });
+            let result = f(&mut profile);
+            let profile_update = before.and_then(|before| {
+                let after = (
+                    profile.identity.callsign.clone(),
+                    profile.settings.clone(),
+                    profile.map_camera,
+                );
+                (before != after).then_some(after)
+            });
+            (result, profile_update)
         };
 
-        self.save();
-
+        if let (Some(sender), Some((callsign, settings, map_camera))) =
+            (hosted_command_tx, profile_update)
+        {
+            let _ = sender.send(PluginCommand::UpdateUiProfile {
+                callsign,
+                settings,
+                map_camera,
+            });
+        }
         result
     }
 
     pub fn save(&self) {
-        let profile = self.profile.read();
-
-        let Ok(json) = serde_json::to_string(&*profile) else {
-            return;
+        let (json, group_count, epoch_count) = {
+            let profile = self.profile.read();
+            let Ok(json) = serde_json::to_string(&*profile) else {
+                return;
+            };
+            (
+                json,
+                profile.identity.mls_storage_group_count(),
+                profile.identity.mls_storage_epoch_count(),
+            )
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (group_count, epoch_count);
         #[cfg(not(target_arch = "wasm32"))]
         let json = Zeroizing::new(json);
 
@@ -189,7 +356,7 @@ impl ProfileStore {
                 }
                 match protect(json.as_bytes()) {
                     Ok(protected) => {
-                        if let Err(error) = fs::write(protected_path, protected) {
+                        if let Err(error) = atomic_write(protected_path, &protected) {
                             log::error!(
                                 "Unable to save protected profile {}: {}",
                                 protected_path.display(),
@@ -206,20 +373,104 @@ impl ProfileStore {
             }
 
             #[cfg(target_arch = "wasm32")]
-            ProfileStoreBackend::Web { key, storage } => {
-                if let Some(storage) = wasm_storage(*storage) {
-                    let _ = storage.set_item(key, &json);
-                }
+            ProfileStoreBackend::Web { key } => {
+                log::trace!(
+                    "queueing profile write ({} bytes, {} group state(s), {} retained epoch blob(s))",
+                    json.len(),
+                    group_count,
+                    epoch_count
+                );
+                super::web_store::queue_save(key, json);
             }
+
+            #[cfg(target_arch = "wasm32")]
+            ProfileStoreBackend::Memory => {}
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    let suffix = std::process::id();
+    let temporary = path.with_extension(format!("enc.tmp.{suffix}"));
+    let backup = path.with_extension("enc.bak");
+
+    let result = (|| {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+
+        let had_existing = path.exists();
+        if had_existing {
+            let _ = fs::remove_file(&backup);
+            fs::rename(path, &backup)?;
+        }
+        if let Err(error) = fs::rename(&temporary, path) {
+            if had_existing {
+                let _ = fs::rename(&backup, path);
+            }
+            return Err(error);
+        }
+        // Retain the previous generation as a recoverable backup.
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn recover_damaged_profile(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
+    let recovery = path.with_extension(format!("recovery.{stamp}"));
+    match fs::rename(path, &recovery) {
+        Ok(()) => log::warn!(
+            "Moved damaged profile to {} and created fresh state",
+            recovery.display()
+        ),
+        Err(error) => log::error!(
+            "Unable to preserve damaged profile {}: {error}",
+            path.display()
+        ),
+    }
+}
+
+fn migrate_profile(profile: &mut LocalProfile) {
+    if profile.format_version == 0 {
+        profile.format_version = PROFILE_FORMAT_VERSION;
+    }
+    if profile.schema_version == 0 {
+        profile.schema_version = PROFILE_SCHEMA_VERSION;
+    }
+    if profile.format_version != PROFILE_FORMAT_VERSION
+        || profile.schema_version != PROFILE_SCHEMA_VERSION
+    {
+        log::warn!(
+            "Migrating profile format/schema {} / {} to {} / {}",
+            profile.format_version,
+            profile.schema_version,
+            PROFILE_FORMAT_VERSION,
+            PROFILE_SCHEMA_VERSION
+        );
+        profile.format_version = PROFILE_FORMAT_VERSION;
+        profile.schema_version = PROFILE_SCHEMA_VERSION;
     }
 }
 
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {
     let next = profile.identity.sequence_reservation.max(1);
-    let reserved_until = next
-        .checked_add(SEQUENCE_BLOCK_SIZE)
-        .expect("Felrax sender sequence exhausted");
+    let reserved_until = next.saturating_add(SEQUENCE_BLOCK_SIZE);
+    if reserved_until == u64::MAX {
+        log::error!("Felrax sender sequence exhausted");
+    }
     profile.identity.sequence_reservation = reserved_until;
     SequenceState {
         next,
@@ -233,15 +484,18 @@ pub fn load_profile_store(dir: impl AsRef<Path>) -> ProfileStoreHandle {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn load_profile_store_wasm(
+pub async fn load_profile_store_wasm(
     key: impl Into<String>,
     storage: WasmProfileStorage,
 ) -> ProfileStoreHandle {
-    Arc::new(ProfileStore::load_wasm(key, storage))
+    Arc::new(ProfileStore::load_wasm(key, storage).await)
 }
 
 #[cfg(target_arch = "wasm32")]
 fn read_wasm_profile(key: &str, storage: WasmProfileStorage) -> Option<LocalProfile> {
+    if storage == WasmProfileStorage::Memory {
+        return None;
+    }
     let storage = wasm_storage(storage)?;
     let json = storage.get_item(key).ok().flatten()?;
 
@@ -253,6 +507,7 @@ fn wasm_storage(kind: WasmProfileStorage) -> Option<web_sys::Storage> {
     let window = web_sys::window()?;
 
     match kind {
+        WasmProfileStorage::Memory => None,
         WasmProfileStorage::LocalStorage => window.local_storage().ok().flatten(),
         WasmProfileStorage::SessionStorage => window.session_storage().ok().flatten(),
     }

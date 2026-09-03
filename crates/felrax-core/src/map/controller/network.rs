@@ -15,7 +15,7 @@ use crate::{
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
-    network::mls_worker::DecodedMlsApplication,
+    network::group_worker::DecodedGroupApplication,
     profile::ProfileHandle,
     text::normalize_feature_text,
     time::now_ts,
@@ -29,7 +29,7 @@ pub trait NetworkApplicationReceiver {
     fn receive_mls_application(
         &mut self,
         map: &mut Map,
-        application: DecodedMlsApplication,
+        application: DecodedGroupApplication,
     ) -> Result<ControllerResult, MapError>;
 }
 
@@ -37,9 +37,9 @@ impl NetworkApplicationReceiver for MapController {
     fn receive_mls_application(
         &mut self,
         map: &mut Map,
-        application: DecodedMlsApplication,
+        application: DecodedGroupApplication,
     ) -> Result<ControllerResult, MapError> {
-        let DecodedMlsApplication {
+        let DecodedGroupApplication {
             envelope: env,
             group_id,
             group_name,
@@ -49,6 +49,7 @@ impl NetworkApplicationReceiver for MapController {
             self_sender,
             member_activated,
             transport_size,
+            ..
         } = application;
         let content_clone = content.clone();
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
@@ -252,7 +253,10 @@ impl NetworkApplicationReceiver for MapController {
                     }),
                     ts: location.ts,
                 };
-                let pos = location.pos.as_ref().expect("PLI position was constructed");
+                let Some(pos) = location.pos.as_ref() else {
+                    log::warn!("Network PLI ignored: decoded location has no position");
+                    return Ok(ControllerResult::unchanged());
+                };
 
                 let now = now_ts().seconds.max(0) as u64;
                 if PliFreshness::at(location.ts, now) == PliFreshness::Expired {
@@ -266,7 +270,50 @@ impl NetworkApplicationReceiver for MapController {
                     return Ok(ControllerResult::unchanged());
                 }
                 if self.object_is_newer(&location.uid, location.ts) {
+                    let group_added = self
+                        .map_state
+                        .read()
+                        .object_info
+                        .write()
+                        .add_group(&location.uid, group_id);
+                    if group_added {
+                        self.persist_object(&location.uid);
+                        log::trace!(
+                            "Network PLI group association merged sender={} group=\"{}\" reason=older-observation",
+                            short_id(&location.uid),
+                            group_name
+                        );
+                        return Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        });
+                    }
                     return Ok(ControllerResult::unchanged());
+                }
+                let duplicate = self
+                    .map_state
+                    .read()
+                    .object_info
+                    .read()
+                    .get(&location.uid)
+                    .is_some_and(|existing| {
+                        existing.updated_at == location.ts
+                            && existing.groups.contains(&group_id)
+                            && existing.position() == Some((pos.lat, pos.lon))
+                    });
+                if duplicate {
+                    let state = self.map_state.read();
+                    state.object_info.write().mark_received(&location.uid, now);
+                    state.pli.write().mark_received(&location.uid, now);
+                    log::trace!(
+                        "Network PLI ignored source=network sender={} group=\"{}\" reason=duplicate-observation",
+                        short_id(&location.uid),
+                        group_name
+                    );
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: true,
+                    });
                 }
                 self.discard_pending_local(&location.uid);
 
@@ -297,6 +344,7 @@ impl NetworkApplicationReceiver for MapController {
                         lat: pos.lat,
                         lon: pos.lon,
                         ts: location.ts,
+                        received_at: now,
                     }),
                 )?;
 
@@ -304,7 +352,7 @@ impl NetworkApplicationReceiver for MapController {
                 let pli_uid = location.uid.clone();
                 let info = MapObjectInfo::pli(
                     location,
-                    content_timestamp(&content_clone),
+                    now,
                     sender_uid.clone(),
                     vec![group_id],
                     sender_uid == own_uid,
@@ -384,7 +432,7 @@ impl MapController {
         }
 
         log::warn!(
-            "Dropping raw MLS message={} that bypassed the MLS worker",
+            "Dropping raw group message={} that bypassed the group-message worker",
             short_binary_id(&env.transport_uid)
         );
         Ok(ControllerResult::unchanged())
@@ -403,6 +451,8 @@ fn body_kind(env: &Envelope) -> &'static str {
 
         Some(Body::ReplayStatus(_)) => "replay-status",
         Some(Body::Discovery(_)) => "discovery",
+        Some(Body::StaticGroup(_)) => "static-group",
+        Some(Body::Transport(_)) => "transport",
         None => "none",
     }
 }

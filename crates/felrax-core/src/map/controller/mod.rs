@@ -11,25 +11,25 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, MlsMessageKind, StreamAnnounce, StreamTransport, WebRtcSignal,
-        command::Cmd,
+        GroupMemberStatus, GroupProtocol, MlsMessageKind, StreamAnnounce, StreamTransport,
+        WebRtcSignal, command::Cmd,
     },
     group::{
         self, GroupId, MemberStatus, discovery, display_group_id, mls,
         presence::DEFAULT_PRESENCE_TTL_SECS,
     },
     map::{
-        LocalMapStore, MapError, MapObjectInfo, MapObjectPayload,
+        LocalMapStore, LocalPersistenceSnapshot, MapError, MapObjectInfo, MapObjectPayload,
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
     network::{
         bus::{PublishObserver, PublishPolicy, PublishUpdateKind},
-        mls_worker::{MlsWorkerHandle, OutboundMlsMessage, OutboundObjectUpdate},
+        group_worker::{GroupMessageWorkerHandle, OutboundGroupMessage, OutboundObjectUpdate},
         publish,
     },
-    platform::gps::{GpsLocation, GpsOrigin},
+    platform::gps::{GpsLocation, GpsOrigin, LastKnownLocationStore},
     profile::{Identity, ProfileHandle, ProfileStoreHandle, uid_for_public_key},
     time::now_ts,
 };
@@ -44,6 +44,19 @@ use prost::Message as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const REMOVE_BATCH_MAX_IDS: usize = 3;
+const PLI_GROUP_SPACING: web_time::Duration = web_time::Duration::from_millis(300);
+const EARTH_RADIUS_METERS: f64 = 6_371_000.0;
+
+fn distance_meters(a: &GpsLocation, b: &GpsLocation) -> f64 {
+    let latitude_delta = (b.latitude - a.latitude).to_radians();
+    let longitude_delta = (b.longitude - a.longitude).to_radians();
+    let latitude_a = a.latitude.to_radians();
+    let latitude_b = b.latitude.to_radians();
+    let haversine = ((latitude_delta * 0.5).sin().powi(2)
+        + latitude_a.cos() * latitude_b.cos() * (longitude_delta * 0.5).sin().powi(2))
+    .clamp(0.0, 1.0);
+    2.0 * EARTH_RADIUS_METERS * haversine.sqrt().atan2((1.0 - haversine).sqrt())
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControllerResult {
@@ -89,32 +102,61 @@ pub struct MapController {
     pub renderer: RendererHandle,
     pub profile: ProfileHandle,
     profile_store: ProfileStoreHandle,
-    mls_worker: MlsWorkerHandle,
+    group_worker: GroupMessageWorkerHandle,
     last_pli_broadcast_at: Option<u64>,
     last_pli_origin: Option<GpsOrigin>,
+    last_pli_location: Option<GpsLocation>,
+    pending_pli: BTreeMap<GroupId, GpsLocation>,
+    pli_in_flight: BTreeMap<GroupId, GpsLocation>,
+    next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
     local_map_store: LocalMapStore,
+    last_known_location: LastKnownLocationStore,
     local_restore: VecDeque<MapObjectInfo>,
+    local_restore_total: usize,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
+    feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
 }
 
 impl MapController {
-    pub fn new(profile_store: ProfileStoreHandle, mls_worker: MlsWorkerHandle) -> Self {
+    pub fn new(profile_store: ProfileStoreHandle, group_worker: GroupMessageWorkerHandle) -> Self {
+        let last_known_location =
+            LastKnownLocationStore::open(profile_store.data_dir(), profile_store.is_persistent());
+        Self::new_with_last_known_location(profile_store, group_worker, last_known_location)
+    }
+
+    pub fn new_with_last_known_location(
+        profile_store: ProfileStoreHandle,
+        group_worker: GroupMessageWorkerHandle,
+        last_known_location: LastKnownLocationStore,
+    ) -> Self {
         let profile = profile_store.profile();
-        let local_map_store = LocalMapStore::open(profile_store.data_dir());
+        let local_map_store =
+            LocalMapStore::open(profile_store.data_dir(), profile_store.is_persistent());
         Self {
             map_state: MapStateHandle::default(),
             renderer: RendererHandle::default(),
             profile,
             profile_store,
-            mls_worker,
+            group_worker,
             last_pli_broadcast_at: None,
             last_pli_origin: None,
+            last_pli_location: None,
+            pending_pli: BTreeMap::new(),
+            pli_in_flight: BTreeMap::new(),
+            next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),
             local_map_store,
+            last_known_location,
             local_restore: VecDeque::new(),
+            local_restore_total: 0,
             pending_feature_removals: BTreeMap::new(),
+            feature_forwarder: None,
         }
+    }
+
+    pub fn set_feature_forwarder(&mut self, forwarder: crossbeam_channel::Sender<FeatureInput>) {
+        self.feature_forwarder = Some(forwarder);
     }
 
     fn observe_group_member_activity(
@@ -184,25 +226,31 @@ impl MapController {
     }
 
     fn pli_report_due(&mut self, location: &GpsLocation) -> bool {
-        let (enabled, interval) = {
+        self.pli_should_report(location)
+    }
+
+    fn mark_pli_completed(&mut self, location: &GpsLocation) {
+        let now = now_ts().seconds.max(0) as u64;
+        self.last_pli_broadcast_at = Some(now);
+        self.last_pli_origin = Some(location.origin);
+        self.last_pli_location = Some(location.clone());
+        self.map_state
+            .read()
+            .location_report
+            .write()
+            .last_pli_sent_at = Some(now);
+    }
+
+    fn pli_should_report(&self, location: &GpsLocation) -> bool {
+        let (enabled, interval, movement_threshold, max_silence) = {
             let profile = self.profile.read();
             let manual = location.origin == GpsOrigin::Manual;
             (
                 (manual || profile.settings.location_enabled)
                     && !profile.groups.active_location_groups().is_empty(),
-                if manual {
-                    profile
-                        .settings
-                        .manual_location_reporting_rate
-                        .interval_seconds(profile.settings.manual_location_interval_seconds)
-                        as u64
-                } else {
-                    profile
-                        .settings
-                        .reporting_rate
-                        .interval_seconds(profile.settings.manual_interval_seconds)
-                        as u64
-                },
+                profile.settings.location_interval_seconds() as u64,
+                profile.settings.location_movement_threshold_meters(),
+                profile.settings.location_max_silence_seconds(),
             )
         };
 
@@ -210,36 +258,56 @@ impl MapController {
             return false;
         }
 
-        if self.last_pli_origin == Some(location.origin)
-            && let Some(last) = self.last_pli_broadcast_at
-        {
-            if location.timestamp >= last && location.timestamp - last < interval {
-                return false;
-            }
+        let now = now_ts().seconds.max(0) as u64;
+        if self.last_pli_origin != Some(location.origin) {
+            return true;
         }
-
-        self.last_pli_broadcast_at = Some(location.timestamp);
-        self.last_pli_origin = Some(location.origin);
-        true
+        let Some(last_at) = self.last_pli_broadcast_at else {
+            return true;
+        };
+        let elapsed = now.saturating_sub(last_at);
+        if elapsed < interval {
+            return false;
+        }
+        if elapsed >= max_silence {
+            return true;
+        }
+        let Some(previous) = self.last_pli_location.as_ref() else {
+            return true;
+        };
+        if location.origin == GpsOrigin::Manual {
+            return previous.latitude != location.latitude
+                || previous.longitude != location.longitude;
+        }
+        let accuracy_threshold = (previous.accuracy.min(location.accuracy) * 0.35).clamp(0.0, 5.0);
+        distance_meters(previous, location) >= movement_threshold.max(accuracy_threshold)
     }
 
-    fn manual_pli_refresh_due(&self, location: &GpsLocation, now: u64) -> bool {
-        if location.origin != GpsOrigin::Manual {
-            return false;
-        }
+    fn pli_refresh_due(&self, location: &GpsLocation) -> bool {
+        self.pli_should_report(location)
+    }
+
+    pub(crate) fn pli_skip_reason(&self, location: &GpsLocation) -> &'static str {
         let profile = self.profile.read();
-        if profile.groups.active_location_groups().is_empty() {
-            return false;
+        if location.origin != GpsOrigin::Manual && !profile.settings.location_enabled {
+            return "location disabled";
         }
-        let interval = profile
-            .settings
-            .manual_location_reporting_rate
-            .interval_seconds(profile.settings.manual_location_interval_seconds)
-            as u64;
-        self.last_pli_origin != Some(GpsOrigin::Manual)
-            || self
+        if profile.groups.active_location_groups().is_empty() {
+            return "no active location groups";
+        }
+        let now = now_ts().seconds.max(0) as u64;
+        let interval = profile.settings.location_interval_seconds() as u64;
+        if self.last_pli_origin == Some(location.origin)
+            && self
                 .last_pli_broadcast_at
-                .is_none_or(|last| now.saturating_sub(last) >= interval)
+                .is_some_and(|last| now.saturating_sub(last) < interval)
+        {
+            return "report interval not reached";
+        }
+        if profile.settings.location_smart_movement {
+            return "movement below threshold";
+        }
+        "waiting for PLI worker"
     }
 
     pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
@@ -247,11 +315,31 @@ impl MapController {
             .write()
             .render(map, &self.map_state, RenderEvent::InitLayers)?;
 
+        if let Some(location) = self.last_known_location.location() {
+            let state = self.map_state.read();
+            *state.current_gps.write() = Some(location.clone());
+            state.set_current_gps_cached(true);
+            drop(state);
+            self.renderer.write().render(
+                map,
+                &self.map_state,
+                RenderEvent::SelfLocation(location.clone()),
+            )?;
+            log::debug!(
+                "Restored last-known self location for display timestamp={} (stale until live fix)",
+                location.timestamp
+            );
+        }
+
         Ok(())
     }
 
     pub fn has_local_restore(&self) -> bool {
         !self.local_restore.is_empty()
+    }
+
+    pub fn flush_local_store(&self) {
+        self.local_map_store.poll_flush();
     }
 
     pub fn poll_local_restore(&mut self) {
@@ -261,10 +349,19 @@ impl MapController {
         let own_uid = self.profile.read().identity.uid.clone();
         self.local_restore =
             prepare_local_restore(objects, &self.local_map_store, own_uid.as_str());
+        self.local_restore_total = self.local_restore.len();
     }
 
     pub fn local_restore_remaining(&self) -> usize {
         self.local_restore.len()
+    }
+
+    pub fn local_restore_total(&self) -> usize {
+        self.local_restore_total
+    }
+
+    pub fn local_persistence_snapshot(&self) -> LocalPersistenceSnapshot {
+        self.local_map_store.persistence_snapshot()
     }
 
     pub fn restore_local_page(
@@ -330,6 +427,7 @@ impl MapController {
                         lat: position.lat,
                         lon: position.lon,
                         ts: pli.ts,
+                        received_at: info.last_report_at(),
                     }),
                 )?;
             }
@@ -344,6 +442,129 @@ impl MapController {
         );
         self.map_state.read().object_info.write().upsert(info);
         Ok(())
+    }
+
+    fn mirror_object(
+        &mut self,
+        map: &mut Map,
+        info: MapObjectInfo,
+    ) -> Result<ControllerResult, MapError> {
+        let uid = info.object_id.clone();
+        let stale_transient = {
+            let state = self.map_state.read();
+            let objects = state.object_info.read();
+            objects.get(&uid).is_some_and(|existing| {
+                matches!(
+                    (&existing.payload, &info.payload),
+                    (
+                        MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_),
+                        MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_)
+                    )
+                ) && existing.updated_at > info.updated_at
+            })
+        };
+        if stale_transient {
+            return Ok(ControllerResult::unchanged());
+        }
+        let render = match &info.payload {
+            MapObjectPayload::Feature(feature) => self.renderer.write().render(
+                map,
+                &self.map_state,
+                RenderEvent::AddFeature {
+                    feature: feature.clone(),
+                    source: FeatureSource::Remote,
+                },
+            )?,
+            MapObjectPayload::Pli(pli) => {
+                let Some(position) = pli.pos.as_ref() else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::PliLocation(PliLocationUpdate {
+                        uid: uid.clone(),
+                        callsign: pli.callsign.clone(),
+                        lat: position.lat,
+                        lon: position.lon,
+                        ts: pli.ts,
+                        received_at: info.last_report_at(),
+                    }),
+                )?
+            }
+            MapObjectPayload::SelfMarker(pli) => {
+                let Some(position) = pli.pos.as_ref() else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                let stale_pli = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?;
+                let origin = self
+                    .map_state
+                    .read()
+                    .current_gps
+                    .read()
+                    .as_ref()
+                    .map(|gps| gps.origin)
+                    .unwrap_or_default();
+                let gps = GpsLocation {
+                    latitude: position.lat,
+                    longitude: position.lon,
+                    timestamp: pli.ts,
+                    origin,
+                    ..GpsLocation::default()
+                };
+                *self.map_state.read().current_gps.write() = Some(gps.clone());
+                let self_marker = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::SelfLocation(gps),
+                )?;
+                crate::map::renderer::RenderResult {
+                    map_changed: stale_pli.map_changed || self_marker.map_changed,
+                }
+            }
+        };
+        self.map_state.read().object_info.write().upsert(info);
+        Ok(ControllerResult {
+            map_changed: render.map_changed,
+            ui_changed: true,
+        })
+    }
+
+    fn remove_mirrored_object(
+        &mut self,
+        map: &mut Map,
+        uid: String,
+    ) -> Result<ControllerResult, MapError> {
+        let payload = self
+            .map_state
+            .read()
+            .object_info
+            .read()
+            .get(&uid)
+            .map(|info| info.payload.clone());
+        let render = match payload {
+            Some(MapObjectPayload::Feature(_)) => self.renderer.write().render(
+                map,
+                &self.map_state,
+                RenderEvent::RemoveFeature { uid: uid.clone() },
+            )?,
+            Some(MapObjectPayload::Pli(_)) | Some(MapObjectPayload::SelfMarker(_)) | None => {
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::RemovePli { uid: uid.clone() },
+                )?
+            }
+        };
+        self.map_state.read().object_info.write().remove(&uid);
+        Ok(ControllerResult {
+            map_changed: render.map_changed,
+            ui_changed: true,
+        })
     }
 
     fn persist_object(&self, uid: &str) {
@@ -375,13 +596,17 @@ impl MapController {
         })
     }
 
-    pub fn tick_manual_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
-        let now = now_ts().seconds.max(0) as u64;
-        let manual_location = self.map_state.read().current_gps.read().clone();
-        if let Some(mut location) = manual_location
-            && self.manual_pli_refresh_due(&location, now)
+    pub fn tick_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        if self.map_state.read().is_current_gps_cached() {
+            return Ok(ControllerResult::unchanged());
+        }
+        let location = self.map_state.read().current_gps.read().clone();
+        if let Some(mut location) = location
+            && self.pli_refresh_due(&location)
         {
-            location.timestamp = now;
+            if location.origin == GpsOrigin::Manual {
+                location.timestamp = now_ts().seconds.max(0) as u64;
+            }
             return GpsReceiver::receive_gps(self, map, location);
         }
         Ok(ControllerResult::unchanged())
@@ -488,7 +713,43 @@ impl MapController {
         }
     }
 
-    pub fn broadcast_pli(&self, gps: &GpsLocation) -> usize {
+    pub(crate) fn observe_pli_completed(
+        &mut self,
+        group_id: GroupId,
+        success: bool,
+    ) -> ControllerResult {
+        let Some(location) = self.pli_in_flight.remove(&group_id) else {
+            return ControllerResult::unchanged();
+        };
+        if success {
+            self.mark_pli_completed(&location);
+            log::debug!("PLI completed group=\"{}\"", display_group_id(group_id));
+        } else {
+            let now = now_ts().seconds.max(0) as u64;
+            {
+                let map_state = self.map_state.read();
+                let mut report = map_state.location_report.write();
+                report.last_pli_failed_at = Some(now);
+                report.last_pli_error = Some("publish failed".to_owned());
+            }
+            self.pending_pli.insert(group_id, location);
+            self.next_pli_group_send_at =
+                Some(web_time::Instant::now() + web_time::Duration::from_secs(1));
+            log::warn!(
+                "PLI send failed; scheduled retry group=\"{}\"",
+                display_group_id(group_id)
+            );
+        }
+        ControllerResult {
+            map_changed: false,
+            ui_changed: true,
+        }
+    }
+
+    pub fn queue_pli(&mut self, gps: &GpsLocation) {
+        if self.profile_store.is_hosted_view() {
+            return;
+        }
         let groups = self
             .profile
             .read()
@@ -497,9 +758,59 @@ impl MapController {
             .into_iter()
             .map(|group| group.id)
             .collect::<Vec<_>>();
-        self.broadcast_to(&groups, |identity, group, sequence| {
-            EnvelopeBuilder::pli_command(identity, group, sequence, gps)
-        })
+        let count = groups.len();
+        for group in groups {
+            self.pending_pli.insert(group, gps.clone());
+        }
+        if count > 0 && self.next_pli_group_send_at.is_none() {
+            self.next_pli_group_send_at = Some(web_time::Instant::now());
+        }
+    }
+
+    pub fn pli_send_due(&self) -> bool {
+        !self.pending_pli.is_empty()
+            && self
+                .next_pli_group_send_at
+                .is_none_or(|deadline| web_time::Instant::now() >= deadline)
+    }
+
+    pub fn flush_pending_pli(&mut self) -> usize {
+        if self.pending_pli.is_empty() || !self.pli_send_due() {
+            return 0;
+        }
+        let Some((&group, gps)) = self.pending_pli.first_key_value() else {
+            self.next_pli_group_send_at = None;
+            return 0;
+        };
+        if self.pli_in_flight.contains_key(&group) {
+            self.next_pli_group_send_at = Some(web_time::Instant::now() + PLI_GROUP_SPACING);
+            return 0;
+        }
+        let (_, queued) = self.broadcast_to_tracked_status_kind(
+            &[group],
+            None,
+            true,
+            |identity, group, sequence| {
+                EnvelopeBuilder::pli_command(identity, group, sequence, &gps)
+            },
+        );
+        if queued {
+            let Some((group, gps)) = self.pending_pli.pop_first() else {
+                self.next_pli_group_send_at = None;
+                return 0;
+            };
+            self.pli_in_flight.insert(group, gps);
+        } else {
+            self.next_pli_group_send_at =
+                Some(web_time::Instant::now() + web_time::Duration::from_secs(1));
+            return 0;
+        }
+        self.next_pli_group_send_at = if self.pending_pli.is_empty() {
+            None
+        } else {
+            Some(web_time::Instant::now() + PLI_GROUP_SPACING)
+        };
+        0
     }
 
     pub fn broadcast_stream_announce_to(
@@ -559,19 +870,40 @@ impl MapController {
         &self,
         groups: &[GroupId],
         publication: Option<&PublishObserver>,
-        mut build: F,
+        build: F,
     ) -> usize
     where
         F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
     {
+        self.broadcast_to_tracked_status_kind(groups, publication, false, build)
+            .0
+    }
+
+    fn broadcast_to_tracked_status_kind<F>(
+        &self,
+        groups: &[GroupId],
+        publication: Option<&PublishObserver>,
+        is_pli: bool,
+        mut build: F,
+    ) -> (usize, bool)
+    where
+        F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
+    {
+        if self.profile_store.is_hosted_view() {
+            return (0, false);
+        }
         let profile = self.profile.read();
         let destinations = groups
             .iter()
             .filter_map(|group_id| {
-                profile
-                    .groups
-                    .send_group(*group_id)
-                    .map(|group| (group.id, group.name.clone(), group.key_epoch))
+                profile.groups.send_group(*group_id).map(|group| {
+                    (
+                        group.id,
+                        group.name.clone(),
+                        group.key_epoch,
+                        group.protocol,
+                    )
+                })
             })
             .collect::<Vec<_>>();
         let identity = profile.identity.clone();
@@ -579,52 +911,54 @@ impl MapController {
 
         let outbound = destinations
             .into_iter()
-            .map(|(group, group_name, epoch)| {
+            .map(|(group, group_name, epoch, protocol)| {
                 let content = build(&identity, group, 0);
                 let summary = command_log_summary(&content);
                 let object_id = command_object_id(&content, &identity.uid);
                 let policy = command_publish_policy(&content, group);
                 (
-                    group, group_name, epoch, summary, object_id, policy, content,
+                    group, group_name, epoch, protocol, summary, object_id, policy, content,
                 )
             })
             .collect::<Vec<_>>();
         if outbound.is_empty() {
-            return 0;
+            return (0, false);
         }
         let messages = outbound
             .into_iter()
             .map(
-                |(group_id, group_name, epoch, summary, object_id, policy, content)| {
-                    OutboundMlsMessage {
+                |(group_id, group_name, epoch, protocol, summary, object_id, policy, content)| {
+                    OutboundGroupMessage {
                         group_id,
                         group_name,
+                        protocol,
                         epoch,
                         summary,
                         content,
                         policy,
                         publication: publication.cloned(),
                         object_id,
+                        is_pli,
                     }
                 },
             )
             .collect::<Vec<_>>();
         let queued = messages.len();
-        if self.mls_worker.submit_outbound(messages) {
+        if self.group_worker.submit_group_messages(messages) {
             log::trace!("APP TX queued MLS batch groups={queued}");
-            0
+            (0, true)
         } else {
             if let Some(publication) = publication {
                 for group in groups {
                     publication.update(
                         *group,
                         PublishUpdateKind::Failed {
-                            reason: "MLS worker queue is unavailable".to_owned(),
+                            reason: "group-message worker queue is unavailable".to_owned(),
                         },
                     );
                 }
             }
-            0
+            (0, false)
         }
     }
 
@@ -751,6 +1085,8 @@ impl MapController {
                         sender_signing_public_key: [0; 32],
                         target_signing_public_key: pending.device.signing_public_key,
                         expires_at: now.saturating_add(600),
+                        protocol: group.protocol,
+                        static_key_packages: Vec::new(),
                         signature: Vec::new(),
                     };
                     invite.sign(&profile.identity);
@@ -797,6 +1133,7 @@ impl MapController {
                 let Some(invite_id) = discovery::invite_decision_id(&decision) else {
                     return Ok(ControllerResult::unchanged());
                 };
+                discovery::complete_outbound_invite(&invite_id);
                 let Some(device_id) = discovery::invite_decision_device_id(&decision) else {
                     return Ok(ControllerResult::unchanged());
                 };
@@ -836,7 +1173,6 @@ impl MapController {
                 let Some((changed, should_remove_from_mls)) = transition else {
                     return Ok(ControllerResult::unchanged());
                 };
-                discovery::complete_outbound_invite(&invite_id);
                 if decision.accepted {
                     let identity = self.profile.read().identity.clone();
                     let _ = discovery::publish_group_presence(&identity, group_id, now);
@@ -915,6 +1251,11 @@ impl MapController {
                             .values()
                             .find(|group| group.id == group_id)
                         else {
+                            log::debug!(
+                                "Ignoring group presence for unknown group group={} member={}",
+                                display_group_id(group_id),
+                                short_binary_id(&member_id)
+                            );
                             continue;
                         };
                         let matches = group
@@ -929,12 +1270,16 @@ impl MapController {
                         match matches.as_slice() {
                             [member] => members.push((group_id, (*member).clone())),
                             [] => log::debug!(
-                                "Ignoring group presence for an unknown group member group={}",
-                                display_group_id(group_id)
+                                "Ignoring group presence for unknown member group=\"{}\" ({}) member={}",
+                                group.name,
+                                display_group_id(group_id),
+                                short_binary_id(&member_id)
                             ),
                             _ => log::warn!(
-                                "Ignoring group presence with ambiguous member ID group={}",
-                                display_group_id(group_id)
+                                "Ignoring group presence with ambiguous member ID group=\"{}\" ({}) member={}",
+                                group.name,
+                                display_group_id(group_id),
+                                short_binary_id(&member_id)
                             ),
                         }
                     }
@@ -983,6 +1328,13 @@ impl MapController {
                 };
 
                 let group_id = u128::from_be_bytes(group_bytes);
+                if self.profile.read().groups.is_in_group(group_id) {
+                    log::debug!(
+                        "Ignoring discovery invite for a group this device already joined group={}",
+                        display_group_id(group_id)
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
                 let Some(invite_id) = discovery::uuid_string(&invite.invite_id) else {
                     log::warn!("Dropping discovery invite with invalid invite ID");
                     return Ok(ControllerResult::unchanged());
@@ -996,8 +1348,13 @@ impl MapController {
                 if target_signing_public_key != self.profile.read().identity.signing_public_key() {
                     return Ok(ControllerResult::unchanged());
                 }
-                if invite.expires_at < now || invite.expires_at > now.saturating_add(600) {
-                    log::warn!("Dropping expired discovery invite");
+                if !discovery::invite_timestamp_valid(invite.expires_at, now) {
+                    log::warn!(
+                        "Dropping discovery invite outside validity window expires_at={} now={} delta={}s",
+                        invite.expires_at,
+                        now,
+                        i128::from(invite.expires_at) - i128::from(now)
+                    );
                     return Ok(ControllerResult::unchanged());
                 }
                 let sender_signing_public_key: [u8; 32] =
@@ -1104,6 +1461,18 @@ impl MapController {
                     sender_signing_public_key,
                     target_signing_public_key,
                     expires_at: invite.expires_at,
+                    protocol: match GroupProtocol::try_from(invite.protocol)
+                        .unwrap_or(GroupProtocol::Mls)
+                    {
+                        GroupProtocol::StaticGroupKey => group::GroupProtocol::StaticGroupKey,
+                        GroupProtocol::TransportOnly => group::GroupProtocol::TransportOnly,
+                        _ => group::GroupProtocol::Mls,
+                    },
+                    static_key_packages: invite
+                        .static_key_packages
+                        .into_iter()
+                        .map(Into::into)
+                        .collect(),
                     signature: invite.signature,
                 };
 
@@ -1152,7 +1521,20 @@ impl MapController {
                     display_group_id(group_id),
                     request.sender_device_id
                 );
+                let invite_id = request.invite_id.clone();
                 discovery::stage_inbound_invite(request);
+                if let Some((resolved_group_id, accepted)) =
+                    discovery::resolved_invite_decision(&invite_id, now_ts().seconds.max(0) as u64)
+                {
+                    let identity = self.profile.read().identity.clone();
+                    discovery::publish_invite_decision(
+                        &identity,
+                        &invite_id,
+                        resolved_group_id,
+                        accepted,
+                        now_ts().seconds.max(0) as u64,
+                    );
+                }
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,

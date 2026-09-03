@@ -35,9 +35,9 @@ pub enum BulkAction {
 }
 
 impl ButtonSize {
-    pub const fn height(self) -> f32 {
+    pub fn height(self) -> f32 {
         match self {
-            Self::Tiny => BUTTON_H_TINY,
+            Self::Tiny => button_h_tiny(),
             Self::Compact => BUTTON_H_COMPACT,
             Self::Regular => BUTTON_H_REGULAR,
             Self::Large => BUTTON_H_LARGE,
@@ -55,6 +55,53 @@ impl ButtonSize {
 pub struct ComponentButtons;
 
 impl ComponentButtons {
+    pub fn toggle(
+        ui: &mut Ui,
+        rect: Rect,
+        theme: UiTheme,
+        checked: bool,
+        id: Id,
+        enabled: bool,
+    ) -> bool {
+        let response = ui.interact(rect, id, Sense::click());
+        let track = if checked {
+            theme.accent_green
+        } else if response.hovered() {
+            theme.input_hover
+        } else {
+            theme.input
+        };
+        let stroke = if checked {
+            theme.accent_green
+        } else {
+            theme.border
+        };
+        let radius = rect.height() * 0.5;
+        ui.painter().rect_filled(rect, radius, track);
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(SW, stroke),
+            eframe::egui::StrokeKind::Inside,
+        );
+        let knob_radius = (rect.height() - 6.0).max(4.0) * 0.5;
+        let knob_x = if checked {
+            rect.right() - 3.0 - knob_radius
+        } else {
+            rect.left() + 3.0 + knob_radius
+        };
+        ui.painter().circle_filled(
+            pos2(knob_x, rect.center().y),
+            knob_radius,
+            if checked {
+                theme.primary_text
+            } else {
+                theme.text_muted
+            },
+        );
+        enabled && response.clicked()
+    }
+
     pub fn action_button(
         ui: &mut Ui,
         theme: UiTheme,
@@ -306,7 +353,7 @@ impl ComponentButtons {
                 .rect_stroke(rect, R8, stroke, eframe::egui::StrokeKind::Inside);
         }
 
-        let tiny = rect.height() <= BUTTON_H_TINY + 0.5;
+        let tiny = rect.height() <= button_h_tiny() + 0.5;
         let font_size = if tiny { F9 } else { FM };
         let clip = rect.shrink2(eframe::egui::vec2(if tiny { S4 } else { S8 }, 1.0));
         let painter = ui.painter().with_clip_rect(clip);

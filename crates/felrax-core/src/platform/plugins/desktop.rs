@@ -1,5 +1,9 @@
 use crate::{
-    platform::plugins::{BackendPluginStatus, InstalledPlugin},
+    platform::{
+        ipc::IPC_NAMESPACE_ENV,
+        plugins::{BackendPluginStatus, InstalledPlugin},
+        try_get_platform_context,
+    },
     plugin::PLUGIN_API_VERSION,
 };
 use parking_lot::RwLock;
@@ -157,9 +161,13 @@ pub fn start(plugin: &InstalledPlugin, token: &str) -> Result<(), String> {
         BackendPluginStatus::Stopped => {}
     }
 
+    let ipc_namespace = try_get_platform_context()
+        .map(|context| context.ipc_namespace.clone())
+        .unwrap_or_else(|| "default".to_owned());
     let child = match Command::new(&plugin.path)
         .env("FELRAX_PLUGIN_ID", &plugin.id)
         .env("FELRAX_PLUGIN_TOKEN", token)
+        .env(IPC_NAMESPACE_ENV, ipc_namespace)
         .spawn()
     {
         Ok(c) => c,
@@ -277,9 +285,8 @@ fn plugins_root() -> PathBuf {
                 manifest_dir
                     .parent()
                     .and_then(|p| p.parent())
-                    .expect("failed to locate workspace root from CARGO_MANIFEST_DIR")
-                    .join("desktop")
-                    .join("_plugins")
+                    .map(|root| root.join("desktop").join(".dev").join("plugins"))
+                    .unwrap_or_else(|| manifest_dir.join("desktop").join(".dev").join("plugins"))
             })
     }
 

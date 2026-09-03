@@ -1,10 +1,12 @@
 import com.google.protobuf.gradle.*
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.publish.maven.MavenPublication
 
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
     id("com.google.protobuf")
+    id("maven-publish")
 }
 
 val protoSrcDir = project.rootDir.resolve("../proto")
@@ -15,7 +17,7 @@ android {
 
 
     defaultConfig {
-        minSdk = 26
+        minSdk = 24
     }
 
     buildFeatures {
@@ -41,6 +43,7 @@ android {
             jvmTarget.set(JvmTarget.JVM_11)
         }
     }
+    publishing { singleVariant("release") { withSourcesJar() } }
 }
 
 protobuf {
@@ -64,6 +67,23 @@ protobuf {
                     option("lite")
                 }
             }
+        }
+    }
+
+}
+
+afterEvaluate {
+    publishing {
+        publications {
+            create<MavenPublication>("release") {
+                from(components["release"])
+                groupId = "ee.felrax"
+                artifactId = "felrax-android-plugin-api"
+                version = project.version.toString()
+            }
+        }
+        repositories {
+            maven { name = "felrax"; url = uri(rootProject.layout.buildDirectory.dir("repository")) }
         }
     }
 }

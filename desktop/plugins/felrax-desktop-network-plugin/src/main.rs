@@ -32,7 +32,11 @@ struct InboundDelivery {
 fn process_envelope(envelope: Envelope, source: DeliverySource, to_sdk: &SdkIngress) {
     match envelope.body.as_ref() {
         Some(
-            envelope::Body::Mls(_) | envelope::Body::ReplayStatus(_) | envelope::Body::Discovery(_),
+            envelope::Body::Mls(_)
+            | envelope::Body::StaticGroup(_)
+            | envelope::Body::Transport(_)
+            | envelope::Body::ReplayStatus(_)
+            | envelope::Body::Discovery(_),
         ) => {
             let sender = if matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_))) {
                 &to_sdk.priority
@@ -76,6 +80,8 @@ fn envelope_summary(env: &Envelope) -> String {
         Some(envelope::Body::Discovery(value)) => ("discovery", value.encoded_len()),
         Some(envelope::Body::ReplayStatus(value)) => ("replay-status", value.encoded_len()),
         Some(envelope::Body::Ack(value)) => ("ack", value.encoded_len()),
+        Some(envelope::Body::StaticGroup(value)) => ("static-group", value.encoded_len()),
+        Some(envelope::Body::Transport(value)) => ("transport-only", value.encoded_len()),
         None => ("none", 0),
     };
     format!(
@@ -252,7 +258,7 @@ fn start_sdk_thread(
     cmd_rx: crossbeam_channel::Receiver<InboundDelivery>,
     priority_rx: crossbeam_channel::Receiver<InboundDelivery>,
     network: NetworkRuntime,
-) {
+) -> anyhow::Result<()> {
     use std::collections::VecDeque;
 
     thread::Builder::new()
@@ -356,7 +362,8 @@ fn start_sdk_thread(
                 }
             }
         })
-        .expect("failed to spawn sdk-thread");
+        .map(|_| ())
+        .map_err(|error| anyhow!("failed to spawn sdk-thread: {error}"))
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -385,12 +392,12 @@ async fn main() -> Result<()> {
     let server_addr = "212.227.39.208:50051";
     let network = NetworkRuntime::start(
         server_addr,
-        felrax_network_engine::grpc::default_replay_cache_store(),
+        felrax_network_engine::transport::default_replay_cache_store(),
         Arc::new(DesktopSink(sdk_ingress)),
     )
     .await
     .context("failed to start shared network runtime")?;
-    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, network.clone());
+    start_sdk_thread(to_sdk_rx, priority_to_sdk_rx, network.clone())?;
 
     log::info!("plugin running");
     if let Err(error) = tokio::signal::ctrl_c().await {

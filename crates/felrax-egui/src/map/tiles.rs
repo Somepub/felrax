@@ -1,13 +1,30 @@
 use crate::UiError;
 #[cfg(not(target_arch = "wasm32"))]
 use bytes::Bytes;
+use felrax_core::profile::TileCacheLimit;
 use galileo::Messenger;
 use galileo::layer::RasterTileLayer;
-use galileo::layer::raster_tile_layer::{RasterTileLayerBuilder, RasterTileLoader};
+#[cfg(not(target_arch = "wasm32"))]
+use galileo::layer::data_provider::{FileCachePathModifier, PersistentCacheController};
+use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
+#[cfg(not(target_arch = "wasm32"))]
+use galileo::layer::raster_tile_layer::RasterTileLoader;
 #[cfg(not(target_arch = "wasm32"))]
 use galileo::platform::PlatformService;
 use galileo::tile_schema::TileIndex;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    collections::HashMap,
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::SystemTime,
+};
 use std::{fmt, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,6 +303,159 @@ impl BaseTile {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TileCacheStats {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct BoundedTileCache {
+    root: PathBuf,
+    modifier: Option<Arc<FileCachePathModifier>>,
+    max_bytes: Option<u64>,
+    trim_running: Arc<AtomicBool>,
+    access_times: Arc<parking_lot::Mutex<HashMap<PathBuf, SystemTime>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BoundedTileCache {
+    fn new(
+        root: &Path,
+        max_bytes: Option<u64>,
+        modifier: Option<Box<FileCachePathModifier>>,
+    ) -> Result<Self, galileo::error::GalileoError> {
+        fs::create_dir_all(root).map_err(|error| {
+            galileo::error::GalileoError::FsIo(format!(
+                "failed to initialize tile cache folder {:?}: {error}",
+                root
+            ))
+        })?;
+        let cache = Self {
+            root: root.to_path_buf(),
+            modifier: modifier.map(Arc::from),
+            max_bytes,
+            trim_running: Arc::new(AtomicBool::new(false)),
+            access_times: Arc::new(parking_lot::Mutex::new(HashMap::new())),
+        };
+        cache.schedule_trim();
+        Ok(cache)
+    }
+
+    fn path_for(&self, key: &str) -> PathBuf {
+        let stripped = key
+            .strip_prefix("http://")
+            .or_else(|| key.strip_prefix("https://"))
+            .unwrap_or(key);
+        let path = self
+            .modifier
+            .as_ref()
+            .map(|modifier| modifier(stripped))
+            .unwrap_or_else(|| stripped.to_owned());
+        self.root.join(Path::new(&path))
+    }
+
+    fn schedule_trim(&self) {
+        let Some(max_bytes) = self.max_bytes else {
+            return;
+        };
+        if self
+            .trim_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let root = self.root.clone();
+        let trim_running = self.trim_running.clone();
+        let access_times = self.access_times.clone();
+        std::thread::spawn(move || {
+            trim_cache_directory(&root, max_bytes, &access_times);
+            trim_running.store(false, Ordering::Release);
+        });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PersistentCacheController<str, Bytes> for BoundedTileCache {
+    fn get(&self, key: &str) -> Option<Bytes> {
+        let path = self.path_for(key);
+        let bytes = fs::read(&path).ok()?;
+        self.access_times.lock().insert(path, SystemTime::now());
+        Some(bytes.into())
+    }
+
+    fn insert(&self, key: &str, data: &Bytes) -> Result<(), galileo::error::GalileoError> {
+        let path = self.path_for(key);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, data)?;
+        self.access_times.lock().insert(path, SystemTime::now());
+        self.schedule_trim();
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn trim_cache_directory(
+    root: &Path,
+    max_bytes: u64,
+    access_times: &parking_lot::Mutex<HashMap<PathBuf, SystemTime>>,
+) {
+    let mut entries = Vec::new();
+    collect_cache_files(root, &mut entries);
+    let mut total = entries.iter().map(|(_, size, _)| *size).sum::<u64>();
+    if total <= max_bytes {
+        return;
+    }
+    let access_times = access_times.lock();
+    entries.sort_by_key(|(path, _, modified)| access_times.get(path).copied().unwrap_or(*modified));
+    for (path, size, _) in entries {
+        if total <= max_bytes {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_cache_files(root: &Path, entries: &mut Vec<(PathBuf, u64, SystemTime)>) {
+    let Ok(read_dir) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_cache_files(&path, entries);
+        } else if file_type.is_file()
+            && let Ok(metadata) = entry.metadata()
+        {
+            entries.push((
+                path,
+                metadata.len(),
+                metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            ));
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn tile_cache_stats(root: &Path) -> TileCacheStats {
+    let mut entries = Vec::new();
+    collect_cache_files(root, &mut entries);
+    TileCacheStats {
+        files: entries.len() as u64,
+        bytes: entries.iter().map(|(_, size, _)| *size).sum(),
+    }
+}
+
 impl fmt::Display for BaseTile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
@@ -347,16 +517,26 @@ pub fn build_tile_layer(
     tile: BaseTile,
     messenger: Option<impl Messenger + 'static>,
     tile_cache_dir: Option<&Path>,
+    tile_cache_limit: TileCacheLimit,
 ) -> Result<RasterTileLayer, UiError> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = (tile_cache_dir, tile_cache_limit);
     match tile {
         BaseTile::Osm => {
             let mut builder = RasterTileLayerBuilder::new_osm();
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(cache_dir) = tile_cache_dir {
-                builder = builder.with_file_cache_modifier_checked(
-                    cache_dir,
-                    Box::new(galileo::layer::data_provider::remove_parameters_modifier),
-                );
+            {
+                builder = builder
+                    .with_image_cache_limit_bytes(decoded_image_cache_limit(tile_cache_limit));
+                if let Some(cache_dir) = tile_cache_dir {
+                    builder = builder.with_cache_controller(BoundedTileCache::new(
+                        cache_dir,
+                        tile_cache_limit.bytes(),
+                        Some(Box::new(
+                            galileo::layer::data_provider::remove_parameters_modifier,
+                        )),
+                    )?);
+                }
             }
             if let Some(messenger) = messenger {
                 builder = builder.with_messenger(messenger);
@@ -373,11 +553,18 @@ pub fn build_tile_layer(
                 tile.tile_url(index.z as u8, index.x as u32, index.y as u32)
             });
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(cache_dir) = tile_cache_dir {
-                builder = builder.with_file_cache_modifier_checked(
-                    cache_dir,
-                    Box::new(galileo::layer::data_provider::remove_parameters_modifier),
-                );
+            {
+                builder = builder
+                    .with_image_cache_limit_bytes(decoded_image_cache_limit(tile_cache_limit));
+                if let Some(cache_dir) = tile_cache_dir {
+                    builder = builder.with_cache_controller(BoundedTileCache::new(
+                        cache_dir,
+                        tile_cache_limit.bytes(),
+                        Some(Box::new(
+                            galileo::layer::data_provider::remove_parameters_modifier,
+                        )),
+                    )?);
+                }
             }
 
             if let Some(messenger) = messenger {
@@ -392,12 +579,32 @@ pub fn build_tile_layer(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn decoded_image_cache_limit(limit: TileCacheLimit) -> Option<u64> {
+    limit.bytes().or_else(|| {
+        #[cfg(target_os = "android")]
+        {
+            Some(192 * 1024 * 1024)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Some(512 * 1024 * 1024)
+        }
+    })
+}
+
 pub fn switch_base_layer(
     map_state: &mut galileo_egui::EguiMapState,
     tile: BaseTile,
     tile_cache_dir: Option<&std::path::Path>,
+    tile_cache_limit: TileCacheLimit,
 ) -> Result<BaseTile, UiError> {
-    let layer = build_tile_layer(tile, Some(map_state.messenger()), tile_cache_dir)?;
+    let layer = build_tile_layer(
+        tile,
+        Some(map_state.messenger()),
+        tile_cache_dir,
+        tile_cache_limit,
+    )?;
 
     {
         let mut map = map_state.map_mut();

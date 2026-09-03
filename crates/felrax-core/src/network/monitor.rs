@@ -25,19 +25,29 @@ pub enum NetworkIngressSource {
     Control,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum NetworkDirection {
     Inbound,
     Outbound,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    tag = "type",
+    rename_all_fields = "camelCase"
+)]
 pub enum NetworkEventStatus {
     Received,
+    Acknowledged { ok: bool },
     Delivered { transports: usize },
     Queued,
     Coalesced,
+    Deferred { reason: String },
+    Replayed,
     Failed,
+    Discarded { reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,13 +68,16 @@ pub struct NetworkEvent {
     transport_uid: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct NetworkTotals {
     pub inbound_count: u64,
     pub inbound_bytes: u64,
     pub outbound_count: u64,
     pub outbound_bytes: u64,
     pub omitted_events: u64,
+    pub discarded_count: u64,
+    pub discarded_bytes: u64,
 }
 
 impl NetworkTotals {
@@ -94,6 +107,31 @@ struct MonitorState {
 #[derive(Clone, Default)]
 pub struct NetworkMonitorSnapshot {
     pub events: Vec<Arc<NetworkEvent>>,
+    pub totals: NetworkTotals,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkEventWire {
+    pub sequence: u64,
+    pub observed_at_ms: u64,
+    pub message_id: String,
+    pub direction: NetworkDirection,
+    pub source: NetworkIngressSource,
+    pub status: NetworkEventStatus,
+    pub message_type: String,
+    pub group_id: Option<String>,
+    pub group_ids: Vec<String>,
+    pub payload_bytes: usize,
+    pub envelope_bytes: usize,
+    pub self_sent: bool,
+    pub protobuf_detail: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkMonitorSnapshotWire {
+    pub events: Vec<NetworkEventWire>,
     pub totals: NetworkTotals,
 }
 
@@ -135,6 +173,29 @@ impl NetworkMonitor {
         push_event(&mut state, event);
     }
 
+    pub fn annotate_inbound_application(
+        &self,
+        transport_uid: &[u8],
+        content: &ApplicationContent,
+        group_id: Option<GroupId>,
+    ) {
+        let mut state = self.inner.lock();
+        let Some(slot) = state.events.iter().rposition(|event| {
+            event.direction == NetworkDirection::Inbound
+                && event.transport_uid.as_slice() == transport_uid
+        }) else {
+            return;
+        };
+        let mut event = (*state.events[slot]).clone();
+        event.message_type = application_message_type(content);
+        event.protobuf_detail = compact_protobuf_debug(content);
+        if let Some(group_id) = group_id {
+            event.group_id = Some(group_id);
+            event.group_ids = vec![group_id];
+        }
+        state.events[slot] = Arc::new(event);
+    }
+
     pub fn record_invalid_inbound(&self, envelope_bytes: usize, source: NetworkIngressSource) {
         let mut state = self.inner.lock();
         let event = NetworkEvent {
@@ -143,7 +204,9 @@ impl NetworkMonitor {
             message_id: "invalid".to_owned(),
             direction: NetworkDirection::Inbound,
             source,
-            status: NetworkEventStatus::Failed,
+            status: NetworkEventStatus::Discarded {
+                reason: "invalid-envelope".to_owned(),
+            },
             message_type: "invalid-envelope".to_owned(),
             group_id: None,
             group_ids: Vec::new(),
@@ -158,7 +221,71 @@ impl NetworkMonitor {
             .totals
             .inbound_bytes
             .saturating_add(envelope_bytes as u64);
+        state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
+        state.totals.discarded_bytes = state
+            .totals
+            .discarded_bytes
+            .saturating_add(envelope_bytes as u64);
         push_event(&mut state, event);
+    }
+
+    pub fn mark_discarded(&self, transport_uid: &[u8], reason: impl Into<String>) -> bool {
+        let mut state = self.inner.lock();
+        let Some(slot) = state
+            .events
+            .iter()
+            .rposition(|event| event.transport_uid.as_slice() == transport_uid)
+        else {
+            return false;
+        };
+        let mut event = (*state.events[slot]).clone();
+        if matches!(&event.status, NetworkEventStatus::Discarded { .. }) {
+            return false;
+        }
+        let reason = reason.into();
+        event.status = NetworkEventStatus::Discarded {
+            reason: reason.clone(),
+        };
+        event.protobuf_detail = format!("{}\n\nDiscarded: {reason}", event.protobuf_detail);
+        state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
+        state.totals.discarded_bytes = state
+            .totals
+            .discarded_bytes
+            .saturating_add(event.envelope_bytes as u64);
+        state.events[slot] = Arc::new(event);
+        true
+    }
+
+    pub fn mark_deferred(&self, transport_uid: &[u8], reason: impl Into<String>) -> bool {
+        self.update_status(
+            transport_uid,
+            NetworkEventStatus::Deferred {
+                reason: reason.into(),
+            },
+        )
+    }
+
+    pub fn mark_replayed(&self, transport_uid: &[u8]) -> bool {
+        self.update_status(transport_uid, NetworkEventStatus::Replayed)
+    }
+
+    pub fn mark_acknowledged(&self, transport_uid: &[u8], ok: bool) -> bool {
+        self.update_status(transport_uid, NetworkEventStatus::Acknowledged { ok })
+    }
+
+    fn update_status(&self, transport_uid: &[u8], status: NetworkEventStatus) -> bool {
+        let mut state = self.inner.lock();
+        let Some(slot) = state
+            .events
+            .iter()
+            .rposition(|event| event.transport_uid.as_slice() == transport_uid)
+        else {
+            return false;
+        };
+        let mut event = (*state.events[slot]).clone();
+        event.status = status;
+        state.events[slot] = Arc::new(event);
+        true
     }
 
     pub fn record_outbound(
@@ -184,6 +311,33 @@ impl NetworkMonitor {
             .outbound_bytes
             .saturating_add(envelope_bytes as u64);
         push_event(&mut state, event);
+    }
+
+    pub fn record_cache_restore(&self, objects: usize) {
+        if objects == 0 {
+            return;
+        }
+        let mut state = self.inner.lock();
+        let sequence = next_sequence(&mut state);
+        push_event(
+            &mut state,
+            NetworkEvent {
+                sequence,
+                observed_at_ms: now_millis(),
+                message_id: format!("cache-{sequence}"),
+                direction: NetworkDirection::Inbound,
+                source: NetworkIngressSource::Cache,
+                status: NetworkEventStatus::Received,
+                message_type: "cache/map-objects".to_owned(),
+                group_id: None,
+                group_ids: Vec::new(),
+                payload_bytes: 0,
+                envelope_bytes: 0,
+                self_sent: false,
+                protobuf_detail: format!("Restored {objects} map object(s) from local cache"),
+                transport_uid: Vec::new(),
+            },
+        );
     }
 
     pub fn annotate_application(
@@ -220,10 +374,110 @@ impl NetworkMonitor {
         }
     }
 
+    pub fn wire_snapshot(&self) -> NetworkMonitorSnapshotWire {
+        let snapshot = self.snapshot();
+        NetworkMonitorSnapshotWire {
+            events: snapshot
+                .events
+                .iter()
+                .map(|event| NetworkEventWire::from(event.as_ref()))
+                .collect(),
+            totals: snapshot.totals,
+        }
+    }
+
+    pub fn replace_wire_snapshot(&self, snapshot: NetworkMonitorSnapshotWire) {
+        let mut state = self.inner.lock();
+        state.events = snapshot
+            .events
+            .into_iter()
+            .filter_map(NetworkEvent::from_wire)
+            .map(Arc::new)
+            .collect();
+        while state.events.len() > EVENT_CAPACITY {
+            state.events.pop_front();
+        }
+        state.totals = snapshot.totals;
+        state.next_sequence = state
+            .events
+            .back()
+            .map_or(0, |event| event.sequence.saturating_add(1));
+    }
+
+    pub fn apply_wire_event(&self, event: NetworkEventWire, totals: NetworkTotals) {
+        let Some(event) = NetworkEvent::from_wire(event) else {
+            return;
+        };
+        let mut state = self.inner.lock();
+        if state
+            .events
+            .back()
+            .is_some_and(|current| current.sequence >= event.sequence)
+        {
+            return;
+        }
+        state.next_sequence = state.next_sequence.max(event.sequence.saturating_add(1));
+        state.totals = totals;
+        push_event(&mut state, event);
+    }
+
     pub fn clear(&self) {
         let mut state = self.inner.lock();
         state.events.clear();
         state.totals = NetworkTotals::default();
+    }
+}
+
+impl From<&NetworkEvent> for NetworkEventWire {
+    fn from(event: &NetworkEvent) -> Self {
+        Self {
+            sequence: event.sequence,
+            observed_at_ms: event.observed_at_ms,
+            message_id: event.message_id.clone(),
+            direction: event.direction,
+            source: event.source.clone(),
+            status: event.status.clone(),
+            message_type: event.message_type.clone(),
+            group_id: event.group_id.map(crate::group::display_group_id),
+            group_ids: event
+                .group_ids
+                .iter()
+                .copied()
+                .map(crate::group::display_group_id)
+                .collect(),
+            payload_bytes: event.payload_bytes,
+            envelope_bytes: event.envelope_bytes,
+            self_sent: event.self_sent,
+            protobuf_detail: event.protobuf_detail.clone(),
+        }
+    }
+}
+
+impl NetworkEvent {
+    fn from_wire(event: NetworkEventWire) -> Option<Self> {
+        let parse = |value: &str| u128::from_str_radix(value.trim_start_matches("0x"), 16).ok();
+        let group_id = event.group_id.as_deref().and_then(parse);
+        let group_ids = event
+            .group_ids
+            .iter()
+            .filter_map(|value| parse(value))
+            .collect();
+        Some(Self {
+            sequence: event.sequence,
+            observed_at_ms: event.observed_at_ms,
+            message_id: event.message_id,
+            direction: event.direction,
+            source: event.source,
+            status: event.status,
+            message_type: event.message_type,
+            group_id,
+            group_ids,
+            payload_bytes: event.payload_bytes,
+            envelope_bytes: event.envelope_bytes,
+            self_sent: event.self_sent,
+            protobuf_detail: event.protobuf_detail,
+            transport_uid: Vec::new(),
+        })
     }
 }
 
@@ -316,6 +570,8 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                     },
                 )
         }
+        Some(envelope::Body::StaticGroup(_)) => "static/application".to_owned(),
+        Some(envelope::Body::Transport(_)) => "transport/application".to_owned(),
         Some(envelope::Body::ReplayStatus(_)) => "control/replay-status".to_owned(),
         Some(envelope::Body::Ack(_)) => "control/ack".to_owned(),
         None => "empty".to_owned(),
@@ -346,6 +602,8 @@ fn envelope_protobuf_detail(envelope: &Envelope) -> String {
             "DiscoveryPayload {{\n    packet: {},\n  }}",
             compact_bytes(&payload.packet)
         ),
+        Some(envelope::Body::StaticGroup(payload)) => compact_protobuf_debug(payload),
+        Some(envelope::Body::Transport(payload)) => compact_protobuf_debug(payload),
         Some(envelope::Body::ReplayStatus(payload)) => compact_protobuf_debug(payload),
         Some(envelope::Body::Ack(payload)) => format!(
             "Ack {{\n    uid: {},\n    ok: {},\n  }}",
@@ -481,6 +739,8 @@ fn payload_bytes(envelope: &Envelope) -> usize {
     match envelope.body.as_ref() {
         Some(envelope::Body::Mls(payload)) => payload.encoded_len(),
         Some(envelope::Body::Discovery(payload)) => payload.encoded_len(),
+        Some(envelope::Body::StaticGroup(payload)) => payload.encoded_len(),
+        Some(envelope::Body::Transport(payload)) => payload.encoded_len(),
         Some(envelope::Body::ReplayStatus(payload)) => payload.encoded_len(),
         Some(envelope::Body::Ack(payload)) => payload.encoded_len(),
         None => 0,

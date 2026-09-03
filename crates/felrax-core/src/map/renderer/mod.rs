@@ -404,7 +404,7 @@ impl MapRenderer {
             );
             return hits;
         };
-        let geometry_tolerance = map.view().resolution() * 12.0;
+        let geometry_tolerance = map.view().resolution() * 3.0;
 
         if self.object_layer_visible(map, MapObjectLayer::Drawings)
             && let Some(draw_layer) = self.layers.get_draw_layer()
@@ -431,7 +431,7 @@ impl MapRenderer {
                     .filter_map(|corner| map.view().map_to_screen(*corner))
                     .collect::<Vec<_>>();
                 if screen_corners.len() == 4
-                    && distance_to_screen_polygon(screen_position, &screen_corners) <= 10.0
+                    && distance_to_screen_polygon(screen_position, &screen_corners) <= 2.0
                     && let Some(uid) = self.feature_uid(feature_id)
                     && !hits.contains(&uid)
                 {
@@ -459,7 +459,7 @@ impl MapRenderer {
                     ShapeStyle::Point {
                         diameter_points, ..
                     } => {
-                        let radius = diameter_points * 0.5 + 10.0;
+                        let radius = diameter_points * 0.5 + 2.0;
                         screen_distance(screen_position, anchor) - radius
                     }
                     ShapeStyle::ScreenImage {
@@ -473,13 +473,13 @@ impl MapRenderer {
                         let top = anchor.y() - image_anchor.dy() as f64 * height;
                         distance_to_screen_rect(
                             screen_position,
-                            left - 8.0,
-                            top - 8.0,
-                            left + width + 8.0,
-                            top + height + 8.0,
+                            left - 2.0,
+                            top - 2.0,
+                            left + width + 2.0,
+                            top + height + 2.0,
                         )
                     }
-                    _ => screen_distance(screen_position, anchor) - 12.0,
+                    _ => screen_distance(screen_position, anchor) - 2.0,
                 };
 
                 if distance <= 0.0
@@ -541,8 +541,7 @@ fn distance_to_screen_rect(point: Point2, left: f64, top: f64, right: f64, botto
     (dx * dx + dy * dy).sqrt()
 }
 
-#[cfg(feature = "milgraphics")]
-fn distance_to_screen_polygon(point: Point2, polygon: &[Point2]) -> f64 {
+pub(super) fn distance_to_screen_polygon(point: Point2, polygon: &[Point2]) -> f64 {
     let mut inside = false;
     let mut nearest = f64::INFINITY;
     for index in 0..polygon.len() {
@@ -561,7 +560,6 @@ fn distance_to_screen_polygon(point: Point2, polygon: &[Point2]) -> f64 {
     if inside { 0.0 } else { nearest }
 }
 
-#[cfg(feature = "milgraphics")]
 fn distance_to_screen_segment(point: Point2, start: Point2, end: Point2) -> f64 {
     let dx = end.x() - start.x();
     let dy = end.y() - start.y();

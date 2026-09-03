@@ -5,6 +5,18 @@ use felrax_core::plugin::{
 };
 use std::{ptr, slice};
 
+mod rest_transport;
+mod runtime;
+mod transport;
+
+pub use felrax_core::group::{GroupProtocol, GroupProtocolConfig};
+pub use rest_transport::RestTransport;
+pub use runtime::{DesktopRuntime, DesktopRuntimeConfig};
+pub use transport::{
+    DesktopTransport, DesktopTransportSession, DesktopTransportStatus, HostTransport,
+    HostTransportHandle,
+};
+
 pub const FELRAX_OK: i32 = 0;
 pub const FELRAX_NO_MSG: i32 = 1;
 pub const FELRAX_ERR: i32 = -1;
@@ -134,6 +146,37 @@ pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
     unsafe {
         drop(Box::<[u8]>::from_raw(raw));
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_envelope_group_id(
+    envelope: *const u8,
+    envelope_len: usize,
+    out: *mut u8,
+    out_capacity: usize,
+    out_len: *mut usize,
+) -> i32 {
+    use prost::Message as _;
+
+    if envelope.is_null() || out_len.is_null() {
+        return FELRAX_ERR;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(envelope, envelope_len) };
+    let Ok(decoded) = felrax_core::felrax_message::Envelope::decode(bytes) else {
+        return FELRAX_ERR;
+    };
+    let group_id = decoded.group_id;
+    if group_id.len() > out_capacity {
+        return FELRAX_ERR;
+    }
+    if !group_id.is_empty() {
+        if out.is_null() {
+            return FELRAX_ERR;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(group_id.as_ptr(), out, group_id.len()) };
+    }
+    unsafe { *out_len = group_id.len() };
+    FELRAX_OK
 }
 
 fn init_logger() {

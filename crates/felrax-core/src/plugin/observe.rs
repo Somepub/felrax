@@ -4,7 +4,9 @@ use super::{
     geometry::{map_object_from_info, same_object_content},
     system_context,
 };
-use crate::{group::display_group_id, network::bus::PublishUpdateKind};
+use crate::{
+    group::display_group_id, network::bus::PublishUpdateKind, notifications::NotificationEvent,
+};
 use std::collections::HashMap;
 
 impl PluginHost {
@@ -19,7 +21,9 @@ impl PluginHost {
                 let context = operation.context.clone();
                 if matches!(
                     update.kind,
-                    PublishUpdateKind::Dispatched { .. } | PublishUpdateKind::Failed { .. }
+                    PublishUpdateKind::Dispatched { .. }
+                        | PublishUpdateKind::Failed { .. }
+                        | PublishUpdateKind::Expired { .. }
                 ) {
                     operation.pending_groups.remove(&update.group_id);
                 }
@@ -38,6 +42,12 @@ impl PluginHost {
                     group_id,
                     context,
                 },
+                PublishUpdateKind::Retried { .. } => PluginEvent::MapObjectPublishQueued {
+                    operation_id,
+                    object_id,
+                    group_id,
+                    context,
+                },
                 PublishUpdateKind::Dispatched { transports } => {
                     PluginEvent::MapObjectPublishDispatched {
                         operation_id,
@@ -48,6 +58,13 @@ impl PluginHost {
                     }
                 }
                 PublishUpdateKind::Failed { reason } => PluginEvent::MapObjectPublishFailed {
+                    operation_id,
+                    object_id,
+                    group_id,
+                    reason,
+                    context,
+                },
+                PublishUpdateKind::Expired { reason } => PluginEvent::MapObjectPublishFailed {
                     operation_id,
                     object_id,
                     group_id,
@@ -222,6 +239,28 @@ impl PluginHost {
 
     pub(super) fn publish(&self, event: PluginEvent) {
         let mut state = self.state.lock();
+        let notification = match &event {
+            PluginEvent::NearbyInviteUpdated { invite } => Some(NotificationEvent {
+                id: format!("invite:{}", invite.request_id),
+                title: "Group invite".to_owned(),
+                body: format!("Join {}", invite.group_name),
+            }),
+            PluginEvent::ChatUpdated { chats } => chats.iter().find_map(|conversation| {
+                conversation.messages.iter().rev().find_map(|message| {
+                    if message.from_self
+                        || !state.notified_chat_messages.insert(message.uid.clone())
+                    {
+                        return None;
+                    }
+                    Some(NotificationEvent {
+                        id: format!("chat:{}", message.uid),
+                        title: format!("Message from {}", conversation.device_id),
+                        body: message.text.clone(),
+                    })
+                })
+            }),
+            _ => None,
+        };
         state.cursor = state.cursor.saturating_add(1);
         let cursor = state.cursor;
         for session in state.sessions.values_mut() {
@@ -237,8 +276,19 @@ impl PluginHost {
                 | PluginEvent::MapObjectPublishFailed { .. } => session.map_objects,
                 PluginEvent::NetworkEnvelope { .. } => session.network,
                 PluginEvent::NearbyDeviceUpdated { .. }
-                | PluginEvent::NearbyDeviceRemoved { .. } => session.discovery,
+                | PluginEvent::NearbyDeviceRemoved { .. }
+                | PluginEvent::NearbyInviteUpdated { .. }
+                | PluginEvent::NearbyInviteRemoved { .. } => session.discovery,
                 PluginEvent::GroupPresenceUpdated { .. } => session.presence,
+                PluginEvent::UiProfileUpdated { .. } | PluginEvent::LocationUpdated { .. } => {
+                    session.capabilities.contains(super::capability::WEB_UI)
+                }
+                PluginEvent::ChatUpdated { .. }
+                | PluginEvent::NetworkMonitorEvent { .. }
+                | PluginEvent::NetworkMonitorReset { .. }
+                | PluginEvent::PluginManagementUpdated { .. } => {
+                    session.capabilities.contains(super::capability::WEB_UI)
+                }
                 PluginEvent::Overflow { .. } => true,
             };
             if !subscribed {
@@ -246,6 +296,10 @@ impl PluginHost {
             }
             push_event(session, cursor, event.clone());
             session.event_signal.notify();
+        }
+        drop(state);
+        if let Some(notification) = notification {
+            self.notifications.publish(notification);
         }
     }
 }

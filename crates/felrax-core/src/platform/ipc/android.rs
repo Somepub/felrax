@@ -1,4 +1,8 @@
-use crate::{camera::android::stream_groups, platform::try_get_platform_context};
+use crate::notifications::NotificationEvent;
+use crate::{
+    camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
+};
+use crossbeam_channel::Receiver;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString},
@@ -6,9 +10,12 @@ use jni::{
 };
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
+use std::sync::OnceLock;
+
+static NOTIFICATION_RX: OnceLock<Receiver<NotificationEvent>> = OnceLock::new();
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginDisconnected(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginDisconnected(
     mut env: JNIEnv,
     _class: JClass,
     plugin_id: JString,
@@ -24,7 +31,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginDisconnected(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_isReady(
     _env: JNIEnv,
     _class: JClass,
 ) -> jboolean {
@@ -36,7 +43,48 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_isReady(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginRequest(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedWebUi(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+) -> jboolean {
+    let Ok(plugin_id) = env.get_string(&plugin_id) else {
+        return JNI_FALSE;
+    };
+    let Some(context) = try_get_platform_context() else {
+        return JNI_FALSE;
+    };
+    context.plugins.register_trusted_web_plugin(
+        plugin_id.to_string_lossy(),
+        capability::ALL.iter().map(|value| (*value).to_owned()),
+    );
+    JNI_TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedTransport(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+) -> jboolean {
+    let Ok(plugin_id) = env.get_string(&plugin_id) else {
+        return JNI_FALSE;
+    };
+    let Some(context) = try_get_platform_context() else {
+        return JNI_FALSE;
+    };
+    context.plugins.register_plugin(
+        plugin_id.to_string_lossy(),
+        [capability::NETWORK_TRANSPORT, capability::GROUPS_READ]
+            .into_iter()
+            .map(str::to_owned),
+        None,
+    );
+    JNI_TRUE
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginRequest(
     env: JNIEnv,
     _class: JClass,
     _bus_handle: i64,
@@ -56,25 +104,7 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_pluginRequest(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_pollPluginEvent(
-    env: JNIEnv,
-    _class: JClass,
-    _bus_handle: i64,
-    session_id: i64,
-) -> jbyteArray {
-    let Some(context) = try_get_platform_context() else {
-        return std::ptr::null_mut();
-    };
-    let Some(output) = context.plugins.poll_json(session_id as u64) else {
-        return std::ptr::null_mut();
-    };
-    env.byte_array_from_slice(&output)
-        .map(|array| array.into_raw())
-        .unwrap_or(std::ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_PluginNative_waitPluginEvent(
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitPluginEvent(
     env: JNIEnv,
     _class: JClass,
     _bus_handle: i64,
@@ -89,6 +119,31 @@ pub extern "system" fn Java_ee_felrax_android_PluginNative_waitPluginEvent(
         return std::ptr::null_mut();
     };
     env.byte_array_from_slice(&output)
+        .map(|array| array.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
+    mut env: JNIEnv,
+    _class: JClass,
+    timeout_millis: i64,
+) -> jbyteArray {
+    let Some(context) = try_get_platform_context() else {
+        return std::ptr::null_mut();
+    };
+    let receiver = NOTIFICATION_RX.get_or_init(|| context.notifications.subscribe());
+    let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
+    let Ok(event) = receiver.recv_timeout(timeout) else {
+        return std::ptr::null_mut();
+    };
+    let output = serde_json::json!({
+        "id": event.id,
+        "title": event.title,
+        "body": event.body,
+    })
+    .to_string();
+    env.byte_array_from_slice(output.as_bytes())
         .map(|array| array.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
@@ -119,7 +174,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
         use crate::{
             envelope::EnvelopeBuilder,
             felrax_message::{WebRtcSignal, WebRtcSignalType},
-            network::{bus::PublishPolicy, mls_worker::OutboundMlsMessage},
+            network::{bus::PublishPolicy, group_worker::OutboundGroupMessage},
         };
         use web_time::{SystemTime, UNIX_EPOCH};
 
@@ -157,9 +212,18 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
 
         let mut messages = Vec::with_capacity(destinations.len());
         for (group, epoch) in destinations {
+            let protocol = ctx
+                .profile
+                .read()
+                .groups
+                .entries
+                .values()
+                .find(|candidate| candidate.id == group)
+                .map(|candidate| candidate.protocol)
+                .unwrap_or(crate::group::GroupProtocol::Mls);
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
-            messages.push(OutboundMlsMessage {
+            messages.push(OutboundGroupMessage {
                 group_id: group,
                 group_name: ctx
                     .profile
@@ -168,15 +232,17 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                     .name_for_id(group)
                     .map(str::to_owned)
                     .unwrap_or_else(|| group.to_string()),
+                protocol,
                 epoch,
                 summary: "action=send kind=webrtc-signal".to_owned(),
                 content,
                 policy: PublishPolicy::default(),
                 publication: None,
                 object_id: None,
+                is_pli: false,
             });
         }
-        if !ctx.mls_worker.submit_outbound(messages) {
+        if !ctx.group_worker.submit_group_messages(messages) {
             log::error!("Failed to queue WebRTC signaling MLS batch");
         }
     }));

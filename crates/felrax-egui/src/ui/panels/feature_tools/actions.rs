@@ -286,17 +286,17 @@ impl FeatureToolsPanel {
             return;
         }
 
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        ui.scroll_to_rect(
-            Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 1.0)),
-            Some(Align::Max),
-        );
-
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        ui.scroll_to_rect(
-            Rect::from_min_size(_options_start, vec2(ui.available_width(), 1.0)),
-            Some(Align::Min),
-        );
+        if felrax_core::platform::ui_profile::compact_ui() {
+            ui.scroll_to_rect(
+                Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 1.0)),
+                Some(Align::Max),
+            );
+        } else {
+            ui.scroll_to_rect(
+                Rect::from_min_size(_options_start, vec2(ui.available_width(), 1.0)),
+                Some(Align::Min),
+            );
+        }
     }
 
     pub(super) fn cancel_drawing(&self) {

@@ -10,7 +10,7 @@ $ErrorActionPreference = "Stop"
 $androidDir = $PSScriptRoot
 $repoRoot = Split-Path -Parent $androidDir
 $rustDir = Join-Path $androidDir "rust"
-$jniRoot = Join-Path $androidDir "app\src\main\jniLibs"
+$jniRoot = Join-Path $androidDir "runtime\src\main\jniLibs"
 $profile = if ($Release) { "release" } else { "android-dev" }
 
 $targetTriples = @{

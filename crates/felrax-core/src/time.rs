@@ -55,6 +55,17 @@ pub fn format_timestamp_local(ts: u64) -> String {
         .unwrap_or_else(|| format!("Unix {ts}"))
 }
 
+pub fn format_timestamp_local_millis(ts_ms: u64) -> String {
+    DateTime::from_timestamp_millis(ts_ms as i64)
+        .map(|value| {
+            value
+                .with_timezone(&Local)
+                .format("%H:%M:%S%.3f")
+                .to_string()
+        })
+        .unwrap_or_else(|| format!("Unix {ts_ms}"))
+}
+
 pub fn now_ts() -> Timestamp {
     let d = SystemTime::now()
         .duration_since(UNIX_EPOCH)

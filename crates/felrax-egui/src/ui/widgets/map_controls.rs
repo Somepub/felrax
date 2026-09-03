@@ -38,7 +38,7 @@ struct ControlMetrics {
 
 impl ControlMetrics {
     fn current() -> Self {
-        if cfg!(any(target_os = "android", feature = "android-preview")) {
+        if felrax_core::platform::ui_profile::compact_ui() {
             Self {
                 button: 30.0,
                 zoom_label: 20.0,
@@ -64,7 +64,7 @@ impl MapControls {
     pub fn show(ui: &mut Ui, map: &mut Map, gps: Option<&GpsLocation>, panel_open: bool) {
         let theme = UiTheme::tactical_dark();
         let metrics = ControlMetrics::current();
-        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        let compact = felrax_core::platform::ui_profile::compact_ui();
         let margins = MapWidget::MapControls.margins(ui.ctx());
         let (safe_top, _, safe_left, _) = safe_insets();
         let rotation_degrees = map.view().rotation_z().to_degrees().rem_euclid(360.0);

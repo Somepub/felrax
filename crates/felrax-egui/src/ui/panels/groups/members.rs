@@ -8,6 +8,7 @@ pub(super) enum MemberViewAction {
     None,
     Back,
     Remove(String),
+    RetryInvite(String),
     Invite(felrax_core::group::discovery::NearbyDevice),
 }
 
@@ -149,10 +150,11 @@ pub(super) fn show_members_view(
             is_owner_member,
             can_manage,
             &member.device_id,
+            None,
         );
         match action {
             MemberRowAction::Remove(id) => remove = Some(id),
-            MemberRowAction::None => {}
+            MemberRowAction::RetryInvite(_) | MemberRowAction::None => {}
         }
         ui.add_space(S6);
     }
@@ -163,22 +165,44 @@ pub(super) fn show_members_view(
         .filter(|member| member.status == MemberStatus::Pending)
         .collect::<Vec<_>>();
     if !pending_members.is_empty() {
+        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
         ui.add_space(S16);
         ComponentLayout::section_title(ui, theme, "PENDING INVITES");
         ui.add_space(S8);
         for member in pending_members {
-            let _ = member_row(
+            let retry_at = member.invite_id.as_deref().and_then(|invite_id| {
+                felrax_core::group::discovery::outbound_invite_retry_at(invite_id, now)
+            });
+            if retry_at.is_some_and(|retry_at| retry_at > now) {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            let status = match retry_at {
+                Some(retry_at) if retry_at > now => {
+                    format!("Waiting · retry in {}s", retry_at.saturating_sub(now))
+                }
+                Some(_) => "No response · retry now".to_owned(),
+                None if now.saturating_sub(member.joined_at) >= 600 => {
+                    "Invite expired · remove and invite again".to_owned()
+                }
+                None => "Waiting for acceptance".to_owned(),
+            };
+            let action = member_row(
                 ui,
                 theme,
                 &member.display_name,
                 member.role,
                 member.status,
                 false,
-                "Waiting for acceptance",
+                &status,
                 false,
-                false,
+                can_manage,
                 &member.device_id,
+                member.invite_id.as_deref(),
             );
+            if let MemberRowAction::RetryInvite(device_id) = action {
+                return MemberViewAction::RetryInvite(device_id);
+            }
             ui.add_space(S6);
         }
     }
@@ -282,6 +306,7 @@ pub(super) fn show_members_view(
 pub(super) enum MemberRowAction {
     None,
     Remove(String),
+    RetryInvite(String),
 }
 
 fn draw_status_dot(
@@ -312,6 +337,7 @@ pub(super) fn member_row(
     is_owner: bool,
     can_manage: bool,
     device_id: &str,
+    invite_id: Option<&str>,
 ) -> MemberRowAction {
     let width = ui.available_width();
     let card_h = 62.0;
@@ -359,7 +385,17 @@ pub(super) fn member_row(
     };
     let role_badge_rect = Rect::from_min_size(
         pos2(
-            rect.right() - role_badge_w - if !is_owner && can_manage { 42.0 } else { 10.0 },
+            rect.right()
+                - role_badge_w
+                - if !is_owner && can_manage {
+                    if status == MemberStatus::Pending {
+                        74.0
+                    } else {
+                        42.0
+                    }
+                } else {
+                    10.0
+                },
             rect.top() + 13.0,
         ),
         vec2(role_badge_w, 16.0),
@@ -426,7 +462,45 @@ pub(super) fn member_row(
 
     let mut action = MemberRowAction::None;
 
-    if !is_owner && can_manage && status == MemberStatus::Active {
+    if status == MemberStatus::Pending && can_manage && invite_id.is_some() {
+        let retry_rect = Rect::from_min_size(
+            pos2(rect.right() - S8 - 26.0 - S8 - 26.0, rect.center().y - 13.0),
+            vec2(26.0, 26.0),
+        );
+        let retry_response = ui.interact(
+            retry_rect,
+            Id::new(("member_retry_invite", device_id)),
+            Sense::click(),
+        );
+        let retry_fill = if retry_response.hovered() {
+            Color32::from_rgba_unmultiplied(74, 222, 128, 30)
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(retry_rect, R6, retry_fill);
+        ComponentIcons::paint(
+            ui,
+            retry_rect.center(),
+            UiIcon::Refresh,
+            theme.accent_green,
+            12.0,
+        );
+        retry_response
+            .clone()
+            .on_hover_text("Resend invite when the timeout has elapsed");
+        if retry_response.clicked()
+            && felrax_core::time::now_ts().seconds.max(0) as u64
+                >= felrax_core::group::discovery::outbound_invite_retry_at(
+                    invite_id.unwrap_or_default(),
+                    felrax_core::time::now_ts().seconds.max(0) as u64,
+                )
+                .unwrap_or(u64::MAX)
+        {
+            action = MemberRowAction::RetryInvite(device_id.to_owned());
+        }
+    }
+
+    if !is_owner && can_manage && status != MemberStatus::Revoked {
         let btn_right = rect.right() - S8;
         let trash_w = 26.0;
         let trash_left = btn_right - trash_w;

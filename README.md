@@ -48,23 +48,99 @@ If something missing - add it
 
 ```shell
 felrax start
-felrax start-android
-felrax plugin dev
-felrax plugin android-dev
+felrax start --android
+felrax start --webview
+felrax start --android --webview
+felrax build wasm --fast
+felrax plugin
+felrax plugin --android
 ```
 
 This is a one-time install. After it, run `felrax ...` directly from anywhere
 inside the repository. Without installing, the root-workspace equivalent is
 `cargo run -- <command>`; no package or binary selector is required.
 
-Start the desktop host in one terminal with `felrax start`, then use
-`felrax plugin dev` in another terminal. The latter builds, stages, and runs only
-the development plugin in the foreground so its logs remain visible. It does
-not launch the host. `plugin android-dev` builds and installs only the Android
-network plugin and then follows its filtered Logcat output. `start-android`
-builds, installs, and opens the Android host before following host logs.
-Development plugins are enabled automatically. The optional plugin ID currently
-defaults to `network`.
+`felrax start` opens the native desktop application. `felrax start --webview`
+opens the desktop Tauri/WebView host. `felrax start --android` builds, installs,
+and opens the native Android host, while `felrax start --android --webview`
+starts only the Android WebView host. The Android WebView owns a separate profile
+and native runtime in its application process; it does not start the native Android
+application. The desktop Tauri/WebView host likewise uses its own profile and IPC
+namespace, so it can run independently from native Felrax.
+
+Native Android and desktop use the gRPC network plugin. The supplied Android and
+Tauri WebView hosts inject the native REST transport. A third-party host injects
+its own `FelraxTransport`/`DesktopTransport`; hosted JavaScript controls the canvas
+through the Plugin API and never starts a second network transport.
+
+Start the desktop host in one terminal, then use `felrax plugin` in another
+terminal. The plugin command defaults to the `network` development plugin and
+builds, stages, and runs it in the foreground. Use `felrax plugin --android` for
+the Android network plugin, or pass an explicit plugin ID such as
+`felrax plugin network --desktop`. Development plugins are enabled automatically.
+
+## Stress testing
+
+Run the deterministic headless checks with:
+
+```shell
+felrax test --headless
+```
+
+Visual tests leave the target open with generated map objects so the workload
+can be inspected:
+
+```shell
+felrax test --desktop --stream-burst --visual-objects=medium
+felrax test --android --history --visual-objects=medium
+felrax test --sandbox --android --stream-burst --visual-objects=medium
+felrax test --sandbox --end-to-end --stream-burst --visual-objects=low
+```
+
+`--android` without `--sandbox` uses a connected physical device. With
+`--sandbox`, an Android Virtual Device is started or reused and selected before
+the APK is built or installed; physical devices are never used. `--sandbox`
+without a platform runs only the isolated desktop sandbox. Use `FELRAX_AVD` to
+select a specific AVD, `--screenshots` to capture frames, and `--close` to stop
+the desktop sandbox. See [the stress harness guide](tools/stress/README.md) for
+all modes and artifacts.
+
+`felrax build wasm` delegates to `crates/felrax-wasm-sdk/build-wasm.sh`, including
+its `wasm-bindgen` generation and output cleanup. Use `--fast` (or `--dev`) for the
+faster-to-compile `wasm-dev` profile; omit it for the optimized `wasm-release`
+profile.
+Add `--opt` to run `wasm-opt` when it is installed.
+
+`felrax build npm` builds the optimized WASM SDK and creates an installable npm
+tarball under `target/felrax-dist/npm`. `felrax build desktop --release --no-canvas
+--target <triple>` creates a native SDK package under
+`target/felrax-dist/desktop/<triple>` without building either WebView frontend.
+
+# GitLab CI
+
+`.gitlab-ci.yml` builds the npm/WASM SDK, the Android Maven SDK, and Linux and
+Windows desktop SDK libraries. The Windows DLL is cross-compiled on the Linux
+runner with `cargo-xwin`. Native applications, Tauri, and the Android WebView app
+are not CI deliverables yet.
+
+Pipelines run for merge requests, `main`, `master`, and beta/RC version tags, and
+retain a combined SDK artifact. A separate `publish:gitlab` job is manual and is
+shown only on `main`, `master`, and those version tags, such as `0.1.0-beta1` or
+`v0.1.0-rc1`. Tags determine the package version; branch publishes receive a
+pipeline-specific prerelease version so package versions remain immutable.
+
+The manual job publishes to the current GitLab project's npm, Maven, and Generic
+Package registries using `CI_JOB_TOKEN`; no personal publishing token is needed.
+For public SDK downloads with restricted source, configure the GitLab project as:
+
+- Project visibility: **Public**
+- Repository visibility: **Only project members**
+- CI/CD visibility: **Only project members**
+- Package registry visibility: **Everyone with access**
+- Releases visibility: **Everyone with access**
+
+Protect release tags before enabling publishing. The default package version is
+`0.1.0-beta1`; set `FELRAX_VERSION` to override it for a local package build.
 
 # Features
 - Tiles switch

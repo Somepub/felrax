@@ -1,5 +1,5 @@
-use crate::ui::components::DEFAULT_PORTRAIT_HEIGHT_FRACTION;
 use crate::ui::components::UiTheme;
+use crate::ui::components::default_portrait_height_fraction;
 use crate::ui::components::tokens::*;
 use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
@@ -24,10 +24,10 @@ impl ScaleBar {
         let margins = MapWidget::Scale.margins(ui.ctx());
         let theme = UiTheme::tactical_dark();
         let content = ui.ctx().content_rect();
-        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        let compact = felrax_core::platform::ui_profile::compact_ui();
         let portrait_panel = panel_open && content.height() > content.width();
         let panel_bottom = if portrait_panel {
-            content.height() * DEFAULT_PORTRAIT_HEIGHT_FRACTION
+            content.height() * default_portrait_height_fraction()
         } else {
             0.0
         };

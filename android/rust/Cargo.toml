@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 default = ["dev-group"]
 dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
+stress-visual = ["felrax-core/stress-visual"]
 
 [dependencies]
 galileo = { path = "../../galileo/galileo", features = ["wgpu","winit","fontconfig-dlopen", "rustybuzz"] }

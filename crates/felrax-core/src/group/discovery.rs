@@ -4,14 +4,16 @@ use crate::{
     felrax_discovery::{
         DeviceAnnouncement, DiscoveryPacket, GroupInvite, GroupMemberSnapshot,
         GroupPresence as WireGroupPresence, InviteDecision, KeyPackageRequest, KeyPackageResponse,
-        discovery_packet,
+        StaticGroupKeyPackage, discovery_packet,
     },
     felrax_message::{
-        DiscoveryPayload, Envelope, GroupMemberRole, GroupMemberStatus, Version, envelope,
+        DiscoveryPayload, Envelope, GroupMemberRole, GroupMemberStatus,
+        GroupProtocol as WireGroupProtocol, Version, envelope,
     },
     group::{
         self, GroupId, GroupMember, MemberRole, MemberStatus,
         presence::{DEFAULT_PRESENCE_TTL_SECS, PRESENCE_REFRESH_INTERVAL_SECS},
+        static_key,
     },
     network,
     profile::{Groups, Identity, ProfileStoreHandle, uid_for_public_key},
@@ -30,6 +32,7 @@ const KEY_PACKAGE_REQUEST_TTL_SECONDS: u64 = 60;
 const KEY_PACKAGE_RETRY_DELAYS_SECONDS: [u64; 5] = [1, 3, 7, 15, 30];
 const INVITE_DECISION_TTL_SECONDS: u64 = 60;
 const OUTBOUND_INVITE_TTL_SECONDS: u64 = 600;
+const INVITE_CLOCK_SKEW_SECONDS: u64 = 300;
 const OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS: u64 = 60;
 const ANNOUNCEMENT_INTERVAL_SECONDS: u64 = 360;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
@@ -58,6 +61,45 @@ pub struct NearbyDevice {
     pub expires_at: u64,
     #[serde(default)]
     pub signature: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StaticKeyPackageData {
+    pub key_id: Vec<u8>,
+    pub recipient_device_id: Vec<u8>,
+    pub ephemeral_public_key: Vec<u8>,
+    pub nonce: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+    pub sender_signing_public_key: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+impl From<StaticGroupKeyPackage> for StaticKeyPackageData {
+    fn from(p: StaticGroupKeyPackage) -> Self {
+        Self {
+            key_id: p.key_id,
+            recipient_device_id: p.recipient_device_id,
+            ephemeral_public_key: p.ephemeral_public_key,
+            nonce: p.nonce,
+            ciphertext: p.ciphertext,
+            sender_signing_public_key: p.sender_signing_public_key,
+            signature: p.signature,
+        }
+    }
+}
+impl From<StaticKeyPackageData> for StaticGroupKeyPackage {
+    fn from(p: StaticKeyPackageData) -> Self {
+        Self {
+            key_id: p.key_id,
+            recipient_device_id: p.recipient_device_id,
+            ephemeral_public_key: p.ephemeral_public_key,
+            nonce: p.nonce,
+            ciphertext: p.ciphertext,
+            sender_signing_public_key: p.sender_signing_public_key,
+            signature: p.signature,
+        }
+    }
 }
 
 impl NearbyDevice {
@@ -138,6 +180,10 @@ pub struct NearbyInviteRequest {
     pub sender_signing_public_key: [u8; 32],
     pub target_signing_public_key: [u8; 32],
     pub expires_at: u64,
+    #[serde(default)]
+    pub protocol: group::GroupProtocol,
+    #[serde(default)]
+    pub static_key_packages: Vec<StaticKeyPackageData>,
 
     #[serde(default)]
     pub signature: Vec<u8>,
@@ -159,8 +205,7 @@ impl NearbyInviteRequest {
     pub fn verify(&self) -> bool {
         let now = time::now_ts().seconds.max(0) as u64;
         if self.invite_id.is_empty()
-            || self.expires_at < now
-            || self.expires_at > now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS)
+            || !invite_timestamp_valid(self.expires_at, now)
             || self.group_name.is_empty()
             || self.group_name.len() > 64
         {
@@ -265,8 +310,27 @@ impl NearbyInviteRequest {
             invite_id: uuid_bytes(&self.invite_id)?,
             expires_at: self.expires_at,
             target_signing_public_key: self.target_signing_public_key.to_vec(),
+            protocol: match self.protocol {
+                group::GroupProtocol::Mls => WireGroupProtocol::Mls.into(),
+                group::GroupProtocol::StaticGroupKey => WireGroupProtocol::StaticGroupKey.into(),
+                group::GroupProtocol::TransportOnly => WireGroupProtocol::TransportOnly.into(),
+            },
+            static_key_packages: self
+                .static_key_packages
+                .clone()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         })
     }
+}
+
+pub(crate) fn invite_timestamp_valid(expires_at: u64, now: u64) -> bool {
+    expires_at.saturating_add(INVITE_CLOCK_SKEW_SECONDS) >= now
+        && expires_at
+            <= now
+                .saturating_add(OUTBOUND_INVITE_TTL_SECONDS)
+                .saturating_add(INVITE_CLOCK_SKEW_SECONDS)
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +338,14 @@ struct PendingOutboundInvite {
     request: NearbyInviteRequest,
     expires_at: u64,
     manual_retry_at: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboundInviteRetry {
+    Sent,
+    Waiting { retry_at: u64 },
+    Expired,
+    Missing,
 }
 
 #[derive(Debug, Default)]
@@ -295,7 +367,14 @@ static KEY_PACKAGE_RESPONSES: LazyLock<Mutex<BTreeMap<Vec<u8>, KeyPackageRespons
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static OUTBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, PendingOutboundInvite>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
-static RESOLVED_INBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, u64>>> =
+#[derive(Debug, Clone, Copy)]
+struct ResolvedInvite {
+    group_id: GroupId,
+    accepted: bool,
+    expires_at: u64,
+}
+
+static RESOLVED_INBOUND_INVITES: LazyLock<Mutex<BTreeMap<String, ResolvedInvite>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 static LOCAL_DISCOVERY: LazyLock<Mutex<LocalDiscoverySchedule>> =
     LazyLock::new(|| Mutex::new(LocalDiscoverySchedule::default()));
@@ -313,7 +392,12 @@ struct LocalDiscoverySchedule {
     last_group_activity: BTreeMap<GroupId, u64>,
 }
 
-pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
+pub fn maintain_local(
+    identity: &Identity,
+    groups: &Groups,
+    location_reporting_enabled: bool,
+    now: u64,
+) {
     let mut schedule = LOCAL_DISCOVERY.lock();
     let identity_changed =
         schedule.device_id != identity.device_id() || schedule.display_name != identity.callsign;
@@ -366,6 +450,9 @@ pub fn maintain_local(identity: &Identity, groups: &Groups, now: u64) {
                 continue;
             };
             if member.status != MemberStatus::Active {
+                continue;
+            }
+            if location_reporting_enabled && group.enabled && group.send && group.location_send {
                 continue;
             }
             if schedule
@@ -451,9 +538,10 @@ pub(crate) fn decode_presence_group_ids(presence: &WireGroupPresence) -> Option<
 }
 
 pub(crate) fn member_fingerprint(signing_public_key: &[u8; 32]) -> [u8; 8] {
-    signing_public_key[..8]
-        .try_into()
-        .expect("signing public key prefix is always eight bytes")
+    let mut prefix = [0u8; 8];
+    let prefix_len = signing_public_key.len().min(prefix.len());
+    prefix[..prefix_len].copy_from_slice(&signing_public_key[..prefix_len]);
+    prefix
 }
 
 pub(crate) fn verify_group_presence(
@@ -535,9 +623,11 @@ pub fn begin_key_package_request(
     group_id: GroupId,
     now: u64,
 ) -> Vec<u8> {
-    let request = request_key_package(identity, device, group_id, now);
+    let (request, created) = queue_key_package_request(identity, device, group_id, now);
     let request_id = request.request_id.clone();
-    publish_packet(discovery_packet::Body::KeyPackageRequest(request));
+    if created {
+        publish_packet(discovery_packet::Body::KeyPackageRequest(request));
+    }
     request_id
 }
 
@@ -547,6 +637,101 @@ pub fn request_key_package(
     group_id: GroupId,
     now: u64,
 ) -> KeyPackageRequest {
+    queue_key_package_request(identity, device, group_id, now).0
+}
+
+pub fn begin_static_invite(
+    profile_store: &ProfileStoreHandle,
+    device: NearbyDevice,
+    group_id: GroupId,
+    now: u64,
+) -> anyhow::Result<()> {
+    let request = profile_store.edit(|profile| {
+        let identity = profile.identity.clone();
+        let group = profile
+            .groups
+            .entries
+            .values_mut()
+            .find(|group| group.id == group_id)
+            .ok_or_else(|| anyhow::anyhow!("group not found"))?;
+        anyhow::ensure!(
+            group.protocol != group::GroupProtocol::Mls,
+            "group uses MLS protocol"
+        );
+        anyhow::ensure!(
+            group
+                .members
+                .get(identity.device_id())
+                .is_some_and(|member| member.role.can_manage_members()
+                    && member.status == MemberStatus::Active),
+            "not authorized to invite"
+        );
+        let invite_id = uuid::Uuid::new_v4().to_string();
+        let member = GroupMember {
+            device_id: device.device_id.clone(),
+            display_name: device.display_name.clone(),
+            signing_public_key: device.signing_public_key,
+            encryption_public_key: device.encryption_public_key,
+            role: MemberRole::Member,
+            status: MemberStatus::Pending,
+            joined_at: now,
+            invite_id: Some(invite_id.clone()),
+            revoked_at: None,
+            last_seen: None,
+        };
+        let package = if group.protocol == group::GroupProtocol::StaticGroupKey {
+            let key = group
+                .static_key()
+                .ok_or_else(|| anyhow::anyhow!("static key missing"))?;
+            Some(static_key::wrap_key(
+                &identity,
+                group_id,
+                key,
+                device.device_id.as_bytes().to_vec(),
+                &device.encryption_public_key,
+            )?)
+        } else {
+            None
+        };
+        group.add_or_update_member(member);
+        let mut request = NearbyInviteRequest {
+            request_id: invite_id.clone(),
+            invite_id,
+            discovery_id: device.discovery_id,
+            group_id,
+            welcome: Vec::new(),
+            group_name: group.name.clone(),
+            owner_device_id: group.owner_device_id.clone(),
+            members: group.members.clone(),
+            sender_device_id: String::new(),
+            sender_signing_public_key: [0; 32],
+            target_signing_public_key: device.signing_public_key,
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+            protocol: group.protocol,
+            static_key_packages: package.into_iter().map(Into::into).collect(),
+            signature: Vec::new(),
+        };
+        request.sign(&identity);
+        anyhow::Ok(request)
+    })?;
+    start_outbound_invite(request);
+    Ok(())
+}
+
+fn queue_key_package_request(
+    identity: &Identity,
+    device: NearbyDevice,
+    group_id: GroupId,
+    now: u64,
+) -> (KeyPackageRequest, bool) {
+    let mut pending = PENDING_KEY_PACKAGES.lock();
+    if let Some(existing) = pending.values().find(|request| {
+        request.request.expires_at >= now
+            && request.group_id == group_id
+            && request.device.device_id == device.device_id
+    }) {
+        return (existing.request.clone(), false);
+    }
     let mut request = KeyPackageRequest {
         request_id: uuid::Uuid::new_v4().as_bytes().to_vec(),
         target_discovery_id: uuid_bytes(&device.discovery_id).unwrap_or_default(),
@@ -556,7 +741,7 @@ pub fn request_key_package(
         signature: Vec::new(),
     };
     request.signature = identity.sign_bytes(&request.encode_to_vec()).to_vec();
-    PENDING_KEY_PACKAGES.lock().insert(
+    pending.insert(
         request.request_id.clone(),
         PendingKeyPackageRequest {
             device,
@@ -566,7 +751,7 @@ pub fn request_key_package(
             next_retry_at: now.saturating_add(KEY_PACKAGE_RETRY_DELAYS_SECONDS[0]),
         },
     );
-    request
+    (request, true)
 }
 
 pub fn verify_key_package_request(request: &KeyPackageRequest, now: u64) -> bool {
@@ -704,7 +889,11 @@ pub fn publish_invite_decision(
 ) {
     RESOLVED_INBOUND_INVITES.lock().insert(
         invite_id.to_owned(),
-        now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+        ResolvedInvite {
+            group_id,
+            accepted,
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+        },
     );
     let mut decision = InviteDecision {
         invite_id: uuid_bytes(invite_id).unwrap_or_default(),
@@ -769,6 +958,50 @@ pub fn complete_outbound_invite(invite_id: &str) {
     OUTBOUND_INVITES.lock().remove(invite_id);
 }
 
+pub fn outbound_invite_retry_at(invite_id: &str, now: u64) -> Option<u64> {
+    let mut pending = OUTBOUND_INVITES.lock();
+    let invite = pending.get(invite_id)?;
+    if invite.expires_at < now {
+        pending.remove(invite_id);
+        return None;
+    }
+    Some(invite.manual_retry_at)
+}
+
+pub fn retry_outbound_invite(invite_id: &str, now: u64) -> OutboundInviteRetry {
+    let (packet, retry_at) = {
+        let mut pending = OUTBOUND_INVITES.lock();
+        let Some(invite) = pending.get_mut(invite_id) else {
+            return OutboundInviteRetry::Missing;
+        };
+        if invite.expires_at < now || invite.request.expires_at < now {
+            pending.remove(invite_id);
+            return OutboundInviteRetry::Expired;
+        }
+        if invite.manual_retry_at > now {
+            return OutboundInviteRetry::Waiting {
+                retry_at: invite.manual_retry_at,
+            };
+        }
+        let Some(packet) = invite.request.to_proto() else {
+            return OutboundInviteRetry::Missing;
+        };
+        invite.manual_retry_at = now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS);
+        (packet, invite.manual_retry_at)
+    };
+
+    if publish_packet(discovery_packet::Body::Invite(packet)) {
+        log::info!(
+            "Resent MLS invite invite={} retry_after={}s",
+            short_binary_id(invite_id.as_bytes()),
+            retry_at.saturating_sub(now)
+        );
+        OutboundInviteRetry::Sent
+    } else {
+        OutboundInviteRetry::Waiting { retry_at }
+    }
+}
+
 pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
     let now = time::now_ts().seconds.max(0) as u64;
     let awaiting_key_package = PENDING_KEY_PACKAGES.lock().values().any(|request| {
@@ -824,14 +1057,21 @@ pub fn start_outbound_invite(request: NearbyInviteRequest) {
             manual_retry_at: now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS),
         },
     );
-    publish_packet(discovery_packet::Body::Invite(packet));
+    if !publish_packet(discovery_packet::Body::Invite(packet)) {
+        log::warn!(
+            "Unable to publish {:?} invite invite={} group={}",
+            request.protocol,
+            request.invite_id,
+            group::display_group_id(request.group_id)
+        );
+    }
 }
 
 pub fn stage_inbound_invite(request: NearbyInviteRequest) {
     if request.verify() {
         let now = time::now_ts().seconds.max(0) as u64;
         let mut resolved = RESOLVED_INBOUND_INVITES.lock();
-        resolved.retain(|_, expires_at| *expires_at >= now);
+        resolved.retain(|_, decision| decision.expires_at >= now);
         if resolved.contains_key(&request.invite_id) {
             return;
         }
@@ -855,6 +1095,13 @@ pub fn stage_inbound_invite(request: NearbyInviteRequest) {
     } else {
         log::warn!("Dropping nearby invite with an invalid owner signature");
     }
+}
+
+pub fn resolved_invite_decision(invite_id: &str, now: u64) -> Option<(GroupId, bool)> {
+    let mut resolved = RESOLVED_INBOUND_INVITES.lock();
+    resolved.retain(|_, decision| decision.expires_at >= now);
+    let decision = resolved.get(invite_id)?;
+    Some((decision.group_id, decision.accepted))
 }
 
 pub fn pending_inbound_invites() -> Vec<NearbyInviteRequest> {
@@ -896,28 +1143,28 @@ pub fn accept_invite(
     let group_id = request.group_id;
 
     log::trace!(
-        "Accepting inbound MLS invite group={} name=\"{}\" request={}",
+        "Accepting inbound {:?} invite group={} name=\"{}\" request={}",
+        request.protocol,
         group::display_group_id(group_id),
         request.group_name,
         request.request_id
     );
 
     let result = profile_store.edit(|profile| -> anyhow::Result<(u64, Identity)> {
-        let state = group::mls::join_group(&mut profile.identity, &request.welcome)?;
-
-        if state.group_id != group_id {
-            anyhow::bail!(
-                "MLS Welcome group ID mismatch: expected {}, got {}",
-                group::display_group_id(group_id),
-                group::display_group_id(state.group_id)
-            );
-        }
-
+        let state = if request.protocol == group::GroupProtocol::Mls {
+            let state = group::mls::join_group(&mut profile.identity, &request.welcome)?;
+            anyhow::ensure!(state.group_id == group_id, "MLS Welcome group ID mismatch");
+            state.epoch
+        } else {
+            1
+        };
         let identity = profile.identity.clone();
-        let local_group_id =
-            profile
-                .groups
-                .add_with_id(group_id, request.group_name.clone(), &identity);
+        let local_group_id = profile.groups.add_with_id_and_protocol(
+            group_id,
+            request.group_name.clone(),
+            &identity,
+            request.protocol,
+        );
 
         let joined = profile
             .groups
@@ -926,7 +1173,26 @@ pub fn accept_invite(
             .find(|group| group.id == local_group_id)
             .ok_or_else(|| anyhow::anyhow!("joined group was not created"))?;
 
-        joined.key_epoch = state.epoch;
+        joined.key_epoch = state;
+        if request.protocol == group::GroupProtocol::StaticGroupKey {
+            let package = request
+                .static_key_packages
+                .iter()
+                .map(|p| p.clone().into())
+                .find(|package: &StaticGroupKeyPackage| {
+                    package.recipient_device_id == identity.device_id().as_bytes()
+                })
+                .ok_or_else(|| anyhow::anyhow!("static group key package is missing"))?;
+            anyhow::ensure!(
+                static_key::verify_key_package_signature(
+                    group_id,
+                    &package,
+                    &request.sender_signing_public_key
+                ),
+                "invalid static group key package"
+            );
+            joined.static_group_key = Some(static_key::unwrap_key(&identity, group_id, &package)?);
+        }
         joined.owner_device_id = request.owner_device_id.clone();
 
         joined.enabled = true;
@@ -940,7 +1206,7 @@ pub fn accept_invite(
         }
         joined.activate_identity_member(&identity, MemberRole::Member);
 
-        Ok((state.epoch, identity))
+        Ok((state, identity))
     });
 
     match result {
@@ -1133,6 +1399,16 @@ mod tests {
     }
 
     #[test]
+    fn key_package_request_is_not_recreated_while_pending() {
+        let requester = Identity::generate();
+        let responder = Identity::generate();
+        let device = nearby(&responder, "00000000-0000-0000-0000-000000000000", 700);
+        let first = request_key_package(&requester, device.clone(), 77, 100);
+        let second = request_key_package(&requester, device, 77, 101);
+        assert_eq!(first.request_id, second.request_id);
+    }
+
+    #[test]
     fn recurring_announcement_envelope_stays_small() {
         use crate::felrax_discovery::DeviceAnnouncement;
 
@@ -1282,6 +1558,8 @@ mod tests {
             sender_signing_public_key: [0; 32],
             target_signing_public_key: invited_identity.signing_public_key(),
             expires_at: time::now_ts().seconds.max(0) as u64 + 600,
+            protocol: group::GroupProtocol::Mls,
+            static_key_packages: Vec::new(),
             signature: Vec::new(),
         };
 

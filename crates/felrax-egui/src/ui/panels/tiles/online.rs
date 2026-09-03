@@ -5,6 +5,7 @@ pub(super) fn online_tile_card(
     theme: UiTheme,
     tile: OnlineTile,
     active: bool,
+    cache_label: Option<&str>,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 82.0), Sense::click());
 
@@ -90,6 +91,16 @@ pub(super) fn online_tile_card(
         tag_galley,
         theme.text_muted,
     );
+
+    if active && let Some(cache_label) = cache_label {
+        ui.painter().text(
+            pos2(rect.right() - 12.0, tag_rect.center().y),
+            Align2::RIGHT_CENTER,
+            cache_label,
+            FontId::monospace(9.0),
+            theme.text_muted,
+        );
+    }
 
     response.clicked()
 }

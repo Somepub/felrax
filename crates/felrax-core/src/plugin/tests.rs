@@ -6,7 +6,7 @@ use crate::{
     map::{MapController, MapObjectInfo, MapStateHandle},
     network::{
         bus::{NetworkBus, PublishDisposition, PublishUpdateKind},
-        mls_worker::MlsWorker,
+        group_worker::GroupMessageWorker,
     },
     profile::{Identity, load_profile_store},
 };
@@ -49,6 +49,31 @@ fn connect_is_the_only_handshake_wire_name() {
 }
 
 #[test]
+fn invite_decision_has_distinct_envelope_and_invite_request_ids() {
+    let request = PluginRequestEnvelope {
+        request_id: "web-1".to_owned(),
+        session_id: Some(7),
+        command: PluginCommand::DecideNearbyInvite {
+            invite_request_id: "invite-1".to_owned(),
+            accepted: true,
+        },
+    };
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["requestId"], "web-1");
+    assert_eq!(json["inviteRequestId"], "invite-1");
+
+    let decoded: PluginRequestEnvelope = serde_json::from_value(json).unwrap();
+    assert_eq!(decoded.request_id, "web-1");
+    assert!(matches!(
+        decoded.command,
+        PluginCommand::DecideNearbyInvite {
+            invite_request_id,
+            accepted: true,
+        } if invite_request_id == "invite-1"
+    ));
+}
+
+#[test]
 fn network_ack_and_event_use_camel_case_fields() {
     let ack = serde_json::to_value(PluginResult::NetworkAck {
         data_base64: "AQID".to_owned(),
@@ -80,13 +105,13 @@ fn test_host(
     u64,
     PathBuf,
     Dispatcher,
-    MlsWorker,
+    GroupMessageWorker,
 ) {
     let directory =
         std::env::temp_dir().join(format!("felrax-plugin-test-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(&directory);
     let network = Arc::new(NetworkBus::new());
-    let mls_worker = MlsWorker::start(profile_store.clone(), network.clone());
+    let mls_worker = GroupMessageWorker::start(profile_store.clone(), network.clone()).unwrap();
     let dispatcher = Dispatcher::new(MapController::new(
         profile_store.clone(),
         mls_worker.handle(),
@@ -152,6 +177,7 @@ fn group_changes_produce_ordered_secret_free_events() {
         session_id: Some(session_id),
         command: PluginCommand::CreateGroup {
             name: "Alpha".to_owned(),
+            protocol: None,
         },
     });
     assert!(created.ok);
@@ -221,6 +247,7 @@ fn ungranted_capability_is_rejected() {
         session_id: Some(session_id),
         command: PluginCommand::CreateGroup {
             name: "Denied".to_owned(),
+            protocol: None,
         },
     });
     assert_eq!(response.error.unwrap().code, "capabilityDenied");
@@ -281,7 +308,8 @@ fn network_envelopes_bypass_ordinary_plugin_events() {
             request_id: "create".to_owned(),
             session_id: Some(session_id),
             command: PluginCommand::CreateGroup {
-                name: "Alpha".to_owned()
+                name: "Alpha".to_owned(),
+                protocol: None,
             },
         })
         .ok

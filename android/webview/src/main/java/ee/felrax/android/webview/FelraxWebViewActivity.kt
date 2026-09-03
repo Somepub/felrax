@@ -1,84 +1,87 @@
 package ee.felrax.android.webview
 
-import android.annotation.SuppressLint
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Looper
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import ee.felrax.android.LocationProvider
+import androidx.core.content.ContextCompat
+import ee.felrax.sdk.FelraxRuntimeHost
+import ee.felrax.webview.FelraxWebView
 
-class FelraxWebViewActivity : AppCompatActivity(), LocationListener {
+class FelraxWebViewActivity : AppCompatActivity() {
+    private lateinit var felraxView: FelraxWebView
+    private lateinit var runtimeHost: FelraxRuntimeHost
+    private val locationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        startFelrax()
+    }
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        startFelraxInternal()
+    }
 
-    lateinit var bridge: FelraxWebViewBridge
-        private set
-    private var gpsStarted = false
-    private var lm: LocationManager? = null
-
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val wv = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = true
-            settings.allowFileAccessFromFileURLs = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            WebView.setWebContentsDebuggingEnabled(true)
-            webViewClient = WebViewClient()
+        runtimeHost = FelraxRuntimeHost(this)
+        felraxView = FelraxWebView(this)
+        setContentView(felraxView)
+        if (hasLocationPermission()) {
+            startFelrax()
+        } else {
+            locationPermission.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                ),
+            )
         }
+    }
 
-        bridge = FelraxWebViewBridge(wv)
-        wv.addJavascriptInterface(bridge, "FelraxNative")
-        setContentView(wv)
-        wv.loadUrl("file:///android_asset/webview/index.html")
+    private fun startFelrax() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        startFelraxInternal()
+    }
+
+    private fun startFelraxInternal() {
+        val serverUrl = intent.getStringExtra(FelraxWebView.EXTRA_SERVER_URL)
+            ?.takeIf(String::isNotBlank)
+            ?: FelraxWebView.DEFAULT_SERVER_URL
+        runtimeHost.startService(serverUrl = serverUrl, attachUi = false)
+        runtimeHost.bind()
+        felraxView.start(serverUrl = serverUrl, startRuntime = false)
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    override fun onPause() {
+        runtimeHost.setUiVisible(false)
+        felraxView.pause()
+        super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
-        startGps()
+        runtimeHost.setUiVisible(true)
+        if (::felraxView.isInitialized) felraxView.resume()
     }
 
-    override fun onPause() {
-        stopGps()
-        super.onPause()
+    override fun onDestroy() {
+        felraxView.close()
+        runtimeHost.close()
+        super.onDestroy()
     }
-
-    private fun startGps() {
-        if (gpsStarted) return
-        val m = getSystemService(android.content.Context.LOCATION_SERVICE) as? LocationManager ?: return
-        lm = m
-        try {
-            m.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
-            gpsStarted = true
-        } catch (_: SecurityException) {
-            try {
-                m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
-                gpsStarted = true
-            } catch (_: SecurityException) {}
-        }
-    }
-
-    private fun stopGps() {
-        lm?.removeUpdates(this)
-        lm = null
-        gpsStarted = false
-    }
-
-    override fun onLocationChanged(loc: Location) {
-        bridge.pushLocation(
-            loc.latitude, loc.longitude, loc.accuracy.toDouble(),
-            loc.altitude, loc.speed.toDouble(),
-            if (loc.hasBearing()) loc.bearing.toDouble() else -1.0,
-            loc.time
-        )
-    }
-
-    override fun onProviderEnabled(p: String) {}
-    override fun onProviderDisabled(p: String) {}
-    override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
 }

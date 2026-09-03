@@ -6,6 +6,9 @@ use crate::plugin::PluginHost;
 
 pub mod frame;
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod host_common;
+
 #[cfg(target_os = "windows")]
 pub mod win_pipe;
 
@@ -27,23 +30,48 @@ pub mod linux_host;
 #[cfg(target_os = "android")]
 pub mod android;
 
-// Add /run/socket for prod?
-#[cfg(target_os = "linux")]
-const SOCKET_PATH: &str = "/tmp/felrax_bus.sock";
-
-#[cfg(target_os = "windows")]
-const PIPE_PATH: &str = r"\\.\pipe\felrax_bus";
+pub const IPC_NAMESPACE_ENV: &str = "FELRAX_IPC_NAMESPACE";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub fn run_host_ipc(plugins: Arc<PluginHost>) -> std::io::Result<()> {
+fn endpoint(namespace: &str) -> std::io::Result<String> {
+    if !namespace
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "IPC namespace may only contain ASCII letters, numbers, '-' and '_'",
+        ));
+    }
+    let suffix = match namespace {
+        "" | "default" => String::new(),
+        value => format!("_{value}"),
+    };
+
+    #[cfg(target_os = "windows")]
+    return Ok(format!(r"\\.\pipe\felrax_bus{suffix}"));
+
+    #[cfg(target_os = "linux")]
+    return Ok(format!("/tmp/felrax_bus{suffix}.sock"));
+
+    #[allow(unreachable_code)]
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "IPC endpoint is unavailable on this platform",
+    ))
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub fn run_host_ipc(plugins: Arc<PluginHost>, namespace: &str) -> std::io::Result<()> {
+    let endpoint = endpoint(namespace)?;
     #[cfg(target_os = "windows")]
     {
-        return win_host::run_host_ipc(plugins);
+        return win_host::run_host_ipc(plugins, &endpoint);
     }
 
     #[cfg(target_os = "linux")]
     {
-        return linux_host::run_host_ipc(plugins);
+        return linux_host::run_host_ipc(plugins, &endpoint);
     }
 
     #[allow(unreachable_code)]
@@ -61,17 +89,19 @@ pub struct ClientInner {
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 impl ClientInner {
     pub fn connect() -> std::io::Result<Self> {
+        let namespace = std::env::var(IPC_NAMESPACE_ENV).unwrap_or_else(|_| "default".to_owned());
+        let endpoint = endpoint(&namespace)?;
         #[cfg(target_os = "windows")]
         {
             return Ok(Self {
-                imp: win_client::ClientImpl::connect()?,
+                imp: win_client::ClientImpl::connect(&endpoint)?,
             });
         }
 
         #[cfg(target_os = "linux")]
         {
             return Ok(Self {
-                imp: linux_client::ClientImpl::connect()?,
+                imp: linux_client::ClientImpl::connect(&endpoint)?,
             });
         }
 

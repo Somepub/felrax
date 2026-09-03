@@ -1,0 +1,104 @@
+use super::*;
+use crate::{
+    felrax_message::{ApplicationContent, Envelope, MlsMessageKind, envelope::Body},
+    network::bus::PublishPolicy,
+    profile::load_profile_store,
+};
+use prost::Message as _;
+use std::time::Duration;
+
+use super::{GroupMessageWorker, NetworkBus, OutboundGroupMessage, coalescing::coalesce_outbound};
+fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
+    OutboundGroupMessage {
+        group_id: 7,
+        group_name: "test".to_owned(),
+        protocol: crate::group::GroupProtocol::Mls,
+        epoch: 0,
+        summary: sequence.to_string(),
+        content: ApplicationContent::default(),
+        policy: PublishPolicy {
+            coalesce_key: key.map(|key| (vec![7], key.to_vec())),
+            expires_at: 0,
+        },
+        publication: None,
+        object_id: None,
+        is_pli: false,
+    }
+}
+
+#[test]
+fn coalescing_keeps_the_latest_transient_message_and_all_durable_messages() {
+    let messages = coalesce_outbound(vec![
+        message(1, Some(b"pli")),
+        message(2, None),
+        message(3, Some(b"pli")),
+        message(4, None),
+    ]);
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| message.summary.as_str())
+            .collect::<Vec<_>>(),
+        vec!["2", "3", "4"]
+    );
+}
+
+#[test]
+fn barrier_waits_until_prior_jobs_finish() {
+    let directory =
+        std::env::temp_dir().join(format!("felrax-mls-worker-{}", uuid::Uuid::new_v4()));
+    let profile_store = load_profile_store(directory);
+    let mut worker = GroupMessageWorker::start(profile_store, Arc::new(NetworkBus::new())).unwrap();
+    assert!(
+        worker
+            .handle()
+            .submit_group_messages(vec![message(1, None)])
+    );
+    worker.barrier();
+    let snapshot = worker.handle().snapshot();
+    assert_eq!(snapshot.queued, 0);
+    assert!(snapshot.processed >= 1);
+    assert_eq!(snapshot.failed, 1);
+    worker.shutdown();
+}
+
+#[test]
+fn worker_encrypts_persists_and_publishes_a_valid_group_message() {
+    let directory =
+        std::env::temp_dir().join(format!("felrax-mls-worker-{}", uuid::Uuid::new_v4()));
+    let profile_store = load_profile_store(directory);
+    let group_id = profile_store.edit(|profile| {
+        profile
+            .groups
+            .add("worker-test", &mut profile.identity)
+            .unwrap()
+    });
+    let epoch = profile_store
+        .profile()
+        .read()
+        .groups
+        .send_group(group_id)
+        .unwrap()
+        .key_epoch;
+    let network = Arc::new(NetworkBus::new());
+    let transport = network.register_transport(1);
+    let mut worker = GroupMessageWorker::start(profile_store, network).unwrap();
+    let mut outbound = message(1, None);
+    outbound.group_id = group_id;
+    outbound.group_name = "worker-test".to_owned();
+    outbound.epoch = epoch;
+    assert!(worker.handle().submit_group_messages(vec![outbound]));
+    worker.barrier();
+
+    let bytes = transport.recv_timeout(Duration::from_secs(5)).unwrap();
+    let envelope = Envelope::decode(bytes.as_slice()).unwrap();
+    let Some(Body::Mls(payload)) = envelope.body else {
+        panic!("worker did not publish an MLS envelope");
+    };
+    assert_eq!(
+        MlsMessageKind::try_from(payload.kind).ok(),
+        Some(MlsMessageKind::MlsApplication)
+    );
+    assert!(!payload.message.is_empty());
+    worker.shutdown();
+}

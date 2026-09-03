@@ -1,0 +1,273 @@
+use anyhow::{Context as _, Result, bail};
+use semver::Version;
+use std::{fs, path::Path, process::Command};
+use toml_edit::{DocumentMut, value};
+
+const CARGO_MANIFEST: &str = "Cargo.toml";
+const NPM_MANIFEST: &str = "crates/felrax-wasm-sdk/package.json";
+const GRADLE_BUILD: &str = "android/build.gradle.kts";
+
+pub fn run_version_command(workspace: &Path, options: &[String]) -> Result<()> {
+    match options {
+        [] => {
+            println!("{}", workspace_version(workspace)?);
+            Ok(())
+        }
+        [command] if command == "show" => {
+            println!("{}", workspace_version(workspace)?);
+            Ok(())
+        }
+        [command] if command == "check" => check_versions(workspace),
+        [command, version] if command == "set" => set_version(workspace, version, false),
+        [command, version, flag] if command == "set" && flag == "--dry-run" => {
+            set_version(workspace, version, true)
+        }
+        _ => bail!("usage: felrax version [show|check] | felrax version set <version> [--dry-run]"),
+    }
+}
+
+pub fn run_release_command(workspace: &Path, options: &[String]) -> Result<()> {
+    let (version, dry_run) = match options {
+        [version] => (version.as_str(), false),
+        [version, flag] if flag == "--dry-run" => (version.as_str(), true),
+        [prepare, version] if prepare == "prepare" => (version.as_str(), false),
+        [prepare, version, flag] if prepare == "prepare" && flag == "--dry-run" => {
+            (version.as_str(), true)
+        }
+        _ => bail!("usage: felrax release [prepare] <version> [--dry-run]"),
+    };
+
+    set_version(workspace, version, dry_run)?;
+    if dry_run {
+        println!("Dry run only: no files, Git tags, packages, or remotes were changed.");
+    } else {
+        println!("Release {version} prepared locally; review and commit the changed manifests.");
+        println!("After the release commit is ready, create the tag with: git tag {version}");
+        println!("Pushing the tag and running the manual publish job remain explicit steps.");
+    }
+    Ok(())
+}
+
+pub fn workspace_version(workspace: &Path) -> Result<String> {
+    let content = read(workspace, CARGO_MANIFEST)?;
+    cargo_version(&content)
+}
+
+fn check_versions(workspace: &Path) -> Result<()> {
+    let expected = workspace_version(workspace)?;
+    let npm = npm_version(&read(workspace, NPM_MANIFEST)?)?;
+    let gradle = gradle_version(&read(workspace, GRADLE_BUILD)?)?;
+
+    let mut mismatches = Vec::new();
+    if npm != expected {
+        mismatches.push(format!("{NPM_MANIFEST}: {npm}"));
+    }
+    if gradle != expected {
+        mismatches.push(format!("{GRADLE_BUILD}: {gradle}"));
+    }
+    if !mismatches.is_empty() {
+        bail!(
+            "Felrax versions do not match {CARGO_MANIFEST} ({expected}):\n  {}\nRun `felrax version set {expected}` to synchronize them.",
+            mismatches.join("\n  ")
+        );
+    }
+
+    println!("Felrax version {expected}: all manifests match");
+    Ok(())
+}
+
+fn set_version(workspace: &Path, version: &str, dry_run: bool) -> Result<()> {
+    validate_version(version)?;
+
+    let files = [CARGO_MANIFEST, NPM_MANIFEST, GRADLE_BUILD];
+    let originals = files
+        .iter()
+        .map(|path| read(workspace, path).map(|content| (*path, content)))
+        .collect::<Result<Vec<_>>>()?;
+    let updated = [
+        update_cargo_version(&originals[0].1, version)?,
+        update_npm_version(&originals[1].1, version)?,
+        update_gradle_version(&originals[2].1, version)?,
+    ];
+    let changed = originals
+        .iter()
+        .zip(&updated)
+        .filter_map(|((path, original), replacement)| (original != replacement).then_some(*path))
+        .collect::<Vec<_>>();
+
+    if dry_run {
+        println!("Felrax release version would be {version}");
+        if changed.is_empty() {
+            println!("All versioned manifests already match.");
+        } else {
+            println!("Would update:");
+            for path in changed {
+                println!("  {path}");
+            }
+            println!("  Cargo.lock (refreshed by Cargo if needed)");
+        }
+        return Ok(());
+    }
+
+    if changed.is_empty() {
+        check_versions(workspace)?;
+        return Ok(());
+    }
+
+    let lock_path = workspace.join("Cargo.lock");
+    let original_lock = fs::read(&lock_path).ok();
+    for ((path, _), replacement) in originals.iter().zip(&updated) {
+        fs::write(workspace.join(path), replacement).with_context(|| format!("write {path}"))?;
+    }
+
+    let refresh = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(workspace)
+        .output()
+        .context("start Cargo to refresh Cargo.lock");
+    if let Err(error) = refresh
+        .and_then(|output| {
+            output.status.success().then_some(()).with_context(|| {
+                format!(
+                    "Cargo could not refresh Cargo.lock: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )
+            })
+        })
+        .and_then(|_| check_versions(workspace))
+    {
+        for (path, original) in &originals {
+            let _ = fs::write(workspace.join(path), original);
+        }
+        if let Some(lock) = original_lock {
+            let _ = fs::write(&lock_path, lock);
+        }
+        return Err(error).context("version update was rolled back");
+    }
+
+    println!("Updated Felrax version to {version}");
+    for path in changed {
+        println!("  {path}");
+    }
+    println!("  Cargo.lock");
+    Ok(())
+}
+
+fn validate_version(version: &str) -> Result<()> {
+    let parsed =
+        Version::parse(version).with_context(|| format!("invalid SemVer version: {version}"))?;
+    if parsed.build.is_empty() {
+        Ok(())
+    } else {
+        bail!(
+            "release versions cannot contain SemVer build metadata (`+{}`)",
+            parsed.build
+        )
+    }
+}
+
+fn read(workspace: &Path, relative: &str) -> Result<String> {
+    fs::read_to_string(workspace.join(relative)).with_context(|| format!("read {relative}"))
+}
+
+fn cargo_version(content: &str) -> Result<String> {
+    let document = content
+        .parse::<DocumentMut>()
+        .context("parse workspace Cargo.toml")?;
+    document["workspace"]["package"]["version"]
+        .as_str()
+        .map(str::to_owned)
+        .context("Cargo.toml is missing workspace.package.version")
+}
+
+fn npm_version(content: &str) -> Result<String> {
+    let manifest: serde_json::Value =
+        serde_json::from_str(content).context("parse npm package.json")?;
+    manifest["version"]
+        .as_str()
+        .map(str::to_owned)
+        .context("npm package.json is missing version")
+}
+
+fn gradle_version(content: &str) -> Result<String> {
+    quoted_value_after(content, "orElse(")
+        .map(str::to_owned)
+        .context("android/build.gradle.kts is missing the FELRAX_VERSION fallback")
+}
+
+fn update_cargo_version(content: &str, version: &str) -> Result<String> {
+    let mut document = content
+        .parse::<DocumentMut>()
+        .context("parse workspace Cargo.toml")?;
+    if document["workspace"]["package"]["version"]
+        .as_str()
+        .is_none()
+    {
+        bail!("Cargo.toml is missing workspace.package.version");
+    }
+    document["workspace"]["package"]["version"] = value(version);
+    Ok(document.to_string())
+}
+
+fn update_npm_version(content: &str, version: &str) -> Result<String> {
+    replace_quoted_value_after(content, "\"version\":", version)
+        .context("npm package.json is missing version")
+}
+
+fn update_gradle_version(content: &str, version: &str) -> Result<String> {
+    replace_quoted_value_after(content, "orElse(", version)
+        .context("android/build.gradle.kts is missing the FELRAX_VERSION fallback")
+}
+
+fn quoted_value_after<'a>(content: &'a str, marker: &str) -> Option<&'a str> {
+    let tail = content.split_once(marker)?.1.trim_start();
+    let tail = tail.strip_prefix('"')?;
+    Some(tail.split_once('"')?.0)
+}
+
+fn replace_quoted_value_after(content: &str, marker: &str, replacement: &str) -> Option<String> {
+    let marker_start = content.find(marker)?;
+    let after_marker = marker_start + marker.len();
+    let quote_start = after_marker + content[after_marker..].find('"')?;
+    let value_start = quote_start + 1;
+    let value_end = value_start + content[value_start..].find('"')?;
+    let mut updated = String::with_capacity(content.len() + replacement.len());
+    updated.push_str(&content[..value_start]);
+    updated.push_str(replacement);
+    updated.push_str(&content[value_end..]);
+    Some(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updates_each_manifest_without_reformatting_json_or_gradle() {
+        let cargo = "[workspace.package]\nversion = \"0.1.0-beta1\"\nedition = \"2024\"\n";
+        let npm = "{\n  \"name\": \"@felrax/sdk\",\n  \"version\": \"0.1.0-beta1\",\n  \"private\": false\n}\n";
+        let gradle = "version = providers.environmentVariable(\"FELRAX_VERSION\").orElse(\"0.1.0-beta1\").get()\n";
+
+        assert!(
+            update_cargo_version(cargo, "0.1.0-rc1")
+                .unwrap()
+                .contains("version = \"0.1.0-rc1\"")
+        );
+        assert_eq!(
+            update_npm_version(npm, "0.1.0-rc1").unwrap(),
+            npm.replace("0.1.0-beta1", "0.1.0-rc1")
+        );
+        assert_eq!(
+            update_gradle_version(gradle, "0.1.0-rc1").unwrap(),
+            gradle.replace("0.1.0-beta1", "0.1.0-rc1")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_build_metadata_versions() {
+        assert!(validate_version("0.1").is_err());
+        assert!(validate_version("0.1.0+local").is_err());
+        assert!(validate_version("0.1.0-beta1").is_ok());
+        assert!(validate_version("0.1.0-rc1").is_ok());
+    }
+}

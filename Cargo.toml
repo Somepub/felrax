@@ -16,6 +16,7 @@ members = [
     "server",
     "desktop",
     "desktop/plugins/felrax-desktop-network-plugin",
+    "desktop/tauri-app/src-tauri",
     "android/rust",
     "android/plugins/felrax-android-network-plugin/rust",
 ]
@@ -26,7 +27,7 @@ exclude = [
 
 [workspace.package]
 edition = "2024"
-version = "1.0.0"
+version = "0.1.0-beta1"
 
 [workspace.dependencies]
 galileo = { path = "galileo/galileo" }
@@ -37,7 +38,7 @@ eframe     = { version = "=0.34.1", default-features = false }
 egui       = { version = "=0.34.1", default-features = false }
 egui-wgpu  = { version = "=0.34.1", default-features = false }
 egui-winit = { version = "=0.34.1", default-features = false }
-wgpu       = { version = "=29.0.0", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles"] }
+wgpu       = { version = "=29.0.0", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
 winit      = { version = "=0.30.13", default-features = false }
 
 log         = "0.4"
@@ -60,3 +61,19 @@ inherits = "dev"
 debug = 0
 strip = "debuginfo"
 opt-level = 1
+
+[profile.wasm-dev]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 256
+debug = 0
+strip = "symbols"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+debug = 0
+strip = "symbols"

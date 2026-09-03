@@ -60,7 +60,7 @@ impl Chat {
 
             let window_pos = pos2(screen_pos.x() as f32 + 30.0, screen_pos.y() as f32 - 120.0);
 
-            let (age_str, repaint_after) = format_device_last_report(record.ts);
+            let (age_str, repaint_after) = format_device_last_report(record.received_at);
             ui.ctx().request_repaint_after(repaint_after);
 
             let header_text = format!("{}: Last report {}", record.callsign, age_str);
