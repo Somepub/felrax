@@ -5,7 +5,7 @@ use crate::{
     map::MapController,
     network::{
         bus::NetworkBus,
-        group_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult},
+        group_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult, PlainGroupMessageProcessor},
     },
     notifications::NotificationCenterHandle,
     plugin::PluginHost,
@@ -75,6 +75,7 @@ pub struct PlatformRuntime {
     pub context: PlatformContextHandle,
     pub dispatcher: Dispatcher,
     pub group_worker: GroupMessageWorker,
+    pub(crate) plain_processor: PlainGroupMessageProcessor,
     pub(crate) history_transients:
         HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
     pub(crate) pending_transients:
@@ -123,6 +124,7 @@ fn init_platform_with_store(
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
     let group_worker = GroupMessageWorker::start(profile_store.clone(), network.clone())?;
+    let plain_processor = PlainGroupMessageProcessor::new(profile_store.clone(), network.clone());
 
     let controller = MapController::new_with_last_known_location(
         profile_store.clone(),
@@ -183,6 +185,7 @@ fn init_platform_with_store(
         context,
         dispatcher,
         group_worker,
+        plain_processor,
         history_transients: HashMap::new(),
         pending_transients: HashMap::new(),
     })

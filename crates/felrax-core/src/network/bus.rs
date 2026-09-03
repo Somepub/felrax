@@ -99,8 +99,6 @@ pub struct NetworkBus {
 }
 
 struct Inner {
-    tx_inbound_priority: Sender<InboundEnvelope>,
-    rx_inbound_priority: Receiver<InboundEnvelope>,
     tx_inbound: Sender<InboundEnvelope>,
     rx_inbound: Receiver<InboundEnvelope>,
     transports: Mutex<TransportState>,
@@ -156,13 +154,9 @@ pub struct PublishPolicy {
 
 impl NetworkBus {
     pub fn new() -> Self {
-        let (tx_inbound_priority, rx_inbound_priority) =
-            bounded::<InboundEnvelope>(INBOUND_CAPACITY);
         let (tx_inbound, rx_inbound) = bounded::<InboundEnvelope>(INBOUND_CAPACITY);
         Self {
             inner: Arc::new(Inner {
-                tx_inbound_priority,
-                rx_inbound_priority,
                 tx_inbound,
                 rx_inbound,
                 transports: Mutex::new(TransportState::default()),
@@ -279,7 +273,7 @@ impl NetworkBus {
                     return self.encode_ack(&env.transport_uid, false);
                 }
 
-                if let Err(error) = self.inner.tx_inbound_priority.try_send(InboundEnvelope {
+                if let Err(error) = self.inner.tx_inbound.try_send(InboundEnvelope {
                     envelope: env.clone(),
                     source,
                 }) {
@@ -323,15 +317,11 @@ impl NetworkBus {
     }
 
     pub fn try_recv_inbound(&self) -> Option<InboundEnvelope> {
-        self.inner
-            .rx_inbound_priority
-            .try_recv()
-            .or_else(|_| self.inner.rx_inbound.try_recv())
-            .ok()
+        self.inner.rx_inbound.try_recv().ok()
     }
 
     pub fn has_inbound(&self) -> bool {
-        !self.inner.rx_inbound_priority.is_empty() || !self.inner.rx_inbound.is_empty()
+        !self.inner.rx_inbound.is_empty()
     }
 
     pub fn replay_status(&self) -> ReplayStatus {
