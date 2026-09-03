@@ -7,7 +7,7 @@ on:
     branches:
       - main
       - master
-      - feature/icp_wasm_integration
+      - develop
       - "beta/**"
       - "rc/**"
     tags:
