@@ -52,6 +52,7 @@ object LocationProvider : LocationListener {
     private const val MAX_PERMISSION_RETRIES = 120
     private const val DUTY_CYCLE_THRESHOLD_MS = 30_000L
     private const val SINGLE_FIX_TIMEOUT_MS = 30_000L
+    private const val MAX_LAST_KNOWN_AGE_MS = 30_000L
     private const val STARTUP_WARMUP_MS = 30_000L
     private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
     private const val CONTINUOUS_WATCHDOG_MIN_MS = 15_000L
@@ -535,7 +536,7 @@ object LocationProvider : LocationListener {
         }
         val ageMs = ((SystemClock.elapsedRealtimeNanos() - elapsedNs) / 1_000_000L)
             .coerceAtLeast(0L)
-        val maxAgeMs = maxOf(30_000L, intervalMs * 2L)
+        val maxAgeMs = MAX_LAST_KNOWN_AGE_MS
         if (ageMs > maxAgeMs) {
             Log.d(
                 "ee.felrax.android",
