@@ -60,6 +60,8 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 
 pub const STORAGE_KEY: &str = "FELRAX";
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
+const PENDING_ONLINE_TILE_ID: &str = "tiles_pending_online";
+const PENDING_LOCAL_TILE_ID: &str = "tiles_pending_local";
 
 #[cfg(not(target_arch = "wasm32"))]
 fn process_memory_label() -> String {
@@ -391,6 +393,7 @@ impl FelraxUi {
                 .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
             return;
         }
+        self.apply_pending_tile_changes(ui.ctx());
         if self.last_plugin_refresh_at.elapsed() >= Duration::from_secs(1) {
             self.plugins.refresh_development(&mut self.storage);
             self.last_plugin_refresh_at = Instant::now();
@@ -885,62 +888,84 @@ impl FelraxUi {
         let current_local = self.active_local_tile.clone();
         let tile_cache_dir = self.tile_cache_dir.clone();
 
-        let base_tile = &mut self.base_tile;
-        let active_local_tile = std::cell::RefCell::new(&mut self.active_local_tile);
-        let map_state = std::cell::RefCell::new(&mut self.map_state);
-        let ctx = ui.ctx().clone();
-        let online_profile_store = self.profile_store.clone();
-        let local_profile_store = self.profile_store.clone();
+        let online_ctx = ui.ctx().clone();
+        let local_ctx = ui.ctx().clone();
 
         TileSwitch {
             menu_state,
             current,
             current_local: current_local.as_deref(),
             tile_cache_dir: Some(tile_cache_dir.clone()),
-            on_change: |tile| match switch_base_layer(
-                &mut *map_state.borrow_mut(),
+            on_change: |tile| {
+                online_ctx.data_mut(|data| {
+                    data.insert_temp(Id::new(PENDING_ONLINE_TILE_ID), tile);
+                });
+                online_ctx.request_repaint();
+            },
+            on_local_change: |source| {
+                local_ctx.data_mut(|data| {
+                    data.insert_temp(Id::new(PENDING_LOCAL_TILE_ID), source.clone());
+                });
+                local_ctx.request_repaint();
+                Ok(())
+            },
+        }
+        .show(ui);
+    }
+
+    fn apply_pending_tile_changes(&mut self, ctx: &egui::Context) {
+        let pending_online =
+            ctx.data(|data| data.get_temp::<BaseTile>(Id::new(PENDING_ONLINE_TILE_ID)));
+        ctx.data_mut(|data| data.remove::<BaseTile>(Id::new(PENDING_ONLINE_TILE_ID)));
+        if let Some(tile) = pending_online {
+            let cache_limit = self
+                .profile_store
+                .profile()
+                .read()
+                .settings
+                .tile_cache_limit;
+            match switch_base_layer(
+                &mut self.map_state,
                 tile,
-                Some(tile_cache_dir.as_path()),
-                online_profile_store
-                    .profile()
-                    .read()
-                    .settings
-                    .tile_cache_limit,
+                Some(self.tile_cache_dir.as_path()),
+                cache_limit,
             ) {
                 Ok(tile) => {
-                    *base_tile = tile;
-                    **active_local_tile.borrow_mut() = None;
+                    self.base_tile = tile;
+                    self.active_local_tile = None;
                     ctx.data_mut(|data| {
                         data.insert_persisted(Id::new(ACTIVE_LOCAL_TILE_ID), None::<String>);
                     });
-                    online_profile_store.edit(|profile| {
+                    self.profile_store.edit(|profile| {
                         profile.settings.active_map_tile =
                             Some(MapTilePreference::Online(encode_base_tile(tile)));
                     });
                 }
-                Err(err) => {
-                    log::error!("Failed to switch base layer: {err}");
-                }
-            },
-            on_local_change: |source| {
-                switch_local_base_layer(&mut *map_state.borrow_mut(), source)
-                    .map_err(|error| error.to_string())
-                    .map(|()| {
-                        **active_local_tile.borrow_mut() = Some(source.id.clone());
-                        ctx.data_mut(|data| {
-                            data.insert_persisted(
-                                Id::new(ACTIVE_LOCAL_TILE_ID),
-                                Some(source.id.clone()),
-                            );
-                        });
-                        local_profile_store.edit(|profile| {
-                            profile.settings.active_map_tile =
-                                Some(MapTilePreference::Local(source.id.clone()));
-                        });
-                    })
-            },
+                Err(error) => log::error!("Failed to switch base layer: {error}"),
+            }
         }
-        .show(ui);
+
+        let pending_local =
+            ctx.data(|data| data.get_temp::<LocalTileSource>(Id::new(PENDING_LOCAL_TILE_ID)));
+        ctx.data_mut(|data| data.remove::<LocalTileSource>(Id::new(PENDING_LOCAL_TILE_ID)));
+        if let Some(source) = pending_local {
+            match switch_local_base_layer(&mut self.map_state, &source) {
+                Ok(()) => {
+                    self.active_local_tile = Some(source.id.clone());
+                    ctx.data_mut(|data| {
+                        data.insert_persisted(
+                            Id::new(ACTIVE_LOCAL_TILE_ID),
+                            Some(source.id.clone()),
+                        );
+                    });
+                    self.profile_store.edit(|profile| {
+                        profile.settings.active_map_tile =
+                            Some(MapTilePreference::Local(source.id));
+                    });
+                }
+                Err(error) => log::error!("Failed to switch local base layer: {error}"),
+            }
+        }
     }
 
     fn apply_tile_cache_limit(&mut self, limit: felrax_core::profile::TileCacheLimit) {

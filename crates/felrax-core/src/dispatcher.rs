@@ -51,7 +51,18 @@ impl DispatcherHandle {
             },
             event => event,
         };
-        if let DispatcherEvent::Gps(gps) = &event {
+        self.dispatch_event(event, true)
+    }
+
+    pub fn dispatch_hosted_gps(&self, gps: GpsLocation) -> bool {
+        let Some(gps) = gps.sanitized() else {
+            return false;
+        };
+        self.dispatch_event(DispatcherEvent::Gps(gps), false)
+    }
+
+    fn dispatch_event(&self, event: DispatcherEvent, forward_gps: bool) -> bool {
+        if forward_gps && let DispatcherEvent::Gps(gps) = &event {
             if let Some(forwarder) = self.gps_forwarder.read().as_ref() {
                 let _ = forwarder.send(crate::plugin::PluginCommand::DispatchGps {
                     location: gps.clone(),

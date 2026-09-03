@@ -295,7 +295,7 @@ object LocationProvider : LocationListener {
             lastFixElapsedMs = SystemClock.elapsedRealtime()
             scheduleProviderWatchdog(LocationManager.GPS_PROVIDER, requestGeneration)
             nativeOnGnssStatus(1, 1, 0, 0, true)
-            if (fireLastKnown && !dutyCycled) {
+            if (fireLastKnown) {
                 locationManager
                     ?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                     ?.takeIf { isFreshLastKnown(it) }
@@ -338,7 +338,7 @@ object LocationProvider : LocationListener {
             scheduleStartupWarmup(LocationManager.NETWORK_PROVIDER, requestGeneration)
             lastFixElapsedMs = SystemClock.elapsedRealtime()
             scheduleProviderWatchdog(LocationManager.NETWORK_PROVIDER, requestGeneration)
-            if (fireLastKnown && !dutyCycled) {
+            if (fireLastKnown) {
                 locationManager
                     ?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                     ?.takeIf { isFreshLastKnown(it) }
