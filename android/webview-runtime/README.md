@@ -6,6 +6,12 @@ The public Android WebView integration is one Gradle dependency:
 implementation("ee.felrax:felrax-android-sdk:1.0.0")
 ```
 
+Add WebAssembly to the consuming application's uncompressed resources:
+
+```kotlin
+android { androidResources { noCompress += "wasm" } }
+```
+
 The protocol, native runtime, network engine, Plugin API and WebView canvas are internal parts of
 that SDK. Applications do not need to start a Felrax Activity or use the example service.
 

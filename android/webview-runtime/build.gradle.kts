@@ -54,8 +54,9 @@ dependencies {
 val repositoryDir = rootProject.projectDir.resolve("..")
 val webProjectDir = repositoryDir.resolve("web/felrax-web")
 val wasmCrateDir = repositoryDir.resolve("crates/felrax-wasm-sdk")
+val wasmProfile = "wasm-release"
 val wasmTarget = repositoryDir.resolve(
-    "target/wasm32-unknown-unknown/wasm-dev/felrax_wasm_sdk.wasm"
+    "target/wasm32-unknown-unknown/${wasmProfile}/felrax_wasm_sdk.wasm"
 )
 
 val buildWasmCanvas = tasks.register<Exec>("buildWasmCanvas") {
@@ -63,7 +64,7 @@ val buildWasmCanvas = tasks.register<Exec>("buildWasmCanvas") {
     workingDir = repositoryDir
     commandLine(
         "cargo", "build", "-p", "felrax-wasm-sdk",
-        "--target", "wasm32-unknown-unknown", "--profile", "wasm-dev",
+        "--target", "wasm32-unknown-unknown", "--profile", wasmProfile,
     )
     inputs.files(repositoryDir.resolve("Cargo.toml"), repositoryDir.resolve("Cargo.lock"))
     inputs.dir(repositoryDir.resolve("crates/felrax-core/src"))

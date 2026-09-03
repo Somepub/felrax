@@ -387,7 +387,11 @@ fn apply_hosted_location(
             .dispatcher
             .dispatch(DispatcherEvent::LocationStatus(native_status.clone()));
         *state.map_state.read().location_status.write() = native_status;
-        *state.map_state.read().current_gps.write() = native_current_gps;
+        if let Some(gps) = native_current_gps {
+            state.dispatcher.dispatch_hosted_gps(gps);
+        } else {
+            *state.map_state.read().current_gps.write() = None;
+        }
     }
 }
 

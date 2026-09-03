@@ -19,6 +19,7 @@ internal class FelraxWebViewBridge(
     private val onError: (String) -> Unit,
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor()
+    private val clientMonitor = Object()
     private val subscriptions = ConcurrentHashMap<Long, AutoCloseable>()
     private val subscriptionListeners = ConcurrentHashMap<Long, (String) -> Unit>()
     private val closed = AtomicBoolean(false)
@@ -30,7 +31,10 @@ internal class FelraxWebViewBridge(
     private var lastWallNanos = 0L
 
     fun attach(client: FelraxBusClient) {
-        this.client = client
+        synchronized(clientMonitor) {
+            this.client = client
+            clientMonitor.notifyAll()
+        }
         executor.execute {
             if (ensureSession()) restoreSubscriptions()
         }
@@ -38,7 +42,10 @@ internal class FelraxWebViewBridge(
     }
 
     fun detach() {
-        client = null
+        synchronized(clientMonitor) {
+            client = null
+            clientMonitor.notifyAll()
+        }
         subscriptions.values.toList().forEach(AutoCloseable::close)
         subscriptions.clear()
         emitStatus("disconnected")
@@ -151,8 +158,17 @@ internal class FelraxWebViewBridge(
         error("Felrax native runtime did not become ready")
     }
 
-    private fun requireClient(): FelraxBusClient =
-        client ?: error("Felrax native bus is disconnected")
+    private fun requireClient(): FelraxBusClient {
+        synchronized(clientMonitor) {
+            val deadline = System.currentTimeMillis() + CLIENT_WAIT_MS
+            while (client == null && !closed.get()) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                clientMonitor.wait(remaining)
+            }
+            return client ?: error("Felrax native bus is disconnected")
+        }
+    }
 
     private fun sendRequest(request: JSONObject): String {
         if (request.optString("type") == "connect") {
@@ -264,5 +280,6 @@ internal class FelraxWebViewBridge(
     private companion object {
         const val STARTUP_ATTEMPTS = 600
         const val STARTUP_RETRY_MS = 100L
+        const val CLIENT_WAIT_MS = 30_000L
     }
 }

@@ -31,23 +31,8 @@ export async function startFelraxRuntime(options = {}) {
     const wasm = options.wasm;
     if (wasm && options.startMap !== false) {
       const initialSnapshot = await getUiSnapshot(plugin);
-      globalThis.__felraxCanvasCommand = command => {
-        void plugin.request(command.type, command)
-          .then(result => wasm.complete_hosted_command(command, result))
-          .catch(error => {
-            console.error("Felrax canvas command failed", error);
-          });
-      };
-      await wasm.start_hosted_map();
-      await plugin.subscribe({
-        groups: true,
-        mapObjects: true,
-        presence: true,
-        discovery: true,
-      });
-      let snapshotApplied = true;
-      const pendingEvents = [];
       let refreshTimer = null;
+      let maintenanceTimer = null;
       const refreshSnapshot = () => {
         if (refreshTimer !== null) return;
         refreshTimer = setTimeout(async () => {
@@ -60,6 +45,25 @@ export async function startFelraxRuntime(options = {}) {
           }
         }, 20);
       };
+      globalThis.__felraxCanvasCommand = command => {
+        void plugin.request(command.type, command)
+          .then(result => {
+            wasm.complete_hosted_command(command, result);
+            refreshSnapshot();
+          })
+          .catch(error => {
+            console.error("Felrax canvas command failed", error);
+          });
+      };
+      await wasm.start_hosted_map();
+      await plugin.subscribe({
+        groups: true,
+        mapObjects: true,
+        presence: true,
+        discovery: true,
+      });
+      let snapshotApplied = false;
+      const pendingEvents = [];
       plugin.addEventListener("event", event => {
         if (!snapshotApplied) {
           pendingEvents.push(event.detail);
@@ -71,9 +75,23 @@ export async function startFelraxRuntime(options = {}) {
         }
       });
       wasm.apply_hosted_snapshot(initialSnapshot.snapshot);
+      snapshotApplied = true;
       pendingEvents.sort((left, right) => left.cursor - right.cursor);
       for (const event of pendingEvents) wasm.apply_hosted_event(event);
+      maintenanceTimer = setInterval(() => {
+        void plugin.heartbeat().catch(error => {
+          console.error("Felrax hosted heartbeat failed", error);
+        });
+      }, 1_000);
       refreshSnapshot();
+      const handle = runtimeHandle("hosted", host.kind ?? "native", true, plugin);
+      const close = handle.close;
+      handle.close = () => {
+        if (refreshTimer !== null) clearTimeout(refreshTimer);
+        if (maintenanceTimer !== null) clearInterval(maintenanceTimer);
+        close();
+      };
+      return handle;
     }
     return runtimeHandle("hosted", host.kind ?? "native", true, plugin);
   }

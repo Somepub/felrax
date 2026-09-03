@@ -190,6 +190,7 @@ class FelraxWebView @JvmOverloads constructor(
                 return
             }
         }
+        loadFelraxPage()
         busConnection?.close()
         busConnection = ee.felrax.sdk.FelraxBusClient.connect(
             context = context,
@@ -197,19 +198,21 @@ class FelraxWebView @JvmOverloads constructor(
             busHandle = System.nanoTime(),
             onConnected = { client ->
                 nativeBridge.attach(client)
-                webView.post {
-                    if (!pageLoaded) {
-                        pageLoaded = true
-                        val page = Uri.parse(ENTRY_URL).buildUpon().apply {
-                            appendQueryParameter("hosted", "true")
-                        }.build()
-                        webView.loadUrl(page.toString())
-                    }
-                }
             },
             onDisconnected = nativeBridge::detach,
             onError = { error -> showError("Unable to attach Felrax runtime: ${error.message}") },
         )
+    }
+
+    private fun loadFelraxPage() {
+        webView.post {
+            if (pageLoaded) return@post
+            pageLoaded = true
+            val page = Uri.parse(ENTRY_URL).buildUpon().apply {
+                appendQueryParameter("hosted", "true")
+            }.build()
+            webView.loadUrl(page.toString())
+        }
     }
 
     private fun showError(message: String) {
