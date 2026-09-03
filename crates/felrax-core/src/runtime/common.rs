@@ -234,22 +234,22 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             continue;
         }
         if matches!(env.body, Some(Body::Discovery(_))) {
-            platform.group_worker.barrier();
-            match platform.dispatcher.process_network_control(env) {
-                Ok(result) if result.ui_changed || result.map_changed => {
-                    dispatcher.dispatch(DispatcherEvent::ProfileChanged);
-                }
-                Ok(_) => {}
-                Err(error) => log::error!("Runtime network control error: {error}"),
+            if !dispatcher.dispatch(DispatcherEvent::NetworkControl(env)) {
+                log::error!("Runtime failed to queue discovery message");
             }
-            break;
+            continue;
         }
-        if matches!(
-            env.body,
-            Some(Body::Mls(_) | Body::StaticGroup(_) | Body::Transport(_))
-        ) {
+        if matches!(env.body, Some(Body::Mls(_))) {
             if !platform.group_worker.handle().submit_inbound(env, source) {
                 log::error!("Runtime failed to queue inbound MLS message");
+            }
+            continue;
+        }
+        if matches!(env.body, Some(Body::StaticGroup(_) | Body::Transport(_))) {
+            if let Some(application) = platform.plain_processor.process(env, source) {
+                if !dispatcher.dispatch(DispatcherEvent::MlsApplication(application)) {
+                    log::error!("Runtime failed to queue plain group application");
+                }
             }
             continue;
         }

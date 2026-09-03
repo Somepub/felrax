@@ -1,5 +1,5 @@
 use crate::{
-    felrax_message::{Envelope, envelope},
+    felrax_message::Envelope,
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
@@ -37,7 +37,6 @@ type GpsForwarder = Arc<RwLock<Option<Sender<crate::plugin::PluginCommand>>>>;
 pub struct DispatcherHandle {
     network_tx: Sender<DispatcherEvent>,
     interactive_tx: Sender<DispatcherEvent>,
-    priority_tx: Sender<DispatcherEvent>,
     runtime_waker: RuntimeWaker,
     gps_forwarder: GpsForwarder,
 }
@@ -70,10 +69,6 @@ impl DispatcherHandle {
             }
         }
         let sender = match &event {
-            DispatcherEvent::NetworkControl(Envelope {
-                body: Some(envelope::Body::Discovery(_)),
-                ..
-            }) => &self.priority_tx,
             DispatcherEvent::NetworkControl(_) => &self.network_tx,
             DispatcherEvent::MlsApplication(_)
             | DispatcherEvent::ProfileChanged
@@ -137,7 +132,6 @@ pub struct Dispatcher {
     handle: DispatcherHandle,
     network_rx: Receiver<DispatcherEvent>,
     interactive_rx: Receiver<DispatcherEvent>,
-    priority_rx: Receiver<DispatcherEvent>,
     controller: MapController,
 }
 
@@ -145,7 +139,6 @@ impl Dispatcher {
     pub fn new(controller: MapController) -> Self {
         let (network_tx, network_rx) = crossbeam_channel::bounded(8_192);
         let (interactive_tx, interactive_rx) = crossbeam_channel::unbounded();
-        let (priority_tx, priority_rx) = crossbeam_channel::bounded(1_024);
 
         let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
 
@@ -153,13 +146,11 @@ impl Dispatcher {
             handle: DispatcherHandle {
                 network_tx,
                 interactive_tx,
-                priority_tx,
                 runtime_waker,
                 gps_forwarder: Arc::new(RwLock::new(None)),
             },
             network_rx,
             interactive_rx,
-            priority_rx,
             controller,
         }
     }
@@ -201,13 +192,11 @@ impl Dispatcher {
     }
 
     pub fn has_queued(&self) -> bool {
-        !self.priority_rx.is_empty()
-            || !self.interactive_rx.is_empty()
-            || !self.network_rx.is_empty()
+        !self.interactive_rx.is_empty() || !self.network_rx.is_empty()
     }
 
     pub fn queued_len(&self) -> usize {
-        self.priority_rx.len() + self.interactive_rx.len() + self.network_rx.len()
+        self.interactive_rx.len() + self.network_rx.len()
     }
 
     pub fn has_local_restore(&self) -> bool {
@@ -271,9 +260,8 @@ impl Dispatcher {
 
         for _ in 0..limit {
             let event = self
-                .priority_rx
+                .interactive_rx
                 .try_recv()
-                .or_else(|_| self.interactive_rx.try_recv())
                 .or_else(|_| self.network_rx.try_recv());
             let Ok(event) = event else {
                 break;

@@ -85,7 +85,7 @@ class FelraxBusService : Service() {
         ) {
             val key = callback.asBinder()
             subscriptions.remove(key)?.close()
-            EventSubscription(busHandle, sessionId, callback, remoteRuntime).also {
+            EventSubscription(busHandle, sessionId, callback, FelraxNative.isReady()).also {
                 subscriptions[key] = it
                 it.start()
             }
@@ -142,10 +142,9 @@ class FelraxBusService : Service() {
         private val busHandle: Long,
         private val sessionId: Long,
         private val callback: IFelraxPluginEventCallback,
-        private val initialRemote: IFelraxRuntime?,
+        private val localMode: Boolean,
     ) : IBinder.DeathRecipient, AutoCloseable {
         private val active = AtomicBoolean(true)
-        private val remoteMode = initialRemote != null
         private val remoteSubscribed = AtomicBoolean(false)
         private val callbackBinder = callback.asBinder()
         private val remoteCallback = object : IFelraxRuntimeEventCallback.Stub() {
@@ -160,6 +159,10 @@ class FelraxBusService : Service() {
         fun start() {
             try {
                 callbackBinder.linkToDeath(this, 0)
+                Log.d(
+                    TAG,
+                    "Plugin event subscription session=$sessionId endpoint=${if (localMode) "local" else "remote"}",
+                )
                 thread.start()
             } catch (_: Throwable) {
                 close()
@@ -167,24 +170,20 @@ class FelraxBusService : Service() {
         }
 
         fun remoteConnectionChanged() {
-            remoteSubscribed.set(false)
+            if (!localMode) remoteSubscribed.set(false)
         }
 
         private fun pump() {
             while (active.get()) {
                 try {
-                    val remote = initialRemote ?: remoteRuntime
-                    if (remoteMode) {
-                        val current = remoteRuntime
-                        if (current != null && remoteSubscribed.compareAndSet(false, true)) {
-                            current.subscribeEvents(busHandle, sessionId, remoteCallback)
-                        }
-                        Thread.sleep(100)
-                        continue
-                    }
-                    if (remote != null) {
+                    if (!localMode) {
+                        val remote = remoteRuntime
                         if (remoteSubscribed.compareAndSet(false, true)) {
-                            remote.subscribeEvents(busHandle, sessionId, remoteCallback)
+                            if (remote != null) {
+                                remote.subscribeEvents(busHandle, sessionId, remoteCallback)
+                            } else {
+                                remoteSubscribed.set(false)
+                            }
                         }
                         Thread.sleep(100)
                         continue

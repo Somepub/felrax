@@ -32,6 +32,7 @@ const KEY_PACKAGE_REQUEST_TTL_SECONDS: u64 = 60;
 const KEY_PACKAGE_RETRY_DELAYS_SECONDS: [u64; 5] = [1, 3, 7, 15, 30];
 const INVITE_DECISION_TTL_SECONDS: u64 = 60;
 const OUTBOUND_INVITE_TTL_SECONDS: u64 = 600;
+const INVITE_CLOCK_SKEW_SECONDS: u64 = 300;
 const OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS: u64 = 60;
 const ANNOUNCEMENT_INTERVAL_SECONDS: u64 = 360;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
@@ -204,8 +205,7 @@ impl NearbyInviteRequest {
     pub fn verify(&self) -> bool {
         let now = time::now_ts().seconds.max(0) as u64;
         if self.invite_id.is_empty()
-            || self.expires_at < now
-            || self.expires_at > now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS)
+            || !invite_timestamp_valid(self.expires_at, now)
             || self.group_name.is_empty()
             || self.group_name.len() > 64
         {
@@ -323,6 +323,14 @@ impl NearbyInviteRequest {
                 .collect(),
         })
     }
+}
+
+pub(crate) fn invite_timestamp_valid(expires_at: u64, now: u64) -> bool {
+    expires_at.saturating_add(INVITE_CLOCK_SKEW_SECONDS) >= now
+        && expires_at
+            <= now
+                .saturating_add(OUTBOUND_INVITE_TTL_SECONDS)
+                .saturating_add(INVITE_CLOCK_SKEW_SECONDS)
 }
 
 #[derive(Debug, Clone)]

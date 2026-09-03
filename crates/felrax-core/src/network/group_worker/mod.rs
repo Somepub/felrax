@@ -16,12 +16,14 @@ mod coalescing;
 mod inbound;
 mod outbound;
 mod persistence;
+mod plain;
 mod processor;
 mod protocols;
 mod types;
 
 use types::GroupWorkerJob;
 pub use types::*;
+pub use plain::PlainGroupMessageProcessor;
 
 const JOB_CAPACITY: usize = 8_192;
 const RESULT_CAPACITY: usize = JOB_CAPACITY * 2;

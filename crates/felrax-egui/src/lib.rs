@@ -21,6 +21,10 @@ static SHUTDOWN_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
 
 pub fn request_shutdown() {
     SHUTDOWN_REQUESTED.store(true, Ordering::Release);
+    request_repaint();
+}
+
+pub fn request_repaint() {
     if let Some(context) = SHUTDOWN_CONTEXT.get() {
         context.request_repaint();
     }

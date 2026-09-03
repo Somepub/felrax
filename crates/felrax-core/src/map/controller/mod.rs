@@ -1348,8 +1348,13 @@ impl MapController {
                 if target_signing_public_key != self.profile.read().identity.signing_public_key() {
                     return Ok(ControllerResult::unchanged());
                 }
-                if invite.expires_at < now || invite.expires_at > now.saturating_add(600) {
-                    log::warn!("Dropping expired discovery invite");
+                if !discovery::invite_timestamp_valid(invite.expires_at, now) {
+                    log::warn!(
+                        "Dropping discovery invite outside validity window expires_at={} now={} delta={}s",
+                        invite.expires_at,
+                        now,
+                        i128::from(invite.expires_at) - i128::from(now)
+                    );
                     return Ok(ControllerResult::unchanged());
                 }
                 let sender_signing_public_key: [u8; 32] =

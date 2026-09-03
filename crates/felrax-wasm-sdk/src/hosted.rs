@@ -175,7 +175,7 @@ pub fn complete_command(command: JsValue, result: JsValue) -> Result<(), JsValue
 pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
     let snapshot: PluginUiSnapshot = serde_wasm_bindgen::from_value(value)
         .map_err(|error| js_error("invalid native UI snapshot", error))?;
-    HOSTED_STATE.with(|state| {
+    let result = HOSTED_STATE.with(|state| {
         let state = state.borrow();
         let state = state
             .as_ref()
@@ -235,7 +235,11 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
                 });
         }
         Ok(())
-    })
+    });
+    if result.is_ok() {
+        felrax_egui::request_repaint();
+    }
+    result
 }
 
 fn apply_invites(invites: Vec<discovery::NearbyInviteRequest>) {
@@ -257,7 +261,7 @@ fn apply_invites(invites: Vec<discovery::NearbyInviteRequest>) {
 pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
     let event: felrax_core::plugin::PluginEventEnvelope = serde_wasm_bindgen::from_value(value)
         .map_err(|error| js_error("invalid native UI event", error))?;
-    HOSTED_STATE.with(|state| {
+    let result = HOSTED_STATE.with(|state| {
         let state = state.borrow();
         let state = state
             .as_ref()
@@ -337,7 +341,11 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
             _ => {}
         }
         Ok(())
-    })
+    });
+    if result.is_ok() {
+        felrax_egui::request_repaint();
+    }
+    result
 }
 
 fn hosted_plugins(plugins: Vec<PluginManagedPlugin>) -> Vec<PluginManagedPlugin> {
