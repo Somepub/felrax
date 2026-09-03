@@ -5,7 +5,7 @@ mod sections;
 
 use crate::ui::{
     components::{
-        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, InputWidth, PanelShell,
+        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, PanelShell,
         TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
@@ -13,12 +13,21 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    Align2, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use felrax_core::dispatcher::DispatcherHandle;
-use felrax_core::map::MaintenanceInput;
-use felrax_core::platform::gps::GpsManager;
-use felrax_core::profile::{CoordinateFormat, LocationSource, ProfileStoreHandle, ReportingRate};
+use felrax_core::map::{MaintenanceInput, MapStateHandle};
+use felrax_core::platform::gps::{
+    GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
+    LocationStatusHandle, apply_profile_settings,
+};
+use felrax_core::plugin::PluginCommand;
+use felrax_core::profile::{
+    CoordinateFormat, LocationMode, ManualIntervalUnit, ProfileStoreHandle, ReportingRate,
+    TileCacheLimit,
+};
+use felrax_core::time::format_device_last_report;
 use std::sync::Arc;
 
 const SECTION_DEVICE: u8 = 1 << 0;
@@ -39,8 +48,12 @@ pub struct SettingsPanel {
     profile_store: ProfileStoreHandle,
     gps: Option<Arc<GpsManager>>,
     dispatcher: DispatcherHandle,
+    location_status: LocationStatusHandle,
+    gps_state: GpsStateHandle,
+    map_state: MapStateHandle,
     confirm_clear_local_objects: bool,
     open_sections: u8,
+    callsign_draft: Option<String>,
 }
 
 impl SettingsPanel {
@@ -49,6 +62,9 @@ impl SettingsPanel {
         profile_store: ProfileStoreHandle,
         gps: Option<Arc<GpsManager>>,
         dispatcher: DispatcherHandle,
+        location_status: LocationStatusHandle,
+        gps_state: GpsStateHandle,
+        map_state: MapStateHandle,
         open_sections: u8,
     ) -> Self {
         Self {
@@ -56,24 +72,30 @@ impl SettingsPanel {
             profile_store,
             gps,
             dispatcher,
+            location_status,
+            gps_state,
+            map_state,
             confirm_clear_local_objects: false,
             open_sections,
+            callsign_draft: None,
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui) -> Option<TileCacheLimit> {
         if !self.menu_state.read().show_settings {
-            return;
+            return None;
         }
 
         let mut clear_local_objects_clicked = false;
+        let mut tile_cache_limit_changed = None;
 
         let response = PanelShell::new("settings_panel")
             .title("Settings")
             .subtitle("Device & reporting")
             .icon(UiIcon::Settings)
             .show(ui, |ui, theme| {
-                self.show_body(ui, theme, &mut clear_local_objects_clicked);
+                tile_cache_limit_changed =
+                    self.show_body(ui, theme, &mut clear_local_objects_clicked);
             });
 
         if response.close_clicked {
@@ -95,8 +117,13 @@ impl SettingsPanel {
             .show(ui.ctx())
             {
                 Some(ConfirmationResult::Confirmed) => {
-                    self.dispatcher
-                        .dispatch_maintenance(MaintenanceInput::ClearLocalMapObjects);
+                    if self.profile_store.is_hosted_view() {
+                        self.profile_store
+                            .forward_hosted_command(PluginCommand::ClearLocalMapObjects);
+                    } else {
+                        self.dispatcher
+                            .dispatch_maintenance(MaintenanceInput::ClearLocalMapObjects);
+                    }
                     self.confirm_clear_local_objects = false;
                 }
                 Some(ConfirmationResult::Cancelled) => {
@@ -105,40 +132,20 @@ impl SettingsPanel {
                 None => {}
             }
         }
+
+        tile_cache_limit_changed
     }
 
     pub fn open_sections(&self) -> u8 {
         self.open_sections
     }
 
-    pub(crate) fn set_device_location_enabled(&self, enabled: bool) {
-        let settings = {
-            let profile_handle = self.profile_store.profile();
-            let mut profile = profile_handle.write();
-            if profile.settings.location_enabled == enabled {
-                return;
-            }
-            profile.settings.location_enabled = enabled;
-            profile.settings.clone()
-        };
-        self.apply_location_settings(&settings);
-        self.profile_store.save();
-    }
-
     fn apply_location_settings(&self, settings: &felrax_core::profile::Settings) {
         let Some(gps) = &self.gps else {
             return;
         };
-        let interval_ms = settings
-            .reporting_rate
-            .interval_seconds(settings.manual_interval_seconds) as i64
-            * 1000;
-        let source = match settings.location_source {
-            LocationSource::Auto => 0,
-            LocationSource::GpsOnly => 1,
-            LocationSource::NetworkOnly => 2,
-        };
-
-        gps.apply_settings(settings.location_enabled, interval_ms, source);
+        if let Err(error) = apply_profile_settings(gps, settings) {
+            log::warn!("Unable to apply location settings: {error}");
+        }
     }
 }

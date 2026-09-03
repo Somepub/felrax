@@ -1,5 +1,4 @@
 # Add project specific ProGuard rules here.
--keep class ee.felrax.android.HardwareDecoder { *; }
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
 #

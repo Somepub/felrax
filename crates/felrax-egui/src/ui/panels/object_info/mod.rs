@@ -12,6 +12,7 @@ use crate::ui::{
     format::{format_sidc, short_object_id},
     state::{Panel, UiStateHandle},
 };
+use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
     Align2, Color32, FontFamily, FontId, Frame, Id, Label, Margin, RichText, Sense, Stroke, Ui,
     Vec2, vec2,
@@ -21,7 +22,6 @@ use felrax_core::{
     felrax_message::{Rgba, Style, feature::Geom},
     group::UNSET,
     map::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload},
-    runtime::RuntimeHandle,
     time::{format_device_last_report, format_timestamp_local},
 };
 
@@ -56,7 +56,7 @@ impl ObjectInfoPanel {
             .flatten()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, runtime: &RuntimeHandle) {
+    pub fn show(&mut self, ui: &mut Ui, runtime: &UiRuntime) {
         if !self.menu_state.read().is_open(Panel::ObjectInfo) {
             return;
         }

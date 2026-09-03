@@ -16,9 +16,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let discovery = clean_path(discovery);
     let proto_dir = clean_path(proto_dir);
 
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let build_transport = target_arch != "wasm32";
+
     tonic_prost_build::configure()
         .build_client(true)
         .build_server(true)
+        .build_transport(build_transport)
         .compile_protos(
             &[
                 message.to_string_lossy().as_ref(),

@@ -21,6 +21,7 @@ use crate::{
         renderer::{RenderEvent, RenderReceiver as _},
     },
     network::bus::{PublishObserver, PublishUpdateKind},
+    plugin::PluginCommand,
     text::{self, normalize_feature_text},
     time::now_ts,
 };
@@ -41,6 +42,10 @@ pub enum FeatureInput {
     Add {
         feature: Feature,
     },
+    AddAndPublish {
+        feature: Feature,
+        groups: Vec<GroupId>,
+    },
     AddPlugin {
         feature: Feature,
         owner_plugin_id: String,
@@ -55,6 +60,12 @@ pub enum FeatureInput {
         publication: Option<PublishObserver>,
     },
     Remove {
+        uid: String,
+    },
+    MirrorUpsert {
+        info: MapObjectInfo,
+    },
+    MirrorRemove {
         uid: String,
     },
 }
@@ -250,6 +261,62 @@ impl MapController {
             }
             Err(err) => {
                 log::error!("Failed to add feature: {}", err);
+                Err(err)
+            }
+        }
+    }
+
+    fn add_feature_shared(
+        &mut self,
+        map: &mut Map,
+        mut feature: Feature,
+        groups: Vec<GroupId>,
+    ) -> Result<ControllerResult, MapError> {
+        normalize_feature_text(&mut feature);
+        let (identity, valid_groups) = {
+            let profile = self.profile.read();
+            let groups = groups
+                .into_iter()
+                .filter(|group| profile.groups.send_group(*group).is_some())
+                .collect::<Vec<_>>();
+            (profile.identity.clone(), groups)
+        };
+        let envelope_size = self.broadcast_feature_added_to(feature.clone(), &valid_groups);
+        let info = MapObjectInfo::feature(
+            feature.clone(),
+            now_ts().seconds.max(0) as u64,
+            identity.uid.clone(),
+            valid_groups.clone(),
+            true,
+            envelope_size,
+        );
+        let feature_uid = feature.uid.clone();
+        let group_names = {
+            let profile = self.profile.read();
+            valid_groups
+                .iter()
+                .filter_map(|id| profile.groups.name_for_id(*id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match self.receive_feature(map, feature, true) {
+            Ok(result) => {
+                self.map_state.read().object_info.write().upsert(info);
+                self.persist_object(&feature_uid);
+                log::trace!(
+                    "Map object created by stress source=local object={} groups=[{}] sharing={}",
+                    short_id(&feature_uid),
+                    group_names,
+                    if valid_groups.is_empty() {
+                        "local"
+                    } else {
+                        "sent"
+                    }
+                );
+                Ok(result)
+            }
+            Err(err) => {
+                log::error!("Failed to add shared feature: {}", err);
                 Err(err)
             }
         }
@@ -470,8 +537,19 @@ impl MapController {
         map: &mut Map,
         event: FeatureInput,
     ) -> Result<ControllerResult, MapError> {
+        if !matches!(
+            event,
+            FeatureInput::MirrorUpsert { .. } | FeatureInput::MirrorRemove { .. }
+        ) && let Some(forwarder) = self.feature_forwarder.as_ref()
+        {
+            let _ = forwarder.send(event);
+            return Ok(ControllerResult::unchanged());
+        }
         match event {
             FeatureInput::Add { feature } => self.add_feature(map, feature, None),
+            FeatureInput::AddAndPublish { feature, groups } => {
+                self.add_feature_shared(map, feature, groups)
+            }
             FeatureInput::AddPlugin {
                 feature,
                 owner_plugin_id,
@@ -484,6 +562,8 @@ impl MapController {
                 publication,
             } => self.share_feature(&uid, groups, publication),
             FeatureInput::Remove { uid } => self.delete_object(map, uid),
+            FeatureInput::MirrorUpsert { info } => self.mirror_object(map, info),
+            FeatureInput::MirrorRemove { uid } => self.remove_mirrored_object(map, uid),
         }
     }
 
@@ -645,6 +725,11 @@ impl MapController {
             }
 
             ChatInput::SendMessage { to_uid, text } => {
+                if self.profile_store.is_hosted_view() {
+                    self.profile_store
+                        .forward_hosted_command(PluginCommand::SendChatMessage { to_uid, text });
+                    return Ok(ControllerResult::unchanged());
+                }
                 let msg = ChatMessage {
                     uid: envelope::random_object_id(),
                     text: text.clone(),
@@ -742,6 +827,9 @@ impl MapController {
                 }
                 self.camera_stream_groups = groups;
 
+                #[cfg(target_arch = "wasm32")]
+                let _ = (transport, width, height, fps, camera_device, &device_uid);
+
                 #[cfg(not(target_os = "android"))]
                 let _ = (bitrate, iframe, front);
 
@@ -793,6 +881,9 @@ impl MapController {
             CameraInput::StopStreaming { transport } => {
                 let device_uid = self.profile.read().identity.uid.clone();
                 let groups = std::mem::take(&mut self.camera_stream_groups);
+
+                #[cfg(target_arch = "wasm32")]
+                let _ = (transport, &device_uid, &groups);
 
                 #[cfg(target_os = "android")]
                 {

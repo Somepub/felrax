@@ -1,14 +1,42 @@
-﻿mod map;
+mod map;
 mod storage;
 mod ui;
+mod ui_runtime;
 mod util;
 
 use crate::ui::STORAGE_KEY;
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
+pub use crate::ui_runtime::UiRuntime;
 
 use eframe::egui::Ui;
 use galileo::error::GalileoError;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use thiserror::Error;
+
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
+
+pub fn request_shutdown() {
+    SHUTDOWN_REQUESTED.store(true, Ordering::Release);
+    request_repaint();
+}
+
+pub fn request_repaint() {
+    if let Some(context) = SHUTDOWN_CONTEXT.get() {
+        context.request_repaint();
+    }
+}
+
+pub(crate) fn shutdown_requested() -> bool {
+    SHUTDOWN_REQUESTED.load(Ordering::Acquire)
+}
+
+pub(crate) fn register_shutdown_context(context: eframe::egui::Context) {
+    let _ = SHUTDOWN_CONTEXT.set(context);
+}
 
 #[derive(Debug, Error)]
 pub enum UiError {

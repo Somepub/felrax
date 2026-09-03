@@ -353,7 +353,7 @@ impl<'a> SymbolBuilder<'a> {
             Context::Exercise if self.meta.faker => ("K", 40.0),
             Context::Exercise => ("X", 50.0),
             Context::Simulation => ("S", 40.0),
-            _ => unreachable!(),
+            _ => return self,
         };
         let x = self.geom.bbox.x2() + spacing;
         self.push(Elem::text(x, y, letter, 35.0).with_fill_dyn(self.frame_col));

@@ -56,11 +56,23 @@ const TOOLBAR: &[ToolbarItem] = &[
     },
 ];
 
-const MORE_MENU: &[ToolbarItem] = &[ToolbarItem {
-    panel: Panel::NetworkMonitor,
-    icon: UiIcon::Pulse,
-    label: "Network monitor",
-}];
+const MORE_MENU: &[ToolbarItem] = &[
+    ToolbarItem {
+        panel: Panel::NetworkMonitor,
+        icon: UiIcon::Pulse,
+        label: "Network monitor",
+    },
+    ToolbarItem {
+        panel: Panel::PowerProfiler,
+        icon: UiIcon::Power,
+        label: "Power profiler",
+    },
+    ToolbarItem {
+        panel: Panel::About,
+        icon: UiIcon::Info,
+        label: "About Felrax",
+    },
+];
 
 pub struct MenuToolbar {
     ui_state: UiStateHandle,
@@ -81,7 +93,7 @@ struct ToolbarMetrics {
 
 impl ToolbarMetrics {
     fn current() -> Self {
-        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        let compact = felrax_core::platform::ui_profile::compact_ui();
         Self {
             button: if compact { 32.0 } else { 44.0 },
             icon: 20.0,
@@ -119,6 +131,7 @@ impl MenuToolbar {
     pub fn show(&self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let active_panel = self.ui_state.read().active_panel();
+        let pending_group_invites = felrax_core::group::discovery::pending_inbound_invites().len();
 
         let theme = UiTheme::tactical_dark();
         let metrics = ToolbarMetrics::current();
@@ -145,8 +158,22 @@ impl MenuToolbar {
                         ui.horizontal(|ui| {
                             for (index, item) in TOOLBAR.iter().enumerate() {
                                 let active = active_panel == Some(item.panel);
-                                #[cfg(not(target_arch = "wasm32"))]
-                                let badge = item.panel == Panel::Camera && self.active_streams > 0;
+                                let badge_count = if item.panel == Panel::Groups {
+                                    pending_group_invites
+                                } else {
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    {
+                                        if item.panel == Panel::Camera {
+                                            self.active_streams
+                                        } else {
+                                            0
+                                        }
+                                    }
+                                    #[cfg(target_arch = "wasm32")]
+                                    {
+                                        0
+                                    }
+                                };
 
                                 let (rect, response) = ui.allocate_exact_size(
                                     vec2(metrics.button, metrics.button),
@@ -181,8 +208,7 @@ impl MenuToolbar {
                                     metrics.icon,
                                 );
 
-                                #[cfg(not(target_arch = "wasm32"))]
-                                if badge {
+                                if badge_count > 0 {
                                     let badge_center = rect.right_top() + vec2(-8.0, 8.0);
                                     ui.painter().circle_filled(
                                         badge_center,
@@ -190,11 +216,11 @@ impl MenuToolbar {
                                         theme.toolbar_badge,
                                     );
 
-                                    if self.active_streams < 10 {
+                                    if badge_count < 10 {
                                         ui.painter().text(
                                             badge_center,
                                             Align2::CENTER_CENTER,
-                                            self.active_streams.to_string(),
+                                            badge_count.to_string(),
                                             eframe::egui::FontId::proportional(8.0),
                                             theme.text,
                                         );

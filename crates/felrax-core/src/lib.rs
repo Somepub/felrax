@@ -18,10 +18,13 @@ pub mod map;
 pub mod milgraphics;
 pub mod milsymbol;
 pub mod network;
+pub mod notifications;
 pub mod platform;
 pub mod plugin;
 pub mod profile;
 pub mod runtime;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod stress;
 pub mod text;
 pub mod time;
 

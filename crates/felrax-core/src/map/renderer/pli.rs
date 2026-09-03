@@ -2,6 +2,7 @@ use crate::map::{
     MapSymbolSize,
     pli::{PliLocationUpdate, PliRecord},
     renderer::{
+        distance_to_screen_polygon,
         layers::{LayerRegistry, PliLayer},
         symbols::pli_point::PliArrowSymbol,
     },
@@ -13,7 +14,6 @@ use galileo::{
 };
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
-    geo::{Crs, NewGeoPoint as _, impls::GeoPoint2d},
     geometry::Geom,
 };
 
@@ -77,11 +77,19 @@ impl PliRenderer {
         match self.features.get(&update.uid).copied() {
             Some(id) => {
                 if let Some(feature) = layer.features_mut().get_mut(id) {
+                    let visual_changed = feature.geom != geom
+                        || feature.callsign != record.callsign
+                        || feature.stale != record.stale
+                        || feature.has_unread != record.unread;
                     feature.geom = geom;
                     feature.callsign = record.callsign.clone();
                     feature.stale = record.stale;
                     feature.ts = record.ts;
                     feature.has_unread = record.unread;
+
+                    if !visual_changed {
+                        return false;
+                    }
                 }
 
                 layer.update_feature(id);
@@ -184,10 +192,6 @@ impl PliRenderer {
 
         let layer = layer.read();
         let marker_size = MapSymbolSize::PliMarker.points() as f64;
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let hit_radius = (marker_size * 0.75).max(16.0);
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-        let hit_radius = (marker_size * 2.0).max(18.0);
         let mut closest: Option<(&str, Point2, f64)> = None;
         let mut hits = Vec::new();
 
@@ -207,28 +211,45 @@ impl PliRenderer {
             let dx = screen_pos.x() - screen_anchor.x();
             let dy = screen_pos.y() - screen_anchor.y();
             let distance = (dx * dx + dy * dy).sqrt();
+            let marker_polygon = [
+                Point2::new(screen_anchor.x() + marker_size, screen_anchor.y()),
+                Point2::new(
+                    screen_anchor.x() + marker_size * 0.5,
+                    screen_anchor.y() + marker_size * 0.866_025_4,
+                ),
+                Point2::new(
+                    screen_anchor.x() - marker_size * 0.5,
+                    screen_anchor.y() + marker_size * 0.866_025_4,
+                ),
+                Point2::new(screen_anchor.x() - marker_size, screen_anchor.y()),
+                Point2::new(
+                    screen_anchor.x() - marker_size * 0.5,
+                    screen_anchor.y() - marker_size * 0.866_025_4,
+                ),
+                Point2::new(
+                    screen_anchor.x() + marker_size * 0.5,
+                    screen_anchor.y() - marker_size * 0.866_025_4,
+                ),
+            ];
+            let marker_distance = distance_to_screen_polygon(screen_pos, &marker_polygon);
 
             let label_size = MapSymbolSize::PliLabel.points() as f64;
             let label_width = feature.callsign.chars().count() as f64 * label_size * 0.68 + 10.0;
             let label_height = label_size * 1.5;
             let label_offset = marker_size * 2.0 + (marker_size * 0.15).clamp(2.0, 10.0);
-            #[cfg(any(target_os = "android", feature = "android-preview"))]
-            let label_hit_padding = 2.0;
-            #[cfg(not(any(target_os = "android", feature = "android-preview")))]
-            let label_hit_padding = 8.0;
             let label_distance = distance_to_rect(
                 screen_pos,
-                screen_anchor.x() - label_width * 0.5 - label_hit_padding,
-                screen_anchor.y() - label_offset - label_hit_padding,
-                screen_anchor.x() + label_width * 0.5 + label_hit_padding,
-                screen_anchor.y() - label_offset + label_height + label_hit_padding,
+                screen_anchor.x() - label_width * 0.5 - 1.0,
+                screen_anchor.y() - label_offset - 1.0,
+                screen_anchor.x() + label_width * 0.5 + 1.0,
+                screen_anchor.y() - label_offset + label_height + 1.0,
             );
 
-            if distance <= hit_radius || label_distance <= 0.0 {
+            if marker_distance <= 3.0 || label_distance <= 0.0 {
                 log::trace!(
-                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, distance={distance}, radius={hit_radius}, label_distance={label_distance}"
+                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, marker_distance={marker_distance}, label_distance={label_distance}"
                 );
-                hits.push((uid.clone(), distance.min(label_distance)));
+                hits.push((uid.clone(), marker_distance.min(label_distance)));
             }
 
             if closest
@@ -243,7 +264,7 @@ impl PliRenderer {
             && let Some((uid, anchor, distance)) = closest
         {
             log::trace!(
-                "PLI hit-test missed; nearest uid={uid}, click={screen_pos:?}, anchor={anchor:?}, distance={distance}, radius={hit_radius}"
+                "PLI hit-test missed; nearest uid={uid}, click={screen_pos:?}, anchor={anchor:?}, distance={distance}"
             );
         } else if hits.is_empty() {
             log::trace!("PLI hit-test found no rendered PLI features");
@@ -287,10 +308,5 @@ fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64)
 }
 
 fn project_location(lat: f64, lon: f64) -> Geom<Point2> {
-    let projected = Crs::EPSG3857
-        .get_projection::<GeoPoint2d, Point2>()
-        .and_then(|projection| projection.project(&GeoPoint2d::latlon(lat, lon)))
-        .expect("projection failed");
-
-    Geom::Point(Point2::new(projected.x(), projected.y()))
+    Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
 }

@@ -42,6 +42,7 @@ impl PluginHost {
         request_id: &str,
         capabilities: &BTreeSet<String>,
         name: String,
+        protocol: Option<crate::group::GroupProtocol>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_CREATE)?;
         if name.trim().is_empty() {
@@ -51,7 +52,13 @@ impl PluginHost {
             .profile_store
             .edit(|profile| {
                 let profile = &mut *profile;
-                profile.groups.add(name, &mut profile.identity)
+                let protocol = protocol.unwrap_or_else(|| self.default_group_protocol());
+                if !self.group_protocol_config().allows(protocol) {
+                    return Err(anyhow::anyhow!("requested group protocol is disabled"));
+                }
+                profile
+                    .groups
+                    .add_with_protocol(name, &mut profile.identity, protocol)
             })
             .map_err(|error| plugin_error("groupCreateFailed", error.to_string()))?;
         self.refresh_groups_with_context(context(plugin_id, request_id));
@@ -260,6 +267,18 @@ impl PluginHost {
             {
                 return None;
             }
+            if group.protocol != crate::group::GroupProtocol::Mls {
+                let group = profile
+                    .groups
+                    .entries
+                    .values_mut()
+                    .find(|group| group.id == group_id)?;
+                if let Some(member) = group.members.get_mut(&device_id) {
+                    member.status = MemberStatus::Revoked;
+                    member.revoked_at = Some(time::now_ts().seconds.max(0) as u64);
+                }
+                return Some((group.clone(), None));
+            }
             let bundle =
                 mls::prepare_remove_member(&mut profile.identity, group_id, &device_id).ok()?;
             let state = mls::apply_pending_commit(&mut profile.identity, group_id).ok()?;
@@ -273,7 +292,7 @@ impl PluginHost {
                 member.status = MemberStatus::Revoked;
                 member.revoked_at = Some(time::now_ts().seconds.max(0) as u64);
             }
-            Some((group.clone(), bundle))
+            Some((group.clone(), Some(bundle)))
         });
         let Some((group, bundle)) = updated else {
             return Err(plugin_error(
@@ -281,12 +300,14 @@ impl PluginHost {
                 "member does not exist or the local device is not an administrator",
             ));
         };
-        network::publish(EnvelopeBuilder::mls(
-            group_id,
-            MlsMessageKind::MlsCommit,
-            bundle.epoch,
-            bundle.commit,
-        ));
+        if let Some(bundle) = bundle {
+            network::publish(EnvelopeBuilder::mls(
+                group_id,
+                MlsMessageKind::MlsCommit,
+                bundle.epoch,
+                bundle.commit,
+            ));
+        }
         self.refresh_groups_with_context(context(plugin_id, request_id));
         Ok(PluginResult::Group {
             group: (&group).into(),

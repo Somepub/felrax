@@ -14,12 +14,9 @@ use mls_rs_core::{
     key_package::KeyPackageData,
 };
 use mls_rs_crypto_rustcrypto::RustCryptoProvider;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    convert::Infallible,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, convert::Infallible, sync::Arc};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const CIPHER_SUITE: CipherSuite = CipherSuite::CURVE25519_AES128;
@@ -55,6 +52,16 @@ pub struct MlsStorageData {
     group_states: BTreeMap<String, Vec<u8>>,
     epochs: BTreeMap<String, BTreeMap<u64, Vec<u8>>>,
     key_packages: BTreeMap<String, StoredKeyPackage>,
+}
+
+impl MlsStorageData {
+    pub(crate) fn group_state_count(&self) -> usize {
+        self.group_states.len()
+    }
+
+    pub(crate) fn epoch_blob_count(&self) -> usize {
+        self.epochs.values().map(BTreeMap::len).sum()
+    }
 }
 
 impl Zeroize for MlsStorageData {
@@ -107,8 +114,8 @@ impl MlsStorage {
 
     fn into_data(self) -> MlsStorageData {
         match Arc::try_unwrap(self.inner) {
-            Ok(inner) => inner.into_inner().expect("MLS storage poisoned"),
-            Err(inner) => inner.lock().expect("MLS storage poisoned").clone(),
+            Ok(inner) => inner.into_inner(),
+            Err(inner) => inner.lock().clone(),
         }
     }
 }
@@ -130,7 +137,6 @@ impl GroupStateStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .group_states
             .get(&storage_id(group_id))
             .cloned()
@@ -145,7 +151,6 @@ impl GroupStateStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .epochs
             .get(&storage_id(group_id))
             .and_then(|epochs| epochs.get(&epoch_id))
@@ -160,11 +165,17 @@ impl GroupStateStorage for MlsStorage {
         epoch_updates: Vec<EpochRecord>,
     ) -> Result<(), Self::Error> {
         let id = storage_id(&state.id);
-        let mut storage = self.inner.lock().expect("MLS storage poisoned");
-        storage.group_states.insert(id.clone(), state.data.to_vec());
+        let state_bytes = state.data.to_vec();
+        let epoch_bytes = epoch_inserts
+            .into_iter()
+            .chain(epoch_updates)
+            .map(|epoch| (epoch.id, epoch.data.to_vec()))
+            .collect::<Vec<_>>();
+        let mut storage = self.inner.lock();
+        storage.group_states.insert(id.clone(), state_bytes);
         let epochs = storage.epochs.entry(id).or_default();
-        for epoch in epoch_inserts.into_iter().chain(epoch_updates) {
-            epochs.insert(epoch.id, epoch.data.to_vec());
+        for (epoch_id, epoch_bytes) in epoch_bytes {
+            epochs.insert(epoch_id, epoch_bytes);
         }
         while epochs.len() > 32 {
             let Some(oldest) = epochs.keys().next().copied() else {
@@ -179,7 +190,6 @@ impl GroupStateStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .epochs
             .get(&storage_id(group_id))
             .and_then(|epochs| epochs.keys().next_back().copied()))
@@ -190,28 +200,20 @@ impl KeyPackageStorage for MlsStorage {
     type Error = Infallible;
 
     fn delete(&mut self, id: &[u8]) -> Result<(), Self::Error> {
-        self.inner
-            .lock()
-            .expect("MLS storage poisoned")
-            .key_packages
-            .remove(&storage_id(id));
+        self.inner.lock().key_packages.remove(&storage_id(id));
         Ok(())
     }
 
     fn insert(&mut self, id: Vec<u8>, package: KeyPackageData) -> Result<(), Self::Error> {
-        self.inner
-            .lock()
-            .expect("MLS storage poisoned")
-            .key_packages
-            .insert(
-                storage_id(&id),
-                StoredKeyPackage {
-                    key_package_bytes: package.key_package_bytes,
-                    init_key: package.init_key.as_ref().to_vec(),
-                    leaf_node_key: package.leaf_node_key.as_ref().to_vec(),
-                    expiration: package.expiration,
-                },
-            );
+        self.inner.lock().key_packages.insert(
+            storage_id(&id),
+            StoredKeyPackage {
+                key_package_bytes: package.key_package_bytes,
+                init_key: package.init_key.as_ref().to_vec(),
+                leaf_node_key: package.leaf_node_key.as_ref().to_vec(),
+                expiration: package.expiration,
+            },
+        );
         Ok(())
     }
 
@@ -219,7 +221,6 @@ impl KeyPackageStorage for MlsStorage {
         Ok(self
             .inner
             .lock()
-            .expect("MLS storage poisoned")
             .key_packages
             .get(&storage_id(id))
             .cloned()
@@ -441,6 +442,26 @@ pub fn encrypt_application_message(
         let message = group.encrypt_application_message(plaintext, Default::default())?;
         group.write_to_storage()?;
         Ok(message.to_bytes()?)
+    })
+}
+
+pub fn encrypt_application_messages(
+    identity: &mut Identity,
+    messages: &[(u128, Vec<u8>)],
+) -> anyhow::Result<Vec<anyhow::Result<Vec<u8>>>> {
+    with_storage(identity, |identity, storage| {
+        let client = client(identity, storage)?;
+        let mut encrypted = Vec::with_capacity(messages.len());
+        for (group_id, plaintext) in messages {
+            let result = (|| {
+                let mut group = client.load_group(&group_id.to_be_bytes())?;
+                let message = group.encrypt_application_message(plaintext, Default::default())?;
+                group.write_to_storage()?;
+                Ok(message.to_bytes()?)
+            })();
+            encrypted.push(result);
+        }
+        Ok(encrypted)
     })
 }
 
@@ -699,7 +720,7 @@ mod tests {
             let envelope =
                 EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 0, encrypted);
             let size = envelope.encoded_len();
-            eprintln!("radio packet {name}: {size} bytes");
+            log::debug!("radio packet {name}: {size} bytes");
             assert!(
                 size <= RADIO_PACKET_BUDGET,
                 "{name} envelope is {size} bytes (budget {RADIO_PACKET_BUDGET})",

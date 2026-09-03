@@ -18,8 +18,11 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
-use felrax_core::group::{GROUP_NAME_MAX_CHARS, GroupId, discovery};
-use felrax_core::profile::{LocalProfile, ProfileStoreHandle};
+use felrax_core::group::{
+    GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
+};
+use felrax_core::plugin::PluginCommand;
+use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
 use members::*;
 use std::{cell::Cell, collections::BTreeSet};
 
@@ -65,11 +68,14 @@ pub struct GroupsPanel {
     delete_mode: bool,
     selected_for_delete: BTreeSet<String>,
     new_group_member_ids: BTreeSet<String>,
+    new_group_protocol: GroupProtocol,
+    new_group_protocol_expanded: bool,
     tab: GroupTab,
 }
 
 impl GroupsPanel {
     pub fn new(menu_state: UiStateHandle, profile_store: ProfileStoreHandle) -> Self {
+        let default_protocol = default_group_protocol(&profile_store);
         Self {
             menu_state,
             profile_store,
@@ -79,6 +85,8 @@ impl GroupsPanel {
             delete_mode: false,
             selected_for_delete: BTreeSet::new(),
             new_group_member_ids: BTreeSet::new(),
+            new_group_protocol: default_protocol,
+            new_group_protocol_expanded: false,
             tab: GroupTab::List,
         }
     }
@@ -165,6 +173,7 @@ impl GroupsPanel {
             ..
         } = &mut *profile;
         let identity = stored_identity.clone();
+        let hosted_groups_before = self.profile_store.is_hosted_view().then(|| groups.clone());
 
         if let Some(group_id) = self.member_group_id {
             if let Some(group) = groups
@@ -178,6 +187,16 @@ impl GroupsPanel {
                 match action {
                     MemberViewAction::Back => self.member_group_id = None,
                     MemberViewAction::Remove(device_id) => {
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::RemoveGroupMember {
+                                    id: display_group_id(group.id),
+                                    device_id,
+                                },
+                            );
+                            drop(profile);
+                            return;
+                        }
                         match felrax_core::group::mls::prepare_remove_member(
                             stored_identity,
                             group.id,
@@ -209,7 +228,61 @@ impl GroupsPanel {
                             Err(error) => log::warn!("Unable to remove MLS group member: {error}"),
                         }
                     }
+                    MemberViewAction::RetryInvite(device_id) => {
+                        let invite_id = group
+                            .members
+                            .get(&device_id)
+                            .and_then(|member| member.invite_id.clone())
+                            .unwrap_or_default();
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::InviteGroupMember {
+                                    id: display_group_id(group.id),
+                                    device_id,
+                                },
+                            );
+                        } else {
+                            match felrax_core::group::discovery::retry_outbound_invite(
+                                &invite_id,
+                                felrax_core::time::now_ts().seconds.max(0) as u64,
+                            ) {
+                                felrax_core::group::discovery::OutboundInviteRetry::Sent => {
+                                    toasts.add(Toast::success("Invite resent"));
+                                }
+                                felrax_core::group::discovery::OutboundInviteRetry::Waiting {
+                                    retry_at,
+                                } => {
+                                    toasts.add(Toast::info(format!(
+                                        "Invite can be resent in {}s",
+                                        retry_at.saturating_sub(
+                                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                                        )
+                                    )));
+                                }
+                                felrax_core::group::discovery::OutboundInviteRetry::Expired
+                                | felrax_core::group::discovery::OutboundInviteRetry::Missing => {
+                                    toasts.add(Toast::error(
+                                        "Invite expired; remove the pending member before inviting again",
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     MemberViewAction::Invite(device) => {
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::InviteGroupMember {
+                                    id: display_group_id(group.id),
+                                    device_id: device.device_id.clone(),
+                                },
+                            );
+                            toasts.add(Toast::success(format!(
+                                "Secure invite requested from {}",
+                                device.display_name
+                            )));
+                            drop(profile);
+                            return;
+                        }
                         felrax_core::group::discovery::begin_key_package_request(
                             stored_identity,
                             device.clone(),
@@ -225,7 +298,7 @@ impl GroupsPanel {
                 }
                 drop(profile);
                 if profile_changed {
-                    self.profile_store.save();
+                    finish_group_changes(&self.profile_store, hosted_groups_before);
                 }
                 return;
             }
@@ -254,6 +327,17 @@ impl GroupsPanel {
                     Some(true) => {
                         let request_id = invite.request_id.clone();
                         drop(profile);
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::DecideNearbyInvite {
+                                    invite_request_id: request_id,
+                                    accepted: true,
+                                },
+                            );
+                            self.join_error = None;
+                            self.tab = GroupTab::List;
+                            return;
+                        }
                         match discovery::accept_inbound_invite(&self.profile_store, &request_id) {
                             Ok(_) => {
                                 self.join_error = None;
@@ -267,6 +351,15 @@ impl GroupsPanel {
                         return;
                     }
                     Some(false) => {
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::DecideNearbyInvite {
+                                    invite_request_id: invite.request_id.clone(),
+                                    accepted: false,
+                                },
+                            );
+                            continue;
+                        }
                         discovery::publish_invite_decision(
                             &identity,
                             &invite.invite_id,
@@ -284,7 +377,7 @@ impl GroupsPanel {
 
         if changed {
             drop(profile);
-            self.profile_store.save();
+            finish_group_changes(&self.profile_store, hosted_groups_before);
             return;
         }
 
@@ -360,6 +453,34 @@ impl GroupsPanel {
             );
 
             ui.add_space(S16);
+            ComponentLayout::section_title(ui, theme, "PROTOCOL");
+            ui.add_space(S8);
+            let runtime_default_protocol = default_group_protocol(&self.profile_store);
+            for protocol in [
+                GroupProtocol::Mls,
+                GroupProtocol::StaticGroupKey,
+                GroupProtocol::TransportOnly,
+            ] {
+                let selected = self.new_group_protocol == protocol;
+                if protocol_option_card(
+                    ui,
+                    theme,
+                    protocol,
+                    runtime_default_protocol,
+                    selected,
+                    selected && self.new_group_protocol_expanded,
+                ) {
+                    if selected {
+                        self.new_group_protocol_expanded = !self.new_group_protocol_expanded;
+                    } else {
+                        self.new_group_protocol = protocol;
+                        self.new_group_protocol_expanded = true;
+                    }
+                }
+                ui.add_space(S8);
+            }
+
+            ui.add_space(S10);
             ComponentLayout::section_title(ui, theme, "ADD MEMBERS (OPTIONAL)");
             ui.add_space(S8);
 
@@ -408,21 +529,63 @@ impl GroupsPanel {
                     .into_iter()
                     .filter(|device| self.new_group_member_ids.contains(&device.device_id))
                     .collect::<Vec<_>>();
-                let group_id = match groups.add(&trimmed, stored_identity) {
+                if self.profile_store.is_hosted_view() {
+                    self.profile_store.forward_hosted_command(
+                        PluginCommand::CreateGroupWithMembers {
+                            name: trimmed,
+                            device_ids: selected_devices
+                                .into_iter()
+                                .map(|device| device.device_id)
+                                .collect(),
+                            protocol: Some(self.new_group_protocol),
+                        },
+                    );
+                    self.new_group_member_ids.clear();
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(new_name_id, String::new());
+                    });
+                    self.tab = GroupTab::List;
+                    drop(profile);
+                    return;
+                }
+                let protocol = self.new_group_protocol;
+                let group_id = match groups.add_with_protocol(&trimmed, stored_identity, protocol) {
                     Ok(group_id) => group_id,
                     Err(error) => {
-                        self.join_error = Some(format!("Unable to create MLS group: {error}"));
+                        self.join_error = Some(format!("Unable to create group: {error}"));
                         return;
                     }
                 };
 
-                for device in selected_devices {
-                    felrax_core::group::discovery::begin_key_package_request(
-                        stored_identity,
-                        device,
-                        group_id,
-                        felrax_core::time::now_ts().seconds.max(0) as u64,
-                    );
+                if protocol == GroupProtocol::Mls {
+                    for device in selected_devices {
+                        felrax_core::group::discovery::begin_key_package_request(
+                            stored_identity,
+                            device,
+                            group_id,
+                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                        );
+                    }
+                } else {
+                    drop(profile);
+                    for device in selected_devices {
+                        if let Err(error) = felrax_core::group::discovery::begin_static_invite(
+                            &self.profile_store,
+                            device,
+                            group_id,
+                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                        ) {
+                            self.join_error = Some(format!("Unable to invite member: {error}"));
+                        }
+                    }
+                    new_name.clear();
+                    self.new_group_member_ids.clear();
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(new_name_id, new_name));
+                    self.tab = GroupTab::List;
+                    self.member_group_id = Some(group_id);
+                    finish_group_changes(&self.profile_store, hosted_groups_before);
+                    return;
                 }
 
                 new_name.clear();
@@ -437,7 +600,7 @@ impl GroupsPanel {
 
             if changed {
                 drop(profile);
-                self.profile_store.save();
+                finish_group_changes(&self.profile_store, hosted_groups_before);
             }
             return;
         }
@@ -500,6 +663,7 @@ impl GroupsPanel {
                     ui,
                     theme,
                     &name,
+                    group.protocol,
                     is_public,
                     group.receive,
                     group.send,
@@ -622,7 +786,187 @@ impl GroupsPanel {
 
         if changed {
             drop(profile);
-            self.profile_store.save();
+            finish_group_changes(&self.profile_store, hosted_groups_before);
+        }
+    }
+}
+
+fn default_group_protocol(profile_store: &ProfileStoreHandle) -> GroupProtocol {
+    if let Some(context) = felrax_core::platform::try_get_platform_context() {
+        return context.plugins.default_group_protocol();
+    }
+    if profile_store.is_hosted_view() {
+        GroupProtocol::StaticGroupKey
+    } else {
+        GroupProtocol::Mls
+    }
+}
+
+fn protocol_option_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    protocol: GroupProtocol,
+    default_protocol: GroupProtocol,
+    selected: bool,
+    expanded: bool,
+) -> bool {
+    let height = if expanded { 96.0 } else { 64.0 };
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let fill = if selected {
+        theme.group_row_active
+    } else if response.hovered() {
+        theme.card_hover
+    } else {
+        theme.card
+    };
+    let border = if selected {
+        theme.accent_green
+    } else {
+        theme.primary_soft
+    };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(if selected { 1.5 } else { SW }, border),
+        StrokeKind::Inside,
+    );
+
+    let (title, subtitle, details, use_case, badge) = match protocol {
+        GroupProtocol::Mls => (
+            "MLS",
+            "Ordered keys with rotation",
+            "Ordered group encryption with key rotation.",
+            if default_protocol == GroupProtocol::Mls {
+                "Default for this native runtime."
+            } else {
+                "Best for reliable networks."
+            },
+            "MLS",
+        ),
+        GroupProtocol::StaticGroupKey => (
+            "Static group key",
+            "Independent AES-128-GCM packets",
+            "Each packet decrypts independently.",
+            if default_protocol == GroupProtocol::StaticGroupKey {
+                "Default for this WebView runtime."
+            } else {
+                "Best for intermittent networks."
+            },
+            "AES-GCM",
+        ),
+        GroupProtocol::TransportOnly => (
+            "Transport only",
+            "Encryption handled by transport",
+            "Felrax adds no group encryption or key state.",
+            "Use when the transport supplies security.",
+            "TRANSPORT",
+        ),
+    };
+    let text_color = if selected {
+        theme.accent_green
+    } else {
+        theme.text
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 10.0),
+        Align2::LEFT_TOP,
+        title,
+        FontId::proportional(FM),
+        text_color,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 34.0),
+        Align2::LEFT_TOP,
+        subtitle,
+        FontId::proportional(F9),
+        theme.text_muted,
+    );
+
+    let badge_rect = Rect::from_min_size(
+        pos2(rect.right() - 64.0, rect.top() + 10.0),
+        vec2(44.0, 18.0),
+    );
+    ui.painter().rect(
+        badge_rect,
+        8.0,
+        if selected {
+            theme.primary_soft
+        } else {
+            theme.secondary
+        },
+        Stroke::new(SW, theme.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        badge_rect.center(),
+        Align2::CENTER_CENTER,
+        badge,
+        FontId::proportional(8.0),
+        text_color,
+    );
+    ComponentIcons::paint(
+        ui,
+        pos2(rect.right() - 14.0, rect.top() + 19.0),
+        if expanded {
+            UiIcon::CaretDown
+        } else {
+            UiIcon::CaretRight
+        },
+        theme.text_muted,
+        12.0,
+    );
+
+    if expanded {
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 55.0),
+            Align2::LEFT_TOP,
+            details,
+            FontId::proportional(F9),
+            theme.text,
+        );
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 73.0),
+            Align2::LEFT_TOP,
+            use_case,
+            FontId::proportional(F9),
+            theme.text_muted,
+        );
+    }
+
+    response.clicked()
+}
+
+fn finish_group_changes(profile_store: &ProfileStoreHandle, before: Option<Groups>) {
+    let Some(before) = before else {
+        profile_store.save();
+        return;
+    };
+    let profile = profile_store.profile();
+    let profile = profile.read();
+    for old in before.entries.values() {
+        if !profile.groups.is_in_group(old.id) {
+            profile_store.forward_hosted_command(PluginCommand::RemoveGroup {
+                id: display_group_id(old.id),
+            });
+        }
+    }
+    for group in profile.groups.entries.values() {
+        let Some(old) = before.entries.values().find(|old| old.id == group.id) else {
+            continue;
+        };
+        if old != group {
+            profile_store.forward_hosted_command(PluginCommand::UpdateGroup {
+                id: display_group_id(group.id),
+                name: (old.name != group.name).then(|| group.name.clone()),
+                enabled: (old.enabled != group.enabled).then_some(group.enabled),
+                send: (old.send != group.send).then_some(group.send),
+                receive: (old.receive != group.receive).then_some(group.receive),
+                auto_send: (old.auto_send != group.auto_send).then_some(group.auto_send),
+                location_send: (old.location_send != group.location_send)
+                    .then_some(group.location_send),
+            });
         }
     }
 }

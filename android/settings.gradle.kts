@@ -1,5 +1,6 @@
 pluginManagement {
     repositories {
+        maven { url = uri(settingsDir.resolve("build/repository")) }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -20,6 +21,7 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        maven { url = uri(settingsDir.resolve("build/repository")) }
         google()
         mavenCentral()
     }
@@ -29,4 +31,7 @@ rootProject.name = "Felrax"
 include(":app")
 include(":sdk")
 include(":ime-glue")
-//include(":webview")
+include(":webview")
+include(":webview-runtime")
+include(":runtime")
+include(":camera")

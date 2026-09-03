@@ -1,0 +1,229 @@
+stages:
+  - prepare
+  - build
+  - collect
+  - publish
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v?[0-9]+\.[0-9]+\.[0-9]+-(beta|rc)[0-9A-Za-z.-]*$/'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_COMMIT_BRANCH =~ /^(beta|rc)\/[0-9]+\.[0-9]+\.[0-9]+$/'
+    - when: never
+
+variables:
+  GIT_SUBMODULE_STRATEGY: recursive
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo-ci"
+  CARGO_INCREMENTAL: "0"
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle-ci"
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+  RUST_BACKTRACE: "1"
+
+.cargo-cache:
+  cache:
+    key:
+      files:
+        - Cargo.lock
+    paths:
+      - .cargo-ci/registry/
+      - .cargo-ci/git/
+      - .cargo-ci/bin/
+      - .gradle-ci/caches/modules-2/
+      - .gradle-ci/wrapper/
+      - .npm/
+
+.sdk-version:
+  before_script:
+    - &sdk-version |
+      WORKSPACE_VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\([^"]*\)"/\1/p;}' Cargo.toml | head -n 1)"
+      if [ -z "${WORKSPACE_VERSION}" ]; then
+        echo "Unable to read workspace.package.version from Cargo.toml" >&2
+        exit 1
+      fi
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        FELRAX_VERSION="${CI_COMMIT_TAG#v}"
+      elif [ "${CI_COMMIT_BRANCH:-}" = "main" ] || [ "${CI_COMMIT_BRANCH:-}" = "master" ]; then
+        case "${WORKSPACE_VERSION}" in
+          *-*) FELRAX_VERSION="${WORKSPACE_VERSION}.${CI_PIPELINE_IID}" ;;
+          *) FELRAX_VERSION="${WORKSPACE_VERSION}-ci.${CI_PIPELINE_IID}" ;;
+        esac
+      else
+        case "${WORKSPACE_VERSION}" in
+          *-*) FELRAX_VERSION="${WORKSPACE_VERSION}.ci.${CI_PIPELINE_IID}" ;;
+          *) FELRAX_VERSION="${WORKSPACE_VERSION}-ci.${CI_PIPELINE_IID}" ;;
+        esac
+      fi
+      export FELRAX_VERSION
+      export PATH="${CARGO_HOME}/bin:${PATH}"
+      echo "Building Felrax SDK ${FELRAX_VERSION}"
+
+.rust-dependencies:
+  before_script:
+    - &rust-dependencies |
+      apt-get update
+      apt-get install --yes --no-install-recommends \
+        build-essential ca-certificates clang cmake curl git \
+        libclang-dev libfontconfig1-dev libssl-dev libsystemd-dev libudev-dev \
+        libwayland-dev libx11-dev libx11-xcb-dev libxcb-render0-dev \
+        libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+        lld llvm ninja-build nodejs npm pkg-config protobuf-compiler
+      rm -rf /var/lib/apt/lists/*
+
+prepare:felrax:
+  stage: prepare
+  image: rust:1.96-bookworm
+  extends: .cargo-cache
+  before_script:
+    - *sdk-version
+    - *rust-dependencies
+  script:
+    - cargo build --locked --release -p felrax
+    - target/release/felrax version check
+  artifacts:
+    access: all
+    expire_in: 14 days
+    paths:
+      - target/release/felrax
+
+build:npm:
+  stage: build
+  image: rust:1.96-bookworm
+  extends: .cargo-cache
+  needs:
+    - job: prepare:felrax
+      artifacts: true
+  before_script:
+    - *sdk-version
+    - *rust-dependencies
+    - rustup target add wasm32-unknown-unknown
+    - chmod +x target/release/felrax
+  script:
+    - target/release/felrax build npm
+  artifacts:
+    access: all
+    expire_in: 14 days
+    paths:
+      - target/felrax-dist/npm/
+
+build:maven:
+  stage: build
+  image: ghcr.io/cirruslabs/android-sdk:36
+  extends: .cargo-cache
+  needs:
+    - job: prepare:felrax
+      artifacts: true
+  before_script:
+    - *sdk-version
+    - >-
+      apt-get update && apt-get install --yes --no-install-recommends
+      build-essential ca-certificates clang curl git libclang-dev
+      nodejs npm pkg-config protobuf-compiler &&
+      rm -rf /var/lib/apt/lists/*
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.96.0
+    - rustup target add wasm32-unknown-unknown aarch64-linux-android
+    - command -v cargo-ndk >/dev/null || cargo install cargo-ndk --version 4.1.2 --locked
+    - npm install --global yarn@1.22.22
+    - >-
+      WASM_BINDGEN_VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\([^"]*\)"/\1/p;q;}' Cargo.lock)" &&
+      cargo install wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}" --locked
+    - yes | sdkmanager "ndk;30.0.14904198" >/dev/null
+    - export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/30.0.14904198"
+    - chmod +x target/release/felrax
+  script:
+    - target/release/felrax build android --release
+  artifacts:
+    access: all
+    expire_in: 14 days
+    paths:
+      - android/build/repository/
+
+build:desktop-linux:
+  stage: build
+  image: rust:1.96-bookworm
+  extends: .cargo-cache
+  needs:
+    - job: prepare:felrax
+      artifacts: true
+  before_script:
+    - *sdk-version
+    - *rust-dependencies
+    - chmod +x target/release/felrax
+  script:
+    - >-
+      target/release/felrax build desktop --release --no-canvas
+      --target x86_64-unknown-linux-gnu
+  artifacts:
+    access: all
+    expire_in: 14 days
+    paths:
+      - target/felrax-dist/desktop/x86_64-unknown-linux-gnu/
+
+build:desktop-windows:
+  stage: build
+  image: rust:1.96-bookworm
+  extends: .cargo-cache
+  needs:
+    - job: prepare:felrax
+      artifacts: true
+  before_script:
+    - *sdk-version
+    - *rust-dependencies
+    - rustup target add x86_64-pc-windows-msvc
+    - rustup component add llvm-tools
+    - command -v cargo-xwin >/dev/null || cargo install cargo-xwin --version 0.23.1 --locked
+    - chmod +x target/release/felrax
+  script:
+    - >-
+      target/release/felrax build desktop --release --no-canvas
+      --target x86_64-pc-windows-msvc
+  artifacts:
+    access: all
+    expire_in: 14 days
+    paths:
+      - target/felrax-dist/desktop/x86_64-pc-windows-msvc/
+
+collect:sdk:
+  stage: collect
+  image: debian:bookworm-slim
+  needs:
+    - job: build:npm
+      artifacts: true
+    - job: build:maven
+      artifacts: true
+    - job: build:desktop-linux
+      artifacts: true
+    - job: build:desktop-windows
+      artifacts: true
+  before_script:
+    - *sdk-version
+    - apt-get update && apt-get install --yes --no-install-recommends coreutils findutils tar
+  script:
+    - bash scripts/ci/collect-artifacts.sh
+  artifacts:
+    access: all
+    expire_in: 30 days
+    name: "felrax-sdk-$CI_COMMIT_REF_SLUG"
+    paths:
+      - target/felrax-release/
+
+publish:gitlab:
+  stage: publish
+  image: node:24-bookworm-slim
+  needs:
+    - job: collect:sdk
+      artifacts: true
+  before_script:
+    - *sdk-version
+    - apt-get update && apt-get install --yes --no-install-recommends curl findutils
+  script:
+    - bash scripts/ci/publish-gitlab.sh
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+      when: manual
+      allow_failure: true
+    - if: '$CI_COMMIT_TAG =~ /^v?[0-9]+\.[0-9]+\.[0-9]+-(beta|rc)[0-9A-Za-z.-]*$/'
+      when: manual
+      allow_failure: true
+    - when: never

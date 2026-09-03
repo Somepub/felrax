@@ -1,4 +1,4 @@
-use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::Backends};
+use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::PowerPreference};
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
@@ -8,53 +8,56 @@ use felrax_core::{
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
-use felrax_egui::{FelraxUi, UiStateHandle};
+use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
     Map, MapBuilder,
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
-use std::path::PathBuf;
+use std::{error::Error, path::PathBuf, sync::Arc};
 
-#[cfg(feature = "hotreload")]
-use std::sync::Arc;
+#[cfg(target_os = "windows")]
+#[unsafe(no_mangle)]
+pub static NvOptimusEnablement: u32 = 1;
 
-fn load_icon() -> IconData {
+#[cfg(target_os = "windows")]
+#[unsafe(no_mangle)]
+pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+
+fn load_icon() -> Result<IconData, Box<dyn Error>> {
     let icon_bytes = include_bytes!("../assets/felrax_logo.png");
 
-    let image = image::load_from_memory(icon_bytes)
-        .expect("Failed to load icon")
-        .to_rgba8();
+    let image = image::load_from_memory(icon_bytes)?.to_rgba8();
 
     let (width, height) = image.dimensions();
 
-    IconData {
+    Ok(IconData {
         rgba: image.into_raw(),
         width,
         height,
-    }
+    })
 }
 
-fn create_map(tile_cache_dir: PathBuf) -> Map {
+fn create_map(tile_cache_dir: PathBuf) -> Result<Map, Box<dyn Error>> {
     let mut raster_layer = RasterTileLayerBuilder::new_osm()
         .with_file_cache_modifier_checked(tile_cache_dir, Box::new(remove_parameters_modifier))
         .build()
-        .expect("failed to create layer");
+        .map_err(|error| format!("failed to create layer: {error}"))?;
 
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
-    MapBuilder::default()
+    Ok(MapBuilder::default()
         .with_latlon(59.437, 24.7536)
         .with_z_level(8)
         .with_layer(raster_layer)
-        .build()
+        .build())
 }
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
     let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
-    let self_uid = runtime.profile().read().identity.uid.clone();
+    let profile = runtime.profile();
 
     let (drawing, marker_meta, graphic_meta) = {
         let state = core_state.read();
@@ -80,12 +83,16 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
             dispatcher_handle.clone(),
             renderer_handle.clone(),
             core_state.clone(),
-            self_uid,
+            profile,
         )),
     ]
 }
 
 fn felrax_data_dir() -> PathBuf {
+    if let Some(path) = std::env::var_os("FELRAX_DATA_DIR") {
+        return PathBuf::from(path);
+    }
+
     #[cfg(target_os = "windows")]
     if let Some(root) = std::env::var_os("LOCALAPPDATA") {
         return PathBuf::from(root).join("Felrax");
@@ -115,8 +122,15 @@ fn felrax_data_dir() -> PathBuf {
     std::env::temp_dir().join("felrax")
 }
 
-fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+fn main() -> Result<(), Box<dyn Error>> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
+        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,galileo=debug",
+    ))
+    .init();
+
+    if let Err(error) = ctrlc::set_handler(felrax_egui::request_shutdown) {
+        log::warn!("Unable to install Ctrl+C shutdown handler: {error}");
+    }
 
     #[cfg(feature = "hotreload")]
     dioxus_devtools::connect_subsecond();
@@ -124,22 +138,7 @@ fn main() {
     let _ = init_fonts();
 
     let profile_dir = felrax_data_dir();
-    std::fs::create_dir_all(&profile_dir).expect("Failed to create Felrax data directory");
-    let stable_profile = profile_dir.join("profile.enc");
-    let legacy_profile = PathBuf::from("profile.enc");
-    if !stable_profile.exists() && legacy_profile.is_file() {
-        match std::fs::copy(&legacy_profile, &stable_profile) {
-            Ok(_) => log::info!(
-                "Migrated Desktop profile from {} to {}",
-                legacy_profile.display(),
-                stable_profile.display()
-            ),
-            Err(error) => log::warn!(
-                "Unable to migrate Desktop profile from {}: {error}",
-                legacy_profile.display()
-            ),
-        }
-    }
+    std::fs::create_dir_all(&profile_dir)?;
     let cache_path = profile_dir.join("tile_cache");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
@@ -147,15 +146,23 @@ fn main() {
         profile_dir,
         PlatformConfig {
             gps: true,
+            defer_gps_start: false,
             ipc: true,
+            discovery: true,
+            ipc_namespace: std::env::var("FELRAX_IPC_NAMESPACE")
+                .unwrap_or_else(|_| "default".to_owned()),
+            group_protocol: felrax_core::group::GroupProtocol::Mls,
+            group_protocols: felrax_core::group::GroupProtocolConfig::default(),
         },
-    )
-    .expect("Failed to initialize platform");
+    )?;
 
-    let map = create_map(cache_path.clone());
+    let map = create_map(cache_path.clone())?;
 
     let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)
-        .expect("Failed to start Felrax runtime");
+        .map_err(|error| format!("Failed to start Felrax runtime: {error}"))?;
+
+    #[cfg(feature = "stress-visual")]
+    felrax_core::stress::start_visual_workload(&runtime, true);
 
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
@@ -186,7 +193,7 @@ fn main() {
         .with_inner_size(window_size)
         .with_min_inner_size(min_window_size)
         .with_title(window_title)
-        .with_icon(load_icon());
+        .with_icon(load_icon()?);
 
     #[cfg(feature = "android-preview")]
     log::info!(
@@ -195,11 +202,68 @@ fn main() {
         window_size[1]
     );
 
-    match &mut native_options.wgpu_options.wgpu_setup {
-        WgpuSetup::CreateNew(create_new) => {
-            create_new.instance_descriptor.backends = Backends::GL;
+    if let WgpuSetup::CreateNew(create_new) = &mut native_options.wgpu_options.wgpu_setup {
+        create_new.power_preference = PowerPreference::HighPerformance;
+
+        #[cfg(target_os = "windows")]
+        {
+            let backend = std::env::var("FELRAX_WGPU_BACKEND")
+                .ok()
+                .map(|value| value.to_ascii_lowercase())
+                .as_deref()
+                .map(|value| match value {
+                    "dx12" => eframe::wgpu::Backends::DX12,
+                    "vulkan" | "vk" => eframe::wgpu::Backends::VULKAN,
+                    "gl" | "gles" | "opengl" => eframe::wgpu::Backends::GL,
+                    _ => eframe::wgpu::Backends::DX12,
+                })
+                .unwrap_or(eframe::wgpu::Backends::DX12);
+
+            log::info!("Using wgpu backend preference={backend:?}");
+
+            create_new.instance_descriptor.backends = backend;
+
+            create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+                for adapter in adapters {
+                    let info = adapter.get_info();
+
+                    log::info!(
+                        "Available GPU: name={} backend={:?} type={:?}",
+                        info.name,
+                        info.backend,
+                        info.device_type
+                    );
+                }
+
+                let adapter = adapters
+                    .iter()
+                    .filter(|adapter| {
+                        surface.map_or(true, |surface| {
+                            !surface.get_capabilities(adapter).formats.is_empty()
+                        })
+                    })
+                    .min_by_key(|adapter| match adapter.get_info().device_type {
+                        eframe::wgpu::DeviceType::DiscreteGpu => 0,
+                        eframe::wgpu::DeviceType::IntegratedGpu => 1,
+                        eframe::wgpu::DeviceType::VirtualGpu => 2,
+                        eframe::wgpu::DeviceType::Other => 3,
+                        eframe::wgpu::DeviceType::Cpu => 4,
+                    })
+                    .cloned()
+                    .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
+
+                let info = adapter.get_info();
+
+                log::info!(
+                    "SELECTED GPU: name={} backend={:?} type={:?}",
+                    info.name,
+                    info.backend,
+                    info.device_type
+                );
+
+                Ok(adapter)
+            }));
         }
-        WgpuSetup::Existing(_) => {}
     }
 
     let shared_map = runtime.map();
@@ -222,12 +286,13 @@ fn main() {
 
             Box::new(FelraxUi::new(
                 map_state,
-                runtime_for_app.clone(),
+                UiRuntime::embedded(runtime_for_app.clone()),
                 cc,
                 cache_path_for_app.clone(),
                 menu_state.clone(),
             ))
         })
         .init()
-        .expect("Couldn't create desktop window");
+        .map_err(|error| format!("Couldn't create desktop window: {error}"))?;
+    Ok(())
 }

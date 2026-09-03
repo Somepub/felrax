@@ -1,4 +1,3 @@
-use android_activity::AndroidApp;
 use jni::{
     JNIEnv,
     objects::{JObject, JObjectArray, JString, JValue},
@@ -11,14 +10,14 @@ use crate::platform::{
 
 type JniResult<T> = Result<T, String>;
 
-pub fn init(app: &AndroidApp) -> Result<(), String> {
-    platform_jni::init(app)
+pub fn init() -> Result<(), String> {
+    platform_jni::with_env(|_| Ok(()))
 }
 
 fn with_env<R>(
     f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
 ) -> JniResult<R> {
-    platform_jni::with_activity(f)
+    platform_jni::with_context(f)
 }
 
 fn call_get_string(env: &mut JNIEnv<'_>, object: &JObject<'_>, getter: &str) -> JniResult<String> {
@@ -37,13 +36,13 @@ fn call_get_string(env: &mut JNIEnv<'_>, object: &JObject<'_>, getter: &str) -> 
 
 pub fn discover() -> Vec<InstalledPlugin> {
     let result = with_env(|env, context| {
-        let class = platform_jni::find_app_class(env, "ee.felrax.android.PluginDiscovery")?;
+        let class = platform_jni::find_app_class(env, "ee.felrax.runtime.PluginDiscovery")?;
 
         let array_object = env
             .call_static_method(
                 class,
                 "discover",
-                "(Landroid/content/Context;)[Lee/felrax/android/DiscoveredPlugin;",
+                "(Landroid/content/Context;)[Lee/felrax/runtime/DiscoveredPlugin;",
                 &[JValue::Object(&context)],
             )
             .map_err(|e| format!("PluginDiscovery.discover failed: {e:?}"))?
@@ -124,7 +123,7 @@ pub fn stop(plugin: &InstalledPlugin) -> Result<(), String> {
 
 pub(crate) fn status(plugin_id: &str) -> BackendPluginStatus {
     let result = with_env(|env, _context| {
-        let class = platform_jni::find_app_class(env, "ee.felrax.android.PluginDiscovery")?;
+        let class = platform_jni::find_app_class(env, "ee.felrax.runtime.PluginDiscovery")?;
         let plugin_id = env
             .new_string(plugin_id)
             .map_err(|e| format!("new_string(plugin_id) failed: {e:?}"))?;
@@ -150,7 +149,7 @@ pub(crate) fn status(plugin_id: &str) -> BackendPluginStatus {
 
 pub(crate) fn uninstall(plugin: &InstalledPlugin) -> Result<(), String> {
     let result = with_env(|env, context| {
-        let class = platform_jni::find_app_class(env, "ee.felrax.android.PluginDiscovery")?;
+        let class = platform_jni::find_app_class(env, "ee.felrax.runtime.PluginDiscovery")?;
         let package_name = env
             .new_string(&plugin.package_name)
             .map_err(|e| format!("new_string(package_name) failed: {e:?}"))?;
@@ -181,7 +180,7 @@ fn call_bool_static(
     credentials: Option<(&str, &str)>,
 ) -> Result<(), String> {
     let result = with_env(|env, context| {
-        let class = platform_jni::find_app_class(env, "ee.felrax.android.PluginDiscovery")?;
+        let class = platform_jni::find_app_class(env, "ee.felrax.runtime.PluginDiscovery")?;
 
         let package_name = env
             .new_string(package_name)

@@ -22,6 +22,7 @@ class FelraxBusConnection internal constructor(
     private val handler = Handler(Looper.getMainLooper())
     private var bound = false
     private var closed = false
+    private var retryAttempt = 0
     private val retry = Runnable { bind() }
 
     @Synchronized
@@ -38,6 +39,7 @@ class FelraxBusConnection internal constructor(
 
     override fun onServiceConnected(name: ComponentName, service: IBinder) {
         if (closed) return
+        retryAttempt = 0
         try {
             onConnected(
                 FelraxBusClient(
@@ -56,6 +58,8 @@ class FelraxBusConnection internal constructor(
         if (closed) return
         Log.w("felrax-sdk", "Bus disconnected; waiting for Android to reconnect it")
         onDisconnected?.invoke()
+        releaseBinding()
+        scheduleRetry()
     }
 
     override fun onBindingDied(name: ComponentName) {
@@ -77,7 +81,10 @@ class FelraxBusConnection internal constructor(
     private fun scheduleRetry() {
         if (closed) return
         handler.removeCallbacks(retry)
-        handler.postDelayed(retry, 1_000)
+        val attempt = retryAttempt.coerceAtMost(5)
+        val delay = (1_000L shl attempt).coerceAtMost(30_000L)
+        retryAttempt = (retryAttempt + 1).coerceAtMost(6)
+        handler.postDelayed(retry, delay)
     }
 
     @Synchronized
@@ -94,6 +101,7 @@ class FelraxBusConnection internal constructor(
     override fun close() {
         if (closed) return
         closed = true
+        retryAttempt = 0
         handler.removeCallbacks(retry)
         releaseBinding()
     }
@@ -107,18 +115,14 @@ class FelraxBusClient internal constructor(
 
     fun close() {}
 
+    fun registerTrustedWebUi(pluginId: String): Boolean =
+        bus.registerTrustedWebUi(busHandle, pluginId)
+
     /** Sends one UTF-8 JSON request using Felrax Plugin API v1. */
     fun pluginRequest(json: String): String {
         val response = bus.sendPluginRequest(busHandle, json.toByteArray(Charsets.UTF_8))
         return response.toString(Charsets.UTF_8)
     }
-
-    /** Returns the next UTF-8 JSON plugin event, or null when the queue is empty. */
-    fun pollPluginEvent(sessionId: Long): String? =
-        bus.pollPluginEvent(busHandle, sessionId)?.toString(Charsets.UTF_8)
-
-    fun waitPluginEvent(sessionId: Long, timeoutMillis: Long): String? =
-        bus.waitPluginEvent(busHandle, sessionId, timeoutMillis)?.toString(Charsets.UTF_8)
 
     fun subscribePluginEvents(sessionId: Long, listener: (String) -> Unit): AutoCloseable {
         val callback = object : IFelraxPluginEventCallback.Stub() {
@@ -145,9 +149,12 @@ class FelraxBusClient internal constructor(
             onError: (Throwable) -> Unit
         ): FelraxBusConnection {
             val appCtx = context.applicationContext
-            val intent = Intent("ee.felrax.android.ipc.BIND_BUS").apply {
-                setPackage(hostPackage)
-            }
+            val intent = Intent().setComponent(
+                ComponentName(
+                    hostPackage,
+                    "ee.felrax.runtime.ipc.FelraxBusService",
+                ),
+            )
             return FelraxBusConnection(
                 appCtx,
                 intent,

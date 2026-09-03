@@ -42,7 +42,7 @@ pub struct PliArrowSymbol {
     label_outline_px: f32,
     #[cfg(not(target_os = "android"))]
     label_cache: Mutex<HashMap<String, PliLabelImage>>,
-    bubble_image: Arc<DecodedImage>,
+    bubble_image: Option<Arc<DecodedImage>>,
 }
 
 impl PliArrowSymbol {
@@ -66,28 +66,39 @@ impl PliArrowSymbol {
         let mut opt = usvg::Options::default();
         opt.fontdb = usvg_fontdb();
 
-        let tree = Tree::from_data(svg_data, &opt).expect("Invalid SVG");
-
         let bubble_render_px = 256.0;
-
-        let mut pixmap = Pixmap::new(bubble_render_px as u32, bubble_render_px as u32)
-            .expect("Pixmap creation failed");
-
-        let svg_size = tree.size();
-        let scale_x = bubble_render_px / svg_size.width();
-        let scale_y = bubble_render_px / svg_size.height();
-
-        let transform = Transform::from_scale(scale_x, scale_y);
-
-        render(&tree, transform, &mut pixmap.as_mut());
-
-        let decoded = DecodedImage::from_raw(
-            pixmap.data().to_vec(),
-            Size::new(pixmap.width(), pixmap.height()),
-        )
-        .expect("Invalid RGBA buffer size");
-
-        let bubble_image = Arc::new(decoded);
+        let bubble_image = match Tree::from_data(svg_data, &opt) {
+            Ok(tree) => match Pixmap::new(bubble_render_px as u32, bubble_render_px as u32) {
+                Some(mut pixmap) => {
+                    let svg_size = tree.size();
+                    let scale_x = bubble_render_px / svg_size.width();
+                    let scale_y = bubble_render_px / svg_size.height();
+                    render(
+                        &tree,
+                        Transform::from_scale(scale_x, scale_y),
+                        &mut pixmap.as_mut(),
+                    );
+                    match DecodedImage::from_raw(
+                        pixmap.data().to_vec(),
+                        Size::new(pixmap.width(), pixmap.height()),
+                    ) {
+                        Ok(decoded) => Some(Arc::new(decoded)),
+                        Err(error) => {
+                            log::warn!("unable to create PLI notification image: {error}");
+                            None
+                        }
+                    }
+                }
+                None => {
+                    log::warn!("unable to allocate PLI notification image");
+                    None
+                }
+            },
+            Err(error) => {
+                log::warn!("unable to parse PLI notification image: {error}");
+                None
+            }
+        };
 
         Self {
             shape_pts,
@@ -172,13 +183,16 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
         }
 
         if feature.has_unread {
+            let Some(bubble_image) = &self.bubble_image else {
+                return;
+            };
             let bubble_size = self.symbol_size_px * 5.0;
             let offset_y = self.symbol_size_px * 1.2;
 
             bundle.add_marker(
                 &Point3::new(p.x(), p.y() + offset_y as f64, p.z()),
                 &MarkerStyle::Image {
-                    image: self.bubble_image.clone(),
+                    image: bubble_image.clone(),
                     anchor: Vector2::new(0.0, 1.5),
                     size: Some(Size::new(bubble_size as u32, bubble_size as u32)),
                 },

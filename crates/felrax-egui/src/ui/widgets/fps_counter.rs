@@ -21,7 +21,10 @@ impl Default for FpsCounter {
 }
 
 impl FpsCounter {
-    pub fn show(&mut self, ui: &mut Ui, panel_open: bool) {
+    pub fn show(&mut self, ui: &mut Ui, panel_open: bool, visible: bool) {
+        if !visible {
+            return;
+        }
         let now = ui.ctx().input(|i| i.time);
 
         if self.last_time > 0.0 {
@@ -51,16 +54,17 @@ impl FpsCounter {
 
         let text = format!("{} fps", self.current_fps);
 
-        #[cfg(any(target_os = "android", feature = "android-preview"))]
-        let (min_width, font_size, horizontal_padding, radius) = (
-            FPS_MIN_W_COMPACT,
-            FPS_FONT_COMPACT,
-            FPS_PADDING_COMPACT,
-            FPS_RADIUS_COMPACT,
-        );
-        #[cfg(not(any(target_os = "android", feature = "android-preview")))]
         let (min_width, font_size, horizontal_padding, radius) =
-            (FPS_MIN_W, FS, FPS_PADDING, FPS_RADIUS);
+            if felrax_core::platform::ui_profile::compact_ui() {
+                (
+                    FPS_MIN_W_COMPACT,
+                    FPS_FONT_COMPACT,
+                    FPS_PADDING_COMPACT,
+                    FPS_RADIUS_COMPACT,
+                )
+            } else {
+                (FPS_MIN_W, FS, FPS_PADDING, FPS_RADIUS)
+            };
 
         ui.ctx().request_repaint();
 

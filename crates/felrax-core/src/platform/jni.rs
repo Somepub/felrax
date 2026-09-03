@@ -10,8 +10,9 @@ pub type JniResult<T> = Result<T, String>;
 
 struct AndroidJni {
     vm: Arc<JavaVM>,
-    activity: GlobalRef,
+    context: GlobalRef,
     class_loader: GlobalRef,
+    activity: Option<GlobalRef>,
 }
 
 static JNI: OnceLock<RwLock<AndroidJni>> = OnceLock::new();
@@ -27,12 +28,54 @@ pub fn init(app: &AndroidApp) -> JniResult<()> {
         .attach_current_thread()
         .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
-    let activity = env
-        .new_global_ref(activity)
-        .map_err(|e| format!("new_global_ref(activity) failed: {e:?}"))?;
+    let context = env
+        .call_method(
+            &activity,
+            "getApplicationContext",
+            "()Landroid/content/Context;",
+            &[],
+        )
+        .map_err(|e| format!("getApplicationContext failed: {e:?}"))?
+        .l()
+        .map_err(|e| format!("getApplicationContext returned invalid object: {e:?}"))?;
+    install(vm.clone(), &mut env, context, Some(activity))
+}
+
+pub fn init_from_context(env: &mut JNIEnv<'_>, context: JObject<'_>) -> JniResult<()> {
+    let vm = Arc::new(
+        env.get_java_vm()
+            .map_err(|e| format!("get_java_vm failed: {e:?}"))?,
+    );
+    let application_context = env
+        .call_method(
+            &context,
+            "getApplicationContext",
+            "()Landroid/content/Context;",
+            &[],
+        )
+        .map_err(|e| format!("getApplicationContext failed: {e:?}"))?
+        .l()
+        .map_err(|e| format!("getApplicationContext returned invalid object: {e:?}"))?;
+    let context = if application_context.is_null() {
+        context
+    } else {
+        application_context
+    };
+    install(vm, env, context, None)
+}
+
+fn install(
+    vm: Arc<JavaVM>,
+    env: &mut JNIEnv<'_>,
+    context: JObject<'_>,
+    activity: Option<JObject<'_>>,
+) -> JniResult<()> {
+    let context = env
+        .new_global_ref(context)
+        .map_err(|e| format!("new_global_ref(context) failed: {e:?}"))?;
     let loader = env
         .call_method(
-            activity.as_obj(),
+            context.as_obj(),
             "getClassLoader",
             "()Ljava/lang/ClassLoader;",
             &[],
@@ -43,16 +86,27 @@ pub fn init(app: &AndroidApp) -> JniResult<()> {
     let class_loader = env
         .new_global_ref(loader)
         .map_err(|e| format!("new_global_ref(class loader) failed: {e:?}"))?;
-    drop(env);
-
+    let activity = activity
+        .map(|value| {
+            env.new_global_ref(value)
+                .map_err(|e| format!("new_global_ref(activity) failed: {e:?}"))
+        })
+        .transpose()?;
     let state = AndroidJni {
         vm,
-        activity,
+        context,
         class_loader,
+        activity,
     };
 
     if let Some(current) = JNI.get() {
-        *current.write() = state;
+        let mut current = current.write();
+        current.vm = state.vm;
+        current.context = state.context;
+        current.class_loader = state.class_loader;
+        if state.activity.is_some() {
+            current.activity = state.activity;
+        }
         Ok(())
     } else {
         JNI.set(RwLock::new(state))
@@ -87,16 +141,33 @@ pub fn with_activity<R>(
     f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
 ) -> JniResult<R> {
     with_env(|env| {
-        let activity = JNI
-            .get()
-            .expect("checked by with_env")
+        let Some(jni) = JNI.get() else {
+            return Err("Android JNI context not initialized".to_owned());
+        };
+        let activity = jni
             .read()
             .activity
-            .clone();
+            .clone()
+            .ok_or_else(|| "Android Activity is not available".to_owned())?;
         let activity = env
             .new_local_ref(activity.as_obj())
             .map_err(|e| format!("new_local_ref(activity) failed: {e:?}"))?;
         f(env, activity)
+    })
+}
+
+pub fn with_context<R>(
+    f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
+) -> JniResult<R> {
+    with_env(|env| {
+        let Some(jni) = JNI.get() else {
+            return Err("Android JNI context not initialized".to_owned());
+        };
+        let context = jni.read().context.clone();
+        let context = env
+            .new_local_ref(context.as_obj())
+            .map_err(|e| format!("new_local_ref(context) failed: {e:?}"))?;
+        f(env, context)
     })
 }
 

@@ -1,11 +1,21 @@
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use felrax_network_engine::proto::message::*;
 use futures::Stream;
 use prost::Message;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::Arc;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, Notify, mpsc};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::{Request, Response, Status, Streaming, transport::Server};
@@ -221,6 +231,7 @@ impl Broadcast {
 pub struct AppState {
     store: Mutex<MessageStore>,
     broadcast: Mutex<Broadcast>,
+    stored: Notify,
 }
 
 struct FelraxBusService(Arc<AppState>);
@@ -238,6 +249,7 @@ impl AppState {
         Arc::new(Self {
             store: Mutex::new(MessageStore::new()),
             broadcast: Mutex::new(Broadcast::new()),
+            stored: Notify::new(),
         })
     }
 
@@ -255,6 +267,7 @@ impl AppState {
         let mut store = self.store.lock().await;
         store.add(data);
         drop(store);
+        self.stored.notify_waiters();
 
         let mut broadcast = self.broadcast.lock().await;
 
@@ -272,6 +285,147 @@ impl AppState {
 
         true
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestFetchRequest {
+    #[serde(default)]
+    after_cursor: u64,
+    #[serde(default)]
+    before_cursor: u64,
+    #[serde(default = "rest_page_limit")]
+    limit: u32,
+    #[serde(default)]
+    newest_first: bool,
+    #[serde(default = "rest_page_bytes")]
+    max_bytes: u32,
+    #[serde(default = "rest_wait_ms")]
+    wait_ms: u64,
+}
+
+fn rest_page_limit() -> u32 {
+    1_000
+}
+
+fn rest_page_bytes() -> u32 {
+    256 * 1024
+}
+
+fn rest_wait_ms() -> u64 {
+    25_000
+}
+
+impl RestFetchRequest {
+    fn proto(&self) -> FetchRequest {
+        FetchRequest {
+            after_cursor: self.after_cursor,
+            before_cursor: self.before_cursor,
+            limit: self.limit,
+            newest_first: self.newest_first,
+            max_bytes: self.max_bytes,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestStoredEnvelope {
+    cursor: u64,
+    bytes: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestFetchPage {
+    store_id: String,
+    high_watermark: u64,
+    items: Vec<RestStoredEnvelope>,
+    has_more: bool,
+}
+
+impl From<FetchPage> for RestFetchPage {
+    fn from(page: FetchPage) -> Self {
+        Self {
+            store_id: page.store_id,
+            high_watermark: page.high_watermark,
+            items: page
+                .items
+                .into_iter()
+                .filter_map(|item| {
+                    item.envelope.map(|envelope| RestStoredEnvelope {
+                        cursor: item.cursor,
+                        bytes: BASE64.encode(envelope.encode_to_vec()),
+                    })
+                })
+                .collect(),
+            has_more: page.has_more,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestSendResult {
+    accepted: bool,
+    transport_uid: String,
+}
+
+async fn rest_health() -> &'static str {
+    "ok"
+}
+
+async fn rest_send(
+    State(state): State<Arc<AppState>>,
+    bytes: Bytes,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let envelope = Envelope::decode(bytes).map_err(|error| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("invalid envelope: {error}"),
+        )
+    })?;
+    let transport_uid = BASE64.encode(&envelope.transport_uid);
+    let accepted = state.store_and_broadcast(envelope, None).await;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(RestSendResult {
+            accepted,
+            transport_uid,
+        }),
+    ))
+}
+
+async fn rest_fetch(
+    State(state): State<Arc<AppState>>,
+    Query(request): Query<RestFetchRequest>,
+) -> Json<RestFetchPage> {
+    let page = state.store.lock().await.fetch(request.proto());
+    Json(page.into())
+}
+
+async fn rest_live(
+    State(state): State<Arc<AppState>>,
+    Query(request): Query<RestFetchRequest>,
+) -> Json<RestFetchPage> {
+    let notified = state.stored.notified();
+    let mut page = state.store.lock().await.fetch(request.proto());
+    if page.items.is_empty() && page.high_watermark <= request.after_cursor {
+        let wait = request.wait_ms.clamp(100, 30_000);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(wait), notified).await;
+        page = state.store.lock().await.fetch(request.proto());
+    }
+    Json(page.into())
+}
+
+fn rest_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/health", get(rest_health))
+        .route("/v1/envelopes", post(rest_send).get(rest_fetch))
+        .route("/v1/live", get(rest_live))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(tower_http::cors::CorsLayer::permissive())
+        .with_state(state)
 }
 
 #[tonic::async_trait]
@@ -404,6 +558,8 @@ fn body_kind(env: &Envelope) -> &'static str {
         Some(envelope::Body::Ack(_)) => "ack",
         Some(envelope::Body::ReplayStatus(_)) => "replay-status",
         Some(envelope::Body::Discovery(_)) => "discovery",
+        Some(envelope::Body::StaticGroup(_)) => "static-group",
+        Some(envelope::Body::Transport(_)) => "transport-only",
         None => "none",
     }
 }
@@ -413,19 +569,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "50051".to_string());
-
     let addr: std::net::SocketAddr = format!("0.0.0.0:{port}").parse()?;
+    let http_port = std::env::var("HTTP_PORT").unwrap_or_else(|_| "8080".to_string());
+    let http_addr: std::net::SocketAddr = format!("0.0.0.0:{http_port}").parse()?;
 
     let state = AppState::new();
 
-    log::info!("Felrax bus server starting on {addr}");
+    log::info!("Felrax gRPC server starting on {addr}");
+    log::info!("Felrax REST server starting on {http_addr}");
 
-    Server::builder()
+    let grpc = Server::builder()
         .add_service(felrax_bus_server::FelraxBusServer::new(FelraxBusService(
-            state,
+            state.clone(),
         )))
-        .serve(addr)
-        .await?;
+        .serve(addr);
+    let listener = tokio::net::TcpListener::bind(http_addr).await?;
+    let rest = axum::serve(listener, rest_router(state));
+    tokio::select! {
+        result = grpc => result?,
+        result = rest => result?,
+    }
 
     Ok(())
 }
@@ -465,6 +628,64 @@ mod tests {
         assert!(state.store_and_broadcast(mls_commit(6), None).await);
 
         assert_eq!(state.store.lock().await.messages.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn rest_live_wakes_for_the_next_stored_envelope() {
+        let state = AppState::new();
+        let request = RestFetchRequest {
+            after_cursor: 0,
+            before_cursor: 0,
+            limit: 10,
+            newest_first: false,
+            max_bytes: 4_096,
+            wait_ms: 1_000,
+        };
+        let waiting_state = state.clone();
+        let waiting =
+            tokio::spawn(async move { rest_live(State(waiting_state), Query(request)).await.0 });
+
+        tokio::task::yield_now().await;
+        state.store_and_broadcast(envelope(7), None).await;
+
+        let page = waiting.await.unwrap();
+        assert_eq!(page.high_watermark, 1);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].cursor, 1);
+        assert_eq!(
+            Envelope::decode(BASE64.decode(&page.items[0].bytes).unwrap().as_slice())
+                .unwrap()
+                .transport_uid,
+            b"message-7"
+        );
+    }
+
+    #[test]
+    fn rest_history_uses_the_same_stable_cursors_as_grpc() {
+        let mut store = MessageStore::new();
+        for index in 0..3 {
+            store.add(envelope(index).encode_to_vec().into());
+        }
+
+        let page: RestFetchPage = store
+            .fetch(FetchRequest {
+                after_cursor: 1,
+                before_cursor: 0,
+                limit: 10,
+                newest_first: false,
+                max_bytes: 4_096,
+            })
+            .into();
+
+        assert_eq!(page.high_watermark, 3);
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.cursor)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert!(!page.has_more);
     }
 
     #[test]

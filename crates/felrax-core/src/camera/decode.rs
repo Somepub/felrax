@@ -156,7 +156,14 @@ pub fn decode_loop_ffmpeg(
     let start = Instant::now();
     let mut last_fps_log = start;
     let mut last_fps_count: u64 = 0;
-    let iter = ffmpeg.iter().expect("ffmpeg iter");
+    let iter = match ffmpeg.iter() {
+        Ok(iter) => iter,
+        Err(error) => {
+            log::warn!("[{uid}] unable to start FFmpeg event iterator: {error}");
+            let _ = feeder.join();
+            return false;
+        }
+    };
 
     for event in iter {
         if !stop.load(Ordering::Relaxed) {

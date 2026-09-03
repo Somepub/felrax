@@ -8,8 +8,8 @@ use crate::{
     UiStateHandle,
     ui::components::{
         ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentLayout,
-        ComponentMedia, ComponentPanelControls, DEFAULT_HEADER_H, PANEL_CONTROL_GAP,
-        PANEL_CONTROL_SIZE, PanelControlItem, PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme,
+        ComponentMedia, ComponentPanelControls, PANEL_CONTROL_GAP, PANEL_CONTROL_SIZE,
+        PanelControlItem, PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme, default_header_h,
         paint_named_phosphor_icon, paint_portrait_handle, show_panel_header,
     },
     ui::widgets::{AddMapAction, AddMapDrawing},
@@ -299,7 +299,7 @@ impl FeatureToolsPanel {
         let header_height = if keyboard_compact {
             42.0
         } else {
-            DEFAULT_HEADER_H
+            default_header_h()
         };
         let header_rect =
             Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + header_height));

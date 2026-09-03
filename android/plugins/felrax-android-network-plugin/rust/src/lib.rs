@@ -119,8 +119,9 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSt
                 return;
             };
             runtime.block_on(async move {
-                let store =
-                    felrax_network_engine::grpc::ReplayCacheStore::at(PathBuf::from(cache_path));
+                let store = felrax_network_engine::transport::ReplayCacheStore::at(PathBuf::from(
+                    cache_path,
+                ));
                 let plugin = NetworkRuntime::start(address, Some(store), Arc::new(callback)).await;
                 let Ok(plugin) = plugin else {
                     return;

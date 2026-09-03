@@ -1,7 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.felrax.networkplugin">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application
         android:allowBackup="false"
         android:label="Felrax Network Plugin">
@@ -9,7 +11,9 @@
 
         <service
             android:name=".NetworkPluginService"
-            android:exported="true">
+            android:exported="true"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false">
 
             <intent-filter>
                 <action android:name="ee.felrax.PLUGIN" />

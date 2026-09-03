@@ -1,11 +1,16 @@
 use crate::{
     group::{
-        Group, GroupMember, MemberRole, MemberStatus,
+        Group, GroupMember, GroupProtocol, MemberRole, MemberStatus,
         discovery::{NearbyDevice, NearbyInviteRequest},
         display_group_id,
         presence::GroupPresence,
     },
-    network::monitor::NetworkIngressSource,
+    map::ChatMessage,
+    network::monitor::{
+        NetworkEventWire, NetworkIngressSource, NetworkMonitorSnapshotWire, NetworkTotals,
+    },
+    platform::gps::GpsLocation,
+    profile::{MapCamera, Settings},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,11 +27,13 @@ pub mod capability {
     pub const GROUPS_MEMBERS_MANAGE: &str = "groups.members.manage";
     pub const GROUPS_PRESENCE: &str = "groups.presence";
     pub const DISCOVERY: &str = "discovery.nearby";
+    pub const LOCATION_WRITE: &str = "location.write";
     pub const MAP_OBJECTS_READ: &str = "map.objects.read";
     pub const MAP_OBJECTS_WRITE_OWN: &str = "map.objects.write.own";
     pub const MAP_OBJECTS_WRITE_ANY: &str = "map.objects.write.any";
     pub const MAP_OBJECTS_PUBLISH: &str = "map.objects.publish";
     pub const NETWORK_TRANSPORT: &str = "network.transport";
+    pub const WEB_UI: &str = "web.ui";
 
     pub const ALL: &[&str] = &[
         GROUPS_READ,
@@ -38,6 +45,7 @@ pub mod capability {
         GROUPS_MEMBERS_MANAGE,
         GROUPS_PRESENCE,
         DISCOVERY,
+        LOCATION_WRITE,
         MAP_OBJECTS_READ,
         MAP_OBJECTS_WRITE_OWN,
         MAP_OBJECTS_WRITE_ANY,
@@ -101,9 +109,48 @@ pub enum PluginCommand {
         #[serde(default)]
         include_snapshot: bool,
     },
+    GetUiSnapshot,
+    UpdateUiProfile {
+        callsign: String,
+        settings: Settings,
+        map_camera: Option<MapCamera>,
+    },
+    DispatchGps {
+        location: GpsLocation,
+    },
+    CreateGroupWithMembers {
+        name: String,
+        device_ids: Vec<String>,
+        #[serde(default)]
+        protocol: Option<GroupProtocol>,
+    },
+    InviteGroupMember {
+        id: String,
+        device_id: String,
+    },
+    DecideNearbyInvite {
+        invite_request_id: String,
+        accepted: bool,
+    },
+    SendChatMessage {
+        to_uid: String,
+        text: String,
+    },
+    ClearLocalMapObjects,
+    ClearNetworkMonitor,
+    RefreshManagedPlugins,
+    SetManagedPluginEnabled {
+        plugin_id: String,
+        enabled: bool,
+    },
+    UninstallManagedPlugin {
+        plugin_id: String,
+    },
     ListGroups,
     CreateGroup {
         name: String,
+        #[serde(default)]
+        protocol: Option<GroupProtocol>,
     },
     UpdateGroup {
         id: String,
@@ -181,6 +228,11 @@ pub enum PluginCommand {
         data_base64: String,
         source: NetworkIngressSource,
     },
+    ReportReplayStatus {
+        active: bool,
+        scanned: u64,
+        total: u64,
+    },
     Heartbeat,
     Disconnect,
 }
@@ -216,6 +268,9 @@ pub enum PluginResult {
         groups: Option<Vec<PluginGroup>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         map_objects: Option<Vec<PluginMapObject>>,
+    },
+    UiSnapshot {
+        snapshot: PluginUiSnapshot,
     },
     Groups {
         groups: Vec<PluginGroup>,
@@ -330,8 +385,34 @@ pub enum PluginEvent {
     NearbyDeviceRemoved {
         discovery_id: String,
     },
+    NearbyInviteUpdated {
+        invite: NearbyInviteRequest,
+    },
+    NearbyInviteRemoved {
+        request_id: String,
+    },
     GroupPresenceUpdated {
         presence: GroupPresence,
+    },
+    UiProfileUpdated {
+        profile: PluginUiProfile,
+    },
+    LocationUpdated {
+        status: crate::platform::gps::LocationStatus,
+        current_gps: Option<crate::platform::gps::GpsLocation>,
+    },
+    ChatUpdated {
+        chats: Vec<PluginChatConversation>,
+    },
+    NetworkMonitorEvent {
+        event: NetworkEventWire,
+        totals: NetworkTotals,
+    },
+    NetworkMonitorReset {
+        snapshot: NetworkMonitorSnapshotWire,
+    },
+    PluginManagementUpdated {
+        plugins: Vec<PluginManagedPlugin>,
     },
     Overflow {
         dropped: u64,
@@ -361,6 +442,76 @@ pub struct PluginGroup {
     pub key_epoch: u64,
     pub owner_device_id: String,
     pub active_members: usize,
+    #[serde(default)]
+    pub protocol: GroupProtocol,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginGroupSnapshot {
+    #[serde(flatten)]
+    pub group: PluginGroup,
+    pub members: Vec<GroupMember>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUiSnapshot {
+    pub device_id: String,
+    pub callsign: String,
+    pub settings: Settings,
+    pub map_camera: Option<MapCamera>,
+    pub location_status: crate::platform::gps::LocationStatus,
+    pub location_report: crate::platform::gps::LocationReportState,
+    pub current_gps: Option<crate::platform::gps::GpsLocation>,
+    pub groups: Vec<PluginGroupSnapshot>,
+    pub map_objects: Vec<PluginMapObject>,
+    pub nearby_devices: Vec<NearbyDevice>,
+    pub pending_invites: Vec<NearbyInviteRequest>,
+    pub chats: Vec<PluginChatConversation>,
+    pub network_monitor: NetworkMonitorSnapshotWire,
+    pub plugins: Vec<PluginManagedPlugin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginChatConversation {
+    pub device_id: String,
+    pub messages: Vec<ChatMessage>,
+    pub unread: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginManagedState {
+    Stopped,
+    Starting,
+    Running,
+    Unresponsive,
+    Crashed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginManagedPlugin {
+    pub plugin_id: String,
+    pub name: String,
+    pub version: String,
+    pub capabilities: Vec<String>,
+    pub development: bool,
+    pub enabled: bool,
+    pub state: PluginManagedState,
+    pub detail: Option<String>,
+    pub sessions: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUiProfile {
+    pub device_id: String,
+    pub callsign: String,
+    pub settings: Settings,
+    pub map_camera: Option<MapCamera>,
 }
 
 impl From<&Group> for PluginGroup {
@@ -380,6 +531,7 @@ impl From<&Group> for PluginGroup {
                 .values()
                 .filter(|member| member.status == MemberStatus::Active)
                 .count(),
+            protocol: group.protocol,
         }
     }
 }
@@ -399,6 +551,7 @@ pub struct PluginMapObject {
     pub revision: u64,
     pub created_at: u64,
     pub updated_at: u64,
+    pub received_at: u64,
     pub sender_uid: String,
     pub groups: Vec<String>,
     pub internal: bool,

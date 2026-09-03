@@ -9,33 +9,24 @@ import android.graphics.Rect
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Log
 import android.view.WindowInsets
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import ee.felrax.sdk.FelraxRuntimeHost
+import java.util.concurrent.atomic.AtomicBoolean
 
 class FelraxActivity : NativeActivity() {
     private companion object {
         const val TAG = "FelraxActivity"
-        const val PROFILE_KEY_ALIAS = "felrax.profile.v1"
-        const val PROFILE_NONCE_BYTES = 12
         const val REQ_LOCATION = 1001
         const val REQ_NOTIFICATIONS = 1002
         const val REQ_OPEN_ENCFX = 1003
@@ -44,10 +35,9 @@ class FelraxActivity : NativeActivity() {
         const val REQ_OPEN_XYZ_DIRECTORY = 1006
         const val STARTUP_TIMEOUT_MS = 15_000L
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
+        val NATIVE_ACTIVITY_STARTED = AtomicBoolean(false)
     }
 
-    @Volatile
-    private var cachedProfileProtectionKey: SecretKey? = null
     private val redrawHandler = Handler(Looper.getMainLooper())
     private val redrawRunnable = Runnable { requestFelraxRedrawNow() }
     private val startupWatchdog = Runnable {
@@ -60,59 +50,8 @@ class FelraxActivity : NativeActivity() {
     @Volatile private var activityResumed = false
     @Volatile private var nativeRecoveryStarted = false
     private var locationServiceStartRequested = false
-    private var taskWatcherStartRequested = false
-
-    fun protectProfile(plaintext: ByteArray): ByteArray {
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, profileProtectionKey())
-            val ciphertext = cipher.doFinal(plaintext)
-            cipher.iv + ciphertext
-        } finally {
-            plaintext.fill(0)
-        }
-    }
-
-    fun unprotectProfile(protected: ByteArray): ByteArray {
-        require(protected.size > PROFILE_NONCE_BYTES + 16) { "Protected profile is truncated" }
-        val nonce = protected.copyOfRange(0, PROFILE_NONCE_BYTES)
-        val ciphertext = protected.copyOfRange(PROFILE_NONCE_BYTES, protected.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            profileProtectionKey(),
-            GCMParameterSpec(128, nonce),
-        )
-        return cipher.doFinal(ciphertext)
-    }
-
-    private fun profileProtectionKey(): SecretKey {
-        cachedProfileProtectionKey?.let { return it }
-        return synchronized(this) {
-            cachedProfileProtectionKey?.let { return@synchronized it }
-
-            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val key = (keyStore.getKey(PROFILE_KEY_ALIAS, null) as? SecretKey)
-                ?: KeyGenerator.getInstance(
-                    KeyProperties.KEY_ALGORITHM_AES,
-                    "AndroidKeyStore",
-                ).run {
-                    init(
-                        KeyGenParameterSpec.Builder(
-                            PROFILE_KEY_ALIAS,
-                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                        )
-                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                            .setKeySize(256)
-                            .build(),
-                    )
-                    generateKey()
-                }
-            cachedProfileProtectionKey = key
-            key
-        }
-    }
+    private val uiLeaseToken = Binder()
+    private lateinit var runtimeHost: FelraxRuntimeHost
 
     private var notificationPermissionRequested = false
     private var batteryExemptionRequested = false
@@ -125,25 +64,36 @@ class FelraxActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")
+        if (!NATIVE_ACTIVITY_STARTED.compareAndSet(false, true)) {
+            Log.w(TAG, "Native activity recreated in retained process; requesting clean relaunch")
+            sendBroadcast(
+                Intent(this, FelraxRecoveryReceiver::class.java)
+                    .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI),
+            )
+            Process.killProcess(Process.myPid())
+            return
+        }
         packageManager.setComponentEnabledSetting(
-            ComponentName(this, ee.felrax.android.ipc.FelraxBusService::class.java),
+            ComponentName(this, ee.felrax.runtime.ipc.FelraxBusService::class.java),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP,
         )
         super.onCreate(savedInstanceState)
-        ensureTaskWatcher()
+        runtimeHost = FelraxRuntimeHost(this)
         ensureLocationService()
+        attachRuntimeLease()
     }
 
     override fun onStart() {
         super.onStart()
         Log.d(TAG, "onStart")
-        ensureTaskWatcher()
     }
 
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        runtimeHost.setUiVisible(true)
+        setNativeRenderingActiveSafe(true)
         Log.d(TAG, "onResume")
         ensureLocationService()
         scheduleFelraxRedraws()
@@ -155,6 +105,8 @@ class FelraxActivity : NativeActivity() {
 
     override fun onPause() {
         activityResumed = false
+        runtimeHost.setUiVisible(false)
+        setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
         Log.d(TAG, "onPause")
@@ -180,6 +132,7 @@ class FelraxActivity : NativeActivity() {
     }
 
     private external fun nativeRequestRedraw()
+    private external fun nativeSetRenderingActive(active: Boolean)
 
     fun markNativeUiReady() {
         nativeUiReady = true
@@ -195,6 +148,9 @@ class FelraxActivity : NativeActivity() {
     }
 
     private fun requestFelraxRedrawNow() {
+        if (!activityResumed) {
+            return
+        }
         val decor = window.decorView
         if (!decor.isAttachedToWindow) {
             return
@@ -206,6 +162,14 @@ class FelraxActivity : NativeActivity() {
             nativeRequestRedraw()
         } catch (error: UnsatisfiedLinkError) {
             Log.e(TAG, "Native redraw entry point is unavailable", error)
+        }
+    }
+
+    private fun setNativeRenderingActiveSafe(active: Boolean) {
+        try {
+            nativeSetRenderingActive(active)
+        } catch (error: UnsatisfiedLinkError) {
+            Log.e(TAG, "Native renderer lifecycle entry point is unavailable", error)
         }
     }
 
@@ -224,30 +188,11 @@ class FelraxActivity : NativeActivity() {
     }
 
     fun hasQrCamera(): Boolean =
-        packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        CameraCapture.hasQrCamera(this)
 
     fun startQrScan() {
         runOnUiThread {
-            if (!hasQrCamera()) {
-                qrScanResult = "error:No camera is available on this device."
-                return@runOnUiThread
-            }
-            val options = GmsBarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                .enableAutoZoom()
-                .build()
-            GmsBarcodeScanning.getClient(this, options)
-                .startScan()
-                .addOnSuccessListener { barcode ->
-                    qrScanResult = barcode.rawValue
-                        ?: "error:The scanned QR code did not contain Felrax data."
-                }
-                .addOnCanceledListener {
-                    qrScanResult = "error:QR scanning was cancelled."
-                }
-                .addOnFailureListener { error ->
-                    qrScanResult = "error:${error.message ?: "QR scanning failed."}"
-                }
+            CameraCapture.startQrScan(this) { result -> qrScanResult = result }
         }
     }
 
@@ -422,13 +367,27 @@ class FelraxActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
+        if (::runtimeHost.isInitialized) {
+            runtimeHost.close()
+        }
+        val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
+        if (!shouldRetireUiProcess) {
+            NATIVE_ACTIVITY_STARTED.set(false)
+        }
+        if (shouldRetireUiProcess) {
+            Log.i(TAG, "Retiring native UI process after activity removal")
+        }
         Log.i(
             TAG,
             "onDestroy finishing=$isFinishing changingConfiguration=$isChangingConfigurations",
         )
         super.onDestroy()
+        if (shouldRetireUiProcess) {
+            Process.killProcess(Process.myPid())
+        }
     }
 
     fun recoverNativeRecreation() {
@@ -437,10 +396,9 @@ class FelraxActivity : NativeActivity() {
         }
         nativeRecoveryStarted = true
         Log.w(TAG, "Stale native process detected; relaunching cleanly")
-        startActivity(
-            Intent(this, FelraxRestartActivity::class.java)
-                .putExtra(FelraxRestartActivity.EXTRA_FORCE_RESTART, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        sendBroadcast(
+            Intent(this, FelraxRecoveryReceiver::class.java)
+                .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI),
         )
     }
 
@@ -462,22 +420,6 @@ class FelraxActivity : NativeActivity() {
         }
 
         ensureLocationPermissionAndStartService()
-    }
-
-    private fun ensureTaskWatcher() {
-        if (taskWatcherStartRequested) {
-            return
-        }
-        taskWatcherStartRequested = true
-        try {
-            startService(
-                Intent(this, FelraxTaskWatchService::class.java)
-                    .putExtra(FelraxTaskWatchService.EXTRA_MAIN_PID, Process.myPid()),
-            )
-        } catch (error: Throwable) {
-            taskWatcherStartRequested = false
-            Log.e(TAG, "Unable to start task watcher", error)
-        }
     }
 
     private fun ensureLocationPermissionAndStartService() {
@@ -534,15 +476,25 @@ class FelraxActivity : NativeActivity() {
         }
         locationServiceStartRequested = true
         try {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, FelraxLocationService::class.java),
-            )
+            runtimeHost.startService(attachUi = true, killProcessOnExit = true)
             requestBatteryExemptionOnce()
         } catch (t: Throwable) {
             locationServiceStartRequested = false
             Log.e("FelraxActivity", "Unable to start location service", t)
         }
+    }
+
+    private fun attachRuntimeLease() {
+        runtimeHost.bind(
+            uiToken = uiLeaseToken,
+            onConnected = { client ->
+                Log.d(TAG, "Runtime service connected")
+            },
+            onDisconnected = {
+                Log.w(TAG, "Runtime service disconnected")
+            },
+            onError = { error -> Log.w(TAG, "Runtime service bind failed: ${error.message}") },
+        )
     }
 
     private fun requestBatteryExemptionOnce() {

@@ -3,24 +3,26 @@ mod group_commands;
 mod map_object_commands;
 mod observe;
 mod protocol;
+mod ui_commands;
 
 use crate::{
     dispatcher::DispatcherHandle,
     felrax_discovery::discovery_packet::Body,
-    group::{GroupId, discovery, presence::PresenceRegistry},
+    group::{GroupId, GroupProtocol, GroupProtocolConfig, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
-    profile::ProfileStoreHandle,
+    notifications::{NotificationCenter, NotificationCenterHandle},
+    profile::{LocationMode, ProfileStoreHandle},
     time::{self, now_ts},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use parking_lot::{Condvar, Mutex};
 pub use protocol::*;
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use web_time::{Duration, Instant};
@@ -64,6 +66,15 @@ struct PluginPolicy {
     token: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredPlugin {
+    pub plugin_id: String,
+    pub capabilities: Vec<String>,
+    pub enabled: bool,
+    pub connected: bool,
+}
+
 #[derive(Debug)]
 struct Session {
     plugin_id: String,
@@ -100,6 +111,7 @@ struct HostState {
     next_session_id: u64,
     cursor: u64,
     policies: HashMap<String, PluginPolicy>,
+    disabled: HashSet<String>,
     sessions: HashMap<u64, Session>,
     groups: HashMap<String, PluginGroup>,
     objects: HashMap<String, PluginMapObject>,
@@ -107,6 +119,19 @@ struct HostState {
     pending_context: HashMap<String, PluginEventContext>,
     publication_operations: HashMap<String, PublicationOperation>,
     presence: PresenceRegistry,
+    inbound_invites: HashMap<String, discovery::NearbyInviteRequest>,
+    nearby_devices: HashMap<String, discovery::NearbyDevice>,
+    ui_profile: Option<PluginUiProfile>,
+    location_status: Option<crate::platform::gps::LocationStatus>,
+    current_gps: Option<crate::platform::gps::GpsLocation>,
+    chats: Vec<PluginChatConversation>,
+    chats_initialized: bool,
+    last_chat_refresh: Option<Instant>,
+    notified_chat_messages: HashSet<String>,
+    network_monitor_sequence: Option<u64>,
+    managed_plugins: Vec<PluginManagedPlugin>,
+    hosted_managed_plugins: Option<Vec<PluginManagedPlugin>>,
+    plugin_management_checked_at: Option<Instant>,
 }
 
 pub struct PluginHost {
@@ -114,8 +139,12 @@ pub struct PluginHost {
     map_state: MapStateHandle,
     dispatcher: DispatcherHandle,
     network: Arc<NetworkBus>,
+    notifications: NotificationCenterHandle,
     publication_tx: crossbeam_channel::Sender<PublishUpdate>,
     publication_rx: crossbeam_channel::Receiver<PublishUpdate>,
+    local_discovery: AtomicBool,
+    default_group_protocol: Mutex<GroupProtocol>,
+    group_protocols: Mutex<GroupProtocolConfig>,
     state: Mutex<HostState>,
 }
 
@@ -127,17 +156,46 @@ impl PluginHost {
         network: Arc<NetworkBus>,
     ) -> Arc<Self> {
         let (publication_tx, publication_rx) = crossbeam_channel::unbounded();
+        let notifications = Arc::new(NotificationCenter::default());
         let host = Arc::new(Self {
             profile_store,
             map_state,
             dispatcher,
             network,
+            notifications,
             publication_tx,
             publication_rx,
+            local_discovery: AtomicBool::new(true),
+            default_group_protocol: Mutex::new(GroupProtocol::Mls),
+            group_protocols: Mutex::new(GroupProtocolConfig::default()),
             state: Mutex::new(HostState::default()),
         });
         host.refresh_observed_state();
         host
+    }
+
+    pub fn notifications(&self) -> NotificationCenterHandle {
+        self.notifications.clone()
+    }
+
+    pub fn set_local_discovery(&self, enabled: bool) {
+        self.local_discovery.store(enabled, Ordering::Release);
+    }
+
+    pub fn set_default_group_protocol(&self, protocol: GroupProtocol) {
+        *self.default_group_protocol.lock() = protocol;
+    }
+
+    pub fn default_group_protocol(&self) -> GroupProtocol {
+        *self.default_group_protocol.lock()
+    }
+
+    pub fn set_group_protocol_config(&self, config: GroupProtocolConfig) {
+        *self.group_protocols.lock() = config;
+    }
+
+    pub fn group_protocol_config(&self) -> GroupProtocolConfig {
+        *self.group_protocols.lock()
     }
 
     pub fn register_plugin(
@@ -164,7 +222,60 @@ impl PluginHost {
         plugin_id: impl Into<String>,
         capabilities: impl IntoIterator<Item = String>,
     ) {
-        self.register_plugin(plugin_id, capabilities, None);
+        let mut capabilities = capabilities
+            .into_iter()
+            .filter(|capability| capability::ALL.contains(&capability.as_str()))
+            .collect::<BTreeSet<_>>();
+        capabilities.insert(capability::WEB_UI.to_owned());
+        self.state.lock().policies.insert(
+            plugin_id.into(),
+            PluginPolicy {
+                capabilities,
+                token: None,
+            },
+        );
+    }
+
+    pub fn registered_plugins(&self) -> Vec<RegisteredPlugin> {
+        let state = self.state.lock();
+        let mut plugins = state
+            .policies
+            .iter()
+            .map(|(plugin_id, policy)| RegisteredPlugin {
+                plugin_id: plugin_id.clone(),
+                capabilities: policy.capabilities.iter().cloned().collect(),
+                enabled: !state.disabled.contains(plugin_id),
+                connected: state
+                    .sessions
+                    .values()
+                    .any(|session| &session.plugin_id == plugin_id),
+            })
+            .collect::<Vec<_>>();
+        plugins.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
+        plugins
+    }
+
+    pub fn set_hosted_managed_plugins(&self, plugins: Vec<PluginManagedPlugin>) {
+        self.state.lock().hosted_managed_plugins = Some(plugins);
+    }
+
+    pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        !self.state.lock().disabled.contains(plugin_id)
+    }
+
+    pub fn set_plugin_enabled(&self, plugin_id: &str, enabled: bool) {
+        {
+            let mut state = self.state.lock();
+            if enabled {
+                state.disabled.remove(plugin_id);
+            } else {
+                state.disabled.insert(plugin_id.to_owned());
+            }
+        }
+        if !enabled {
+            log::info!("disabling plugin {plugin_id}; dropping its sessions");
+            self.disconnect_plugin_sessions(plugin_id);
+        }
     }
 
     pub fn handle_json(&self, bytes: &[u8]) -> Vec<u8> {
@@ -273,21 +384,247 @@ impl PluginHost {
     }
 
     pub(crate) fn refresh_observed_state(&self) {
+        self.refresh_ui_profile();
+        self.refresh_location_status();
         self.refresh_groups();
         self.refresh_map_objects();
+        self.refresh_chats();
+        self.refresh_network_monitor();
+        self.refresh_plugin_management();
+    }
+
+    pub(crate) fn refresh_chats(&self) {
+        if !self.has_web_ui_session() {
+            let mut state = self.state.lock();
+            if state
+                .last_chat_refresh
+                .is_some_and(|last| last.elapsed() < Duration::from_millis(500))
+            {
+                return;
+            }
+            state.last_chat_refresh = Some(Instant::now());
+        }
+        let current = self.chat_snapshot();
+        let changed = {
+            let mut state = self.state.lock();
+            let changed = state.chats != current;
+            state.chats.clone_from(&current);
+            let should_publish = state.chats_initialized && changed;
+            state.chats_initialized = true;
+            should_publish
+        };
+        if changed {
+            self.publish(PluginEvent::ChatUpdated { chats: current });
+        }
+    }
+
+    pub(crate) fn refresh_network_monitor(&self) {
+        if !self.has_web_ui_session() {
+            return;
+        }
+        let snapshot = self.network.monitor().wire_snapshot();
+        let Some(last_sequence) = snapshot.events.last().map(|event| event.sequence) else {
+            return;
+        };
+        let previous = {
+            let mut state = self.state.lock();
+            let previous = state.network_monitor_sequence;
+            state.network_monitor_sequence = Some(last_sequence);
+            previous
+        };
+        for event in snapshot
+            .events
+            .into_iter()
+            .filter(|event| previous.is_none_or(|previous| event.sequence > previous))
+        {
+            self.publish(PluginEvent::NetworkMonitorEvent {
+                event,
+                totals: snapshot.totals,
+            });
+        }
+    }
+
+    pub(crate) fn refresh_plugin_management(&self) {
+        self.refresh_plugin_management_inner(false);
+    }
+
+    pub(crate) fn refresh_plugin_management_now(&self) {
+        self.refresh_plugin_management_inner(true);
+    }
+
+    fn refresh_plugin_management_inner(&self, force: bool) {
+        if !self.has_web_ui_session() {
+            return;
+        }
+        {
+            let mut state = self.state.lock();
+            if !force
+                && state
+                    .plugin_management_checked_at
+                    .is_some_and(|checked| checked.elapsed() < Duration::from_secs(1))
+            {
+                return;
+            }
+            state.plugin_management_checked_at = Some(Instant::now());
+        }
+        let current = self.managed_plugins();
+        let changed = {
+            let mut state = self.state.lock();
+            let changed = state.managed_plugins != current;
+            state.managed_plugins.clone_from(&current);
+            changed
+        };
+        if changed {
+            self.publish(PluginEvent::PluginManagementUpdated { plugins: current });
+        }
+    }
+
+    fn has_web_ui_session(&self) -> bool {
+        self.state
+            .lock()
+            .sessions
+            .values()
+            .any(|session| session.capabilities.contains(capability::WEB_UI))
+    }
+
+    fn refresh_ui_profile(&self) {
+        let profile = self.profile_store.profile();
+        let profile = profile.read();
+        let mut settings = profile.settings.clone();
+        settings.apply_platform_location_capabilities();
+        let current = PluginUiProfile {
+            device_id: profile.identity.uid.clone(),
+            callsign: profile.identity.callsign.clone(),
+            settings,
+            map_camera: profile.map_camera,
+        };
+        drop(profile);
+        let changed = {
+            let mut state = self.state.lock();
+            let changed = state.ui_profile.as_ref() != Some(&current);
+            state.ui_profile = Some(current.clone());
+            changed
+        };
+        if changed {
+            self.publish(PluginEvent::UiProfileUpdated { profile: current });
+        }
+    }
+
+    fn refresh_location_status(&self) {
+        if !self.has_web_ui_session() {
+            return;
+        }
+        let (status, current_gps) = {
+            let map_state = self.map_state.read();
+            (
+                map_state.location_status.read().clone(),
+                map_state.current_gps.read().clone(),
+            )
+        };
+        let changed = {
+            let mut state = self.state.lock();
+            let changed =
+                state.location_status.as_ref() != Some(&status) || state.current_gps != current_gps;
+            state.location_status = Some(status.clone());
+            state.current_gps.clone_from(&current_gps);
+            changed
+        };
+        if changed {
+            self.publish(PluginEvent::LocationUpdated {
+                status,
+                current_gps,
+            });
+        }
     }
 
     pub(crate) fn maintain(&self) {
         self.refresh_publications();
+        self.refresh_inbound_invites();
+        self.refresh_nearby_devices();
         let now = time::now_ts().seconds.max(0) as u64;
         #[cfg(not(test))]
-        {
+        if self.local_discovery.load(Ordering::Acquire) {
             let profile = self.profile_store.profile();
             let profile = profile.read();
-            discovery::maintain_local(&profile.identity, &profile.groups, now);
+            let manual_location = self
+                .map_state
+                .read()
+                .current_gps
+                .read()
+                .as_ref()
+                .is_some_and(|gps| gps.origin == crate::platform::gps::GpsOrigin::Manual);
+            discovery::maintain_local(
+                &profile.identity,
+                &profile.groups,
+                profile.settings.location_enabled || manual_location,
+                now,
+            );
         }
         for request in discovery::retry_key_package_requests(now) {
             discovery::publish_packet(Body::KeyPackageRequest(request));
+        }
+    }
+
+    fn refresh_nearby_devices(&self) {
+        let now = time::now_ts().seconds.max(0) as u64;
+        let current = discovery::visible(now)
+            .into_iter()
+            .map(|device| (device.discovery_id.clone(), device))
+            .collect::<HashMap<_, _>>();
+        let events = {
+            let mut state = self.state.lock();
+            let mut events = current
+                .iter()
+                .filter(|(id, device)| state.nearby_devices.get(*id) != Some(*device))
+                .map(|(_, device)| PluginEvent::NearbyDeviceUpdated {
+                    device: device.clone(),
+                })
+                .collect::<Vec<_>>();
+            events.extend(
+                state
+                    .nearby_devices
+                    .keys()
+                    .filter(|id| !current.contains_key(*id))
+                    .map(|discovery_id| PluginEvent::NearbyDeviceRemoved {
+                        discovery_id: discovery_id.clone(),
+                    }),
+            );
+            state.nearby_devices = current;
+            events
+        };
+        for event in events {
+            self.publish(event);
+        }
+    }
+
+    fn refresh_inbound_invites(&self) {
+        let current = discovery::pending_inbound_invites()
+            .into_iter()
+            .map(|invite| (invite.request_id.clone(), invite))
+            .collect::<HashMap<_, _>>();
+        let events = {
+            let mut state = self.state.lock();
+            let mut events = current
+                .iter()
+                .filter(|(id, invite)| state.inbound_invites.get(*id) != Some(*invite))
+                .map(|(_, invite)| PluginEvent::NearbyInviteUpdated {
+                    invite: invite.clone(),
+                })
+                .collect::<Vec<_>>();
+            events.extend(
+                state
+                    .inbound_invites
+                    .keys()
+                    .filter(|id| !current.contains_key(*id))
+                    .map(|request_id| PluginEvent::NearbyInviteRemoved {
+                        request_id: request_id.clone(),
+                    }),
+            );
+            state.inbound_invites = current;
+            events
+        };
+        for event in events {
+            self.publish(event);
         }
     }
 
@@ -355,6 +692,12 @@ impl PluginHost {
                     "plugin is not registered with the host",
                 )
             })?;
+        if self.state.lock().disabled.contains(&plugin_id) {
+            return Err(plugin_error(
+                "pluginDisabled",
+                "plugin is disabled on this device",
+            ));
+        }
         if policy.token.is_some() && policy.token != token {
             return Err(plugin_error(
                 "authenticationFailed",
@@ -450,7 +793,12 @@ impl PluginHost {
                     .then(|| state.objects.values().cloned().collect::<Vec<_>>())
                     .filter(|_| map_objects);
                 let cursor = state.cursor;
-                let session = state.sessions.get_mut(&session_id).unwrap();
+                let Some(session) = state.sessions.get_mut(&session_id) else {
+                    return Err(plugin_error(
+                        "sessionNotFound",
+                        "plugin session does not exist",
+                    ));
+                };
                 session.groups = groups;
                 session.map_objects = map_objects;
                 if network && session.network_events.is_none() {
@@ -472,9 +820,50 @@ impl PluginHost {
                     map_objects: snapshot_objects,
                 }
             }
+            PluginCommand::GetUiSnapshot => self.ui_snapshot(&capabilities)?,
+            PluginCommand::UpdateUiProfile {
+                callsign,
+                settings,
+                map_camera,
+            } => self.update_ui_profile(&capabilities, callsign, settings, map_camera)?,
+            PluginCommand::CreateGroupWithMembers {
+                name,
+                device_ids,
+                protocol,
+            } => self.create_group_with_members(
+                &plugin_id,
+                request_id,
+                &capabilities,
+                name,
+                device_ids,
+                protocol,
+            )?,
+            PluginCommand::InviteGroupMember { id, device_id } => {
+                self.invite_group_member(&capabilities, id, device_id)?
+            }
+            PluginCommand::DecideNearbyInvite {
+                invite_request_id,
+                accepted,
+            } => self.decide_nearby_invite(&capabilities, invite_request_id, accepted)?,
+            PluginCommand::SendChatMessage { to_uid, text } => {
+                self.send_chat_message(&capabilities, to_uid, text)?
+            }
+            PluginCommand::ClearLocalMapObjects => self.clear_local_map_objects(&capabilities)?,
+            PluginCommand::ClearNetworkMonitor => self.clear_network_monitor(&capabilities)?,
+            PluginCommand::RefreshManagedPlugins => {
+                require(&capabilities, capability::WEB_UI)?;
+                self.refresh_plugin_management_now();
+                PluginResult::Accepted
+            }
+            PluginCommand::SetManagedPluginEnabled { plugin_id, enabled } => {
+                self.set_managed_plugin_enabled(&capabilities, plugin_id, enabled)?
+            }
+            PluginCommand::UninstallManagedPlugin { plugin_id } => {
+                self.uninstall_managed_plugin(&capabilities, plugin_id)?
+            }
             PluginCommand::ListGroups => self.list_groups(&capabilities)?,
-            PluginCommand::CreateGroup { name } => {
-                self.create_group(&plugin_id, request_id, &capabilities, name)?
+            PluginCommand::CreateGroup { name, protocol } => {
+                self.create_group(&plugin_id, request_id, &capabilities, name, protocol)?
             }
             PluginCommand::UpdateGroup {
                 id,
@@ -520,6 +909,9 @@ impl PluginHost {
                 device_id,
                 role,
             )?,
+            PluginCommand::DispatchGps { location } => {
+                self.dispatch_gps(&capabilities, location)?
+            }
             PluginCommand::ListNearbyDevices => self.list_nearby_devices(&capabilities)?,
             PluginCommand::AnnounceNearbyDevice { device } => {
                 self.announce_nearby_device(&capabilities, device)?
@@ -538,7 +930,21 @@ impl PluginHost {
                         "nearby invite owner signature is invalid",
                     ));
                 }
+                let invite_id = request.invite_id.clone();
                 discovery::stage_inbound_invite(request);
+                if let Some((group_id, accepted)) = discovery::resolved_invite_decision(
+                    &invite_id,
+                    time::now_ts().seconds.max(0) as u64,
+                ) {
+                    let identity = self.profile_store.profile().read().identity.clone();
+                    discovery::publish_invite_decision(
+                        &identity,
+                        &invite_id,
+                        group_id,
+                        accepted,
+                        time::now_ts().seconds.max(0) as u64,
+                    );
+                }
                 PluginResult::Accepted
             }
             PluginCommand::ListGroupPresence { id } => {
@@ -595,6 +1001,15 @@ impl PluginHost {
                     data_base64: BASE64.encode(ack),
                 }
             }
+            PluginCommand::ReportReplayStatus {
+                active,
+                scanned,
+                total,
+            } => {
+                require(&capabilities, capability::NETWORK_TRANSPORT)?;
+                self.network.report_replay_status(active, scanned, total);
+                PluginResult::Accepted
+            }
             PluginCommand::Heartbeat => PluginResult::Heartbeat {
                 server_time: now_seconds(),
             },
@@ -643,6 +1058,29 @@ impl PluginHost {
             self.dispatcher
                 .dispatch_feature(FeatureInput::Remove { uid: id });
         }
+    }
+
+    fn dispatch_gps(
+        &self,
+        capabilities: &BTreeSet<String>,
+        location: crate::platform::gps::GpsLocation,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::LOCATION_WRITE)?;
+        if capabilities.contains(capability::WEB_UI) {
+            let profile = self.profile_store.profile();
+            let profile = profile.read();
+            let browser_source_allowed = profile.settings.location_mode == LocationMode::WebNetwork;
+            if !profile.settings.location_enabled || !browser_source_allowed {
+                return Ok(PluginResult::Accepted);
+            }
+        }
+        if !self.dispatcher.dispatch_gps(location) {
+            return Err(plugin_error(
+                "invalidLocation",
+                "the reported location was rejected",
+            ));
+        }
+        Ok(PluginResult::Accepted)
     }
 
     pub fn disconnect_plugin(&self, plugin_id: &str) {

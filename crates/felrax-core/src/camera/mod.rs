@@ -42,16 +42,23 @@ static PREVIEW_NAL_TX: Mutex<Option<crossbeam_channel::Sender<Vec<u8>>>> = Mutex
 
 pub fn start_preview() -> crossbeam_channel::Receiver<Vec<u8>> {
     let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(120);
-    *PREVIEW_NAL_TX.lock().unwrap() = Some(tx);
+    *PREVIEW_NAL_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tx);
     rx
 }
 
 pub fn stop_preview() {
-    *PREVIEW_NAL_TX.lock().unwrap() = None;
+    *PREVIEW_NAL_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
 pub fn push_preview_nal(nal: Vec<u8>) {
-    if let Some(ref tx) = *PREVIEW_NAL_TX.lock().unwrap() {
+    if let Some(ref tx) = *PREVIEW_NAL_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    {
         let mut pkt = Vec::with_capacity(4 + nal.len());
         pkt.extend_from_slice(&(nal.len() as u32).to_be_bytes());
         pkt.extend_from_slice(&nal);

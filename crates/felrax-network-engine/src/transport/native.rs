@@ -1,0 +1,778 @@
+use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
+use crate::proto::message::{
+    Envelope, FetchPage, FetchRequest, ReplayCache, envelope, felrax_bus_client::FelraxBusClient,
+};
+use anyhow::{Context, Result};
+use prost::Message as _;
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::mpsc;
+use tokio::sync::watch;
+use tokio::time::sleep;
+use tokio_stream::wrappers::ReceiverStream;
+use tonic::transport::{Channel, Endpoint};
+
+const FETCH_PAGE_SIZE: u32 = 1_000;
+const FETCH_MAX_BYTES: u32 = 256 * 1024;
+const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
+const PRESENCE_GROUPS_PER_PACKET: usize = 16;
+
+pub struct HistorySync {
+    pub cached_replay: Vec<Envelope>,
+    pub replay: Vec<Envelope>,
+    pub cache: ReplayCache,
+    pub scanned: usize,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReplayCacheStore {
+    path: PathBuf,
+}
+
+impl ReplayCacheStore {
+    pub fn at(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    pub fn load(&self) -> Option<ReplayCache> {
+        let bytes = std::fs::read(&self.path).ok()?;
+        let mut cache = ReplayCache::decode(bytes.as_slice()).ok()?;
+        if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
+            log::info!(
+                "resetting discovery replay snapshot schema={} expected={}",
+                cache.discovery_schema_version,
+                DISCOVERY_CACHE_SCHEMA_VERSION
+            );
+            cache.snapshot.clear();
+            cache.discovery_schema_version = DISCOVERY_CACHE_SCHEMA_VERSION;
+        }
+        Some(cache)
+    }
+
+    pub fn save(&self, cache: &ReplayCache) {
+        if let Some(parent) = self.path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                log::warn!("failed to create replay cache directory: {error}");
+                return;
+            }
+        }
+        let temp = self.path.with_extension("tmp");
+        if let Err(error) = std::fs::write(&temp, cache.encode_to_vec()) {
+            log::warn!("failed to write replay cache: {error}");
+            return;
+        }
+        if self.path.exists() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+        if let Err(error) = std::fs::rename(&temp, &self.path) {
+            log::warn!("failed to install replay cache: {error}");
+        }
+    }
+}
+
+pub fn default_replay_cache_store() -> Option<ReplayCacheStore> {
+    if let Some(directory) = std::env::var_os("FELRAX_PLUGIN_CACHE_DIR") {
+        return Some(ReplayCacheStore::at(
+            PathBuf::from(directory).join("map-replay.pb"),
+        ));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|path| {
+                ReplayCacheStore::at(
+                    path.join("Felrax")
+                        .join("network-plugin")
+                        .join("map-replay.pb"),
+                )
+            });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|path| path.join(".local").join("share"))
+            })
+            .map(|path| {
+                ReplayCacheStore::at(
+                    path.join("felrax")
+                        .join("network-plugin")
+                        .join("map-replay.pb"),
+                )
+            })
+    }
+}
+
+pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
+    let mut seen = HashSet::new();
+    envelopes
+        .into_iter()
+        .filter(|envelope| seen.insert(envelope.encode_to_vec()))
+        .collect()
+}
+
+pub async fn sync_history<F>(
+    addr: &str,
+    cached: Option<ReplayCache>,
+    mut on_progress: F,
+) -> Result<HistorySync>
+where
+    F: FnMut(usize, u64) + Send,
+{
+    let channel = configured_endpoint(format!("http://{addr}"))?
+        .connect()
+        .await
+        .context("failed to connect for fetch")?;
+    let mut client = FelraxBusClient::new(channel);
+
+    if let Some(cache) = cached {
+        let cached_replay = compact_discovery(cache.snapshot);
+        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay);
+        let first = fetch_page(&mut client, cache.cursor, 0, false).await?;
+        if first.store_id == cache.store_id {
+            let mut replay = Vec::new();
+            let mut replay_seen = HashSet::new();
+            let mut scanned = 0;
+            let mut after = cache.cursor;
+            let high_watermark = first.high_watermark;
+            let total = high_watermark.saturating_sub(cache.cursor);
+            let mut page = first;
+            loop {
+                scanned += page.items.len();
+                on_progress(scanned, total);
+                for envelope in history_replay(&page) {
+                    if is_discovery(&envelope) {
+                        discovery_snapshot.push(envelope);
+                    } else if replay_seen.insert(envelope.encode_to_vec()) {
+                        replay.push(envelope);
+                    }
+                }
+                let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+                if page.has_more && next_after == after {
+                    return Err(anyhow::anyhow!(
+                        "history fetch made no cursor progress at {}",
+                        after
+                    ));
+                }
+                after = next_after;
+                if !page.has_more {
+                    break;
+                }
+                page =
+                    fetch_page(&mut client, after, high_watermark.saturating_add(1), false).await?;
+            }
+            let snapshot = discovery_snapshot.into_vec();
+            return Ok(HistorySync {
+                cached_replay: snapshot.clone(),
+                replay,
+                cache: ReplayCache {
+                    store_id: page.store_id,
+                    cursor: high_watermark,
+                    snapshot,
+                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                },
+                scanned,
+                total,
+            });
+        }
+        log::info!("server store changed; rebuilding replay cache");
+    }
+
+    let mut after = 0;
+    let mut replay = Vec::new();
+    let mut scanned = 0;
+    let mut store_id = String::new();
+    let mut high_watermark = 0;
+    let mut discovery_snapshot = DiscoverySnapshot::default();
+    let mut replay_seen = HashSet::new();
+    loop {
+        let page = fetch_page(&mut client, after, 0, false).await?;
+        if store_id.is_empty() {
+            store_id = page.store_id.clone();
+            high_watermark = page.high_watermark;
+        }
+        scanned += page.items.len();
+        on_progress(scanned, high_watermark);
+        for envelope in history_replay(&page) {
+            if is_discovery(&envelope) {
+                discovery_snapshot.push(envelope);
+            } else if replay_seen.insert(envelope.encode_to_vec()) {
+                replay.push(envelope);
+            }
+        }
+        let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+        if page.has_more && next_after == after {
+            return Err(anyhow::anyhow!(
+                "history fetch made no cursor progress at {}",
+                after
+            ));
+        }
+        after = next_after;
+        if !page.has_more {
+            break;
+        }
+    }
+    let snapshot = discovery_snapshot.into_vec();
+    Ok(HistorySync {
+        cached_replay: snapshot.clone(),
+        replay,
+        cache: ReplayCache {
+            store_id,
+            cursor: high_watermark,
+            snapshot,
+            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+        },
+        scanned,
+        total: high_watermark,
+    })
+}
+
+fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
+    page.items.iter().filter_map(|item| {
+        item.envelope
+            .clone()
+            .filter(|envelope| match envelope.body.as_ref() {
+                Some(
+                    envelope::Body::Mls(_)
+                    | envelope::Body::StaticGroup(_)
+                    | envelope::Body::Transport(_),
+                ) => true,
+                Some(envelope::Body::Discovery(_)) => {
+                    !discovery_snapshot_keys(envelope, unix_seconds()).is_empty()
+                }
+                _ => false,
+            })
+    })
+}
+
+fn is_discovery(envelope: &Envelope) -> bool {
+    matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_)))
+}
+
+fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
+    let mut snapshot = DiscoverySnapshot::default();
+    for envelope in envelopes {
+        snapshot.push(envelope);
+    }
+    snapshot.into_vec()
+}
+
+struct DiscoverySnapshot {
+    positions: HashMap<String, usize>,
+    entries: Vec<DiscoverySnapshotEntry>,
+}
+
+struct DiscoverySnapshotEntry {
+    envelope: Envelope,
+    active_keys: usize,
+}
+
+impl Default for DiscoverySnapshot {
+    fn default() -> Self {
+        Self {
+            positions: HashMap::new(),
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl FromIterator<Envelope> for DiscoverySnapshot {
+    fn from_iter<T: IntoIterator<Item = Envelope>>(iter: T) -> Self {
+        let mut snapshot = Self::default();
+        for envelope in iter {
+            snapshot.push(envelope);
+        }
+        snapshot
+    }
+}
+
+impl DiscoverySnapshot {
+    fn from(envelopes: impl IntoIterator<Item = Envelope>) -> Self {
+        envelopes.into_iter().collect()
+    }
+
+    fn push(&mut self, envelope: Envelope) {
+        let keys = discovery_snapshot_keys(&envelope, unix_seconds());
+        if keys.is_empty() {
+            return;
+        }
+        let index = self.entries.len();
+        let mut active_keys = 0;
+        for key in keys {
+            if let Some(previous) = self.positions.insert(key, index) {
+                self.entries[previous].active_keys =
+                    self.entries[previous].active_keys.saturating_sub(1);
+            }
+            active_keys += 1;
+        }
+        self.entries.push(DiscoverySnapshotEntry {
+            envelope,
+            active_keys,
+        });
+    }
+
+    fn into_vec(self) -> Vec<Envelope> {
+        self.entries
+            .into_iter()
+            .filter_map(|entry| (entry.active_keys != 0).then_some(entry.envelope))
+            .collect()
+    }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
+    let Some(envelope::Body::Discovery(payload)) = envelope.body.as_ref() else {
+        return Vec::new();
+    };
+    let Ok(packet) = DiscoveryPacket::decode(payload.packet.as_slice()) else {
+        return Vec::new();
+    };
+    match packet.body {
+        Some(discovery_packet::Body::Announcement(value)) if value.expires_at >= now => {
+            vec![format!(
+                "announcement:{}",
+                binary_id(&value.signing_public_key)
+            )]
+        }
+        Some(discovery_packet::Body::Presence(value))
+            if value.expires_at >= now
+                && !value.group_ids.is_empty()
+                && value.group_ids.len() <= PRESENCE_GROUPS_PER_PACKET
+                && value.group_ids.iter().all(|group_id| {
+                    group_id.len() == 16 && group_id.iter().any(|byte| *byte != 0)
+                })
+                && value.group_ids.windows(2).all(|pair| pair[0] < pair[1]) =>
+        {
+            value
+                .group_ids
+                .iter()
+                .map(|group_id| {
+                    format!(
+                        "presence:{}:{}",
+                        binary_id(group_id),
+                        binary_id(&value.member_id)
+                    )
+                })
+                .collect()
+        }
+        Some(discovery_packet::Body::Invite(value))
+            if value.invite_id.len() == 16 && value.expires_at >= now =>
+        {
+            vec![format!("invite:{}", binary_id(&value.invite_id))]
+        }
+        Some(discovery_packet::Body::KeyPackageRequest(value)) if value.expires_at >= now => {
+            vec![format!(
+                "key-package-request:{}",
+                binary_id(&value.request_id)
+            )]
+        }
+        Some(discovery_packet::Body::KeyPackageResponse(value)) if value.expires_at >= now => {
+            vec![format!(
+                "key-package-response:{}",
+                binary_id(&value.request_id)
+            )]
+        }
+        Some(discovery_packet::Body::InviteDecision(value)) if value.expires_at >= now => {
+            vec![format!(
+                "invite-decision:{}:{}",
+                binary_id(&value.invite_id),
+                binary_id(&value.signing_public_key)
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn binary_id(bytes: &[u8]) -> String {
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(result, "{byte:02x}");
+    }
+    result
+}
+
+async fn fetch_page(
+    client: &mut FelraxBusClient<Channel>,
+    after_cursor: u64,
+    before_cursor: u64,
+    newest_first: bool,
+) -> Result<FetchPage> {
+    Ok(client
+        .fetch(tonic::Request::new(FetchRequest {
+            after_cursor,
+            before_cursor,
+            limit: FETCH_PAGE_SIZE,
+            newest_first,
+            max_bytes: FETCH_MAX_BYTES,
+        }))
+        .await?
+        .into_inner())
+}
+
+pub async fn fetch_history_page(addr: &str, request: FetchRequest) -> Result<FetchPage> {
+    let channel = configured_endpoint(format!("http://{addr}"))?
+        .connect()
+        .await
+        .context("failed to connect for fetch")?;
+    let mut client = FelraxBusClient::new(channel);
+    Ok(client
+        .fetch(tonic::Request::new(request))
+        .await?
+        .into_inner())
+}
+
+pub struct TransportClient {
+    tx: mpsc::Sender<Envelope>,
+    shutdown: watch::Sender<bool>,
+}
+
+impl TransportClient {
+    pub const fn capabilities() -> crate::transport::TransportCapabilities {
+        crate::transport::TransportCapabilities::history_stream()
+    }
+
+    pub async fn start<F, G, H>(
+        addr: &str,
+        on_event: F,
+        on_connected: G,
+        on_disconnected: H,
+    ) -> Result<Arc<Self>>
+    where
+        F: Fn(Envelope) + Send + Sync + 'static,
+        G: Fn(u64) + Send + Sync + 'static,
+        H: Fn(u64) + Send + Sync + 'static,
+    {
+        let (tx, mut rx) = mpsc::channel::<Envelope>(4_096);
+        let (shutdown, mut shutdown_rx) = watch::channel(false);
+        let on_event = Arc::new(on_event);
+        let on_connected = Arc::new(on_connected);
+        let on_disconnected = Arc::new(on_disconnected);
+        let addr = addr.to_owned();
+        tokio::spawn({
+            let on_event = on_event.clone();
+            let on_connected = on_connected.clone();
+            let on_disconnected = on_disconnected.clone();
+            async move {
+                let mut pending = None;
+                let mut reconnect_delay = Duration::from_millis(250);
+                let mut generation = 0_u64;
+                loop {
+                    if *shutdown_rx.borrow() {
+                        return;
+                    }
+                    let channel = match connect_with_retry(&addr, Duration::from_secs(10)).await {
+                        Ok(channel) => channel,
+                        Err(error) => {
+                            log::error!(
+                                "grpc connection failed: {error:#}; retrying in {reconnect_delay:?}"
+                            );
+                            sleep(reconnect_delay).await;
+                            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
+                            continue;
+                        }
+                    };
+                    let mut client = FelraxBusClient::new(channel);
+                    let (stream_tx, stream_rx) = mpsc::channel::<Envelope>(128);
+                    let mut response = match client
+                        .stream(tonic::Request::new(ReceiverStream::new(stream_rx)))
+                        .await
+                    {
+                        Ok(response) => response.into_inner(),
+                        Err(error) => {
+                            log::error!("grpc stream setup failed: {error:#}");
+                            sleep(reconnect_delay).await;
+                            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
+                            continue;
+                        }
+                    };
+                    log::info!("grpc stream established");
+                    generation = generation.saturating_add(1);
+                    on_connected(generation);
+                    reconnect_delay = Duration::from_millis(250);
+                    if let Some(envelope) = pending.take() {
+                        if let Err(error) = stream_tx.send(envelope).await {
+                            pending = Some(error.0);
+                            continue;
+                        }
+                    }
+                    loop {
+                        tokio::select! {
+                            changed = shutdown_rx.changed() => {
+                                if changed.is_ok() && *shutdown_rx.borrow() {
+                                    return;
+                                }
+                            }
+                            outbound = rx.recv() => {
+                                let Some(envelope) = outbound else { return; };
+                                if let Err(error) = stream_tx.send(envelope).await {
+                                    pending = Some(error.0);
+                                    break;
+                                }
+                            }
+                            inbound = response.message() => match inbound {
+                                Ok(Some(envelope)) => on_event(envelope),
+                                Ok(None) => {
+                                    log::warn!("grpc stream ended by server; reconnecting");
+                                    on_disconnected(generation);
+                                    break;
+                                }
+                                Err(error) => {
+                                    log::warn!("grpc stream receive failed: {error:#}; reconnecting");
+                                    on_disconnected(generation);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    sleep(reconnect_delay).await;
+                }
+            }
+        });
+        Ok(Arc::new(Self { tx, shutdown }))
+    }
+
+    pub async fn send(&self, envelope: Envelope) {
+        let _ = self.tx.send(envelope).await;
+    }
+
+    pub fn try_send(&self, envelope: Envelope) -> Result<(), Envelope> {
+        self.tx
+            .try_send(envelope)
+            .map_err(|error| error.into_inner())
+    }
+
+    pub fn stop(&self) {
+        let _ = self.shutdown.send(true);
+    }
+}
+
+async fn connect_with_retry(addr: &str, timeout: Duration) -> Result<Channel> {
+    let url = format!("http://{addr}");
+    let started = std::time::Instant::now();
+    let mut last_error = None;
+    while started.elapsed() < timeout {
+        match configured_endpoint(url.clone())?.connect().await {
+            Ok(channel) => return Ok(channel),
+            Err(error) => {
+                last_error = Some(error);
+                sleep(Duration::from_millis(500)).await;
+            }
+        }
+    }
+    Err(last_error
+        .map(|error| anyhow::anyhow!("grpc connection timeout: {error:#}"))
+        .unwrap_or_else(|| anyhow::anyhow!("grpc connection timeout")))
+}
+
+fn configured_endpoint(url: String) -> Result<Endpoint> {
+    Ok(Channel::from_shared(url)
+        .context("invalid grpc url")?
+        .tcp_keepalive(Some(Duration::from_secs(30)))
+        .http2_keep_alive_interval(Duration::from_secs(30))
+        .keep_alive_timeout(Duration::from_secs(10))
+        .keep_alive_while_idle(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::{
+        discovery::{DeviceAnnouncement, GroupPresence},
+        message::{DiscoveryPayload, MlsMessageKind, MlsPayload, Version},
+    };
+
+    #[test]
+    fn replay_preserves_mls_ratchet_order() {
+        let envelopes = (0_u64..450).map(|index| Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: format!("history-{index}").into_bytes(),
+            group_id: vec![7; 16],
+            body: Some(envelope::Body::Mls(MlsPayload {
+                kind: MlsMessageKind::MlsApplication as i32,
+                epoch: 1,
+                message: index.to_le_bytes().to_vec(),
+            })),
+        });
+        let ordered = ordered_replay(envelopes);
+        assert_eq!(ordered.len(), 450);
+        assert_eq!(ordered[0].transport_uid, b"history-0");
+        assert_eq!(ordered[449].transport_uid, b"history-449");
+    }
+
+    #[test]
+    fn replay_deduplicates_exact_echoes_without_dropping_distinct_messages() {
+        let envelope = Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: b"same-id".to_vec(),
+            group_id: vec![7; 16],
+            body: Some(envelope::Body::Mls(MlsPayload {
+                kind: MlsMessageKind::MlsApplication as i32,
+                epoch: 1,
+                message: vec![1, 2, 3],
+            })),
+        };
+        let mut distinct = envelope.clone();
+        if let Some(envelope::Body::Mls(payload)) = distinct.body.as_mut() {
+            payload.message = vec![4, 5, 6];
+        }
+
+        let replay = ordered_replay([envelope.clone(), envelope, distinct]);
+        assert_eq!(replay.len(), 2);
+        let messages: Vec<_> = replay
+            .iter()
+            .filter_map(|envelope| match envelope.body.as_ref() {
+                Some(envelope::Body::Mls(payload)) => Some(payload.message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages, vec![vec![1, 2, 3], vec![4, 5, 6]]);
+    }
+
+    #[test]
+    fn discovery_snapshot_keeps_latest_live_announcement_per_device() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let announcement = |transport_uid: u8, name: &str, expires_at: u64| {
+            let packet = DiscoveryPacket {
+                version: 1,
+                body: Some(discovery_packet::Body::Announcement(DeviceAnnouncement {
+                    discovery_id: vec![transport_uid; 16],
+                    display_name: name.to_owned(),
+                    signing_public_key: vec![1; 32],
+                    encryption_public_key: vec![2; 32],
+                    capability_flags: 1,
+                    expires_at,
+                    signature: vec![3; 64],
+                })),
+            };
+            Envelope {
+                version: Version::Version1 as i32,
+                transport_uid: vec![transport_uid; 16],
+                group_id: vec![0; 16],
+                body: Some(envelope::Body::Discovery(DiscoveryPayload {
+                    packet: packet.encode_to_vec(),
+                })),
+            }
+        };
+
+        let snapshot = compact_discovery([
+            announcement(1, "old", now + 300),
+            announcement(2, "latest", now + 600),
+            announcement(3, "expired", now.saturating_sub(1)),
+        ]);
+
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].transport_uid, vec![2; 16]);
+    }
+
+    #[test]
+    fn discovery_snapshot_compacts_overlapping_presence_batches_per_group() {
+        let now = unix_seconds();
+        let presence = |transport_uid: u8, group_ids: &[u8]| {
+            let packet = DiscoveryPacket {
+                version: 1,
+                body: Some(discovery_packet::Body::Presence(GroupPresence {
+                    group_ids: group_ids
+                        .iter()
+                        .map(|group_id| vec![*group_id; 16])
+                        .collect(),
+                    member_id: vec![9; 8],
+                    observed_at: now,
+                    expires_at: now + 600,
+                    signature: vec![3; 64],
+                })),
+            };
+            Envelope {
+                version: Version::Version1 as i32,
+                transport_uid: vec![transport_uid; 8],
+                group_id: Vec::new(),
+                body: Some(envelope::Body::Discovery(DiscoveryPayload {
+                    packet: packet.encode_to_vec(),
+                })),
+            }
+        };
+
+        let compact = compact_discovery([
+            presence(1, &[1, 2]),
+            presence(2, &[2, 3]),
+            presence(3, &[1]),
+        ]);
+        assert_eq!(compact.len(), 2);
+        assert_eq!(compact[0].transport_uid, vec![2; 8]);
+        assert_eq!(compact[1].transport_uid, vec![3; 8]);
+
+        let compact = compact_discovery([
+            presence(1, &[1, 2]),
+            presence(2, &[2, 3]),
+            presence(4, &[1, 2, 3]),
+        ]);
+        assert_eq!(compact.len(), 1);
+        assert_eq!(compact[0].transport_uid, vec![4; 8]);
+    }
+
+    #[test]
+    fn discovery_snapshot_drops_packets_from_an_incompatible_schema() {
+        let envelope = Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: vec![1; 8],
+            group_id: Vec::new(),
+            body: Some(envelope::Body::Discovery(DiscoveryPayload {
+                packet: vec![8, 1, 82, 1, 63],
+            })),
+        };
+
+        assert!(compact_discovery([envelope]).is_empty());
+    }
+
+    #[test]
+    fn replay_cache_store_keeps_cursor_but_resets_an_incompatible_discovery_snapshot() {
+        let path = std::env::temp_dir().join(format!(
+            "felrax-replay-cache-{}-{}.pb",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = ReplayCacheStore::at(path.clone());
+        std::fs::write(
+            &path,
+            ReplayCache {
+                store_id: "store".to_owned(),
+                cursor: 1,
+                snapshot: Vec::new(),
+                discovery_schema_version: 0,
+            }
+            .encode_to_vec(),
+        )
+        .unwrap();
+
+        let cache = store.load().unwrap();
+        assert_eq!(cache.store_id, "store");
+        assert_eq!(cache.cursor, 1);
+        assert!(cache.snapshot.is_empty());
+        assert_eq!(
+            cache.discovery_schema_version,
+            DISCOVERY_CACHE_SCHEMA_VERSION
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+}

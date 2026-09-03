@@ -104,8 +104,10 @@ impl TemplateScene {
 fn root() -> &'static TemplateRoot {
     static ROOT: OnceLock<TemplateRoot> = OnceLock::new();
     ROOT.get_or_init(|| {
-        let mut root: TemplateRoot =
-            serde_json::from_str(TEMPLATE_JSON).expect("embedded tactical graphic templates");
+        let Ok(mut root) = serde_json::from_str::<TemplateRoot>(TEMPLATE_JSON) else {
+            log::error!("embedded tactical graphic templates are invalid");
+            return TemplateRoot { scenes: Vec::new() };
+        };
         for scene in &mut root.scenes {
             scene.code = format!("TG:{}", scene.name);
         }
@@ -358,7 +360,9 @@ fn trim_line_end(points: &[(f64, f64)], distance_to_trim: f64) -> Vec<(f64, f64)
                 previous.0 + (last.0 - previous.0) * keep,
                 previous.1 + (last.1 - previous.1) * keep,
             );
-            *result.last_mut().expect("line contains its endpoint") = new_last;
+            if let Some(last) = result.last_mut() {
+                *last = new_last;
+            }
         }
         break;
     }

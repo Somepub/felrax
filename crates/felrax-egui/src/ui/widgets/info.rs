@@ -1,5 +1,5 @@
 use crate::ui::components::{
-    ComponentIcons, DEFAULT_PORTRAIT_HEIGHT_FRACTION, UiIcon, UiTheme, landscape_panel_width,
+    ComponentIcons, UiIcon, UiTheme, default_portrait_height_fraction, landscape_panel_width,
 };
 use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
@@ -9,7 +9,10 @@ use eframe::egui::{
 };
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
-    platform::gps::{GpsOrigin, GpsStateHandle},
+    platform::gps::{
+        GpsLocation, GpsOrigin, GpsStateHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
+        MIN_ALTITUDE_METERS, MIN_SPEED_METERS_PER_SECOND, within,
+    },
     profile::{CoordinateFormat, Identity},
 };
 
@@ -20,6 +23,7 @@ enum GpsFix {
     None,
     Acquiring,
     Fix,
+    Cached,
     Manual,
 }
 
@@ -27,6 +31,7 @@ pub struct Info {
     gps: GpsStateHandle,
     identity: Identity,
     coordinate_format: CoordinateFormat,
+    cached: bool,
 }
 
 impl Info {
@@ -34,11 +39,13 @@ impl Info {
         gps: GpsStateHandle,
         identity: Identity,
         coordinate_format: CoordinateFormat,
+        cached: bool,
     ) -> Self {
         Self {
             gps,
             identity,
             coordinate_format,
+            cached,
         }
     }
 
@@ -58,10 +65,10 @@ impl Info {
         let margins = MapWidget::Info.margins(ui.ctx());
         let content = ui.ctx().content_rect();
         let portrait = content.height() > content.width();
-        let compact = cfg!(any(target_os = "android", feature = "android-preview"));
+        let compact = felrax_core::platform::ui_profile::compact_ui();
         let (panel_right, panel_bottom) = if panel_open {
             if portrait {
-                (0.0, content.height() * DEFAULT_PORTRAIT_HEIGHT_FRACTION)
+                (0.0, content.height() * default_portrait_height_fraction())
             } else {
                 (
                     right + landscape_panel_width(ui.ctx()) + margins.landscape_panel_gap,
@@ -79,7 +86,7 @@ impl Info {
         let bottom_inset = if panel_bottom > 0.0 { 0.0 } else { bottom };
         let right_inset = if panel_right > 0.0 { 0.0 } else { right };
         let location = self.gps.read().clone();
-        let fix = self.gps_fix(ui, location.is_some(), manual_location_active);
+        let fix = self.gps_fix(ui, location.is_some(), self.cached, manual_location_active);
         let can_set_manual = location
             .as_ref()
             .is_none_or(|gps| gps.origin == GpsOrigin::Manual);
@@ -108,7 +115,9 @@ impl Info {
                         let values = gps_values(location.as_ref(), self.coordinate_format);
                         let coordinate_labels = match self.coordinate_format {
                             CoordinateFormat::DecimalDegrees => ("LAT", "LON"),
+                            CoordinateFormat::DegreesMinutes => ("LAT", "LON"),
                             CoordinateFormat::Mgrs => ("GRID", "POS"),
+                            CoordinateFormat::Utm => ("UTM", "POS"),
                         };
                         if !compact {
                             ui.add_space(5.0);
@@ -141,10 +150,13 @@ impl Info {
             .inner
     }
 
-    fn gps_fix(&self, ui: &Ui, has_fix: bool, manual_active: bool) -> GpsFix {
+    fn gps_fix(&self, ui: &Ui, has_fix: bool, cached: bool, manual_active: bool) -> GpsFix {
         let id = Id::new("gps_acquiring_started_at");
         if manual_active {
             return GpsFix::Manual;
+        }
+        if cached {
+            return GpsFix::Cached;
         }
         if has_fix {
             ui.ctx().data_mut(|data| data.remove::<f64>(id));
@@ -203,6 +215,12 @@ impl Info {
                 theme.accent_green,
                 Color32::from_rgba_unmultiplied(74, 222, 128, 35),
                 UiIcon::Navigation,
+            ),
+            GpsFix::Cached => (
+                "LAST KNOWN",
+                Color32::from_rgb(251, 191, 36),
+                Color32::from_rgba_unmultiplied(251, 191, 36, 35),
+                UiIcon::Clock,
             ),
             GpsFix::Acquiring => (
                 "ACQUIRING",
@@ -283,7 +301,7 @@ impl Info {
 }
 
 fn gps_values(
-    gps: Option<&felrax_core::platform::gps::GpsLocation>,
+    gps: Option<&GpsLocation>,
     coordinate_format: CoordinateFormat,
 ) -> (String, String, String, String) {
     match gps {
@@ -293,6 +311,14 @@ fn gps_values(
                     format!("{:.6}", gps.latitude),
                     format!("{:.6}", gps.longitude),
                 ),
+                CoordinateFormat::DegreesMinutes => format_coordinates(
+                    CoordinateFormat::DegreesMinutes,
+                    gps.latitude,
+                    gps.longitude,
+                )
+                .split_once(", ")
+                .map(|(first, second)| (first.to_owned(), second.to_owned()))
+                .unwrap_or_else(|| ("—".to_owned(), "—".to_owned())),
                 CoordinateFormat::Mgrs => format_mgrs(gps.latitude, gps.longitude)
                     .map(|value| {
                         let groups = value.split_whitespace().collect::<Vec<_>>();
@@ -315,16 +341,30 @@ fn gps_values(
                             String::new(),
                         )
                     }),
+                CoordinateFormat::Utm => {
+                    format_coordinates(CoordinateFormat::Utm, gps.latitude, gps.longitude)
+                        .split_once(" · ")
+                        .map(|(first, second)| (first.to_owned(), second.to_owned()))
+                        .unwrap_or_else(|| ("—".to_owned(), "—".to_owned()))
+                }
             };
             (
                 first,
                 second,
-                gps.speed
-                    .map(|value| format!("{:.1} m/s", value))
-                    .unwrap_or_else(|| "—".to_owned()),
-                gps.altitude
-                    .map(|value| format!("{value:.0} m"))
-                    .unwrap_or_else(|| "—".to_owned()),
+                format_bounded(
+                    gps.speed,
+                    MIN_SPEED_METERS_PER_SECOND,
+                    MAX_SPEED_METERS_PER_SECOND,
+                    1,
+                    "m/s",
+                ),
+                format_bounded(
+                    gps.altitude,
+                    MIN_ALTITUDE_METERS,
+                    MAX_ALTITUDE_METERS,
+                    0,
+                    "m",
+                ),
             )
         }
         None => (
@@ -333,6 +373,13 @@ fn gps_values(
             "—".to_owned(),
             "—".to_owned(),
         ),
+    }
+}
+
+fn format_bounded(value: Option<f64>, min: f64, max: f64, decimals: usize, unit: &str) -> String {
+    match value {
+        Some(value) if within(value, min, max) => format!("{:.*} {}", decimals, value, unit),
+        _ => "—".to_owned(),
     }
 }
 

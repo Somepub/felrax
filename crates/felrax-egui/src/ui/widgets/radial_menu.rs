@@ -258,7 +258,7 @@ impl Default for RadialMenuStyle {
     fn default() -> Self {
         let theme = UiTheme::tactical_dark();
         let (inner_radius, outer_radius, icon_size) =
-            if cfg!(any(target_os = "android", feature = "android-preview")) {
+            if felrax_core::platform::ui_profile::compact_ui() {
                 (34.0, 72.0, 18.0)
             } else {
                 (48.0, 98.0, 22.0)

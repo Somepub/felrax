@@ -1,46 +1,5 @@
 use super::*;
 
-pub(super) fn enabled_toggle(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-
-    let box_rect = Rect::from_min_size(
-        pos2(rect.left(), rect.center().y - 10.0),
-        vec2(ICON_CHIP, ICON_CHIP),
-    );
-
-    let fill = if *value { theme.primary } else { theme.input };
-
-    let stroke = if *value {
-        Stroke::new(SW, theme.primary)
-    } else {
-        Stroke::new(SW, theme.border)
-    };
-
-    ui.painter().rect_filled(box_rect, R5, fill);
-
-    ui.painter()
-        .rect_stroke(box_rect, R5, stroke, StrokeKind::Inside);
-
-    if *value {
-        ComponentIcons::paint(ui, box_rect.center(), UiIcon::Check, theme.primary_text, FS);
-    }
-
-    ui.painter().text(
-        pos2(box_rect.right() + S10, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(FM),
-        theme.text,
-    );
-
-    if response.clicked() {
-        *value = !*value;
-        return true;
-    }
-
-    false
-}
-
 pub(super) fn collapsible_card(
     ui: &mut Ui,
     theme: UiTheme,

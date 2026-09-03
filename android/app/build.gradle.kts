@@ -1,31 +1,13 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import org.gradle.internal.os.OperatingSystem
-import org.gradle.api.tasks.Exec
-import org.gradle.api.tasks.TaskProvider
-import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
-val felraxNdkVersion = "30.0.14904198"
-
 android {
     namespace = "ee.felrax.android"
     compileSdk = 36
-    ndkVersion = felraxNdkVersion
-
-    buildFeatures {
-        aidl = true
-    }
-
-    sourceSets {
-        getByName("main") {
-            aidl.srcDir("src/main/aidl")
-            jniLibs.srcDir("src/main/jniLibs")
-        }
-    }
 
     defaultConfig {
         applicationId = "ee.felrax.android"
@@ -61,140 +43,9 @@ android {
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
 
-fun findNdkDir(): File? {
-    System.getenv("ANDROID_NDK_HOME")?.let { return file(it).takeIf { f -> f.isDirectory } }
-    System.getenv("ANDROID_NDK_ROOT")?.let { return file(it).takeIf { f -> f.isDirectory } }
-
-    val localProps = Properties()
-    val localPropsFile = rootProject.file("local.properties")
-    if (localPropsFile.exists()) localProps.load(localPropsFile.inputStream())
-
-    val sdkDir = localProps.getProperty("sdk.dir")
-        ?.let { file(it) }
-        ?.takeIf { it.isDirectory }
-        ?: return null
-
-    val managed = file("$sdkDir/ndk/$felraxNdkVersion")
-    if (managed.isDirectory) return managed
-
-    val bundle = file("$sdkDir/ndk-bundle")
-    if (bundle.isDirectory) return bundle
-
-    return null
-}
-
-val repositoryRoot = rootProject.projectDir.parentFile
-val rustProjectDir = rootProject.file("rust")
-val embeddedImeDex = repositoryRoot.resolve("crates/felrax-core/src/platform/ime/classes.dex")
-val arm64RustTarget = repositoryRoot.resolve(
-    "target/aarch64-linux-android"
-)
-
-fun registerImeDexTask(variant: String) =
-    tasks.register<Copy>("prepareImeDex${variant.replaceFirstChar(Char::uppercaseChar)}") {
-        val sourceVariant = variant.replaceFirstChar(Char::uppercaseChar)
-        dependsOn(":ime-glue:buildClassesDex$sourceVariant")
-        from(rootProject.file("ime-glue/build/outputs/dex/$variant/classes.dex"))
-        into(embeddedImeDex.parentFile)
-    }
-
-fun registerRustTask(
-    variant: String,
-    profile: String,
-    release: Boolean,
-    imeDexTask: TaskProvider<Copy>,
-) =
-    tasks.register<Exec>("buildRust${variant.replaceFirstChar(Char::uppercaseChar)}") {
-        dependsOn(imeDexTask)
-
-        workingDir = rustProjectDir
-        val args = mutableListOf(
-            "cargo",
-            "ndk",
-            "-t",
-            "arm64-v8a",
-            "build",
-            "-p",
-            "felrax-android",
-        )
-        if (release) {
-            args += "--release"
-        } else {
-            args += listOf("--profile", profile)
-        }
-        commandLine(args)
-
-        inputs.files(
-            repositoryRoot.resolve("Cargo.toml"),
-            repositoryRoot.resolve("Cargo.lock"),
-            embeddedImeDex,
-        )
-        inputs.dir(repositoryRoot.resolve("android/rust/src"))
-        inputs.dir(repositoryRoot.resolve("crates"))
-        inputs.dir(repositoryRoot.resolve("galileo"))
-        outputs.file(
-            arm64RustTarget.resolve("$profile/libfelrax_android.so")
-        )
-
-        doLast {
-            val source = arm64RustTarget.resolve("$profile/libfelrax_android.so")
-            check(source.isFile) { "Rust build did not produce $source" }
-
-            val destinationDir = file("src/main/jniLibs/arm64-v8a")
-            destinationDir.mkdirs()
-            source.copyTo(
-                destinationDir.resolve("libfelrax_android.so"),
-                overwrite = true,
-            )
-
-            val allowedNativeLibraries = setOf("libfelrax_android.so", "libc++_shared.so")
-            val jniRoot = file("src/main/jniLibs")
-            if (jniRoot.isDirectory) {
-                jniRoot.walkTopDown()
-                    .filter {
-                        it.isFile &&
-                            it.extension == "so" &&
-                            it.name !in allowedNativeLibraries
-                    }
-                    .forEach {
-                        check(it.delete()) { "Unable to remove unexpected JNI artifact: $it" }
-                    }
-            }
-
-            val ndkDir = findNdkDir()
-                ?: throw GradleException(
-                    "NDK $felraxNdkVersion was not found. Install it through Android Studio's SDK Manager."
-                )
-            val hostTag = when {
-                OperatingSystem.current().isWindows -> "windows-x86_64"
-                OperatingSystem.current().isMacOsX -> "darwin-x86_64"
-                else -> "linux-x86_64"
-            }
-            val runtime = ndkDir.resolve(
-                "toolchains/llvm/prebuilt/$hostTag/sysroot/usr/lib/" +
-                    "aarch64-linux-android/libc++_shared.so"
-            )
-            check(runtime.isFile) { "NDK runtime was not found: $runtime" }
-            runtime.copyTo(
-                destinationDir.resolve("libc++_shared.so"),
-                overwrite = true,
-            )
-        }
-    }
-
-val prepareImeDexDebug = registerImeDexTask("debug")
-val prepareImeDexRelease = registerImeDexTask("release")
-val buildRustDebug = registerRustTask("debug", "android-dev", false, prepareImeDexDebug)
-val buildRustRelease = registerRustTask("release", "release", true, prepareImeDexRelease)
-
-tasks.configureEach {
-    when (name) {
-        "preDebugBuild" -> dependsOn(buildRustDebug)
-        "preReleaseBuild" -> dependsOn(buildRustRelease)
-    }
-}
-
 dependencies {
+    implementation(project(":runtime"))
+    implementation(project(":camera"))
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
@@ -203,7 +54,6 @@ dependencies {
     implementation("io.grpc:grpc-protobuf-lite:1.78.0")
     implementation("io.grpc:grpc-stub:1.78.0")
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

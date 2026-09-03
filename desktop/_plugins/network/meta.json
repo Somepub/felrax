@@ -1,8 +1,0 @@
-{
-  "id": "network",
-  "name": "Felrax Network Transport",
-  "version": "1.0.0",
-  "apiVersion": 1,
-  "development": true,
-  "capabilities": ["network.transport", "discovery.nearby", "groups.presence", "groups.read"]
-}

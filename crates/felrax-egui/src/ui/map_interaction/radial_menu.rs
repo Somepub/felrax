@@ -233,29 +233,31 @@ impl FelraxUi {
                 true
             }
             Some(RadialAction::Send) if feature_to_send.is_some() => {
-                let feature = feature_to_send.expect("checked above");
-                let pending = map_state.read().pending_feature_shares.clone();
-                if !pending
-                    .read()
-                    .iter()
-                    .any(|queued| queued.uid == feature.uid)
-                {
-                    pending.write().push_back(feature);
+                if let Some(feature) = feature_to_send {
+                    let pending = map_state.read().pending_feature_shares.clone();
+                    if !pending
+                        .read()
+                        .iter()
+                        .any(|queued| queued.uid == feature.uid)
+                    {
+                        pending.write().push_back(feature);
+                    }
                 }
                 true
             }
             Some(RadialAction::Edit) if editable_feature.is_some() => {
-                let feature = editable_feature.expect("checked above");
-                if self.feature_tools.start_icon_editor(&feature) {
-                    if let Some((latitude, longitude)) = object_position {
-                        self.add_map_context = Some(MapClickContext {
-                            screen_position: position,
-                            latitude,
-                            longitude,
-                        });
-                        self.add_map_flow = AddMapFlow::FeaturePicker;
-                        self.editing_feature_uid = Some(uid.clone());
-                        self.menu_state.write().open_panel(Panel::Marker);
+                if let Some(feature) = editable_feature {
+                    if self.feature_tools.start_icon_editor(&feature) {
+                        if let Some((latitude, longitude)) = object_position {
+                            self.add_map_context = Some(MapClickContext {
+                                screen_position: position,
+                                latitude,
+                                longitude,
+                            });
+                            self.add_map_flow = AddMapFlow::FeaturePicker;
+                            self.editing_feature_uid = Some(uid.clone());
+                            self.menu_state.write().open_panel(Panel::Marker);
+                        }
                     }
                 }
                 true
