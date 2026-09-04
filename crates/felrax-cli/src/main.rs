@@ -777,7 +777,9 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
     } else {
         ":webview-runtime:assembleDebug"
     };
-    run_step("Building Felrax Android SDK", gradle(&android).arg(task))?;
+    let mut command = gradle(&android)?;
+    command.arg(task);
+    run_step("Building Felrax Android SDK", &mut command)?;
     publish_android_sdk(workspace)?;
 
     let aar = android.join(format!(
@@ -802,7 +804,7 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
 
 fn publish_android_sdk(workspace: &Path) -> Result<()> {
     let android = workspace.join("android");
-    let mut command = gradle(&android);
+    let mut command = gradle(&android)?;
     command.args([
         ":sdk:publishReleasePublicationToFelraxRepository",
         ":runtime:publishReleasePublicationToFelraxRepository",
@@ -813,7 +815,7 @@ fn publish_android_sdk(workspace: &Path) -> Result<()> {
 
 fn publish_android_plugin_api(workspace: &Path) -> Result<()> {
     let android = workspace.join("android");
-    let mut command = gradle(&android);
+    let mut command = gradle(&android)?;
     command.arg(":sdk:publishReleasePublicationToFelraxRepository");
     run_step("Building Felrax Android Plugin API locally", &mut command)
 }
@@ -983,10 +985,9 @@ fn stop_plugin_instances(workspace: &Path, webview: bool) -> Result<()> {
 
 fn start_android(workspace: &Path) -> Result<()> {
     let android = workspace.join("android");
-    run_step(
-        "Building and installing Felrax Android",
-        gradle(&android).arg(":app:installDebug"),
-    )?;
+    let mut command = gradle(&android)?;
+    command.arg(":app:installDebug");
+    run_step("Building and installing Felrax Android", &mut command)?;
     adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
     run_step(
@@ -1011,9 +1012,11 @@ fn start_android_webview(workspace: &Path) -> Result<()> {
     adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
     adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
+    let mut command = gradle(&android)?;
+    command.arg(":webview:installDebug");
     run_step(
         "Building and installing Felrax Android WebView",
-        gradle(&android).arg(":webview:installDebug"),
+        &mut command,
     )?;
     let server_url =
         env::var_os("FELRAX_SERVER_URL").unwrap_or_else(|| "http://212.227.39.208:8080".into());
@@ -1184,9 +1187,11 @@ fn plugin_android_dev(workspace: &Path, id: &str) -> Result<()> {
     }
     publish_android_plugin_api(workspace)?;
     let plugin = workspace.join("android/plugins/felrax-android-network-plugin");
+    let mut command = gradle(&plugin)?;
+    command.arg(":app:installDebug");
     run_step(
         "Building and installing the Android network plugin",
-        gradle(&plugin).arg(":app:installDebug"),
+        &mut command,
     )?;
     println!(
         "Android development plugin installed successfully. It will be enabled automatically by a running Felrax debug app."
@@ -1229,7 +1234,7 @@ fn follow_android_logs(plugin_only: bool) -> Result<()> {
     run_checked(&mut command)
 }
 
-fn gradle(directory: &Path) -> Command {
+fn gradle(directory: &Path) -> Result<Command> {
     #[cfg(target_os = "windows")]
     let executable = directory.join("gradlew.bat");
 
@@ -1258,7 +1263,7 @@ fn gradle(directory: &Path) -> Command {
 
     let mut command = Command::new(executable);
     command.current_dir(directory);
-    command
+    Ok(command)
 }
 
 fn copy(source: &Path, target: &Path) -> Result<()> {
