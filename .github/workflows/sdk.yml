@@ -163,6 +163,20 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
 
+      - name: Prepare runner disk
+        shell: bash
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk/system-images
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/share/dotnet
+          df -h /
+
+      - name: Inspect build disk
+        shell: bash
+        run: |
+          df -h /
+          du -xhd1 "${GITHUB_WORKSPACE}" "${RUNNER_TEMP}" "${HOME}/.gradle" "${HOME}/.cargo" 2>/dev/null | sort -h || true
+
       - name: Build Felrax command
         shell: bash
         run: |
@@ -174,6 +188,22 @@ jobs:
 
       - name: Build Android Maven SDK
         run: target/release/felrax build android --release
+
+      - name: Reclaim Android build outputs
+        shell: bash
+        run: |
+          rm -rf \
+            android/app/build \
+            android/camera/build \
+            android/ime-glue/build \
+            android/runtime/build \
+            android/sdk/build \
+            android/webview/build \
+            android/webview-runtime/build \
+            target/aarch64-linux-android \
+            target/wasm32-unknown-unknown \
+            target/debug
+          df -h /
 
       - name: Build Linux desktop SDK
         run: >-
