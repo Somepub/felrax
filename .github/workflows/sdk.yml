@@ -41,6 +41,17 @@ jobs:
         shell: bash
         run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
 
+      - name: Restore Rust toolchain cache
+        id: rustup-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu
+            ~/.rustup/update
+          key: ubuntu-24.04-rustup-1.96.0-x86_64-v1
+          restore-keys: |
+            ubuntu-24.04-rustup-1.96.0-x86_64-
+
       - name: Check out Galileo
         uses: actions/checkout@v7
         with:
@@ -94,13 +105,24 @@ jobs:
       - name: Install Rust 1.96 and build targets
         shell: bash
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
+          if ! rustup toolchain list | grep -q '^1\.96\.0-'; then
+            rustup toolchain install 1.96.0 --profile minimal
+          fi
           rustup default 1.96.0
           rustup target add \
             wasm32-unknown-unknown \
             aarch64-linux-android \
             x86_64-pc-windows-msvc
           rustup component add llvm-tools
+
+      - name: Save Rust toolchain cache
+        if: steps.rustup-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu
+            ~/.rustup/update
+          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
 
       - name: Set up Node.js 24
         uses: actions/setup-node@v7
@@ -113,16 +135,26 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Set up Android SDK tools
         uses: android-actions/setup-android@v4
         with:
           packages: ""
 
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ubuntu-24.04-gradle-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+          restore-keys: |
+            ubuntu-24.04-gradle-
+
       - name: Restore Cargo downloads and tools cache
         id: cargo-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/bin
@@ -133,6 +165,15 @@ jobs:
           key: ubuntu-24.04-rust-1.96-cargo-${{ hashFiles('Cargo.lock', 'galileo/**/Cargo.lock') }}
           restore-keys: |
             ubuntu-24.04-rust-1.96-cargo-
+
+      - name: Restore cargo-xwin cache
+        id: xwin-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/cargo-xwin
+          key: ubuntu-24.04-cargo-xwin-0.23.1-x86_64-v1
+          restore-keys: |
+            ubuntu-24.04-cargo-xwin-0.23.1-x86_64-
 
       - name: Install native build dependencies
         shell: bash
@@ -166,12 +207,44 @@ jobs:
             cargo install wasm-bindgen-cli --version "${wasm_bindgen_version}" --locked
           fi
 
+      - name: Fetch Rust dependencies
+        run: cargo fetch --locked
+
+      - name: Save Cargo downloads and tools cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.package-cache
+            ~/.cargo/git
+            ~/.cargo/registry
+            ~/.npm
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Restore Android NDK cache
+        id: android-ndk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: /usr/local/lib/android/sdk/ndk/30.0.14904198
+          key: ubuntu-24.04-android-ndk-30.0.14904198-v1
+
       - name: Install Android NDK 30
         shell: bash
         run: |
-          sdkmanager "ndk;30.0.14904198" >/dev/null
+          ndk_dir="${ANDROID_HOME}/ndk/30.0.14904198"
+          if [[ ! -d "${ndk_dir}" ]]; then
+            sdkmanager "ndk;30.0.14904198" >/dev/null
+          fi
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+
+      - name: Save Android NDK cache
+        if: steps.android-ndk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /usr/local/lib/android/sdk/ndk/30.0.14904198
+          key: ${{ steps.android-ndk-cache.outputs.cache-primary-key }}
 
       - name: Prepare runner disk
         shell: bash
@@ -198,6 +271,15 @@ jobs:
 
       - name: Build Android Maven SDK
         run: target/release/felrax build android --release
+
+      - name: Save Gradle cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
       - name: Reclaim Android build outputs
         shell: bash
@@ -232,6 +314,13 @@ jobs:
         run: >-
           target/release/felrax build desktop --release --no-canvas
           --target x86_64-pc-windows-msvc
+
+      - name: Save cargo-xwin cache
+        if: always() && steps.xwin-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/cargo-xwin
+          key: ${{ steps.xwin-cache.outputs.cache-primary-key }}
 
       - name: Collect SDK bundle
         shell: bash
