@@ -146,8 +146,16 @@ jobs:
       - name: Install Felrax build tools
         shell: bash
         run: |
-          command -v cargo-ndk >/dev/null || cargo install cargo-ndk --version 4.1.2 --locked
-          command -v cargo-xwin >/dev/null || cargo install cargo-xwin --version 0.23.1 --locked
+          cargo_ndk_version="$(cargo-ndk --version 2>/dev/null || true)"
+          if [[ "${cargo_ndk_version}" != "cargo-ndk 4.1.2" ]]; then
+            cargo install cargo-ndk --version 4.1.2 --locked --force
+          fi
+
+          cargo_xwin_version="$(cargo-xwin --version 2>/dev/null || true)"
+          if [[ "${cargo_xwin_version}" != "cargo-xwin 0.23.1" ]]; then
+            cargo install cargo-xwin --version 0.23.1 --locked --force
+          fi
+
           npm install --global yarn@1.22.22
 
           wasm_bindgen_version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\([^"]*\)"/\1/p;q;}' Cargo.lock)"
@@ -209,6 +217,12 @@ jobs:
         run: >-
           target/release/felrax build desktop --release --no-canvas
           --target x86_64-unknown-linux-gnu
+
+      - name: Reclaim Linux build outputs
+        shell: bash
+        run: |
+          rm -rf target/x86_64-unknown-linux-gnu
+          df -h /
 
       - name: Build Windows desktop SDK
         run: >-
