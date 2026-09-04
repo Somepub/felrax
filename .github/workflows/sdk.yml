@@ -35,11 +35,22 @@ jobs:
     steps:
       - name: Check out Felrax
         uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
         with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
           submodules: recursive
-          # Required only while the Galileo submodule is private. Restrict it to
-          # read-only Contents access for the Felrax and Galileo repositories.
-          token: ${{ secrets.FELRAX_CI_TOKEN || github.token }}
+          # Required only while Galileo is private. This token needs read-only
+          # Contents access to Galileo; Felrax uses its built-in GITHUB_TOKEN.
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Select SDK version
         id: version
