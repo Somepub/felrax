@@ -141,7 +141,7 @@ jobs:
             libclang-dev libfontconfig1-dev libssl-dev libsystemd-dev libudev-dev \
             libwayland-dev libx11-dev libx11-xcb-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
-            lld llvm ninja-build pkg-config protobuf-compiler
+            lld llvm ninja-build pkg-config libprotobuf-dev protobuf-compiler
 
       - name: Install Felrax build tools
         shell: bash
