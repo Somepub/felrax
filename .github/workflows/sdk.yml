@@ -120,17 +120,19 @@ jobs:
         with:
           packages: ""
 
-      - name: Restore Cargo tools and registry cache
+      - name: Restore Cargo downloads and tools cache
+        id: cargo-cache
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin
+            ~/.cargo/.package-cache
             ~/.cargo/git
             ~/.cargo/registry
             ~/.npm
-          key: ubuntu-cargo-tools-${{ hashFiles('Cargo.lock') }}
+          key: ubuntu-24.04-rust-1.96-cargo-${{ hashFiles('Cargo.lock', 'galileo/**/Cargo.lock') }}
           restore-keys: |
-            ubuntu-cargo-tools-
+            ubuntu-24.04-rust-1.96-cargo-
 
       - name: Install native build dependencies
         shell: bash
@@ -225,6 +227,8 @@ jobs:
           df -h /
 
       - name: Build Windows desktop SDK
+        env:
+          CFLAGS: -DHAVE_BUILTIN_CTZL=1
         run: >-
           target/release/felrax build desktop --release --no-canvas
           --target x86_64-pc-windows-msvc
