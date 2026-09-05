@@ -144,7 +144,7 @@ impl ProfileStore {
         let stored = if storage == WasmProfileStorage::Memory {
             None
         } else {
-            match super::web_store::load(&key).await {
+            match crate::platform::web_store::load(&key).await {
                 Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
                     Ok(profile) => {
                         log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
@@ -380,7 +380,7 @@ impl ProfileStore {
                     group_count,
                     epoch_count
                 );
-                super::web_store::queue_save(key, json);
+                crate::platform::web_store::queue_save(key, json);
             }
 
             #[cfg(target_arch = "wasm32")]

@@ -7,6 +7,9 @@ mod runtime;
 pub mod secure_storage;
 pub mod ui_profile;
 
+#[cfg(target_arch = "wasm32")]
+pub mod web_store;
+
 #[cfg(target_os = "android")]
 pub mod jni;
 

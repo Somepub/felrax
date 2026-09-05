@@ -8,6 +8,8 @@ pub mod map;
 pub mod network;
 #[cfg(target_arch = "wasm32")]
 pub mod plugin;
+#[cfg(target_arch = "wasm32")]
+mod web_store;
 
 #[cfg(target_arch = "wasm32")]
 pub use map::start_hosted_map;

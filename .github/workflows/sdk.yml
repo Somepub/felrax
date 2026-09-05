@@ -7,7 +7,7 @@ on:
     branches:
       - main
       - master
-      - develop
+      - ci
       - "beta/**"
       - "rc/**"
     tags:
