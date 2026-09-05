@@ -1,4 +1,4 @@
-const DB_NAME = "felrax";
+const DATABASE_NAME = "felrax";
 const DB_VERSION = 1;
 const RECORD_STORE = "records";
 const KEY_STORE = "keys";
@@ -25,7 +25,7 @@ function openDb() {
       reject(new Error("indexedDB is unavailable"));
       return;
     }
-    const open = indexedDB.open(DB_NAME, DB_VERSION);
+    const open = indexedDB.open(DATABASE_NAME, DB_VERSION);
     open.onupgradeneeded = () => {
       const db = open.result;
       if (!db.objectStoreNames.contains(RECORD_STORE)) {
@@ -94,8 +94,6 @@ async function loadKey() {
     await writeValue(KEY_STORE, KEY_ID, key);
     return key;
   } catch (error) {
-    // Some engines refuse to structured-clone a CryptoKey. Fall back to an
-    // extractable key persisted as raw bytes so that persistence still works.
     const extractable = await api.generateKey({ name: "AES-GCM", length: 256 }, true, [
       "encrypt",
       "decrypt",

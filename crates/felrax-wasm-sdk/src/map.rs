@@ -149,6 +149,7 @@ pub async fn start_hosted_map() -> Result<(), JsValue> {
 }
 
 async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(), JsValue> {
+    crate::web_store::install();
     console_error_panic_hook::set_once();
     crate::logging::init();
     configure_touch_surface()?;

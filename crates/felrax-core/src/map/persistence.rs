@@ -23,7 +23,7 @@ use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::secure_storage;
 #[cfg(target_arch = "wasm32")]
-use crate::profile::web_store;
+use crate::platform::web_store;
 
 const CACHE_VERSION: u32 = 1;
 #[cfg(target_arch = "wasm32")]
@@ -515,7 +515,6 @@ fn compact(path: &Path, current: Vec<LocalMapObject>) -> Result<(), String> {
         }
         return Err(error.to_string());
     }
-    // Keep the previous compacted generation as a recovery copy.
     Ok(())
 }
 
