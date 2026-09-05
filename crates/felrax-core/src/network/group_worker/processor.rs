@@ -200,7 +200,7 @@ impl GroupMessageProcessor {
     fn process_inbound(
         &mut self,
         envelope: Envelope,
-        source: crate::network::monitor::NetworkIngressSource,
+        source: NetworkIngressSource,
         metrics: &GroupWorkerMetrics,
         check_duplicate: bool,
     ) -> InboundOutcome {
@@ -489,7 +489,7 @@ impl GroupMessageProcessor {
         envelope: Envelope,
         group_id: GroupId,
         transport_size: usize,
-        source: crate::network::monitor::NetworkIngressSource,
+        source: NetworkIngressSource,
         metrics: &GroupWorkerMetrics,
     ) -> InboundOutcome {
         let message = match envelope.body.as_ref() {

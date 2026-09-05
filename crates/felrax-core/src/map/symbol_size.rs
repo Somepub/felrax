@@ -1,3 +1,4 @@
+use crate::platform::ui_profile::compact_ui;
 use galileo::Map;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +16,7 @@ pub enum MapSymbolSize {
 
 impl MapSymbolSize {
     pub fn points(self) -> f32 {
-        if crate::platform::ui_profile::compact_ui() {
+        if compact_ui() {
             match self {
                 Self::GpsMarker => 24.0,
                 Self::PliMarker => 24.0,

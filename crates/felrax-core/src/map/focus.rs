@@ -1,4 +1,5 @@
 use super::{MapObjectInfo, web_mercator_resolution_for_zoom, web_mercator_to_lat_lon};
+use crate::platform::ui_profile::compact_ui;
 use galileo::Map;
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
@@ -113,7 +114,7 @@ fn visible_map_dimensions(width: f64, height: f64, viewport: MapFocusViewport) -
     }
 
     if height > width {
-        let panel_fraction = if crate::platform::ui_profile::compact_ui() {
+        let panel_fraction = if compact_ui() {
             ANDROID_PORTRAIT_PANEL_FRACTION
         } else {
             DESKTOP_PORTRAIT_PANEL_FRACTION
@@ -122,7 +123,7 @@ fn visible_map_dimensions(width: f64, height: f64, viewport: MapFocusViewport) -
         return Point2::new(width, height * (1.0 - panel_fraction));
     }
 
-    let visible_width = if crate::platform::ui_profile::compact_ui() {
+    let visible_width = if compact_ui() {
         width * (1.0 - ANDROID_PANEL_WIDTH_FRACTION)
     } else {
         (width - DESKTOP_PANEL_WIDTH.min(width)).max(0.0)

@@ -12,6 +12,7 @@ use crate::{
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
     notifications::{NotificationCenter, NotificationCenterHandle},
+    platform::gps::{GpsLocation, GpsOrigin, LocationStatus},
     profile::{LocationMode, ProfileStoreHandle},
     time::{self, now_ts},
 };
@@ -122,8 +123,8 @@ struct HostState {
     inbound_invites: HashMap<String, discovery::NearbyInviteRequest>,
     nearby_devices: HashMap<String, discovery::NearbyDevice>,
     ui_profile: Option<PluginUiProfile>,
-    location_status: Option<crate::platform::gps::LocationStatus>,
-    current_gps: Option<crate::platform::gps::GpsLocation>,
+    location_status: Option<LocationStatus>,
+    current_gps: Option<GpsLocation>,
     chats: Vec<PluginChatConversation>,
     chats_initialized: bool,
     last_chat_refresh: Option<Instant>,
@@ -552,7 +553,7 @@ impl PluginHost {
                 .current_gps
                 .read()
                 .as_ref()
-                .is_some_and(|gps| gps.origin == crate::platform::gps::GpsOrigin::Manual);
+                .is_some_and(|gps| gps.origin == GpsOrigin::Manual);
             discovery::maintain_local(
                 &profile.identity,
                 &profile.groups,
@@ -1063,7 +1064,7 @@ impl PluginHost {
     fn dispatch_gps(
         &self,
         capabilities: &BTreeSet<String>,
-        location: crate::platform::gps::GpsLocation,
+        location: GpsLocation,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::LOCATION_WRITE)?;
         if capabilities.contains(capability::WEB_UI) {
