@@ -9,7 +9,7 @@ use crate::{
     network::monitor::{
         NetworkEventWire, NetworkIngressSource, NetworkMonitorSnapshotWire, NetworkTotals,
     },
-    platform::gps::GpsLocation,
+    platform::gps::{GpsLocation, LocationReportState, LocationStatus},
     profile::{MapCamera, Settings},
 };
 use serde::{Deserialize, Serialize};
@@ -398,8 +398,8 @@ pub enum PluginEvent {
         profile: PluginUiProfile,
     },
     LocationUpdated {
-        status: crate::platform::gps::LocationStatus,
-        current_gps: Option<crate::platform::gps::GpsLocation>,
+        status: LocationStatus,
+        current_gps: Option<GpsLocation>,
     },
     ChatUpdated {
         chats: Vec<PluginChatConversation>,
@@ -461,9 +461,9 @@ pub struct PluginUiSnapshot {
     pub callsign: String,
     pub settings: Settings,
     pub map_camera: Option<MapCamera>,
-    pub location_status: crate::platform::gps::LocationStatus,
-    pub location_report: crate::platform::gps::LocationReportState,
-    pub current_gps: Option<crate::platform::gps::GpsLocation>,
+    pub location_status: LocationStatus,
+    pub location_report: LocationReportState,
+    pub current_gps: Option<GpsLocation>,
     pub groups: Vec<PluginGroupSnapshot>,
     pub map_objects: Vec<PluginMapObject>,
     pub nearby_devices: Vec<NearbyDevice>,

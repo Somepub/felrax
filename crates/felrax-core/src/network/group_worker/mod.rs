@@ -21,9 +21,9 @@ mod processor;
 mod protocols;
 mod types;
 
+pub use plain::PlainGroupMessageProcessor;
 use types::GroupWorkerJob;
 pub use types::*;
-pub use plain::PlainGroupMessageProcessor;
 
 const JOB_CAPACITY: usize = 8_192;
 const RESULT_CAPACITY: usize = JOB_CAPACITY * 2;

@@ -2,6 +2,7 @@ use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
     Envelope, FetchPage, FetchRequest, ReplayCache, envelope, felrax_bus_client::FelraxBusClient,
 };
+use crate::transport::TransportCapabilities;
 use anyhow::{Context, Result};
 use prost::Message as _;
 use std::{
@@ -443,8 +444,8 @@ pub struct TransportClient {
 }
 
 impl TransportClient {
-    pub const fn capabilities() -> crate::transport::TransportCapabilities {
-        crate::transport::TransportCapabilities::history_stream()
+    pub const fn capabilities() -> TransportCapabilities {
+        TransportCapabilities::history_stream()
     }
 
     pub async fn start<F, G, H>(

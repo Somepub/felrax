@@ -4,10 +4,10 @@ use super::{
     plugin_error, require,
 };
 use crate::{
-    group::{discovery, display_group_id},
+    group::{GroupProtocol, MemberStatus, discovery, display_group_id},
     map::{ChatInput, MaintenanceInput},
     platform::{
-        gps::apply_profile_settings,
+        gps::{apply_profile_settings, searching_status_for},
         plugins::{PluginLifecycleState, PluginManager},
         try_get_platform_context,
     },
@@ -134,10 +134,8 @@ impl PluginHost {
             let map_state = self.map_state.read();
             *map_state.current_gps.write() = None;
             map_state.set_current_gps_cached(false);
-            *map_state.location_status.write() = crate::platform::gps::searching_status_for(
-                settings.location_mode,
-                settings.native_location_platform,
-            );
+            *map_state.location_status.write() =
+                searching_status_for(settings.location_mode, settings.native_location_platform);
         }
         if let Some(platform) = try_get_platform_context()
             && let Some(gps) = &platform.gps
@@ -159,7 +157,7 @@ impl PluginHost {
         capabilities: &BTreeSet<String>,
         name: String,
         device_ids: Vec<String>,
-        protocol: Option<crate::group::GroupProtocol>,
+        protocol: Option<GroupProtocol>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
         let result = self.create_group(plugin_id, request_id, capabilities, name, protocol)?;
@@ -174,7 +172,7 @@ impl PluginHost {
         let protocol = group.protocol;
         for device_id in device_ids {
             if let Some(device) = devices.iter().find(|device| device.device_id == device_id) {
-                if protocol == crate::group::GroupProtocol::Mls {
+                if protocol == GroupProtocol::Mls {
                     discovery::begin_key_package_request(
                         &identity,
                         device.clone(),
@@ -224,7 +222,7 @@ impl PluginHost {
             .values()
             .find(|group| group.id == group_id)
             .and_then(|group| group.members.get(&device_id))
-            .filter(|member| member.status == crate::group::MemberStatus::Pending)
+            .filter(|member| member.status == MemberStatus::Pending)
             .and_then(|member| member.invite_id.as_deref())
         {
             match discovery::retry_outbound_invite(invite_id, now_seconds()) {
@@ -253,8 +251,8 @@ impl PluginHost {
             .values()
             .find(|group| group.id == group_id)
             .map(|group| group.protocol)
-            .unwrap_or(crate::group::GroupProtocol::Mls);
-        if protocol != crate::group::GroupProtocol::Mls {
+            .unwrap_or(GroupProtocol::Mls);
+        if protocol != GroupProtocol::Mls {
             drop(profile);
             discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
                 .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;

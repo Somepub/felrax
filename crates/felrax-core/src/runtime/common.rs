@@ -2,8 +2,8 @@ use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
-use crate::map::{ControllerResult, MapError, PliFreshness};
-use crate::network::group_worker::GroupMessageWorkerResult;
+use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness};
+use crate::network::{group_worker::GroupMessageWorkerResult, monitor::NetworkIngressSource};
 use crate::time::now_ts;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
@@ -291,7 +291,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         else {
             continue;
         };
-        if application.source == crate::network::monitor::NetworkIngressSource::History
+        if application.source == NetworkIngressSource::History
             && application
                 .content
                 .command
@@ -426,7 +426,7 @@ fn update_snapshot(
     work_ms: u64,
     queued: bool,
     queued_events: usize,
-    persistence: crate::map::LocalPersistenceSnapshot,
+    persistence: LocalPersistenceSnapshot,
 ) {
     let mut snapshot = shared.snapshot.write();
 

@@ -6,7 +6,7 @@ use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{Command, GroupMemberRole, MlsMessageKind, SetGroupMemberRole, command::Cmd},
     group::{
-        MemberRole, MemberStatus,
+        GroupProtocol, MemberRole, MemberStatus,
         discovery::{self, NearbyDevice},
         display_group_id, mls,
         presence::GroupPresence,
@@ -42,7 +42,7 @@ impl PluginHost {
         request_id: &str,
         capabilities: &BTreeSet<String>,
         name: String,
-        protocol: Option<crate::group::GroupProtocol>,
+        protocol: Option<GroupProtocol>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_CREATE)?;
         if name.trim().is_empty() {
@@ -267,7 +267,7 @@ impl PluginHost {
             {
                 return None;
             }
-            if group.protocol != crate::group::GroupProtocol::Mls {
+            if group.protocol != GroupProtocol::Mls {
                 let group = profile
                     .groups
                     .entries

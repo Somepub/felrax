@@ -1,11 +1,14 @@
 use crate::platform::gps::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
-    group::{GroupProtocol, GroupProtocolConfig},
+    group::{GroupId, GroupProtocol, GroupProtocolConfig},
     map::MapController,
     network::{
         bus::NetworkBus,
-        group_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult, PlainGroupMessageProcessor},
+        group_worker::{
+            GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult,
+            PlainGroupMessageProcessor,
+        },
     },
     notifications::NotificationCenterHandle,
     plugin::PluginHost,
@@ -76,10 +79,8 @@ pub struct PlatformRuntime {
     pub dispatcher: Dispatcher,
     pub group_worker: GroupMessageWorker,
     pub(crate) plain_processor: PlainGroupMessageProcessor,
-    pub(crate) history_transients:
-        HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
-    pub(crate) pending_transients:
-        HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
+    pub(crate) history_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
+    pub(crate) pending_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
 }
 
 static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();

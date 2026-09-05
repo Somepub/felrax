@@ -2,6 +2,7 @@ use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
     Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
 };
+use crate::transport::TransportCapabilities;
 use anyhow::{Result, anyhow};
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use prost::Message as _;
@@ -52,8 +53,8 @@ pub struct TransportClient {
 }
 
 impl TransportClient {
-    pub const fn capabilities() -> crate::transport::TransportCapabilities {
-        crate::transport::TransportCapabilities::history_stream()
+    pub const fn capabilities() -> TransportCapabilities {
+        TransportCapabilities::history_stream()
     }
 
     pub fn start(transport: &JsValue) -> Result<Arc<Self>> {

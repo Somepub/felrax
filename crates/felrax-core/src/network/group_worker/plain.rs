@@ -7,8 +7,8 @@ use crate::{
     profile::ProfileStoreHandle,
     time::now_ts,
 };
-use std::sync::Arc;
 use prost::Message as _;
+use std::sync::Arc;
 
 use super::protocols::decode_plain_group_application;
 use super::types::DecodedGroupApplication;

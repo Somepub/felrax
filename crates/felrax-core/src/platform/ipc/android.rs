@@ -1,3 +1,4 @@
+use crate::group::GroupProtocol;
 use crate::notifications::NotificationEvent;
 use crate::{
     camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
@@ -220,7 +221,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 .values()
                 .find(|candidate| candidate.id == group)
                 .map(|candidate| candidate.protocol)
-                .unwrap_or(crate::group::GroupProtocol::Mls);
+                .unwrap_or(GroupProtocol::Mls);
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
             messages.push(OutboundGroupMessage {

@@ -1,5 +1,6 @@
 use crate::{
     felrax_message::Envelope,
+    group::GroupId,
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
         InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
@@ -7,6 +8,7 @@ use crate::{
     },
     network::group_worker::{DecodedGroupApplication, OutboundObjectUpdate},
     platform::gps::{GpsLocation, LocationStatus},
+    plugin::PluginCommand,
     profile::ProfileHandle,
 };
 use crossbeam_channel::{Receiver, Sender};
@@ -22,16 +24,13 @@ pub enum DispatcherEvent {
     MlsApplication(DecodedGroupApplication),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
-    PliCompleted {
-        group_id: crate::group::GroupId,
-        success: bool,
-    },
+    PliCompleted { group_id: GroupId, success: bool },
     Gps(GpsLocation),
     LocationStatus(LocationStatus),
     Input(InputEvent),
 }
 
-type GpsForwarder = Arc<RwLock<Option<Sender<crate::plugin::PluginCommand>>>>;
+type GpsForwarder = Arc<RwLock<Option<Sender<PluginCommand>>>>;
 
 #[derive(Clone)]
 pub struct DispatcherHandle {
@@ -63,7 +62,7 @@ impl DispatcherHandle {
     fn dispatch_event(&self, event: DispatcherEvent, forward_gps: bool) -> bool {
         if forward_gps && let DispatcherEvent::Gps(gps) = &event {
             if let Some(forwarder) = self.gps_forwarder.read().as_ref() {
-                let _ = forwarder.send(crate::plugin::PluginCommand::DispatchGps {
+                let _ = forwarder.send(PluginCommand::DispatchGps {
                     location: gps.clone(),
                 });
             }
@@ -175,7 +174,7 @@ impl Dispatcher {
         self.controller.set_feature_forwarder(forwarder);
     }
 
-    pub fn set_gps_forwarder(&mut self, forwarder: Sender<crate::plugin::PluginCommand>) {
+    pub fn set_gps_forwarder(&mut self, forwarder: Sender<PluginCommand>) {
         *self.handle.gps_forwarder.write() = Some(forwarder);
     }
 
