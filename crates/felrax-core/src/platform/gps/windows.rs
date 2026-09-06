@@ -6,7 +6,7 @@ use crate::{
 };
 use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::{mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -31,16 +31,14 @@ impl WindowsGpsManager {
         }
     }
 
-    pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
-        let interval_ms = interval_ms.max(100) as u64;
+    pub fn apply_settings(&self, new_settings: GpsSettings) {
         let restart = {
             let mut settings = self
                 .settings
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let restart = settings.enabled != enabled || settings.interval_ms != interval_ms;
-            settings.enabled = enabled;
-            settings.interval_ms = interval_ms;
+            let restart = *settings != new_settings;
+            *settings = new_settings;
             restart
         };
         if restart

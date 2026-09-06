@@ -1,3 +1,5 @@
+mod versioning;
+
 use anyhow::{Context as _, Result, bail};
 use std::{
     env, fs,
@@ -7,8 +9,6 @@ use std::{
     time::{Duration, Instant},
 };
 use sysinfo::{Pid, System};
-
-mod versioning;
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();

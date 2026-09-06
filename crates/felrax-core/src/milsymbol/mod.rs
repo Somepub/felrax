@@ -8,19 +8,105 @@ mod render;
 mod sets;
 mod tables;
 mod text;
-mod types;
 
 pub use colors::ColorMode;
 pub use meta::SymbolMetadata;
 pub use sets::*;
 pub use tables::*;
-pub use types::*;
 
 use std::fmt::Write as _;
 
 use colors::*;
 use geo::*;
 use meta::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Affiliation {
+    Friend,
+    Hostile,
+    Neutral,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Dimension {
+    Air,
+    Ground,
+    Sea,
+    Subsurface,
+    LandDismountedIndividual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    Reality,
+    Exercise,
+    Simulation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Condition {
+    FullyCapable,
+    Damaged,
+    Destroyed,
+    FullToCapacity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Echelon {
+    TeamCrew,
+    Squad,
+    Section,
+    PlatoonDetachment,
+    CompanyBatteryTroop,
+    BattalionSquadron,
+    RegimentGroup,
+    Brigade,
+    Division,
+    CorpsMef,
+    Army,
+    ArmyGroupFront,
+    RegionTheater,
+    Command,
+}
+
+impl Echelon {
+    pub fn sidc_letter_code(self) -> char {
+        match self {
+            Self::TeamCrew => 'A',
+            Self::Squad => 'B',
+            Self::Section => 'C',
+            Self::PlatoonDetachment => 'D',
+            Self::CompanyBatteryTroop => 'E',
+            Self::BattalionSquadron => 'F',
+            Self::RegimentGroup => 'G',
+            Self::Brigade => 'H',
+            Self::Division => 'I',
+            Self::CorpsMef => 'J',
+            Self::Army => 'K',
+            Self::ArmyGroupFront => 'L',
+            Self::RegionTheater => 'M',
+            Self::Command => 'N',
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mobility {
+    WheeledLimited,
+    WheeledCrossCountry,
+    Tracked,
+    WheeledAndTracked,
+    Towed,
+    Rail,
+    OverSnow,
+    Sled,
+    PackAnimals,
+    Barge,
+    Amphibious,
+    ShortTowedArray,
+    LongTowedArray,
+}
 
 pub(crate) fn lookup_icon(
     number_sidc: bool,

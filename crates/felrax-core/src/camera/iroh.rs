@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use crossbeam_channel::Sender;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use web_time::Duration;
 
 use super::transport::StreamReceiver;

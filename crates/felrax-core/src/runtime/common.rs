@@ -3,7 +3,7 @@ use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
 use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness};
-use crate::network::{group_worker::GroupMessageWorkerResult, monitor::NetworkIngressSource};
+use crate::network::{monitor::NetworkIngressSource, protocol_worker::GroupMessageWorkerResult};
 use crate::time::now_ts;
 use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
 use galileo::SharedMap;
@@ -11,28 +11,38 @@ use std::collections::{HashMap, HashSet};
 use web_time::Duration;
 use web_time::Instant;
 
-const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
-const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(100);
 #[cfg(not(target_arch = "wasm32"))]
 const NETWORK_DRAIN_BUDGET: usize = 512;
+
 #[cfg(target_arch = "wasm32")]
 const NETWORK_DRAIN_BUDGET: usize = 8;
+
 #[cfg(not(target_arch = "wasm32"))]
 const GROUP_RESULT_DRAIN_BUDGET: usize = 4096;
+
 #[cfg(target_arch = "wasm32")]
 const GROUP_RESULT_DRAIN_BUDGET: usize = 8;
+
 #[cfg(not(target_arch = "wasm32"))]
 const DISPATCH_BUDGET: usize = 256;
+
 #[cfg(target_arch = "wasm32")]
 const DISPATCH_BUDGET: usize = 16;
+
 #[cfg(not(target_arch = "wasm32"))]
 const LOCAL_RESTORE_BUDGET: usize = 64;
+
 #[cfg(target_arch = "wasm32")]
 const LOCAL_RESTORE_BUDGET: usize = 16;
+
 #[cfg(not(target_arch = "wasm32"))]
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(8);
+
 #[cfg(target_arch = "wasm32")]
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);
+
+const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
+const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(100);
 const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn process_runtime_once(
@@ -41,14 +51,14 @@ pub(crate) fn process_runtime_once(
     shared: &RuntimeShared,
 ) {
     platform.context.plugins.maintain();
-    platform.group_worker.pump();
+    platform.protocol_worker.pump();
     let network_remaining = drain_network_into_dispatcher(platform);
     let group_results_remaining = drain_group_results_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
     platform.dispatcher.flush_local_store();
     platform.context.network.finish_replay_if_idle(
         !platform.context.network.has_inbound()
-            && !platform.group_worker.has_results()
+            && !platform.protocol_worker.has_results()
             && !platform.dispatcher.has_queued(),
     );
 
@@ -187,7 +197,7 @@ pub(crate) fn process_runtime_once(
 
     if network_remaining
         || group_results_remaining
-        || platform.group_worker.has_results()
+        || platform.protocol_worker.has_results()
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
         || platform.dispatcher.pli_send_due()
@@ -221,14 +231,18 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         };
         let env = inbound.envelope;
         let source = inbound.source;
-        if !should_dispatch_network(&env, &known_groups, &receive_groups) {
+        if matches!(
+            env.body,
+            Some(Body::Mls(_)) | Some(Body::StaticGroup(_)) | Some(Body::Transport(_))
+        ) && !should_accept_group_envelope(&env, &known_groups, &receive_groups)
+        {
             platform
                 .context
                 .network
                 .monitor()
                 .mark_discarded(&env.transport_uid, "unknown-or-disabled-group");
             log::trace!(
-                "Runtime dropped network message={} before dispatch reason=unknown-or-disabled-group",
+                "Runtime dropped group message={} before dispatch reason=unknown-or-disabled-group",
                 short_binary_id(&env.transport_uid)
             );
             continue;
@@ -239,17 +253,16 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
             continue;
         }
-        if matches!(env.body, Some(Body::Mls(_))) {
-            if !platform.group_worker.handle().submit_inbound(env, source) {
-                log::error!("Runtime failed to queue inbound MLS message");
-            }
-            continue;
-        }
-        if matches!(env.body, Some(Body::StaticGroup(_) | Body::Transport(_))) {
-            if let Some(application) = platform.plain_processor.process(env, source) {
-                if !dispatcher.dispatch(DispatcherEvent::MlsApplication(application)) {
-                    log::error!("Runtime failed to queue plain group application");
-                }
+        if matches!(
+            env.body,
+            Some(Body::Mls(_) | Body::StaticGroup(_) | Body::Transport(_))
+        ) {
+            if !platform
+                .protocol_worker
+                .handle()
+                .submit_inbound(env, source)
+            {
+                log::error!("Runtime failed to queue inbound group message");
             }
             continue;
         }
@@ -277,12 +290,12 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let history_active = platform.context.network.replay_status().active;
     let mut results = Vec::with_capacity(GROUP_RESULT_DRAIN_BUDGET);
     for _ in 0..GROUP_RESULT_DRAIN_BUDGET {
-        let Some(result) = platform.group_worker.try_recv() else {
+        let Some(result) = platform.protocol_worker.try_recv() else {
             break;
         };
         results.push(Some(result));
     }
-    let backlog = platform.group_worker.has_results();
+    let backlog = platform.protocol_worker.has_results();
 
     let mut latest_transient = HashMap::new();
     let mut coalesced = 0;
@@ -380,7 +393,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     for result in results.into_iter().flatten() {
         let event = match result {
             GroupMessageWorkerResult::Application(application) => {
-                DispatcherEvent::MlsApplication(application)
+                DispatcherEvent::GroupApplication(application)
             }
             GroupMessageWorkerResult::ProfileChanged => DispatcherEvent::ProfileChanged,
             GroupMessageWorkerResult::OutboundCompleted(updates) => {
@@ -394,27 +407,32 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             log::error!("Runtime failed to queue group-message worker result");
         }
     }
-    platform.group_worker.has_results()
+    platform.protocol_worker.has_results()
 }
 
-fn should_dispatch_network(
+fn should_accept_group_envelope(
     envelope: &Envelope,
     known_groups: &HashSet<GroupId>,
     receive_groups: &HashSet<GroupId>,
 ) -> bool {
-    let Some(Body::Mls(payload)) = envelope.body.as_ref() else {
-        return true;
-    };
-    let kind = MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
-    let group_id = decode_group_id(&envelope.group_id)
-        .or_else(|| mls::message_group_id(&payload.message).ok());
-    let Some(group_id) = group_id else {
-        return false;
-    };
-    match kind {
-        MlsMessageKind::MlsApplication => receive_groups.contains(&group_id),
-        MlsMessageKind::MlsCommit => known_groups.contains(&group_id),
-        _ => false,
+    match envelope.body.as_ref() {
+        Some(Body::Mls(payload)) => {
+            let kind = MlsMessageKind::try_from(payload.kind)
+                .unwrap_or(MlsMessageKind::Unspecified);
+            let group_id = decode_group_id(&envelope.group_id)
+                .or_else(|| mls::message_group_id(&payload.message).ok());
+            let Some(group_id) = group_id else {
+                return false;
+            };
+            match kind {
+                MlsMessageKind::MlsApplication => receive_groups.contains(&group_id),
+                MlsMessageKind::MlsCommit => known_groups.contains(&group_id),
+                _ => false,
+            }
+        }
+        Some(Body::StaticGroup(_)) | Some(Body::Transport(_)) => decode_group_id(&envelope.group_id)
+            .is_some_and(|group_id| receive_groups.contains(&group_id)),
+        _ => true,
     }
 }
 
@@ -457,8 +475,12 @@ mod tests {
         let envelope = EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 0, encrypted);
         let known = HashSet::from([group_id]);
 
-        assert!(!should_dispatch_network(&envelope, &known, &HashSet::new()));
-        assert!(should_dispatch_network(
+        assert!(!should_accept_group_envelope(
+            &envelope,
+            &known,
+            &HashSet::new()
+        ));
+        assert!(should_accept_group_envelope(
             &envelope,
             &known,
             &HashSet::from([group_id])
@@ -470,6 +492,10 @@ mod tests {
         let known = HashSet::new();
         let commit = EnvelopeBuilder::mls(42, MlsMessageKind::MlsCommit, 1, vec![1]);
 
-        assert!(!should_dispatch_network(&commit, &known, &HashSet::new()));
+        assert!(!should_accept_group_envelope(
+            &commit,
+            &known,
+            &HashSet::new()
+        ));
     }
 }

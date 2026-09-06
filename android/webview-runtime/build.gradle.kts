@@ -68,7 +68,6 @@ val wasmTarget = repositoryDir.resolve(
 )
 
 val buildWasmCanvas = tasks.register<Exec>("buildWasmCanvas") {
-    dependsOn(":runtime:prepareImeDex")
     workingDir = repositoryDir
     commandLine(
         "cargo", "build", "-p", "felrax-wasm-sdk",
@@ -171,11 +170,13 @@ fun mergeRuntimeIntoWebviewAar(variant: String) {
     val webviewAar = layout.buildDirectory.file("outputs/aar/webview-runtime-${variant.lowercase()}.aar").get().asFile
     val runtimeAar = rootProject.projectDir.resolve("runtime/build/outputs/aar/runtime-${variant.lowercase()}.aar")
     val sdkAar = rootProject.projectDir.resolve("sdk/build/outputs/aar/sdk-${variant.lowercase()}.aar")
+    val imeGlueAar = rootProject.projectDir.resolve("ime-glue/build/outputs/aar/ime-glue-${variant.lowercase()}.aar")
     check(webviewAar.isFile) { "WebView AAR was not produced: $webviewAar" }
     check(runtimeAar.isFile) { "Runtime AAR was not produced: $runtimeAar" }
     check(sdkAar.isFile) { "SDK AAR was not produced: $sdkAar" }
+    check(imeGlueAar.isFile) { "IME glue AAR was not produced: $imeGlueAar" }
 
-    val classJars = listOf(webviewAar, runtimeAar, sdkAar).map { aar ->
+    val classJars = listOf(webviewAar, runtimeAar, sdkAar, imeGlueAar).map { aar ->
         val jar = Files.createTempFile(webviewAar.parentFile.toPath(), "felrax-classes-input", ".jar").toFile()
         ZipFile(aar).use { archive ->
             val entry = archive.getEntry("classes.jar") ?: error("classes.jar missing from $aar")
@@ -218,6 +219,9 @@ fun mergeRuntimeIntoWebviewAar(variant: String) {
         copyAar(sdkAar) { name ->
             name != "classes.jar" && !name.startsWith("META-INF/")
         }
+        copyAar(imeGlueAar) { name ->
+            name != "classes.jar" && !name.startsWith("META-INF/")
+        }
         destination.putNextEntry(ZipEntry("classes.jar"))
         mergedClasses.inputStream().use { it.copyTo(destination) }
         destination.closeEntry()
@@ -237,8 +241,9 @@ fun configureFatAar(variant: String) {
             inputs.files(
                 rootProject.projectDir.resolve("runtime/build/outputs/aar/runtime-${variant.lowercase()}.aar"),
                 rootProject.projectDir.resolve("sdk/build/outputs/aar/sdk-${variant.lowercase()}.aar"),
+                rootProject.projectDir.resolve("ime-glue/build/outputs/aar/ime-glue-${variant.lowercase()}.aar"),
             )
-            dependsOn(":runtime:bundle${variant}Aar", ":sdk:bundle${variant}Aar")
+            dependsOn(":runtime:bundle${variant}Aar", ":sdk:bundle${variant}Aar", ":ime-glue:bundle${variant}Aar")
             doLast { mergeRuntimeIntoWebviewAar(variant) }
         }
     }

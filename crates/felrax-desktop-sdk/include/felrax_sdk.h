@@ -10,7 +10,10 @@ extern "C" {
 typedef enum FelraxResult {
     FELRAX_OK = 0,
     FELRAX_NO_MSG = 1,
-    FELRAX_ERR = -1
+    FELRAX_ERR = -1,
+    FELRAX_ERR_INVALID_ARGUMENT = -2,
+    FELRAX_ERR_PANIC = -3,
+    FELRAX_ERR_DECODE = -4
 } FelraxResult;
 
 void felrax_free(uint8_t* ptr, size_t len);

@@ -2,11 +2,11 @@ use crate::{
     felrax_message::Envelope,
     group::GroupId,
     map::{
-        CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
-        InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
-        NetworkApplicationReceiver, RendererHandle,
+        CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver,
+        GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput,
+        MapController, MapError, MapStateHandle, RendererHandle,
     },
-    network::group_worker::{DecodedGroupApplication, OutboundObjectUpdate},
+    network::protocol_worker::{DecodedGroupApplication, OutboundObjectUpdate},
     platform::gps::{GpsLocation, LocationStatus},
     plugin::PluginCommand,
     profile::ProfileHandle,
@@ -21,7 +21,7 @@ type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
 #[derive(Debug, Clone)]
 pub enum DispatcherEvent {
     NetworkControl(Envelope),
-    MlsApplication(DecodedGroupApplication),
+    GroupApplication(DecodedGroupApplication),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
     PliCompleted { group_id: GroupId, success: bool },
@@ -69,7 +69,7 @@ impl DispatcherHandle {
         }
         let sender = match &event {
             DispatcherEvent::NetworkControl(_) => &self.network_tx,
-            DispatcherEvent::MlsApplication(_)
+            DispatcherEvent::GroupApplication(_)
             | DispatcherEvent::ProfileChanged
             | DispatcherEvent::OutboundCompleted(_)
             | DispatcherEvent::PliCompleted { .. } => &self.network_tx,
@@ -298,8 +298,8 @@ impl Dispatcher {
                 })
             }
             DispatcherEvent::NetworkControl(env) => self.controller.receive_network_control(env),
-            DispatcherEvent::MlsApplication(application) => {
-                self.controller.receive_mls_application(map, application)
+            DispatcherEvent::GroupApplication(application) => {
+                self.controller.receive_group_application(map, application)
             }
             DispatcherEvent::ProfileChanged => Ok(ControllerResult {
                 map_changed: false,

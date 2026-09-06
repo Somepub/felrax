@@ -4,23 +4,19 @@ pub mod android;
 #[cfg(not(target_os = "android"))]
 mod desktop;
 
+#[cfg(not(target_os = "android"))]
+pub(crate) use desktop::{DesktopPluginRegistry, DesktopPluginRegistryHandle};
+
 use crate::{
     platform::try_get_platform_context,
     plugin::{PLUGIN_API_VERSION, PluginSessionHealth},
 };
-use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::OnceLock};
-use web_time::{Duration, Instant};
+use web_time::Duration;
 
 const PLUGIN_START_GRACE: Duration = Duration::from_secs(15);
 
-static STARTED_AT: OnceLock<RwLock<HashMap<String, Instant>>> = OnceLock::new();
 const DEVELOPMENT_TOKEN_PREFIX: &str = "felrax-development-v1:";
-
-fn started_at() -> &'static RwLock<HashMap<String, Instant>> {
-    STARTED_AT.get_or_init(|| RwLock::new(HashMap::new()))
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginLifecycleState {
@@ -112,7 +108,9 @@ impl PluginManager {
 
     #[cfg(not(target_os = "android"))]
     pub fn init() -> Result<(), String> {
-        desktop::init()
+        try_get_platform_context()
+            .map(|context| context.desktop_plugins.init())
+            .unwrap_or(Ok(()))
     }
 
     pub fn discover() -> Vec<InstalledPlugin> {
@@ -148,17 +146,21 @@ impl PluginManager {
         #[cfg(target_os = "android")]
         let result = android::start(plugin, &token);
         #[cfg(not(target_os = "android"))]
-        let result = desktop::start(plugin, &token);
+        let result = try_get_platform_context()
+            .map(|context| desktop::start(&context.desktop_plugins, plugin, &token))
+            .unwrap_or_else(|| Err("platform context is not initialized".to_owned()));
         if let Err(error) = result {
             if let Some(context) = try_get_platform_context() {
                 context.plugins.disconnect_plugin(&plugin.id);
             }
-            started_at().write().remove(&plugin.id);
+            if let Some(context) = try_get_platform_context() {
+                context.plugins.clear_plugin_started(&plugin.id);
+            }
             Err(error)
         } else {
-            started_at()
-                .write()
-                .insert(plugin.id.clone(), Instant::now());
+            if let Some(context) = try_get_platform_context() {
+                context.plugins.mark_plugin_started(&plugin.id);
+            }
             Ok(())
         }
     }
@@ -167,12 +169,18 @@ impl PluginManager {
         #[cfg(target_os = "android")]
         android::stop(plugin)?;
         #[cfg(not(target_os = "android"))]
-        desktop::stop(plugin)?;
+        {
+            let context = try_get_platform_context()
+                .ok_or_else(|| "platform context is not initialized".to_owned())?;
+            desktop::stop(&context.desktop_plugins, plugin)?;
+        }
 
         if let Some(context) = try_get_platform_context() {
             context.plugins.disconnect_plugin(&plugin.id);
         }
-        started_at().write().remove(&plugin.id);
+        if let Some(context) = try_get_platform_context() {
+            context.plugins.clear_plugin_started(&plugin.id);
+        }
         Ok(())
     }
 
@@ -221,7 +229,9 @@ impl PluginManager {
                 if let Some(context) = try_get_platform_context() {
                     context.plugins.disconnect_plugin(&plugin.id);
                 }
-                started_at().write().remove(&plugin.id);
+                if let Some(context) = try_get_platform_context() {
+                    context.plugins.clear_plugin_started(&plugin.id);
+                }
                 PluginLifecycleStatus {
                     state: PluginLifecycleState::Crashed,
                     detail: Some(detail),
@@ -229,9 +239,8 @@ impl PluginManager {
                 }
             }
             BackendPluginStatus::Alive => {
-                let within_grace = started_at()
-                    .read()
-                    .get(&plugin.id)
+                let within_grace = try_get_platform_context()
+                    .and_then(|context| context.plugins.plugin_started_at(&plugin.id))
                     .is_some_and(|started| started.elapsed() <= PLUGIN_START_GRACE);
                 PluginLifecycleStatus {
                     state: if within_grace {
@@ -248,7 +257,9 @@ impl PluginManager {
 
     pub fn uninstall(plugin: &InstalledPlugin) -> Result<(), String> {
         Self::stop(plugin)?;
-        started_at().write().remove(&plugin.id);
+        if let Some(context) = try_get_platform_context() {
+            context.plugins.clear_plugin_started(&plugin.id);
+        }
 
         #[cfg(target_os = "android")]
         {
@@ -269,7 +280,9 @@ impl PluginManager {
 
         #[cfg(not(target_os = "android"))]
         {
-            desktop::status(id)
+            try_get_platform_context()
+                .map(|context| desktop::status(&context.desktop_plugins, id))
+                .unwrap_or(BackendPluginStatus::Stopped)
         }
     }
 }

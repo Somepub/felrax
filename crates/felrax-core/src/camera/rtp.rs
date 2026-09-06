@@ -2,8 +2,8 @@ use super::transport::StreamReceiver;
 use crossbeam_channel::Sender;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use web_time::Duration;
 
 pub struct RtpStream {

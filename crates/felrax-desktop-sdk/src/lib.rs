@@ -1,17 +1,16 @@
-use felrax_core::platform::ipc::ClientInner;
-use felrax_core::plugin::{
-    PLUGIN_API_VERSION, PluginCommand, PluginEventEnvelope, PluginRequestEnvelope,
-    PluginResponseEnvelope, PluginResult,
-};
-use std::{ptr, slice};
-
 mod rest_transport;
 mod runtime;
 mod transport;
 
 pub use felrax_core::group::{GroupProtocol, GroupProtocolConfig};
+use felrax_core::platform::ipc::ClientInner;
+use felrax_core::plugin::{
+    PLUGIN_API_VERSION, PluginCommand, PluginEventEnvelope, PluginRequestEnvelope,
+    PluginResponseEnvelope, PluginResult,
+};
 pub use rest_transport::RestTransport;
 pub use runtime::{DesktopRuntime, DesktopRuntimeConfig};
+use std::{ptr, slice};
 pub use transport::{
     DesktopTransport, DesktopTransportSession, DesktopTransportStatus, HostTransport,
     HostTransportHandle,
@@ -20,12 +19,12 @@ pub use transport::{
 pub const FELRAX_OK: i32 = 0;
 pub const FELRAX_NO_MSG: i32 = 1;
 pub const FELRAX_ERR: i32 = -1;
+pub const FELRAX_ERR_INVALID_ARGUMENT: i32 = -2;
+pub const FELRAX_ERR_PANIC: i32 = -3;
+pub const FELRAX_ERR_DECODE: i32 = -4;
 
 static INIT_LOGGER: std::sync::Once = std::sync::Once::new();
 
-// C FFI boundary, compiles to the DLL/so that plugins link against.
-// Exposes the versioned Plugin API behind an opaque client pointer.
-// Wraps ClientInner behind an opaque *mut Client pointer.
 #[repr(C)]
 pub struct Client {
     inner: ClientInner,
@@ -39,6 +38,7 @@ pub unsafe extern "C" fn felrax_client_connect() -> *mut Client {
         Ok(inner) => Box::into_raw(Box::new(Client { inner })),
         Err(e) => {
             log::error!("ClientInner::connect failed: {}", e);
+            runtime::set_last_error(&e);
             ptr::null_mut()
         }
     }
@@ -52,8 +52,10 @@ pub unsafe extern "C" fn felrax_plugin_request(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
+    reset_output(out_ptr, out_len);
     if client.is_null() || in_ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
+        runtime::set_last_error("invalid plugin request arguments");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
     unsafe {
         let request = slice::from_raw_parts(in_ptr, in_len);
@@ -61,9 +63,14 @@ pub unsafe extern "C" fn felrax_plugin_request(
             Ok(Ok(response)) => write_output(response, out_ptr, out_len),
             Ok(Err(error)) => {
                 log::error!("plugin request error: {}", error);
+                runtime::set_last_error(&error);
                 FELRAX_ERR
             }
-            Err(_) => FELRAX_ERR,
+            Err(_) => {
+                log::error!("plugin request panicked");
+                runtime::set_last_error("plugin request panicked");
+                FELRAX_ERR_PANIC
+            }
         }
     }
 }
@@ -74,8 +81,10 @@ pub unsafe extern "C" fn felrax_plugin_poll_event(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
+    reset_output(out_ptr, out_len);
     if client.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
+        runtime::set_last_error("invalid plugin poll arguments");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
     unsafe {
         match std::panic::catch_unwind(|| (*client).inner.poll_plugin_event()) {
@@ -83,9 +92,14 @@ pub unsafe extern "C" fn felrax_plugin_poll_event(
             Ok(Ok(None)) => FELRAX_NO_MSG,
             Ok(Err(error)) => {
                 log::error!("plugin event poll error: {}", error);
+                runtime::set_last_error(&error);
                 FELRAX_ERR
             }
-            Err(_) => FELRAX_ERR,
+            Err(_) => {
+                log::error!("plugin event poll panicked");
+                runtime::set_last_error("plugin event poll panicked");
+                FELRAX_ERR_PANIC
+            }
         }
     }
 }
@@ -97,8 +111,10 @@ pub unsafe extern "C" fn felrax_plugin_wait_event(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
+    reset_output(out_ptr, out_len);
     if client.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
+        runtime::set_last_error("invalid plugin wait arguments");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
     unsafe {
         match std::panic::catch_unwind(|| {
@@ -110,14 +126,34 @@ pub unsafe extern "C" fn felrax_plugin_wait_event(
             Ok(Ok(None)) => FELRAX_NO_MSG,
             Ok(Err(error)) => {
                 log::error!("plugin event wait error: {error}");
+                runtime::set_last_error(&error);
                 FELRAX_ERR
             }
-            Err(_) => FELRAX_ERR,
+            Err(_) => {
+                log::error!("plugin event wait panicked");
+                runtime::set_last_error("plugin event wait panicked");
+                FELRAX_ERR_PANIC
+            }
+        }
+    }
+}
+
+fn reset_output(out_ptr: *mut *mut u8, out_len: *mut usize) {
+    unsafe {
+        if !out_ptr.is_null() {
+            *out_ptr = ptr::null_mut();
+        }
+        if !out_len.is_null() {
+            *out_len = 0;
         }
     }
 }
 
 unsafe fn write_output(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) -> i32 {
+    if bytes.is_empty() {
+        reset_output(out_ptr, out_len);
+        return FELRAX_OK;
+    }
     let boxed = bytes.into_boxed_slice();
     unsafe {
         *out_len = boxed.len();
@@ -138,7 +174,7 @@ pub unsafe extern "C" fn felrax_client_close(client: *mut Client) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
-    if p.is_null() || len == 0 {
+    if p.is_null() {
         return;
     }
 
@@ -159,19 +195,24 @@ pub unsafe extern "C" fn felrax_envelope_group_id(
     use prost::Message as _;
 
     if envelope.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
+        runtime::set_last_error("invalid envelope group-id arguments");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
+    unsafe { *out_len = 0 };
     let bytes = unsafe { std::slice::from_raw_parts(envelope, envelope_len) };
     let Ok(decoded) = felrax_core::felrax_message::Envelope::decode(bytes) else {
-        return FELRAX_ERR;
+        runtime::set_last_error("unable to decode envelope");
+        return FELRAX_ERR_DECODE;
     };
     let group_id = decoded.group_id;
     if group_id.len() > out_capacity {
-        return FELRAX_ERR;
+        runtime::set_last_error("group-id output buffer is too small");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
     if !group_id.is_empty() {
         if out.is_null() {
-            return FELRAX_ERR;
+            runtime::set_last_error("group-id output buffer is required");
+            return FELRAX_ERR_INVALID_ARGUMENT;
         }
         unsafe { std::ptr::copy_nonoverlapping(group_id.as_ptr(), out, group_id.len()) };
     }
@@ -185,8 +226,6 @@ fn init_logger() {
     });
 }
 
-/// Safe Rust client for Plugin API v1. C/Python clients can use the exported
-/// `felrax_plugin_request` and `felrax_plugin_poll_event` functions instead.
 pub struct PluginSessionClient {
     inner: ClientInner,
     session_id: u64,

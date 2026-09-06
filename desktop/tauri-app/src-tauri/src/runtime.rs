@@ -7,12 +7,67 @@ struct FelraxRuntime {
     sdk: FelraxSdk,
 }
 
-impl FelraxRuntime {
-    fn start(data_dir: PathBuf) -> Result<Self, String> {
+struct HostedRuntimeConfig {
+    data_dir: PathBuf,
+    endpoint: String,
+    namespace: String,
+    gps: bool,
+    protocol: u32,
+}
+
+impl HostedRuntimeConfig {
+    fn from_app<R: Runtime>(app: &tauri::App<R>) -> Result<Self, String> {
+        let data_dir = std::env::var_os("FELRAX_DATA_DIR")
+            .map(PathBuf::from)
+            .map(Ok)
+            .unwrap_or_else(|| {
+                app.path()
+                    .app_local_data_dir()
+                    .map_err(|error| error.to_string())
+            })?;
         let endpoint = std::env::var("FELRAX_SERVER_URL")
             .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned());
-        let sdk = FelraxSdk::open(&data_dir)?;
-        sdk.attach_rest_transport(&endpoint)?;
+        let namespace =
+            std::env::var("FELRAX_IPC_NAMESPACE").unwrap_or_else(|_| "tauri".to_owned());
+        let gps = std::env::var("FELRAX_GPS")
+            .ok()
+            .and_then(|value| value.parse::<bool>().ok())
+            .unwrap_or(true);
+        let protocol = std::env::var("FELRAX_GROUP_PROTOCOL")
+            .ok()
+            .map(|value| value.parse::<u32>().map_err(|error| error.to_string()))
+            .transpose()?
+            .unwrap_or(1);
+        if protocol > 2 {
+            return Err(format!("unsupported Felrax group protocol code {protocol}"));
+        }
+        Ok(Self {
+            data_dir,
+            endpoint,
+            namespace,
+            gps,
+            protocol,
+        })
+    }
+}
+
+impl FelraxRuntime {
+    fn start(config: HostedRuntimeConfig) -> Result<Self, String> {
+        log::info!(
+            "Starting Felrax Tauri host data_dir={} endpoint={} namespace={} gps={} protocol={}",
+            config.data_dir.display(),
+            config.endpoint,
+            config.namespace,
+            config.gps,
+            config.protocol,
+        );
+        let sdk = FelraxSdk::open_with_options(
+            &config.data_dir,
+            &config.namespace,
+            config.gps,
+            config.protocol,
+        )?;
+        sdk.attach_rest_transport(&config.endpoint)?;
         Ok(Self { sdk })
     }
 
@@ -85,12 +140,8 @@ async fn wait_plugin_event(
 pub fn configure<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .setup(|app| {
-            let data_dir = std::env::var_os("FELRAX_DATA_DIR")
-                .map(PathBuf::from)
-                .map(Ok)
-                .unwrap_or_else(|| app.path().app_local_data_dir())?;
-            log::info!("Using Felrax Tauri data directory {}", data_dir.display());
-            let runtime = FelraxRuntime::start(data_dir).map_err(std::io::Error::other)?;
+            let config = HostedRuntimeConfig::from_app(app).map_err(std::io::Error::other)?;
+            let runtime = FelraxRuntime::start(config).map_err(std::io::Error::other)?;
             app.manage(AppState {
                 runtime: Arc::new(runtime),
             });

@@ -2,16 +2,61 @@ use nokhwa::pixel_format::RgbFormat;
 use nokhwa::query;
 use nokhwa::utils::{ApiBackend, CameraIndex, RequestedFormat, RequestedFormatType};
 use std::cell::RefCell;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-static CAM: Mutex<Option<DesktopCamera>> = Mutex::new(None);
-static RUNNING: AtomicBool = AtomicBool::new(false);
+use std::sync::{Arc, Mutex};
 
 pub struct DesktopCamera {
     inner: RefCell<Option<nokhwa::Camera>>,
     width: u32,
     height: u32,
+}
+
+pub struct DesktopCameraService {
+    camera: Mutex<Option<DesktopCamera>>,
+    running: AtomicBool,
+}
+
+pub type DesktopCameraServiceHandle = Arc<DesktopCameraService>;
+
+impl DesktopCameraService {
+    pub fn new() -> Self {
+        Self {
+            camera: Mutex::new(None),
+            running: AtomicBool::new(false),
+        }
+    }
+
+    pub fn start_capture(&self, idx: usize, w: u32, h: u32, fps: u32) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(cam) = DesktopCamera::open(idx, w, h, fps) {
+            if let Ok(mut current) = self.camera.lock() {
+                *current = Some(cam);
+            }
+            log::info!("desktop camera {idx} started: {w}x{h} @{fps}fps");
+        } else {
+            self.running.store(false, Ordering::Release);
+            log::error!("failed to open desktop camera {idx}");
+        }
+    }
+
+    pub fn stop_capture(&self) {
+        self.running.store(false, Ordering::Release);
+        if let Ok(mut current) = self.camera.lock() {
+            *current = None;
+        }
+    }
+
+    pub fn grab_frame(&self) -> Option<(u32, u32, Vec<u8>)> {
+        self.camera.lock().ok()?.as_ref()?.grab()
+    }
+}
+
+impl Default for DesktopCameraService {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 unsafe impl Send for DesktopCamera {}
@@ -68,26 +113,19 @@ impl Drop for DesktopCamera {
 }
 
 pub fn start_capture(idx: usize, w: u32, h: u32, fps: u32) {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    if let Some(cam) = DesktopCamera::open(idx, w, h, fps) {
-        *CAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cam);
-        log::info!("desktop camera {idx} started: {w}x{h} @{fps}fps");
-    } else {
-        RUNNING.store(false, Ordering::SeqCst);
-        log::error!("failed to open desktop camera {idx}");
+    if let Some(context) = crate::platform::try_get_platform_context() {
+        context.desktop_camera.start_capture(idx, w, h, fps);
     }
 }
 
 pub fn stop_capture() {
-    RUNNING.store(false, Ordering::SeqCst);
-    *CAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    if let Some(context) = crate::platform::try_get_platform_context() {
+        context.desktop_camera.stop_capture();
+    }
 }
 
 pub fn grab_frame() -> Option<(u32, u32, Vec<u8>)> {
-    CAM.lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()?
-        .grab()
+    crate::platform::try_get_platform_context()?
+        .desktop_camera
+        .grab_frame()
 }

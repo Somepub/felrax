@@ -847,8 +847,8 @@ fn protocol_option_card(
         ),
         GroupProtocol::StaticGroupKey => (
             "Static group key",
-            "Independent AES-128-GCM packets",
-            "Each packet decrypts independently.",
+            "Static group key (AES-128-GCM)",
+            "Each packet decrypts independently with the shared group key.",
             if default_protocol == GroupProtocol::StaticGroupKey {
                 "Default for this WebView runtime."
             } else {

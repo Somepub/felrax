@@ -1,14 +1,15 @@
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     platform::gps::{
-        GpsLocation, GpsOrigin, GpsSettings, LocationFixState, LocationProviderKind, LocationStatus,
+        GpsLocation, GpsOrigin, GpsSettings, LocationFixState, LocationProviderKind,
+        LocationStatus, ProviderPreference,
     },
 };
 use chrono::{DateTime, Utc};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    sync::{Arc, Mutex, mpsc},
+    sync::{mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -34,16 +35,13 @@ impl LinuxGpsManager {
         }
     }
 
-    pub fn apply_settings(&self, enabled: bool, interval_ms: i64, source: i32) {
+    pub fn apply_settings(&self, new_settings: GpsSettings) {
         let mut settings = self
             .settings
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let restart =
-            settings.source != source || settings.interval_ms != interval_ms.max(100) as u64;
-        settings.enabled = enabled;
-        settings.interval_ms = interval_ms.max(100) as u64;
-        settings.source = source;
+        let restart = *settings != new_settings;
+        *settings = new_settings;
         drop(settings);
         if restart
             && self
@@ -159,11 +157,11 @@ fn run_gpsd(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    let source = settings
+    let preference = settings
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .source;
-    if source == 2 {
+        .preference;
+    if preference == ProviderPreference::NetworkOnly {
         run_location_api(dispatcher, settings, api_url, stop_rx);
         return;
     }

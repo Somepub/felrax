@@ -12,7 +12,7 @@ export async function connectRuntime(options = {}) {
   ).href;
   const wasm = await import(/* @vite-ignore */ wasmModuleUrl);
   const wasmBinaryUrl = new URL("felrax_wasm_sdk_bg.wasm", wasmModuleUrl).href;
-  await wasm.default({ module_or_path: wasmBinaryUrl });
+  await wasm.default(wasmBinaryUrl);
   if (host) return startFelraxRuntime({ host, wasm });
 
   return startFelraxRuntime({

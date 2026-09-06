@@ -370,12 +370,12 @@ class FelraxActivity : NativeActivity() {
         setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
-        if (::runtimeHost.isInitialized) {
-            runtimeHost.close()
-        }
         val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
-        if (!shouldRetireUiProcess) {
-            NATIVE_ACTIVITY_STARTED.set(false)
+        if (::runtimeHost.isInitialized) {
+            if (shouldRetireUiProcess) {
+                runtimeHost.requestExit(killProcessOnExit = true)
+            }
+            runtimeHost.close()
         }
         if (shouldRetireUiProcess) {
             Log.i(TAG, "Retiring native UI process after activity removal")
@@ -385,9 +385,6 @@ class FelraxActivity : NativeActivity() {
             "onDestroy finishing=$isFinishing changingConfiguration=$isChangingConfigurations",
         )
         super.onDestroy()
-        if (shouldRetireUiProcess) {
-            Process.killProcess(Process.myPid())
-        }
     }
 
     fun recoverNativeRecreation() {

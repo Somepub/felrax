@@ -21,20 +21,28 @@ import androidx.core.app.NotificationCompat
 import ee.felrax.android.ipc.IFelraxRuntime
 import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class FelraxRuntimeService : Service() {
-    private var runtime: FelraxRuntimeHandle? = null
+    @Volatile private var runtime: FelraxRuntimeHandle? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var killProcessOnExit = false
-    private var lastEndpoint: String? = null
-    private var lastGroupProtocol = FelraxGroupProtocol.MLS
+    @Volatile private var killProcessOnExit = false
+    @Volatile private var lastEndpoint: String? = null
+    @Volatile private var lastGroupProtocol = FelraxGroupProtocol.MLS
+    @Volatile private var groupProtocolConfigured = false
+    private val runtimeExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "felrax-runtime-lifecycle").apply { isDaemon = true }
+    }
+    private val runtimeStartQueued = AtomicBoolean(false)
+    private val serviceDestroyed = AtomicBoolean(false)
+    private val exitRequested = AtomicBoolean(false)
     private val lifecycleHandler = Handler(Looper.getMainLooper())
     private val backgroundFallback = Runnable {
         if (visibleUiLeases.isEmpty()) {
             if (FelraxNative.isReady()) startNotificationPump()
-            if (uiLeases.isEmpty()) startRuntimeIfNeeded()
+            enqueueRuntimeStart()
         }
     }
     private val subscriptions = ConcurrentHashMap<IBinder, RuntimeSubscription>()
@@ -133,29 +141,40 @@ class FelraxRuntimeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (serviceDestroyed.get()) return START_NOT_STICKY
         if (intent?.hasExtra(EXTRA_KILL_PROCESS) == true) {
             killProcessOnExit = intent.getBooleanExtra(EXTRA_KILL_PROCESS, false)
         }
         if (intent?.action == ACTION_EXIT) {
+            runCatching { startForegroundCompat(buildNotification()) }
             requestExit()
             return START_NOT_STICKY
         }
+        if (exitRequested.get()) return START_NOT_STICKY
 
         return try {
             startForegroundCompat(buildNotification())
-            lastEndpoint = intent?.getStringExtra(EXTRA_SERVER_URL)
+            intent?.getStringExtra(EXTRA_SERVER_URL)
                 ?.takeIf(String::isNotBlank)
-            lastGroupProtocol = intent?.getStringExtra(EXTRA_GROUP_PROTOCOL)
+                ?.let { lastEndpoint = it }
+            intent?.getStringExtra(EXTRA_GROUP_PROTOCOL)
                 ?.let(::parseGroupProtocol)
-                ?: if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
+                ?.let {
+                    lastGroupProtocol = it
+                    groupProtocolConfigured = true
+                }
+            if (!groupProtocolConfigured && intent?.hasExtra(EXTRA_UI_ATTACHED) == true) {
+                lastGroupProtocol = if (intent.getBooleanExtra(EXTRA_UI_ATTACHED, false)) {
                     FelraxGroupProtocol.MLS
                 } else {
                     FelraxGroupProtocol.STATIC_GROUP_KEY
                 }
+                groupProtocolConfigured = true
+            }
             if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
                 scheduleBackgroundFallback()
             } else {
-                startRuntimeIfNeeded()
+                enqueueRuntimeStart()
             }
             Log.i(TAG, "Felrax runtime service started startId=$startId")
             START_REDELIVER_INTENT
@@ -168,7 +187,15 @@ class FelraxRuntimeService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = runtimeBinder
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "Felrax task removed; stopping runtime owner")
+        lifecycleHandler.removeCallbacks(backgroundFallback)
+        lifecycleHandler.post { requestExit() }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        serviceDestroyed.set(true)
         lifecycleHandler.removeCallbacks(backgroundFallback)
         uiLeases.forEach { (token, recipient) ->
             runCatching { token.unlinkToDeath(recipient, 0) }
@@ -178,6 +205,7 @@ class FelraxRuntimeService : Service() {
         subscriptions.values.toList().forEach(RuntimeSubscription::close)
         subscriptions.clear()
         stopRuntime()
+        runtimeExecutor.shutdownNow()
         releaseWakeLock()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
@@ -192,8 +220,27 @@ class FelraxRuntimeService : Service() {
         lifecycleHandler.postDelayed(backgroundFallback, UI_ATTACH_TIMEOUT_MS)
     }
 
+    private fun enqueueRuntimeStart() {
+        if (serviceDestroyed.get() || !runtimeStartQueued.compareAndSet(false, true)) return
+        runtimeExecutor.execute {
+            try {
+                startRuntimeIfNeeded()
+            } finally {
+                runtimeStartQueued.set(false)
+            }
+        }
+    }
+
     private fun startRuntimeIfNeeded() {
-        if (runtime != null || uiLeases.isNotEmpty()) return
+        if (serviceDestroyed.get()) return
+        val running = runtime?.let { handle ->
+            runCatching { FelraxNative.isReady() }.getOrDefault(false) && handle.isRunning
+        } == true
+        if (running) {
+            startNotificationPump()
+            return
+        }
+        runtime = null
         runCatching {
             val config = lastEndpoint?.let {
                 FelraxConfig(
@@ -205,8 +252,9 @@ class FelraxRuntimeService : Service() {
                 )
             }
                 ?: FelraxConfig(groupProtocol = lastGroupProtocol)
-            runtime = FelraxRuntime.start(applicationContext, config)
-            runtime?.startLocation()
+            val handle = FelraxRuntime.start(applicationContext, config)
+            runtime = handle
+            handle.startLocation()
             startNotificationPump()
             Log.i(TAG, "Background Felrax runtime attached")
         }.onFailure { error ->
@@ -269,23 +317,30 @@ class FelraxRuntimeService : Service() {
 
     private fun stopRuntime() {
         runtimeGeneration.incrementAndGet()
-        runCatching { runtime?.stopLocation() }
-            .onFailure { Log.w(TAG, "Unable to stop location", it) }
+        val current = runtime
         runtime = null
+        runCatching { current?.stopLocation() }
+            .onFailure { Log.w(TAG, "Unable to stop location", it) }
         stopNotificationPump()
         FelraxRuntime.stop()
     }
 
     private fun requestExit() {
-        stopRuntime()
-        runCatching { PluginDiscovery.shutdown(applicationContext) }
-            .onFailure { Log.w(TAG, "Unable to stop plugin discovery", it) }
-        stopSelf()
-        if (killProcessOnExit) {
-            android.os.Handler(mainLooper).postDelayed(
-                { android.os.Process.killProcess(android.os.Process.myPid()) },
-                150L,
-            )
+        if (!exitRequested.compareAndSet(false, true)) return
+        runtimeExecutor.execute {
+            stopRuntime()
+            runCatching { PluginDiscovery.shutdown(applicationContext) }
+                .onFailure { Log.w(TAG, "Unable to stop plugin discovery", it) }
+            val terminateProcess = killProcessOnExit
+            lifecycleHandler.post {
+                stopSelf()
+                if (terminateProcess) {
+                    android.os.Handler(mainLooper).postDelayed(
+                        { android.os.Process.killProcess(android.os.Process.myPid()) },
+                        150L,
+                    )
+                }
+            }
         }
     }
 

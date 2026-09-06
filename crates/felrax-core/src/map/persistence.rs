@@ -1,19 +1,22 @@
+#[cfg(target_arch = "wasm32")]
+use super::persistence_codec::decode_batch;
+#[cfg(not(target_arch = "wasm32"))]
+use super::persistence_codec::{decode_object, encode_object, valid_integrity, with_integrity};
+#[cfg(target_arch = "wasm32")]
+use super::persistence_codec::{encode_object, with_integrity};
+use super::persistence_metrics::{CacheMetrics, LocalPersistenceSnapshot};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::felrax_message::LocalMapObject;
 use crate::{
-    felrax_message::{LocalMapBatch, LocalMapObject, local_map_object},
-    group::{decode_group_id, encode_group_id},
+    felrax_message::LocalMapBatch,
     map::{MapObjectInfo, MapObjectPayload},
-    text,
 };
 use parking_lot::RwLock;
 use prost::Message as _;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -22,18 +25,23 @@ use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::secure_storage;
+
 #[cfg(target_arch = "wasm32")]
 use crate::platform::web_store;
 
-const CACHE_VERSION: u32 = 1;
 #[cfg(target_arch = "wasm32")]
 const WEB_RECORD_ID: &str = "felrax.map-objects";
+
 #[cfg(target_arch = "wasm32")]
 const WEB_FLUSH_DELAY: Duration = Duration::from_millis(750);
+
 #[cfg(not(target_arch = "wasm32"))]
 const COMPACT_MIN_BYTES: u64 = 64 * 1024;
+
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
+
+use super::persistence_codec::CACHE_VERSION;
 
 #[derive(Default)]
 struct CacheState {
@@ -41,18 +49,6 @@ struct CacheState {
     dirty: HashSet<String>,
     removed: HashSet<String>,
     replace_file: bool,
-}
-
-#[derive(Default)]
-struct CacheMetrics {
-    pending: AtomicUsize,
-    last_flush_ms: AtomicU64,
-}
-
-#[derive(Clone, Copy, Default)]
-pub struct LocalPersistenceSnapshot {
-    pub pending: usize,
-    pub last_flush_ms: u64,
 }
 
 pub struct LocalMapStore {
@@ -284,34 +280,6 @@ fn spawn_web_loader(
         );
         let _ = restore.try_send(restored);
     });
-}
-
-#[cfg(target_arch = "wasm32")]
-fn decode_batch(bytes: &[u8]) -> HashMap<String, MapObjectInfo> {
-    let mut entries = HashMap::new();
-    let batch = match LocalMapBatch::decode(bytes) {
-        Ok(batch) => batch,
-        Err(error) => {
-            log::warn!("Unable to read local map cache: {error}");
-            return entries;
-        }
-    };
-    if batch.version != CACHE_VERSION || !valid_integrity(&batch) {
-        log::info!(
-            "discarding local map cache version={} expected={CACHE_VERSION}",
-            batch.version
-        );
-        return entries;
-    }
-    for uid in batch.removed_ids {
-        entries.remove(&uid);
-    }
-    for object in batch.upserts {
-        if let Some(info) = decode_object(object) {
-            entries.insert(info.object_id.clone(), info);
-        }
-    }
-    entries
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -574,77 +542,6 @@ fn load_records(path: &Path) -> HashMap<String, MapObjectInfo> {
         );
     }
     read(&backup).unwrap_or_default()
-}
-
-fn with_integrity(mut batch: LocalMapBatch) -> LocalMapBatch {
-    batch.record_count = (batch.upserts.len() + batch.removed_ids.len()) as u32;
-    batch.checksum = batch_checksum(&batch);
-    batch
-}
-
-fn valid_integrity(batch: &LocalMapBatch) -> bool {
-    batch.record_count as usize == batch.upserts.len() + batch.removed_ids.len()
-        && batch.checksum == batch_checksum(batch)
-}
-
-fn batch_checksum(batch: &LocalMapBatch) -> Vec<u8> {
-    let canonical = LocalMapBatch {
-        version: batch.version,
-        upserts: batch.upserts.clone(),
-        removed_ids: batch.removed_ids.clone(),
-        checksum: Vec::new(),
-        record_count: batch.record_count,
-    };
-    let bytes = canonical.encode_to_vec();
-    Sha256::digest(bytes).to_vec()
-}
-
-fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
-    let payload = match &info.payload {
-        MapObjectPayload::Feature(feature) => local_map_object::Payload::Feature(feature.clone()),
-        MapObjectPayload::Pli(pli) => local_map_object::Payload::Pli(pli.clone()),
-        MapObjectPayload::SelfMarker(_) => return None,
-    };
-    Some(LocalMapObject {
-        object_id: info.object_id.clone(),
-        created_at: info.created_at,
-        updated_at: info.updated_at,
-        sender_uid: info.sender_uid.clone(),
-        group_id: info.groups.iter().map(|id| encode_group_id(*id)).collect(),
-        internal: info.internal,
-        encoded_size: info.encoded_size as u64,
-        owner_plugin_id: info.owner_plugin_id.clone().unwrap_or_default(),
-        plugin_persistent: info.plugin_persistent,
-        payload: Some(payload),
-    })
-}
-
-fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
-    let groups = object
-        .group_id
-        .iter()
-        .filter_map(|id| decode_group_id(id))
-        .collect();
-    let payload = match object.payload? {
-        local_map_object::Payload::Feature(mut feature) => {
-            text::normalize_feature_text(&mut feature);
-            MapObjectPayload::Feature(feature)
-        }
-        local_map_object::Payload::Pli(pli) => MapObjectPayload::Pli(pli),
-    };
-    Some(MapObjectInfo {
-        object_id: object.object_id,
-        created_at: object.created_at,
-        updated_at: object.updated_at,
-        received_at: None,
-        sender_uid: object.sender_uid,
-        groups,
-        internal: object.internal,
-        encoded_size: object.encoded_size as usize,
-        owner_plugin_id: (!object.owner_plugin_id.is_empty()).then_some(object.owner_plugin_id),
-        plugin_persistent: object.plugin_persistent,
-        payload,
-    })
 }
 
 #[cfg(test)]

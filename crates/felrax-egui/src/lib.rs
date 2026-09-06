@@ -7,6 +7,10 @@ mod util;
 use crate::ui::STORAGE_KEY;
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
 pub use crate::ui_runtime::UiRuntime;
+pub use crate::ui::{
+    clear_keyboard_host, install_keyboard_host, keyboard_editing_active,
+    keyboard_host, keyboard_inset_bottom_px, KeyboardHost, KeyboardState,
+};
 
 use eframe::egui::Ui;
 use galileo::error::GalileoError;

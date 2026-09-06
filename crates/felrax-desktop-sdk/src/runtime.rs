@@ -2,6 +2,7 @@ use crate::rest_transport::RestTransport;
 use crate::{
     DesktopTransport, HostTransport, HostTransportHandle, transport::DesktopTransportBinding,
 };
+use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::{
     group::{GroupProtocol, GroupProtocolConfig},
     platform::{PlatformConfig, init_platform, plugins::PluginManager},
@@ -281,7 +282,7 @@ thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
 }
 
-fn set_last_error(error: impl ToString) {
+pub(crate) fn set_last_error(error: impl ToString) {
     let message = CString::new(error.to_string()).unwrap_or_else(|_| CString::default());
     LAST_ERROR.with(|slot| *slot.borrow_mut() = message);
 }
@@ -411,10 +412,10 @@ pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
             return Err("envelope is required".to_owned());
         }
         let source = match source {
-            0 => felrax_core::network::monitor::NetworkIngressSource::Stream,
-            1 => felrax_core::network::monitor::NetworkIngressSource::History,
-            2 => felrax_core::network::monitor::NetworkIngressSource::Cache,
-            3 => felrax_core::network::monitor::NetworkIngressSource::Control,
+            0 => NetworkIngressSource::Stream,
+            1 => NetworkIngressSource::History,
+            2 => NetworkIngressSource::Cache,
+            3 => NetworkIngressSource::Control,
             _ => return Err("invalid transport source".to_owned()),
         };
         runtime.receive_transport_envelope(

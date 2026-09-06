@@ -5,6 +5,8 @@ mod focus;
 mod handler;
 mod object_info;
 mod persistence;
+mod persistence_codec;
+mod persistence_metrics;
 mod pli;
 mod query;
 mod renderer;
@@ -15,8 +17,8 @@ use crate::{envelope::EnvelopeError, map::feature::FeatureError};
 pub use chat::{ChatHandle, ChatMessage, ChatState};
 pub use controller::{
     CameraEvent, CameraInput, CameraReceiver, ChatInput, ControllerResult, FeatureInput,
-    GpsReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput, MapController,
-    NetworkApplicationReceiver,
+    GpsReceiver, GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput,
+    MaintenanceInput, MapController,
 };
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
@@ -28,7 +30,7 @@ pub use handler::{
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
 pub(crate) use persistence::LocalMapStore;
-pub use persistence::LocalPersistenceSnapshot;
+pub use persistence_metrics::LocalPersistenceSnapshot;
 pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
 pub use query::{FeatureHit, FeatureQuery};
 pub use renderer::{
