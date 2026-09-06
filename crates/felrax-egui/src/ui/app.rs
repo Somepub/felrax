@@ -318,13 +318,13 @@ impl FelraxUi {
             menu_state.clone(),
             platform.network.monitor(),
             platform.profile_store.clone(),
-            platform.group_worker.clone(),
+            platform.protocol_worker.clone(),
         );
         let power_profiler = PowerProfilerPanel::new(
             menu_state.clone(),
             runtime.clone(),
             platform.network.monitor(),
-            platform.group_worker.clone(),
+            platform.protocol_worker.clone(),
             map_state_handle.clone(),
         );
         let about = AboutPanel::new(menu_state.clone());

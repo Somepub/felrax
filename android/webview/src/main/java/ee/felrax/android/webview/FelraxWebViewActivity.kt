@@ -3,6 +3,7 @@ package ee.felrax.android.webview
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Binder
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -13,6 +14,7 @@ import ee.felrax.webview.FelraxWebView
 class FelraxWebViewActivity : AppCompatActivity() {
     private lateinit var felraxView: FelraxWebView
     private lateinit var runtimeHost: FelraxRuntimeHost
+    private val uiLeaseToken = Binder()
     private val locationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
@@ -57,7 +59,7 @@ class FelraxWebViewActivity : AppCompatActivity() {
             ?.takeIf(String::isNotBlank)
             ?: FelraxWebView.DEFAULT_SERVER_URL
         runtimeHost.startService(serverUrl = serverUrl, attachUi = false)
-        runtimeHost.bind()
+        runtimeHost.bind(uiToken = uiLeaseToken)
         felraxView.start(serverUrl = serverUrl, startRuntime = false)
     }
 

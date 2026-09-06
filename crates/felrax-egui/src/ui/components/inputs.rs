@@ -1,12 +1,12 @@
-use super::UiTheme;
 use super::tokens::*;
+use super::UiTheme;
 use eframe::egui::{
-    Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit,
-    TextStyle, Ui, pos2, vec2,
+    pos2, vec2, Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke,
+    TextEdit, TextStyle, Ui,
 };
 
 #[cfg(target_os = "android")]
-use felrax_core::platform::ime::with_ime;
+use crate::ui::platform::keyboard::{keyboard_host, KeyboardState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
@@ -263,107 +263,96 @@ impl ComponentInputs {
         width: f32,
         value: &mut String,
     ) -> Option<bool> {
-        with_ime(|ime| {
-            use eframe::egui::text::{CCursor, CCursorRange};
+        let host = keyboard_host()?;
+        use eframe::egui::text::{CCursor, CCursorRange};
 
-            ui.style_mut().spacing.interact_size.y = Self::height(spec.kind);
-            let output = Self::text_edit(theme, spec, value)
-                .id(id)
-                .desired_width(width)
-                .show(ui);
+        ui.style_mut().spacing.interact_size.y = Self::height(spec.kind);
+        let output = Self::text_edit(theme, spec, value)
+            .id(id)
+            .desired_width(width)
+            .show(ui);
 
-            let response = &output.response;
+        let response = &output.response;
 
-            if response.gained_focus() {
-                let _ = ime.activate(spec.ime_key);
-
-                let mut content = ime.get_or_create(spec.ime_key).content_mut();
-                content.text = value.clone();
-                content.selection = output
-                    .state
-                    .cursor
-                    .char_range()
-                    .map(|range| {
-                        let primary = char_to_byte_index(value, range.primary.index);
-                        let secondary = char_to_byte_index(value, range.secondary.index);
-                        primary.min(secondary)..primary.max(secondary)
-                    })
-                    .unwrap_or_else(|| {
-                        let end = content.text.len();
-                        end..end
-                    });
-                content.composition = None;
-            } else if response.is_pointer_button_down_on()
-                || response.clicked()
-                || response.dragged()
-            {
-                if response.clicked() {
-                    // Keep the existing input connection. Restarting it on every
-                    // cursor tap races with setSelection and resets the caret.
-                    let _ = ime.show_keyboard(spec.ime_key);
-                }
-
-                // TextEdit performs its cursor hit-test on the pointer-down
-                // frame, before `clicked()` becomes true. Synchronize that
-                // post-hit-test state immediately; otherwise the old Android
-                // selection below overwrites it before the release frame.
-                if let Some(range) = output.state.cursor.char_range() {
+        if response.gained_focus() {
+            let selection = output
+                .state
+                .cursor
+                .char_range()
+                .map(|range| {
                     let primary = char_to_byte_index(value, range.primary.index);
                     let secondary = char_to_byte_index(value, range.secondary.index);
-                    let mut content = ime.get_or_create(spec.ime_key).content_mut();
-                    content.selection = primary.min(secondary)..primary.max(secondary);
-                    content.composition = None;
-                }
+                    primary.min(secondary)..primary.max(secondary)
+                })
+                .unwrap_or_else(|| value.len()..value.len());
+            let _ = host.activate(
+                spec.ime_key,
+                KeyboardState {
+                    text: value.clone(),
+                    selection,
+                    composition: None,
+                },
+            );
+        } else if response.is_pointer_button_down_on() || response.clicked() || response.dragged() {
+            if response.clicked() {
+                let _ = host.show_keyboard(spec.ime_key);
             }
 
-            if response.lost_focus() && ime.active_key() == Some(spec.ime_key) {
-                let _ = ime.deactivate();
+            if let Some(range) = output.state.cursor.char_range() {
+                let primary = char_to_byte_index(value, range.primary.index);
+                let secondary = char_to_byte_index(value, range.secondary.index);
+                let mut state = host.state(spec.ime_key).unwrap_or_else(|| KeyboardState {
+                    text: value.clone(),
+                    selection: value.len()..value.len(),
+                    composition: None,
+                });
+                state.selection = primary.min(secondary)..primary.max(secondary);
+                state.composition = None;
+                let _ = host.update(spec.ime_key, state);
+            }
+        }
+
+        if response.lost_focus() && host.state(spec.ime_key).is_some() {
+            let _ = host.deactivate();
+        }
+
+        let mut changed = response.changed();
+
+        if let Some(mut ime_state) = host.state(spec.ime_key) {
+            if spec
+                .max_chars
+                .is_some_and(|max| felrax_core::text::truncate_chars(&mut ime_state.text, max))
+            {
+                let end = ime_state.text.len();
+                ime_state.selection.start = ime_state.selection.start.min(end);
+                ime_state.selection.end = ime_state.selection.end.min(end);
+                ime_state.composition = None;
+                let _ = host.update(spec.ime_key, ime_state.clone());
             }
 
-            let mut changed = response.changed();
-
-            if ime.active_key() == Some(spec.ime_key) {
-                let content = ime.get_or_create(spec.ime_key).content();
-                let mut ime_text = content.text.clone();
-                let ime_selection = content.selection.clone();
-
-                drop(content);
-
-                if spec
-                    .max_chars
-                    .is_some_and(|max| felrax_core::text::truncate_chars(&mut ime_text, max))
-                {
-                    let mut content = ime.get_or_create(spec.ime_key).content_mut();
-                    content.text = ime_text.clone();
-                    let end = content.text.len();
-                    content.selection = ime_selection.start.min(end)..ime_selection.end.min(end);
-                    content.composition = None;
-                }
-
-                if *value != ime_text {
-                    *value = ime_text;
-                    changed = true;
-                }
-
-                let cursor_start = byte_to_char_index(value, ime_selection.start);
-                let cursor_end = byte_to_char_index(value, ime_selection.end);
-
-                let mut state = output.state.clone();
-                state.cursor.set_char_range(Some(CCursorRange::two(
-                    CCursor::new(cursor_start),
-                    CCursor::new(cursor_end),
-                )));
-                state.store(ui.ctx(), id);
+            if *value != ime_state.text {
+                *value = ime_state.text.clone();
+                changed = true;
             }
 
-            if response.has_focus() {
-                ui.ctx()
-                    .request_repaint_after(web_time::Duration::from_millis(16));
-                response.scroll_to_me(Some(eframe::egui::Align::Center));
-            }
+            let cursor_start = byte_to_char_index(value, ime_state.selection.start);
+            let cursor_end = byte_to_char_index(value, ime_state.selection.end);
 
-            changed
-        })
+            let mut state = output.state.clone();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(cursor_start),
+                CCursor::new(cursor_end),
+            )));
+            state.store(ui.ctx(), id);
+        }
+
+        if response.has_focus() {
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            response.scroll_to_me(Some(eframe::egui::Align::Center));
+        }
+
+        Some(changed)
     }
 
     fn text_edit<'a>(theme: UiTheme, spec: TextInputSpec, value: &'a mut String) -> TextEdit<'a> {

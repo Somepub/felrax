@@ -2,9 +2,14 @@ mod geometry;
 mod group_commands;
 mod map_object_commands;
 mod observe;
+mod permissions;
 mod protocol;
+mod session;
+mod state;
 mod ui_commands;
 
+#[cfg(not(test))]
+use crate::platform::gps::GpsOrigin;
 use crate::{
     dispatcher::DispatcherHandle,
     felrax_discovery::discovery_packet::Body,
@@ -12,60 +17,27 @@ use crate::{
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
     notifications::{NotificationCenter, NotificationCenterHandle},
-    platform::gps::{GpsLocation, GpsOrigin, LocationStatus},
+    platform::gps::{GpsLocation, LocationStatus},
     profile::{LocationMode, ProfileStoreHandle},
     time::{self, now_ts},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
+use permissions::{plugin_error, require};
 pub use protocol::*;
+use session::{EventSignal, OwnedObject, PluginPolicy, PublicationOperation, Session};
+use state::HostState;
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 use web_time::{Duration, Instant};
 
 const MAX_SESSION_EVENTS: usize = 4_096;
 const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(30);
-
-#[derive(Debug, Default)]
-struct EventSignal {
-    generation: AtomicU64,
-    wait_lock: Mutex<()>,
-    changed: Condvar,
-}
-
-impl EventSignal {
-    fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
-    }
-
-    fn notify(&self) {
-        self.generation.fetch_add(1, Ordering::Release);
-        self.changed.notify_all();
-    }
-
-    fn wait_for_change(&self, observed: u64, timeout: std::time::Duration) -> bool {
-        if self.generation() != observed {
-            return true;
-        }
-        let mut guard = self.wait_lock.lock();
-        if self.generation() != observed {
-            return true;
-        }
-        self.changed.wait_for(&mut guard, timeout);
-        self.generation() != observed
-    }
-}
-
-#[derive(Debug, Clone)]
-struct PluginPolicy {
-    capabilities: BTreeSet<String>,
-    token: Option<String>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,76 +48,19 @@ pub struct RegisteredPlugin {
     pub connected: bool,
 }
 
-#[derive(Debug)]
-struct Session {
-    plugin_id: String,
-    capabilities: BTreeSet<String>,
-    groups: bool,
-    map_objects: bool,
-    network: bool,
-    presence: bool,
-    discovery: bool,
-    network_events: Option<crossbeam_channel::Receiver<Vec<u8>>>,
-    event_signal: Arc<EventSignal>,
-    events: VecDeque<PluginEventEnvelope>,
-    dropped: u64,
-    connected_at: u64,
-    last_seen: u64,
-    last_seen_at: Instant,
-}
-
-#[derive(Debug, Clone)]
-struct OwnedObject {
-    plugin_id: String,
-    session_id: u64,
-    persistence: PluginObjectPersistence,
-}
-
-#[derive(Debug)]
-struct PublicationOperation {
-    context: PluginEventContext,
-    pending_groups: BTreeSet<GroupId>,
-}
-
-#[derive(Default)]
-struct HostState {
-    next_session_id: u64,
-    cursor: u64,
-    policies: HashMap<String, PluginPolicy>,
-    disabled: HashSet<String>,
-    sessions: HashMap<u64, Session>,
-    groups: HashMap<String, PluginGroup>,
-    objects: HashMap<String, PluginMapObject>,
-    owners: HashMap<String, OwnedObject>,
-    pending_context: HashMap<String, PluginEventContext>,
-    publication_operations: HashMap<String, PublicationOperation>,
-    presence: PresenceRegistry,
-    inbound_invites: HashMap<String, discovery::NearbyInviteRequest>,
-    nearby_devices: HashMap<String, discovery::NearbyDevice>,
-    ui_profile: Option<PluginUiProfile>,
-    location_status: Option<LocationStatus>,
-    current_gps: Option<GpsLocation>,
-    chats: Vec<PluginChatConversation>,
-    chats_initialized: bool,
-    last_chat_refresh: Option<Instant>,
-    notified_chat_messages: HashSet<String>,
-    network_monitor_sequence: Option<u64>,
-    managed_plugins: Vec<PluginManagedPlugin>,
-    hosted_managed_plugins: Option<Vec<PluginManagedPlugin>>,
-    plugin_management_checked_at: Option<Instant>,
-}
-
 pub struct PluginHost {
     profile_store: ProfileStoreHandle,
     map_state: MapStateHandle,
     dispatcher: DispatcherHandle,
     network: Arc<NetworkBus>,
+    discovery: discovery::DiscoveryServiceHandle,
     notifications: NotificationCenterHandle,
     publication_tx: crossbeam_channel::Sender<PublishUpdate>,
     publication_rx: crossbeam_channel::Receiver<PublishUpdate>,
     local_discovery: AtomicBool,
     default_group_protocol: Mutex<GroupProtocol>,
     group_protocols: Mutex<GroupProtocolConfig>,
+    plugin_started_at: Mutex<HashMap<String, Instant>>,
     state: Mutex<HostState>,
 }
 
@@ -156,6 +71,17 @@ impl PluginHost {
         dispatcher: DispatcherHandle,
         network: Arc<NetworkBus>,
     ) -> Arc<Self> {
+        let discovery = Arc::new(discovery::DiscoveryService::new(network.clone()));
+        Self::new_with_discovery(profile_store, map_state, dispatcher, network, discovery)
+    }
+
+    pub fn new_with_discovery(
+        profile_store: ProfileStoreHandle,
+        map_state: MapStateHandle,
+        dispatcher: DispatcherHandle,
+        network: Arc<NetworkBus>,
+        discovery: discovery::DiscoveryServiceHandle,
+    ) -> Arc<Self> {
         let (publication_tx, publication_rx) = crossbeam_channel::unbounded();
         let notifications = Arc::new(NotificationCenter::default());
         let host = Arc::new(Self {
@@ -163,12 +89,14 @@ impl PluginHost {
             map_state,
             dispatcher,
             network,
+            discovery,
             notifications,
             publication_tx,
             publication_rx,
             local_discovery: AtomicBool::new(true),
             default_group_protocol: Mutex::new(GroupProtocol::Mls),
             group_protocols: Mutex::new(GroupProtocolConfig::default()),
+            plugin_started_at: Mutex::new(HashMap::new()),
             state: Mutex::new(HostState::default()),
         });
         host.refresh_observed_state();
@@ -177,6 +105,20 @@ impl PluginHost {
 
     pub fn notifications(&self) -> NotificationCenterHandle {
         self.notifications.clone()
+    }
+
+    pub(crate) fn mark_plugin_started(&self, plugin_id: &str) {
+        self.plugin_started_at
+            .lock()
+            .insert(plugin_id.to_owned(), Instant::now());
+    }
+
+    pub(crate) fn clear_plugin_started(&self, plugin_id: &str) {
+        self.plugin_started_at.lock().remove(plugin_id);
+    }
+
+    pub(crate) fn plugin_started_at(&self, plugin_id: &str) -> Option<Instant> {
+        self.plugin_started_at.lock().get(plugin_id).copied()
     }
 
     pub fn set_local_discovery(&self, enabled: bool) {
@@ -554,21 +496,24 @@ impl PluginHost {
                 .read()
                 .as_ref()
                 .is_some_and(|gps| gps.origin == GpsOrigin::Manual);
-            discovery::maintain_local(
+            self.discovery.maintain_local(
                 &profile.identity,
                 &profile.groups,
                 profile.settings.location_enabled || manual_location,
                 now,
             );
         }
-        for request in discovery::retry_key_package_requests(now) {
-            discovery::publish_packet(Body::KeyPackageRequest(request));
+        for request in self.discovery.retry_key_package_requests(now) {
+            self.discovery
+                .publish_packet(Body::KeyPackageRequest(request));
         }
     }
 
     fn refresh_nearby_devices(&self) {
         let now = time::now_ts().seconds.max(0) as u64;
-        let current = discovery::visible(now)
+        let current = self
+            .discovery
+            .visible(now)
             .into_iter()
             .map(|device| (device.discovery_id.clone(), device))
             .collect::<HashMap<_, _>>();
@@ -599,7 +544,9 @@ impl PluginHost {
     }
 
     fn refresh_inbound_invites(&self) {
-        let current = discovery::pending_inbound_invites()
+        let current = self
+            .discovery
+            .pending_inbound_invites()
             .into_iter()
             .map(|invite| (invite.request_id.clone(), invite))
             .collect::<HashMap<_, _>>();
@@ -932,13 +879,14 @@ impl PluginHost {
                     ));
                 }
                 let invite_id = request.invite_id.clone();
-                discovery::stage_inbound_invite(request);
-                if let Some((group_id, accepted)) = discovery::resolved_invite_decision(
-                    &invite_id,
-                    time::now_ts().seconds.max(0) as u64,
-                ) {
+                self.discovery
+                    .stage_inbound_invite(request, time::now_ts().seconds.max(0) as u64);
+                if let Some((group_id, accepted)) = self
+                    .discovery
+                    .resolved_invite_decision(&invite_id, time::now_ts().seconds.max(0) as u64)
+                {
                     let identity = self.profile_store.profile().read().identity.clone();
-                    discovery::publish_invite_decision(
+                    self.discovery.publish_invite_decision(
                         &identity,
                         &invite_id,
                         group_id,
@@ -1101,25 +1049,6 @@ impl PluginHost {
         for session_id in sessions {
             self.disconnect(session_id);
         }
-    }
-}
-
-fn require(capabilities: &BTreeSet<String>, capability: &str) -> Result<(), PluginError> {
-    capabilities
-        .contains(capability)
-        .then_some(())
-        .ok_or_else(|| {
-            plugin_error(
-                "capabilityDenied",
-                format!("capability `{capability}` was not granted"),
-            )
-        })
-}
-
-fn plugin_error(code: impl Into<String>, message: impl Into<String>) -> PluginError {
-    PluginError {
-        code: code.into(),
-        message: message.into(),
     }
 }
 

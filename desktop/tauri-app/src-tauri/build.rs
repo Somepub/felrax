@@ -24,6 +24,56 @@ fn main() -> Result<(), Box<dyn Error>> {
     let profile = env::var("PROFILE")?;
     let sdk_target = repository_root.join("target").join(&profile);
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?);
+    fs::write(
+        out_dir.join("felrax_sdk_bindings.rs"),
+        r#"use std::ffi::{c_char, c_void};
+
+#[repr(C)]
+pub struct FelraxBuffer {
+    pub data: *mut u8,
+    pub len: usize,
+}
+
+pub type FelraxRuntime = c_void;
+
+unsafe extern "C" {
+    pub fn felrax_sdk_abi_version() -> u32;
+    pub fn felrax_runtime_start_with_protocol(
+        data_dir: *const c_char,
+        ipc_namespace: *const c_char,
+        gps: bool,
+        protocol: u32,
+    ) -> *mut FelraxRuntime;
+    pub fn felrax_runtime_register_web_ui(
+        runtime: *mut FelraxRuntime,
+        web_ui_id: *const c_char,
+        capabilities_json: *const c_char,
+    ) -> bool;
+    pub fn felrax_runtime_attach_rest_transport(
+        runtime: *mut FelraxRuntime,
+        endpoint: *const c_char,
+    ) -> bool;
+    pub fn felrax_runtime_request(
+        runtime: *mut FelraxRuntime,
+        request: *const u8,
+        request_len: usize,
+    ) -> FelraxBuffer;
+    pub fn felrax_runtime_wait_event(
+        runtime: *mut FelraxRuntime,
+        session_id: u64,
+        timeout_ms: u64,
+    ) -> FelraxBuffer;
+    pub fn felrax_runtime_power_snapshot(runtime: *mut FelraxRuntime) -> FelraxBuffer;
+    pub fn felrax_runtime_stop(runtime: *mut FelraxRuntime);
+    pub fn felrax_buffer_free(buffer: FelraxBuffer);
+    pub fn felrax_runtime_last_error() -> *const c_char;
+}
+"#,
+    )?;
+    println!(
+        "cargo:rerun-if-changed={}",
+        sdk_dir.join("include/felrax_sdk.h").display()
+    );
     let target_dir = out_dir
         .ancestors()
         .nth(3)

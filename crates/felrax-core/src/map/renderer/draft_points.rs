@@ -42,8 +42,6 @@ impl DraftPointRenderer {
         let radius_px = MapSymbolSize::DraftPointRadius.physical_pixels(map);
         let outline_px = MapSymbolSize::DraftPointOutline.physical_pixels(map);
 
-        // Use the exact feature conversion used after Finish. This keeps the draft
-        // WYSIWYG and applies the map-Y/SVG-Y conversion exactly once.
         #[cfg(feature = "milgraphics")]
         let graphic_entry = _draft_sidc.and_then(|sidc| build_draft_milgraphic(map, &points, sidc));
         #[cfg(not(feature = "milgraphics"))]

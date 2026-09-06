@@ -1,29 +1,34 @@
 use crate::{
-    dispatcher::DispatcherHandle,
-    platform::gps::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference},
+    dispatcher::{DispatcherEvent, DispatcherHandle},
+    platform::gps::{
+        GpsLocation, GpsSettings, LocationCoordinator, LocationFixState, LocationProviderKind,
+        LocationStatus, ProviderAction, ProviderChannel, ProviderPreference,
+    },
 };
 use parking_lot::Mutex;
 use std::{
-    sync::{Arc, mpsc},
+    sync::{mpsc, Arc},
     thread::{self, JoinHandle},
     time::Duration,
 };
 
 pub struct AndroidGpsManager {
+    dispatcher: DispatcherHandle,
     coordinator: Arc<Mutex<LocationCoordinator>>,
     transition: Arc<Mutex<()>>,
+    last_status: Mutex<Option<crate::platform::gps::LocationStatus>>,
     stop_tx: Mutex<Option<mpsc::Sender<()>>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl AndroidGpsManager {
     pub fn new(dispatcher: DispatcherHandle) -> Self {
-        android_gps::set_dispatcher(dispatcher);
         let coordinator = Arc::new(Mutex::new(LocationCoordinator::new()));
-        android_gps::set_coordinator(coordinator.clone());
         Self {
+            dispatcher,
             coordinator,
             transition: Arc::new(Mutex::new(())),
+            last_status: Mutex::new(None),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
         }
@@ -41,11 +46,17 @@ impl AndroidGpsManager {
         *self.stop_tx.lock() = Some(stop_tx);
         *self.thread_handle.lock() = Some(thread::spawn(move || {
             while stop_rx.recv_timeout(Duration::from_secs(5)).is_err() {
-                let _transition = transition.lock();
-                let action = { coordinator.lock().tick() };
+                let action = {
+                    let _transition = transition.lock();
+                    coordinator.lock().tick()
+                };
                 if let Some(action) = action {
                     log::info!("Android Auto location provider transition: {:?}", action);
-                    android_gps::apply_action(action);
+                    if let Some(context) = crate::platform::try_get_platform_context() {
+                        if let Some(manager) = context.gps.as_ref() {
+                            manager.apply_provider_action(action);
+                        }
+                    }
                 }
             }
         }));
@@ -64,19 +75,17 @@ impl AndroidGpsManager {
         android_gps::stop_location_updates()
     }
 
-    pub fn apply_settings(&self, enabled: bool, interval_ms: i64, source: i32) {
+    pub fn apply_settings(&self, settings: GpsSettings) {
         let _transition = self.transition.lock();
-        let interval_ms = interval_ms.max(100) as u64;
-        let preference = ProviderPreference::from_source(source);
         {
             let mut coordinator = self.coordinator.lock();
             coordinator.configure(
-                enabled,
-                web_time::Duration::from_millis(interval_ms),
-                preference,
+                settings.enabled,
+                web_time::Duration::from_millis(settings.interval_ms),
+                settings.preference,
             );
         }
-        let selected = match preference {
+        let selected = match settings.preference {
             ProviderPreference::SatelliteOnly => Some(ProviderChannel::Satellite),
             ProviderPreference::NetworkOnly => Some(ProviderChannel::Network),
             ProviderPreference::Auto => {
@@ -84,83 +93,80 @@ impl AndroidGpsManager {
                 coordinator.active()
             }
         };
-        if let Err(e) = android_gps::configure(enabled, interval_ms as i64, selected) {
+        if let Err(e) =
+            android_gps::configure(settings.enabled, settings.interval_ms as i64, selected)
+        {
             log::warn!("apply_settings failed: {e}");
         }
+        self.dispatch_status(LocationStatus::now(
+            selected
+                .map(android_gps::provider_kind_for_channel)
+                .unwrap_or(LocationProviderKind::Unknown),
+            if settings.enabled {
+                LocationFixState::Searching
+            } else {
+                LocationFixState::Disabled
+            },
+            settings.enabled && selected.is_some(),
+        ));
     }
 
     pub fn configure_endpoint(&self, _address: &str, _location_api: &str) {}
+
+    fn dispatch_status(&self, status: LocationStatus) {
+        let mut previous = self.last_status.lock();
+        let changed = previous.as_ref().is_none_or(|old| {
+            old.provider != status.provider
+                || old.state != status.state
+                || old.provider_enabled != status.provider_enabled
+                || (old.satellites_visible != status.satellites_visible
+                    && old.updated_at != status.updated_at)
+                || (old.satellites_used != status.satellites_used
+                    && old.updated_at != status.updated_at)
+        });
+        if changed {
+            *previous = Some(status.clone());
+            self.dispatcher
+                .dispatch(DispatcherEvent::LocationStatus(status));
+        }
+    }
+
+    fn dispatch_location(&self, location: GpsLocation) {
+        self.dispatcher.dispatch(DispatcherEvent::Gps(location));
+    }
+
+    fn apply_provider_action(&self, action: ProviderAction) {
+        let _transition = self.transition.lock();
+        let is_current = self.coordinator.lock().action_is_current(action);
+        if !is_current {
+            log::debug!(
+                "Ignoring stale Android location provider transition: {:?}",
+                action
+            );
+            return;
+        }
+        let provider = match action {
+            ProviderAction::Select(provider) => Some(provider),
+            ProviderAction::Stop => None,
+        };
+        if let Err(error) = android_gps::select_provider(provider) {
+            log::warn!("Unable to apply Android location provider: {error}");
+        }
+    }
 }
 
 mod android_gps {
     use super::*;
-    use crate::{
-        dispatcher::DispatcherEvent,
-        platform::{
-            self,
-            gps::{GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus},
-        },
+    use crate::platform::{
+        self,
+        gps::{GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus},
     };
     use jni::{
-        JNIEnv,
         objects::{JClass, JValue},
         sys::{jdouble, jlong},
+        JNIEnv,
     };
-    use std::sync::OnceLock;
-
-    static DISPATCHER: OnceLock<parking_lot::RwLock<Option<DispatcherHandle>>> = OnceLock::new();
-    static COORDINATOR: OnceLock<parking_lot::RwLock<Option<Arc<Mutex<LocationCoordinator>>>>> =
-        OnceLock::new();
-    static TRANSITION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    static LAST_STATUS: OnceLock<Mutex<Option<LocationStatus>>> = OnceLock::new();
-
-    fn dispatcher() -> &'static parking_lot::RwLock<Option<DispatcherHandle>> {
-        DISPATCHER.get_or_init(|| parking_lot::RwLock::new(None))
-    }
-
-    fn coordinator() -> &'static parking_lot::RwLock<Option<Arc<Mutex<LocationCoordinator>>>> {
-        COORDINATOR.get_or_init(|| parking_lot::RwLock::new(None))
-    }
-
-    fn transition_lock() -> &'static Mutex<()> {
-        TRANSITION_LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    fn status_changed(status: &LocationStatus) -> bool {
-        let lock = LAST_STATUS.get_or_init(|| Mutex::new(None));
-        let mut previous = lock.lock();
-        let changed = previous.as_ref().is_none_or(|old| {
-            let provider_changed = old.provider != status.provider
-                || old.state != status.state
-                || old.provider_enabled != status.provider_enabled;
-            let satellite_changed = old.satellites_visible != status.satellites_visible
-                || old.satellites_used != status.satellites_used;
-            provider_changed || (satellite_changed && old.updated_at != status.updated_at)
-        });
-        if changed {
-            *previous = Some(status.clone());
-        }
-        changed
-    }
-
-    fn dispatch_status(status: LocationStatus) {
-        if status_changed(&status) {
-            if let Some(dispatcher) = dispatcher().read().clone() {
-                dispatcher.dispatch(DispatcherEvent::LocationStatus(status));
-            }
-        }
-    }
-
-    pub fn set_dispatcher(dispatcher: DispatcherHandle) {
-        *self::dispatcher().write() = Some(dispatcher);
-    }
-
-    pub fn set_coordinator(coordinator: Arc<Mutex<LocationCoordinator>>) {
-        *self::coordinator().write() = Some(coordinator);
-    }
-
     pub fn start_location_updates() -> Result<(), String> {
-        let _transition = transition_lock().lock();
         platform::jni::with_context(|env, context| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
@@ -175,7 +181,6 @@ mod android_gps {
     }
 
     pub fn stop_location_updates() -> Result<(), String> {
-        let _transition = transition_lock().lock();
         platform::jni::with_env(|env| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(class, "stop", "()V", &[])
@@ -189,7 +194,6 @@ mod android_gps {
         interval_ms: i64,
         selected: Option<ProviderChannel>,
     ) -> Result<(), String> {
-        let _transition = transition_lock().lock();
         platform::jni::with_env(|env| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
@@ -205,44 +209,10 @@ mod android_gps {
             .map_err(|e| format!("LocationProvider.configure failed: {e:?}"))?;
             Ok(())
         })?;
-        let provider = selected
-            .map(provider_kind_for_channel)
-            .unwrap_or(LocationProviderKind::Unknown);
-        dispatch_status(LocationStatus::now(
-            provider,
-            if enabled {
-                LocationFixState::Searching
-            } else {
-                LocationFixState::Disabled
-            },
-            enabled && selected.is_some(),
-        ));
         Ok(())
     }
 
-    pub fn apply_action(action: ProviderAction) {
-        let _transition = transition_lock().lock();
-        let is_current = coordinator()
-            .read()
-            .clone()
-            .is_some_and(|coordinator| coordinator.lock().action_is_current(action));
-        if !is_current {
-            log::debug!(
-                "Ignoring stale Android location provider transition: {:?}",
-                action
-            );
-            return;
-        }
-        let provider = match action {
-            ProviderAction::Select(provider) => Some(provider),
-            ProviderAction::Stop => None,
-        };
-        if let Err(error) = select_provider(provider) {
-            log::warn!("Unable to apply Android location provider: {error}");
-        }
-    }
-
-    fn select_provider(provider: Option<ProviderChannel>) -> Result<(), String> {
+    pub fn select_provider(provider: Option<ProviderChannel>) -> Result<(), String> {
         platform::jni::with_env(|env| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
@@ -300,19 +270,19 @@ mod android_gps {
             origin: GpsOrigin::Device,
         };
 
-        if let Some(dispatcher) = dispatcher().read().clone() {
-            dispatcher.dispatch(DispatcherEvent::Gps(location));
-        }
-        dispatch_status(LocationStatus::now(
-            provider_kind(provider),
-            LocationFixState::Fix,
-            true,
-        ));
-        if let Some(coordinator) = coordinator().read().clone() {
-            coordinator.lock().observe_fix_age(
-                provider_channel(provider),
-                web_time::Duration::from_secs(now.saturating_sub(observed_at)),
-            );
+        if let Some(context) = platform::try_get_platform_context() {
+            if let Some(manager) = context.gps.as_ref() {
+                manager.dispatch_location(location);
+                manager.dispatch_status(LocationStatus::now(
+                    provider_kind(provider),
+                    LocationFixState::Fix,
+                    true,
+                ));
+                manager.coordinator.lock().observe_fix_age(
+                    provider_channel(provider),
+                    web_time::Duration::from_secs(now.saturating_sub(observed_at)),
+                );
+            }
         }
     }
 
@@ -344,22 +314,23 @@ mod android_gps {
         );
         status.satellites_used = used_in_fix.clamp(0, u16::MAX as i32) as u16;
         status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
-        dispatch_status(status);
-        if provider == 1 {
-            if let Some(coordinator) = coordinator().read().clone() {
-                coordinator.lock().observe_signal(
-                    ProviderChannel::Satellite,
-                    provider_enabled != 0 && state == 2,
-                );
+        if let Some(context) = platform::try_get_platform_context() {
+            if let Some(manager) = context.gps.as_ref() {
+                manager.dispatch_status(status);
+                if provider == 1 {
+                    manager.coordinator.lock().observe_signal(
+                        ProviderChannel::Satellite,
+                        provider_enabled != 0 && state == 2,
+                    );
+                }
+                let action = manager
+                    .coordinator
+                    .lock()
+                    .observe_availability(provider_channel(provider), provider_enabled != 0);
+                if let Some(action) = action {
+                    manager.apply_provider_action(action);
+                }
             }
-        }
-        let action = coordinator().read().clone().and_then(|coordinator| {
-            coordinator
-                .lock()
-                .observe_availability(provider_channel(provider), provider_enabled != 0)
-        });
-        if let Some(action) = action {
-            apply_action(action);
         }
     }
 
@@ -371,7 +342,7 @@ mod android_gps {
         }
     }
 
-    fn provider_kind_for_channel(provider: ProviderChannel) -> LocationProviderKind {
+    pub(super) fn provider_kind_for_channel(provider: ProviderChannel) -> LocationProviderKind {
         match provider {
             ProviderChannel::Satellite => LocationProviderKind::AndroidGps,
             ProviderChannel::Network => LocationProviderKind::AndroidNetwork,

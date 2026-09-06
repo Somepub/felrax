@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex},
 };
-use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
+use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
 
 thread_local! {
     static DISPATCHER: RefCell<Option<DispatcherHandle>> = const { RefCell::new(None) };
@@ -42,15 +42,13 @@ impl WasmGpsManager {
         }
     }
 
-    pub fn apply_settings(&self, enabled: bool, interval_ms: i64, _source: i32) {
+    pub fn apply_settings(&self, new_settings: GpsSettings) {
         let mut settings = self
             .settings
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let interval_ms = interval_ms.max(100) as u64;
-        let changed = settings.enabled != enabled || settings.interval_ms != interval_ms;
-        settings.enabled = enabled;
-        settings.interval_ms = interval_ms;
+        let changed = *settings != new_settings;
+        *settings = new_settings;
         drop(settings);
 
         if changed {
@@ -304,5 +302,9 @@ fn dispatch_status(state: LocationFixState, provider_enabled: bool) {
 }
 
 fn finite_optional(value: f64) -> Option<f64> {
-    if value.is_finite() { Some(value) } else { None }
+    if value.is_finite() {
+        Some(value)
+    } else {
+        None
+    }
 }

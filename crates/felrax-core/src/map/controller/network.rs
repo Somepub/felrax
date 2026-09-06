@@ -15,7 +15,7 @@ use crate::{
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
-    network::group_worker::DecodedGroupApplication,
+    network::protocol_worker::DecodedGroupApplication,
     profile::ProfileHandle,
     text::normalize_feature_text,
     time::now_ts,
@@ -25,16 +25,16 @@ use std::collections::BTreeSet;
 
 const MAX_REMOVE_IDS_PER_COMMAND: usize = 3;
 
-pub trait NetworkApplicationReceiver {
-    fn receive_mls_application(
+pub trait GroupApplicationReceiver {
+    fn receive_group_application(
         &mut self,
         map: &mut Map,
         application: DecodedGroupApplication,
     ) -> Result<ControllerResult, MapError>;
 }
 
-impl NetworkApplicationReceiver for MapController {
-    fn receive_mls_application(
+impl GroupApplicationReceiver for MapController {
+    fn receive_group_application(
         &mut self,
         map: &mut Map,
         application: DecodedGroupApplication,
@@ -374,8 +374,6 @@ impl NetworkApplicationReceiver for MapController {
             }
 
             Some(Cmd::SendPicture(_)) => {
-                // Picture transport is not rendered yet. Historical replay can legitimately
-                // contain these messages, so ignoring one must not terminate the runtime thread.
                 log::warn!(
                     "Ignoring unsupported picture message={} group=\"{}\" sender={}",
                     short_binary_id(&env.transport_uid),
@@ -397,7 +395,14 @@ impl NetworkApplicationReceiver for MapController {
                 self.receive_camera(map, CameraEvent::WebRtcSignal { group_id, signal })
             }
 
-            Some(Cmd::MoveFeature(_)) => unreachable!("move was normalized to an update"),
+            Some(Cmd::MoveFeature(_)) => {
+                log::warn!(
+                    "Ignoring legacy move command message={} group=\"{}\"",
+                    short_binary_id(&env.transport_uid),
+                    group_name,
+                );
+                Err(EnvelopeError::InvalidCommand.into())
+            }
 
             _ => {
                 log::error!("Unknown command: {cmd:?}");
@@ -432,7 +437,7 @@ impl MapController {
         }
 
         log::warn!(
-            "Dropping raw group message={} that bypassed the group-message worker",
+            "Dropping unprocessed group envelope={} that bypassed the protocol worker",
             short_binary_id(&env.transport_uid)
         );
         Ok(ControllerResult::unchanged())

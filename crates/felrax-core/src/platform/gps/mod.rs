@@ -275,7 +275,7 @@ pub fn apply_profile_settings(manager: &GpsManager, settings: &Settings) -> Resu
         &settings.linux_location_api_url,
     );
     let interval_ms = settings.location_interval_seconds() as i64 * 1000;
-    let source = settings.location_mode.native_source().unwrap_or_default();
+    let preference = ProviderPreference::from_location_mode(settings.location_mode);
     log::info!(
         "Applying location provider mode={} enabled={} interval={}ms native_available={}",
         settings.location_mode.label(),
@@ -284,7 +284,7 @@ pub fn apply_profile_settings(manager: &GpsManager, settings: &Settings) -> Resu
         settings.native_location_available,
     );
     if !settings.location_enabled {
-        manager.apply_settings(false, interval_ms, source);
+        manager.apply_settings(GpsSettings::new(false, interval_ms, preference));
         return manager.stop_location_updates();
     }
     if settings.location_mode == LocationMode::WebNetwork {
@@ -292,7 +292,7 @@ pub fn apply_profile_settings(manager: &GpsManager, settings: &Settings) -> Resu
         manager.stop_location_updates()?;
         #[cfg(target_arch = "wasm32")]
         {
-            manager.apply_settings(true, interval_ms, source);
+            manager.apply_settings(GpsSettings::new(true, interval_ms, preference));
             manager.start_location_updates()?;
         }
     } else if settings.location_mode == LocationMode::Manual {
@@ -302,18 +302,28 @@ pub fn apply_profile_settings(manager: &GpsManager, settings: &Settings) -> Resu
         manager.stop_location_updates()?;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            manager.apply_settings(true, interval_ms, source);
+            manager.apply_settings(GpsSettings::new(true, interval_ms, preference));
             manager.start_location_updates()?;
         }
     }
     Ok(())
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpsSettings {
     pub enabled: bool,
     pub interval_ms: u64,
-    pub source: i32,
+    pub preference: ProviderPreference,
+}
+
+impl GpsSettings {
+    pub fn new(enabled: bool, interval_ms: i64, preference: ProviderPreference) -> Self {
+        Self {
+            enabled,
+            interval_ms: interval_ms.max(100) as u64,
+            preference,
+        }
+    }
 }
 
 impl Default for GpsSettings {
@@ -321,7 +331,18 @@ impl Default for GpsSettings {
         Self {
             enabled: true,
             interval_ms: 1000,
-            source: 0,
+            preference: ProviderPreference::Auto,
+        }
+    }
+}
+
+impl ProviderPreference {
+    pub fn from_location_mode(mode: LocationMode) -> Self {
+        match mode {
+            LocationMode::Gnss => Self::SatelliteOnly,
+            LocationMode::Network => Self::NetworkOnly,
+            LocationMode::Auto | LocationMode::Native => Self::Auto,
+            LocationMode::WebNetwork | LocationMode::Manual => Self::Auto,
         }
     }
 }
@@ -428,15 +449,13 @@ mod tests {
             (91.0, 24.7536),
             (59.437, -181.0),
         ] {
-            assert!(
-                GpsLocation {
-                    latitude,
-                    longitude,
-                    ..fix()
-                }
-                .sanitized()
-                .is_none()
-            );
+            assert!(GpsLocation {
+                latitude,
+                longitude,
+                ..fix()
+            }
+            .sanitized()
+            .is_none());
         }
     }
 }

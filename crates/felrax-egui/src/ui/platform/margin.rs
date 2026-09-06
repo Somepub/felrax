@@ -1,4 +1,4 @@
-use eframe::egui::{Frame, Rect, pos2};
+use eframe::egui::{pos2, Frame, Rect};
 
 pub fn get_main_frame() -> Frame {
     #[cfg(target_os = "android")]
@@ -78,7 +78,7 @@ pub fn keyboard_safe_rect(rect: Rect, pixels_per_point: f32) -> Rect {
         let mut safe = safe;
         let (_, navigation_bottom, _, _) = safe_insets();
         let keyboard_bottom =
-            felrax_core::platform::ime::keyboard_inset_bottom_px() as f32 / pixels_per_point;
+            crate::ui::platform::keyboard::keyboard_inset_bottom_px() as f32 / pixels_per_point;
         let keyboard_overlap = (keyboard_bottom - navigation_bottom).max(0.0);
         safe.max.y = (safe.max.y - keyboard_overlap).max(safe.min.y + 1.0);
         return safe;

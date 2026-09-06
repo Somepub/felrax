@@ -5,8 +5,8 @@ mod sections;
 
 use crate::ui::{
     components::{
-        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, PanelShell,
-        TextInputSpec, UiIcon, UiTheme,
+        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, ComponentRows,
+        PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},

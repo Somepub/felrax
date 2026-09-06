@@ -1,5 +1,8 @@
 #![cfg(target_os = "android")]
 
+mod ime;
+use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
+
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::{
@@ -8,7 +11,6 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        ime::{init_global, with_ime, AndroidImeContext, AndroidImeEditableHandler},
         init_platform, jni as platform_jni,
         plugins::{android as android_plugins, PluginManager},
         PlatformConfig,
@@ -29,31 +31,57 @@ use jni::{
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex as StdMutex, OnceLock,
-};
+use std::sync::{Mutex as StdMutex, OnceLock};
 use wgpu::Backends;
 
-static ANDROID_RUNTIME: OnceLock<RuntimeHandle> = OnceLock::new();
+struct AndroidRuntimeState {
+    runtime: Option<RuntimeHandle>,
+    egui_context: Option<eframe::egui::Context>,
+    ui_started: bool,
+    rendering_active: bool,
+}
+
+static ANDROID_STATE: OnceLock<StdMutex<AndroidRuntimeState>> = OnceLock::new();
 static ANDROID_RUNTIME_INIT: OnceLock<StdMutex<()>> = OnceLock::new();
-static ANDROID_EGUI_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
-static ANDROID_UI_STARTED: AtomicBool = AtomicBool::new(false);
-static ANDROID_RENDERING_ACTIVE: AtomicBool = AtomicBool::new(true);
+
+fn android_state() -> &'static StdMutex<AndroidRuntimeState> {
+    ANDROID_STATE.get_or_init(|| {
+        StdMutex::new(AndroidRuntimeState {
+            runtime: None,
+            egui_context: None,
+            ui_started: false,
+            rendering_active: true,
+        })
+    })
+}
+
+fn reset_android_state(clear_runtime: bool) {
+    felrax_egui::clear_keyboard_host();
+    if let Ok(mut state) = android_state().lock() {
+        state.ui_started = false;
+        state.egui_context = None;
+        state.rendering_active = true;
+        if clear_runtime {
+            state.runtime = None;
+        }
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw(
     _env: ::jni::JNIEnv,
     _activity: ::jni::objects::JObject,
 ) {
-    if !ANDROID_RENDERING_ACTIVE.load(Ordering::Acquire) {
-        return;
-    }
-    if let Some(ctx) = ANDROID_EGUI_CONTEXT.get() {
-        ctx.request_repaint();
-    }
-    if let Some(runtime) = ANDROID_RUNTIME.get() {
-        runtime.wake();
+    if let Ok(state) = android_state().lock() {
+        if !state.rendering_active {
+            return;
+        }
+        if let Some(ctx) = &state.egui_context {
+            ctx.request_repaint();
+        }
+        if let Some(runtime) = &state.runtime {
+            runtime.wake();
+        }
     }
 }
 
@@ -63,7 +91,9 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingA
     _activity: ::jni::objects::JObject,
     active: jboolean,
 ) {
-    ANDROID_RENDERING_ACTIVE.store(active == JNI_TRUE, Ordering::Release);
+    if let Ok(mut state) = android_state().lock() {
+        state.rendering_active = active == JNI_TRUE;
+    }
 }
 
 pub struct EguiImeHandler {
@@ -108,11 +138,11 @@ pub fn android_main(app: AndroidApp) {
     match result {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
-            ANDROID_UI_STARTED.store(false, Ordering::Release);
+            reset_android_state(true);
             log::error!("Android startup failed: {error}");
         }
         Err(_) => {
-            ANDROID_UI_STARTED.store(false, Ordering::Release);
+            reset_android_state(true);
             log::error!("Android startup panicked");
         }
     }
@@ -134,7 +164,15 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     // service can keep the process alive after the NativeActivity task is
     // removed, so recover through the isolated Kotlin relauncher instead of
     // attempting a second event loop and panicking with RecreationAttempt.
-    if ANDROID_UI_STARTED.swap(true, Ordering::AcqRel) {
+    let already_started = android_state()
+        .lock()
+        .map(|mut state| {
+            let already_started = state.ui_started;
+            state.ui_started = true;
+            already_started
+        })
+        .map_err(|_| "Android runtime state lock poisoned".to_owned())?;
+    if already_started {
         log::warn!("Native UI recreation requested in retained process; restarting cleanly");
         if let Err(err) = platform_jni::with_activity(|env, activity| {
             env.call_method(activity, "recoverNativeRecreation", "()V", &[])
@@ -242,7 +280,9 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
                 startup_started.elapsed()
             );
             init_ime_for_activity(cc.egui_ctx.clone());
-            let _ = ANDROID_EGUI_CONTEXT.set(cc.egui_ctx.clone());
+            if let Ok(mut state) = android_state().lock() {
+                state.egui_context = Some(cc.egui_ctx.clone());
+            }
 
             let ui = FelraxUi::new(
                 map_state,
@@ -275,16 +315,14 @@ fn ensure_android_runtime(
     group_protocol: felrax_core::group::GroupProtocol,
     group_protocols: felrax_core::group::GroupProtocolConfig,
 ) -> Result<RuntimeHandle, String> {
-    if let Some(runtime) = ANDROID_RUNTIME.get() {
-        return Ok(runtime.clone());
-    }
-    let init_guard = ANDROID_RUNTIME_INIT
+    let _init_guard = ANDROID_RUNTIME_INIT
         .get_or_init(|| StdMutex::new(()))
         .lock()
         .map_err(|_| "Android runtime initialization lock poisoned".to_owned())?;
-    if let Some(runtime) = ANDROID_RUNTIME.get() {
-        drop(init_guard);
-        return Ok(runtime.clone());
+    if let Ok(state) = android_state().lock() {
+        if let Some(runtime) = &state.runtime {
+            return Ok(runtime.clone());
+        }
     }
 
     let data_dir = data_dir.as_ref().to_path_buf();
@@ -306,8 +344,10 @@ fn ensure_android_runtime(
         .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;
     #[cfg(feature = "stress-visual")]
     felrax_core::stress::start_visual_workload(&runtime, false);
-    let _ = ANDROID_RUNTIME.set(runtime.clone());
-    drop(init_guard);
+    android_state()
+        .lock()
+        .map_err(|_| "Android runtime state lock poisoned".to_owned())?
+        .runtime = Some(runtime.clone());
     Ok(runtime)
 }
 
@@ -367,17 +407,9 @@ fn start_runtime_internal(
         let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
-        let group_protocol = match protocol {
-            0 => felrax_core::group::GroupProtocol::Mls,
-            1 => felrax_core::group::GroupProtocol::StaticGroupKey,
-            2 => felrax_core::group::GroupProtocol::TransportOnly,
-            _ => return Err(format!("unsupported group protocol code {protocol}")),
-        };
-        let group_protocols = felrax_core::group::GroupProtocolConfig {
-            mls: protocol_mask & 1 != 0,
-            static_group_key: protocol_mask & 2 != 0,
-            transport_only: protocol_mask & 4 != 0,
-        };
+        let group_protocol = felrax_core::group::GroupProtocol::from_code(protocol)
+            .ok_or_else(|| format!("unsupported group protocol code {protocol}"))?;
+        let group_protocols = felrax_core::group::GroupProtocolConfig::from_mask(protocol_mask);
         if !group_protocols.allows(group_protocol) {
             return Err("selected Android group protocol is disabled".to_owned());
         }
@@ -480,6 +512,7 @@ fn init_ime_for_activity(egui_ctx: eframe::egui::Context) {
     .ok();
 
     if let Some(ctx) = ime_context {
-        init_global(ctx, EguiImeHandler::new(egui_ctx));
+        ime::init_global(ctx, EguiImeHandler::new(egui_ctx));
+        ime::install_keyboard_host();
     }
 }

@@ -6,7 +6,7 @@ use super::MilSymbolOptions;
 use super::geo::{BaseGeom, Shape};
 use super::meta::SymbolMetadata;
 use super::modifiers::ModifierCtx;
-use super::types::{Affiliation, Context, Dimension, Echelon};
+use super::{Affiliation, Context, Dimension, Echelon};
 
 pub struct Elem {
     pub tag: Tag,

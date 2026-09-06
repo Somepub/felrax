@@ -655,150 +655,19 @@ fn setting_toggle_card(
     description: &str,
     value: &mut bool,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
-    ui.painter().rect(
-        rect,
-        R8,
-        if *value { theme.card_hover } else { theme.card },
-        Stroke::new(SW, theme.primary_soft),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 10.0),
-        Align2::LEFT_TOP,
-        label,
-        FontId::proportional(FM),
-        theme.text,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 32.0),
-        Align2::LEFT_TOP,
-        description,
-        FontId::proportional(10.0),
-        theme.text_muted,
-    );
-    let switch_rect =
-        Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
-    ui.painter().rect(
-        switch_rect,
-        12.0,
-        if *value {
-            theme.accent_green
-        } else {
-            theme.input
-        },
-        Stroke::new(
-            SW,
-            if *value {
-                theme.accent_green
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().circle_filled(
-        pos2(
-            if *value {
-                switch_rect.right() - 12.0
-            } else {
-                switch_rect.left() + 12.0
-            },
-            switch_rect.center().y,
-        ),
-        8.0,
-        if *value {
-            theme.primary_text
-        } else {
-            theme.text_muted
-        },
-    );
-    if response.clicked() {
-        *value = !*value;
-        true
-    } else {
-        false
-    }
+    ComponentRows::toggle_card(ui, theme, label, description, value, 58.0, false)
 }
 
 fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
-    let fill = if *enabled {
-        theme.card_hover
-    } else {
-        theme.card
-    };
-    ui.painter().rect(
-        rect,
-        R8,
-        fill,
-        Stroke::new(
-            SW,
-            if *enabled {
-                theme.border_active
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 12.0),
-        Align2::LEFT_TOP,
+    ComponentRows::toggle_card(
+        ui,
+        theme,
         "Share device location",
-        FontId::proportional(FM),
-        theme.text,
-    );
-    let subtitle = "Allow this device to send position updates";
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 32.0),
-        Align2::LEFT_TOP,
-        subtitle,
-        FontId::proportional(10.0),
-        theme.text_muted,
-    );
-    let switch_rect =
-        Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
-    ui.painter().rect(
-        switch_rect,
-        12.0,
-        if *enabled {
-            theme.accent_green
-        } else {
-            theme.input
-        },
-        Stroke::new(
-            SW,
-            if *enabled {
-                theme.accent_green
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().circle_filled(
-        pos2(
-            if *enabled {
-                switch_rect.right() - 12.0
-            } else {
-                switch_rect.left() + 12.0
-            },
-            switch_rect.center().y,
-        ),
-        8.0,
-        if *enabled {
-            theme.primary_text
-        } else {
-            theme.text_muted
-        },
-    );
-    if response.clicked() {
-        *enabled = !*enabled;
-        true
-    } else {
-        false
-    }
+        "Allow this device to send position updates",
+        enabled,
+        54.0,
+        true,
+    )
 }
 
 fn coordinate_format_title(format: CoordinateFormat) -> &'static str {

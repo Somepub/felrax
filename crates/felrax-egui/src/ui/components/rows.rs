@@ -174,6 +174,88 @@ impl ComponentRows {
         });
     }
 
+    pub fn toggle_card(
+        ui: &mut Ui,
+        theme: UiTheme,
+        label: &str,
+        description: &str,
+        value: &mut bool,
+        height: f32,
+        active_border: bool,
+    ) -> bool {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let enabled = *value;
+        ui.painter().rect(
+            rect,
+            R8,
+            if enabled { theme.card_hover } else { theme.card },
+            Stroke::new(
+                SW,
+                if enabled && active_border {
+                    theme.border_active
+                } else {
+                    theme.border
+                },
+            ),
+            eframe::egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 10.0),
+            Align2::LEFT_TOP,
+            label,
+            FontId::proportional(FM),
+            theme.text,
+        );
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 32.0),
+            Align2::LEFT_TOP,
+            description,
+            FontId::proportional(10.0),
+            theme.text_muted,
+        );
+        let switch_rect = Rect::from_center_size(
+            pos2(rect.right() - 28.0, rect.center().y),
+            vec2(42.0, 24.0),
+        );
+        ui.painter().rect(
+            switch_rect,
+            12.0,
+            if enabled { theme.accent_green } else { theme.input },
+            Stroke::new(
+                SW,
+                if enabled {
+                    theme.accent_green
+                } else {
+                    theme.border
+                },
+            ),
+            eframe::egui::StrokeKind::Inside,
+        );
+        ui.painter().circle_filled(
+            pos2(
+                if enabled {
+                    switch_rect.right() - 12.0
+                } else {
+                    switch_rect.left() + 12.0
+                },
+                switch_rect.center().y,
+            ),
+            8.0,
+            if enabled {
+                theme.primary_text
+            } else {
+                theme.text_muted
+            },
+        );
+        if response.clicked() {
+            *value = !enabled;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn custom_row(
         ui: &mut Ui,
         fill: Color32,

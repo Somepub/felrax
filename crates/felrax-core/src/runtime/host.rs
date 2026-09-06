@@ -59,7 +59,7 @@ impl RuntimeHost {
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
         platform
-            .group_worker
+            .protocol_worker
             .handle()
             .set_runtime_waker(wake_tx.clone());
 
@@ -159,6 +159,6 @@ fn run_runtime_loop(
         }
     }
 
-    platform.group_worker.shutdown();
+    platform.protocol_worker.shutdown();
     log::debug!("{thread_name} stopped");
 }

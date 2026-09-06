@@ -34,7 +34,7 @@ impl WasmRuntime {
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
         platform
-            .group_worker
+            .protocol_worker
             .handle()
             .set_runtime_waker(wake_tx.clone());
 

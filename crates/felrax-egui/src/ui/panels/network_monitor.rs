@@ -13,11 +13,11 @@ use eframe::egui::{
 use felrax_core::{
     group::{GroupId, display_group_id},
     network::{
-        group_worker::GroupMessageWorkerHandle,
         monitor::{
             NetworkDirection, NetworkEvent, NetworkEventStatus, NetworkIngressSource,
             NetworkMonitor, NetworkMonitorSnapshot, NetworkTotals,
         },
+        protocol_worker::GroupMessageWorkerHandle,
     },
     plugin::PluginCommand,
     profile::ProfileStoreHandle,
@@ -78,6 +78,7 @@ enum KindFilter {
     Group,
     Discovery,
     Mls,
+    Direct,
     Control,
 }
 
@@ -100,6 +101,7 @@ enum EventKind {
     Group,
     Discovery,
     Mls,
+    Direct,
     Control,
     History,
 }
@@ -114,7 +116,7 @@ pub struct NetworkMonitorPanel {
     menu_state: UiStateHandle,
     monitor: NetworkMonitor,
     profile_store: ProfileStoreHandle,
-    group_worker: GroupMessageWorkerHandle,
+    protocol_worker: GroupMessageWorkerHandle,
     selected_event: Mutex<Option<u64>>,
     query: Mutex<String>,
     direction_filter: Mutex<DirectionFilter>,
@@ -134,13 +136,13 @@ impl NetworkMonitorPanel {
         menu_state: UiStateHandle,
         monitor: NetworkMonitor,
         profile_store: ProfileStoreHandle,
-        group_worker: GroupMessageWorkerHandle,
+        protocol_worker: GroupMessageWorkerHandle,
     ) -> Self {
         Self {
             menu_state,
             monitor,
             profile_store,
-            group_worker,
+            protocol_worker,
             selected_event: Mutex::new(None),
             query: Mutex::new(String::new()),
             direction_filter: Mutex::new(DirectionFilter::All),
@@ -173,7 +175,7 @@ impl NetworkMonitorPanel {
             live_snapshot
         };
         let groups = group_names(&self.profile_store);
-        let worker = self.group_worker.snapshot();
+        let worker = self.protocol_worker.snapshot();
         let direction = *self.direction_filter.lock();
         let kind = *self.kind_filter.lock();
         let source = *self.source_filter.lock();
@@ -419,6 +421,10 @@ impl NetworkMonitorPanel {
                 });
                 kind_button(ui, theme, "MLS", *kind == KindFilter::Mls, || {
                     *kind = KindFilter::Mls;
+                    *self.page.lock() = 0;
+                });
+                kind_button(ui, theme, "DIRECT", *kind == KindFilter::Direct, || {
+                    *kind = KindFilter::Direct;
                     *self.page.lock() = 0;
                 });
                 kind_button(ui, theme, "CTRL", *kind == KindFilter::Control, || {
@@ -1044,6 +1050,7 @@ fn event_visible(
         KindFilter::Group => event_kind(event) == EventKind::Group,
         KindFilter::Discovery => event_kind(event) == EventKind::Discovery,
         KindFilter::Mls => event_kind(event) == EventKind::Mls,
+        KindFilter::Direct => event_kind(event) == EventKind::Direct,
         KindFilter::Control => event_kind(event) == EventKind::Control,
     };
     let source_matches = match source {
@@ -1101,6 +1108,8 @@ fn event_kind(event: &NetworkEvent) -> EventKind {
         EventKind::Discovery
     } else if message_type.starts_with("mls/") {
         EventKind::Mls
+    } else if message_type.starts_with("static/") || message_type.starts_with("transport/") {
+        EventKind::Direct
     } else {
         EventKind::Control
     }
@@ -1125,6 +1134,7 @@ fn event_kind_label(kind: EventKind) -> &'static str {
         EventKind::Group => "GROUP",
         EventKind::Discovery => "DISC",
         EventKind::Mls => "MLS",
+        EventKind::Direct => "DIRECT",
         EventKind::Control => "CTRL",
         EventKind::History => "HISTORY",
     }
@@ -1139,6 +1149,7 @@ fn kind_color(theme: UiTheme, kind: EventKind) -> Color32 {
         EventKind::Group => theme.toggle_tx_text,
         EventKind::Discovery => Color32::from_rgb(34, 211, 238),
         EventKind::Mls => Color32::from_rgb(250, 204, 21),
+        EventKind::Direct => theme.accent_green,
         EventKind::Control => theme.danger,
         EventKind::History => theme.section,
     }

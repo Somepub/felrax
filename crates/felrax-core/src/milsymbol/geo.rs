@@ -1,6 +1,6 @@
 use crate::bbox::BBox;
 
-use super::types::{Affiliation, Dimension};
+use super::{Affiliation, Dimension};
 
 pub enum Shape {
     Path(&'static str),
