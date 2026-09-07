@@ -50,3 +50,16 @@ override fun onDestroy() {
 The wrapper reconnects after a runtime process death and releases the UI lease when the host
 is destroyed. A host can call `startService()` without a UI token when only a background runtime
 is needed.
+
+The full native SDK exposes an embeddable map view for Compose and classic Android layouts:
+
+```kotlin
+AndroidView(
+    modifier = Modifier.fillMaxSize(),
+    factory = { context -> FelraxMapView(context) },
+    onRelease = FelraxMapView::close,
+)
+```
+
+Start `FelraxRuntime` before adding the view. It uses the running runtime and its attached
+transport while keeping the host activity and navigation intact.

@@ -72,6 +72,36 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
         _: &WebContextStore,
     ) -> bool {
         match event {
+            Event::MainEventsCleared => {
+                let Ok(mut windows) = self.windows.lock() else {
+                    return false;
+                };
+                let pending_labels: Vec<String> = windows
+                    .iter()
+                    .filter_map(|(label, window)| {
+                        window
+                            .initial_redraw_pending
+                            .then_some(label.clone())
+                    })
+                    .collect();
+                let app_windows = context.windows.0.borrow();
+                for label in pending_labels {
+                    if let Some((window_id, _)) = app_windows
+                        .iter()
+                        .find(|(_, window)| window.label() == label)
+                    {
+                        proxy
+                            .send_event(Message::Window(
+                                *window_id,
+                                WindowMessage::RequestRedraw,
+                            ))
+                            .ok();
+                        if let Some(window) = windows.get_mut(&label) {
+                            window.initial_redraw_pending = false;
+                        }
+                    }
+                }
+            }
             Event::WindowEvent {
                 event, window_id, ..
             } => {
@@ -119,8 +149,33 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                         return false;
                     };
                     if let Some(egui_win) = windows.get_mut(&label) {
+                        if !egui_win.active.load(Ordering::Acquire) {
+                            if egui_win.rendered_while_active {
+                                egui_win.renderer.clear_transparent();
+                                egui_win.rendered_while_active = false;
+                            }
+                            return false;
+                        }
+                        egui_win.rendered_while_active = true;
+                        if !egui_win.repaint_callback_set {
+                            if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
+                                let repaint_proxy = proxy.clone();
+                                egui_win.context.set_request_repaint_callback(move |_| {
+                                    repaint_proxy
+                                        .send_event(Message::Window(
+                                            win_id,
+                                            WindowMessage::RequestRedraw,
+                                        ))
+                                        .ok();
+                                });
+                                egui_win.repaint_callback_set = true;
+                            }
+                        }
                         // Get the egui context from the EguiWindow
                         let raw_input = egui_win.take_egui_input();
+
+                        let render_state = egui_win.renderer.render_state();
+                        let egui_context = egui_win.context.clone();
 
                         // Run `ui_fn` (which describes the UI)
                         // This function comes from the tauri app itself and runs every frame.
@@ -134,8 +189,7 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                             pixels_per_point,
                             platform_output,
                             ..
-                        } = egui_win.context.run_ui(raw_input, |ctx| {
-                            let render_state = egui_win.renderer.render_state();
+                        } = egui_context.run_ui(raw_input, |ctx| {
                             (egui_win.ui_fn)(ctx, &render_state);
                         });
 
@@ -199,6 +253,9 @@ struct EguiWindow {
     modifiers: egui::Modifiers,
     active: Arc<AtomicBool>,
     pointer_passthrough_top: f32,
+    initial_redraw_pending: bool,
+    repaint_callback_set: bool,
+    rendered_while_active: bool,
 }
 
 unsafe impl Send for EguiWindow {}
@@ -554,6 +611,15 @@ pub trait AppHandleExt {
         pointer_passthrough_top: f32,
         ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
     ) -> Result<(), Error>;
+
+    fn start_controlled_egui_for_window_with_render_state_and_init(
+        &self,
+        label: &str,
+        active: Arc<AtomicBool>,
+        pointer_passthrough_top: f32,
+        initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>>,
+        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
+    ) -> Result<(), Error>;
 }
 
 impl AppHandleExt for AppHandle {
@@ -589,6 +655,26 @@ impl AppHandleExt for AppHandle {
         pointer_passthrough_top: f32,
         ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
     ) -> Result<(), Error> {
+        self.start_controlled_egui_for_window_with_render_state_and_init(
+            label,
+            active,
+            pointer_passthrough_top,
+            None,
+            ui_fn,
+        )
+    }
+
+    fn start_controlled_egui_for_window_with_render_state_and_init(
+        &self,
+        label: &str,
+        active: Arc<AtomicBool>,
+        pointer_passthrough_top: f32,
+        initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>>,
+        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
+    ) -> Result<(), Error> {
+        #[cfg(target_os = "linux")]
+        use gtk::prelude::WidgetExt;
+
         // check if plugin is init'd
         let egui_windows = self
             .try_state::<EguiWindowMap>()
@@ -596,8 +682,30 @@ impl AppHandleExt for AppHandle {
 
         // check if window exists
         let window = self
-            .get_webview_window(label)
+            .get_window(label)
             .ok_or(Error::msg("No Window found with the provided label."))?;
+        let was_visible = window.is_visible().unwrap_or(true);
+
+        #[cfg(target_os = "linux")]
+        let native_window = if !was_visible {
+            Some(window.gtk_window()?)
+        } else {
+            None
+        };
+
+        #[cfg(target_os = "linux")]
+        if let Some(native_window) = native_window.as_ref() {
+            native_window.realize();
+            native_window.show_all();
+            while gtk::events_pending() {
+                gtk::main_iteration();
+            }
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if !was_visible {
+            window.show()?;
+        }
 
         // extract relevant window details
         let scale_factor = window.scale_factor().unwrap_or(1.0) as f32;
@@ -607,10 +715,30 @@ impl AppHandleExt for AppHandle {
         // create egui context + renderer
         let context = egui::Context::default();
         context.set_zoom_factor(scale_factor);
-        let renderer =
-            tauri::async_runtime::block_on(
-                async move { Renderer::new(window, width, height).await },
-            )?;
+        context.add_plugin(egui::text_selection::LabelSelectionState::default());
+        let renderer_window = window.clone();
+        let renderer_result = tauri::async_runtime::block_on(async move {
+            Renderer::new(renderer_window, width, height).await
+        })
+        .map_err(|error| Error::msg(format!("Felrax renderer initialization failed: {error:?}")));
+
+        #[cfg(target_os = "linux")]
+        if let Some(native_window) = native_window {
+            native_window.hide();
+            if !was_visible {
+                window.hide()?;
+            }
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        if !was_visible {
+            window.hide()?;
+        }
+        let renderer = renderer_result?;
+        if let Some(initialize) = initialize {
+            let render_state = renderer.render_state();
+            initialize(&context, &render_state);
+        }
 
         // track in the plugin state
         let mut managed_windows = egui_windows
@@ -630,6 +758,9 @@ impl AppHandleExt for AppHandle {
                 modifiers: egui::Modifiers::NONE,
                 active,
                 pointer_passthrough_top: pointer_passthrough_top.max(0.0),
+                initial_redraw_pending: true,
+                repaint_callback_set: false,
+                rendered_while_active: false,
             },
         );
 

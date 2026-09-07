@@ -72,6 +72,62 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    pub fn register_web_ui(&self, web_ui_id: &str, capabilities: &[String]) -> Result<()> {
+        let web_ui_id = CString::new(web_ui_id)?;
+        let capabilities = CString::new(serde_json::to_string(capabilities)?)?;
+        self.with_runtime(|runtime| unsafe {
+            ffi::felrax_runtime_register_web_ui(
+                runtime,
+                web_ui_id.as_ptr(),
+                capabilities.as_ptr(),
+            )
+        })
+        .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
+    }
+
+    pub fn request(&self, request: &[u8]) -> Result<Vec<u8>> {
+        let buffer = self.with_runtime(|runtime| unsafe {
+            ffi::felrax_runtime_request(runtime, request.as_ptr(), request.len())
+        })?;
+        take_buffer(buffer)
+    }
+
+    pub fn wait_event(&self, session_id: u64, timeout: Duration) -> Result<Option<Vec<u8>>> {
+        let buffer = self.with_runtime(|runtime| unsafe {
+            ffi::felrax_runtime_wait_event(
+                runtime,
+                session_id,
+                timeout.as_millis().min(30_000) as u64,
+            )
+        })?;
+        if buffer.data.is_null() {
+            return Ok(None);
+        }
+        take_buffer(buffer).map(Some)
+    }
+
+    pub fn envelope_group_id(&self, envelope: &[u8]) -> Result<Option<Vec<u8>>> {
+        const GROUP_ID_CAPACITY: usize = 32;
+        let mut out = [0_u8; GROUP_ID_CAPACITY];
+        let mut out_len = 0_usize;
+        let result = unsafe {
+            ffi::felrax_envelope_group_id(
+                envelope.as_ptr(),
+                envelope.len(),
+                out.as_mut_ptr(),
+                GROUP_ID_CAPACITY,
+                &mut out_len,
+            )
+        };
+        if result != 0 {
+            bail!("envelope is not a Felrax envelope");
+        }
+        if out_len == 0 {
+            return Ok(None);
+        }
+        Ok(Some(out[..out_len].to_vec()))
+    }
+
     fn with_runtime<T>(&self, call: impl FnOnce(*mut c_void) -> T) -> Result<T> {
         let guard = self
             .runtime
@@ -83,6 +139,15 @@ impl TransportContext {
         }
         Ok(call(*guard))
     }
+}
+
+fn take_buffer(buffer: ffi::Buffer) -> Result<Vec<u8>> {
+    if buffer.data.is_null() {
+        bail!(last_error());
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(buffer.data, buffer.len).to_vec() };
+    unsafe { ffi::felrax_buffer_free(buffer) };
+    Ok(bytes)
 }
 
 pub(crate) struct RuntimeTransport {
@@ -206,6 +271,7 @@ fn outbound_loop(
 ) {
     while !cancel.load(Ordering::Acquire) {
         let Some(envelope) = wait_outbound(&context, 250) else {
+            thread::sleep(Duration::from_millis(1));
             continue;
         };
         while !cancel.load(Ordering::Acquire) {

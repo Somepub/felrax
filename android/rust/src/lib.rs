@@ -2,6 +2,7 @@
 
 mod ime;
 use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
+mod embedded_view;
 
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
@@ -24,7 +25,7 @@ use galileo::{
 };
 use galileo_egui::InitBuilder;
 use jni::{
-    objects::{JClass, JObject, JString},
+    objects::{GlobalRef, JClass, JObject, JString},
     sys::{jboolean, jint, JNI_FALSE, JNI_TRUE},
     JNIEnv,
 };
@@ -499,6 +500,23 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
             profile,
         )),
     ]
+}
+
+pub(crate) fn init_ime_for_embedded_activity(
+    egui_ctx: eframe::egui::Context,
+    activity: &GlobalRef,
+) -> Result<(), String> {
+    platform_jni::with_env(|env| {
+        let activity = env
+            .new_local_ref(activity.as_obj())
+            .map_err(|error| format!("new_local_ref(activity) failed: {error:?}"))?;
+        platform_jni::set_activity(env, &activity)?;
+        let ime_context = AndroidImeContext::new(env, &activity)
+            .map_err(|error| format!("AndroidImeContext::new: {error:#}"))?;
+        ime::init_global(ime_context, EguiImeHandler::new(egui_ctx));
+        ime::install_keyboard_host();
+        Ok(())
+    })
 }
 
 fn init_ime_for_activity(egui_ctx: eframe::egui::Context) {

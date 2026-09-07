@@ -157,6 +157,7 @@ impl FelraxUi {
             tile_cache_dir,
             menu_state,
             false,
+            false,
         )
     }
 
@@ -174,6 +175,7 @@ impl FelraxUi {
             AppStorage::default(),
             tile_cache_dir,
             menu_state,
+            false,
             true,
         )
     }
@@ -186,7 +188,9 @@ impl FelraxUi {
         tile_cache_dir: PathBuf,
         menu_state: UiStateHandle,
         embedded_host: bool,
+        embedded_layout: bool,
     ) -> Self {
+        felrax_core::platform::ui_profile::set_embedded_host(embedded_layout);
         log::info!("Starting Felrax UI");
         register_shutdown_context(egui_ctx.clone());
 
@@ -256,7 +260,9 @@ impl FelraxUi {
             });
         }
 
-        let toast_top = if felrax_core::platform::ui_profile::compact_ui() {
+        let toast_top = if embedded_layout {
+            16.0
+        } else if felrax_core::platform::ui_profile::compact_ui() {
             112.0
         } else {
             16.0

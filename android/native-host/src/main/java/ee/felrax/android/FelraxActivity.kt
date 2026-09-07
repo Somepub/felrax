@@ -21,6 +21,12 @@ import android.view.WindowInsets
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
+import ee.felrax.runtime.FelraxConfig
+import ee.felrax.runtime.FelraxGroupProtocol
+import ee.felrax.runtime.FelraxRestTransport
+import ee.felrax.runtime.FelraxRuntime
+import ee.felrax.runtime.FelraxRuntimeHandle
+import ee.felrax.runtime.FelraxTransport
 import ee.felrax.sdk.FelraxRuntimeHost
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -52,6 +58,7 @@ open class FelraxActivity : NativeActivity() {
     private var locationServiceStartRequested = false
     private val uiLeaseToken = Binder()
     private lateinit var runtimeHost: FelraxRuntimeHost
+    private var embeddedRuntime: FelraxRuntimeHandle? = null
 
     private var notificationPermissionRequested = false
     private var batteryExemptionRequested = false
@@ -377,10 +384,18 @@ open class FelraxActivity : NativeActivity() {
         redrawHandler.removeCallbacks(startupWatchdog)
         val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
         if (::runtimeHost.isInitialized) {
-            if (shouldRetireUiProcess) {
+            if (shouldRetireUiProcess && !keepRuntimeOnFinish()) {
                 runtimeHost.requestExit(killProcessOnExit = true)
             }
             runtimeHost.close()
+        }
+        if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
+            embeddedRuntime?.close()
+            embeddedRuntime = null
+            FelraxRuntime.stop()
+            if (terminateUiProcessOnFinish()) {
+                redrawHandler.postDelayed({ Process.killProcess(Process.myPid()) }, 150L)
+            }
         }
         if (shouldRetireUiProcess) {
             Log.i(TAG, "Retiring native UI process after activity removal")
@@ -478,10 +493,20 @@ open class FelraxActivity : NativeActivity() {
         }
         locationServiceStartRequested = true
         try {
+            val serverUrl = runtimeServerUrl()
+            if (serverUrl != null) {
+                embeddedRuntime = FelraxRuntime.start(
+                    applicationContext,
+                    FelraxConfig(
+                        transport = createTransport(serverUrl),
+                        groupProtocol = FelraxGroupProtocol.MLS,
+                    ),
+                ).also { it.startLocation() }
+            }
             runtimeHost.startService(
-                serverUrl = runtimeServerUrl(),
+                serverUrl = serverUrl,
                 attachUi = true,
-                killProcessOnExit = true,
+                killProcessOnExit = !keepRuntimeOnFinish(),
             )
             requestBatteryExemptionOnce()
         } catch (t: Throwable) {
@@ -491,6 +516,13 @@ open class FelraxActivity : NativeActivity() {
     }
 
     protected open fun runtimeServerUrl(): String? = null
+
+    protected open fun createTransport(serverUrl: String): FelraxTransport =
+        FelraxRestTransport(serverUrl)
+
+    protected open fun keepRuntimeOnFinish(): Boolean = false
+
+    protected open fun terminateUiProcessOnFinish(): Boolean = false
 
     private fun attachRuntimeLease() {
         runtimeHost.bind(

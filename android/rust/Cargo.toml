@@ -21,10 +21,14 @@ galileo-egui = { path = "../../galileo/galileo-egui" }
 parking_lot = "0.12"
 anyhow = "1.0.101"
 eframe = { version = "=0.34.1", default-features = false, features = ["wgpu", "android-native-activity"]}
-wgpu = { version = "=29.0.0" }
+wgpu = { version = "=29.0.4" }
 log = "0.4"
 web-time = "1.1.0"
 egui-wgpu = { version = "=0.34.1" }
+pollster = "0.4"
+ndk-sys = "0.6"
+raw-window-handle = "0.6"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }

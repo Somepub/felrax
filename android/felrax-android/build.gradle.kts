@@ -11,14 +11,17 @@ android {
     namespace = "ee.felrax.android.sdk"
     compileSdk = 36
 
-    defaultConfig { minSdk = 26 }
+    defaultConfig { minSdk = 24 }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
 
-    kotlin.compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }
+    kotlin.compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_1_8)
+        freeCompilerArgs.add("-Xmetadata-version=1.9.0")
+    }
     publishing { singleVariant("release") { withSourcesJar() } }
 }
 
