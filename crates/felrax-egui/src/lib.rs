@@ -61,12 +61,12 @@ impl eframe::App for FelraxUi {
         eframe::set_value(storage, STORAGE_KEY, &self.get_storage());
     }
 
-    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         #[cfg(feature = "hotreload")]
         {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 subsecond::call(|| {
-                    self.update_inner(ui, frame);
+                    self.show_ui(ui);
                 });
             }));
 
@@ -77,7 +77,7 @@ impl eframe::App for FelraxUi {
 
         #[cfg(not(feature = "hotreload"))]
         {
-            self.update_inner(ui, frame);
+            self.show_ui(ui);
         }
     }
 }

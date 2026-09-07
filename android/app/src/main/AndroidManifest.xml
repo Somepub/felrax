@@ -81,6 +81,7 @@
                 android:value="felrax_android"
             />
         </activity>
+
     </application>
 
 </manifest>

@@ -18,11 +18,10 @@ val runtime = FelraxRuntime.start(
 `android/webview-runtime` contains only the WebView canvas and JavaScript bridge; it depends on
 this library instead of copying Android application sources.
 
-The public WebView SDK is published locally by `felrax build android --release` (or the Gradle
-publication tasks in `android/webview-runtime/README.md`). Hosts consume one dependency,
-`ee.felrax:felrax-android-sdk:1.0.0`; the runtime AAR and Plugin API are resolved transitively.
-Native or non-WebView plugin hosts can consume `ee.felrax:felrax-android-runtime:1.0.0` and
-`ee.felrax:felrax-android-plugin-api:1.0.0` directly. Plugin events use the Binder subscription
+The full native SDK is published locally by `felrax build android --release`. Hosts consume one
+dependency, `ee.felrax:felrax-android-sdk:0.1.0-beta1`; its native host, runtime, camera, IME and
+Plugin API artifacts resolve transitively. WebView is a separate opt-in artifact. Plugin authors can consume
+`ee.felrax:felrax-android-plugin-api:0.1.0-beta1` directly. Plugin events use the Binder subscription
 callback; there is no public polling API.
 Hosts that keep location running while the app is backgrounded must request the location and
 notification permissions required by their Android target, including background location where

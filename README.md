@@ -95,6 +95,32 @@ tarball under `target/felrax-dist/npm`. `felrax build desktop --release --no-can
 --target <triple>` creates a native SDK package under
 `target/felrax-dist/desktop/<triple>` without building either WebView frontend.
 
+## Third-party native UI demos
+
+The native Tauri example consumes only `felrax-tauri-plugin`. Its default `bundled-sdk` feature
+contains the runtime, native egui UI and Galileo map without requiring the application developer
+to load a DLL/SO. The two Tauri examples demonstrate the host-owned choices:
+
+```text
+desktop/tauri-app          WebView navigation + Felrax WASM canvas
+desktop/tauri-native-app  WebView navigation + native egui/Galileo map
+```
+
+The generic egui renderer and Desktop SDK are private transitive dependencies of the Tauri plugin.
+The Android examples are also separate applications:
+
+```text
+android/app     native egui/Galileo Felrax demo
+android/webview WebView Felrax demo with a host navigation bar
+```
+
+Install the Android demos independently from `android/`:
+
+```shell
+./gradlew installAndroidNativeDemo
+./gradlew installAndroidWebViewDemo
+```
+
 # Features
 - PLI
 - Markers, Drawings

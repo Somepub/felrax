@@ -1,0 +1,21 @@
+[package]
+name = "felrax-tauri-plugin"
+version.workspace = true
+edition.workspace = true
+links = "felrax-tauri-plugin"
+
+[features]
+default = ["bundled-sdk", "rest-transport"]
+bundled-sdk = ["dep:felrax-desktop-sdk"]
+rest-transport = []
+system-sdk = []
+
+[dependencies]
+anyhow = "1"
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+felrax-desktop-sdk = { path = "../felrax-desktop-sdk", version = "0.1.0-beta1", optional = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+tauri = "2.7"
+felrax-tauri-egui-host = { path = "../../desktop/tauri-plugin-egui-vendor", version = "0.1.0" }

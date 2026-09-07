@@ -59,7 +59,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --android\n  felrax start --android --webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release]\n  felrax build desktop [--debug|--release] [--target <triple>] [--no-canvas]\n  felrax version [show|check]\n  felrax version set <version> [--dry-run]\n  felrax release [prepare] <version> [--dry-run]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --native-webview\n  felrax start --android\n  felrax start --android --webview\n  felrax start --android --native-webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release] [--plugin|--full|--webview|--all]\n  felrax build desktop [--debug|--release] [--plugin|--full] [--webview] [--target <triple>]\n  felrax version [show|check]\n  felrax version set <version> [--dry-run]\n  felrax release [prepare] <version> [--dry-run]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
 }
 
@@ -284,19 +284,49 @@ fn start_selected(workspace: &Path, options: &[String]) -> Result<()> {
         .iter()
         .filter(|option| option.as_str() == "--webview")
         .count();
+    let tauri_native = options
+        .iter()
+        .filter(|option| matches!(option.as_str(), "--tauri-native" | "--native-egui"))
+        .count();
+    let android_native_webview = options
+        .iter()
+        .filter(|option| option.as_str() == "--native-webview")
+        .count();
     if android > 1
         || webview > 1
-        || options
-            .iter()
-            .any(|option| option.as_str() != "--android" && option.as_str() != "--webview")
+        || tauri_native > 1
+        || android_native_webview > 1
+        || options.iter().any(|option| {
+            !matches!(
+                option.as_str(),
+                "--android" | "--webview" | "--tauri-native" | "--native-egui" | "--native-webview"
+            )
+        })
     {
-        bail!("usage: felrax start [--android] [--webview]");
+        bail!("usage: felrax start [--android] [--webview] [--tauri-native] [--native-webview]");
     }
-    match (android == 1, webview == 1) {
-        (false, false) => start_desktop(workspace),
-        (false, true) => start_webview(workspace),
-        (true, false) => start_android(workspace),
-        (true, true) => start_android_webview(workspace),
+    if tauri_native == 1 && (android == 1 || webview == 1 || android_native_webview == 1) {
+        bail!(
+            "--tauri-native is a desktop target and cannot be combined with --android or --webview"
+        );
+    }
+    if android_native_webview == 1 && webview == 1 {
+        bail!("--native-webview cannot be combined with --webview");
+    }
+    match (
+        android == 1,
+        webview == 1,
+        tauri_native == 1,
+        android_native_webview == 1,
+    ) {
+        (false, false, false, false) => start_desktop(workspace),
+        (false, true, false, false) => start_webview(workspace),
+        (false, false, true, false) => start_tauri_native(workspace),
+        (false, false, false, true) => start_tauri_native(workspace),
+        (true, false, false, false) => start_android(workspace),
+        (true, true, false, false) => start_android_webview(workspace),
+        (true, false, false, true) => start_android_native_webview(workspace),
+        _ => unreachable!("validated Felrax start target combination"),
     }
 }
 
@@ -471,19 +501,59 @@ fn start_webview(workspace: &Path) -> Result<()> {
     if !project.join("node_modules").is_dir() {
         run_step(
             "Installing the Desktop WebView toolchain",
-            Command::new(npm_command())
+            Command::new(yarn_command())
                 .arg("install")
                 .current_dir(&project),
         )?;
     }
-    let mut command = Command::new("node");
+    let mut command = Command::new(yarn_command());
     command
-        .arg(project.join("node_modules/@tauri-apps/cli/tauri.js"))
         .arg("dev")
         .env("FELRAX_WORKSPACE", workspace)
         .current_dir(project);
     configure_development_environment(&mut command);
     run_checked(&mut command)
+}
+
+fn start_tauri_native(workspace: &Path) -> Result<()> {
+    let project = workspace.join("desktop/tauri-native-app");
+    if !project.is_dir() {
+        bail!("native Tauri demo not found at {}", project.display());
+    }
+    let running = tauri_native_processes(workspace);
+    if !running.is_empty() {
+        println!(
+            "The native Tauri demo is already running (PID {}). Stop it before starting another instance.",
+            display_pids(&running)
+        );
+        return Ok(());
+    }
+
+    if !project.join("node_modules").is_dir() {
+        run_step(
+            "Installing the native Tauri demo toolchain",
+            Command::new(yarn_command())
+                .arg("install")
+                .current_dir(&project),
+        )?;
+    }
+    let mut command = Command::new(yarn_command());
+    command
+        .arg("dev")
+        .env("FELRAX_WORKSPACE", workspace)
+        .current_dir(project);
+    configure_development_environment(&mut command);
+    run_checked(&mut command)
+}
+
+#[cfg(windows)]
+fn yarn_command() -> &'static str {
+    "yarn.cmd"
+}
+
+#[cfg(not(windows))]
+fn yarn_command() -> &'static str {
+    "yarn"
 }
 
 #[cfg(windows)]
@@ -601,13 +671,17 @@ fn copy_required(source: &Path, destination: &Path) -> Result<()> {
 fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     let mut release = false;
     let mut target = None::<String>;
-    let mut build_canvas = true;
+    let mut product = "full";
+    let mut build_webview = false;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
             "--release" => release = true,
             "--debug" => release = false,
-            "--no-canvas" => build_canvas = false,
+            "--plugin" => product = "plugin",
+            "--full" => product = "full",
+            "--webview" => build_webview = true,
+            "--no-canvas" => build_webview = false,
             "--target" => {
                 index += 1;
                 target = Some(
@@ -621,13 +695,16 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
                 target = Some(value["--target=".len()..].to_owned());
             }
             _ => bail!(
-                "usage: felrax build desktop [--debug|--release] [--target <triple>] [--no-canvas]"
+                "usage: felrax build desktop [--debug|--release] [--plugin|--full] [--webview] [--target <triple>]"
             ),
         }
         index += 1;
     }
 
-    if build_canvas {
+    if product == "plugin" && build_webview {
+        bail!("--webview is only available with the full Desktop SDK");
+    }
+    if build_webview {
         build_wasm(workspace, &[])?;
     }
 
@@ -641,7 +718,12 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     } else {
         cargo.arg("build");
     }
-    cargo.args(["-p", "felrax-desktop-sdk"]);
+    let package = if product == "plugin" {
+        "felrax-plugin-sdk"
+    } else {
+        "felrax-desktop-sdk"
+    };
+    cargo.args(["-p", package]);
     if release {
         cargo.arg("--release");
     }
@@ -649,23 +731,35 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         cargo.args(["--target", target]);
     }
     cargo.current_dir(workspace);
-    run_step("Building Felrax Desktop SDK", &mut cargo)?;
+    run_step(
+        if product == "plugin" {
+            "Building Felrax Desktop Plugin SDK"
+        } else {
+            "Building Felrax Desktop Full SDK"
+        },
+        &mut cargo,
+    )?;
 
     let profile = if release { "release" } else { "debug" };
     let target_name = target.as_deref().unwrap_or(env::consts::ARCH);
-    let filename = if target_name.contains("windows") || (target.is_none() && cfg!(windows)) {
-        "felrax_desktop_sdk.dll"
-    } else if target_name.contains("apple") || (target.is_none() && cfg!(target_os = "macos")) {
-        "libfelrax_desktop_sdk.dylib"
+    let library_stem = if product == "plugin" {
+        "felrax_plugin_sdk"
     } else {
-        "libfelrax_desktop_sdk.so"
+        "felrax_desktop_sdk"
+    };
+    let filename = if target_name.contains("windows") || (target.is_none() && cfg!(windows)) {
+        format!("{library_stem}.dll")
+    } else if target_name.contains("apple") || (target.is_none() && cfg!(target_os = "macos")) {
+        format!("lib{library_stem}.dylib")
+    } else {
+        format!("lib{library_stem}.so")
     };
     let mut build_dir = workspace.join("target");
     if let Some(target) = &target {
         build_dir.push(target);
     }
     build_dir.push(profile);
-    let library = build_dir.join(filename);
+    let library = build_dir.join(&filename);
     if !library.is_file() {
         bail!(
             "Cargo succeeded but the SDK library is missing at {}",
@@ -673,22 +767,33 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         );
     }
 
-    let header = workspace.join("crates/felrax-desktop-sdk/include/felrax_sdk.h");
+    let (header, header_name) = if product == "plugin" {
+        (
+            workspace.join("crates/felrax-plugin-sdk/include/felrax_plugin_sdk.h"),
+            "felrax_plugin_sdk.h",
+        )
+    } else {
+        (
+            workspace.join("crates/felrax-desktop-sdk/include/felrax_sdk.h"),
+            "felrax_sdk.h",
+        )
+    };
     if !header.is_file() {
         bail!("Felrax SDK header is missing at {}", header.display());
     }
 
     let stage = workspace
         .join("target/felrax-dist/desktop")
-        .join(target.as_deref().unwrap_or(env::consts::OS));
+        .join(target.as_deref().unwrap_or(env::consts::OS))
+        .join(product);
     if stage.is_dir() {
         fs::remove_dir_all(&stage)
             .with_context(|| format!("remove previous Desktop SDK output {}", stage.display()))?;
     }
     fs::create_dir_all(&stage)
         .with_context(|| format!("create Desktop SDK output {}", stage.display()))?;
-    copy_required(&library, &stage.join(filename))?;
-    copy_required(&header, &stage.join("felrax_sdk.h"))?;
+    copy_required(&library, &stage.join(&filename))?;
+    copy_required(&header, &stage.join(header_name))?;
     fs::write(
         stage.join("VERSION"),
         format!(
@@ -696,15 +801,18 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
             env::var("FELRAX_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into())
         ),
     )?;
-    for auxiliary in ["felrax_desktop_sdk.dll.lib", "felrax_desktop_sdk.lib"] {
-        let source = build_dir.join(auxiliary);
+    for auxiliary in [
+        format!("{library_stem}.dll.lib"),
+        format!("{library_stem}.lib"),
+    ] {
+        let source = build_dir.join(&auxiliary);
         if source.is_file() {
             fs::copy(&source, stage.join(auxiliary))
                 .with_context(|| format!("copy Desktop SDK auxiliary file {}", source.display()))?;
         }
     }
 
-    let canvas = if build_canvas {
+    let canvas = if build_webview {
         Some(build_web_canvas(workspace)?)
     } else {
         None
@@ -714,7 +822,12 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         .map(|metadata| metadata.len())
         .unwrap_or_default();
     println!(
-        "Felrax Desktop SDK: {} ({:.1} MiB)",
+        "Felrax Desktop {} SDK: {} ({:.1} MiB)",
+        if product == "plugin" {
+            "Plugin"
+        } else {
+            "Full"
+        },
         library.display(),
         bytes as f64 / (1024.0 * 1024.0)
     );
@@ -757,12 +870,17 @@ fn build_web_canvas(workspace: &Path) -> Result<PathBuf> {
 }
 
 fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
-    let mut release = false;
+    let mut product = "full";
     for option in options {
         match option.as_str() {
-            "--release" => release = true,
-            "--debug" => release = false,
-            _ => bail!("usage: felrax build android [--debug|--release]"),
+            "--release" | "--debug" => {}
+            "--plugin" => product = "plugin",
+            "--full" => product = "full",
+            "--webview" => product = "webview",
+            "--all" => product = "all",
+            _ => bail!(
+                "usage: felrax build android [--debug|--release] [--plugin|--full|--webview|--all]"
+            ),
         }
     }
 
@@ -771,19 +889,17 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
         bail!("Android project not found at {}", android.display());
     }
 
-    let variant = if release { "release" } else { "debug" };
-    let task = if release {
-        ":webview-runtime:assembleRelease"
-    } else {
-        ":webview-runtime:assembleDebug"
-    };
-    let mut command = gradle(&android)?;
-    command.arg(task);
-    run_step("Building Felrax Android SDK", &mut command)?;
-    publish_android_sdk(workspace)?;
+    publish_android_product(workspace, product)?;
 
+    let version =
+        env::var("FELRAX_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
+    let artifact = match product {
+        "plugin" => "felrax-android-plugin-api",
+        "webview" => "felrax-android-webview",
+        _ => "felrax-android-sdk",
+    };
     let aar = android.join(format!(
-        "webview-runtime/build/outputs/aar/webview-runtime-{variant}.aar"
+        "build/repository/ee/felrax/{artifact}/{version}/{artifact}-{version}.aar"
     ));
     if !aar.is_file() {
         bail!(
@@ -791,25 +907,31 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
             aar.display()
         );
     }
-    let bytes = fs::metadata(&aar)
-        .map(|metadata| metadata.len())
-        .unwrap_or_default();
     println!(
-        "Felrax Android SDK: {} ({:.1} MiB)",
-        aar.display(),
-        bytes as f64 / (1024.0 * 1024.0)
+        "Felrax Android SDK: ee.felrax:{artifact}:{version}\nLocal Maven artifact: {}",
+        aar.display()
     );
     Ok(())
 }
 
 fn publish_android_sdk(workspace: &Path) -> Result<()> {
+    publish_android_product(workspace, "full")
+}
+
+fn publish_android_webview_sdk(workspace: &Path) -> Result<()> {
+    publish_android_product(workspace, "webview")
+}
+
+fn publish_android_product(workspace: &Path, product: &str) -> Result<()> {
     let android = workspace.join("android");
     let mut command = gradle(&android)?;
-    command.args([
-        ":sdk:publishReleasePublicationToFelraxRepository",
-        ":runtime:publishReleasePublicationToFelraxRepository",
-        ":webview-runtime:publishReleasePublicationToFelraxRepository",
-    ]);
+    command.arg(match product {
+        "plugin" => "publishAndroidPluginSdk",
+        "full" => "publishAndroidFullSdk",
+        "webview" => "publishAndroidWebViewSdk",
+        "all" => "publishAllAndroidSdks",
+        _ => return Err(anyhow::anyhow!("unsupported Android SDK product {product}")),
+    });
     run_step("Building Felrax Android SDK locally", &mut command)
 }
 
@@ -847,6 +969,7 @@ fn windows_bash() -> Result<PathBuf> {
 fn desktop_processes(workspace: &Path) -> Vec<Pid> {
     let mut running = native_desktop_processes(workspace);
     running.extend(desktop_webview_processes(workspace));
+    running.extend(tauri_native_processes(workspace));
     running
 }
 
@@ -864,6 +987,20 @@ fn desktop_webview_processes(workspace: &Path) -> Vec<Pid> {
     let project_target = workspace
         .join("desktop/tauri-app/src-tauri/target/debug")
         .join(format!("felrax-desktop-webview{}", env::consts::EXE_SUFFIX));
+    processes_for_executables([workspace_target, project_target])
+}
+
+fn tauri_native_processes(workspace: &Path) -> Vec<Pid> {
+    let workspace_target = workspace.join("target/debug").join(format!(
+        "felrax-tauri-native-egui-demo{}",
+        env::consts::EXE_SUFFIX
+    ));
+    let project_target = workspace
+        .join("desktop/tauri-native-app/src-tauri/target/debug")
+        .join(format!(
+            "felrax-tauri-native-egui-demo{}",
+            env::consts::EXE_SUFFIX
+        ));
     processes_for_executables([workspace_target, project_target])
 }
 
@@ -1012,6 +1149,7 @@ fn start_android_webview(workspace: &Path) -> Result<()> {
     adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
     adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
+    publish_android_webview_sdk(workspace)?;
     let mut command = gradle(&android)?;
     command.arg(":webview:installDebug");
     run_step(
@@ -1036,6 +1174,39 @@ fn start_android_webview(workspace: &Path) -> Result<()> {
     run_step(
         "Starting standalone Felrax Android WebView",
         launch.current_dir(workspace),
+    )?;
+    follow_android_logs(false)
+}
+
+fn start_android_native_webview(workspace: &Path) -> Result<()> {
+    let android = workspace.join("android");
+    adb_best_effort(workspace, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
+    adb_best_effort(workspace, &["shell", "wm", "dismiss-keyguard"]);
+    adb_best_effort(workspace, &["shell", "cmd", "statusbar", "collapse"]);
+    publish_android_sdk(workspace)?;
+    let mut command = gradle(&android)?;
+    command.arg(":native-webview:installDebug");
+    run_step(
+        "Building and installing Felrax Android native/WebView demo",
+        &mut command,
+    )?;
+    let server_url =
+        env::var_os("FELRAX_SERVER_URL").unwrap_or_else(|| "http://212.227.39.208:8080".into());
+    run_step(
+        "Starting Felrax Android native/WebView demo",
+        Command::new("adb")
+            .args([
+                "shell",
+                "am",
+                "start",
+                "-W",
+                "-n",
+                "ee.felrax.android.nativewebview/ee.felrax.android.nativewebview.NativeWebViewDemoActivity",
+            ])
+            .arg("--es")
+            .arg("felrax.serverUrl")
+            .arg(server_url)
+            .current_dir(workspace),
     )?;
     follow_android_logs(false)
 }
@@ -1104,7 +1275,7 @@ fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
     run_step(
         "Building the desktop Plugin SDK",
         Command::new("cargo")
-            .args(["build", "-p", "felrax-desktop-sdk"])
+            .args(["build", "-p", "felrax-plugin-sdk"])
             .current_dir(workspace),
     )?;
     run_step(
@@ -1130,8 +1301,8 @@ fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
             &target.join("felrax-desktop-network-plugin.exe"),
         )?;
         copy(
-            &debug.join("felrax_desktop_sdk.dll"),
-            &target.join("felrax_desktop_sdk.dll"),
+            &debug.join("felrax_plugin_sdk.dll"),
+            &target.join("felrax_plugin_sdk.dll"),
         )?;
     }
     #[cfg(target_os = "linux")]
@@ -1141,8 +1312,8 @@ fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
             &target.join("felrax-desktop-network-plugin"),
         )?;
         copy(
-            &debug.join("libfelrax_desktop_sdk.so"),
-            &target.join("libfelrax_desktop_sdk.so"),
+            &debug.join("libfelrax_plugin_sdk.so"),
+            &target.join("libfelrax_plugin_sdk.so"),
         )?;
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]

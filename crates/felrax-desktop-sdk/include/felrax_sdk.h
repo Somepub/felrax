@@ -16,6 +16,9 @@ typedef enum FelraxResult {
     FELRAX_ERR_DECODE = -4
 } FelraxResult;
 
+uint32_t felrax_plugin_sdk_abi_version(void);
+const char* felrax_plugin_last_error(void);
+
 void felrax_free(uint8_t* ptr, size_t len);
 int32_t felrax_envelope_group_id(
     const uint8_t* envelope,
@@ -52,6 +55,7 @@ int32_t felrax_plugin_wait_event(
 void felrax_client_close(void* client);
 
 typedef struct DesktopRuntime FelraxRuntime;
+typedef struct FelraxNativeUi FelraxNativeUi;
 typedef enum FelraxGroupProtocol {
     FELRAX_GROUP_PROTOCOL_MLS = 0,
     FELRAX_GROUP_PROTOCOL_STATIC_GROUP_KEY = 1,
@@ -149,6 +153,16 @@ FelraxBuffer felrax_runtime_power_snapshot(FelraxRuntime* runtime);
 void felrax_buffer_free(FelraxBuffer buffer);
 const char* felrax_runtime_last_error(void);
 void felrax_runtime_stop(FelraxRuntime* runtime);
+
+uint32_t felrax_native_ui_abi_version(void);
+FelraxNativeUi* felrax_native_ui_create(
+    FelraxRuntime* runtime,
+    const void* egui_context,
+    const void* render_state,
+    float top_inset
+);
+bool felrax_native_ui_render(FelraxNativeUi* native_ui, void* egui_ui);
+void felrax_native_ui_destroy(FelraxNativeUi* native_ui);
 
 #ifdef __cplusplus
 }

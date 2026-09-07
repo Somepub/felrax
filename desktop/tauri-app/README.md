@@ -1,5 +1,9 @@
 # Felrax Desktop WebView
 
+This is the WebView demo. The separate native-egui Tauri demo is in
+`desktop/tauri-native-app`; it imports the same SDK DLL/SO and keeps the egui/Galileo adapter on
+the host side.
+
 Run this native-runtime desktop frontend from the repository root:
 
 ```text
