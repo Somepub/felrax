@@ -8,13 +8,14 @@ edition = "2021"
 rust-version = "1.77.2"
 
 [dependencies]
-tauri = "2.7.0"
+tauri = { version = "2.7.0", features = ["unstable"] }
 tauri-runtime = "2.7.1"
 tauri-runtime-wry = "2.7.2"
 anyhow = "1.0.98"
 log = "0.4"
 wgpu = "29"
-egui = "0.34"
-egui-wgpu = "0.34"
+egui = { version = "=0.34.1", default-features = false }
+egui-wgpu = { version = "=0.34.1", default-features = false }
 
-
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"

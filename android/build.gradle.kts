@@ -1,8 +1,85 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.jar.JarEntry
+import java.util.jar.JarFile
+import java.util.jar.JarOutputStream
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath("org.ow2.asm:asm:9.9")
+    }
+}
+
 plugins {
     id("com.android.library") version "8.13.0" apply false
     id("com.android.application") version "8.13.0" apply false
     id("org.jetbrains.kotlin.android") version "2.3.0" apply false
     id("com.google.protobuf") version "0.9.5" apply false
+}
+
+fun stripMethodParameters(file: java.io.File) {
+    val temporary = file.resolveSibling("${file.name}.tmp")
+    JarFile(file).use { input ->
+        JarOutputStream(Files.newOutputStream(temporary.toPath())).use { output ->
+            input.stream().forEach { entry ->
+                output.putNextEntry(JarEntry(entry.name))
+                var bytes = input.getInputStream(entry).use { it.readBytes() }
+                if (entry.name.endsWith(".class")) {
+                    val reader = ClassReader(bytes)
+                    val writer = ClassWriter(0)
+                    reader.accept(object : ClassVisitor(Opcodes.ASM9, writer) {
+                        override fun visitMethod(
+                            access: Int,
+                            name: String,
+                            descriptor: String,
+                            signature: String?,
+                            exceptions: Array<out String>?
+                        ): MethodVisitor {
+                            val delegate = super.visitMethod(access, name, descriptor, signature, exceptions)
+                            return object : MethodVisitor(Opcodes.ASM9, delegate) {
+                                override fun visitParameter(name: String?, access: Int) {
+                                }
+                            }
+                        }
+                    }, 0)
+                    bytes = writer.toByteArray()
+                }
+                output.write(bytes)
+                output.closeEntry()
+            }
+        }
+    }
+    Files.move(
+        temporary.toPath(),
+        file.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+        StandardCopyOption.ATOMIC_MOVE,
+    )
+}
+
+subprojects {
+    if (name == "sdk" || name == "ime-glue") {
+        tasks.matching { it.name == "syncReleaseLibJars" }.configureEach {
+            doLast {
+                val classesJar = project.layout.buildDirectory
+                    .file("intermediates/aar_main_jar/release/syncReleaseLibJars/classes.jar")
+                    .get()
+                    .asFile
+                if (classesJar.isFile) {
+                    stripMethodParameters(classesJar)
+                }
+            }
+        }
+    }
 }
 
 allprojects {

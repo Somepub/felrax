@@ -1,11 +1,11 @@
 use android_activity::AndroidApp;
 use jni::{
-    JNIEnv, JavaVM,
     objects::{GlobalRef, JClass, JObject, JValue},
+    JNIEnv, JavaVM,
 };
 use parking_lot::RwLock;
 use std::{
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{Arc, OnceLock},
 };
 
@@ -164,6 +164,17 @@ pub fn with_activity<R>(
             .map_err(|e| format!("new_local_ref(activity) failed: {e:?}"))?;
         f(env, activity)
     })
+}
+
+pub fn set_activity(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> JniResult<()> {
+    let state = JNI
+        .get()
+        .ok_or_else(|| "Android JNI context not initialized".to_owned())?;
+    let activity = env
+        .new_global_ref(activity)
+        .map_err(|e| format!("new_global_ref(activity) failed: {e:?}"))?;
+    state.write().activity = Some(activity);
+    Ok(())
 }
 
 pub fn with_context<R>(

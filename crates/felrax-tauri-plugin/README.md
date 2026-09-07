@@ -37,6 +37,11 @@ fn show_felrax(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
 }
 ```
 
+`.rest_transport(...)` is for the Felrax REST protocol (`/v1/envelopes` and `/v1/live`). It is
+not the ICP companion protocol. ICP hosts should adapt their existing ICP transport to
+`Transport` and install it with `.custom_transport(...)`; the plugin still owns the native map,
+runtime and MLS processing.
+
 A host-owned transport implements `Transport`. Incoming envelopes are delivered through the
 provided `TransportContext`; outbound envelopes arrive through `send`.
 

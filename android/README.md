@@ -68,6 +68,22 @@ The full SDK contains the plugin API, runtime and native UI:
 implementation("ee.felrax:felrax-android-sdk:0.1.0-beta1")
 ```
 
+Embed the native map inside an existing host activity:
+
+```kotlin
+@Composable
+fun MapScreen() {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context -> FelraxMapView(context) },
+        onRelease = FelraxMapView::close,
+    )
+}
+```
+
+Start `FelraxRuntime` with the REST endpoint or your own transport before showing the view. The
+map stays inside the view bounds and does not replace the host activity or its navigation.
+
 Available products:
 
 ```shell

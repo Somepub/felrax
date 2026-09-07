@@ -1,6 +1,10 @@
 use eframe::egui::{pos2, Frame, Rect};
 
 pub fn get_main_frame() -> Frame {
+    if felrax_core::platform::ui_profile::embedded_host() {
+        return Frame::NONE;
+    }
+
     #[cfg(target_os = "android")]
     {
         use eframe::egui::Margin;
@@ -42,6 +46,10 @@ pub fn get_main_frame() -> Frame {
 }
 
 pub fn safe_insets() -> (f32, f32, f32, f32) {
+    if felrax_core::platform::ui_profile::embedded_host() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+
     #[cfg(target_os = "android")]
     {
         use felrax_core::platform::orientation::is_landscape;

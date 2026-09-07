@@ -3,8 +3,8 @@ use jni::objects::*;
 use jni::signature::{Primitive, ReturnType};
 use jni::{JNIEnv, JavaVM, NativeMethod};
 use parking_lot::{const_mutex, Mutex};
-use std::os::raw::c_void;
 use std::ops::Range;
+use std::os::raw::c_void;
 use std::sync::Arc;
 
 #[derive(Clone)]

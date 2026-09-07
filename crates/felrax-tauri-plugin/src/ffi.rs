@@ -11,6 +11,13 @@ pub struct Buffer {
 
 unsafe extern "C" {
     pub fn felrax_sdk_abi_version() -> u32;
+    pub fn felrax_envelope_group_id(
+        envelope: *const u8,
+        envelope_len: usize,
+        out: *mut u8,
+        out_capacity: usize,
+        out_len: *mut usize,
+    ) -> i32;
     pub fn felrax_runtime_start_with_protocol(
         data_dir: *const c_char,
         ipc_namespace: *const c_char,
@@ -24,6 +31,11 @@ unsafe extern "C" {
     pub fn felrax_runtime_attach_host_transport(
         runtime: *mut c_void,
         transport_id: *const c_char,
+    ) -> bool;
+    pub fn felrax_runtime_register_web_ui(
+        runtime: *mut c_void,
+        web_ui_id: *const c_char,
+        capabilities_json: *const c_char,
     ) -> bool;
     pub fn felrax_runtime_deliver_inbound(
         runtime: *mut c_void,
@@ -50,6 +62,16 @@ unsafe extern "C" {
         detail: *const c_char,
     ) -> bool;
     pub fn felrax_runtime_power_snapshot(runtime: *mut c_void) -> Buffer;
+    pub fn felrax_runtime_request(
+        runtime: *mut c_void,
+        request: *const u8,
+        request_len: usize,
+    ) -> Buffer;
+    pub fn felrax_runtime_wait_event(
+        runtime: *mut c_void,
+        session_id: u64,
+        timeout_ms: u64,
+    ) -> Buffer;
     pub fn felrax_runtime_last_error() -> *const c_char;
     pub fn felrax_runtime_stop(runtime: *mut c_void);
     pub fn felrax_buffer_free(buffer: Buffer);

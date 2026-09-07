@@ -13,15 +13,19 @@ pub use transport::{IngressSource, Transport, TransportContext, TransportError, 
 use anyhow::{Result, anyhow, bail};
 use felrax_tauri_egui_host::{AppHandleExt as EguiAppHandleExt, Builder as EguiBuilder};
 use std::{
+    cell::RefCell,
     ffi::{CStr, CString, c_void},
     path::PathBuf,
     ptr,
+    rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
-use tauri::{App, AppHandle, Manager, Wry};
+use tauri::{
+    App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry,
+};
 use transport::RuntimeTransport;
 
 const SDK_ABI_VERSION: u32 = 1;
@@ -52,6 +56,7 @@ pub struct Builder {
     protocol: GroupProtocol,
     visible: bool,
     transport: TransportSelection,
+    overlay_host_label: Option<String>,
 }
 
 impl Default for Builder {
@@ -65,6 +70,7 @@ impl Default for Builder {
             protocol: GroupProtocol::Mls,
             visible: true,
             transport: TransportSelection::Rest(DEFAULT_ENDPOINT.to_owned()),
+            overlay_host_label: None,
         }
     }
 }
@@ -106,6 +112,11 @@ impl Builder {
 
     pub fn initially_visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    pub fn overlay_window(mut self, host_label: impl Into<String>) -> Self {
+        self.overlay_host_label = Some(host_label.into());
         self
     }
 
@@ -152,16 +163,23 @@ impl Builder {
             self.gps,
             self.protocol,
         )?);
-        runtime.attach(self.transport)?;
 
         app.wry_plugin(EguiBuilder::new(app.handle().clone()));
+        let ui_top_inset = if self.overlay_host_label.is_some() {
+            0.0
+        } else {
+            self.top_inset
+        };
         let surface = FelraxSurface::start(
             app.handle(),
             &self.window_label,
             runtime.clone(),
             self.top_inset,
+            ui_top_inset,
+            self.overlay_host_label.as_deref(),
             self.visible,
         )?;
+        runtime.attach(self.transport)?;
         let handle = FelraxHandle { runtime, surface };
         app.manage(handle.clone());
         Ok(handle)
@@ -295,6 +313,7 @@ impl Drop for FelraxRuntime {
 struct FelraxSurface {
     visible: Arc<AtomicBool>,
     context: Arc<Mutex<Option<egui::Context>>>,
+    overlay_window: Option<Window<Wry>>,
 }
 
 impl FelraxSurface {
@@ -302,38 +321,100 @@ impl FelraxSurface {
         app: &AppHandle<Wry>,
         label: &str,
         runtime: Arc<FelraxRuntime>,
-        top_inset: f32,
+        overlay_inset: f32,
+        ui_top_inset: f32,
+        overlay_host_label: Option<&str>,
         visible: bool,
     ) -> Result<Self> {
         let visibility = Arc::new(AtomicBool::new(visible));
         let context = Arc::new(Mutex::new(None));
+        let overlay_window = overlay_host_label
+            .map(|_| {
+                app.get_window(label)
+                    .ok_or_else(|| anyhow!("No overlay window found with label {label}"))
+            })
+            .transpose()?;
+        if let (Some(host_label), Some(overlay)) = (overlay_host_label, overlay_window.as_ref()) {
+            let host = app
+                .get_window(host_label)
+                .ok_or_else(|| anyhow!("No host window found with label {host_label}"))?;
+            sync_overlay_geometry(&host, overlay, overlay_inset)?;
+            let overlay_for_events = overlay.clone();
+            let host_for_events = host.clone();
+            host.on_window_event(move |event| {
+                if matches!(
+                    event,
+                    WindowEvent::Resized(_)
+                        | WindowEvent::Moved(_)
+                        | WindowEvent::ScaleFactorChanged { .. }
+                ) {
+                    let _ = sync_overlay_geometry(
+                        &host_for_events,
+                        &overlay_for_events,
+                        overlay_inset,
+                    );
+                }
+            });
+        }
         let surface = Self {
             visible: visibility.clone(),
             context: context.clone(),
+            overlay_window: overlay_window.clone(),
         };
-        let mut session = NativeSession {
+        let session = Rc::new(RefCell::new(NativeSession {
             ui: None,
             runtime,
-            top_inset,
-        };
-        app.start_controlled_egui_for_window_with_render_state(
+            top_inset: ui_top_inset,
+            async_runtime: tauri::async_runtime::handle(),
+        }));
+        let session_for_init = session.clone();
+        let session_for_render = session.clone();
+        app.start_controlled_egui_for_window_with_render_state_and_init(
             label,
             visibility.clone(),
-            top_inset,
+            ui_top_inset,
+            Some(Box::new(move |egui_context, render_state| {
+                session_for_init
+                    .borrow_mut()
+                    .initialize(egui_context, render_state);
+            })),
             Box::new(move |egui_ui, render_state| {
                 if let Ok(mut slot) = context.lock() {
                     *slot = Some(egui_ui.ctx().clone());
                 }
                 if visibility.load(Ordering::Acquire) {
-                    session.render(egui_ui, render_state);
+                    session_for_render
+                        .borrow_mut()
+                        .render(egui_ui, render_state);
                 }
             }),
         )?;
+        if let Some(overlay) = overlay_window {
+            if visible {
+                overlay.show()?;
+            } else {
+                overlay.hide()?;
+            }
+            let _ = overlay.set_ignore_cursor_events(!visible);
+        }
         Ok(surface)
     }
 
     fn set_visible(&self, visible: bool) {
         self.visible.store(visible, Ordering::Release);
+        if let Some(overlay) = self.overlay_window.as_ref() {
+            let result = if visible {
+                overlay.show()
+            } else {
+                overlay.hide()
+            };
+            if let Err(error) = result {
+                log::error!("Unable to update Felrax overlay visibility: {error}");
+            }
+            if let Err(error) = overlay.set_ignore_cursor_events(!visible) {
+                log::error!("Unable to update Felrax overlay input mode: {error}");
+            }
+        }
         if let Ok(context) = self.context.lock() {
             if let Some(context) = context.as_ref() {
                 context.request_repaint();
@@ -344,6 +425,26 @@ impl FelraxSurface {
     fn is_visible(&self) -> bool {
         self.visible.load(Ordering::Acquire)
     }
+}
+
+fn sync_overlay_geometry(
+    host: &Window<Wry>,
+    overlay: &Window<Wry>,
+    top_inset: f32,
+) -> Result<()> {
+    let position = host.outer_position()?;
+    let size = host.inner_size()?;
+    let scale_factor = host.scale_factor()? as f32;
+    let inset = (top_inset * scale_factor).round().max(0.0) as u32;
+    overlay.set_position(PhysicalPosition::new(
+        position.x,
+        position.y + inset as i32,
+    ))?;
+    overlay.set_size(PhysicalSize::new(
+        size.width.max(1),
+        size.height.saturating_sub(inset).max(1),
+    ))?;
+    Ok(())
 }
 
 struct NativeUi(*mut c_void);
@@ -361,10 +462,39 @@ struct NativeSession {
     ui: Option<NativeUi>,
     runtime: Arc<FelraxRuntime>,
     top_inset: f32,
+    async_runtime: tauri::async_runtime::RuntimeHandle,
 }
 
 impl NativeSession {
+    fn initialize(
+        &mut self,
+        egui_context: &egui::Context,
+        render_state: &egui_wgpu::RenderState,
+    ) {
+        if self.ui.is_some() {
+            return;
+        }
+        let _runtime_guard = self.async_runtime.inner().enter();
+        let Ok(runtime) = self.runtime.raw() else {
+            return;
+        };
+        let raw = unsafe {
+            ffi::felrax_native_ui_create(
+                runtime,
+                (egui_context as *const egui::Context).cast(),
+                (render_state as *const egui_wgpu::RenderState).cast(),
+                self.top_inset,
+            )
+        };
+        if raw.is_null() {
+            log::error!("Unable to create Felrax native UI: {}", last_error());
+            return;
+        }
+        self.ui = Some(NativeUi(raw));
+    }
+
     fn render(&mut self, ui: &mut egui::Ui, render_state: &egui_wgpu::RenderState) {
+        let _runtime_guard = self.async_runtime.inner().enter();
         if self.ui.is_none() {
             let Ok(runtime) = self.runtime.raw() else {
                 return;
