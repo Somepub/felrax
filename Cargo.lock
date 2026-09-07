@@ -3123,9 +3123,14 @@ version = "0.1.0-beta1"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
+ "eframe",
+ "egui-wgpu",
  "env_logger",
  "felrax-core",
+ "felrax-egui",
+ "felrax-plugin-sdk",
  "galileo",
+ "galileo-egui",
  "log",
  "named_pipe",
  "parking_lot 0.12.5",
@@ -3143,6 +3148,7 @@ name = "felrax-desktop-webview"
 version = "1.0.0"
 dependencies = [
  "env_logger",
+ "felrax-core",
  "log",
  "serde",
  "serde_json",
@@ -3234,6 +3240,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "felrax-plugin-sdk"
+version = "0.1.0-beta1"
+dependencies = [
+ "env_logger",
+ "felrax-core",
+ "log",
+ "prost 0.14.3",
+ "serde_json",
+]
+
+[[package]]
 name = "felrax-server"
 version = "0.1.0-beta1"
 dependencies = [
@@ -3254,6 +3271,45 @@ dependencies = [
  "tonic-prost",
  "tower-http",
  "uuid",
+]
+
+[[package]]
+name = "felrax-tauri-egui-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "egui-wgpu",
+ "log",
+ "tauri",
+ "tauri-runtime",
+ "tauri-runtime-wry",
+ "wgpu",
+]
+
+[[package]]
+name = "felrax-tauri-native-egui-demo"
+version = "1.0.0"
+dependencies = [
+ "felrax-tauri-plugin",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "felrax-tauri-plugin"
+version = "0.1.0-beta1"
+dependencies = [
+ "anyhow",
+ "egui",
+ "egui-wgpu",
+ "felrax-desktop-sdk",
+ "felrax-tauri-egui-host",
+ "log",
+ "serde_json",
+ "tauri",
 ]
 
 [[package]]

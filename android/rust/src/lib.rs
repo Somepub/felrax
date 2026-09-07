@@ -15,7 +15,7 @@ use felrax_core::{
         plugins::{android as android_plugins, PluginManager},
         PlatformConfig,
     },
-    runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
+    runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
@@ -207,8 +207,10 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
 
     let runtime = ensure_android_runtime(
         &data_dir,
-        felrax_core::group::GroupProtocol::Mls,
-        felrax_core::group::GroupProtocolConfig::default(),
+        HostRuntimeSettings::new(
+            felrax_core::group::GroupProtocol::Mls,
+            felrax_core::group::GroupProtocolConfig::default(),
+        ),
     )?;
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
@@ -312,8 +314,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
 
 fn ensure_android_runtime(
     data_dir: impl AsRef<Path>,
-    group_protocol: felrax_core::group::GroupProtocol,
-    group_protocols: felrax_core::group::GroupProtocolConfig,
+    settings: HostRuntimeSettings,
 ) -> Result<RuntimeHandle, String> {
     let _init_guard = ANDROID_RUNTIME_INIT
         .get_or_init(|| StdMutex::new(()))
@@ -333,8 +334,8 @@ fn ensure_android_runtime(
     let platform = init_platform(
         data_dir.clone(),
         PlatformConfig {
-            group_protocol,
-            group_protocols,
+            group_protocol: settings.protocol,
+            group_protocols: settings.protocols,
             ..PlatformConfig::default()
         },
     )
@@ -407,13 +408,8 @@ fn start_runtime_internal(
         let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
-        let group_protocol = felrax_core::group::GroupProtocol::from_code(protocol)
-            .ok_or_else(|| format!("unsupported group protocol code {protocol}"))?;
-        let group_protocols = felrax_core::group::GroupProtocolConfig::from_mask(protocol_mask);
-        if !group_protocols.allows(group_protocol) {
-            return Err("selected Android group protocol is disabled".to_owned());
-        }
-        ensure_android_runtime(data_dir, group_protocol, group_protocols)?;
+        let settings = HostRuntimeSettings::from_codes(protocol, protocol_mask)?;
+        ensure_android_runtime(data_dir, settings)?;
         if activate_embedded_transport == JNI_TRUE {
             for plugin in PluginManager::discover()
                 .into_iter()

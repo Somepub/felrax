@@ -99,6 +99,9 @@ unsafe extern "C" {
     }
     println!("cargo:rustc-link-search=native={}", link_dir.display());
     println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
+    if cfg!(target_os = "linux") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    }
     let runtime_library = target_dir.join(library_name);
     if runtime_library != library && !runtime_library.is_file() {
         fs::copy(&library, runtime_library)?;

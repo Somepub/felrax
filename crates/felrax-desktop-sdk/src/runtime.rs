@@ -9,7 +9,10 @@ use felrax_core::{
     plugin::{PluginHost, capability},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
 };
-use galileo::MapBuilder;
+use galileo::{
+    MapBuilder,
+    layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
+};
 use parking_lot::Mutex;
 use std::{
     cell::RefCell,
@@ -59,6 +62,14 @@ pub struct DesktopRuntime {
 }
 
 impl DesktopRuntime {
+    pub fn runtime_handle(&self) -> RuntimeHandle {
+        self.runtime.clone()
+    }
+
+    pub(crate) fn data_dir(&self) -> &PathBuf {
+        &self.data_dir
+    }
+
     pub fn start(config: DesktopRuntimeConfig) -> Result<Self, String> {
         let protocol = config.group_protocol;
         Self::start_with_protocol(config, protocol)
@@ -95,9 +106,15 @@ impl DesktopRuntime {
             "felrax.internal.webview",
             capability::ALL.iter().map(|value| (*value).to_owned()),
         );
+        let tile_cache = data_dir.join("tile_cache");
+        let tile_layer = RasterTileLayerBuilder::new_osm()
+            .with_file_cache_modifier_checked(tile_cache, Box::new(remove_parameters_modifier))
+            .build()
+            .map_err(|error| format!("failed to create map tile layer: {error}"))?;
         let map = MapBuilder::default()
             .with_latlon(59.437, 24.7536)
             .with_z_level(8)
+            .with_layer(tile_layer)
             .build();
         let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)?;
         let transport = config

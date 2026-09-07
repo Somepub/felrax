@@ -15,20 +15,21 @@ generic_registry="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic"
 
 shopt -s nullglob
 npm_packages=("${release_dir}"/npm/*.tgz)
-if [[ ${#npm_packages[@]} -ne 1 ]]; then
-    echo "error: expected exactly one npm package, found ${#npm_packages[@]}" >&2
+if [[ ${#npm_packages[@]} -gt 1 ]]; then
+    echo "error: expected at most one optional npm package, found ${#npm_packages[@]}" >&2
     exit 1
 fi
-
-npmrc="$(mktemp)"
-trap 'rm -f "${npmrc}"' EXIT
-npm_auth_path="${npm_registry#https:}"
-npm_auth_path="${npm_auth_path#http:}"
-printf '@felrax:registry=%s\n%s:_authToken=%s\n' \
-    "${npm_registry}" "${npm_auth_path}" "${CI_JOB_TOKEN}" > "${npmrc}"
-NPM_CONFIG_USERCONFIG="${npmrc}" npm publish \
-    "${npm_packages[0]}" \
-    --registry "${npm_registry}"
+if [[ ${#npm_packages[@]} -eq 1 ]]; then
+    npmrc="$(mktemp)"
+    trap 'rm -f "${npmrc}"' EXIT
+    npm_auth_path="${npm_registry#https:}"
+    npm_auth_path="${npm_auth_path#http:}"
+    printf '@felrax:registry=%s\n%s:_authToken=%s\n' \
+        "${npm_registry}" "${npm_auth_path}" "${CI_JOB_TOKEN}" > "${npmrc}"
+    NPM_CONFIG_USERCONFIG="${npmrc}" npm publish \
+        "${npm_packages[0]}" \
+        --registry "${npm_registry}"
+fi
 
 while IFS= read -r -d '' file; do
     relative="${file#"${release_dir}/maven/"}"
@@ -53,22 +54,43 @@ upload_generic() {
 linux_dir="${release_dir}/desktop/x86_64-unknown-linux-gnu"
 windows_dir="${release_dir}/desktop/x86_64-pc-windows-msvc"
 upload_generic "felrax-desktop-sdk" \
-    "${linux_dir}/libfelrax_desktop_sdk.so" \
+    "${linux_dir}/full/libfelrax_desktop_sdk.so" \
     "felrax-desktop-sdk-linux-x86_64.so"
 upload_generic "felrax-desktop-sdk" \
-    "${windows_dir}/felrax_desktop_sdk.dll" \
+    "${windows_dir}/full/felrax_desktop_sdk.dll" \
     "felrax-desktop-sdk-windows-x86_64.dll"
 upload_generic "felrax-desktop-sdk" \
-    "${linux_dir}/felrax_sdk.h" \
+    "${linux_dir}/full/felrax_sdk.h" \
     "felrax_sdk.h"
 
+upload_generic "felrax-plugin-sdk" \
+    "${linux_dir}/plugin/libfelrax_plugin_sdk.so" \
+    "felrax-plugin-sdk-linux-x86_64.so"
+upload_generic "felrax-plugin-sdk" \
+    "${windows_dir}/plugin/felrax_plugin_sdk.dll" \
+    "felrax-plugin-sdk-windows-x86_64.dll"
+upload_generic "felrax-plugin-sdk" \
+    "${linux_dir}/plugin/felrax_plugin_sdk.h" \
+    "felrax_plugin_sdk.h"
+
 for import_library in \
-    "${windows_dir}/felrax_desktop_sdk.dll.lib" \
-    "${windows_dir}/felrax_desktop_sdk.lib"; do
+    "${windows_dir}/full/felrax_desktop_sdk.dll.lib" \
+    "${windows_dir}/full/felrax_desktop_sdk.lib"; do
     if [[ -f "${import_library}" ]]; then
         upload_generic "felrax-desktop-sdk" \
             "${import_library}" \
             "felrax-desktop-sdk-windows-x86_64.lib"
+        break
+    fi
+done
+
+for import_library in \
+    "${windows_dir}/plugin/felrax_plugin_sdk.dll.lib" \
+    "${windows_dir}/plugin/felrax_plugin_sdk.lib"; do
+    if [[ -f "${import_library}" ]]; then
+        upload_generic "felrax-plugin-sdk" \
+            "${import_library}" \
+            "felrax-plugin-sdk-windows-x86_64.lib"
         break
     fi
 done

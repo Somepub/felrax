@@ -1,4 +1,5 @@
 use crate::sdk::FelraxSdk;
+use felrax_core::{group::GroupProtocol, runtime::HostRuntimeSettings};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tauri::{Manager, Runtime, State};
@@ -11,8 +12,7 @@ struct HostedRuntimeConfig {
     data_dir: PathBuf,
     endpoint: String,
     namespace: String,
-    gps: bool,
-    protocol: u32,
+    settings: HostRuntimeSettings,
 }
 
 impl HostedRuntimeConfig {
@@ -29,24 +29,12 @@ impl HostedRuntimeConfig {
             .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned());
         let namespace =
             std::env::var("FELRAX_IPC_NAMESPACE").unwrap_or_else(|_| "tauri".to_owned());
-        let gps = std::env::var("FELRAX_GPS")
-            .ok()
-            .and_then(|value| value.parse::<bool>().ok())
-            .unwrap_or(true);
-        let protocol = std::env::var("FELRAX_GROUP_PROTOCOL")
-            .ok()
-            .map(|value| value.parse::<u32>().map_err(|error| error.to_string()))
-            .transpose()?
-            .unwrap_or(1);
-        if protocol > 2 {
-            return Err(format!("unsupported Felrax group protocol code {protocol}"));
-        }
+        let settings = HostRuntimeSettings::from_environment(GroupProtocol::StaticGroupKey)?;
         Ok(Self {
             data_dir,
             endpoint,
             namespace,
-            gps,
-            protocol,
+            settings,
         })
     }
 }
@@ -58,14 +46,14 @@ impl FelraxRuntime {
             config.data_dir.display(),
             config.endpoint,
             config.namespace,
-            config.gps,
-            config.protocol,
+            config.settings.gps,
+            config.settings.protocol.code(),
         );
         let sdk = FelraxSdk::open_with_options(
             &config.data_dir,
             &config.namespace,
-            config.gps,
-            config.protocol,
+            config.settings.gps,
+            config.settings.protocol.code(),
         )?;
         sdk.attach_rest_transport(&config.endpoint)?;
         Ok(Self { sdk })

@@ -24,7 +24,7 @@ import androidx.core.content.ContextCompat
 import ee.felrax.sdk.FelraxRuntimeHost
 import java.util.concurrent.atomic.AtomicBoolean
 
-class FelraxActivity : NativeActivity() {
+open class FelraxActivity : NativeActivity() {
     private companion object {
         const val TAG = "FelraxActivity"
         const val REQ_LOCATION = 1001
@@ -134,10 +134,15 @@ class FelraxActivity : NativeActivity() {
     private external fun nativeRequestRedraw()
     private external fun nativeSetRenderingActive(active: Boolean)
 
+    protected open fun onNativeUiReady() = Unit
+
     fun markNativeUiReady() {
         nativeUiReady = true
         redrawHandler.removeCallbacks(startupWatchdog)
-        runOnUiThread { scheduleFelraxRedraws() }
+        runOnUiThread {
+            onNativeUiReady()
+            scheduleFelraxRedraws()
+        }
     }
 
     private fun scheduleFelraxRedraws() {
@@ -473,13 +478,19 @@ class FelraxActivity : NativeActivity() {
         }
         locationServiceStartRequested = true
         try {
-            runtimeHost.startService(attachUi = true, killProcessOnExit = true)
+            runtimeHost.startService(
+                serverUrl = runtimeServerUrl(),
+                attachUi = true,
+                killProcessOnExit = true,
+            )
             requestBatteryExemptionOnce()
         } catch (t: Throwable) {
             locationServiceStartRequested = false
             Log.e("FelraxActivity", "Unable to start location service", t)
         }
     }
+
+    protected open fun runtimeServerUrl(): String? = null
 
     private fun attachRuntimeLease() {
         runtimeHost.bind(
