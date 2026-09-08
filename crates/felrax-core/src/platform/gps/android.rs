@@ -7,18 +7,22 @@ use crate::{
 };
 use parking_lot::Mutex;
 use std::{
-    sync::{Arc, mpsc},
+    sync::{mpsc, Arc},
     thread::{self, JoinHandle},
     time::Duration,
 };
 
 pub struct AndroidGpsManager {
     dispatcher: DispatcherHandle,
+    runtime_settings: Mutex<GpsSettings>,
     coordinator: Arc<Mutex<LocationCoordinator>>,
     transition: Arc<Mutex<()>>,
     last_status: Mutex<Option<crate::platform::gps::LocationStatus>>,
     stop_tx: Mutex<Option<mpsc::Sender<()>>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
+    radio_port: Arc<Mutex<u16>>,
+    radio_stop_tx: Mutex<Option<mpsc::Sender<()>>>,
+    radio_thread_handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl AndroidGpsManager {
@@ -26,15 +30,22 @@ impl AndroidGpsManager {
         let coordinator = Arc::new(Mutex::new(LocationCoordinator::new()));
         Self {
             dispatcher,
+            runtime_settings: Mutex::new(GpsSettings::default()),
             coordinator,
             transition: Arc::new(Mutex::new(())),
             last_status: Mutex::new(None),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
+            radio_port: Arc::new(Mutex::new(4349)),
+            radio_stop_tx: Mutex::new(None),
+            radio_thread_handle: Mutex::new(None),
         }
     }
 
     pub fn start_location_updates(&self) -> Result<(), String> {
+        if self.runtime_settings.lock().preference == ProviderPreference::Radio {
+            return self.start_radio_location_updates();
+        }
         let _transition = self.transition.lock();
         android_gps::start_location_updates()?;
         if self.thread_handle.lock().is_some() {
@@ -64,6 +75,7 @@ impl AndroidGpsManager {
     }
 
     pub fn stop_location_updates(&self) -> Result<(), String> {
+        self.stop_radio_location_updates();
         if let Some(stop_tx) = self.stop_tx.lock().take() {
             let _ = stop_tx.send(());
         }
@@ -76,6 +88,27 @@ impl AndroidGpsManager {
     }
 
     pub fn apply_settings(&self, settings: GpsSettings) {
+        let preference_changed = {
+            let mut current = self.runtime_settings.lock();
+            let changed = current.preference != settings.preference;
+            *current = settings;
+            changed
+        };
+        let location_updates_running =
+            self.thread_handle.lock().is_some() || self.radio_thread_handle.lock().is_some();
+        if preference_changed && location_updates_running {
+            let _ = self.stop_location_updates();
+            let _ = self.start_location_updates();
+            return;
+        }
+        if settings.preference == ProviderPreference::Radio {
+            let _transition = self.transition.lock();
+            self.coordinator.lock().stop();
+            if let Err(error) = android_gps::stop_location_updates() {
+                log::debug!("Android location provider already stopped: {error}");
+            }
+            return;
+        }
         let _transition = self.transition.lock();
         {
             let mut coordinator = self.coordinator.lock();
@@ -87,6 +120,8 @@ impl AndroidGpsManager {
         }
         let selected = match settings.preference {
             ProviderPreference::SatelliteOnly => Some(ProviderChannel::Satellite),
+            ProviderPreference::Serial => Some(ProviderChannel::Satellite),
+            ProviderPreference::Radio => None,
             ProviderPreference::NetworkOnly => Some(ProviderChannel::Network),
             ProviderPreference::Auto => {
                 let coordinator = self.coordinator.lock();
@@ -111,7 +146,46 @@ impl AndroidGpsManager {
         ));
     }
 
-    pub fn configure_endpoint(&self, _address: &str, _location_api: &str) {}
+    pub fn configure_endpoint(
+        &self,
+        _address: &str,
+        _serial_port: &str,
+        _serial_baud_rate: u32,
+        radio_port: u16,
+        _location_api: &str,
+    ) {
+        let mut configured = self.radio_port.lock();
+        let changed = *configured != radio_port;
+        *configured = radio_port;
+        drop(configured);
+        if changed && self.radio_thread_handle.lock().is_some() {
+            self.stop_radio_location_updates();
+            let _ = self.start_radio_location_updates();
+        }
+    }
+
+    fn start_radio_location_updates(&self) -> Result<(), String> {
+        if self.radio_thread_handle.lock().is_some() {
+            return Ok(());
+        }
+        let (stop_tx, stop_rx) = mpsc::channel();
+        let dispatcher = self.dispatcher.clone();
+        let port = *self.radio_port.lock();
+        *self.radio_stop_tx.lock() = Some(stop_tx);
+        *self.radio_thread_handle.lock() = Some(thread::spawn(move || {
+            super::radio::run_radio(dispatcher, port, stop_rx);
+        }));
+        Ok(())
+    }
+
+    fn stop_radio_location_updates(&self) {
+        if let Some(stop_tx) = self.radio_stop_tx.lock().take() {
+            let _ = stop_tx.send(());
+        }
+        if let Some(handle) = self.radio_thread_handle.lock().take() {
+            let _ = handle.join();
+        }
+    }
 
     fn dispatch_status(&self, status: LocationStatus) {
         let mut previous = self.last_status.lock();
@@ -162,9 +236,9 @@ mod android_gps {
         gps::{GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus},
     };
     use jni::{
-        JNIEnv,
         objects::{JClass, JValue},
         sys::{jdouble, jlong},
+        JNIEnv,
     };
     pub fn start_location_updates() -> Result<(), String> {
         platform::jni::with_context(|env, context| {

@@ -59,7 +59,7 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --native-webview\n  felrax start --android\n  felrax start --android --webview\n  felrax start --android --native-webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release] [--plugin|--full|--webview|--all]\n  felrax build desktop [--debug|--release] [--plugin|--full] [--webview] [--target <triple>]\n  felrax version [show|check]\n  felrax version set <version> [--dry-run]\n  felrax release [prepare] <version> [--dry-run]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --native-webview\n  felrax start --android\n  felrax start --android --webview\n  felrax start --android --native-webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release] [--plugin|--full|--webview|--all]\n  felrax build desktop [--debug|--release] [--full] [--webview] [--target <triple>]\n  felrax version [show|check]\n  felrax version set <version> [--dry-run]\n  felrax release [prepare] <version> [--dry-run]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
 }
 
@@ -671,15 +671,13 @@ fn copy_required(source: &Path, destination: &Path) -> Result<()> {
 fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     let mut release = false;
     let mut target = None::<String>;
-    let mut product = "full";
     let mut build_webview = false;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
             "--release" => release = true,
             "--debug" => release = false,
-            "--plugin" => product = "full",
-            "--full" => product = "full",
+            "--full" => {}
             "--webview" => build_webview = true,
             "--no-canvas" => build_webview = false,
             "--target" => {
@@ -695,7 +693,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
                 target = Some(value["--target=".len()..].to_owned());
             }
             _ => bail!(
-                "usage: felrax build desktop [--debug|--release] [--plugin|--full] [--webview] [--target <triple>]"
+                "usage: felrax build desktop [--debug|--release] [--full] [--webview] [--target <triple>]"
             ),
         }
         index += 1;
@@ -757,7 +755,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     let stage = workspace
         .join("target/felrax-dist/desktop")
         .join(target.as_deref().unwrap_or(env::consts::OS))
-        .join(product);
+        .join("full");
     if stage.is_dir() {
         fs::remove_dir_all(&stage)
             .with_context(|| format!("remove previous Desktop SDK output {}", stage.display()))?;
@@ -794,12 +792,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         .map(|metadata| metadata.len())
         .unwrap_or_default();
     println!(
-        "Felrax Desktop {} SDK: {} ({:.1} MiB)",
-        if product == "plugin" {
-            "Plugin"
-        } else {
-            "Full"
-        },
+        "Felrax Desktop Full SDK: {} ({:.1} MiB)",
         library.display(),
         bytes as f64 / (1024.0 * 1024.0)
     );

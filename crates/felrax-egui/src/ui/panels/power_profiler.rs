@@ -1,9 +1,9 @@
 use crate::ui::{
-    components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
+    components::{tokens::*, ComponentIcons, PanelShell, UiIcon, UiTheme},
     state::{Panel, UiStateHandle},
 };
 use crate::ui_runtime::UiRuntime;
-use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, vec2};
+use eframe::egui::{vec2, Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
 use felrax_core::{
     map::MapStateHandle,
     network::{
@@ -1054,7 +1054,9 @@ fn calibration_estimate(snapshot: &ProfilerSnapshot) -> f32 {
         felrax_core::platform::gps::LocationProviderKind::WindowsLocation
         | felrax_core::platform::gps::LocationProviderKind::LinuxGpsd
         | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi
-        | felrax_core::platform::gps::LocationProviderKind::NetworkLocation => 0.55,
+        | felrax_core::platform::gps::LocationProviderKind::NetworkLocation
+        | felrax_core::platform::gps::LocationProviderKind::SerialGps => 0.55,
+        felrax_core::platform::gps::LocationProviderKind::RadioGnss => 0.55,
         felrax_core::platform::gps::LocationProviderKind::Browser => 0.4,
         _ => 0.3,
     };

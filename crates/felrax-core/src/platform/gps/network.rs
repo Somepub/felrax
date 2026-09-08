@@ -2,14 +2,21 @@ use super::{GpsLocation, GpsOrigin};
 use std::time::Duration;
 
 pub fn fetch_location_api(url: &str) -> Result<GpsLocation, String> {
-    if !url.starts_with("https://") {
-        return Err("location API must use https://".to_owned());
+    let request_url = url.replace("{query}", "");
+    let parsed = reqwest::Url::parse(&request_url)
+        .map_err(|error| format!("invalid location API URL: {error}"))?;
+    let http_ip_api = parsed.scheme() == "http" && parsed.host_str() == Some("ip-api.com");
+    if parsed.scheme() != "https" && !http_ip_api {
+        return Err("location API must use https://, except for http://ip-api.com".to_owned());
     }
 
     let response = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.url().scheme() == "https" {
+            let url = attempt.url();
+            if url.scheme() == "https"
+                || (url.scheme() == "http" && url.host_str() == Some("ip-api.com"))
+            {
                 attempt.follow()
             } else {
                 attempt.stop()
@@ -18,7 +25,7 @@ pub fn fetch_location_api(url: &str) -> Result<GpsLocation, String> {
         .user_agent("Felrax location client")
         .build()
         .map_err(|error| error.to_string())?
-        .get(url)
+        .get(request_url)
         .send()
         .map_err(|error| error.to_string())?
         .error_for_status()

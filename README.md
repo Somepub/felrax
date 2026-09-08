@@ -47,7 +47,7 @@ and native runtime in its application process; it does not start the native Andr
 application. The desktop Tauri/WebView host likewise uses its own profile and IPC
 namespace, so it can run independently from native Felrax.
 
-Native Android and desktop use the gRPC network plugin. The supplied Android and
+Native Android and desktop use their host-provided transport. The supplied Android and
 Tauri WebView hosts inject the native REST transport. A third-party host injects
 its own `FelraxTransport`/`DesktopTransport`; hosted JavaScript controls the canvas
 through the Plugin API and never starts a second network transport.
@@ -97,9 +97,9 @@ tarball under `target/felrax-dist/npm`. `felrax build desktop --release --no-can
 
 ## Third-party native UI demos
 
-The native Tauri example consumes only `felrax-tauri-plugin`. Its default `bundled-sdk` feature
-contains the runtime, native egui UI and Galileo map without requiring the application developer
-to load a DLL/SO. The two Tauri examples demonstrate the host-owned choices:
+The native Tauri example consumes only `felrax-tauri-plugin`. The unified desktop SDK provides the
+runtime, native egui UI and Galileo map without requiring the application developer to load a
+DLL/SO. The two Tauri examples demonstrate the host-owned choices:
 
 ```text
 desktop/tauri-app          WebView navigation + Felrax WASM canvas

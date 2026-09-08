@@ -5,16 +5,15 @@ edition.workspace = true
 links = "felrax-tauri-plugin"
 
 [features]
-default = ["bundled-sdk", "rest-transport"]
-bundled-sdk = ["dep:felrax-desktop-sdk"]
-rest-transport = []
+default = ["bundled-sdk"]
+bundled-sdk = []
 
 [dependencies]
 anyhow = { workspace = true }
 arboard = { version = "3.6.1", default-features = false }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
-felrax-desktop-sdk = { path = "../felrax-desktop-sdk", optional = true }
+felrax-desktop-sdk = { path = "../felrax-desktop-sdk" }
 log = { workspace = true }
 serde_json = { workspace = true }
 tauri = { version = "2.11.5", features = ["unstable"] }

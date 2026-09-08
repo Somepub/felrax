@@ -1,13 +1,13 @@
 use anyhow::Error;
 use std::collections::HashMap;
 use std::sync::{
-    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
 };
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, PhysicalSize};
-use tauri_runtime::UserEvent;
 use tauri_runtime::window::CursorIcon;
+use tauri_runtime::UserEvent;
 use tauri_runtime_wry::tao::event::{
     ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent as TaoWindowEvent,
 };
@@ -484,21 +484,9 @@ impl EguiWindow {
         }
 
         if pressed {
-            let text = event
-                .text_with_all_modifiers()
-                .or_else(|| match event.logical_key {
-                    Key::Character(text) => Some(text),
-                    _ => None,
-                });
-            if let Some(text) = text {
-                let filtered: String = text
-                    .chars()
-                    .filter(|character| is_printable(*character))
-                    .collect();
-                if !filtered.is_empty() {
-                    self.egui_input.events.push(egui::Event::Text(filtered));
-                    handled = true;
-                }
+            if let Some(text) = keyboard_text(event, self.modifiers) {
+                self.egui_input.events.push(egui::Event::Text(text));
+                handled = true;
             }
         }
 
@@ -571,9 +559,6 @@ impl EguiWindow {
                 }
             }
         }
-
-        // Handle IME (Input Method Editor) positioning
-        if let Some(ime_pos) = platform_output.ime {}
 
         Ok(())
     }
@@ -757,6 +742,88 @@ fn is_printable(character: char) -> bool {
         && !(''..='').contains(&character)
         && !('󰀀'..='󿿽').contains(&character)
         && !('􀀀'..='􏿽').contains(&character)
+}
+
+fn keyboard_text(event: &KeyEvent, modifiers: egui::Modifiers) -> Option<String> {
+    if modifiers.ctrl || modifiers.command || modifiers.mac_cmd {
+        return None;
+    }
+
+    let text = event.text.or_else(|| match &event.logical_key {
+        Key::Character(text) => Some(text.as_ref()),
+        _ => None,
+    })?;
+    let mut text = text
+        .chars()
+        .filter(|character| is_printable(*character))
+        .collect::<String>();
+    if text.is_empty() {
+        return None;
+    }
+
+    if modifiers.shift {
+        if let Some((plain, shifted)) = shifted_physical_text(&event.physical_key) {
+            if text == plain {
+                text.clear();
+                text.push_str(shifted);
+            }
+        }
+    }
+
+    Some(text)
+}
+
+fn shifted_physical_text(key: &KeyCode) -> Option<(&'static str, &'static str)> {
+    match key {
+        KeyCode::KeyA => Some(("a", "A")),
+        KeyCode::KeyB => Some(("b", "B")),
+        KeyCode::KeyC => Some(("c", "C")),
+        KeyCode::KeyD => Some(("d", "D")),
+        KeyCode::KeyE => Some(("e", "E")),
+        KeyCode::KeyF => Some(("f", "F")),
+        KeyCode::KeyG => Some(("g", "G")),
+        KeyCode::KeyH => Some(("h", "H")),
+        KeyCode::KeyI => Some(("i", "I")),
+        KeyCode::KeyJ => Some(("j", "J")),
+        KeyCode::KeyK => Some(("k", "K")),
+        KeyCode::KeyL => Some(("l", "L")),
+        KeyCode::KeyM => Some(("m", "M")),
+        KeyCode::KeyN => Some(("n", "N")),
+        KeyCode::KeyO => Some(("o", "O")),
+        KeyCode::KeyP => Some(("p", "P")),
+        KeyCode::KeyQ => Some(("q", "Q")),
+        KeyCode::KeyR => Some(("r", "R")),
+        KeyCode::KeyS => Some(("s", "S")),
+        KeyCode::KeyT => Some(("t", "T")),
+        KeyCode::KeyU => Some(("u", "U")),
+        KeyCode::KeyV => Some(("v", "V")),
+        KeyCode::KeyW => Some(("w", "W")),
+        KeyCode::KeyX => Some(("x", "X")),
+        KeyCode::KeyY => Some(("y", "Y")),
+        KeyCode::KeyZ => Some(("z", "Z")),
+        KeyCode::Digit0 => Some(("0", ")")),
+        KeyCode::Digit1 => Some(("1", "!")),
+        KeyCode::Digit2 => Some(("2", "@")),
+        KeyCode::Digit3 => Some(("3", "#")),
+        KeyCode::Digit4 => Some(("4", "$")),
+        KeyCode::Digit5 => Some(("5", "%")),
+        KeyCode::Digit6 => Some(("6", "^")),
+        KeyCode::Digit7 => Some(("7", "&")),
+        KeyCode::Digit8 => Some(("8", "*")),
+        KeyCode::Digit9 => Some(("9", "(")),
+        KeyCode::Backquote => Some(("`", "~")),
+        KeyCode::Minus => Some(("-", "_")),
+        KeyCode::Equal => Some(("=", "+")),
+        KeyCode::BracketLeft => Some(("[", "{")),
+        KeyCode::BracketRight => Some(("]", "}")),
+        KeyCode::Backslash => Some(("\\", "|")),
+        KeyCode::Semicolon => Some((";", ":")),
+        KeyCode::Quote => Some(("'", "\"")),
+        KeyCode::Comma => Some((",", "<")),
+        KeyCode::Period => Some((".", ">")),
+        KeyCode::Slash => Some(("/", "?")),
+        _ => None,
+    }
 }
 
 fn is_cut_command(modifiers: egui::Modifiers, key: egui::Key) -> bool {

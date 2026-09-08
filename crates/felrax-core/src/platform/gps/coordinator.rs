@@ -7,6 +7,8 @@ const DEFAULT_SATELLITE_SIGNAL_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 pub enum ProviderPreference {
     Auto,
     SatelliteOnly,
+    Serial,
+    Radio,
     NetworkOnly,
 }
 
@@ -15,6 +17,7 @@ impl ProviderPreference {
         match source {
             1 => Self::SatelliteOnly,
             2 => Self::NetworkOnly,
+            3 => Self::Serial,
             _ => Self::Auto,
         }
     }
@@ -247,6 +250,12 @@ impl LocationCoordinator {
                 .then_some(ProviderChannel::Satellite)
                 .or_else(|| self.network_available.then_some(ProviderChannel::Network)),
             ProviderPreference::SatelliteOnly => self
+                .satellite_available
+                .then_some(ProviderChannel::Satellite),
+            ProviderPreference::Serial => self
+                .satellite_available
+                .then_some(ProviderChannel::Satellite),
+            ProviderPreference::Radio => self
                 .satellite_available
                 .then_some(ProviderChannel::Satellite),
             ProviderPreference::NetworkOnly => {

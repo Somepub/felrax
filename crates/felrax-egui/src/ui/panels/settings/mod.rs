@@ -6,21 +6,21 @@ mod sections;
 use crate::ui::{
     components::{
         ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, ComponentRows,
-        PanelShell, TextInputSpec, UiIcon, UiTheme,
+        InputWidth, PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
 };
 use controls::*;
 use eframe::egui::{
-    Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    pos2, vec2, Align, Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense,
+    Stroke, StrokeKind, Ui,
 };
 use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
 use felrax_core::map::{MaintenanceInput, MapStateHandle};
 use felrax_core::platform::gps::{
-    GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
-    LocationStatusHandle, apply_profile_settings,
+    apply_profile_settings, GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState,
+    LocationProviderKind, LocationStatusHandle,
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
