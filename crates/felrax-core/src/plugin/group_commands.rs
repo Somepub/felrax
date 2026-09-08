@@ -496,6 +496,7 @@ impl PluginHost {
             {
                 return false;
             }
+            member.display_name.clone_from(&presence.display_name);
             member.last_seen = Some(presence.observed_at);
             true
         });
@@ -515,6 +516,8 @@ impl PluginHost {
             .and_then(|group| group.members.get(&presence.device_id));
         self.state.lock().presence.observe(presence.clone(), member);
         self.publish(super::PluginEvent::GroupPresenceUpdated { presence });
+        self.dispatcher
+            .dispatch(super::DispatcherEvent::ProfileChanged);
         Ok(PluginResult::Accepted)
     }
 }

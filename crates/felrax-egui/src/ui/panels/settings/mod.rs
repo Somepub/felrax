@@ -16,7 +16,7 @@ use eframe::egui::{
     Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
-use felrax_core::dispatcher::DispatcherHandle;
+use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
 use felrax_core::map::{MaintenanceInput, MapStateHandle};
 use felrax_core::platform::gps::{
     GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,

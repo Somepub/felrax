@@ -168,7 +168,11 @@ impl FelraxUi {
                 let full_rect = self.map_rect;
                 ui.set_min_size(full_rect.size());
                 ui.painter().rect_filled(full_rect, 0.0, theme.map.scrim);
-                let scrim = ui.interact(full_rect, Id::new("object_chooser_scrim"), Sense::click());
+                let scrim = ui.interact(
+                    full_rect,
+                    ui.id().with("object_chooser_scrim"),
+                    Sense::click(),
+                );
 
                 let local_card = card_rect;
                 ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(local_card), |ui| {
@@ -246,7 +250,7 @@ impl FelraxUi {
                                 close_rect,
                                 theme,
                                 UiIcon::Close,
-                                Id::new("close_map_object_chooser"),
+                                ui.id().with("close_map_object_chooser"),
                             );
 
                             EguiFrame::new()

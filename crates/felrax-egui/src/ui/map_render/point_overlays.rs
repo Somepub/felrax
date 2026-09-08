@@ -1,8 +1,5 @@
-use crate::ui::{
-    app::FelraxUi,
-    components::{UiTheme, paint_named_phosphor_icon},
-};
-use eframe::egui::{Align2, Color32, FontId, Pos2, Ui, pos2, vec2};
+use crate::ui::{app::FelraxUi, components::UiTheme};
+use eframe::egui::{Align2, Color32, FontId, Pos2, Ui, vec2};
 use felrax_core::{
     felrax_message::feature::Geom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
@@ -16,6 +13,7 @@ impl FelraxUi {
         }
 
         let theme = UiTheme::tactical_dark();
+
         let overlays = {
             let state = self.runtime.map_state();
             let state = state.read();
@@ -43,24 +41,30 @@ impl FelraxUi {
                         })
                         .unwrap_or(theme.text);
                     match feature.geom.as_ref()? {
-                        Geom::PhosphorIcon(icon) => Some(PointOverlay::Phosphor {
-                            latitude: position.lat,
-                            longitude: position.lon,
-                            name: icon.name.clone(),
-                            label: icon.label.clone(),
-                            label_color: icon
-                                .label_rgba
-                                .as_ref()
-                                .map(rgba_color)
-                                .unwrap_or(theme.text),
-                            label_size: MarkerLabelSize::from_wire_value(icon.label_size),
-                            color,
-                        }),
+                        Geom::PhosphorIcon(icon) => {
+                            if icon.label.trim().is_empty() {
+                                None
+                            } else {
+                                Some(PointOverlay::Text {
+                                    latitude: position.lat,
+                                    longitude: position.lon,
+                                    value: icon.label.clone(),
+                                    size: MarkerLabelSize::from_wire_value(icon.label_size),
+                                    offset_y: -MapSymbolSize::FeaturePhosphorIcon.points() * 0.72,
+                                    color: icon
+                                        .label_rgba
+                                        .as_ref()
+                                        .map(rgba_color)
+                                        .unwrap_or(theme.text),
+                                })
+                            }
+                        }
                         Geom::Text(text) => Some(PointOverlay::Text {
                             latitude: position.lat,
                             longitude: position.lon,
                             value: text.value.clone(),
                             size: MarkerLabelSize::from_wire_value(text.size),
+                            offset_y: 0.0,
                             color,
                         }),
                         _ => None,
@@ -72,7 +76,14 @@ impl FelraxUi {
             return;
         }
 
+        let hide_overlapping_map_objects = self
+            .profile_store
+            .profile()
+            .read()
+            .settings
+            .hide_overlapping_map_objects;
         let map = self.map_state.map();
+        let priority_marker_positions = self.priority_marker_positions(&map);
         for overlay in overlays {
             let (latitude, longitude) = overlay.position();
             let Some(screen) = map
@@ -85,61 +96,89 @@ impl FelraxUi {
             if !self.map_rect.contains(center) {
                 continue;
             }
+            let overlaps_priority_marker = priority_marker_positions
+                .iter()
+                .any(|(position, radius)| center.distance(*position) <= *radius);
+            if hide_overlapping_map_objects && overlaps_priority_marker {
+                continue;
+            }
             match overlay {
-                PointOverlay::Phosphor {
-                    name,
-                    label,
-                    label_color,
-                    label_size,
-                    color,
-                    ..
-                } => {
-                    let icon_size = MapSymbolSize::FeatureMilSymbol.points() * 1.25;
-                    paint_named_phosphor_icon(ui, center, &name, color, icon_size);
-                    if !label.trim().is_empty() {
-                        let display = felrax_core::text::ellipsize(
-                            &label,
-                            felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-                        );
-                        paint_outlined_text(
-                            ui,
-                            pos2(center.x, center.y - icon_size * 0.72),
-                            &display,
-                            label_color,
-                            label_size.points(),
-                        );
-                    }
-                }
                 PointOverlay::Text {
-                    value, color, size, ..
+                    value,
+                    color,
+                    size,
+                    offset_y,
+                    ..
                 } if !value.trim().is_empty() => {
                     let display = felrax_core::text::ellipsize(
                         &value,
                         felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
                     );
-                    paint_outlined_text(ui, center, &display, color, size.points());
+                    paint_outlined_text(
+                        ui,
+                        center + vec2(0.0, offset_y),
+                        &display,
+                        color,
+                        size.points(),
+                    );
                 }
                 PointOverlay::Text { .. } => {}
             }
         }
     }
+
+    fn priority_marker_positions(&self, map: &galileo::Map) -> Vec<(Pos2, f32)> {
+        let (pli_records, current_gps) = {
+            let state = self.runtime.map_state();
+            let state = state.read();
+            (
+                state
+                    .pli
+                    .read()
+                    .entries()
+                    .values()
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                state.current_gps.read().clone(),
+            )
+        };
+        let mut positions =
+            Vec::with_capacity(pli_records.len() + usize::from(current_gps.is_some()));
+
+        for record in pli_records {
+            if let Some(screen) = map
+                .view()
+                .map_to_screen(lat_lon_to_web_mercator(record.lat, record.lon))
+            {
+                positions.push((
+                    self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
+                    MapSymbolSize::PliMarker.points() * 1.5,
+                ));
+            }
+        }
+
+        if let Some(gps) = current_gps
+            && let Some(screen) = map
+                .view()
+                .map_to_screen(lat_lon_to_web_mercator(gps.latitude, gps.longitude))
+        {
+            positions.push((
+                self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
+                MapSymbolSize::GpsMarker.points() * 1.5,
+            ));
+        }
+
+        positions
+    }
 }
 
 enum PointOverlay {
-    Phosphor {
-        latitude: f64,
-        longitude: f64,
-        name: String,
-        label: String,
-        label_color: Color32,
-        label_size: MarkerLabelSize,
-        color: Color32,
-    },
     Text {
         latitude: f64,
         longitude: f64,
         value: String,
         size: MarkerLabelSize,
+        offset_y: f32,
         color: Color32,
     },
 }
@@ -147,12 +186,7 @@ enum PointOverlay {
 impl PointOverlay {
     fn position(&self) -> (f64, f64) {
         match self {
-            Self::Phosphor {
-                latitude,
-                longitude,
-                ..
-            }
-            | Self::Text {
+            Self::Text {
                 latitude,
                 longitude,
                 ..

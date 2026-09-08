@@ -11,7 +11,7 @@ mod symbols;
 use crate::{
     felrax_message::{self, Feature as FeatureProto},
     map::{
-        MapError, MapObjectPayload,
+        MapError, MapObjectPayload, MapSymbolSize,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
         state::MapStateHandle,
@@ -28,7 +28,10 @@ use galileo_types::{
 pub use layers::LayerRegistry;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
-pub use raster::{rasterize_symbol_rgba, rasterize_symbol_rgba_contained, rasterize_symbol_svg};
+pub use raster::{
+    rasterize_phosphor_icon, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
+    rasterize_symbol_svg,
+};
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
 pub use shape::{LayerType, ShapeFeature, ShapeStyle};
@@ -478,6 +481,10 @@ impl MapRenderer {
                             left + width + 2.0,
                             top + height + 2.0,
                         )
+                    }
+                    ShapeStyle::PhosphorIcon { .. } => {
+                        let radius = MapSymbolSize::FeaturePhosphorIcon.points() as f64 * 0.5 + 6.0;
+                        screen_distance(screen_position, anchor) - radius
                     }
                     _ => screen_distance(screen_position, anchor) - 2.0,
                 };

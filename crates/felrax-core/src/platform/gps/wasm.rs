@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex},
 };
-use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
+use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
 thread_local! {
     static DISPATCHER: RefCell<Option<DispatcherHandle>> = const { RefCell::new(None) };
@@ -302,9 +302,5 @@ fn dispatch_status(state: LocationFixState, provider_enabled: bool) {
 }
 
 fn finite_optional(value: f64) -> Option<f64> {
-    if value.is_finite() {
-        Some(value)
-    } else {
-        None
-    }
+    if value.is_finite() { Some(value) } else { None }
 }

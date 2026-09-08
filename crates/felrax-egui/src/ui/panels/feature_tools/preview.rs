@@ -83,7 +83,7 @@ pub(super) fn feature_preview_chip(
 ) -> bool {
     let action_id = add_map_action_id(action);
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
-    let response = ui.interact(rect, action_id.with("chip"), Sense::click());
+    let response = ui.interact(rect, ui.id().with(action_id.with("chip")), Sense::click());
     let fill = if active {
         theme.primary
     } else if response.hovered() {

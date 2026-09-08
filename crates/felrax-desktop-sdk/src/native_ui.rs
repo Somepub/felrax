@@ -12,7 +12,7 @@ use galileo::control::UserEventHandler;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use std::{ffi::c_void, panic::AssertUnwindSafe, ptr};
 
-const NATIVE_UI_ABI_VERSION: u32 = 2;
+const NATIVE_UI_ABI_VERSION: u32 = 1;
 
 pub struct FelraxNativeUi {
     ui: FelraxUi,

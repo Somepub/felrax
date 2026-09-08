@@ -6,7 +6,7 @@ use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::{
     group::{GroupProtocol, GroupProtocolConfig},
     platform::{PlatformConfig, init_platform, plugins::PluginManager},
-    plugin::{PluginHost, capability},
+    plugin::PluginHost,
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
 };
 use galileo::{
@@ -102,10 +102,6 @@ impl DesktopRuntime {
             },
         )?;
         let plugins = platform.context.plugins.clone();
-        plugins.register_trusted_web_plugin(
-            "felrax.internal.webview",
-            capability::ALL.iter().map(|value| (*value).to_owned()),
-        );
         let tile_cache = data_dir.join("tile_cache");
         let tile_layer = RasterTileLayerBuilder::new_osm()
             .with_file_cache_modifier_checked(tile_cache, Box::new(remove_parameters_modifier))
@@ -140,6 +136,15 @@ impl DesktopRuntime {
     ) {
         self.plugins
             .register_trusted_web_plugin(web_ui_id, capabilities);
+    }
+
+    pub fn register_plugin(
+        &self,
+        plugin_id: impl Into<String>,
+        capabilities: impl IntoIterator<Item = String>,
+    ) {
+        self.plugins
+            .register_trusted_plugin(plugin_id, capabilities);
     }
 
     pub fn request(&self, request: &[u8]) -> Vec<u8> {
@@ -386,6 +391,30 @@ pub unsafe extern "C" fn felrax_runtime_register_web_ui(
         let capabilities = serde_json::from_str::<Vec<String>>(&capabilities_json)
             .map_err(|error| error.to_string())?;
         runtime.register_web_ui(web_ui_id, capabilities);
+        Ok::<_, String>(())
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            set_last_error(error);
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_register_plugin(
+    runtime: *mut DesktopRuntime,
+    plugin_id: *const c_char,
+    capabilities_json: *const c_char,
+) -> bool {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        let plugin_id = unsafe { required_string(plugin_id, "plugin_id") }?;
+        let capabilities_json = unsafe { required_string(capabilities_json, "capabilities_json") }?;
+        let capabilities = serde_json::from_str::<Vec<String>>(&capabilities_json)
+            .map_err(|error| error.to_string())?;
+        runtime.register_plugin(plugin_id, capabilities);
         Ok::<_, String>(())
     })();
     match result {

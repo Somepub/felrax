@@ -587,28 +587,8 @@ impl MapController {
             }
 
             discovery_packet::Body::Announcement(announcement) => {
-                let Some(device) = discovery::device_from_announcement(announcement) else {
+                if discovery::device_from_announcement(announcement).is_none() {
                     return Ok(ControllerResult::unchanged());
-                };
-                let changed = self.profile.read().groups.entries.values().any(|group| {
-                    group.members.get(&device.device_id).is_some_and(|member| {
-                        member.signing_public_key == device.signing_public_key
-                            && member.display_name != device.display_name
-                    })
-                });
-                if changed {
-                    self.profile_store.edit(|profile| {
-                        for group in profile.groups.entries.values_mut() {
-                            let Some(member) = group.members.get_mut(&device.device_id) else {
-                                continue;
-                            };
-                            if member.signing_public_key == device.signing_public_key
-                                && member.display_name != device.display_name
-                            {
-                                member.display_name.clone_from(&device.display_name);
-                            }
-                        }
-                    });
                 }
                 Ok(ControllerResult {
                     map_changed: false,

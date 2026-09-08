@@ -246,9 +246,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.102"
+version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
+checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "apple-native-keyring-store"
@@ -3033,6 +3033,7 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "eframe",
  "egui",
+ "egui_phosphor_icons",
  "euclid",
  "ffmpeg-sidecar",
  "galileo",
@@ -3061,6 +3062,7 @@ dependencies = [
  "prost-build 0.14.3",
  "prost-types 0.14.3",
  "rand 0.9.4",
+ "reqwest 0.12.28",
  "resvg 0.47.0",
  "rust_h264",
  "serde",
@@ -3132,7 +3134,6 @@ dependencies = [
  "env_logger",
  "felrax-core",
  "felrax-egui",
- "felrax-plugin-sdk",
  "galileo",
  "galileo-egui",
  "log",
@@ -3234,6 +3235,7 @@ version = "0.1.0-beta1"
 dependencies = [
  "anyhow",
  "felrax-network-engine",
+ "gloo-timers",
  "js-sys",
  "log",
  "prost 0.14.3",
@@ -3241,17 +3243,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "felrax-plugin-sdk"
-version = "0.1.0-beta1"
-dependencies = [
- "env_logger",
- "felrax-core",
- "log",
- "prost 0.14.3",
- "serde_json",
 ]
 
 [[package]]
@@ -3278,21 +3269,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "felrax-tauri-egui-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "egui",
- "egui-wgpu",
- "gtk",
- "log",
- "tauri",
- "tauri-runtime",
- "tauri-runtime-wry",
- "wgpu",
-]
-
-[[package]]
 name = "felrax-tauri-native-egui-demo"
 version = "1.0.0"
 dependencies = [
@@ -3308,13 +3284,16 @@ name = "felrax-tauri-plugin"
 version = "0.1.0-beta1"
 dependencies = [
  "anyhow",
+ "arboard",
  "egui",
  "egui-wgpu",
  "felrax-desktop-sdk",
- "felrax-tauri-egui-host",
+ "gtk",
  "log",
  "serde_json",
  "tauri",
+ "tauri-runtime",
+ "tauri-runtime-wry",
 ]
 
 [[package]]
@@ -10641,7 +10620,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.61.2",

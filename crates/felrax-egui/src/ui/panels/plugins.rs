@@ -776,7 +776,7 @@ fn plugin_row(
 
     let title_response = ui.interact(
         title_clip,
-        Id::new(("plugin_name", plugin.id.clone())),
+        ui.id().with(("plugin_name", plugin.id.clone())),
         Sense::hover(),
     );
     let display_name = felrax_core::text::ellipsize(
@@ -793,7 +793,7 @@ fn plugin_row(
     ComponentDisplay::hover_or_tap_tooltip(
         ui,
         &title_response,
-        Id::new(("plugin_name_tooltip", plugin.id.clone())),
+        ui.id().with(("plugin_name_tooltip", plugin.id.clone())),
         &plugin.name,
     );
 

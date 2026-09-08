@@ -1,26 +1,23 @@
 use anyhow::Error;
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
-use std::time::Instant;
-
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, PhysicalSize};
-use tauri_runtime::window::CursorIcon;
 use tauri_runtime::UserEvent;
-
-use tauri_runtime_wry::{Context, PluginBuilder, WindowMessage};
-use tauri_runtime_wry::{EventLoopIterationContext, Message, Plugin, WebContextStore};
-
+use tauri_runtime::window::CursorIcon;
 use tauri_runtime_wry::tao::event::{
     ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent as TaoWindowEvent,
 };
 use tauri_runtime_wry::tao::event_loop::{ControlFlow, EventLoopProxy, EventLoopWindowTarget};
 use tauri_runtime_wry::tao::keyboard::{Key, KeyCode};
+use tauri_runtime_wry::{Context, PluginBuilder, WindowMessage};
+use tauri_runtime_wry::{EventLoopIterationContext, Message, Plugin, WebContextStore};
 
-use crate::renderer::Renderer;
-use crate::utils::{get_id_from_tao_id, get_label_from_tao_id};
+use crate::egui_plugin::renderer::Renderer;
+use crate::egui_plugin::{get_id_from_tao_id, get_label_from_tao_id};
 
 /// A map of EguiWindow instances, keyed by their Tauri window label.
 type EguiWindowMap = Arc<Mutex<HashMap<String, EguiWindow>>>;
@@ -76,12 +73,25 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                 let Ok(mut windows) = self.windows.lock() else {
                     return false;
                 };
+                for (label, window) in windows.iter_mut() {
+                    let active = window.active.load(Ordering::Acquire);
+                    if active != window.last_active {
+                        log::debug!(
+                            "Felrax egui active state changed label={} active={}",
+                            label,
+                            active
+                        );
+                        window.last_active = active;
+                        window.initial_redraw_pending = true;
+                        if window.redraw_requested_at.is_none() {
+                            window.redraw_requested_at = Some(Instant::now());
+                        }
+                    }
+                }
                 let pending_labels: Vec<String> = windows
                     .iter()
                     .filter_map(|(label, window)| {
-                        window
-                            .initial_redraw_pending
-                            .then_some(label.clone())
+                        window.initial_redraw_pending.then_some(label.clone())
                     })
                     .collect();
                 let app_windows = context.windows.0.borrow();
@@ -91,13 +101,11 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                         .find(|(_, window)| window.label() == label)
                     {
                         proxy
-                            .send_event(Message::Window(
-                                *window_id,
-                                WindowMessage::RequestRedraw,
-                            ))
+                            .send_event(Message::Window(*window_id, WindowMessage::RequestRedraw))
                             .ok();
                         if let Some(window) = windows.get_mut(&label) {
                             window.initial_redraw_pending = false;
+                            log::debug!("Felrax egui redraw dispatched label={label}");
                         }
                     }
                 }
@@ -115,6 +123,29 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                             TaoWindowEvent::Resized(size) => {
                                 egui_win.size = PhysicalSize::new(size.width, size.height);
                                 egui_win.renderer.resize(size.width, size.height);
+                                egui_win.initial_redraw_pending = true;
+                                egui_win.redraw_requested_at = Some(Instant::now());
+                                if let Some(id) = get_id_from_tao_id(window_id, &context) {
+                                    proxy
+                                        .send_event(Message::Window(
+                                            id,
+                                            WindowMessage::RequestRedraw,
+                                        ))
+                                        .ok();
+                                }
+                                return true;
+                            }
+                            TaoWindowEvent::Focused(true) => {
+                                egui_win.initial_redraw_pending = true;
+                                egui_win.redraw_requested_at = Some(Instant::now());
+                                if let Some(id) = get_id_from_tao_id(window_id, &context) {
+                                    proxy
+                                        .send_event(Message::Window(
+                                            id,
+                                            WindowMessage::RequestRedraw,
+                                        ))
+                                        .ok();
+                                }
                                 return true;
                             }
                             _ => {
@@ -150,11 +181,30 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                     };
                     if let Some(egui_win) = windows.get_mut(&label) {
                         if !egui_win.active.load(Ordering::Acquire) {
-                            if egui_win.rendered_while_active {
-                                egui_win.renderer.clear_transparent();
-                                egui_win.rendered_while_active = false;
-                            }
+                            egui_win.renderer.clear_transparent();
+                            egui_win.rendered_while_active = false;
                             return false;
+                        }
+                        let frame_started = Instant::now();
+                        if let Some(requested_at) = egui_win.redraw_requested_at.take() {
+                            let wait = requested_at.elapsed();
+                            if wait >= Duration::from_millis(100) {
+                                log::warn!(
+                                    "Felrax egui redraw delayed label={} wait_ms={}",
+                                    label,
+                                    wait.as_millis()
+                                );
+                            }
+                        }
+                        if let Some(last_frame_at) = egui_win.last_frame_at {
+                            let gap = last_frame_at.elapsed();
+                            if gap >= Duration::from_millis(250) {
+                                log::debug!(
+                                    "Felrax egui frame gap label={} gap_ms={}",
+                                    label,
+                                    gap.as_millis()
+                                );
+                            }
                         }
                         egui_win.rendered_while_active = true;
                         if !egui_win.repaint_callback_set {
@@ -183,6 +233,7 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                         // 1. texture info to give to GPU
                         // 2. platform_output to handl events like cursor, copy-paste etc.
                         // 3. pixels_per_point which is the scale factor for rendering
+                        let ui_started = Instant::now();
                         let egui::FullOutput {
                             textures_delta,
                             shapes,
@@ -192,6 +243,14 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                         } = egui_context.run_ui(raw_input, |ctx| {
                             (egui_win.ui_fn)(ctx, &render_state);
                         });
+                        let ui_elapsed = ui_started.elapsed();
+                        if ui_elapsed >= Duration::from_millis(100) {
+                            log::warn!(
+                                "Felrax egui UI render slow label={} duration_ms={}",
+                                label,
+                                ui_elapsed.as_millis()
+                            );
+                        }
 
                         // Handle platform output (clipboard, cursor, links)
                         if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
@@ -214,11 +273,41 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                         };
 
                         // Finally we render textures, paint jobs, etc. using the GPU
-                        egui_win.renderer.render_frame(
+                        let renderer_started = Instant::now();
+                        let rendered = egui_win.renderer.render_frame(
                             screen_descriptor,
                             paint_jobs,
                             textures_delta,
                         );
+                        let renderer_elapsed = renderer_started.elapsed();
+                        if renderer_elapsed >= Duration::from_millis(100) {
+                            log::warn!(
+                                "Felrax egui GPU render slow label={} duration_ms={}",
+                                label,
+                                renderer_elapsed.as_millis()
+                            );
+                        }
+
+                        if !rendered {
+                            if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
+                                proxy
+                                    .send_event(Message::Window(
+                                        win_id,
+                                        WindowMessage::RequestRedraw,
+                                    ))
+                                    .ok();
+                            }
+                        }
+
+                        egui_win.last_frame_at = Some(Instant::now());
+                        let frame_elapsed = frame_started.elapsed();
+                        if frame_elapsed >= Duration::from_millis(100) {
+                            log::warn!(
+                                "Felrax egui frame slow label={} duration_ms={}",
+                                label,
+                                frame_elapsed.as_millis()
+                            );
+                        }
 
                         // Check if egui wants us to repaint and request another redraw
                         if egui_win.context.has_requested_repaint() {
@@ -244,6 +333,7 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
 struct EguiWindow {
     context: egui::Context,
     renderer: Renderer,
+    clipboard: Option<arboard::Clipboard>,
     size: PhysicalSize<u32>,
     ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
     start_time: Instant,
@@ -256,6 +346,9 @@ struct EguiWindow {
     initial_redraw_pending: bool,
     repaint_callback_set: bool,
     rendered_while_active: bool,
+    last_active: bool,
+    redraw_requested_at: Option<Instant>,
+    last_frame_at: Option<Instant>,
 }
 
 unsafe impl Send for EguiWindow {}
@@ -352,38 +445,67 @@ impl EguiWindow {
         let pressed = event.state == ElementState::Pressed;
         let mut handled = false;
 
-        // Handle text input from the text field
-        if pressed {
-            if let Some(text) = &event.text {
-                if !text.is_empty() {
-                    // Filter out control characters
-                    let filtered: String = text
-                        .chars()
-                        .filter(|c| !c.is_control() || *c == '\t' || *c == '\n' || *c == '\r')
-                        .collect();
+        if matches!(event.logical_key, Key::Shift) {
+            self.modifiers.shift = pressed;
+            self.egui_input.modifiers = self.modifiers;
+        }
 
-                    if !filtered.is_empty() {
-                        self.egui_input.events.push(egui::Event::Text(filtered));
-                        handled = true;
+        log::debug!(
+            "Felrax egui keyboard event logical={:?} text={:?} shift={} pressed={}",
+            event.logical_key,
+            event.text,
+            self.modifiers.shift,
+            pressed
+        );
+
+        let logical_key = translate_logical_key(&event.logical_key);
+        let physical_key = translate_physical_key(&event.physical_key);
+        let active_key = logical_key.or(physical_key);
+
+        if pressed {
+            if let Some(key) = active_key {
+                if is_cut_command(self.modifiers, key) {
+                    self.egui_input.events.push(egui::Event::Cut);
+                    return true;
+                }
+                if is_copy_command(self.modifiers, key) {
+                    self.egui_input.events.push(egui::Event::Copy);
+                    return true;
+                }
+                if is_paste_command(self.modifiers, key) {
+                    if let Some(text) = self.clipboard_text() {
+                        if !text.is_empty() {
+                            self.egui_input.events.push(egui::Event::Paste(text));
+                        }
                     }
+                    return true;
                 }
             }
         }
 
-        // Handle key events (logical key first, then physical key fallback)
-        if let Some(key) = translate_logical_key(&event.logical_key) {
+        if pressed {
+            let text = event
+                .text_with_all_modifiers()
+                .or_else(|| match event.logical_key {
+                    Key::Character(text) => Some(text),
+                    _ => None,
+                });
+            if let Some(text) = text {
+                let filtered: String = text
+                    .chars()
+                    .filter(|character| is_printable(*character))
+                    .collect();
+                if !filtered.is_empty() {
+                    self.egui_input.events.push(egui::Event::Text(filtered));
+                    handled = true;
+                }
+            }
+        }
+
+        if let Some(key) = active_key {
             self.egui_input.events.push(egui::Event::Key {
                 key,
-                physical_key: None,
-                pressed,
-                repeat: event.repeat,
-                modifiers: self.modifiers,
-            });
-            handled = true;
-        } else if let Some(key) = translate_physical_key(&event.physical_key) {
-            self.egui_input.events.push(egui::Event::Key {
-                key,
-                physical_key: None,
+                physical_key,
                 pressed,
                 repeat: event.repeat,
                 modifiers: self.modifiers,
@@ -392,6 +514,17 @@ impl EguiWindow {
         }
 
         handled
+    }
+
+    fn clipboard_text(&mut self) -> Option<String> {
+        let clipboard = self.clipboard.as_mut()?;
+        match clipboard.get_text() {
+            Ok(text) => Some(text.replace("\r\n", "\n")),
+            Err(error) => {
+                log::warn!("Felrax egui clipboard paste failed: {error}");
+                None
+            }
+        }
     }
 
     fn handle_platform_output(
@@ -415,15 +548,15 @@ impl EguiWindow {
         for command in &platform_output.commands {
             match command {
                 egui::output::OutputCommand::CopyText(text) => {
-                    // TODO: Set clipboard content
-                    // For now, just print to console as a placeholder
-                    println!("Clipboard copy text requested: {}", text);
+                    if let Some(clipboard) = self.clipboard.as_mut() {
+                        if let Err(error) = clipboard.set_text(text.clone()) {
+                            log::warn!("Felrax egui clipboard copy failed: {error}");
+                        }
+                    }
                 }
                 egui::output::OutputCommand::CopyImage(image) => {
-                    // TODO: Set clipboard image content
-                    // For now, just print to console as a placeholder
-                    println!(
-                        "Clipboard copy image requested: {}x{}",
+                    log::debug!(
+                        "Felrax egui clipboard image copy ignored: {}x{}",
                         image.width(),
                         image.height()
                     );
@@ -440,11 +573,7 @@ impl EguiWindow {
         }
 
         // Handle IME (Input Method Editor) positioning
-        if let Some(ime_pos) = platform_output.ime {
-            // TODO: Set IME position
-            // For now, just print to console as a placeholder
-            println!("IME position requested: {:?}", ime_pos);
-        }
+        if let Some(ime_pos) = platform_output.ime {}
 
         Ok(())
     }
@@ -514,11 +643,24 @@ fn translate_logical_key(key: &Key) -> Option<egui::Key> {
                     _ => None,
                 },
                 ' ' => Some(egui::Key::Space),
-                '\t' => Some(egui::Key::Tab),
-                '\n' | '\r' => Some(egui::Key::Enter),
-                '\x08' => Some(egui::Key::Backspace),
-                '\x7f' => Some(egui::Key::Delete),
-                '\x1b' => Some(egui::Key::Escape),
+                ':' => Some(egui::Key::Colon),
+                ',' => Some(egui::Key::Comma),
+                '\\' => Some(egui::Key::Backslash),
+                '/' => Some(egui::Key::Slash),
+                '|' => Some(egui::Key::Pipe),
+                '?' => Some(egui::Key::Questionmark),
+                '!' => Some(egui::Key::Exclamationmark),
+                '[' => Some(egui::Key::OpenBracket),
+                ']' => Some(egui::Key::CloseBracket),
+                '{' => Some(egui::Key::OpenCurlyBracket),
+                '}' => Some(egui::Key::CloseCurlyBracket),
+                '`' => Some(egui::Key::Backtick),
+                '-' => Some(egui::Key::Minus),
+                '.' => Some(egui::Key::Period),
+                '+' => Some(egui::Key::Plus),
+                '=' => Some(egui::Key::Equals),
+                ';' => Some(egui::Key::Semicolon),
+                '\'' => Some(egui::Key::Quote),
                 _ => None,
             }
         }
@@ -536,13 +678,64 @@ fn translate_physical_key(key: &KeyCode) -> Option<egui::Key> {
         KeyCode::Tab => Some(egui::Key::Tab),
         KeyCode::Backspace => Some(egui::Key::Backspace),
         KeyCode::Delete => Some(egui::Key::Delete),
-        KeyCode::Enter => Some(egui::Key::Enter),
+        KeyCode::Enter | KeyCode::NumpadEnter => Some(egui::Key::Enter),
         KeyCode::Space => Some(egui::Key::Space),
         KeyCode::Insert => Some(egui::Key::Insert),
         KeyCode::Home => Some(egui::Key::Home),
         KeyCode::End => Some(egui::Key::End),
         KeyCode::PageUp => Some(egui::Key::PageUp),
         KeyCode::PageDown => Some(egui::Key::PageDown),
+        KeyCode::Comma => Some(egui::Key::Comma),
+        KeyCode::Period => Some(egui::Key::Period),
+        KeyCode::Semicolon => Some(egui::Key::Semicolon),
+        KeyCode::Backslash => Some(egui::Key::Backslash),
+        KeyCode::Slash | KeyCode::NumpadDivide => Some(egui::Key::Slash),
+        KeyCode::BracketLeft => Some(egui::Key::OpenBracket),
+        KeyCode::BracketRight => Some(egui::Key::CloseBracket),
+        KeyCode::Backquote => Some(egui::Key::Backtick),
+        KeyCode::Quote => Some(egui::Key::Quote),
+        KeyCode::Cut => Some(egui::Key::Cut),
+        KeyCode::Copy => Some(egui::Key::Copy),
+        KeyCode::Paste => Some(egui::Key::Paste),
+        KeyCode::Minus | KeyCode::NumpadSubtract => Some(egui::Key::Minus),
+        KeyCode::NumpadAdd => Some(egui::Key::Plus),
+        KeyCode::Equal => Some(egui::Key::Equals),
+        KeyCode::Digit0 | KeyCode::Numpad0 => Some(egui::Key::Num0),
+        KeyCode::Digit1 | KeyCode::Numpad1 => Some(egui::Key::Num1),
+        KeyCode::Digit2 | KeyCode::Numpad2 => Some(egui::Key::Num2),
+        KeyCode::Digit3 | KeyCode::Numpad3 => Some(egui::Key::Num3),
+        KeyCode::Digit4 | KeyCode::Numpad4 => Some(egui::Key::Num4),
+        KeyCode::Digit5 | KeyCode::Numpad5 => Some(egui::Key::Num5),
+        KeyCode::Digit6 | KeyCode::Numpad6 => Some(egui::Key::Num6),
+        KeyCode::Digit7 | KeyCode::Numpad7 => Some(egui::Key::Num7),
+        KeyCode::Digit8 | KeyCode::Numpad8 => Some(egui::Key::Num8),
+        KeyCode::Digit9 | KeyCode::Numpad9 => Some(egui::Key::Num9),
+        KeyCode::KeyA => Some(egui::Key::A),
+        KeyCode::KeyB => Some(egui::Key::B),
+        KeyCode::KeyC => Some(egui::Key::C),
+        KeyCode::KeyD => Some(egui::Key::D),
+        KeyCode::KeyE => Some(egui::Key::E),
+        KeyCode::KeyF => Some(egui::Key::F),
+        KeyCode::KeyG => Some(egui::Key::G),
+        KeyCode::KeyH => Some(egui::Key::H),
+        KeyCode::KeyI => Some(egui::Key::I),
+        KeyCode::KeyJ => Some(egui::Key::J),
+        KeyCode::KeyK => Some(egui::Key::K),
+        KeyCode::KeyL => Some(egui::Key::L),
+        KeyCode::KeyM => Some(egui::Key::M),
+        KeyCode::KeyN => Some(egui::Key::N),
+        KeyCode::KeyO => Some(egui::Key::O),
+        KeyCode::KeyP => Some(egui::Key::P),
+        KeyCode::KeyQ => Some(egui::Key::Q),
+        KeyCode::KeyR => Some(egui::Key::R),
+        KeyCode::KeyS => Some(egui::Key::S),
+        KeyCode::KeyT => Some(egui::Key::T),
+        KeyCode::KeyU => Some(egui::Key::U),
+        KeyCode::KeyV => Some(egui::Key::V),
+        KeyCode::KeyW => Some(egui::Key::W),
+        KeyCode::KeyX => Some(egui::Key::X),
+        KeyCode::KeyY => Some(egui::Key::Y),
+        KeyCode::KeyZ => Some(egui::Key::Z),
         KeyCode::F1 => Some(egui::Key::F1),
         KeyCode::F2 => Some(egui::Key::F2),
         KeyCode::F3 => Some(egui::Key::F3),
@@ -557,6 +750,31 @@ fn translate_physical_key(key: &KeyCode) -> Option<egui::Key> {
         KeyCode::F12 => Some(egui::Key::F12),
         _ => None,
     }
+}
+
+fn is_printable(character: char) -> bool {
+    !character.is_ascii_control()
+        && !(''..='').contains(&character)
+        && !('󰀀'..='󿿽').contains(&character)
+        && !('􀀀'..='􏿽').contains(&character)
+}
+
+fn is_cut_command(modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    key == egui::Key::Cut
+        || (modifiers.command && key == egui::Key::X)
+        || (cfg!(target_os = "windows") && modifiers.shift && key == egui::Key::Delete)
+}
+
+fn is_copy_command(modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    key == egui::Key::Copy
+        || (modifiers.command && key == egui::Key::C)
+        || (cfg!(target_os = "windows") && modifiers.ctrl && key == egui::Key::Insert)
+}
+
+fn is_paste_command(modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    key == egui::Key::Paste
+        || (modifiers.command && key == egui::Key::V)
+        || (cfg!(target_os = "windows") && modifiers.shift && key == egui::Key::Insert)
 }
 
 fn egui_cursor_to_tauri_cursor(egui_cursor: egui::CursorIcon) -> CursorIcon {
@@ -592,26 +810,6 @@ fn egui_cursor_to_tauri_cursor(egui_cursor: egui::CursorIcon) -> CursorIcon {
 }
 
 pub trait AppHandleExt {
-    fn start_egui_for_window(
-        &self,
-        label: &str,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui)>,
-    ) -> Result<(), Error>;
-
-    fn start_egui_for_window_with_render_state(
-        &self,
-        label: &str,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
-    ) -> Result<(), Error>;
-
-    fn start_controlled_egui_for_window_with_render_state(
-        &self,
-        label: &str,
-        active: Arc<AtomicBool>,
-        pointer_passthrough_top: f32,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
-    ) -> Result<(), Error>;
-
     fn start_controlled_egui_for_window_with_render_state_and_init(
         &self,
         label: &str,
@@ -620,50 +818,11 @@ pub trait AppHandleExt {
         initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>>,
         ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
     ) -> Result<(), Error>;
+
+    fn request_egui_redraw(&self, label: &str) -> Result<(), Error>;
 }
 
 impl AppHandleExt for AppHandle {
-    fn start_egui_for_window(
-        &self,
-        label: &str,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui)>,
-    ) -> Result<(), Error> {
-        let mut ui_fn = ui_fn;
-        self.start_egui_for_window_with_render_state(
-            label,
-            Box::new(move |ctx, _render_state| ui_fn(ctx)),
-        )
-    }
-
-    fn start_egui_for_window_with_render_state(
-        &self,
-        label: &str,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
-    ) -> Result<(), Error> {
-        self.start_controlled_egui_for_window_with_render_state(
-            label,
-            Arc::new(AtomicBool::new(true)),
-            0.0,
-            ui_fn,
-        )
-    }
-
-    fn start_controlled_egui_for_window_with_render_state(
-        &self,
-        label: &str,
-        active: Arc<AtomicBool>,
-        pointer_passthrough_top: f32,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
-    ) -> Result<(), Error> {
-        self.start_controlled_egui_for_window_with_render_state_and_init(
-            label,
-            active,
-            pointer_passthrough_top,
-            None,
-            ui_fn,
-        )
-    }
-
     fn start_controlled_egui_for_window_with_render_state_and_init(
         &self,
         label: &str,
@@ -739,6 +898,7 @@ impl AppHandleExt for AppHandle {
             let render_state = renderer.render_state();
             initialize(&context, &render_state);
         }
+        let initial_active = active.load(Ordering::Acquire);
 
         // track in the plugin state
         let mut managed_windows = egui_windows
@@ -749,6 +909,7 @@ impl AppHandleExt for AppHandle {
             EguiWindow {
                 context,
                 renderer,
+                clipboard: arboard::Clipboard::new().ok(),
                 ui_fn,
                 size,
                 start_time: Instant::now(),
@@ -761,9 +922,30 @@ impl AppHandleExt for AppHandle {
                 initial_redraw_pending: true,
                 repaint_callback_set: false,
                 rendered_while_active: false,
+                last_active: initial_active,
+                redraw_requested_at: Some(Instant::now()),
+                last_frame_at: None,
             },
         );
 
+        Ok(())
+    }
+
+    fn request_egui_redraw(&self, label: &str) -> Result<(), Error> {
+        let egui_windows = self
+            .try_state::<EguiWindowMap>()
+            .ok_or(Error::msg("TauriPluginEgui is not initialized"))?;
+        let mut windows = egui_windows
+            .lock()
+            .map_err(|_| Error::msg("Felrax egui window state is poisoned"))?;
+        let window = windows
+            .get_mut(label)
+            .ok_or_else(|| Error::msg("No egui window found with the provided label."))?;
+        window.initial_redraw_pending = true;
+        if window.redraw_requested_at.is_none() {
+            window.redraw_requested_at = Some(Instant::now());
+        }
+        log::debug!("Felrax egui redraw requested label={label}");
         Ok(())
     }
 }

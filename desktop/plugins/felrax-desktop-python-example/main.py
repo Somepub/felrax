@@ -4,7 +4,7 @@ import os
 import time
 import uuid
 
-DLL_PATH = r"../../target/debug/felrax_plugin_sdk.dll"
+DLL_PATH = r"../../target/debug/felrax_desktop_sdk.dll"
 FELRAX_OK = 0
 FELRAX_NO_MSG = 1
 

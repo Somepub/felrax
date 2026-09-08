@@ -257,6 +257,21 @@ impl MapObjectInfoStore {
         }
     }
 
+    pub fn update_callsign(&mut self, uid: &str, callsign: &str) -> bool {
+        let Some(info) = self.entries.get_mut(uid) else {
+            return false;
+        };
+        let payload = match &mut info.payload {
+            MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => pli,
+            MapObjectPayload::Feature(_) => return false,
+        };
+        if payload.callsign == callsign {
+            return false;
+        }
+        payload.callsign = callsign.to_owned();
+        true
+    }
+
     pub fn upsert(&mut self, mut info: MapObjectInfo) {
         let object_id = info.object_id.clone();
         let is_point_overlay = matches!(

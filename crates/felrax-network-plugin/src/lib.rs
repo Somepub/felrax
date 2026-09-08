@@ -9,6 +9,16 @@ fn spawn_task(future: impl std::future::Future<Output = ()> + 'static) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+async fn wait_history_retry() {
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn wait_history_retry() {
+    gloo_timers::future::TimeoutFuture::new(1_000).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub trait RuntimeSink: Send + Sync + 'static {
     fn deliver(
         &self,
@@ -52,7 +62,7 @@ impl DeliverySource {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native_runtime {
-    use super::{DeliverySource, RuntimeSink, spawn_task};
+    use super::{DeliverySource, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
         proto::message::{Envelope, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient},
@@ -77,6 +87,10 @@ mod native_runtime {
             stream_generation: u64,
             result: Result<transport::HistorySync, String>,
         },
+        HistoryRetry {
+            host_generation: u64,
+            stream_generation: u64,
+        },
         HistoryProgress {
             host_generation: u64,
             stream_generation: u64,
@@ -92,6 +106,7 @@ mod native_runtime {
         synced: Option<(u64, u64)>,
         host_generation: u64,
         history_syncing: bool,
+        history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
         replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
     }
@@ -129,6 +144,7 @@ mod native_runtime {
                     synced: None,
                     host_generation: 0,
                     history_syncing: false,
+                    history_retry_pending: false,
                     pending_live: VecDeque::new(),
                     replay_cache: cache,
                 };
@@ -148,13 +164,18 @@ mod native_runtime {
                             );
                         }
                         Command::HostUnavailable => {
-                            state.host_available = false;
+                            if state.host_available {
+                                state.host_available = false;
+                                state.host_generation = state.host_generation.saturating_add(1);
+                                state.synced = None;
+                                state.history_syncing = false;
+                                state.history_retry_pending = false;
+                                state.pending_live.clear();
+                            }
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
-                            if is_discovery(&envelope) {
-                                sink.deliver(envelope, DeliverySource::Stream);
-                            } else if state.history_syncing {
+                            if state.history_syncing || state.history_retry_pending {
                                 state.pending_live.push_back(envelope);
                             } else {
                                 sink.deliver(envelope, DeliverySource::Stream);
@@ -174,10 +195,30 @@ mod native_runtime {
                         Command::StreamDisconnected(generation) => {
                             if state.stream_generation == generation {
                                 state.history_syncing = false;
-                                flush_live(&mut state, &sink);
+                                state.history_retry_pending = false;
+                                state.synced = None;
+                                state.pending_live.clear();
                             }
                             sink.stream_disconnected(generation);
                         }
+                        Command::HistoryRetry {
+                            host_generation,
+                            stream_generation,
+                        } if state.host_available
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation
+                            && state.history_retry_pending =>
+                        {
+                            state.history_retry_pending = false;
+                            start_history_if_ready(
+                                &mut state,
+                                &address,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::HistoryRetry { .. } => {}
                         Command::HistoryComplete {
                             host_generation,
                             stream_generation,
@@ -190,29 +231,14 @@ mod native_runtime {
                                 || state.stream_generation != stream_generation
                             {
                                 log::info!(
-                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={}); restarting",
+                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={})",
                                     state.host_generation,
                                     state.stream_generation
-                                );
-                                state.history_syncing = false;
-                                state.synced = None;
-                                sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
-                                flush_live(&mut state, &sink);
-                                start_history_if_ready(
-                                    &mut state,
-                                    &address,
-                                    &replay_cache_store,
-                                    &sink,
-                                    &actor_commands,
                                 );
                                 continue;
                             }
                             match result {
                                 Ok(sync) => {
-                                    if let Some(store) = &replay_cache_store {
-                                        store.save(&sync.cache);
-                                    }
-                                    state.replay_cache = Some(sync.cache);
                                     for envelope in sync.cached_replay {
                                         sink.deliver(envelope, DeliverySource::Cache);
                                     }
@@ -223,6 +249,10 @@ mod native_runtime {
                                         replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
+                                    if let Some(store) = &replay_cache_store {
+                                        store.save(&sync.cache);
+                                    }
+                                    state.replay_cache = Some(sync.cache);
                                     log::info!(
                                         "network history sync complete: {} message(s)",
                                         sync.scanned
@@ -231,9 +261,21 @@ mod native_runtime {
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
                                     sink.deliver(
-                                        replay_status(false, 0, 0),
+                                        replay_status(true, 0, 0),
                                         DeliverySource::Control,
                                     );
+                                    state.history_syncing = false;
+                                    state.history_retry_pending = true;
+                                    state.synced = None;
+                                    let retry_commands = actor_commands.clone();
+                                    spawn_task(async move {
+                                        wait_history_retry().await;
+                                        let _ = retry_commands.send(Command::HistoryRetry {
+                                            host_generation,
+                                            stream_generation,
+                                        });
+                                    });
+                                    continue;
                                 }
                             }
                             state.history_syncing = false;
@@ -295,6 +337,7 @@ mod native_runtime {
         }
         state.synced = Some(pair);
         state.history_syncing = true;
+        state.history_retry_pending = false;
         sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
         let address = address.to_owned();
@@ -328,10 +371,6 @@ mod native_runtime {
         }
     }
 
-    fn is_discovery(envelope: &Envelope) -> bool {
-        matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_)))
-    }
-
     fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
@@ -344,22 +383,6 @@ mod native_runtime {
             })),
         }
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn discovery_bypasses_history_buffering() {
-            let envelope = Envelope {
-                version: Version::Version1 as i32,
-                transport_uid: vec![1; 16],
-                group_id: vec![0; 16],
-                body: Some(envelope::Body::Discovery(Default::default())),
-            };
-            assert!(is_discovery(&envelope));
-        }
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -367,7 +390,7 @@ pub use native_runtime::NetworkRuntime;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_runtime {
-    use super::{DeliverySource, RuntimeSink, spawn_task};
+    use super::{DeliverySource, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
         proto::message::{Envelope, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient},
@@ -394,6 +417,10 @@ mod wasm_runtime {
             stream_generation: u64,
             result: Result<transport::HistorySync, String>,
         },
+        HistoryRetry {
+            host_generation: u64,
+            stream_generation: u64,
+        },
         HistoryProgress {
             host_generation: u64,
             stream_generation: u64,
@@ -409,6 +436,7 @@ mod wasm_runtime {
         synced: Option<(u64, u64)>,
         host_generation: u64,
         history_syncing: bool,
+        history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
         replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
     }
@@ -430,6 +458,7 @@ mod wasm_runtime {
                     synced: None,
                     host_generation: 0,
                     history_syncing: false,
+                    history_retry_pending: false,
                     pending_live: VecDeque::new(),
                     replay_cache: cache,
                 };
@@ -449,13 +478,18 @@ mod wasm_runtime {
                             );
                         }
                         Command::HostUnavailable => {
-                            state.host_available = false;
+                            if state.host_available {
+                                state.host_available = false;
+                                state.host_generation = state.host_generation.saturating_add(1);
+                                state.synced = None;
+                                state.history_syncing = false;
+                                state.history_retry_pending = false;
+                                state.pending_live.clear();
+                            }
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
-                            if is_discovery(&envelope) {
-                                sink.deliver(envelope, DeliverySource::Stream);
-                            } else if state.history_syncing {
+                            if state.history_syncing || state.history_retry_pending {
                                 state.pending_live.push_back(envelope);
                             } else {
                                 sink.deliver(envelope, DeliverySource::Stream);
@@ -475,10 +509,30 @@ mod wasm_runtime {
                         Command::StreamDisconnected(generation) => {
                             if state.stream_generation == generation {
                                 state.history_syncing = false;
-                                flush_live(&mut state, &sink);
+                                state.history_retry_pending = false;
+                                state.synced = None;
+                                state.pending_live.clear();
                             }
                             sink.stream_disconnected(generation);
                         }
+                        Command::HistoryRetry {
+                            host_generation,
+                            stream_generation,
+                        } if state.host_available
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation
+                            && state.history_retry_pending =>
+                        {
+                            state.history_retry_pending = false;
+                            start_history_if_ready(
+                                &mut state,
+                                &transport,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::HistoryRetry { .. } => {}
                         Command::HistoryComplete {
                             host_generation,
                             stream_generation,
@@ -491,29 +545,14 @@ mod wasm_runtime {
                                 || state.stream_generation != stream_generation
                             {
                                 log::info!(
-                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={}); restarting",
+                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={})",
                                     state.host_generation,
                                     state.stream_generation
-                                );
-                                state.history_syncing = false;
-                                state.synced = None;
-                                sink.deliver(replay_status(false, 0, 0), DeliverySource::Control);
-                                flush_live(&mut state, &sink);
-                                start_history_if_ready(
-                                    &mut state,
-                                    &transport,
-                                    &replay_cache_store,
-                                    &sink,
-                                    &actor_commands,
                                 );
                                 continue;
                             }
                             match result {
                                 Ok(sync) => {
-                                    if let Some(store) = &replay_cache_store {
-                                        store.save(&sync.cache);
-                                    }
-                                    state.replay_cache = Some(sync.cache);
                                     for envelope in sync.cached_replay {
                                         sink.deliver(envelope, DeliverySource::Cache);
                                     }
@@ -524,6 +563,10 @@ mod wasm_runtime {
                                         replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
+                                    if let Some(store) = &replay_cache_store {
+                                        store.save(&sync.cache);
+                                    }
+                                    state.replay_cache = Some(sync.cache);
                                     log::info!(
                                         "network history sync complete: {} message(s)",
                                         sync.scanned
@@ -532,9 +575,21 @@ mod wasm_runtime {
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
                                     sink.deliver(
-                                        replay_status(false, 0, 0),
+                                        replay_status(true, 0, 0),
                                         DeliverySource::Control,
                                     );
+                                    state.history_syncing = false;
+                                    state.history_retry_pending = true;
+                                    state.synced = None;
+                                    let retry_commands = actor_commands.clone();
+                                    spawn_task(async move {
+                                        wait_history_retry().await;
+                                        let _ = retry_commands.send(Command::HistoryRetry {
+                                            host_generation,
+                                            stream_generation,
+                                        });
+                                    });
+                                    continue;
                                 }
                             }
                             state.history_syncing = false;
@@ -610,6 +665,7 @@ mod wasm_runtime {
         }
         state.synced = Some(pair);
         state.history_syncing = true;
+        state.history_retry_pending = false;
         sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
         let commands = commands.clone();
@@ -641,10 +697,6 @@ mod wasm_runtime {
         while let Some(envelope) = state.pending_live.pop_front() {
             sink.deliver(envelope, DeliverySource::Stream);
         }
-    }
-
-    fn is_discovery(envelope: &Envelope) -> bool {
-        matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_)))
     }
 
     fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {

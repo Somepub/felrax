@@ -50,6 +50,15 @@ pub struct PliTickResult {
     pub removed: Vec<String>,
 }
 
+pub(crate) fn display_callsign(callsign: &str, uid: &str) -> String {
+    let callsign = callsign.trim();
+    if callsign.is_empty() {
+        uid.chars().take(8).collect()
+    } else {
+        callsign.to_owned()
+    }
+}
+
 impl PliTickResult {
     pub fn empty() -> Self {
         Self {
@@ -101,6 +110,17 @@ impl PliState {
         if let Some(entry) = self.entries.get_mut(uid) {
             entry.received_at = received_at;
         }
+    }
+
+    pub fn update_callsign(&mut self, uid: &str, callsign: &str) -> bool {
+        let Some(entry) = self.entries.get_mut(uid) else {
+            return false;
+        };
+        if entry.callsign == callsign {
+            return false;
+        }
+        entry.callsign = callsign.to_owned();
+        true
     }
 
     pub fn upsert_location(&mut self, update: &PliLocationUpdate) -> PliRecord {

@@ -103,7 +103,7 @@ impl FelraxUi {
             }
             MarkerMode::PhosphorIcon => {
                 let color = meta.style.color.gamma_multiply(0.65);
-                let icon_size = MapSymbolSize::FeatureMilSymbol.points() * 1.25;
+                let icon_size = MapSymbolSize::FeaturePhosphorIcon.points();
                 paint_named_phosphor_icon(
                     ui,
                     pointer,

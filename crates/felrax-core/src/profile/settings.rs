@@ -267,6 +267,9 @@ pub struct Settings {
     #[serde(default)]
     pub show_map_grid: bool,
 
+    #[serde(default)]
+    pub hide_overlapping_map_objects: bool,
+
     #[serde(default = "default_true")]
     pub show_favorites: bool,
 
@@ -308,6 +311,7 @@ impl Default for Settings {
             show_info_overlay: true,
             show_scale_bar: true,
             show_map_grid: false,
+            hide_overlapping_map_objects: false,
             show_favorites: true,
             show_fps_widget: false,
             confirm_map_object_delete: true,

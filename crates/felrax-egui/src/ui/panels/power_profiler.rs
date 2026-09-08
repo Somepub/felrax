@@ -1053,7 +1053,8 @@ fn calibration_estimate(snapshot: &ProfilerSnapshot) -> f32 {
         felrax_core::platform::gps::LocationProviderKind::AndroidNetwork => 0.55,
         felrax_core::platform::gps::LocationProviderKind::WindowsLocation
         | felrax_core::platform::gps::LocationProviderKind::LinuxGpsd
-        | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi => 0.55,
+        | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi
+        | felrax_core::platform::gps::LocationProviderKind::NetworkLocation => 0.55,
         felrax_core::platform::gps::LocationProviderKind::Browser => 0.4,
         _ => 0.3,
     };

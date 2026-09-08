@@ -330,7 +330,11 @@ impl FavoritesWidget {
 
     fn accept_map_drop(ui: &mut Ui) -> Option<(AddMapAction, galileo_types::cartesian::Point2)> {
         let map_rect = ui.max_rect();
-        let response = ui.interact(map_rect, Id::new("smart_sidebar_map_drop"), Sense::hover());
+        let response = ui.interact(
+            map_rect,
+            ui.id().with("smart_sidebar_map_drop"),
+            Sense::hover(),
+        );
 
         let action = if let Some(action) = response.dnd_release_payload::<AddMapAction>() {
             (*action).clone()

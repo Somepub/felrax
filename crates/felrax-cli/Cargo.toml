@@ -9,7 +9,7 @@ name = "felrax"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 felrax-core = { workspace = true }
 serde_json = { workspace = true }
 semver = "1.0"

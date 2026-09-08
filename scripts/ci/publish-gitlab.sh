@@ -63,16 +63,6 @@ upload_generic "felrax-desktop-sdk" \
     "${linux_dir}/full/felrax_sdk.h" \
     "felrax_sdk.h"
 
-upload_generic "felrax-plugin-sdk" \
-    "${linux_dir}/plugin/libfelrax_plugin_sdk.so" \
-    "felrax-plugin-sdk-linux-x86_64.so"
-upload_generic "felrax-plugin-sdk" \
-    "${windows_dir}/plugin/felrax_plugin_sdk.dll" \
-    "felrax-plugin-sdk-windows-x86_64.dll"
-upload_generic "felrax-plugin-sdk" \
-    "${linux_dir}/plugin/felrax_plugin_sdk.h" \
-    "felrax_plugin_sdk.h"
-
 for import_library in \
     "${windows_dir}/full/felrax_desktop_sdk.dll.lib" \
     "${windows_dir}/full/felrax_desktop_sdk.lib"; do
@@ -80,17 +70,6 @@ for import_library in \
         upload_generic "felrax-desktop-sdk" \
             "${import_library}" \
             "felrax-desktop-sdk-windows-x86_64.lib"
-        break
-    fi
-done
-
-for import_library in \
-    "${windows_dir}/plugin/felrax_plugin_sdk.dll.lib" \
-    "${windows_dir}/plugin/felrax_plugin_sdk.lib"; do
-    if [[ -f "${import_library}" ]]; then
-        upload_generic "felrax-plugin-sdk" \
-            "${import_library}" \
-            "felrax-plugin-sdk-windows-x86_64.lib"
         break
     fi
 done

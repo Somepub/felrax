@@ -181,7 +181,12 @@ impl FelraxUi {
                     }
                 }
                 _ => {
-                    let size = MapSymbolSize::FeatureMilSymbol.points() * 1.5;
+                    let size = match action {
+                        AddMapAction::PhosphorIconPreset { .. } => {
+                            MapSymbolSize::FeaturePhosphorIcon.points()
+                        }
+                        _ => MapSymbolSize::FeatureMilSymbol.points() * 1.5,
+                    };
                     paint_add_map_action_preview(
                         ui,
                         Rect::from_center_size(center, Vec2::splat(size)),

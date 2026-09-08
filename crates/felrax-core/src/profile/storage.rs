@@ -294,6 +294,8 @@ impl ProfileStore {
             .flatten();
         let (result, profile_update) = {
             let mut profile = self.profile.write();
+            let previous_callsign = profile.identity.callsign.clone();
+            let identity_device_id = profile.identity.device_id().to_owned();
             let before = hosted_command_tx.as_ref().map(|_| {
                 (
                     profile.identity.callsign.clone(),
@@ -302,6 +304,14 @@ impl ProfileStore {
                 )
             });
             let result = f(&mut profile);
+            if previous_callsign != profile.identity.callsign {
+                let callsign = profile.identity.callsign.clone();
+                for group in profile.groups.entries.values_mut() {
+                    if let Some(member) = group.members.get_mut(&identity_device_id) {
+                        member.display_name.clone_from(&callsign);
+                    }
+                }
+            }
             let profile_update = before.and_then(|before| {
                 let after = (
                     profile.identity.callsign.clone(),

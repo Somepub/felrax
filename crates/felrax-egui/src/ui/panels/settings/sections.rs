@@ -1,5 +1,5 @@
 use super::*;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "android")]
 use crate::ui::components::InputWidth;
 
 impl SettingsPanel {
@@ -69,6 +69,12 @@ impl SettingsPanel {
                         )
                     {
                         profile.identity.callsign = trimmed.clone();
+                        let own_uid = profile.identity.uid.clone();
+                        for group in profile.groups.entries.values_mut() {
+                            if let Some(member) = group.members.get_mut(&own_uid) {
+                                member.display_name.clone_from(&trimmed);
+                            }
+                        }
                         callsign_saved = true;
                     }
 
@@ -257,18 +263,30 @@ impl SettingsPanel {
                 #[cfg(target_os = "linux")]
                 if matches!(
                     profile.settings.location_mode,
-                    LocationMode::Auto | LocationMode::Native | LocationMode::Gnss
+                    LocationMode::Native | LocationMode::Gnss
                 ) {
-                    ComponentInputs::select_row(ui, theme, "GPSD address", |ui| {
-                        changed |= ComponentInputs::text_input(
-                            ui,
-                            theme,
-                            TextInputSpec::text("settings.gpsd_address", "127.0.0.1:2947")
-                                .width(InputWidth::Exact(180.0))
-                                .max_chars(128),
-                            &mut profile.settings.linux_gpsd_address,
-                        );
-                    });
+                    changed |= location_endpoint_field(
+                        ui,
+                        theme,
+                        "GPSD address",
+                        "Host and port of the GPSD daemon",
+                        TextInputSpec::text("settings.gpsd_address", "127.0.0.1:2947")
+                            .prefix("tcp://")
+                            .max_chars(128),
+                        &mut profile.settings.linux_gpsd_address,
+                    );
+                }
+
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                if profile.settings.location_mode == LocationMode::Network {
+                    changed |= location_endpoint_field(
+                        ui,
+                        theme,
+                        "Network location API",
+                        "Endpoint that resolves Wi-Fi and cellular position",
+                        TextInputSpec::text("settings.location_api", "https://…").max_chars(512),
+                        &mut profile.settings.linux_location_api_url,
+                    );
                 }
 
                 ui.add_space(S4);
@@ -379,6 +397,7 @@ impl SettingsPanel {
                     profile.settings.show_info_overlay,
                     profile.settings.show_scale_bar,
                     profile.settings.show_map_grid,
+                    profile.settings.hide_overlapping_map_objects,
                     profile.settings.show_favorites,
                     profile.settings.show_fps_widget,
                     profile.settings.confirm_map_object_delete,
@@ -424,6 +443,14 @@ impl SettingsPanel {
                     "Grid lines",
                     "Overlay a coordinate reference grid",
                     &mut profile.settings.show_map_grid,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Hide overlapping objects",
+                    "Hide ordinary map objects behind priority markers",
+                    &mut profile.settings.hide_overlapping_map_objects,
                 );
                 ui.add_space(S8);
                 changed |= setting_toggle_card(
@@ -599,6 +626,7 @@ impl SettingsPanel {
             self.apply_location_settings(&location_settings);
 
             self.profile_store.save();
+            self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
             return (location_settings.tile_cache_limit != previous_tile_cache_limit)
                 .then_some(location_settings.tile_cache_limit);
         }
@@ -842,7 +870,7 @@ fn manual_location_card(
     let override_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 48.0), rect.max);
     let select = ui.interact(
         select_rect,
-        ui.make_persistent_id("settings_manual_location_select"),
+        ui.id().with("settings_manual_location_select"),
         if enabled {
             Sense::click()
         } else {
@@ -851,7 +879,7 @@ fn manual_location_card(
     );
     let override_response = ui.interact(
         override_rect,
-        ui.make_persistent_id("settings_manual_location_override"),
+        ui.id().with("settings_manual_location_override"),
         if enabled {
             Sense::click()
         } else {
@@ -978,6 +1006,22 @@ fn manual_resume_mode(mode: LocationMode) -> LocationMode {
         LocationMode::Manual => LocationMode::Auto,
         mode => mode,
     }
+}
+
+fn location_endpoint_field(
+    ui: &mut Ui,
+    theme: UiTheme,
+    label: &str,
+    description: &str,
+    spec: TextInputSpec,
+    value: &mut String,
+) -> bool {
+    ui.label(RichText::new(label).size(FS).color(theme.text_muted));
+    ui.add_space(S6);
+    let changed = ComponentInputs::text_input(ui, theme, spec, value);
+    ui.add_space(S4);
+    ui.label(RichText::new(description).size(F9).color(theme.text_muted));
+    changed
 }
 
 fn location_option_card(
@@ -1195,7 +1239,7 @@ fn location_status_matches(mode: LocationMode, provider: LocationProviderKind) -
         ),
         LocationMode::Network => matches!(
             provider,
-            LocationProviderKind::AndroidNetwork | LocationProviderKind::LinuxLocationApi
+            LocationProviderKind::AndroidNetwork | LocationProviderKind::NetworkLocation
         ),
         LocationMode::WebNetwork => provider == LocationProviderKind::Browser,
         LocationMode::Manual => provider == LocationProviderKind::Unknown,

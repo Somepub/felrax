@@ -228,7 +228,7 @@ impl FeatureToolsPanel {
                     let rect = Rect::from_min_size(ui.min_rect().min, screen.size());
                     ui.interact(
                         rect,
-                        Id::new("feature_tools_picker_block_map"),
+                        ui.id().with("feature_tools_picker_block_map"),
                         Sense::click(),
                     );
                 });

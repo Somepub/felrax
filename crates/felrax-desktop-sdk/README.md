@@ -14,15 +14,9 @@ The full library supports both integration directions:
 - `felrax_runtime_*` embeds and owns a Felrax runtime inside a third-party desktop application.
 - `felrax_client_*` and `felrax_plugin_*` connect an external native plugin to a running Felrax host.
 
-Plugins that do not embed the runtime should use the plugin-only product:
-
-```text
-felrax build desktop --release --plugin
-```
-
-It produces `felrax_plugin_sdk.dll`, `libfelrax_plugin_sdk.so`, or
-`libfelrax_plugin_sdk.dylib` with `felrax_plugin_sdk.h`. The default full SDK build does not build
-the WebView canvas; request it explicitly with `--webview`.
+The plugin API is included in this SDK. Plugins that do not embed the runtime link this same
+library and use the plugin declarations in `include/felrax_sdk.h`. The default SDK build does not
+build the WebView canvas; request it explicitly with `--webview`.
 
 The Tauri WebView example links this library through the C ABI at build time. Its `build.rs`
 stages the platform library and import library, while `felrax start --webview` builds the SDK

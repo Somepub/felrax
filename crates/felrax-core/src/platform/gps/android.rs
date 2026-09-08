@@ -7,7 +7,7 @@ use crate::{
 };
 use parking_lot::Mutex;
 use std::{
-    sync::{mpsc, Arc},
+    sync::{Arc, mpsc},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -162,9 +162,9 @@ mod android_gps {
         gps::{GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus},
     };
     use jni::{
+        JNIEnv,
         objects::{JClass, JValue},
         sys::{jdouble, jlong},
-        JNIEnv,
     };
     pub fn start_location_updates() -> Result<(), String> {
         platform::jni::with_context(|env, context| {

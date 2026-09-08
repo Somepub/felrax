@@ -55,7 +55,7 @@ pub(super) fn show_members_view(
     );
     let group_name_response = ui.interact(
         group_name_rect,
-        Id::new(("member_group_name", group.id)),
+        ui.id().with(("member_group_name", group.id)),
         Sense::hover(),
     );
     let display_group_name = felrax_core::text::ellipsize(
@@ -409,7 +409,7 @@ pub(super) fn member_row(
     );
     let name_response = ui.interact(
         name_rect,
-        Id::new(("member_name", device_id)),
+        ui.id().with(("member_name", device_id)),
         Sense::hover(),
     );
     let display_member_name = felrax_core::text::ellipsize(
@@ -469,7 +469,7 @@ pub(super) fn member_row(
         );
         let retry_response = ui.interact(
             retry_rect,
-            Id::new(("member_retry_invite", device_id)),
+            ui.id().with(("member_retry_invite", device_id)),
             Sense::click(),
         );
         let retry_fill = if retry_response.hovered() {
@@ -510,7 +510,7 @@ pub(super) fn member_row(
         );
         let trash_response = ui.interact(
             trash_rect,
-            Id::new(("member_remove", device_id)),
+            ui.id().with(("member_remove", device_id)),
             Sense::click(),
         );
         let t_fill = if trash_response.hovered() {
@@ -583,13 +583,14 @@ pub(super) fn discovered_device_row(
 
     let name_response = ui.interact(
         name_rect,
-        Id::new(("discovered_device_name", &device.device_id)),
+        ui.id().with(("discovered_device_name", &device.device_id)),
         Sense::click(),
     );
     ComponentDisplay::hover_or_tap_tooltip(
         ui,
         &name_response,
-        Id::new(("discovered_device_name_tooltip", &device.device_id)),
+        ui.id()
+            .with(("discovered_device_name_tooltip", &device.device_id)),
         &device.display_name,
     );
     let btn_response = ComponentButtons::button_response(
@@ -597,7 +598,7 @@ pub(super) fn discovered_device_row(
         button_rect,
         theme,
         "Invite",
-        Id::new(("device_invite", &device.device_id)),
+        ui.id().with(("device_invite", &device.device_id)),
         ButtonVariant::Secondary,
         ButtonContent::IconLeading(UiIcon::UserPlus),
         true,
@@ -672,7 +673,7 @@ pub(super) fn selectable_discovered_device_row(
     ComponentDisplay::hover_or_tap_tooltip(
         ui,
         &response,
-        Id::new(("new_group_device_name", &device.device_id)),
+        ui.id().with(("new_group_device_name", &device.device_id)),
         &device.display_name,
     );
 
@@ -681,7 +682,7 @@ pub(super) fn selectable_discovered_device_row(
         button_rect,
         theme,
         if selected { "Added" } else { "Add" },
-        Id::new(("new_group_device_add", &device.device_id)),
+        ui.id().with(("new_group_device_add", &device.device_id)),
         if selected {
             ButtonVariant::Selected
         } else {

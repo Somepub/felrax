@@ -144,6 +144,8 @@ impl PluginHost {
             log::warn!("Unable to apply hosted location settings: {error}");
         }
         self.refresh_ui_profile();
+        self.dispatcher
+            .dispatch(super::DispatcherEvent::ProfileChanged);
         if location_source_changed {
             self.refresh_location_status();
         }

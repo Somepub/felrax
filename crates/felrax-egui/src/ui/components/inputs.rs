@@ -1,12 +1,12 @@
-use super::tokens::*;
 use super::UiTheme;
+use super::tokens::*;
 use eframe::egui::{
-    pos2, vec2, Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke,
-    TextEdit, TextStyle, Ui,
+    Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit,
+    TextStyle, Ui, pos2, vec2,
 };
 
 #[cfg(target_os = "android")]
-use crate::ui::platform::keyboard::{keyboard_host, KeyboardState};
+use crate::ui::platform::keyboard::{KeyboardState, keyboard_host};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
@@ -35,6 +35,7 @@ pub struct TextInputSpec {
     pub width: InputWidth,
     pub kind: InputKind,
     pub hint: &'static str,
+    pub prefix: Option<&'static str>,
     pub max_chars: Option<usize>,
 }
 
@@ -45,6 +46,7 @@ impl TextInputSpec {
             width: InputWidth::Fill,
             kind: InputKind::Text,
             hint,
+            prefix: None,
             max_chars: None,
         }
     }
@@ -55,8 +57,14 @@ impl TextInputSpec {
             width,
             kind: InputKind::Password,
             hint,
+            prefix: None,
             max_chars: None,
         }
+    }
+
+    pub fn prefix(mut self, prefix: &'static str) -> Self {
+        self.prefix = Some(prefix);
+        self
     }
 
     pub fn width(mut self, width: InputWidth) -> Self {
@@ -112,6 +120,7 @@ impl ComponentInputs {
                 width: InputWidth::Fill,
                 kind: InputKind::Text,
                 hint: "Message...",
+                prefix: None,
                 max_chars: None,
             },
             value,
@@ -359,6 +368,10 @@ impl ComponentInputs {
         let mut edit = TextEdit::singleline(value)
             .hint_text(RichText::new(spec.hint).color(theme.text_muted))
             .text_color(theme.text);
+
+        if let Some(prefix) = spec.prefix {
+            edit = edit.prefix(RichText::new(prefix).color(theme.text_muted));
+        }
 
         match spec.kind {
             InputKind::Text => {

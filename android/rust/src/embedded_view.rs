@@ -1,20 +1,20 @@
 use super::{android_state, create_handlers};
 use eframe::egui;
-use egui_wgpu::{wgpu, RenderState, RendererOptions, ScreenDescriptor};
+use egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, wgpu};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
+    JNIEnv,
     objects::{GlobalRef, JObject, JString},
     sys::jint,
-    JNIEnv,
 };
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
     ffi::c_void,
     path::PathBuf,
     ptr::NonNull,
-    sync::{mpsc, Arc},
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -70,6 +70,15 @@ impl Drop for NativeWindow {
 }
 
 impl SurfaceRenderer {
+    fn synchronize(&self) {
+        if let Err(error) = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        }) {
+            log::error!("Unable to synchronize embedded Felrax map GPU: {error}");
+        }
+    }
+
     fn create_surface(
         instance: &wgpu::Instance,
         window: usize,
@@ -188,6 +197,7 @@ impl SurfaceRenderer {
     }
 
     fn resize(&mut self, width: u32, height: u32) {
+        self.synchronize();
         self.config.width = width.max(1);
         self.config.height = height.max(1);
         if let Some(surface) = &self.surface {
@@ -196,6 +206,7 @@ impl SurfaceRenderer {
     }
 
     fn attach_surface(&mut self, window: usize) -> Result<(), String> {
+        self.synchronize();
         let native_window = NativeWindow(window);
         let surface = Self::create_surface(&self._instance, window)?;
         let capabilities = surface.get_capabilities(&self.render_state.adapter);
@@ -251,6 +262,7 @@ impl SurfaceRenderer {
     }
 
     fn detach_surface(&mut self) {
+        self.synchronize();
         self.surface = None;
         self._window = None;
     }
@@ -260,6 +272,7 @@ impl SurfaceRenderer {
     }
 
     fn render(&mut self, context: &egui::Context, output: &egui::FullOutput) {
+        self.synchronize();
         let Some(surface) = &self.surface else { return };
         let paint_jobs = context.tessellate(output.shapes.clone(), output.pixels_per_point);
         for (id, delta) in &output.textures_delta.set {
@@ -337,9 +350,7 @@ impl SurfaceRenderer {
         }
         self.queue.submit(std::iter::once(encoder.finish()));
         texture.present();
-        if let Err(error) = self.device.poll(wgpu::PollType::Poll) {
-            log::error!("Unable to poll embedded Felrax map GPU: {error}");
-        }
+        self.synchronize();
         if self.presented_frames == 0 {
             log::info!(
                 "Embedded Felrax map presented first frame: size={}x{} paint_jobs={} textures={}",
@@ -485,6 +496,7 @@ fn run_view(
         }
         if let (Some(renderer), Some(ui)) = (renderer.as_mut(), ui.as_mut()) {
             if renderer.has_surface() {
+                renderer.synchronize();
                 let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
                 renderer.render(&ui.context, &output);
             }

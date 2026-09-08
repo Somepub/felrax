@@ -4,7 +4,7 @@ use crate::ui::components::tokens::{FM, FS};
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, UiIcon, UiTheme,
 };
-use eframe::egui::{Align2, Area, Color32, Frame, Id, Order, Pos2, RichText, Sense, Stroke, Ui};
+use eframe::egui::{Align2, Area, Color32, Frame, Order, Pos2, RichText, Sense, Stroke, Ui};
 use std::collections::{HashSet, VecDeque};
 
 const DEFAULT_TOAST_SECONDS: f32 = 1.2;
@@ -144,7 +144,7 @@ impl Toasts {
             let palette = toast_palette(active.toast.kind);
             let action = active.toast.action.clone();
             let mut action_clicked = None;
-            let response = Area::new(Id::new("felrax_toast").with(active.toast.key()))
+            let response = Area::new(ui.id().with(("felrax_toast", active.toast.key())))
                 .anchor(self.anchor, offset.to_vec2())
                 .order(Order::Tooltip)
                 .interactable(true)
@@ -173,7 +173,7 @@ impl Toasts {
                                         ui,
                                         UiTheme::tactical_dark(),
                                         &action.label,
-                                        Id::new("felrax_toast_action").with(active.toast.key()),
+                                        ui.id().with(("felrax_toast_action", active.toast.key())),
                                         ButtonVariant::Secondary,
                                         ButtonContent::IconLeading(UiIcon::CaretRight),
                                         ButtonSize::Tiny,

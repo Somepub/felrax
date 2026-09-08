@@ -592,7 +592,7 @@ impl NetworkMonitorPanel {
             .map(|event| event.envelope_bytes as u64)
             .sum::<u64>();
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
-        let response = ui.interact(rect, ui.id().with("history_burst"), Sense::click());
+        let response = ui.interact(rect, ui.id().with(("history_burst", id)), Sense::click());
         paint_card(ui, rect, theme, response.hovered(), open);
         paint_icon_box(
             ui,
@@ -773,7 +773,11 @@ fn show_event_row(
 ) -> bool {
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), EVENT_ROW_HEIGHT), Sense::hover());
-    let response = ui.interact(rect, ui.id().with("network_event"), Sense::click());
+    let response = ui.interact(
+        rect,
+        ui.id().with(("network_event", event.sequence)),
+        Sense::click(),
+    );
     paint_card(ui, rect, theme, response.hovered(), selected);
     let direction_color = if matches!(event.status, NetworkEventStatus::Discarded { .. }) {
         theme.danger
