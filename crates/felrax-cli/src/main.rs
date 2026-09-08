@@ -678,7 +678,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         match options[index].as_str() {
             "--release" => release = true,
             "--debug" => release = false,
-            "--plugin" => product = "plugin",
+            "--plugin" => product = "full",
             "--full" => product = "full",
             "--webview" => build_webview = true,
             "--no-canvas" => build_webview = false,
@@ -701,9 +701,6 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         index += 1;
     }
 
-    if product == "plugin" && build_webview {
-        bail!("--webview is only available with the full Desktop SDK");
-    }
     if build_webview {
         build_wasm(workspace, &[])?;
     }
@@ -718,12 +715,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     } else {
         cargo.arg("build");
     }
-    let package = if product == "plugin" {
-        "felrax-plugin-sdk"
-    } else {
-        "felrax-desktop-sdk"
-    };
-    cargo.args(["-p", package]);
+    cargo.args(["-p", "felrax-desktop-sdk"]);
     if release {
         cargo.arg("--release");
     }
@@ -731,22 +723,11 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         cargo.args(["--target", target]);
     }
     cargo.current_dir(workspace);
-    run_step(
-        if product == "plugin" {
-            "Building Felrax Desktop Plugin SDK"
-        } else {
-            "Building Felrax Desktop Full SDK"
-        },
-        &mut cargo,
-    )?;
+    run_step("Building Felrax Desktop SDK", &mut cargo)?;
 
     let profile = if release { "release" } else { "debug" };
     let target_name = target.as_deref().unwrap_or(env::consts::ARCH);
-    let library_stem = if product == "plugin" {
-        "felrax_plugin_sdk"
-    } else {
-        "felrax_desktop_sdk"
-    };
+    let library_stem = "felrax_desktop_sdk";
     let filename = if target_name.contains("windows") || (target.is_none() && cfg!(windows)) {
         format!("{library_stem}.dll")
     } else if target_name.contains("apple") || (target.is_none() && cfg!(target_os = "macos")) {
@@ -767,17 +748,8 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         );
     }
 
-    let (header, header_name) = if product == "plugin" {
-        (
-            workspace.join("crates/felrax-plugin-sdk/include/felrax_plugin_sdk.h"),
-            "felrax_plugin_sdk.h",
-        )
-    } else {
-        (
-            workspace.join("crates/felrax-desktop-sdk/include/felrax_sdk.h"),
-            "felrax_sdk.h",
-        )
-    };
+    let header = workspace.join("crates/felrax-desktop-sdk/include/felrax_sdk.h");
+    let header_name = "felrax_sdk.h";
     if !header.is_file() {
         bail!("Felrax SDK header is missing at {}", header.display());
     }
@@ -1273,9 +1245,9 @@ fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
         );
     }
     run_step(
-        "Building the desktop Plugin SDK",
+        "Building the desktop SDK",
         Command::new("cargo")
-            .args(["build", "-p", "felrax-plugin-sdk"])
+            .args(["build", "-p", "felrax-desktop-sdk"])
             .current_dir(workspace),
     )?;
     run_step(
@@ -1301,8 +1273,8 @@ fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
             &target.join("felrax-desktop-network-plugin.exe"),
         )?;
         copy(
-            &debug.join("felrax_plugin_sdk.dll"),
-            &target.join("felrax_plugin_sdk.dll"),
+            &debug.join("felrax_desktop_sdk.dll"),
+            &target.join("felrax_desktop_sdk.dll"),
         )?;
     }
     #[cfg(target_os = "linux")]
@@ -1312,8 +1284,8 @@ fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
             &target.join("felrax-desktop-network-plugin"),
         )?;
         copy(
-            &debug.join("libfelrax_plugin_sdk.so"),
-            &target.join("libfelrax_plugin_sdk.so"),
+            &debug.join("libfelrax_desktop_sdk.so"),
+            &target.join("libfelrax_desktop_sdk.so"),
         )?;
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]

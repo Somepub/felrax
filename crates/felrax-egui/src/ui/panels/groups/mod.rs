@@ -662,6 +662,7 @@ impl GroupsPanel {
                 if let Some(action) = group_row(
                     ui,
                     theme,
+                    group.id,
                     &name,
                     group.protocol,
                     is_public,

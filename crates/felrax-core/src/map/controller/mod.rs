@@ -198,4 +198,68 @@ impl MapController {
     pub fn set_feature_forwarder(&mut self, forwarder: crossbeam_channel::Sender<FeatureInput>) {
         self.feature_forwarder = Some(forwarder);
     }
+
+    pub fn refresh_profile_identity(&mut self) -> ControllerResult {
+        let (own_uid, own_callsign, member_callsigns) = {
+            let profile = self.profile.read();
+            let member_callsigns = profile
+                .groups
+                .entries
+                .values()
+                .flat_map(|group| group.members.values())
+                .map(|member| (member.device_id.clone(), member.display_name.clone()))
+                .collect::<BTreeMap<_, _>>();
+            (
+                profile.identity.device_id().to_owned(),
+                profile.identity.callsign.clone(),
+                member_callsigns,
+            )
+        };
+        let updates = {
+            let state = self.map_state.read();
+            let objects = state.object_info.read();
+            objects
+                .all()
+                .filter_map(|info| {
+                    let uid = match &info.payload {
+                        MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => &pli.uid,
+                        MapObjectPayload::Feature(_) => return None,
+                    };
+                    let callsign = if uid == &own_uid {
+                        Some(own_callsign.clone())
+                    } else {
+                        member_callsigns.get(uid).cloned()
+                    }?;
+                    Some((uid.clone(), callsign))
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut changed = false;
+        {
+            let state = self.map_state.read();
+            let mut objects = state.object_info.write();
+            let mut pli = state.pli.write();
+            for (uid, callsign) in &updates {
+                changed |= objects.update_callsign(uid, callsign);
+                changed |= pli.update_callsign(uid, callsign);
+            }
+        }
+        {
+            let mut renderer = self.renderer.write();
+            for (uid, callsign) in &updates {
+                changed |= renderer.pli.set_callsign(uid, callsign);
+            }
+        }
+        if changed {
+            for (uid, _) in &updates {
+                self.persist_object(uid);
+            }
+        }
+
+        ControllerResult {
+            map_changed: changed,
+            ui_changed: changed,
+        }
+    }
 }

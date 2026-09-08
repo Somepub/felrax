@@ -11,7 +11,7 @@ mod ui_commands;
 #[cfg(not(test))]
 use crate::platform::gps::GpsOrigin;
 use crate::{
-    dispatcher::DispatcherHandle,
+    dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_discovery::discovery_packet::Body,
     group::{GroupId, GroupProtocol, GroupProtocolConfig, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
@@ -160,6 +160,18 @@ impl PluginHost {
         );
     }
 
+    pub fn register_trusted_plugin(
+        &self,
+        plugin_id: impl Into<String>,
+        capabilities: impl IntoIterator<Item = String>,
+    ) {
+        let capabilities = capabilities
+            .into_iter()
+            .filter(|capability| capability::ALL.contains(&capability.as_str()))
+            .collect();
+        self.register_trusted_capabilities(plugin_id, capabilities);
+    }
+
     pub fn register_trusted_web_plugin(
         &self,
         plugin_id: impl Into<String>,
@@ -170,6 +182,14 @@ impl PluginHost {
             .filter(|capability| capability::ALL.contains(&capability.as_str()))
             .collect::<BTreeSet<_>>();
         capabilities.insert(capability::WEB_UI.to_owned());
+        self.register_trusted_capabilities(plugin_id, capabilities);
+    }
+
+    fn register_trusted_capabilities(
+        &self,
+        plugin_id: impl Into<String>,
+        capabilities: BTreeSet<String>,
+    ) {
         self.state.lock().policies.insert(
             plugin_id.into(),
             PluginPolicy {

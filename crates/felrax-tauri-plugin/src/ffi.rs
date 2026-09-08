@@ -37,6 +37,11 @@ unsafe extern "C" {
         web_ui_id: *const c_char,
         capabilities_json: *const c_char,
     ) -> bool;
+    pub fn felrax_runtime_register_plugin(
+        runtime: *mut c_void,
+        plugin_id: *const c_char,
+        capabilities_json: *const c_char,
+    ) -> bool;
     pub fn felrax_runtime_deliver_inbound(
         runtime: *mut c_void,
         envelope: *const u8,

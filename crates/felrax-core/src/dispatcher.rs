@@ -301,10 +301,7 @@ impl Dispatcher {
             DispatcherEvent::GroupApplication(application) => {
                 self.controller.receive_group_application(map, application)
             }
-            DispatcherEvent::ProfileChanged => Ok(ControllerResult {
-                map_changed: false,
-                ui_changed: true,
-            }),
+            DispatcherEvent::ProfileChanged => Ok(self.controller.refresh_profile_identity()),
             DispatcherEvent::OutboundCompleted(updates) => {
                 Ok(self.controller.observe_outbound_completed(&updates))
             }

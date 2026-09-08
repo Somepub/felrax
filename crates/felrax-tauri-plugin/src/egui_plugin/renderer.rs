@@ -49,6 +49,7 @@ impl Renderer {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                log::debug!("Felrax egui surface reconfigured while clearing");
                 self.gpu
                     .surface
                     .configure(&self.gpu.device, &self.gpu.surface_config);
@@ -59,12 +60,24 @@ impl Renderer {
                     | wgpu::CurrentSurfaceTexture::Occluded
                     | wgpu::CurrentSurfaceTexture::Outdated
                     | wgpu::CurrentSurfaceTexture::Lost
-                    | wgpu::CurrentSurfaceTexture::Validation => return,
+                    | wgpu::CurrentSurfaceTexture::Validation => {
+                        log::debug!("Felrax egui surface still unavailable while clearing");
+                        return;
+                    }
                 }
             }
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return,
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                log::debug!("Felrax egui surface timeout while clearing");
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                log::debug!("Felrax egui surface occluded while clearing");
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                log::debug!("Felrax egui surface validation failure while clearing");
+                return;
+            }
         };
         let view = surface_texture
             .texture
@@ -112,8 +125,7 @@ impl Renderer {
         screen_descriptor: egui_wgpu::ScreenDescriptor,
         paint_jobs: Vec<egui::epaint::ClippedPrimitive>,
         textures_delta: egui::TexturesDelta,
-        // _delta_time: std::time::Duration,
-    ) {
+    ) -> bool {
         for (id, image_delta) in &textures_delta.set {
             self.egui_renderer.write().update_texture(
                 &self.gpu.device,
@@ -142,26 +154,46 @@ impl Renderer {
             &screen_descriptor,
         );
 
-        let surface_texture = match self.gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(texture)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.gpu
-                    .surface
-                    .configure(&self.gpu.device, &self.gpu.surface_config);
-                match self.gpu.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(texture)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-                    wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded
-                    | wgpu::CurrentSurfaceTexture::Outdated
-                    | wgpu::CurrentSurfaceTexture::Lost
-                    | wgpu::CurrentSurfaceTexture::Validation => return,
+        let surface_texture = loop {
+            match self.gpu.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(texture)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => break texture,
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    log::warn!("Felrax egui surface requires reconfiguration while rendering");
+                    self.gpu
+                        .surface
+                        .configure(&self.gpu.device, &self.gpu.surface_config);
+                    match self.gpu.surface.get_current_texture() {
+                        wgpu::CurrentSurfaceTexture::Success(texture)
+                        | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => break texture,
+                        wgpu::CurrentSurfaceTexture::Outdated
+                        | wgpu::CurrentSurfaceTexture::Lost => {
+                            log::error!(
+                                "Felrax egui surface still unavailable after reconfiguration"
+                            );
+                            return false;
+                        }
+                        wgpu::CurrentSurfaceTexture::Timeout
+                        | wgpu::CurrentSurfaceTexture::Occluded
+                        | wgpu::CurrentSurfaceTexture::Validation => {
+                            log::debug!("Felrax egui surface unavailable after reconfiguration");
+                            return true;
+                        }
+                    }
+                }
+                wgpu::CurrentSurfaceTexture::Timeout => {
+                    log::debug!("Felrax egui surface timeout while rendering");
+                    return true;
+                }
+                wgpu::CurrentSurfaceTexture::Occluded => {
+                    log::debug!("Felrax egui surface occluded while rendering");
+                    return true;
+                }
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    log::debug!("Felrax egui surface validation failure while rendering");
+                    return true;
                 }
             }
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return,
         };
 
         let surface_texture_view =
@@ -209,6 +241,7 @@ impl Renderer {
 
         self.gpu.queue.submit(std::iter::once(encoder.finish()));
         surface_texture.present();
+        true
     }
 }
 

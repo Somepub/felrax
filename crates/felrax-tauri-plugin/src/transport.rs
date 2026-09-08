@@ -1,12 +1,12 @@
 use crate::{ffi, last_error};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 use std::{
     error::Error,
-    ffi::{CString, c_void},
+    ffi::{c_void, CString},
     ptr,
     sync::{
-        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        Arc, Mutex, RwLock,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -31,7 +31,7 @@ pub trait Transport: Send + Sync + 'static {
     fn stop(&self);
 }
 
-struct RuntimePointer(Mutex<*mut c_void>);
+struct RuntimePointer(RwLock<*mut c_void>);
 
 unsafe impl Send for RuntimePointer {}
 unsafe impl Sync for RuntimePointer {}
@@ -76,11 +76,16 @@ impl TransportContext {
         let web_ui_id = CString::new(web_ui_id)?;
         let capabilities = CString::new(serde_json::to_string(capabilities)?)?;
         self.with_runtime(|runtime| unsafe {
-            ffi::felrax_runtime_register_web_ui(
-                runtime,
-                web_ui_id.as_ptr(),
-                capabilities.as_ptr(),
-            )
+            ffi::felrax_runtime_register_web_ui(runtime, web_ui_id.as_ptr(), capabilities.as_ptr())
+        })
+        .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
+    }
+
+    pub fn register_plugin(&self, plugin_id: &str, capabilities: &[String]) -> Result<()> {
+        let plugin_id = CString::new(plugin_id)?;
+        let capabilities = CString::new(serde_json::to_string(capabilities)?)?;
+        self.with_runtime(|runtime| unsafe {
+            ffi::felrax_runtime_register_plugin(runtime, plugin_id.as_ptr(), capabilities.as_ptr())
         })
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
@@ -132,7 +137,7 @@ impl TransportContext {
         let guard = self
             .runtime
             .0
-            .lock()
+            .read()
             .map_err(|_| anyhow!("Felrax runtime lock is poisoned"))?;
         if guard.is_null() {
             bail!("Felrax runtime has stopped");
@@ -158,7 +163,7 @@ pub(crate) struct RuntimeTransport {
 impl RuntimeTransport {
     pub(crate) fn new(runtime: *mut c_void) -> Self {
         Self {
-            pointer: Arc::new(RuntimePointer(Mutex::new(runtime))),
+            pointer: Arc::new(RuntimePointer(RwLock::new(runtime))),
             binding: Mutex::new(None),
         }
     }
@@ -167,7 +172,7 @@ impl RuntimeTransport {
         let guard = self
             .pointer
             .0
-            .lock()
+            .read()
             .map_err(|_| anyhow!("Felrax runtime lock is poisoned"))?;
         if guard.is_null() {
             bail!("Felrax runtime has stopped");
@@ -220,7 +225,7 @@ impl RuntimeTransport {
                 binding.stop();
             }
         }
-        if let Ok(mut pointer) = self.pointer.0.lock() {
+        if let Ok(mut pointer) = self.pointer.0.write() {
             if !pointer.is_null() {
                 unsafe {
                     ffi::felrax_runtime_detach_host_transport(*pointer);

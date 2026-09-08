@@ -7,12 +7,14 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Write},
     net::TcpStream,
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+const NETWORK_FALLBACK_AFTER: Duration = Duration::from_secs(90);
 
 pub struct LinuxGpsManager {
     dispatcher: DispatcherHandle,
@@ -178,7 +180,7 @@ fn run_gpsd(
 
         Err(error) => {
             log::warn!("Failed to connect to gpsd at {address}: {error}");
-            if !api_url.is_empty() {
+            if preference == ProviderPreference::Auto && !api_url.is_empty() {
                 run_location_api(dispatcher.clone(), settings, api_url, stop_rx);
             } else {
                 dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
@@ -190,6 +192,7 @@ fn run_gpsd(
             return;
         }
     };
+    let mut last_fix_at = Instant::now();
 
     loop {
         if stop_rx.try_recv().is_ok() {
@@ -214,7 +217,7 @@ fn run_gpsd(
             Ok(data) => data,
             Err(error) => {
                 log::warn!("gpsd read error: {error}");
-                if !api_url.is_empty() {
+                if preference == ProviderPreference::Auto && !api_url.is_empty() {
                     run_location_api(dispatcher.clone(), settings, api_url, stop_rx);
                 }
                 break;
@@ -222,9 +225,19 @@ fn run_gpsd(
         };
 
         if data.latitude == 0.0 && data.longitude == 0.0 {
+            if preference == ProviderPreference::Auto
+                && !api_url.is_empty()
+                && last_fix_at.elapsed() >= NETWORK_FALLBACK_AFTER
+            {
+                log::info!("No Linux GPSD fix for 90 seconds; switching to network location");
+                run_location_api(dispatcher.clone(), settings, api_url, stop_rx);
+                break;
+            }
             thread::sleep(Duration::from_millis(interval_ms));
             continue;
         }
+
+        last_fix_at = Instant::now();
 
         let location = GpsLocation {
             latitude: data.latitude,
@@ -262,7 +275,7 @@ fn run_location_api(
     if url.is_empty() {
         log::warn!("Linux network location selected but no location API URL is configured");
         dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-            LocationProviderKind::LinuxLocationApi,
+            LocationProviderKind::NetworkLocation,
             LocationFixState::Unavailable,
             false,
         )));
@@ -270,7 +283,7 @@ fn run_location_api(
     }
     log::info!("Using Linux location API fallback: {url}");
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-        LocationProviderKind::LinuxLocationApi,
+        LocationProviderKind::NetworkLocation,
         LocationFixState::Searching,
         true,
     )));
@@ -289,7 +302,7 @@ fn run_location_api(
                 Ok(location) => {
                     dispatcher.dispatch(DispatcherEvent::Gps(location));
                     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                        LocationProviderKind::LinuxLocationApi,
+                        LocationProviderKind::NetworkLocation,
                         LocationFixState::Fix,
                         true,
                     )));
@@ -297,7 +310,7 @@ fn run_location_api(
                 Err(error) => {
                     log::warn!("Linux location API request failed: {error}");
                     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                        LocationProviderKind::LinuxLocationApi,
+                        LocationProviderKind::NetworkLocation,
                         LocationFixState::Unavailable,
                         false,
                     )));
@@ -312,61 +325,14 @@ fn run_location_api(
         }
     }
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-        LocationProviderKind::LinuxLocationApi,
+        LocationProviderKind::NetworkLocation,
         LocationFixState::Disabled,
         false,
     )));
 }
 
 fn fetch_location_api(url: &str) -> Result<GpsLocation, String> {
-    let url = url
-        .strip_prefix("http://")
-        .ok_or_else(|| "location API must use http://".to_owned())?;
-    let (authority, path) = url.split_once('/').unwrap_or((url, ""));
-    let mut stream = TcpStream::connect(authority).map_err(|error| error.to_string())?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .map_err(|error| error.to_string())?;
-    write!(
-        stream,
-        "GET /{path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
-    )
-    .map_err(|error| error.to_string())?;
-    let mut response = String::new();
-    BufReader::new(stream)
-        .read_to_string(&mut response)
-        .map_err(|error| error.to_string())?;
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or(&response);
-    let value: serde_json::Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
-    let latitude = value
-        .get("latitude")
-        .or_else(|| value.get("lat"))
-        .and_then(serde_json::Value::as_f64)
-        .ok_or_else(|| "location API response has no latitude".to_owned())?;
-    let longitude = value
-        .get("longitude")
-        .or_else(|| value.get("lon"))
-        .and_then(serde_json::Value::as_f64)
-        .ok_or_else(|| "location API response has no longitude".to_owned())?;
-    Ok(GpsLocation {
-        latitude,
-        longitude,
-        accuracy: value
-            .get("accuracy")
-            .and_then(serde_json::Value::as_f64)
-            .unwrap_or(10_000.0),
-        altitude: value.get("altitude").and_then(serde_json::Value::as_f64),
-        speed: value.get("speed").and_then(serde_json::Value::as_f64),
-        heading_deg: value.get("heading").and_then(serde_json::Value::as_f64),
-        timestamp: web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .map(|value| value.as_secs())
-            .unwrap_or_default(),
-        origin: GpsOrigin::Device,
-    })
+    super::fetch_location_api(url)
 }
 
 struct GpsdConnection {

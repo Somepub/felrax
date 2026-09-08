@@ -8,14 +8,18 @@ links = "felrax-tauri-plugin"
 default = ["bundled-sdk", "rest-transport"]
 bundled-sdk = ["dep:felrax-desktop-sdk"]
 rest-transport = []
-system-sdk = []
 
 [dependencies]
-anyhow = "1"
+anyhow = { workspace = true }
+arboard = { version = "3.6.1", default-features = false }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
-felrax-desktop-sdk = { path = "../felrax-desktop-sdk", version = "0.1.0-beta1", optional = true }
+felrax-desktop-sdk = { path = "../felrax-desktop-sdk", optional = true }
 log = { workspace = true }
 serde_json = { workspace = true }
-tauri = "2.7"
-felrax-tauri-egui-host = { path = "../../desktop/tauri-plugin-egui-vendor", version = "0.1.0" }
+tauri = { version = "2.11.5", features = ["unstable"] }
+tauri-runtime = "2.11.3"
+tauri-runtime-wry = "2.11.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18.2"

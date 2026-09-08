@@ -636,6 +636,7 @@ fn synthetic_envelope(sequence: u64, group: GroupId) -> (Envelope, Vec<u8>) {
                     latitude_e7,
                     longitude_e7,
                     ts: 1_700_000_000 + sequence,
+                    callsign: String::new(),
                 }),
             })),
         }),

@@ -8,7 +8,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 felrax-core = { workspace = true }
-felrax-plugin-sdk = { path = "../felrax-plugin-sdk", version = "0.1.0-beta1", default-features = false }
 felrax-egui = { workspace = true }
 galileo = { workspace = true }
 galileo-egui = { workspace = true }

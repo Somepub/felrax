@@ -10,9 +10,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "windows" {
-        println!("cargo:rustc-link-lib=dylib=felrax_plugin_sdk.dll");
+        println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
     } else {
-        println!("cargo:rustc-link-lib=dylib=felrax_plugin_sdk");
+        println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
     }
 
     eprintln!("repo_root={}", repo_root.display());
@@ -20,9 +20,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let header = repo_root
         .join("crates")
-        .join("felrax-plugin-sdk")
+        .join("felrax-desktop-sdk")
         .join("include")
-        .join("felrax_plugin_sdk.h");
+        .join("felrax_sdk.h");
 
     bindgen::Builder::default()
         .header(header.to_string_lossy())

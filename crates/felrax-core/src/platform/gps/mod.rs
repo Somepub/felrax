@@ -7,6 +7,9 @@ mod linux;
 #[cfg(target_os = "windows")]
 mod windows;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod network;
+
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
@@ -15,6 +18,9 @@ mod coordinator;
 
 pub use cache::LastKnownLocationStore;
 pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference};
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) use network::fetch_location_api;
 
 use crate::profile::{LocationMode, NativeLocationPlatform, Settings};
 use parking_lot::RwLock;
@@ -39,6 +45,7 @@ pub enum LocationProviderKind {
     WindowsLocation,
     LinuxGpsd,
     LinuxLocationApi,
+    NetworkLocation,
     Browser,
 }
 
@@ -51,6 +58,7 @@ impl LocationProviderKind {
             Self::WindowsLocation => "Windows location",
             Self::LinuxGpsd => "Linux GPSD",
             Self::LinuxLocationApi => "Linux location API",
+            Self::NetworkLocation => "Network location",
             Self::Browser => "WebView network",
         }
     }
@@ -244,15 +252,17 @@ pub fn searching_status_for(
         #[cfg(target_os = "android")]
         LocationMode::Network => LocationProviderKind::AndroidNetwork,
         #[cfg(target_os = "windows")]
-        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss | LocationMode::Network => {
+        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
             LocationProviderKind::WindowsLocation
         }
+        #[cfg(target_os = "windows")]
+        LocationMode::Network => LocationProviderKind::NetworkLocation,
         #[cfg(target_os = "linux")]
         LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
             LocationProviderKind::LinuxGpsd
         }
         #[cfg(target_os = "linux")]
-        LocationMode::Network => LocationProviderKind::LinuxLocationApi,
+        LocationMode::Network => LocationProviderKind::NetworkLocation,
         #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
         LocationMode::Auto | LocationMode::Native | LocationMode::Gnss | LocationMode::Network => {
             LocationProviderKind::Unknown
@@ -449,13 +459,15 @@ mod tests {
             (91.0, 24.7536),
             (59.437, -181.0),
         ] {
-            assert!(GpsLocation {
-                latitude,
-                longitude,
-                ..fix()
-            }
-            .sanitized()
-            .is_none());
+            assert!(
+                GpsLocation {
+                    latitude,
+                    longitude,
+                    ..fix()
+                }
+                .sanitized()
+                .is_none()
+            );
         }
     }
 }

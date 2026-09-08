@@ -86,6 +86,12 @@ bool felrax_runtime_register_web_ui(
     const char* capabilities_json
 );
 
+bool felrax_runtime_register_plugin(
+    FelraxRuntime* runtime,
+    const char* plugin_id,
+    const char* capabilities_json
+);
+
 bool felrax_runtime_attach_host_transport(
     FelraxRuntime* runtime,
     const char* transport_id
