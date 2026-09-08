@@ -2,7 +2,6 @@ mod ffi;
 mod transport;
 mod egui_plugin;
 
-#[cfg(feature = "bundled-sdk")]
 extern crate felrax_desktop_sdk;
 
 pub use transport::{IngressSource, Transport, TransportContext, TransportError, TransportResult};
@@ -115,7 +114,6 @@ impl Builder {
         self
     }
 
-    #[cfg(feature = "rest-transport")]
     pub fn rest_transport(mut self, endpoint: impl Into<String>) -> Self {
         self.transport = TransportSelection::Rest(endpoint.into());
         self
@@ -258,24 +256,16 @@ impl FelraxRuntime {
     fn attach(&self, selection: TransportSelection) -> Result<()> {
         match selection {
             TransportSelection::Rest(endpoint) => {
-                #[cfg(feature = "rest-transport")]
-                {
-                    let endpoint = CString::new(endpoint)?;
-                    if unsafe {
-                        ffi::felrax_runtime_attach_rest_transport(
-                            self.transport.raw()?,
-                            endpoint.as_ptr(),
-                        )
-                    } {
-                        Ok(())
-                    } else {
-                        bail!(last_error())
-                    }
-                }
-                #[cfg(not(feature = "rest-transport"))]
-                {
-                    let _ = endpoint;
-                    bail!("REST transport support is disabled")
+                let endpoint = CString::new(endpoint)?;
+                if unsafe {
+                    ffi::felrax_runtime_attach_rest_transport(
+                        self.transport.raw()?,
+                        endpoint.as_ptr(),
+                    )
+                } {
+                    Ok(())
+                } else {
+                    bail!(last_error())
                 }
             }
             TransportSelection::Custom(transport) => self.transport.attach_custom(transport),

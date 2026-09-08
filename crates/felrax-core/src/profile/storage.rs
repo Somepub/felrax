@@ -1,10 +1,13 @@
-use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
+use super::{
+    settings::default_location_api_url, LocalProfile, PROFILE_FORMAT_VERSION,
+    PROFILE_SCHEMA_VERSION,
+};
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -454,6 +457,15 @@ fn recover_damaged_profile(path: &Path) {
 }
 
 fn migrate_profile(profile: &mut LocalProfile) {
+    let location_api_url = profile.settings.linux_location_api_url.trim();
+    if location_api_url.is_empty()
+        || (!location_api_url.starts_with("http://") && !location_api_url.starts_with("https://"))
+    {
+        profile.settings.linux_location_api_url = default_location_api_url();
+    }
+    if profile.settings.radio_gnss_port == 0 {
+        profile.settings.radio_gnss_port = 4349;
+    }
     if profile.format_version == 0 {
         profile.format_version = PROFILE_FORMAT_VERSION;
     }
@@ -547,14 +559,12 @@ mod tests {
         let reloaded = ProfileStore::load(&directory);
         let sequence_after_restart = reloaded.next_sequence();
         assert!(sequence_after_restart >= first_sequence + SEQUENCE_BLOCK_SIZE);
-        assert!(
-            reloaded
-                .profile()
-                .read()
-                .groups
-                .entries
-                .contains_key("Alpha")
-        );
+        assert!(reloaded
+            .profile()
+            .read()
+            .groups
+            .entries
+            .contains_key("Alpha"));
 
         fs::remove_dir_all(directory).unwrap();
     }

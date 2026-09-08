@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex},
 };
-use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
+use wasm_bindgen::{closure::Closure, prelude::*, JsCast};
 
 thread_local! {
     static DISPATCHER: RefCell<Option<DispatcherHandle>> = const { RefCell::new(None) };
@@ -69,7 +69,15 @@ impl WasmGpsManager {
         Ok(())
     }
 
-    pub fn configure_endpoint(&self, _address: &str, _location_api: &str) {}
+    pub fn configure_endpoint(
+        &self,
+        _address: &str,
+        _serial_port: &str,
+        _serial_baud_rate: u32,
+        _radio_port: u16,
+        _location_api: &str,
+    ) {
+    }
 }
 
 #[wasm_bindgen(js_name = felraxPushGps)]
@@ -302,5 +310,9 @@ fn dispatch_status(state: LocationFixState, provider_enabled: bool) {
 }
 
 fn finite_optional(value: f64) -> Option<f64> {
-    if value.is_finite() { Some(value) } else { None }
+    if value.is_finite() {
+        Some(value)
+    } else {
+        None
+    }
 }

@@ -7,7 +7,7 @@ use crate::{
 };
 use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::{mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -20,6 +20,9 @@ pub struct WindowsGpsManager {
     dispatcher: DispatcherHandle,
     settings: Arc<Mutex<GpsSettings>>,
     location_api: Arc<Mutex<String>>,
+    serial_port: Arc<Mutex<String>>,
+    serial_baud_rate: Arc<Mutex<u32>>,
+    radio_port: Arc<Mutex<u16>>,
     stop_tx: Mutex<Option<mpsc::Sender<()>>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
 }
@@ -30,6 +33,9 @@ impl WindowsGpsManager {
             dispatcher,
             settings: Arc::new(Mutex::new(GpsSettings::default())),
             location_api: Arc::new(Mutex::new(String::new())),
+            serial_port: Arc::new(Mutex::new(String::new())),
+            serial_baud_rate: Arc::new(Mutex::new(9600)),
+            radio_port: Arc::new(Mutex::new(4349)),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
         }
@@ -72,6 +78,9 @@ impl WindowsGpsManager {
         let dispatcher = self.dispatcher.clone();
         let settings = self.settings.clone();
         let location_api = self.location_api.clone();
+        let serial_port = self.serial_port.clone();
+        let serial_baud_rate = self.serial_baud_rate.clone();
+        let radio_port = self.radio_port.clone();
 
         *self
             .stop_tx
@@ -79,7 +88,15 @@ impl WindowsGpsManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stop_tx);
 
         let handle = thread::spawn(move || {
-            run_windows_location(dispatcher, settings, location_api, stop_rx);
+            run_windows_location(
+                dispatcher,
+                settings,
+                location_api,
+                serial_port,
+                serial_baud_rate,
+                radio_port,
+                stop_rx,
+            );
         });
 
         *self
@@ -112,22 +129,49 @@ impl WindowsGpsManager {
         Ok(())
     }
 
-    pub fn configure_endpoint(&self, _address: &str, location_api: &str) {
+    pub fn configure_endpoint(
+        &self,
+        _address: &str,
+        serial_port: &str,
+        serial_baud_rate: u32,
+        radio_port: u16,
+        location_api: &str,
+    ) {
         let mut configured = self
             .location_api
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let location_api = location_api.trim();
-        if *configured == location_api {
-            return;
-        }
+        let mut changed = *configured != location_api;
         *configured = location_api.to_owned();
         drop(configured);
-        if self
-            .thread_handle
+        let mut configured_serial_port = self
+            .serial_port
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        changed |= *configured_serial_port != serial_port.trim();
+        *configured_serial_port = serial_port.trim().to_owned();
+        drop(configured_serial_port);
+        let mut configured_baud_rate = self
+            .serial_baud_rate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        changed |= *configured_baud_rate != serial_baud_rate;
+        *configured_baud_rate = serial_baud_rate;
+        drop(configured_baud_rate);
+        let mut configured_radio_port = self
+            .radio_port
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        changed |= *configured_radio_port != radio_port;
+        *configured_radio_port = radio_port;
+        drop(configured_radio_port);
+        if changed
+            && self
+                .thread_handle
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_some()
         {
             let _ = self.stop_location_updates();
             let _ = self.start_location_updates();
@@ -139,18 +183,39 @@ fn run_windows_location(
     dispatcher: DispatcherHandle,
     settings: Arc<Mutex<GpsSettings>>,
     location_api: Arc<Mutex<String>>,
+    serial_port: Arc<Mutex<String>>,
+    serial_baud_rate: Arc<Mutex<u32>>,
+    radio_port: Arc<Mutex<u16>>,
     stop_rx: mpsc::Receiver<()>,
 ) {
     let api_url = location_api
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    let serial_port = serial_port
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let serial_baud_rate = *serial_baud_rate
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let radio_port = *radio_port
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let preference = settings
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .preference;
     if preference == ProviderPreference::NetworkOnly {
         run_network_location(dispatcher, settings, api_url, stop_rx);
+        return;
+    }
+    if preference == ProviderPreference::Serial {
+        super::serial::run_serial(dispatcher, settings, serial_port, serial_baud_rate, stop_rx);
+        return;
+    }
+    if preference == ProviderPreference::Radio {
+        super::radio::run_radio(dispatcher, radio_port, stop_rx);
         return;
     }
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(

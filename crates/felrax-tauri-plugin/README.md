@@ -1,9 +1,8 @@
 # Felrax Tauri plugin
 
 `felrax-tauri-plugin` is the complete desktop-native Felrax integration boundary for Tauri. It
-owns the SDK, runtime lifetime, native egui/Galileo surface and transport attachment. The default
-`bundled-sdk` feature links the SDK into the application, so the application developer does not
-load, copy or configure a DLL/SO.
+uses the unified desktop SDK, owns the runtime lifetime, native egui/Galileo surface and transport
+attachment, so the application developer does not load, copy or configure a DLL/SO.
 
 ```toml
 [dependencies]
@@ -77,6 +76,6 @@ impl Transport for BackendTransport {
 When the backend receives data, it calls `context.receive(bytes, IngressSource::Stream)`. History
 replay uses `IngressSource::History` and reports progress with `context.report_replay(...)`.
 
-Distributors that specifically need a prebuilt shared SDK can disable default features and enable
-`system-sdk` plus `rest-transport`. That mode finds target-specific artifacts under
-`native/<target>/` or `FELRAX_DESKTOP_SDK_DIR`; it is not the normal third-party setup.
+The plugin always uses the unified `felrax-desktop-sdk` dependency. Hosts that need a prebuilt
+shared library should use the desktop SDK package directly; the Tauri adapter is built with the
+SDK rather than selecting a second runtime package.

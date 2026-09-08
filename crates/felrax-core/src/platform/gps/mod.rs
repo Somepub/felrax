@@ -10,6 +10,15 @@ mod windows;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod network;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod serial;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod nmea;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod radio;
+
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
@@ -21,6 +30,9 @@ pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, Prov
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) use network::fetch_location_api;
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub use serial::available_serial_ports;
 
 use crate::profile::{LocationMode, NativeLocationPlatform, Settings};
 use parking_lot::RwLock;
@@ -46,6 +58,8 @@ pub enum LocationProviderKind {
     LinuxGpsd,
     LinuxLocationApi,
     NetworkLocation,
+    SerialGps,
+    RadioGnss,
     Browser,
 }
 
@@ -59,6 +73,8 @@ impl LocationProviderKind {
             Self::LinuxGpsd => "Linux GPSD",
             Self::LinuxLocationApi => "Linux location API",
             Self::NetworkLocation => "Network location",
+            Self::SerialGps => "Serial GPS",
+            Self::RadioGnss => "Radio GNSS",
             Self::Browser => "WebView network",
         }
     }
@@ -224,7 +240,11 @@ pub fn searching_status_for(
         LocationMode::WebNetwork => LocationProviderKind::Browser,
         LocationMode::Manual => LocationProviderKind::Unknown,
         #[cfg(target_arch = "wasm32")]
-        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss
+        LocationMode::Auto
+        | LocationMode::Native
+        | LocationMode::Gnss
+        | LocationMode::Serial
+        | LocationMode::Radio
             if native_platform == NativeLocationPlatform::Android =>
         {
             LocationProviderKind::AndroidGps
@@ -234,21 +254,32 @@ pub fn searching_status_for(
             LocationProviderKind::AndroidNetwork
         }
         #[cfg(target_arch = "wasm32")]
-        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss
+        LocationMode::Auto
+        | LocationMode::Native
+        | LocationMode::Gnss
+        | LocationMode::Serial
+        | LocationMode::Radio
             if native_platform == NativeLocationPlatform::Windows =>
         {
             LocationProviderKind::WindowsLocation
         }
         #[cfg(target_arch = "wasm32")]
-        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss | LocationMode::Network
+        LocationMode::Auto
+        | LocationMode::Native
+        | LocationMode::Gnss
+        | LocationMode::Serial
+        | LocationMode::Radio
+        | LocationMode::Network
             if native_platform == NativeLocationPlatform::Linux =>
         {
             LocationProviderKind::LinuxGpsd
         }
         #[cfg(target_os = "android")]
-        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
-            LocationProviderKind::AndroidGps
-        }
+        LocationMode::Auto
+        | LocationMode::Native
+        | LocationMode::Gnss
+        | LocationMode::Serial
+        | LocationMode::Radio => LocationProviderKind::AndroidGps,
         #[cfg(target_os = "android")]
         LocationMode::Network => LocationProviderKind::AndroidNetwork,
         #[cfg(target_os = "windows")]
@@ -257,16 +288,27 @@ pub fn searching_status_for(
         }
         #[cfg(target_os = "windows")]
         LocationMode::Network => LocationProviderKind::NetworkLocation,
+        #[cfg(target_os = "windows")]
+        LocationMode::Serial => LocationProviderKind::SerialGps,
+        #[cfg(target_os = "windows")]
+        LocationMode::Radio => LocationProviderKind::RadioGnss,
         #[cfg(target_os = "linux")]
         LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
             LocationProviderKind::LinuxGpsd
         }
         #[cfg(target_os = "linux")]
         LocationMode::Network => LocationProviderKind::NetworkLocation,
+        #[cfg(target_os = "linux")]
+        LocationMode::Serial => LocationProviderKind::SerialGps,
+        #[cfg(target_os = "linux")]
+        LocationMode::Radio => LocationProviderKind::RadioGnss,
         #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
-        LocationMode::Auto | LocationMode::Native | LocationMode::Gnss | LocationMode::Network => {
-            LocationProviderKind::Unknown
-        }
+        LocationMode::Auto
+        | LocationMode::Native
+        | LocationMode::Gnss
+        | LocationMode::Serial
+        | LocationMode::Radio
+        | LocationMode::Network => LocationProviderKind::Unknown,
     };
     LocationStatus::now(
         provider,
@@ -282,6 +324,9 @@ pub fn searching_status_for(
 pub fn apply_profile_settings(manager: &GpsManager, settings: &Settings) -> Result<(), String> {
     manager.configure_endpoint(
         &settings.linux_gpsd_address,
+        &settings.serial_gps_port,
+        settings.serial_gps_baud_rate,
+        settings.radio_gnss_port,
         &settings.linux_location_api_url,
     );
     let interval_ms = settings.location_interval_seconds() as i64 * 1000;
@@ -350,6 +395,8 @@ impl ProviderPreference {
     pub fn from_location_mode(mode: LocationMode) -> Self {
         match mode {
             LocationMode::Gnss => Self::SatelliteOnly,
+            LocationMode::Serial => Self::Serial,
+            LocationMode::Radio => Self::Radio,
             LocationMode::Network => Self::NetworkOnly,
             LocationMode::Auto | LocationMode::Native => Self::Auto,
             LocationMode::WebNetwork | LocationMode::Manual => Self::Auto,
@@ -459,15 +506,13 @@ mod tests {
             (91.0, 24.7536),
             (59.437, -181.0),
         ] {
-            assert!(
-                GpsLocation {
-                    latitude,
-                    longitude,
-                    ..fix()
-                }
-                .sanitized()
-                .is_none()
-            );
+            assert!(GpsLocation {
+                latitude,
+                longitude,
+                ..fix()
+            }
+            .sanitized()
+            .is_none());
         }
     }
 }

@@ -279,11 +279,6 @@ jobs:
             target/debug
           df -h /
 
-      - name: Build Linux desktop plugin SDK
-        run: >-
-          target/release/felrax build desktop --release --plugin
-          --target x86_64-unknown-linux-gnu
-
       - name: Build Linux desktop full SDK
         run: >-
           target/release/felrax build desktop --release --full
@@ -294,13 +289,6 @@ jobs:
         run: |
           rm -rf target/x86_64-unknown-linux-gnu
           df -h /
-
-      - name: Build Windows desktop plugin SDK
-        env:
-          CFLAGS: -DHAVE_BUILTIN_CTZL=1
-        run: >-
-          target/release/felrax build desktop --release --plugin
-          --target x86_64-pc-windows-msvc
 
       - name: Build Windows desktop full SDK
         env:
