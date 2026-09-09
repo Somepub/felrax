@@ -1,13 +1,13 @@
 use anyhow::Error;
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, PhysicalSize};
-use tauri_runtime::window::CursorIcon;
 use tauri_runtime::UserEvent;
+use tauri_runtime::window::CursorIcon;
 use tauri_runtime_wry::tao::event::{
     ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent as TaoWindowEvent,
 };
@@ -420,17 +420,22 @@ impl EguiWindow {
                 {
                     return false;
                 }
-                let (x, y) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (*x * 60.0, *y * 60.0),
+                let (unit, delta) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        (egui::MouseWheelUnit::Line, egui::vec2(*x, *y))
+                    }
                     MouseScrollDelta::PixelDelta(pos) => (
-                        pos.x as f32 / self.scale_factor,
-                        pos.y as f32 / self.scale_factor,
+                        egui::MouseWheelUnit::Point,
+                        egui::vec2(
+                            pos.x as f32 / self.scale_factor,
+                            pos.y as f32 / self.scale_factor,
+                        ),
                     ),
-                    _ => (0.0, 0.0),
+                    _ => (egui::MouseWheelUnit::Point, egui::Vec2::ZERO),
                 };
                 self.egui_input.events.push(egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::Vec2::new(x, y),
+                    unit,
+                    delta,
                     phase: egui::TouchPhase::Move,
                     modifiers: self.modifiers,
                 });
