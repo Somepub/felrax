@@ -23,27 +23,6 @@ sudo apt install \
   gpsd-clients
 ```
 
-~~Fedora
-sudo dnf install \
-  pkg-config \
-  gcc \
-  fontconfig-devel \
-  systemd-devel \
-  protobuf-compiler \
-  protobuf-devel \
-  gpsd~~ - Crashes
-
-If something missing - add it
-
-# Building
-
-## Android
-``` cargo install cargo-ndk ```
-
-``` rustup target add aarch64-linux-android ```
-
-``` export ANDROID_NDK_HOME=~/Android/Sdk/ndk/30.0.14904198/ ```
-
 # Develop
 
 ```shell
@@ -68,7 +47,7 @@ and native runtime in its application process; it does not start the native Andr
 application. The desktop Tauri/WebView host likewise uses its own profile and IPC
 namespace, so it can run independently from native Felrax.
 
-Native Android and desktop use the gRPC network plugin. The supplied Android and
+Native Android and desktop use their host-provided transport. The supplied Android and
 Tauri WebView hosts inject the native REST transport. A third-party host injects
 its own `FelraxTransport`/`DesktopTransport`; hosted JavaScript controls the canvas
 through the Plugin API and never starts a second network transport.
@@ -116,62 +95,40 @@ tarball under `target/felrax-dist/npm`. `felrax build desktop --release --no-can
 --target <triple>` creates a native SDK package under
 `target/felrax-dist/desktop/<triple>` without building either WebView frontend.
 
-# GitLab CI
+## Third-party native UI demos
 
-`.gitlab-ci.yml` builds the npm/WASM SDK, the Android Maven SDK, and Linux and
-Windows desktop SDK libraries. The Windows DLL is cross-compiled on the Linux
-runner with `cargo-xwin`. Native applications, Tauri, and the Android WebView app
-are not CI deliverables yet.
+The native Tauri example consumes only `felrax-tauri-plugin`. The unified desktop SDK provides the
+runtime, native egui UI and Galileo map without requiring the application developer to load a
+DLL/SO. The two Tauri examples demonstrate the host-owned choices:
 
-Pipelines run for merge requests, `main`, `master`, and beta/RC version tags, and
-retain a combined SDK artifact. A separate `publish:gitlab` job is manual and is
-shown only on `main`, `master`, and those version tags, such as `0.1.0-beta1` or
-`v0.1.0-rc1`. Tags determine the package version; branch publishes receive a
-pipeline-specific prerelease version so package versions remain immutable.
+```text
+desktop/tauri-app          WebView navigation + Felrax WASM canvas
+desktop/tauri-native-app  WebView navigation + native egui/Galileo map
+```
 
-The manual job publishes to the current GitLab project's npm, Maven, and Generic
-Package registries using `CI_JOB_TOKEN`; no personal publishing token is needed.
-For public SDK downloads with restricted source, configure the GitLab project as:
+The generic egui renderer and Desktop SDK are private transitive dependencies of the Tauri plugin.
+The Android examples are also separate applications:
 
-- Project visibility: **Public**
-- Repository visibility: **Only project members**
-- CI/CD visibility: **Only project members**
-- Package registry visibility: **Everyone with access**
-- Releases visibility: **Everyone with access**
+```text
+android/app     native egui/Galileo Felrax demo
+android/webview WebView Felrax demo with a host navigation bar
+```
 
-Protect release tags before enabling publishing. The default package version is
-`0.1.0-beta1`; set `FELRAX_VERSION` to override it for a local package build.
+Install the Android demos independently from `android/`:
+
+```shell
+./gradlew installAndroidNativeDemo
+./gradlew installAndroidWebViewDemo
+```
 
 # Features
-- Tiles switch
-- SDK (WASM, Android, Windows, Linux)
-- Plugin system (network grpc plugin Android, Windows, Linux)
-- Few Drawing features
-- Few Marker features
-- Basic icons
-- Self GPS location
 - PLI
-- Callsign and info box, tiles zoom info
-- Milsymbol
-- Very very basic Milgraphics
-- Settings UI (callsign, GPS polling)
-- Individual chat
-- Groups system
-- Horizontal Android view
+- Markers, Drawings
+- Tiles
+- SDK (WASM, Android, Windows, Linux)
+- Plugins
+- Milsymbols
+- Chat
+- Groups
+- Network monitoring
 - Video streams
-
-# TODO
-- README for plugins, SDK
-- Features sizes differ from platform
-- Add more drawing features
-- Feature info (on click)
-- Better style (use material design?)
-- Better menu icons
-- Layer manager UI
-- Improve performance
-- Fedora build, Arch build, etc - Figure out why it crashes
-- Android 16kb alignment
-- Add map controls (zoom, pan, center, etc.)
-- Fix Android debug crash (build without --release); something to do with debug_symbol
-- Android Vulkan backend
-- Routes

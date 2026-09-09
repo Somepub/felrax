@@ -8,9 +8,8 @@ release_root="${repo_root}/target/felrax-release"
 release_dir="${release_root}/${FELRAX_VERSION}"
 
 rm -rf "${release_dir}"
-mkdir -p "${release_dir}/npm" "${release_dir}/maven" "${release_dir}/desktop"
+mkdir -p "${release_dir}/maven" "${release_dir}/desktop"
 
-cp "${repo_root}"/target/felrax-dist/npm/*.tgz "${release_dir}/npm/"
 cp -R "${repo_root}/android/build/repository/." "${release_dir}/maven/"
 cp -R "${repo_root}/target/felrax-dist/desktop/." "${release_dir}/desktop/"
 

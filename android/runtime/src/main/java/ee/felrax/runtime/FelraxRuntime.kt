@@ -20,7 +20,7 @@ data class FelraxGroupProtocolConfig(
 
 data class FelraxConfig(
     val transport: FelraxTransport? = null,
-    val groupProtocol: FelraxGroupProtocol = FelraxGroupProtocol.MLS,
+    val defaultProtocol: FelraxGroupProtocol? = null,
     val groupProtocols: FelraxGroupProtocolConfig = FelraxGroupProtocolConfig(),
     val dataNamespace: String? = null,
 )
@@ -89,9 +89,9 @@ object FelraxRuntime {
         }
         val appContext = context.applicationContext
         val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
-            ?: config.groupProtocol.storageNamespace
-        val runtimeDataDir = if (config.groupProtocol == FelraxGroupProtocol.MLS &&
-            config.dataNamespace == null
+            ?: config.defaultProtocol?.storageNamespace
+        val runtimeDataDir = if (namespace == null ||
+            config.defaultProtocol == FelraxGroupProtocol.MLS && config.dataNamespace == null
         ) {
             appContext.filesDir
         } else {
@@ -102,7 +102,7 @@ object FelraxRuntime {
                 appContext,
                 runtimeDataDir.absolutePath,
                 config.transport == null,
-                config.groupProtocol.code,
+                config.defaultProtocol?.code ?: -1,
                 config.groupProtocols.mask,
             ),
         ) {

@@ -1,5 +1,9 @@
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
-use crate::{platform::PlatformRuntime, runtime::common::process_runtime_once};
+use crate::{
+    group::{GroupProtocol, GroupProtocolConfig},
+    platform::PlatformRuntime,
+    runtime::common::process_runtime_once,
+};
 use galileo::{Map, SharedMap};
 use parking_lot::RwLock;
 use std::{
@@ -16,6 +20,83 @@ use web_time::Instant;
 pub struct RuntimeOptions {
     pub thread_name: String,
     pub idle_tick: Duration,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct HostRuntimeSettings {
+    pub gps: bool,
+    pub default_protocol: Option<GroupProtocol>,
+    pub protocols: GroupProtocolConfig,
+}
+
+impl HostRuntimeSettings {
+    pub const fn new(
+        default_protocol: Option<GroupProtocol>,
+        protocols: GroupProtocolConfig,
+    ) -> Self {
+        Self {
+            gps: true,
+            default_protocol,
+            protocols,
+        }
+    }
+
+    pub fn from_codes(protocol: u32, protocols_mask: u32) -> Result<Self, String> {
+        let default_protocol = if protocol == u32::MAX {
+            None
+        } else {
+            Some(
+                GroupProtocol::from_code(protocol)
+                    .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?,
+            )
+        };
+        let protocols = GroupProtocolConfig::from_mask(protocols_mask);
+        if protocols.first_enabled().is_none() {
+            return Err("at least one Felrax group protocol must be enabled".to_owned());
+        }
+        if default_protocol.is_some_and(|protocol| !protocols.allows(protocol)) {
+            return Err("selected Felrax group protocol is disabled".to_owned());
+        }
+        Ok(Self::new(default_protocol, protocols))
+    }
+
+    pub fn from_environment(default_protocol: Option<GroupProtocol>) -> Result<Self, String> {
+        let default_protocol = match std::env::var("FELRAX_GROUP_PROTOCOL") {
+            Ok(value) => {
+                let code = value
+                    .parse::<u32>()
+                    .map_err(|error| format!("invalid FELRAX_GROUP_PROTOCOL: {error}"))?;
+                Some(
+                    GroupProtocol::from_code(code)
+                        .ok_or_else(|| format!("unsupported Felrax group protocol code {code}"))?,
+                )
+            }
+            Err(_) => default_protocol,
+        };
+        let protocols_mask = std::env::var("FELRAX_GROUP_PROTOCOLS")
+            .ok()
+            .map(|value| {
+                value
+                    .parse::<u32>()
+                    .map_err(|error| format!("invalid FELRAX_GROUP_PROTOCOLS: {error}"))
+            })
+            .transpose()?
+            .unwrap_or(GroupProtocolConfig::default().mask());
+        let mut settings = Self::from_codes(
+            default_protocol.map_or(u32::MAX, GroupProtocol::code),
+            protocols_mask,
+        )?;
+        settings.gps = std::env::var("FELRAX_GPS")
+            .ok()
+            .map(|value| {
+                value
+                    .parse::<bool>()
+                    .map_err(|error| format!("invalid FELRAX_GPS: {error}"))
+            })
+            .transpose()?
+            .unwrap_or(true);
+        Ok(settings)
+    }
 }
 
 impl RuntimeOptions {
@@ -59,7 +140,7 @@ impl RuntimeHost {
         let dispatcher_handle = platform.dispatcher.handle();
         dispatcher_handle.set_runtime_waker(wake_tx.clone());
         platform
-            .group_worker
+            .protocol_worker
             .handle()
             .set_runtime_waker(wake_tx.clone());
 
@@ -159,6 +240,6 @@ fn run_runtime_loop(
         }
     }
 
-    platform.group_worker.shutdown();
+    platform.protocol_worker.shutdown();
     log::debug!("{thread_name} stopped");
 }

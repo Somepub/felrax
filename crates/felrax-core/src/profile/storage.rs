@@ -1,10 +1,13 @@
-use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
+use super::{
+    settings::default_location_api_url, LocalProfile, PROFILE_FORMAT_VERSION,
+    PROFILE_SCHEMA_VERSION,
+};
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -144,7 +147,7 @@ impl ProfileStore {
         let stored = if storage == WasmProfileStorage::Memory {
             None
         } else {
-            match super::web_store::load(&key).await {
+            match crate::platform::web_store::load(&key).await {
                 Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
                     Ok(profile) => {
                         log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
@@ -294,6 +297,8 @@ impl ProfileStore {
             .flatten();
         let (result, profile_update) = {
             let mut profile = self.profile.write();
+            let previous_callsign = profile.identity.callsign.clone();
+            let identity_device_id = profile.identity.device_id().to_owned();
             let before = hosted_command_tx.as_ref().map(|_| {
                 (
                     profile.identity.callsign.clone(),
@@ -302,6 +307,14 @@ impl ProfileStore {
                 )
             });
             let result = f(&mut profile);
+            if previous_callsign != profile.identity.callsign {
+                let callsign = profile.identity.callsign.clone();
+                for group in profile.groups.entries.values_mut() {
+                    if let Some(member) = group.members.get_mut(&identity_device_id) {
+                        member.display_name.clone_from(&callsign);
+                    }
+                }
+            }
             let profile_update = before.and_then(|before| {
                 let after = (
                     profile.identity.callsign.clone(),
@@ -380,7 +393,7 @@ impl ProfileStore {
                     group_count,
                     epoch_count
                 );
-                super::web_store::queue_save(key, json);
+                crate::platform::web_store::queue_save(key, json);
             }
 
             #[cfg(target_arch = "wasm32")]
@@ -444,6 +457,15 @@ fn recover_damaged_profile(path: &Path) {
 }
 
 fn migrate_profile(profile: &mut LocalProfile) {
+    let location_api_url = profile.settings.linux_location_api_url.trim();
+    if location_api_url.is_empty()
+        || (!location_api_url.starts_with("http://") && !location_api_url.starts_with("https://"))
+    {
+        profile.settings.linux_location_api_url = default_location_api_url();
+    }
+    if profile.settings.radio_gnss_port == 0 {
+        profile.settings.radio_gnss_port = 4349;
+    }
     if profile.format_version == 0 {
         profile.format_version = PROFILE_FORMAT_VERSION;
     }
@@ -537,14 +559,12 @@ mod tests {
         let reloaded = ProfileStore::load(&directory);
         let sequence_after_restart = reloaded.next_sequence();
         assert!(sequence_after_restart >= first_sequence + SEQUENCE_BLOCK_SIZE);
-        assert!(
-            reloaded
-                .profile()
-                .read()
-                .groups
-                .entries
-                .contains_key("Alpha")
-        );
+        assert!(reloaded
+            .profile()
+            .read()
+            .groups
+            .entries
+            .contains_key("Alpha"));
 
         fs::remove_dir_all(directory).unwrap();
     }

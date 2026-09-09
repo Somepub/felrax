@@ -1,14 +1,14 @@
 use crate::ui::{
-    components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
+    components::{tokens::*, ComponentIcons, PanelShell, UiIcon, UiTheme},
     state::{Panel, UiStateHandle},
 };
 use crate::ui_runtime::UiRuntime;
-use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, vec2};
+use eframe::egui::{vec2, Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
 use felrax_core::{
     map::MapStateHandle,
     network::{
-        group_worker::GroupMessageWorkerHandle,
         monitor::{NetworkMonitor, NetworkTotals},
+        protocol_worker::GroupMessageWorkerHandle,
     },
     platform::gps::LocationStatus,
 };
@@ -228,7 +228,7 @@ pub struct PowerProfilerPanel {
     menu_state: UiStateHandle,
     runtime: UiRuntime,
     monitor: NetworkMonitor,
-    group_worker: GroupMessageWorkerHandle,
+    protocol_worker: GroupMessageWorkerHandle,
     map_state: MapStateHandle,
     resources: Mutex<ResourceSampler>,
     previous_network: Mutex<Option<(Instant, NetworkTotals)>>,
@@ -251,14 +251,14 @@ impl PowerProfilerPanel {
         menu_state: UiStateHandle,
         runtime: UiRuntime,
         monitor: NetworkMonitor,
-        group_worker: GroupMessageWorkerHandle,
+        protocol_worker: GroupMessageWorkerHandle,
         map_state: MapStateHandle,
     ) -> Self {
         Self {
             menu_state,
             runtime,
             monitor,
-            group_worker,
+            protocol_worker,
             map_state,
             resources: Mutex::new(ResourceSampler::default()),
             previous_network: Mutex::new(None),
@@ -391,7 +391,7 @@ impl PowerProfilerPanel {
         *previous_calibration_key = Some(calibration_key);
 
         let runtime = self.runtime.snapshot();
-        let worker = self.group_worker.snapshot();
+        let worker = self.protocol_worker.snapshot();
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -1053,7 +1053,10 @@ fn calibration_estimate(snapshot: &ProfilerSnapshot) -> f32 {
         felrax_core::platform::gps::LocationProviderKind::AndroidNetwork => 0.55,
         felrax_core::platform::gps::LocationProviderKind::WindowsLocation
         | felrax_core::platform::gps::LocationProviderKind::LinuxGpsd
-        | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi => 0.55,
+        | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi
+        | felrax_core::platform::gps::LocationProviderKind::NetworkLocation
+        | felrax_core::platform::gps::LocationProviderKind::SerialGps => 0.55,
+        felrax_core::platform::gps::LocationProviderKind::RadioGnss => 0.55,
         felrax_core::platform::gps::LocationProviderKind::Browser => 0.4,
         _ => 0.3,
     };

@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "ee.felrax.android"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
@@ -44,7 +44,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":runtime"))
+    implementation(project(":native-host"))
     implementation(project(":camera"))
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.annotation:annotation:1.9.1")

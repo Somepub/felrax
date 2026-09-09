@@ -7,11 +7,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let profile = env::var("PROFILE").unwrap_or_else(|_| "debug".to_string());
     let lib_dir = repo_root.join("target").join(&profile);
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
-    println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rerun-if-changed=build.rs");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "windows" {
-        println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk.dll");
+        println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
     } else {
         println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
     }

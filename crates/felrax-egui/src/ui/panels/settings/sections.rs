@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-use crate::ui::components::InputWidth;
 
 impl SettingsPanel {
     pub(super) fn show_body(
@@ -69,6 +67,12 @@ impl SettingsPanel {
                         )
                     {
                         profile.identity.callsign = trimmed.clone();
+                        let own_uid = profile.identity.uid.clone();
+                        for group in profile.groups.entries.values_mut() {
+                            if let Some(member) = group.members.get_mut(&own_uid) {
+                                member.display_name.clone_from(&trimmed);
+                            }
+                        }
                         callsign_saved = true;
                     }
 
@@ -147,8 +151,19 @@ impl SettingsPanel {
                 if profile.settings.native_location_available {
                     if profile.settings.native_gnss_available {
                         source_modes.push(LocationMode::Gnss);
+                    }
+                    if cfg!(any(target_os = "linux", target_os = "windows")) {
+                        source_modes.push(LocationMode::Serial);
+                    }
+                    if cfg!(not(target_arch = "wasm32")) {
+                        source_modes.push(LocationMode::Radio);
+                    }
+                    if profile.settings.native_gnss_available
+                        || cfg!(any(target_os = "linux", target_os = "windows"))
+                    {
                         source_modes.push(LocationMode::Network);
-                    } else {
+                    }
+                    if !profile.settings.native_gnss_available {
                         source_modes.push(LocationMode::Native);
                     }
                 }
@@ -174,8 +189,17 @@ impl SettingsPanel {
                 } else {
                     "Keep a fixed chosen position".to_owned()
                 };
+                let mut regular_source_modes = Vec::new();
+                let mut endpoint_source_modes = Vec::new();
+                for mode in source_modes {
+                    if desktop_endpoint_location_mode(mode) {
+                        endpoint_source_modes.push(mode);
+                    } else {
+                        regular_source_modes.push(mode);
+                    }
+                }
                 let source_width = ((ui.available_width() - S8) / 2.0).max(120.0);
-                for row in source_modes.chunks(2) {
+                for row in regular_source_modes.chunks(2) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = S8;
                         for mode in row {
@@ -196,21 +220,94 @@ impl SettingsPanel {
                                 location_source_badge(*mode),
                             );
                             if clicked {
-                                self.map_state.read().set_manual_location_mode(false);
-                                if gps_fix
-                                    .as_ref()
-                                    .is_some_and(|fix| fix.origin == GpsOrigin::Manual)
-                                {
-                                    *self.gps_state.write() = None;
-                                }
-                                profile.settings.manual_location_resume_mode = *mode;
-                                if profile.settings.location_mode != *mode {
-                                    profile.settings.location_mode = *mode;
-                                    changed = true;
-                                }
+                                changed |= select_location_source(
+                                    &mut profile.settings,
+                                    &self.map_state,
+                                    &self.gps_state,
+                                    gps_fix.as_ref(),
+                                    *mode,
+                                );
                             }
                         }
                     });
+                    ui.add_space(S8);
+                }
+
+                for mode in endpoint_source_modes {
+                    let selected = !manual_active && profile.settings.location_mode == mode;
+                    let (clicked, field_changed) = match mode {
+                        LocationMode::Gnss => location_endpoint_card(
+                            ui,
+                            theme,
+                            ui.available_width(),
+                            selected,
+                            profile.settings.location_enabled,
+                            location_source_title(mode, profile.settings.native_location_platform),
+                            location_source_description(
+                                mode,
+                                profile.settings.native_location_platform,
+                            ),
+                            location_source_badge(mode),
+                            TextInputSpec::text("settings.gpsd_address", "127.0.0.1:2947")
+                                .prefix("tcp://")
+                                .max_chars(128),
+                            &mut profile.settings.linux_gpsd_address,
+                            "Host and port of the GPSD daemon",
+                        ),
+                        LocationMode::Network => location_endpoint_card(
+                            ui,
+                            theme,
+                            ui.available_width(),
+                            selected,
+                            profile.settings.location_enabled,
+                            location_source_title(mode, profile.settings.native_location_platform),
+                            location_source_description(
+                                mode,
+                                profile.settings.native_location_platform,
+                            ),
+                            location_source_badge(mode),
+                            TextInputSpec::text(
+                                "settings.location_api",
+                                "http://ip-api.com/json/{query}",
+                            )
+                            .max_chars(512),
+                            &mut profile.settings.linux_location_api_url,
+                            "Endpoint that resolves Wi-Fi and cellular position",
+                        ),
+                        #[cfg(any(target_os = "linux", target_os = "windows"))]
+                        LocationMode::Serial => {
+                            let settings = &mut profile.settings;
+                            serial_location_card(
+                                ui,
+                                theme,
+                                ui.available_width(),
+                                selected,
+                                settings.location_enabled,
+                                &mut settings.serial_gps_port,
+                                &mut settings.serial_gps_baud_rate,
+                            )
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        LocationMode::Radio => radio_location_card(
+                            ui,
+                            theme,
+                            ui.available_width(),
+                            selected,
+                            profile.settings.location_enabled,
+                            &mut profile.settings.radio_gnss_port,
+                        ),
+                        _ => (false, false),
+                    };
+                    changed |= field_changed;
+                    if clicked {
+                        changed |= select_location_source(
+                            &mut profile.settings,
+                            &self.map_state,
+                            &self.gps_state,
+                            gps_fix.as_ref(),
+                            mode,
+                        );
+                    }
                     ui.add_space(S8);
                 }
 
@@ -252,23 +349,6 @@ impl SettingsPanel {
                         profile.settings.location_mode = LocationMode::Manual;
                         changed = true;
                     }
-                }
-
-                #[cfg(target_os = "linux")]
-                if matches!(
-                    profile.settings.location_mode,
-                    LocationMode::Auto | LocationMode::Native | LocationMode::Gnss
-                ) {
-                    ComponentInputs::select_row(ui, theme, "GPSD address", |ui| {
-                        changed |= ComponentInputs::text_input(
-                            ui,
-                            theme,
-                            TextInputSpec::text("settings.gpsd_address", "127.0.0.1:2947")
-                                .width(InputWidth::Exact(180.0))
-                                .max_chars(128),
-                            &mut profile.settings.linux_gpsd_address,
-                        );
-                    });
                 }
 
                 ui.add_space(S4);
@@ -379,6 +459,7 @@ impl SettingsPanel {
                     profile.settings.show_info_overlay,
                     profile.settings.show_scale_bar,
                     profile.settings.show_map_grid,
+                    profile.settings.hide_overlapping_map_objects,
                     profile.settings.show_favorites,
                     profile.settings.show_fps_widget,
                     profile.settings.confirm_map_object_delete,
@@ -424,6 +505,14 @@ impl SettingsPanel {
                     "Grid lines",
                     "Overlay a coordinate reference grid",
                     &mut profile.settings.show_map_grid,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Hide overlapping objects",
+                    "Hide ordinary map objects behind priority markers",
+                    &mut profile.settings.hide_overlapping_map_objects,
                 );
                 ui.add_space(S8);
                 changed |= setting_toggle_card(
@@ -599,6 +688,7 @@ impl SettingsPanel {
             self.apply_location_settings(&location_settings);
 
             self.profile_store.save();
+            self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
             return (location_settings.tile_cache_limit != previous_tile_cache_limit)
                 .then_some(location_settings.tile_cache_limit);
         }
@@ -635,16 +725,15 @@ fn tile_cache_limit_card(ui: &mut Ui, theme: UiTheme, value: &mut TileCacheLimit
         pos2(rect.right() - 132.0, rect.top() + 18.0),
         vec2(120.0, 28.0),
     );
-    ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(combo_rect), |ui| {
-        ComboBox::from_id_salt("settings_tile_cache_limit")
-            .selected_text(value.label())
-            .width(112.0)
-            .show_ui(ui, |ui| {
-                for limit in TileCacheLimit::ALL {
-                    ui.selectable_value(value, *limit, limit.label());
-                }
-            });
-    });
+    let mut combo_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(combo_rect));
+    ComboBox::from_id_salt("settings_tile_cache_limit")
+        .selected_text(value.label())
+        .width(112.0)
+        .show_ui(&mut combo_ui, |ui| {
+            for limit in TileCacheLimit::ALL {
+                ui.selectable_value(value, *limit, limit.label());
+            }
+        });
     *value != before
 }
 
@@ -655,150 +744,19 @@ fn setting_toggle_card(
     description: &str,
     value: &mut bool,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
-    ui.painter().rect(
-        rect,
-        R8,
-        if *value { theme.card_hover } else { theme.card },
-        Stroke::new(SW, theme.primary_soft),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 10.0),
-        Align2::LEFT_TOP,
-        label,
-        FontId::proportional(FM),
-        theme.text,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 32.0),
-        Align2::LEFT_TOP,
-        description,
-        FontId::proportional(10.0),
-        theme.text_muted,
-    );
-    let switch_rect =
-        Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
-    ui.painter().rect(
-        switch_rect,
-        12.0,
-        if *value {
-            theme.accent_green
-        } else {
-            theme.input
-        },
-        Stroke::new(
-            SW,
-            if *value {
-                theme.accent_green
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().circle_filled(
-        pos2(
-            if *value {
-                switch_rect.right() - 12.0
-            } else {
-                switch_rect.left() + 12.0
-            },
-            switch_rect.center().y,
-        ),
-        8.0,
-        if *value {
-            theme.primary_text
-        } else {
-            theme.text_muted
-        },
-    );
-    if response.clicked() {
-        *value = !*value;
-        true
-    } else {
-        false
-    }
+    ComponentRows::toggle_card(ui, theme, label, description, value, 58.0, false)
 }
 
 fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
-    let fill = if *enabled {
-        theme.card_hover
-    } else {
-        theme.card
-    };
-    ui.painter().rect(
-        rect,
-        R8,
-        fill,
-        Stroke::new(
-            SW,
-            if *enabled {
-                theme.border_active
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 12.0),
-        Align2::LEFT_TOP,
+    ComponentRows::toggle_card(
+        ui,
+        theme,
         "Share device location",
-        FontId::proportional(FM),
-        theme.text,
-    );
-    let subtitle = "Allow this device to send position updates";
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 32.0),
-        Align2::LEFT_TOP,
-        subtitle,
-        FontId::proportional(10.0),
-        theme.text_muted,
-    );
-    let switch_rect =
-        Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
-    ui.painter().rect(
-        switch_rect,
-        12.0,
-        if *enabled {
-            theme.accent_green
-        } else {
-            theme.input
-        },
-        Stroke::new(
-            SW,
-            if *enabled {
-                theme.accent_green
-            } else {
-                theme.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().circle_filled(
-        pos2(
-            if *enabled {
-                switch_rect.right() - 12.0
-            } else {
-                switch_rect.left() + 12.0
-            },
-            switch_rect.center().y,
-        ),
-        8.0,
-        if *enabled {
-            theme.primary_text
-        } else {
-            theme.text_muted
-        },
-    );
-    if response.clicked() {
-        *enabled = !*enabled;
-        true
-    } else {
-        false
-    }
+        "Allow this device to send position updates",
+        enabled,
+        54.0,
+        true,
+    )
 }
 
 fn coordinate_format_title(format: CoordinateFormat) -> &'static str {
@@ -973,7 +931,7 @@ fn manual_location_card(
     let override_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 48.0), rect.max);
     let select = ui.interact(
         select_rect,
-        ui.make_persistent_id("settings_manual_location_select"),
+        ui.id().with("settings_manual_location_select"),
         if enabled {
             Sense::click()
         } else {
@@ -982,7 +940,7 @@ fn manual_location_card(
     );
     let override_response = ui.interact(
         override_rect,
-        ui.make_persistent_id("settings_manual_location_override"),
+        ui.id().with("settings_manual_location_override"),
         if enabled {
             Sense::click()
         } else {
@@ -1111,6 +1069,397 @@ fn manual_resume_mode(mode: LocationMode) -> LocationMode {
     }
 }
 
+fn select_location_source(
+    settings: &mut felrax_core::profile::Settings,
+    map_state: &MapStateHandle,
+    gps_state: &GpsStateHandle,
+    gps_fix: Option<&GpsLocation>,
+    mode: LocationMode,
+) -> bool {
+    map_state.read().set_manual_location_mode(false);
+    if gps_fix.is_some_and(|fix| fix.origin == GpsOrigin::Manual) {
+        *gps_state.write() = None;
+    }
+    settings.manual_location_resume_mode = mode;
+    if settings.location_mode == mode {
+        false
+    } else {
+        settings.location_mode = mode;
+        true
+    }
+}
+
+fn desktop_endpoint_location_mode(mode: LocationMode) -> bool {
+    (cfg!(not(target_arch = "wasm32")) && mode == LocationMode::Radio)
+        || (cfg!(target_os = "linux")
+            && matches!(
+                mode,
+                LocationMode::Gnss
+                    | LocationMode::Serial
+                    | LocationMode::Radio
+                    | LocationMode::Network
+            ))
+        || (cfg!(target_os = "windows")
+            && matches!(
+                mode,
+                LocationMode::Serial | LocationMode::Radio | LocationMode::Network
+            ))
+}
+
+fn location_endpoint_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    width: f32,
+    selected: bool,
+    enabled: bool,
+    title: &str,
+    subtitle: &str,
+    badge: &str,
+    spec: TextInputSpec,
+    value: &mut String,
+    description: &str,
+) -> (bool, bool) {
+    let expanded_height = 108.0;
+    let height = if selected { expanded_height } else { 64.0 };
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width, height),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if selected {
+        theme.group_row_active
+    } else {
+        theme.card
+    };
+    let border = if selected {
+        theme.accent_green
+    } else {
+        theme.primary_soft
+    };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(if selected { 1.5 } else { SW }, border),
+        StrokeKind::Inside,
+    );
+    let text_color = if enabled {
+        if selected {
+            theme.accent_green
+        } else {
+            theme.text
+        }
+    } else {
+        theme.text_muted
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 10.0),
+        Align2::LEFT_TOP,
+        title,
+        FontId::proportional(FM),
+        text_color,
+    );
+    if !selected {
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 35.0),
+            Align2::LEFT_TOP,
+            subtitle,
+            FontId::proportional(9.0),
+            theme.text_muted,
+        );
+    }
+    if !badge.is_empty() {
+        let badge_rect = Rect::from_min_size(
+            pos2(rect.right() - 42.0, rect.top() + 9.0),
+            vec2(32.0, 18.0),
+        );
+        ui.painter().rect(
+            badge_rect,
+            8.0,
+            if selected {
+                theme.primary_soft
+            } else {
+                theme.secondary
+            },
+            Stroke::new(SW, theme.border),
+            StrokeKind::Inside,
+        );
+        ui.painter().text(
+            badge_rect.center(),
+            Align2::CENTER_CENTER,
+            badge,
+            FontId::proportional(8.0),
+            text_color,
+        );
+    }
+
+    let field_changed = if selected {
+        let input_rect = Rect::from_min_max(
+            rect.left_top() + vec2(12.0, 35.0),
+            pos2(rect.right() - 12.0, rect.top() + 67.0),
+        );
+        let mut input_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(input_rect));
+        ComponentInputs::text_input(&mut input_ui, theme, spec, value)
+    } else {
+        false
+    };
+    if selected {
+        ui.painter().text(
+            rect.left_bottom() + vec2(12.0, -9.0),
+            Align2::LEFT_BOTTOM,
+            description,
+            FontId::proportional(9.0),
+            theme.text_muted,
+        );
+    }
+    if response.clicked() {
+        ui.scroll_to_rect(
+            Rect::from_min_size(rect.min, vec2(rect.width(), expanded_height)),
+            Some(Align::Center),
+        );
+    }
+    (response.clicked(), field_changed)
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn serial_location_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    width: f32,
+    selected: bool,
+    enabled: bool,
+    port: &mut String,
+    baud_rate: &mut u32,
+) -> (bool, bool) {
+    let expanded_height = 166.0;
+    let height = if selected { expanded_height } else { 64.0 };
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width, height),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if selected {
+        theme.group_row_active
+    } else {
+        theme.card
+    };
+    let border = if selected {
+        theme.accent_green
+    } else {
+        theme.primary_soft
+    };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(if selected { 1.5 } else { SW }, border),
+        StrokeKind::Inside,
+    );
+    let text_color = if enabled {
+        if selected {
+            theme.accent_green
+        } else {
+            theme.text
+        }
+    } else {
+        theme.text_muted
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 10.0),
+        Align2::LEFT_TOP,
+        "Serial GPS",
+        FontId::proportional(FM),
+        text_color,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(rect.width() - 44.0, 10.0),
+        Align2::LEFT_TOP,
+        "SER",
+        FontId::proportional(8.0),
+        text_color,
+    );
+    if !selected {
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 35.0),
+            Align2::LEFT_TOP,
+            "Direct NMEA receiver",
+            FontId::proportional(9.0),
+            theme.text_muted,
+        );
+        return (response.clicked(), false);
+    }
+
+    let mut changed = false;
+    let ports = felrax_core::platform::gps::available_serial_ports();
+    let port_label = if port.is_empty() {
+        "Select serial port".to_owned()
+    } else {
+        port.clone()
+    };
+    let input_rect = Rect::from_min_max(
+        rect.left_top() + vec2(12.0, 35.0),
+        pos2(rect.right() - 12.0, rect.top() + 67.0),
+    );
+    let mut input_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(input_rect));
+    ComponentInputs::combo(
+        &mut input_ui,
+        "settings.serial_gps_port",
+        &port_label,
+        InputWidth::Fill,
+        theme,
+        |ui| {
+            if ports.is_empty() {
+                ui.label("No serial ports detected");
+            }
+            for available in &ports {
+                if ui.selectable_label(port == available, available).clicked() {
+                    port.clone_from(available);
+                    changed = true;
+                }
+            }
+        },
+    );
+    let baud_rect = Rect::from_min_max(
+        rect.left_top() + vec2(12.0, 73.0),
+        pos2(rect.right() - 12.0, rect.top() + 105.0),
+    );
+    let mut baud_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(baud_rect));
+    ComponentInputs::combo(
+        &mut baud_ui,
+        "settings.serial_gps_baud_rate",
+        &format!("{baud_rate} baud"),
+        InputWidth::Fill,
+        theme,
+        |ui| {
+            for baud in [4800, 9600, 19200, 38400, 57600, 115200] {
+                if ui
+                    .selectable_label(*baud_rate == baud, format!("{baud} baud"))
+                    .clicked()
+                {
+                    *baud_rate = baud;
+                    changed = true;
+                }
+            }
+        },
+    );
+    ui.painter().text(
+        rect.left_bottom() + vec2(12.0, -9.0),
+        Align2::LEFT_BOTTOM,
+        "Reads NMEA data directly from the selected receiver",
+        FontId::proportional(9.0),
+        theme.text_muted,
+    );
+    if response.clicked() {
+        ui.scroll_to_rect(
+            Rect::from_min_size(rect.min, vec2(rect.width(), expanded_height)),
+            Some(Align::Center),
+        );
+    }
+    (response.clicked(), changed)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn radio_location_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    width: f32,
+    selected: bool,
+    enabled: bool,
+    port: &mut u16,
+) -> (bool, bool) {
+    let expanded_height = 108.0;
+    let height = if selected { expanded_height } else { 64.0 };
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width, height),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let fill = if selected {
+        theme.group_row_active
+    } else {
+        theme.card
+    };
+    let border = if selected {
+        theme.accent_green
+    } else {
+        theme.primary_soft
+    };
+    ui.painter().rect(
+        rect,
+        R8,
+        fill,
+        Stroke::new(if selected { 1.5 } else { SW }, border),
+        StrokeKind::Inside,
+    );
+    let text_color = if enabled {
+        if selected {
+            theme.accent_green
+        } else {
+            theme.text
+        }
+    } else {
+        theme.text_muted
+    };
+    ui.painter().text(
+        rect.left_top() + vec2(12.0, 10.0),
+        Align2::LEFT_TOP,
+        "Radio GNSS",
+        FontId::proportional(FM),
+        text_color,
+    );
+    ui.painter().text(
+        rect.left_top() + vec2(rect.width() - 44.0, 10.0),
+        Align2::LEFT_TOP,
+        "UDP",
+        FontId::proportional(8.0),
+        text_color,
+    );
+    if !selected {
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 35.0),
+            Align2::LEFT_TOP,
+            "NMEA input from radio",
+            FontId::proportional(9.0),
+            theme.text_muted,
+        );
+        return (response.clicked(), false);
+    }
+
+    let port_before = *port;
+    let input_rect = Rect::from_min_max(
+        rect.left_top() + vec2(12.0, 35.0),
+        pos2(rect.right() - 12.0, rect.top() + 67.0),
+    );
+    let mut input_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(input_rect));
+    input_ui.add_sized(
+        [input_ui.available_width(), 32.0],
+        DragValue::new(port).range(1..=u16::MAX),
+    );
+    ui.painter().text(
+        rect.left_bottom() + vec2(12.0, -9.0),
+        Align2::LEFT_BOTTOM,
+        "Raw NMEA over UDP",
+        FontId::proportional(9.0),
+        theme.text_muted,
+    );
+    if response.clicked() {
+        ui.scroll_to_rect(
+            Rect::from_min_size(rect.min, vec2(rect.width(), expanded_height)),
+            Some(Align::Center),
+        );
+    }
+    (response.clicked(), *port != port_before)
+}
+
 fn location_option_card(
     ui: &mut Ui,
     theme: UiTheme,
@@ -1230,6 +1579,8 @@ fn location_source_title(
         LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Linux => {
             "Linux GPSD"
         }
+        LocationMode::Serial => "Serial GPS",
+        LocationMode::Radio => "Radio GNSS",
         LocationMode::Native | LocationMode::Gnss => "Native location",
         LocationMode::Network => "Network location",
         LocationMode::WebNetwork => "WebView network",
@@ -1254,6 +1605,8 @@ fn location_source_description(
         LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Linux => {
             "GPSD satellite feed"
         }
+        LocationMode::Serial => "Direct NMEA receiver",
+        LocationMode::Radio => "NMEA over UDP",
         LocationMode::Native | LocationMode::Gnss => "System location services",
         LocationMode::Network => "Wi-Fi and cellular position",
         LocationMode::WebNetwork => "Browser-provided position",
@@ -1265,6 +1618,8 @@ fn location_source_badge(mode: LocationMode) -> &'static str {
     match mode {
         LocationMode::Auto => "AUTO",
         LocationMode::Native | LocationMode::Gnss => "GPS",
+        LocationMode::Serial => "SER",
+        LocationMode::Radio => "UDP",
         LocationMode::Network => "NET",
         LocationMode::WebNetwork => "WEB",
         LocationMode::Manual => "PIN",
@@ -1324,9 +1679,11 @@ fn location_status_matches(mode: LocationMode, provider: LocationProviderKind) -
                 | LocationProviderKind::WindowsLocation
                 | LocationProviderKind::LinuxGpsd
         ),
+        LocationMode::Serial => provider == LocationProviderKind::SerialGps,
+        LocationMode::Radio => provider == LocationProviderKind::RadioGnss,
         LocationMode::Network => matches!(
             provider,
-            LocationProviderKind::AndroidNetwork | LocationProviderKind::LinuxLocationApi
+            LocationProviderKind::AndroidNetwork | LocationProviderKind::NetworkLocation
         ),
         LocationMode::WebNetwork => provider == LocationProviderKind::Browser,
         LocationMode::Manual => provider == LocationProviderKind::Unknown,

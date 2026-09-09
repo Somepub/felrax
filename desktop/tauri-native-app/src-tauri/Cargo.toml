@@ -1,0 +1,13 @@
+[package]
+name = "felrax-tauri-native-egui-demo"
+version = "1.0.0"
+edition = "2024"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+felrax-tauri-plugin = { path = "../../../crates/felrax-tauri-plugin" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.7", features = [] }

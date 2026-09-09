@@ -116,6 +116,7 @@ message PliUpdate {
   sint32 latitude_e7 = 2;
   sint32 longitude_e7 = 3;
   uint64 ts = 4;
+  string callsign = 5;
 }
 
 message Pli {

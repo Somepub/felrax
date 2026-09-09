@@ -1,72 +1,49 @@
 use serde_json::Value;
 use std::{
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CStr, CString},
     path::Path,
     ptr,
     time::Duration,
 };
 
-#[repr(C)]
-struct FelraxBuffer {
-    data: *mut u8,
-    len: usize,
+mod ffi {
+    include!(concat!(env!("OUT_DIR"), "/felrax_sdk_bindings.rs"));
 }
 
-type FelraxRuntime = c_void;
-
-unsafe extern "C" {
-    fn felrax_runtime_start_with_protocol(
-        data_dir: *const c_char,
-        ipc_namespace: *const c_char,
-        gps: bool,
-        protocol: u32,
-    ) -> *mut FelraxRuntime;
-    fn felrax_runtime_register_web_ui(
-        runtime: *mut FelraxRuntime,
-        web_ui_id: *const c_char,
-        capabilities_json: *const c_char,
-    ) -> bool;
-    fn felrax_runtime_attach_rest_transport(
-        runtime: *mut FelraxRuntime,
-        endpoint: *const c_char,
-    ) -> bool;
-    fn felrax_runtime_request(
-        runtime: *mut FelraxRuntime,
-        request: *const u8,
-        request_len: usize,
-    ) -> FelraxBuffer;
-    fn felrax_runtime_wait_event(
-        runtime: *mut FelraxRuntime,
-        session_id: u64,
-        timeout_ms: u64,
-    ) -> FelraxBuffer;
-    fn felrax_runtime_power_snapshot(runtime: *mut FelraxRuntime) -> FelraxBuffer;
-    fn felrax_runtime_stop(runtime: *mut FelraxRuntime);
-    fn felrax_buffer_free(buffer: FelraxBuffer);
-    fn felrax_runtime_last_error() -> *const c_char;
-}
+const EXPECTED_ABI_VERSION: u32 = 1;
 
 pub struct FelraxSdk {
-    runtime: *mut FelraxRuntime,
+    runtime: *mut ffi::FelraxRuntime,
 }
 
 unsafe impl Send for FelraxSdk {}
 unsafe impl Sync for FelraxSdk {}
 
 impl FelraxSdk {
-    pub fn open(data_dir: &Path) -> Result<Self, String> {
-        Self::open_with_protocol(data_dir, 1)
-    }
-
-    pub fn open_with_protocol(data_dir: &Path, protocol: u32) -> Result<Self, String> {
+    pub fn open_with_options(
+        data_dir: &Path,
+        namespace: &str,
+        gps: bool,
+        protocol: u32,
+    ) -> Result<Self, String> {
         let data_dir = CString::new(data_dir.to_string_lossy().as_bytes())
             .map_err(|_| "Felrax data path contains a NUL byte".to_owned())?;
-        let namespace = CString::new("tauri").map_err(|_| "invalid Tauri namespace".to_owned())?;
+        let namespace = CString::new(namespace)
+            .map_err(|_| "Felrax IPC namespace contains a NUL byte".to_owned())?;
+        if protocol > 2 {
+            return Err(format!("unsupported Felrax group protocol code {protocol}"));
+        }
+        let abi_version = unsafe { ffi::felrax_sdk_abi_version() };
+        if abi_version != EXPECTED_ABI_VERSION {
+            return Err(format!(
+                "incompatible Felrax SDK ABI: expected {EXPECTED_ABI_VERSION}, got {abi_version}"
+            ));
+        }
         let runtime = unsafe {
-            felrax_runtime_start_with_protocol(
+            ffi::felrax_runtime_start_with_protocol(
                 data_dir.as_ptr(),
                 namespace.as_ptr(),
-                true,
+                gps,
                 protocol,
             )
         };
@@ -82,7 +59,7 @@ impl FelraxSdk {
             CString::new(serde_json::to_string(capabilities).map_err(|error| error.to_string())?)
                 .map_err(|_| "capabilities contain a NUL byte".to_owned())?;
         let ok = unsafe {
-            felrax_runtime_register_web_ui(self.runtime, id.as_ptr(), capabilities.as_ptr())
+            ffi::felrax_runtime_register_web_ui(self.runtime, id.as_ptr(), capabilities.as_ptr())
         };
         if ok { Ok(()) } else { Err(last_error()) }
     }
@@ -90,13 +67,14 @@ impl FelraxSdk {
     pub fn attach_rest_transport(&self, endpoint: &str) -> Result<(), String> {
         let endpoint =
             CString::new(endpoint).map_err(|_| "REST endpoint contains a NUL byte".to_owned())?;
-        let ok = unsafe { felrax_runtime_attach_rest_transport(self.runtime, endpoint.as_ptr()) };
+        let ok =
+            unsafe { ffi::felrax_runtime_attach_rest_transport(self.runtime, endpoint.as_ptr()) };
         if ok { Ok(()) } else { Err(last_error()) }
     }
 
     pub fn request(&self, request: &[u8]) -> Result<Vec<u8>, String> {
         let buffer =
-            unsafe { felrax_runtime_request(self.runtime, request.as_ptr(), request.len()) };
+            unsafe { ffi::felrax_runtime_request(self.runtime, request.as_ptr(), request.len()) };
         self.take_buffer(buffer)
     }
 
@@ -106,7 +84,7 @@ impl FelraxSdk {
         timeout: Duration,
     ) -> Result<Option<Vec<u8>>, String> {
         let buffer = unsafe {
-            felrax_runtime_wait_event(
+            ffi::felrax_runtime_wait_event(
                 self.runtime,
                 session_id,
                 timeout.as_millis().min(30_000) as u64,
@@ -119,17 +97,17 @@ impl FelraxSdk {
     }
 
     pub fn power_snapshot(&self) -> Result<Value, String> {
-        let buffer = unsafe { felrax_runtime_power_snapshot(self.runtime) };
+        let buffer = unsafe { ffi::felrax_runtime_power_snapshot(self.runtime) };
         let bytes = self.take_buffer(buffer)?;
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())
     }
 
-    fn take_buffer(&self, buffer: FelraxBuffer) -> Result<Vec<u8>, String> {
+    fn take_buffer(&self, buffer: ffi::FelraxBuffer) -> Result<Vec<u8>, String> {
         if buffer.data.is_null() {
             return Err(last_error());
         }
         let bytes = unsafe { std::slice::from_raw_parts(buffer.data, buffer.len).to_vec() };
-        unsafe { felrax_buffer_free(buffer) };
+        unsafe { ffi::felrax_buffer_free(buffer) };
         Ok(bytes)
     }
 }
@@ -137,14 +115,14 @@ impl FelraxSdk {
 impl Drop for FelraxSdk {
     fn drop(&mut self) {
         if !self.runtime.is_null() {
-            unsafe { felrax_runtime_stop(self.runtime) };
+            unsafe { ffi::felrax_runtime_stop(self.runtime) };
             self.runtime = ptr::null_mut();
         }
     }
 }
 
 fn last_error() -> String {
-    let pointer = unsafe { felrax_runtime_last_error() };
+    let pointer = unsafe { ffi::felrax_runtime_last_error() };
     if pointer.is_null() {
         return "Felrax SDK runtime error".to_owned();
     }

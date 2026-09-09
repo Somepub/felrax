@@ -173,7 +173,7 @@ impl FeatureToolsPanel {
                 marker.milsymbol_builder = Some(builder);
                 marker.set_sidc(symbol.sidc.clone());
             }
-            _ => unreachable!("editable geometry checked above"),
+            _ => return false,
         }
         drop(marker);
         self.options_scroll_requested = true;
@@ -228,7 +228,7 @@ impl FeatureToolsPanel {
                     let rect = Rect::from_min_size(ui.min_rect().min, screen.size());
                     ui.interact(
                         rect,
-                        Id::new("feature_tools_picker_block_map"),
+                        ui.id().with("feature_tools_picker_block_map"),
                         Sense::click(),
                     );
                 });
@@ -292,7 +292,7 @@ impl FeatureToolsPanel {
         let add_map_picker = self.is_picker();
         #[cfg(target_os = "android")]
         let keyboard_compact = rect.width() > rect.height()
-            && felrax_core::platform::ime::keyboard_inset_bottom_px() > 0;
+            && crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0;
         #[cfg(not(target_os = "android"))]
         let keyboard_compact = false;
 
@@ -581,7 +581,7 @@ impl FeatureToolsPanel {
 
                                 #[cfg(target_os = "android")]
                                 {
-                                    if felrax_core::platform::ime::keyboard_inset_bottom_px() > 0
+                                    if crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0
                                         && let Some(focused_id) =
                                             ui.memory(|memory| memory.focused())
                                         && let Some(focused) = ui.ctx().read_response(focused_id)

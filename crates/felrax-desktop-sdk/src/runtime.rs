@@ -2,13 +2,17 @@ use crate::rest_transport::RestTransport;
 use crate::{
     DesktopTransport, HostTransport, HostTransportHandle, transport::DesktopTransportBinding,
 };
+use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::{
     group::{GroupProtocol, GroupProtocolConfig},
     platform::{PlatformConfig, init_platform, plugins::PluginManager},
-    plugin::{PluginHost, capability},
+    plugin::PluginHost,
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
 };
-use galileo::MapBuilder;
+use galileo::{
+    MapBuilder,
+    layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
+};
 use parking_lot::Mutex;
 use std::{
     cell::RefCell,
@@ -44,7 +48,7 @@ pub struct DesktopRuntimeConfig {
     pub ipc_namespace: String,
     pub gps: bool,
     pub transport: Option<Box<dyn DesktopTransport>>,
-    pub group_protocol: GroupProtocol,
+    pub default_protocol: Option<GroupProtocol>,
     pub group_protocols: GroupProtocolConfig,
 }
 
@@ -52,28 +56,36 @@ pub struct DesktopRuntime {
     runtime: RuntimeHandle,
     plugins: Arc<PluginHost>,
     data_dir: PathBuf,
-    group_protocol: GroupProtocol,
+    default_protocol: Option<GroupProtocol>,
     transport: Mutex<Option<DesktopTransportBinding>>,
     host_transport: Mutex<Option<HostTransportHandle>>,
 }
 
 impl DesktopRuntime {
-    pub fn start(config: DesktopRuntimeConfig) -> Result<Self, String> {
-        let protocol = config.group_protocol;
-        Self::start_with_protocol(config, protocol)
+    pub fn runtime_handle(&self) -> RuntimeHandle {
+        self.runtime.clone()
     }
 
-    pub fn start_with_protocol(
-        config: DesktopRuntimeConfig,
-        group_protocol: GroupProtocol,
-    ) -> Result<Self, String> {
-        let data_dir = if group_protocol == GroupProtocol::Mls {
-            config.data_dir.clone()
-        } else {
-            config
+    pub(crate) fn data_dir(&self) -> &PathBuf {
+        &self.data_dir
+    }
+
+    pub fn start(config: DesktopRuntimeConfig) -> Result<Self, String> {
+        if config.group_protocols.first_enabled().is_none() {
+            return Err("at least one Felrax group protocol must be enabled".to_owned());
+        }
+        if config
+            .default_protocol
+            .is_some_and(|protocol| !config.group_protocols.allows(protocol))
+        {
+            return Err("selected Felrax group protocol is disabled".to_owned());
+        }
+        let data_dir = match config.default_protocol {
+            Some(protocol) if protocol != GroupProtocol::Mls => config
                 .data_dir
                 .join("protocols")
-                .join(protocol_storage_namespace(group_protocol))
+                .join(protocol_storage_namespace(protocol)),
+            _ => config.data_dir.clone(),
         };
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         PluginManager::init()?;
@@ -85,18 +97,20 @@ impl DesktopRuntime {
                 ipc: true,
                 discovery: true,
                 ipc_namespace: config.ipc_namespace,
-                group_protocol,
+                default_protocol: config.default_protocol,
                 group_protocols: config.group_protocols,
             },
         )?;
         let plugins = platform.context.plugins.clone();
-        plugins.register_trusted_web_plugin(
-            "felrax.internal.webview",
-            capability::ALL.iter().map(|value| (*value).to_owned()),
-        );
+        let tile_cache = data_dir.join("tile_cache");
+        let tile_layer = RasterTileLayerBuilder::new_osm()
+            .with_file_cache_modifier_checked(tile_cache, Box::new(remove_parameters_modifier))
+            .build()
+            .map_err(|error| format!("failed to create map tile layer: {error}"))?;
         let map = MapBuilder::default()
             .with_latlon(59.437, 24.7536)
             .with_z_level(8)
+            .with_layer(tile_layer)
             .build();
         let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)?;
         let transport = config
@@ -109,7 +123,7 @@ impl DesktopRuntime {
             runtime,
             plugins,
             data_dir,
-            group_protocol,
+            default_protocol: config.default_protocol,
             transport: Mutex::new(transport),
             host_transport: Mutex::new(None),
         })
@@ -122,6 +136,15 @@ impl DesktopRuntime {
     ) {
         self.plugins
             .register_trusted_web_plugin(web_ui_id, capabilities);
+    }
+
+    pub fn register_plugin(
+        &self,
+        plugin_id: impl Into<String>,
+        capabilities: impl IntoIterator<Item = String>,
+    ) {
+        self.plugins
+            .register_trusted_plugin(plugin_id, capabilities);
     }
 
     pub fn request(&self, request: &[u8]) -> Vec<u8> {
@@ -144,8 +167,8 @@ impl DesktopRuntime {
         &self.plugins
     }
 
-    pub fn group_protocol(&self) -> GroupProtocol {
-        self.group_protocol
+    pub fn default_protocol(&self) -> Option<GroupProtocol> {
+        self.default_protocol
     }
 
     pub fn transport_status(&self) -> Option<crate::DesktopTransportStatus> {
@@ -281,7 +304,7 @@ thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
 }
 
-fn set_last_error(error: impl ToString) {
+pub(crate) fn set_last_error(error: impl ToString) {
     let message = CString::new(error.to_string()).unwrap_or_else(|_| CString::default());
     LAST_ERROR.with(|slot| *slot.borrow_mut() = message);
 }
@@ -310,7 +333,7 @@ pub unsafe extern "C" fn felrax_runtime_start(
             ipc_namespace,
             gps,
             transport: None,
-            group_protocol: GroupProtocol::StaticGroupKey,
+            default_protocol: Some(GroupProtocol::StaticGroupKey),
             group_protocols: GroupProtocolConfig::default(),
         })
     })();
@@ -333,18 +356,49 @@ pub unsafe extern "C" fn felrax_runtime_start_with_protocol(
     let result = (|| {
         let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
         let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
-        let group_protocol = protocol_from_code(protocol)?;
-        DesktopRuntime::start_with_protocol(
-            DesktopRuntimeConfig {
-                data_dir: PathBuf::from(data_dir),
-                ipc_namespace,
-                gps,
-                transport: None,
-                group_protocol,
-                group_protocols: GroupProtocolConfig::default(),
-            },
-            group_protocol,
-        )
+        let default_protocol = Some(protocol_from_code(protocol)?);
+        DesktopRuntime::start(DesktopRuntimeConfig {
+            data_dir: PathBuf::from(data_dir),
+            ipc_namespace,
+            gps,
+            transport: None,
+            default_protocol,
+            group_protocols: GroupProtocolConfig::default(),
+        })
+    })();
+    match result {
+        Ok(runtime) => Box::into_raw(Box::new(runtime)),
+        Err(error) => {
+            set_last_error(error);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_start_with_protocol_config(
+    data_dir: *const c_char,
+    ipc_namespace: *const c_char,
+    gps: bool,
+    default_protocol: i32,
+    protocols_mask: u32,
+) -> *mut DesktopRuntime {
+    let result = (|| {
+        let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
+        let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
+        let default_protocol = if default_protocol < 0 {
+            None
+        } else {
+            Some(protocol_from_code(default_protocol as u32)?)
+        };
+        DesktopRuntime::start(DesktopRuntimeConfig {
+            data_dir: PathBuf::from(data_dir),
+            ipc_namespace,
+            gps,
+            transport: None,
+            default_protocol,
+            group_protocols: GroupProtocolConfig::from_mask(protocols_mask),
+        })
     })();
     match result {
         Ok(runtime) => Box::into_raw(Box::new(runtime)),
@@ -368,6 +422,30 @@ pub unsafe extern "C" fn felrax_runtime_register_web_ui(
         let capabilities = serde_json::from_str::<Vec<String>>(&capabilities_json)
             .map_err(|error| error.to_string())?;
         runtime.register_web_ui(web_ui_id, capabilities);
+        Ok::<_, String>(())
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            set_last_error(error);
+            false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_register_plugin(
+    runtime: *mut DesktopRuntime,
+    plugin_id: *const c_char,
+    capabilities_json: *const c_char,
+) -> bool {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        let plugin_id = unsafe { required_string(plugin_id, "plugin_id") }?;
+        let capabilities_json = unsafe { required_string(capabilities_json, "capabilities_json") }?;
+        let capabilities = serde_json::from_str::<Vec<String>>(&capabilities_json)
+            .map_err(|error| error.to_string())?;
+        runtime.register_plugin(plugin_id, capabilities);
         Ok::<_, String>(())
     })();
     match result {
@@ -411,10 +489,10 @@ pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
             return Err("envelope is required".to_owned());
         }
         let source = match source {
-            0 => felrax_core::network::monitor::NetworkIngressSource::Stream,
-            1 => felrax_core::network::monitor::NetworkIngressSource::History,
-            2 => felrax_core::network::monitor::NetworkIngressSource::Cache,
-            3 => felrax_core::network::monitor::NetworkIngressSource::Control,
+            0 => NetworkIngressSource::Stream,
+            1 => NetworkIngressSource::History,
+            2 => NetworkIngressSource::Cache,
+            3 => NetworkIngressSource::Control,
             _ => return Err("invalid transport source".to_owned()),
         };
         runtime.receive_transport_envelope(

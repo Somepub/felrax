@@ -4,6 +4,7 @@ use crate::{
         MapClickContext, MapStateHandle, controller::InteractionInput, renderer::RendererHandle,
         web_mercator_to_lat_lon,
     },
+    platform::ui_profile::compact_ui,
     profile::ProfileHandle,
 };
 use galileo::control::MouseButton;
@@ -46,7 +47,7 @@ impl UserEventHandler for SelectionHandler {
             .screen_to_map(click.screen_pointer_position)
             .map(web_mercator_to_lat_lon);
 
-        let manual_location_click = if crate::platform::ui_profile::compact_ui() {
+        let manual_location_click = if compact_ui() {
             self.map_state.read().is_manual_location_mode()
         } else {
             *_button == MouseButton::Left && self.map_state.read().is_manual_location_mode()
@@ -66,7 +67,7 @@ impl UserEventHandler for SelectionHandler {
             return EventPropagation::Stop;
         }
 
-        if !crate::platform::ui_profile::compact_ui() && *_button == MouseButton::Right {
+        if !compact_ui() && *_button == MouseButton::Right {
             if let Some((latitude, longitude)) = coordinates {
                 self.dispatcher
                     .dispatch_interaction(InteractionInput::OpenAddMenu {
@@ -80,7 +81,7 @@ impl UserEventHandler for SelectionHandler {
             }
         }
 
-        if !crate::platform::ui_profile::compact_ui() && *_button != MouseButton::Left {
+        if !compact_ui() && *_button != MouseButton::Left {
             return EventPropagation::Propagate;
         }
 
@@ -101,7 +102,7 @@ impl UserEventHandler for SelectionHandler {
                 click.screen_pointer_position
             );
 
-            if crate::platform::ui_profile::compact_ui()
+            if compact_ui()
                 && let Some((latitude, longitude)) = coordinates
             {
                 self.dispatcher

@@ -8,7 +8,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 felrax-core = { workspace = true }
+felrax-egui = { workspace = true }
 galileo = { workspace = true }
+galileo-egui = { workspace = true }
+eframe = { workspace = true, features = ["wgpu"] }
+egui-wgpu = { workspace = true }
 
 prost = { workspace = true }
 prost-types = { workspace = true }

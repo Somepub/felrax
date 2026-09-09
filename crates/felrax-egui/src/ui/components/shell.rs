@@ -512,7 +512,7 @@ impl PanelShell {
                             add_body(ui, theme);
                             #[cfg(target_os = "android")]
                             {
-                                if felrax_core::platform::ime::keyboard_inset_bottom_px() > 0
+                                if crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0
                                     && let Some(focused_id) = ui.memory(|memory| memory.focused())
                                     && let Some(focused) = ui.ctx().read_response(focused_id)
                                     && ui.min_rect().intersects(focused.rect)

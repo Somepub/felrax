@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Felrax native egui demo</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+      body { margin: 0; background: transparent; color: #f2f2f2; pointer-events: none; }
+      body.panel { background: #151515; }
+      nav { height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 18px; box-sizing: border-box; background: #202020; border-bottom: 1px solid #3b3b3b; pointer-events: auto; }
+      nav strong { margin-right: 16px; }
+      button { background: #303030; color: inherit; border: 1px solid #505050; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+      button:hover { background: #414141; }
+      #content { min-height: calc(100vh - 64px); padding: 18px; color: #a6a6a6; background: transparent; pointer-events: auto; }
+      body.map #content { display: none; }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <strong>Felrax</strong>
+      <button data-panel="chat">Chat</button>
+      <button data-panel="config">Config</button>
+      <button data-panel="settings">Settings</button>
+      <button data-panel="map">Map</button>
+    </nav>
+    <div id="content"></div>
+    <script>
+      const descriptions = {
+        chat: "Chat is hosted by the WebView sample shell.",
+        config: "Config is hosted by the WebView sample shell.",
+        settings: "Settings is hosted by the WebView sample shell.",
+        map: "The native Felrax egui/Galileo map is active."
+      };
+      function selectPanel(panel) {
+        document.body.className = panel === "map" ? "map" : "panel";
+        document.querySelector("#content").textContent = descriptions[panel];
+        window.__TAURI__?.core?.invoke("set_web_panel", { panel });
+      }
+      for (const button of document.querySelectorAll("button[data-panel]")) {
+        button.addEventListener("click", () => {
+          selectPanel(button.dataset.panel);
+        });
+      }
+      selectPanel("map");
+    </script>
+  </body>
+</html>

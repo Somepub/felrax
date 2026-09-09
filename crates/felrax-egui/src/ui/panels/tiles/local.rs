@@ -114,7 +114,7 @@ pub(super) fn local_tile_row(
 
     let remove_response = ui.interact(
         rect,
-        Id::new(("tiles_remove_local", &tile.id)),
+        ui.id().with(("tiles_remove_local", &tile.id)),
         Sense::click(),
     );
 

@@ -229,7 +229,12 @@ impl Info {
                 UiIcon::Refresh,
             ),
             GpsFix::None => ("NO GPS", theme.danger, theme.danger_bg, UiIcon::Alert),
-            GpsFix::Manual => ("PLACING", theme.primary, theme.primary_soft, UiIcon::MapPin),
+            GpsFix::Manual => (
+                "PUT MANUAL GPS",
+                theme.primary,
+                theme.primary_soft,
+                UiIcon::MapPin,
+            ),
         };
 
         let icon_rect = eframe::egui::Rect::from_center_size(

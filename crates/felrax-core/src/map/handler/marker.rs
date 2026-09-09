@@ -5,6 +5,7 @@ use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
     felrax_message::{Dot, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom},
     map::{MapSymbolSize, controller::FeatureInput},
+    platform::ui_profile::compact_ui,
 };
 use egui::Color32;
 use galileo::control::MouseButton;
@@ -205,7 +206,7 @@ impl UserEventHandler for MarkerHandler {
         let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
-        if !crate::platform::ui_profile::compact_ui() && *_button != MouseButton::Left {
+        if !compact_ui() && *_button != MouseButton::Left {
             return EventPropagation::Propagate;
         }
 

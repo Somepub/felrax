@@ -21,7 +21,7 @@ use crate::{
 };
 use crate::{register_shutdown_context, shutdown_requested};
 use eframe::{
-    CreationContext, Frame,
+    CreationContext,
     egui::{self, Align2, CentralPanel, Id, Rect, Ui, pos2},
 };
 use felrax_core::{
@@ -121,6 +121,7 @@ pub struct FelraxUi {
     pub(super) fps_counter: FpsCounter,
     pub(super) toasts: Toasts,
     pub(super) notified_group_invites: BTreeSet<String>,
+    pub(super) embedded_host: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,22 +139,63 @@ impl FelraxUi {
     }
 
     pub fn new(
-        mut map_state: EguiMapState,
+        map_state: EguiMapState,
         runtime: UiRuntime,
         cc: &CreationContext<'_>,
         tile_cache_dir: PathBuf,
         menu_state: UiStateHandle,
     ) -> Self {
-        log::info!("Starting Felrax UI");
-        register_shutdown_context(cc.egui_ctx.clone());
-
-        egui_extras::install_image_loaders(&cc.egui_ctx);
-        ComponentIcons::install_fonts(&cc.egui_ctx);
-
-        let mut storage: AppStorage = cc
+        let storage = cc
             .storage
             .and_then(|storage| eframe::get_value(storage, STORAGE_KEY))
             .unwrap_or_default();
+        Self::new_with_context(
+            map_state,
+            runtime,
+            &cc.egui_ctx,
+            storage,
+            tile_cache_dir,
+            menu_state,
+            false,
+            false,
+        )
+    }
+
+    pub fn new_hosted(
+        map_state: EguiMapState,
+        runtime: UiRuntime,
+        egui_ctx: &egui::Context,
+        tile_cache_dir: PathBuf,
+        menu_state: UiStateHandle,
+    ) -> Self {
+        Self::new_with_context(
+            map_state,
+            runtime,
+            egui_ctx,
+            AppStorage::default(),
+            tile_cache_dir,
+            menu_state,
+            false,
+            true,
+        )
+    }
+
+    fn new_with_context(
+        mut map_state: EguiMapState,
+        runtime: UiRuntime,
+        egui_ctx: &egui::Context,
+        mut storage: AppStorage,
+        tile_cache_dir: PathBuf,
+        menu_state: UiStateHandle,
+        embedded_host: bool,
+        embedded_layout: bool,
+    ) -> Self {
+        felrax_core::platform::ui_profile::set_embedded_host(embedded_layout);
+        log::info!("Starting Felrax UI");
+        register_shutdown_context(egui_ctx.clone());
+
+        egui_extras::install_image_loaders(egui_ctx);
+        ComponentIcons::install_fonts(egui_ctx);
 
         let profile_store = runtime.context().profile_store.clone();
         let saved_tile_preference = profile_store
@@ -173,7 +215,7 @@ impl FelraxUi {
         let has_profile_tile = saved_online_tile.is_some() || saved_local_tile.is_some();
 
         let mut base_tile = saved_online_tile.unwrap_or(storage.active_base_tile);
-        let persisted_active_local = cc.egui_ctx.data_mut(|data| {
+        let persisted_active_local = egui_ctx.data_mut(|data| {
             data.get_persisted::<Option<String>>(Id::new(ACTIVE_LOCAL_TILE_ID))
                 .flatten()
         });
@@ -183,7 +225,7 @@ impl FelraxUi {
             storage.active_local_tile.clone().or(persisted_active_local)
         };
         let restored_local = active_local_tile.as_deref().and_then(|active_id| {
-            cc.egui_ctx.data_mut(|data| {
+            egui_ctx.data_mut(|data| {
                 data.get_persisted::<Vec<LocalTileSource>>(Id::new(LOCAL_TILES_ID))
                     .unwrap_or_default()
                     .into_iter()
@@ -218,7 +260,9 @@ impl FelraxUi {
             });
         }
 
-        let toast_top = if felrax_core::platform::ui_profile::compact_ui() {
+        let toast_top = if embedded_layout {
+            16.0
+        } else if felrax_core::platform::ui_profile::compact_ui() {
             112.0
         } else {
             16.0
@@ -318,13 +362,13 @@ impl FelraxUi {
             menu_state.clone(),
             platform.network.monitor(),
             platform.profile_store.clone(),
-            platform.group_worker.clone(),
+            platform.protocol_worker.clone(),
         );
         let power_profiler = PowerProfilerPanel::new(
             menu_state.clone(),
             runtime.clone(),
             platform.network.monitor(),
-            platform.group_worker.clone(),
+            platform.protocol_worker.clone(),
             map_state_handle.clone(),
         );
         let about = AboutPanel::new(menu_state.clone());
@@ -382,12 +426,13 @@ impl FelraxUi {
             fps_counter: FpsCounter::default(),
             toasts,
             notified_group_invites: BTreeSet::new(),
+            embedded_host,
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }
     }
 
-    pub fn update_inner(&mut self, ui: &mut Ui, _frame: &mut Frame) {
+    pub fn show_ui(&mut self, ui: &mut Ui) {
         if shutdown_requested() {
             ui.ctx()
                 .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
@@ -432,9 +477,7 @@ impl FelraxUi {
 
         self.notify_pending_group_invites();
 
-        if self.manual_location_placement && !map_state_handle.read().is_manual_location_mode() {
-            self.manual_location_placement = false;
-        }
+        self.manual_location_placement = map_state_handle.read().is_manual_location_mode();
 
         {
             let state = map_state_handle.read();
@@ -512,7 +555,9 @@ impl FelraxUi {
                 self.paint_selection_highlights(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.show_map_widgets(ui, current_gps, identity, marker_meta, dispatcher);
-                self.show_panels(ui);
+                if !self.embedded_host {
+                    self.show_panels(ui);
+                }
             });
 
         for action in self.toasts.show(ui) {
@@ -521,6 +566,13 @@ impl FelraxUi {
             }
         }
         self.persist_map_camera(false);
+    }
+
+    pub fn show_ui_with_top_inset(&mut self, ui: &mut Ui, top_inset: f32) {
+        if top_inset > 0.0 {
+            ui.add_space(top_inset);
+        }
+        self.show_ui(ui);
     }
 
     fn notify_pending_group_invites(&mut self) {
@@ -576,12 +628,14 @@ impl FelraxUi {
                         });
                 });
         }
-        MenuToolbar::new(
-            self.menu_state.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
-            self.camera_feed.receive.streams.len(),
-        )
-        .show(ui);
+        if !self.embedded_host {
+            MenuToolbar::new(
+                self.menu_state.clone(),
+                #[cfg(not(target_arch = "wasm32"))]
+                self.camera_feed.receive.streams.len(),
+            )
+            .show(ui);
+        }
 
         if let Some(uid) = self.pending_feature_move.as_deref() {
             let name = {

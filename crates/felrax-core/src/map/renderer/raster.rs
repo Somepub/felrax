@@ -1,4 +1,5 @@
 use crate::text::usvg_fontdb;
+use egui_phosphor_icons::Icon;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::Size;
 use resvg::usvg::Tree;
@@ -98,4 +99,26 @@ pub fn rasterize_symbol_svg(
         DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
 
     Some(Arc::new(image))
+}
+
+pub fn rasterize_phosphor_icon(
+    name: &str,
+    color: galileo::Color,
+    size_px: u32,
+) -> Option<Arc<DecodedImage>> {
+    let glyph = Icon::from_name(name)?.as_str();
+    let color = format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        color.r(),
+        color.g(),
+        color.b(),
+        color.a()
+    );
+    let size = size_px.max(1);
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><text x="{}" y="{}" text-anchor="middle" font-family="Phosphor" font-size="{size}" fill="{color}">{glyph}</text></svg>"#,
+        size as f32 * 0.5,
+        size as f32 * 0.82
+    );
+    rasterize_symbol_svg(&svg, size, size, 1.0)
 }

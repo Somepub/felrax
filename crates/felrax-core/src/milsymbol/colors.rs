@@ -1,4 +1,4 @@
-use super::types::Affiliation;
+use super::Affiliation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMode {

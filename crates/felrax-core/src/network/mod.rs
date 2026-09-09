@@ -2,13 +2,13 @@ use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Command, Envelope},
     group::GroupId,
-    network::{bus::PublishPolicy, group_worker::OutboundGroupMessage},
+    network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
     platform::try_get_platform_context,
     profile::ProfileStoreHandle,
 };
 pub mod bus;
-pub mod group_worker;
 pub mod monitor;
+pub mod protocol_worker;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetworkError {
@@ -65,7 +65,7 @@ pub fn publish_group_command(
         anyhow::bail!("platform is not initialized");
     };
     let queued = ctx
-        .group_worker
+        .protocol_worker
         .submit_group_messages(vec![OutboundGroupMessage {
             group_id,
             group_name: profile_store

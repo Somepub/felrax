@@ -1,9 +1,9 @@
 # Felrax Android WebView SDK
 
-The public Android WebView integration is one Gradle dependency:
+The optional WebView integration is one Gradle dependency:
 
 ```kotlin
-implementation("ee.felrax:felrax-android-sdk:1.0.0")
+implementation("ee.felrax:felrax-android-webview:0.1.0-beta1")
 ```
 
 Add WebAssembly to the consuming application's uncompressed resources:
@@ -12,31 +12,31 @@ Add WebAssembly to the consuming application's uncompressed resources:
 android { androidResources { noCompress += "wasm" } }
 ```
 
-The protocol, native runtime, network engine, Plugin API and WebView canvas are internal parts of
-that SDK. Applications do not need to start a Felrax Activity or use the example service.
+The runtime, network engine, Plugin API and WebView canvas resolve transitively. WebView is not
+included in the default full native SDK.
 
 ## Build the local SDK
 
 From the repository root:
 
 ```shell
-felrax build android --release
+felrax build android --release --webview
 ```
 
-The CLI builds the WebView SDK and publishes the public SDK plus its internal Maven components to
-`android/build/repository`. The same publication can be run directly from `android`:
+From `android/`, the equivalent publication command is `./gradlew publishAndroidWebViewSdk`.
+
+The CLI publishes the public SDK plus its internal Maven components to
+`android/build/repository`:
 
 ```shell
-./gradlew :sdk:publishReleasePublicationToFelraxRepository \
-          :runtime:publishReleasePublicationToFelraxRepository \
-          :webview-runtime:publishReleasePublicationToFelraxRepository
+felrax build android --release --webview
 ```
 
 A local host can resolve it with:
 
 ```kotlin
 repositories { maven { url = uri("../build/repository") } }
-dependencies { implementation("ee.felrax:felrax-android-sdk:1.0.0") }
+dependencies { implementation("ee.felrax:felrax-android-webview:0.1.0-beta1") }
 ```
 
 ## Runtime ownership

@@ -43,7 +43,7 @@ impl Groups {
         }
         let name = name.into();
         let name = validate_group_name(&name)?.to_owned();
-        let epoch = if protocol == GroupProtocol::Mls {
+        let epoch = if protocol.is_mls() {
             Some(mls::create_group(identity, id)?)
         } else {
             None

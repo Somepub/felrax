@@ -1,15 +1,15 @@
 use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{
-        Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
-        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
-        MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
-        StaticGroupPayload, StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli,
-        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
-        feature::Geom,
+        command::Cmd, compact_feature, envelope::Body, feature::Geom, Ack, AddFeature,
+        ApplicationContent, ChatMessage, Command, CompactFeature, CompactMilGraphic, CompactPoint,
+        Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload, MoveFeature, PliUpdate, Point,
+        PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage, StaticGroupPayload,
+        StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli, UpdateStream, Version,
+        WebRtcSignal,
     },
-    group::{GroupId, UNSET, encode_group_id},
-    map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
+    group::{encode_group_id, GroupId, UNSET},
+    map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeaturePhosphorIcon, FeatureStroke},
     platform::gps::GpsLocation,
     profile::Identity,
     time::now_ts,
@@ -171,6 +171,7 @@ impl EnvelopeBuilder {
             latitude_e7: coordinate_e7(location.latitude),
             longitude_e7: coordinate_e7(location.longitude),
             ts: location.timestamp,
+            callsign: String::new(),
         }
     }
 
@@ -180,12 +181,14 @@ impl EnvelopeBuilder {
         sequence: u64,
         location: &GpsLocation,
     ) -> ApplicationContent {
+        let mut location = Self::pli_location(location);
+        location.callsign = identity.callsign.clone();
         Self::command_cmd(
             identity,
             group,
             sequence,
             Cmd::UpdatePli(UpdatePli {
-                location: Some(Self::pli_location(location)),
+                location: Some(location),
             }),
         )
     }
@@ -270,6 +273,14 @@ impl EnvelopeBuilder {
                 rgba: None,
                 stroke: 0.0,
                 size: FeatureMilSymbol.points(),
+                fill: false,
+                fill_rgba: None,
+            },
+
+            Geom::PhosphorIcon(_) => Style {
+                rgba: None,
+                stroke: 0.0,
+                size: FeaturePhosphorIcon.points(),
                 fill: false,
                 fill_rgba: None,
             },

@@ -12,11 +12,13 @@ members = [
     "crates/felrax-network-plugin",
     "crates/felrax-cli",
     "crates/felrax-desktop-sdk",
+    "crates/felrax-tauri-plugin",
     "crates/felrax-wasm-sdk",
     "server",
     "desktop",
     "desktop/plugins/felrax-desktop-network-plugin",
     "desktop/tauri-app/src-tauri",
+    "desktop/tauri-native-app/src-tauri",
     "android/rust",
     "android/plugins/felrax-android-network-plugin/rust",
 ]
@@ -36,9 +38,10 @@ galileo-egui = { path = "galileo/galileo-egui" }
 
 eframe     = { version = "=0.34.1", default-features = false }
 egui       = { version = "=0.34.1", default-features = false }
+egui_phosphor_icons = "0.3"
 egui-wgpu  = { version = "=0.34.1", default-features = false }
 egui-winit = { version = "=0.34.1", default-features = false }
-wgpu       = { version = "=29.0.0", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
+wgpu       = { version = "=29.0.4", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
 winit      = { version = "=0.30.13", default-features = false }
 
 log         = "0.4"
@@ -52,6 +55,7 @@ prost-types = "0.14.3"
 thiserror = "2.0.18"
 uuid = { version = "1.21.0", features = ["v4"] }
 tokio = { version = "1.35.0" }
+anyhow = "1.0.104"
 
 felrax-egui = { path = "crates/felrax-egui" }
 felrax-core = { path = "crates/felrax-core" }

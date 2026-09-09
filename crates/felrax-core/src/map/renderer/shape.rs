@@ -1,15 +1,17 @@
+use crate::map::MapSymbolSize;
 #[cfg(feature = "milgraphics")]
 use crate::milgraphics::{VectorMilGraphic, VectorRgba};
 #[cfg(feature = "milgraphics")]
-use galileo::render::{
-    LineCap, LinePaint, PolygonPaint,
-    text::{FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment},
-};
+use galileo::render::{LineCap, LinePaint, PolygonPaint};
 use galileo::{
     Color,
     decoded_image::DecodedImage,
     layer::feature_layer::Feature as FeatureTrait,
-    render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
+    render::{
+        point_paint::MarkerStyle,
+        render_bundle::RenderBundle,
+        text::{FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment},
+    },
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
 #[cfg(feature = "milgraphics")]
@@ -52,6 +54,13 @@ pub enum ShapeStyle {
         image: Arc<DecodedImage>,
         anchor: Vector2<f32>,
         size_px: Size<u32>,
+    },
+
+    PhosphorIcon {
+        image: Option<Arc<DecodedImage>>,
+        label: String,
+        label_color: Color,
+        label_size: f32,
     },
 
     #[cfg(feature = "milgraphics")]
@@ -146,6 +155,51 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                         size: Some(*size_px),
                     },
                 );
+            }
+
+            ShapeStyle::PhosphorIcon {
+                image,
+                label,
+                label_color,
+                label_size,
+            } => {
+                let Geom::Point(point) = geometry else {
+                    return;
+                };
+
+                if let Some(image) = image {
+                    bundle.add_marker(
+                        point,
+                        &MarkerStyle::Image {
+                            image: image.clone(),
+                            anchor: Vector2::new(0.5, 0.5),
+                            size: Some(image.size()),
+                        },
+                    );
+                }
+
+                if !label.trim().is_empty() {
+                    let style = TextStyle {
+                        font_family: vec!["Noto Sans".into()],
+                        font_size: *label_size,
+                        font_color: *label_color,
+                        horizontal_alignment: HorizontalAlignment::Center,
+                        vertical_alignment: VerticalAlignment::Middle,
+                        weight: FontWeight::NORMAL,
+                        style: FontStyle::Normal,
+                        outline_width: 2.0,
+                        outline_color: Color::BLACK,
+                    };
+                    bundle.add_label(
+                        point,
+                        label,
+                        &style,
+                        Vector2::new(0.0, -MapSymbolSize::FeaturePhosphorIcon.points() * 0.72),
+                        false,
+                        false,
+                        None,
+                    );
+                }
             }
 
             #[cfg(feature = "milgraphics")]

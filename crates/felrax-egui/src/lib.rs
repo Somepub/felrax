@@ -7,6 +7,10 @@ mod util;
 use crate::ui::STORAGE_KEY;
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
 pub use crate::ui_runtime::UiRuntime;
+pub use crate::ui::{
+    clear_keyboard_host, install_keyboard_host, keyboard_editing_active,
+    keyboard_host, keyboard_inset_bottom_px, KeyboardHost, KeyboardState,
+};
 
 use eframe::egui::Ui;
 use galileo::error::GalileoError;
@@ -57,12 +61,12 @@ impl eframe::App for FelraxUi {
         eframe::set_value(storage, STORAGE_KEY, &self.get_storage());
     }
 
-    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         #[cfg(feature = "hotreload")]
         {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 subsecond::call(|| {
-                    self.update_inner(ui, frame);
+                    self.show_ui(ui);
                 });
             }));
 
@@ -73,7 +77,7 @@ impl eframe::App for FelraxUi {
 
         #[cfg(not(feature = "hotreload"))]
         {
-            self.update_inner(ui, frame);
+            self.show_ui(ui);
         }
     }
 }

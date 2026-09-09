@@ -7,6 +7,7 @@ use crate::{
         web_mercator_to_lat_lon,
     },
     milgraphics::MilGraphicBuilderState,
+    platform::ui_profile::compact_ui,
 };
 use galileo::control::MouseButton;
 use galileo::{
@@ -90,7 +91,7 @@ impl UserEventHandler for MilGraphicHandler {
             return EventPropagation::Propagate;
         };
 
-        if !crate::platform::ui_profile::compact_ui() && *_button != MouseButton::Left {
+        if !compact_ui() && *_button != MouseButton::Left {
             return EventPropagation::Propagate;
         }
 

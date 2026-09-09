@@ -5,6 +5,7 @@ const COMPACT: u8 = 1;
 const REGULAR: u8 = 2;
 
 static OVERRIDE: AtomicU8 = AtomicU8::new(UNSET);
+static EMBEDDED_HOST: AtomicU8 = AtomicU8::new(0);
 
 #[cfg(any(target_os = "android", feature = "android-preview"))]
 const PLATFORM_DEFAULT_COMPACT: bool = true;
@@ -30,6 +31,14 @@ pub fn set_compact_ui(compact: bool) {
 
 pub fn reset_compact_ui() {
     OVERRIDE.store(UNSET, Ordering::Relaxed);
+}
+
+pub fn embedded_host() -> bool {
+    EMBEDDED_HOST.load(Ordering::Relaxed) != 0
+}
+
+pub fn set_embedded_host(embedded: bool) {
+    EMBEDDED_HOST.store(embedded as u8, Ordering::Relaxed);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

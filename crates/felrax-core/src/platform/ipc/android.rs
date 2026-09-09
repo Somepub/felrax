@@ -1,3 +1,4 @@
+use crate::group::GroupProtocol;
 use crate::notifications::NotificationEvent;
 use crate::{
     camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
@@ -174,7 +175,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
         use crate::{
             envelope::EnvelopeBuilder,
             felrax_message::{WebRtcSignal, WebRtcSignalType},
-            network::{bus::PublishPolicy, group_worker::OutboundGroupMessage},
+            network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
         };
         use web_time::{SystemTime, UNIX_EPOCH};
 
@@ -220,7 +221,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 .values()
                 .find(|candidate| candidate.id == group)
                 .map(|candidate| candidate.protocol)
-                .unwrap_or(crate::group::GroupProtocol::Mls);
+                .unwrap_or(GroupProtocol::Mls);
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
             messages.push(OutboundGroupMessage {
@@ -242,8 +243,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 is_pli: false,
             });
         }
-        if !ctx.group_worker.submit_group_messages(messages) {
-            log::error!("Failed to queue WebRTC signaling MLS batch");
+        if !ctx.protocol_worker.submit_group_messages(messages) {
+            log::error!("Failed to queue WebRTC signaling group-protocol batch");
         }
     }));
 
