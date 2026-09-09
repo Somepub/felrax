@@ -1,11 +1,11 @@
 use android_activity::AndroidApp;
 use jni::{
-    objects::{GlobalRef, JClass, JObject, JValue},
     JNIEnv, JavaVM,
+    objects::{GlobalRef, JClass, JObject, JValue},
 };
 use parking_lot::RwLock;
 use std::{
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, OnceLock},
 };
 

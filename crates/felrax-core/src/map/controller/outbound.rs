@@ -1,6 +1,61 @@
 use super::*;
 
 impl MapController {
+    pub(crate) fn send_tak(&self, cot: Option<String>) {
+        let Some(cot) = cot else {
+            return;
+        };
+        if let Some(forwarder) = self.tak_forwarder.as_ref() {
+            let _ = forwarder.send(cot);
+        }
+    }
+
+    pub(crate) fn send_tak_feature(&self, feature: &Feature) {
+        self.send_tak(crate::tak::encode_feature(
+            feature,
+            now_ts().seconds.max(0) as u64,
+        ));
+    }
+
+    pub(super) fn send_tak_pli_if_due(&mut self, gps: &GpsLocation) {
+        let Some(forwarder) = self.tak_forwarder.as_ref() else {
+            return;
+        };
+        let (enabled, interval) = {
+            let profile = self.profile.read();
+            (
+                gps.origin == GpsOrigin::Manual || profile.settings.location_enabled,
+                profile.settings.location_interval_seconds().max(1) as u64,
+            )
+        };
+        if !enabled {
+            return;
+        }
+        let now = now_ts().seconds.max(0) as u64;
+        if self
+            .last_tak_pli_broadcast_at
+            .is_some_and(|last| now.saturating_sub(last) < interval)
+        {
+            return;
+        }
+        let profile = self.profile.read();
+        let pli = Pli {
+            uid: profile.identity.uid.clone(),
+            callsign: profile.identity.callsign.clone(),
+            pos: Some(crate::felrax_message::Point {
+                lat: gps.latitude,
+                lon: gps.longitude,
+            }),
+            ts: gps.timestamp,
+        };
+        let Some(cot) = crate::tak::encode_pli(&pli) else {
+            return;
+        };
+        if forwarder.send(cot).is_ok() {
+            self.last_tak_pli_broadcast_at = Some(now);
+        }
+    }
+
     pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
         let render = self
             .renderer
@@ -38,6 +93,7 @@ impl MapController {
     }
 
     pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[GroupId]) -> usize {
+        self.send_tak_feature(&feature);
         self.broadcast_to(groups, |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -49,6 +105,7 @@ impl MapController {
         groups: &[GroupId],
         publication: &PublishObserver,
     ) -> usize {
+        self.send_tak_feature(&feature);
         self.broadcast_to_tracked(groups, Some(publication), |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -261,6 +318,14 @@ impl MapController {
 
     pub fn broadcast_chat_message(&self, to_uid: String, text: String, message_uid: String) {
         let groups = self.profile.read().groups.active_send_groups();
+        let identity = self.profile.read().identity.clone();
+        self.send_tak(Some(crate::tak::encode_chat(
+            &identity.uid,
+            &identity.callsign,
+            &to_uid,
+            &message_uid,
+            &text,
+        )));
         self.broadcast_to(&groups, |identity, group, sequence| {
             EnvelopeBuilder::chat_message_command(
                 identity,

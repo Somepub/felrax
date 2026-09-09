@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpStream,
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };

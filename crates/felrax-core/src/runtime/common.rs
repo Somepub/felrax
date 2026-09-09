@@ -417,8 +417,8 @@ fn should_accept_group_envelope(
 ) -> bool {
     match envelope.body.as_ref() {
         Some(Body::Mls(payload)) => {
-            let kind = MlsMessageKind::try_from(payload.kind)
-                .unwrap_or(MlsMessageKind::Unspecified);
+            let kind =
+                MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
             let group_id = decode_group_id(&envelope.group_id)
                 .or_else(|| mls::message_group_id(&payload.message).ok());
             let Some(group_id) = group_id else {
@@ -430,8 +430,10 @@ fn should_accept_group_envelope(
                 _ => false,
             }
         }
-        Some(Body::StaticGroup(_)) | Some(Body::Transport(_)) => decode_group_id(&envelope.group_id)
-            .is_some_and(|group_id| receive_groups.contains(&group_id)),
+        Some(Body::StaticGroup(_)) | Some(Body::Transport(_)) => {
+            decode_group_id(&envelope.group_id)
+                .is_some_and(|group_id| receive_groups.contains(&group_id))
+        }
         _ => true,
     }
 }

@@ -22,8 +22,8 @@ use std::sync::{
 use web_time::Instant;
 
 mod inbound;
-mod inbound_non_mls;
 mod inbound_mls;
+mod inbound_non_mls;
 mod outbound;
 mod processor;
 mod protocols;

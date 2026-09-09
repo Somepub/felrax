@@ -2,7 +2,8 @@
 
 use super::{
     DecodedGroupApplication, GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics,
-    inbound::{InboundOutcome, InboundProtocol}, protocols::decode_stateless_group_application,
+    inbound::{InboundOutcome, InboundProtocol},
+    protocols::decode_stateless_group_application,
 };
 use crate::{
     diagnostics::short_binary_id,
@@ -42,13 +43,8 @@ impl GroupMessageProcessor {
             if member.status == MemberStatus::Revoked {
                 anyhow::bail!("sender is revoked");
             }
-            let plaintext = decode_stateless_group_application(
-                group_id,
-                group,
-                member,
-                &envelope,
-                protocol,
-            )?;
+            let plaintext =
+                decode_stateless_group_application(group_id, group, member, &envelope, protocol)?;
             let content = ApplicationContent::decode(plaintext.as_slice())?;
             let sender_public_key = member.signing_public_key;
             let seen_at = now_ts().seconds.max(0) as u64;
@@ -91,16 +87,14 @@ impl GroupMessageProcessor {
             Ok(value) => value,
             Err(error) => {
                 metrics.failed.fetch_add(1, Ordering::Relaxed);
-                self.network
-                    .monitor()
-                    .mark_discarded(
-                        &envelope.transport_uid,
-                        match protocol {
-                            InboundProtocol::StaticGroupKey => "static-group-key-processing-failed",
-                            InboundProtocol::TransportOnly => "transport-only-processing-failed",
-                            InboundProtocol::Mls(_) => "invalid-stateless-protocol",
-                        },
-                    );
+                self.network.monitor().mark_discarded(
+                    &envelope.transport_uid,
+                    match protocol {
+                        InboundProtocol::StaticGroupKey => "static-group-key-processing-failed",
+                        InboundProtocol::TransportOnly => "transport-only-processing-failed",
+                        InboundProtocol::Mls(_) => "invalid-stateless-protocol",
+                    },
+                );
                 log::debug!(
                     "Dropping {} application message={} group={} error={}",
                     protocol.label(),
