@@ -126,7 +126,7 @@ impl ComponentButtons {
         let horizontal_padding = if size == ButtonSize::Tiny { S10 } else { 24.0 };
         let min_width = match content {
             ButtonContent::IconOnly(_) => size.height(),
-            ButtonContent::IconLeading(_) => horizontal_padding + BTN_ICON + S4 + text_width,
+            ButtonContent::IconLeading(_) => horizontal_padding + BTN_ICON + S8 + text_width,
             ButtonContent::Text => horizontal_padding + text_width,
         };
         let width = min_width.min(ui.available_width().max(size.height()));

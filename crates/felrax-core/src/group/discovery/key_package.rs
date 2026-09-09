@@ -37,10 +37,7 @@ pub fn begin_static_invite(
             .values_mut()
             .find(|group| group.id == group_id)
             .ok_or_else(|| anyhow::anyhow!("group not found"))?;
-        anyhow::ensure!(
-            !group.protocol.is_mls(),
-            "group uses MLS protocol"
-        );
+        anyhow::ensure!(!group.protocol.is_mls(), "group uses MLS protocol");
         anyhow::ensure!(
             group
                 .members

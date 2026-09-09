@@ -1,13 +1,13 @@
 use super::{
-    settings::default_location_api_url, LocalProfile, PROFILE_FORMAT_VERSION,
-    PROFILE_SCHEMA_VERSION,
+    LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION,
+    settings::default_location_api_url,
 };
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -559,12 +559,14 @@ mod tests {
         let reloaded = ProfileStore::load(&directory);
         let sequence_after_restart = reloaded.next_sequence();
         assert!(sequence_after_restart >= first_sequence + SEQUENCE_BLOCK_SIZE);
-        assert!(reloaded
-            .profile()
-            .read()
-            .groups
-            .entries
-            .contains_key("Alpha"));
+        assert!(
+            reloaded
+                .profile()
+                .read()
+                .groups
+                .entries
+                .contains_key("Alpha")
+        );
 
         fs::remove_dir_all(directory).unwrap();
     }

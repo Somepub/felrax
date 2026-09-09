@@ -506,13 +506,15 @@ mod tests {
             (91.0, 24.7536),
             (59.437, -181.0),
         ] {
-            assert!(GpsLocation {
-                latitude,
-                longitude,
-                ..fix()
-            }
-            .sanitized()
-            .is_none());
+            assert!(
+                GpsLocation {
+                    latitude,
+                    longitude,
+                    ..fix()
+                }
+                .sanitized()
+                .is_none()
+            );
         }
     }
 }

@@ -125,6 +125,12 @@ bool felrax_runtime_deliver_inbound(
     uint32_t source
 );
 
+int32_t felrax_runtime_deliver_tak_cot(
+    FelraxRuntime* runtime,
+    const uint8_t* cot,
+    size_t cot_len
+);
+
 bool felrax_runtime_report_replay_status(
     FelraxRuntime* runtime,
     bool active,

@@ -156,6 +156,13 @@ impl RuntimeHost {
         let renderer = platform.dispatcher.renderer();
         let profile = platform.dispatcher.profile();
         let context = platform.context.clone();
+        let tak_servers = Arc::new(crate::tak::TakServerManager::start(
+            profile.clone(),
+            dispatcher_handle.clone(),
+        ));
+        platform
+            .dispatcher
+            .set_tak_forwarder(tak_servers.outbound_sender());
 
         let snapshot = Arc::new(RwLock::new(RuntimeSnapshot::default()));
         let running = Arc::new(AtomicBool::new(true));
@@ -197,6 +204,7 @@ impl RuntimeHost {
             running,
             map,
             dispatcher: dispatcher_handle,
+            tak_servers,
             map_state,
             renderer,
             profile,

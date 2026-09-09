@@ -248,6 +248,12 @@ impl DesktopRuntime {
             .receive_bytes(envelope, source);
     }
 
+    pub fn receive_tak_cot(&self, xml: &str) -> Result<usize, String> {
+        self.runtime
+            .dispatcher()
+            .dispatch_tak_cot(xml, felrax_core::time::now_ts().seconds.max(0) as u64)
+    }
+
     pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
         self.runtime
             .context()
@@ -506,6 +512,30 @@ pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
         Err(error) => {
             set_last_error(error);
             false
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_deliver_tak_cot(
+    runtime: *mut DesktopRuntime,
+    cot: *const u8,
+    cot_len: usize,
+) -> i32 {
+    let result = (|| {
+        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
+        if cot.is_null() {
+            return Err("cot is required".to_owned());
+        }
+        let cot = std::str::from_utf8(unsafe { std::slice::from_raw_parts(cot, cot_len) })
+            .map_err(|error| format!("cot is not UTF-8: {error}"))?;
+        runtime.receive_tak_cot(cot)
+    })();
+    match result {
+        Ok(count) => count as i32,
+        Err(error) => {
+            set_last_error(error);
+            -1
         }
     }
 }
