@@ -25,37 +25,51 @@ pub struct RuntimeOptions {
 #[derive(Debug, Clone, Copy)]
 pub struct HostRuntimeSettings {
     pub gps: bool,
-    pub protocol: GroupProtocol,
+    pub default_protocol: Option<GroupProtocol>,
     pub protocols: GroupProtocolConfig,
 }
 
 impl HostRuntimeSettings {
-    pub const fn new(protocol: GroupProtocol, protocols: GroupProtocolConfig) -> Self {
+    pub const fn new(
+        default_protocol: Option<GroupProtocol>,
+        protocols: GroupProtocolConfig,
+    ) -> Self {
         Self {
             gps: true,
-            protocol,
+            default_protocol,
             protocols,
         }
     }
 
     pub fn from_codes(protocol: u32, protocols_mask: u32) -> Result<Self, String> {
-        let protocol = GroupProtocol::from_code(protocol)
-            .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?;
+        let default_protocol = if protocol == u32::MAX {
+            None
+        } else {
+            Some(
+                GroupProtocol::from_code(protocol)
+                    .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?,
+            )
+        };
         let protocols = GroupProtocolConfig::from_mask(protocols_mask);
-        if !protocols.allows(protocol) {
+        if protocols.first_enabled().is_none() {
+            return Err("at least one Felrax group protocol must be enabled".to_owned());
+        }
+        if default_protocol.is_some_and(|protocol| !protocols.allows(protocol)) {
             return Err("selected Felrax group protocol is disabled".to_owned());
         }
-        Ok(Self::new(protocol, protocols))
+        Ok(Self::new(default_protocol, protocols))
     }
 
-    pub fn from_environment(default_protocol: GroupProtocol) -> Result<Self, String> {
-        let protocol = match std::env::var("FELRAX_GROUP_PROTOCOL") {
+    pub fn from_environment(default_protocol: Option<GroupProtocol>) -> Result<Self, String> {
+        let default_protocol = match std::env::var("FELRAX_GROUP_PROTOCOL") {
             Ok(value) => {
                 let code = value
                     .parse::<u32>()
                     .map_err(|error| format!("invalid FELRAX_GROUP_PROTOCOL: {error}"))?;
-                GroupProtocol::from_code(code)
-                    .ok_or_else(|| format!("unsupported Felrax group protocol code {code}"))?
+                Some(
+                    GroupProtocol::from_code(code)
+                        .ok_or_else(|| format!("unsupported Felrax group protocol code {code}"))?,
+                )
             }
             Err(_) => default_protocol,
         };
@@ -68,7 +82,10 @@ impl HostRuntimeSettings {
             })
             .transpose()?
             .unwrap_or(GroupProtocolConfig::default().mask());
-        let mut settings = Self::from_codes(protocol.code(), protocols_mask)?;
+        let mut settings = Self::from_codes(
+            default_protocol.map_or(u32::MAX, GroupProtocol::code),
+            protocols_mask,
+        )?;
         settings.gps = std::env::var("FELRAX_GPS")
             .ok()
             .map(|value| {

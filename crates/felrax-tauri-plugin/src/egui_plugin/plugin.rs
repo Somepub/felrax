@@ -135,7 +135,12 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                                 }
                                 return true;
                             }
-                            TaoWindowEvent::Focused(true) => {
+                            TaoWindowEvent::Focused(focused) => {
+                                egui_win.egui_input.focused = *focused;
+                                egui_win
+                                    .egui_input
+                                    .events
+                                    .push(egui::Event::WindowFocused(*focused));
                                 egui_win.initial_redraw_pending = true;
                                 egui_win.redraw_requested_at = Some(Instant::now());
                                 if let Some(id) = get_id_from_tao_id(window_id, &context) {
@@ -146,7 +151,7 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                                         ))
                                         .ok();
                                 }
-                                return true;
+                                return false;
                             }
                             _ => {
                                 if !egui_win.active.load(Ordering::Acquire) {
@@ -402,8 +407,9 @@ impl EguiWindow {
                     _ => return false,
                 };
 
-                // Use current pointer position, or default to (0,0) if not set
-                let pos = self.pointer_pos.unwrap_or(egui::Pos2::ZERO);
+                let Some(pos) = self.pointer_pos else {
+                    return false;
+                };
 
                 self.egui_input.events.push(egui::Event::PointerButton {
                     pos,
@@ -411,6 +417,11 @@ impl EguiWindow {
                     pressed,
                     modifiers: self.modifiers,
                 });
+                true
+            }
+            TaoWindowEvent::CursorLeft { .. } => {
+                self.pointer_pos = None;
+                self.egui_input.events.push(egui::Event::PointerGone);
                 true
             }
             TaoWindowEvent::MouseWheel { delta, .. } => {

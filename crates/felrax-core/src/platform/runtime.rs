@@ -22,7 +22,7 @@ use crate::profile::load_profile_store;
 use crate::platform::ipc;
 
 #[cfg(target_arch = "wasm32")]
-use crate::profile::{load_profile_store_wasm, WasmProfileStorage};
+use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -38,7 +38,7 @@ pub struct PlatformConfig {
     pub ipc: bool,
     pub discovery: bool,
     pub ipc_namespace: String,
-    pub group_protocol: GroupProtocol,
+    pub default_protocol: Option<GroupProtocol>,
     pub group_protocols: GroupProtocolConfig,
     #[cfg(target_arch = "wasm32")]
     pub wasm_storage: WasmProfileStorage,
@@ -52,7 +52,7 @@ impl Default for PlatformConfig {
             ipc: true,
             discovery: true,
             ipc_namespace: "default".to_owned(),
-            group_protocol: GroupProtocol::Mls,
+            default_protocol: None,
             group_protocols: GroupProtocolConfig::default(),
             #[cfg(target_arch = "wasm32")]
             wasm_storage: WasmProfileStorage::LocalStorage,
@@ -76,7 +76,7 @@ pub struct PlatformContext {
     pub notifications: NotificationCenterHandle,
     pub gps: Option<Arc<gps::GpsManager>>,
     pub ipc_namespace: String,
-    pub group_protocol: GroupProtocol,
+    pub default_protocol: Option<GroupProtocol>,
     pub group_protocols: GroupProtocolConfig,
 }
 
@@ -133,6 +133,15 @@ fn init_platform_with_store(
     config: PlatformConfig,
     last_known_location: LastKnownLocationStore,
 ) -> Result<PlatformRuntime, String> {
+    if config.group_protocols.first_enabled().is_none() {
+        return Err("at least one Felrax group protocol must be enabled".to_owned());
+    }
+    if config
+        .default_protocol
+        .is_some_and(|protocol| !config.group_protocols.allows(protocol))
+    {
+        return Err("selected Felrax group protocol is disabled".to_owned());
+    }
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
     let discovery = Arc::new(group::discovery::DiscoveryService::new(network.clone()));
@@ -163,7 +172,7 @@ fn init_platform_with_store(
         discovery.clone(),
     );
     let notifications = plugins.notifications();
-    plugins.set_default_group_protocol(config.group_protocol);
+    plugins.set_default_group_protocol(config.default_protocol);
     plugins.set_group_protocol_config(config.group_protocols);
     plugins.set_local_discovery(config.discovery);
 
@@ -195,7 +204,7 @@ fn init_platform_with_store(
         notifications,
         gps,
         ipc_namespace: config.ipc_namespace.clone(),
-        group_protocol: config.group_protocol,
+        default_protocol: config.default_protocol,
         group_protocols: config.group_protocols,
     });
 

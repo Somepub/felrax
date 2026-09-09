@@ -29,7 +29,7 @@ impl HostedRuntimeConfig {
             .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned());
         let namespace =
             std::env::var("FELRAX_IPC_NAMESPACE").unwrap_or_else(|_| "tauri".to_owned());
-        let settings = HostRuntimeSettings::from_environment(GroupProtocol::StaticGroupKey)?;
+        let settings = HostRuntimeSettings::from_environment(Some(GroupProtocol::StaticGroupKey))?;
         Ok(Self {
             data_dir,
             endpoint,
@@ -47,13 +47,19 @@ impl FelraxRuntime {
             config.endpoint,
             config.namespace,
             config.settings.gps,
-            config.settings.protocol.code(),
+            config
+                .settings
+                .default_protocol
+                .map_or(u32::MAX, GroupProtocol::code),
         );
         let sdk = FelraxSdk::open_with_options(
             &config.data_dir,
             &config.namespace,
             config.settings.gps,
-            config.settings.protocol.code(),
+            config
+                .settings
+                .default_protocol
+                .map_or(u32::MAX, GroupProtocol::code),
         )?;
         sdk.attach_rest_transport(&config.endpoint)?;
         Ok(Self { sdk })

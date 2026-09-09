@@ -58,7 +58,7 @@ pub struct PluginHost {
     publication_tx: crossbeam_channel::Sender<PublishUpdate>,
     publication_rx: crossbeam_channel::Receiver<PublishUpdate>,
     local_discovery: AtomicBool,
-    default_group_protocol: Mutex<GroupProtocol>,
+    default_group_protocol: Mutex<Option<GroupProtocol>>,
     group_protocols: Mutex<GroupProtocolConfig>,
     plugin_started_at: Mutex<HashMap<String, Instant>>,
     state: Mutex<HostState>,
@@ -94,7 +94,7 @@ impl PluginHost {
             publication_tx,
             publication_rx,
             local_discovery: AtomicBool::new(true),
-            default_group_protocol: Mutex::new(GroupProtocol::Mls),
+            default_group_protocol: Mutex::new(None),
             group_protocols: Mutex::new(GroupProtocolConfig::default()),
             plugin_started_at: Mutex::new(HashMap::new()),
             state: Mutex::new(HostState::default()),
@@ -125,11 +125,11 @@ impl PluginHost {
         self.local_discovery.store(enabled, Ordering::Release);
     }
 
-    pub fn set_default_group_protocol(&self, protocol: GroupProtocol) {
+    pub fn set_default_group_protocol(&self, protocol: Option<GroupProtocol>) {
         *self.default_group_protocol.lock() = protocol;
     }
 
-    pub fn default_group_protocol(&self) -> GroupProtocol {
+    pub fn default_group_protocol(&self) -> Option<GroupProtocol> {
         *self.default_group_protocol.lock()
     }
 

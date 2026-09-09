@@ -18,11 +18,12 @@ unsafe extern "C" {
         out_capacity: usize,
         out_len: *mut usize,
     ) -> i32;
-    pub fn felrax_runtime_start_with_protocol(
+    pub fn felrax_runtime_start_with_protocol_config(
         data_dir: *const c_char,
         ipc_namespace: *const c_char,
         gps: bool,
-        protocol: u32,
+        default_protocol: i32,
+        protocols_mask: u32,
     ) -> *mut c_void;
     pub fn felrax_runtime_attach_rest_transport(
         runtime: *mut c_void,

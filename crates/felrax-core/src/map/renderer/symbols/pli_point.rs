@@ -53,7 +53,7 @@ impl PliArrowSymbol {
             chat_image: rasterize_phosphor_icon(
                 "chat-circle-text",
                 Color::rgba(255, 255, 255, 255),
-                (symbol_size_px * 1.8).ceil() as u32,
+                (symbol_size_px * 3.0).ceil() as u32,
             ),
         }
     }
@@ -117,7 +117,7 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
                 p,
                 &MarkerStyle::Image {
                     image: chat_image.clone(),
-                    anchor: Vector2::new(0.1, 1.1),
+                    anchor: Vector2::new(0.1, 0.95),
                     size: Some(chat_image.size()),
                 },
             );

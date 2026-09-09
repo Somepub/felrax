@@ -48,7 +48,7 @@ pub struct DesktopRuntimeConfig {
     pub ipc_namespace: String,
     pub gps: bool,
     pub transport: Option<Box<dyn DesktopTransport>>,
-    pub group_protocol: GroupProtocol,
+    pub default_protocol: Option<GroupProtocol>,
     pub group_protocols: GroupProtocolConfig,
 }
 
@@ -56,7 +56,7 @@ pub struct DesktopRuntime {
     runtime: RuntimeHandle,
     plugins: Arc<PluginHost>,
     data_dir: PathBuf,
-    group_protocol: GroupProtocol,
+    default_protocol: Option<GroupProtocol>,
     transport: Mutex<Option<DesktopTransportBinding>>,
     host_transport: Mutex<Option<HostTransportHandle>>,
 }
@@ -71,21 +71,21 @@ impl DesktopRuntime {
     }
 
     pub fn start(config: DesktopRuntimeConfig) -> Result<Self, String> {
-        let protocol = config.group_protocol;
-        Self::start_with_protocol(config, protocol)
-    }
-
-    pub fn start_with_protocol(
-        config: DesktopRuntimeConfig,
-        group_protocol: GroupProtocol,
-    ) -> Result<Self, String> {
-        let data_dir = if group_protocol == GroupProtocol::Mls {
-            config.data_dir.clone()
-        } else {
-            config
+        if config.group_protocols.first_enabled().is_none() {
+            return Err("at least one Felrax group protocol must be enabled".to_owned());
+        }
+        if config
+            .default_protocol
+            .is_some_and(|protocol| !config.group_protocols.allows(protocol))
+        {
+            return Err("selected Felrax group protocol is disabled".to_owned());
+        }
+        let data_dir = match config.default_protocol {
+            Some(protocol) if protocol != GroupProtocol::Mls => config
                 .data_dir
                 .join("protocols")
-                .join(protocol_storage_namespace(group_protocol))
+                .join(protocol_storage_namespace(protocol)),
+            _ => config.data_dir.clone(),
         };
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         PluginManager::init()?;
@@ -97,7 +97,7 @@ impl DesktopRuntime {
                 ipc: true,
                 discovery: true,
                 ipc_namespace: config.ipc_namespace,
-                group_protocol,
+                default_protocol: config.default_protocol,
                 group_protocols: config.group_protocols,
             },
         )?;
@@ -123,7 +123,7 @@ impl DesktopRuntime {
             runtime,
             plugins,
             data_dir,
-            group_protocol,
+            default_protocol: config.default_protocol,
             transport: Mutex::new(transport),
             host_transport: Mutex::new(None),
         })
@@ -167,8 +167,8 @@ impl DesktopRuntime {
         &self.plugins
     }
 
-    pub fn group_protocol(&self) -> GroupProtocol {
-        self.group_protocol
+    pub fn default_protocol(&self) -> Option<GroupProtocol> {
+        self.default_protocol
     }
 
     pub fn transport_status(&self) -> Option<crate::DesktopTransportStatus> {
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn felrax_runtime_start(
             ipc_namespace,
             gps,
             transport: None,
-            group_protocol: GroupProtocol::StaticGroupKey,
+            default_protocol: Some(GroupProtocol::StaticGroupKey),
             group_protocols: GroupProtocolConfig::default(),
         })
     })();
@@ -356,18 +356,49 @@ pub unsafe extern "C" fn felrax_runtime_start_with_protocol(
     let result = (|| {
         let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
         let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
-        let group_protocol = protocol_from_code(protocol)?;
-        DesktopRuntime::start_with_protocol(
-            DesktopRuntimeConfig {
-                data_dir: PathBuf::from(data_dir),
-                ipc_namespace,
-                gps,
-                transport: None,
-                group_protocol,
-                group_protocols: GroupProtocolConfig::default(),
-            },
-            group_protocol,
-        )
+        let default_protocol = Some(protocol_from_code(protocol)?);
+        DesktopRuntime::start(DesktopRuntimeConfig {
+            data_dir: PathBuf::from(data_dir),
+            ipc_namespace,
+            gps,
+            transport: None,
+            default_protocol,
+            group_protocols: GroupProtocolConfig::default(),
+        })
+    })();
+    match result {
+        Ok(runtime) => Box::into_raw(Box::new(runtime)),
+        Err(error) => {
+            set_last_error(error);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_start_with_protocol_config(
+    data_dir: *const c_char,
+    ipc_namespace: *const c_char,
+    gps: bool,
+    default_protocol: i32,
+    protocols_mask: u32,
+) -> *mut DesktopRuntime {
+    let result = (|| {
+        let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
+        let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
+        let default_protocol = if default_protocol < 0 {
+            None
+        } else {
+            Some(protocol_from_code(default_protocol as u32)?)
+        };
+        DesktopRuntime::start(DesktopRuntimeConfig {
+            data_dir: PathBuf::from(data_dir),
+            ipc_namespace,
+            gps,
+            transport: None,
+            default_protocol,
+            group_protocols: GroupProtocolConfig::from_mask(protocols_mask),
+        })
     })();
     match result {
         Ok(runtime) => Box::into_raw(Box::new(runtime)),

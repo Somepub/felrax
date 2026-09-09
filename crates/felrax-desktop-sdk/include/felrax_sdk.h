@@ -104,6 +104,14 @@ FelraxRuntime* felrax_runtime_start_with_protocol(
     uint32_t protocol
 );
 
+FelraxRuntime* felrax_runtime_start_with_protocol_config(
+    const char* data_dir,
+    const char* ipc_namespace,
+    bool gps,
+    int32_t default_protocol,
+    uint32_t protocols_mask
+);
+
 /* Attach the SDK's built-in REST transport. */
 bool felrax_runtime_attach_rest_transport(
     FelraxRuntime* runtime,
