@@ -6,6 +6,7 @@ use crate::{
         controller::{FeatureInput, InteractionInput},
         web_mercator_to_lat_lon,
     },
+    platform::ui_profile::compact_ui,
 };
 use egui::Color32;
 use galileo::{
@@ -112,7 +113,7 @@ impl UserEventHandler for DrawingHandler {
             return EventPropagation::Propagate;
         };
 
-        if !crate::platform::ui_profile::compact_ui() && *_button != MouseButton::Left {
+        if !compact_ui() && *_button != MouseButton::Left {
             return EventPropagation::Propagate;
         }
 

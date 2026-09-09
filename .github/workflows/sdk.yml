@@ -7,7 +7,7 @@ on:
     branches:
       - main
       - master
-      - develop
+      - ci
       - "beta/**"
       - "rc/**"
     tags:
@@ -28,7 +28,7 @@ env:
 
 jobs:
   build-sdk:
-    name: Build npm, Maven, Linux and Windows SDKs
+    name: Build Android, Linux and Windows plugin/full SDKs
     runs-on: ubuntu-24.04
     timeout-minutes: 120
 
@@ -110,7 +110,6 @@ jobs:
           fi
           rustup default 1.96.0
           rustup target add \
-            wasm32-unknown-unknown \
             aarch64-linux-android \
             x86_64-pc-windows-msvc
           rustup component add llvm-tools
@@ -123,12 +122,6 @@ jobs:
             ~/.rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu
             ~/.rustup/update
           key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
-
-      - name: Set up Node.js 24
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          package-manager-cache: false
 
       - name: Set up Java 21
         uses: actions/setup-java@v6
@@ -161,7 +154,6 @@ jobs:
             ~/.cargo/.package-cache
             ~/.cargo/git
             ~/.cargo/registry
-            ~/.npm
           key: ubuntu-24.04-rust-1.96-cargo-${{ hashFiles('Cargo.lock', 'galileo/**/Cargo.lock') }}
           restore-keys: |
             ubuntu-24.04-rust-1.96-cargo-
@@ -199,14 +191,6 @@ jobs:
             cargo install cargo-xwin --version 0.23.1 --locked --force
           fi
 
-          npm install --global yarn@1.22.22
-
-          wasm_bindgen_version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\([^"]*\)"/\1/p;q;}' Cargo.lock)"
-          installed_wasm_bindgen="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)"
-          if [[ "${installed_wasm_bindgen}" != "${wasm_bindgen_version}" ]]; then
-            cargo install wasm-bindgen-cli --version "${wasm_bindgen_version}" --locked
-          fi
-
       - name: Fetch Rust dependencies
         run: cargo fetch --locked
 
@@ -219,7 +203,6 @@ jobs:
             ~/.cargo/.package-cache
             ~/.cargo/git
             ~/.cargo/registry
-            ~/.npm
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Restore Android NDK cache
@@ -266,11 +249,11 @@ jobs:
           cargo build --locked --release -p felrax
           target/release/felrax version check
 
-      - name: Build npm and WASM SDK
-        run: target/release/felrax build npm
+      - name: Build Android plugin SDK
+        run: target/release/felrax build android --release --plugin
 
-      - name: Build Android Maven SDK
-        run: target/release/felrax build android --release
+      - name: Build Android full native SDK
+        run: target/release/felrax build android --release --full
 
       - name: Save Gradle cache
         if: steps.gradle-cache.outputs.cache-hit != 'true'
@@ -288,18 +271,17 @@ jobs:
             android/app/build \
             android/camera/build \
             android/ime-glue/build \
+            android/felrax-android/build \
+            android/native-host/build \
             android/runtime/build \
             android/sdk/build \
-            android/webview/build \
-            android/webview-runtime/build \
             target/aarch64-linux-android \
-            target/wasm32-unknown-unknown \
             target/debug
           df -h /
 
-      - name: Build Linux desktop SDK
+      - name: Build Linux desktop full SDK
         run: >-
-          target/release/felrax build desktop --release --no-canvas
+          target/release/felrax build desktop --release --full
           --target x86_64-unknown-linux-gnu
 
       - name: Reclaim Linux build outputs
@@ -308,11 +290,11 @@ jobs:
           rm -rf target/x86_64-unknown-linux-gnu
           df -h /
 
-      - name: Build Windows desktop SDK
+      - name: Build Windows desktop full SDK
         env:
           CFLAGS: -DHAVE_BUILTIN_CTZL=1
         run: >-
-          target/release/felrax build desktop --release --no-canvas
+          target/release/felrax build desktop --release --full
           --target x86_64-pc-windows-msvc
 
       - name: Save cargo-xwin cache

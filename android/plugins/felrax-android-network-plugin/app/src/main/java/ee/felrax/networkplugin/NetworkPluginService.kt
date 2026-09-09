@@ -132,7 +132,12 @@ class NetworkPluginService : Service() {
                     Log.e(TAG, "Invalid outbound network event", error)
                 }
             }
-            api.subscribe(network = true, presence = true, discovery = true)
+            api.subscribe(
+                network = true,
+                presence = true,
+                discovery = true,
+                includeSnapshot = false,
+            )
         } catch (error: Throwable) {
             api.close()
             Log.e(TAG, "Plugin API subscription failed", error)

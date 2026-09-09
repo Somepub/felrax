@@ -29,6 +29,8 @@ pub enum LocationMode {
     Auto,
     Native,
     Gnss,
+    Serial,
+    Radio,
     Network,
     WebNetwork,
     Manual,
@@ -71,6 +73,8 @@ impl LocationMode {
             Self::Gnss if cfg!(target_os = "android") => "Android GNSS",
             Self::Network if cfg!(target_os = "android") => "Android Network",
             Self::Gnss if cfg!(target_os = "linux") => "Linux GPSD",
+            Self::Serial => "Serial GPS",
+            Self::Radio => "Radio GNSS",
             Self::Network if cfg!(target_os = "linux") => "Linux location API",
             Self::Gnss => "GNSS",
             Self::Network => "Network location",
@@ -84,7 +88,7 @@ impl LocationMode {
             Self::Auto | Self::Native => Some(0),
             Self::Gnss => Some(1),
             Self::Network => Some(2),
-            Self::WebNetwork | Self::Manual => None,
+            Self::Serial | Self::Radio | Self::WebNetwork | Self::Manual => None,
         }
     }
 }
@@ -238,6 +242,15 @@ pub struct Settings {
     pub linux_gpsd_address: String,
 
     #[serde(default)]
+    pub serial_gps_port: String,
+
+    #[serde(default = "default_serial_gps_baud_rate")]
+    pub serial_gps_baud_rate: u32,
+
+    #[serde(default = "default_radio_gnss_port")]
+    pub radio_gnss_port: u16,
+
+    #[serde(default = "default_location_api_url")]
     pub linux_location_api_url: String,
 
     #[serde(default)]
@@ -266,6 +279,9 @@ pub struct Settings {
 
     #[serde(default)]
     pub show_map_grid: bool,
+
+    #[serde(default)]
+    pub hide_overlapping_map_objects: bool,
 
     #[serde(default = "default_true")]
     pub show_favorites: bool,
@@ -298,7 +314,10 @@ impl Default for Settings {
             native_gnss_available: default_native_gnss_available(),
             native_location_platform: native_location_platform(),
             linux_gpsd_address: default_gpsd_address(),
-            linux_location_api_url: String::new(),
+            serial_gps_port: String::new(),
+            serial_gps_baud_rate: default_serial_gps_baud_rate(),
+            radio_gnss_port: default_radio_gnss_port(),
+            linux_location_api_url: default_location_api_url(),
             reporting_rate: ReportingRate::Default,
             location_smart_movement: false,
             manual_interval_seconds: 30,
@@ -308,6 +327,7 @@ impl Default for Settings {
             show_info_overlay: true,
             show_scale_bar: true,
             show_map_grid: false,
+            hide_overlapping_map_objects: false,
             show_favorites: true,
             show_fps_widget: false,
             confirm_map_object_delete: true,
@@ -401,6 +421,18 @@ fn default_true() -> bool {
 
 fn default_gpsd_address() -> String {
     "127.0.0.1:2947".to_owned()
+}
+
+fn default_serial_gps_baud_rate() -> u32 {
+    9600
+}
+
+fn default_radio_gnss_port() -> u16 {
+    4349
+}
+
+pub(crate) fn default_location_api_url() -> String {
+    "http://ip-api.com/json/{query}".to_owned()
 }
 
 #[cfg(test)]

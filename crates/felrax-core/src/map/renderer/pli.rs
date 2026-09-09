@@ -1,6 +1,6 @@
 use crate::map::{
     MapSymbolSize,
-    pli::{PliLocationUpdate, PliRecord},
+    pli::{PliLocationUpdate, PliRecord, display_callsign},
     renderer::{
         distance_to_screen_polygon,
         layers::{LayerRegistry, PliLayer},
@@ -71,6 +71,7 @@ impl PliRenderer {
         };
 
         let geom = project_location(update.lat, update.lon);
+        let callsign = display_callsign(&record.callsign, &record.uid);
 
         let mut layer = layer.write();
 
@@ -78,11 +79,11 @@ impl PliRenderer {
             Some(id) => {
                 if let Some(feature) = layer.features_mut().get_mut(id) {
                     let visual_changed = feature.geom != geom
-                        || feature.callsign != record.callsign
+                        || feature.callsign != callsign
                         || feature.stale != record.stale
                         || feature.has_unread != record.unread;
                     feature.geom = geom;
-                    feature.callsign = record.callsign.clone();
+                    feature.callsign.clone_from(&callsign);
                     feature.stale = record.stale;
                     feature.ts = record.ts;
                     feature.has_unread = record.unread;
@@ -100,7 +101,7 @@ impl PliRenderer {
             None => {
                 let id = layer.features_mut().add(PliRenderFeature {
                     uid: record.uid.clone(),
-                    callsign: record.callsign.clone(),
+                    callsign,
                     geom,
                     stale: record.stale,
                     ts: record.ts,
@@ -139,6 +140,25 @@ impl PliRenderer {
         feature.has_unread = unread;
         layer.update_feature(id);
 
+        true
+    }
+
+    pub fn set_callsign(&mut self, uid: &str, callsign: &str) -> bool {
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.features.get(uid).copied() else {
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        if feature.callsign == callsign {
+            return false;
+        }
+        feature.callsign = callsign.to_owned();
+        layer.update_feature(id);
         true
     }
 

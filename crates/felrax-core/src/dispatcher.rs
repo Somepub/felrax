@@ -1,12 +1,14 @@
 use crate::{
     felrax_message::Envelope,
+    group::GroupId,
     map::{
-        CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver, InputEvent,
-        InputReceiver, InteractionInput, MaintenanceInput, MapController, MapError, MapStateHandle,
-        NetworkApplicationReceiver, RendererHandle,
+        CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver,
+        GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput,
+        MapController, MapError, MapStateHandle, RendererHandle,
     },
-    network::group_worker::{DecodedGroupApplication, OutboundObjectUpdate},
+    network::protocol_worker::{DecodedGroupApplication, OutboundObjectUpdate},
     platform::gps::{GpsLocation, LocationStatus},
+    plugin::PluginCommand,
     profile::ProfileHandle,
 };
 use crossbeam_channel::{Receiver, Sender};
@@ -19,19 +21,16 @@ type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
 #[derive(Debug, Clone)]
 pub enum DispatcherEvent {
     NetworkControl(Envelope),
-    MlsApplication(DecodedGroupApplication),
+    GroupApplication(DecodedGroupApplication),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
-    PliCompleted {
-        group_id: crate::group::GroupId,
-        success: bool,
-    },
+    PliCompleted { group_id: GroupId, success: bool },
     Gps(GpsLocation),
     LocationStatus(LocationStatus),
     Input(InputEvent),
 }
 
-type GpsForwarder = Arc<RwLock<Option<Sender<crate::plugin::PluginCommand>>>>;
+type GpsForwarder = Arc<RwLock<Option<Sender<PluginCommand>>>>;
 
 #[derive(Clone)]
 pub struct DispatcherHandle {
@@ -63,14 +62,14 @@ impl DispatcherHandle {
     fn dispatch_event(&self, event: DispatcherEvent, forward_gps: bool) -> bool {
         if forward_gps && let DispatcherEvent::Gps(gps) = &event {
             if let Some(forwarder) = self.gps_forwarder.read().as_ref() {
-                let _ = forwarder.send(crate::plugin::PluginCommand::DispatchGps {
+                let _ = forwarder.send(PluginCommand::DispatchGps {
                     location: gps.clone(),
                 });
             }
         }
         let sender = match &event {
             DispatcherEvent::NetworkControl(_) => &self.network_tx,
-            DispatcherEvent::MlsApplication(_)
+            DispatcherEvent::GroupApplication(_)
             | DispatcherEvent::ProfileChanged
             | DispatcherEvent::OutboundCompleted(_)
             | DispatcherEvent::PliCompleted { .. } => &self.network_tx,
@@ -175,7 +174,7 @@ impl Dispatcher {
         self.controller.set_feature_forwarder(forwarder);
     }
 
-    pub fn set_gps_forwarder(&mut self, forwarder: Sender<crate::plugin::PluginCommand>) {
+    pub fn set_gps_forwarder(&mut self, forwarder: Sender<PluginCommand>) {
         *self.handle.gps_forwarder.write() = Some(forwarder);
     }
 
@@ -299,13 +298,10 @@ impl Dispatcher {
                 })
             }
             DispatcherEvent::NetworkControl(env) => self.controller.receive_network_control(env),
-            DispatcherEvent::MlsApplication(application) => {
-                self.controller.receive_mls_application(map, application)
+            DispatcherEvent::GroupApplication(application) => {
+                self.controller.receive_group_application(map, application)
             }
-            DispatcherEvent::ProfileChanged => Ok(ControllerResult {
-                map_changed: false,
-                ui_changed: true,
-            }),
+            DispatcherEvent::ProfileChanged => Ok(self.controller.refresh_profile_identity()),
             DispatcherEvent::OutboundCompleted(updates) => {
                 Ok(self.controller.observe_outbound_completed(&updates))
             }

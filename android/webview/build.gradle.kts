@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "ee.felrax.android.webview"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
@@ -28,6 +28,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":webview-runtime"))
+    implementation("ee.felrax:felrax-android-webview:${rootProject.version}")
     implementation("androidx.appcompat:appcompat:1.7.0")
 }

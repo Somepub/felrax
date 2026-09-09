@@ -1,0 +1,111 @@
+use js_sys::{Promise, Uint8Array};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+
+#[derive(Clone, Copy)]
+pub struct WebRecordStoreBackend {
+    load: fn(&str) -> Promise,
+    save: fn(&str, &Uint8Array) -> Promise,
+    encryption_available: fn() -> bool,
+}
+
+impl WebRecordStoreBackend {
+    pub const fn new(
+        load: fn(&str) -> Promise,
+        save: fn(&str, &Uint8Array) -> Promise,
+        encryption_available: fn() -> bool,
+    ) -> Self {
+        Self {
+            load,
+            save,
+            encryption_available,
+        }
+    }
+}
+
+thread_local! {
+    static BACKEND: RefCell<Option<WebRecordStoreBackend>> = const { RefCell::new(None) };
+    static PENDING: RefCell<BTreeMap<String, Vec<u8>>> = RefCell::new(BTreeMap::new());
+    static WRITING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn install(backend: WebRecordStoreBackend) {
+    BACKEND.with(|slot| *slot.borrow_mut() = Some(backend));
+}
+
+pub async fn load(id: &str) -> Option<Vec<u8>> {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        log::error!("browser record-store backend is not installed");
+        return None;
+    };
+
+    if !(backend.encryption_available)() {
+        log::warn!(
+            "WebCrypto is unavailable (insecure origin?); the stored profile is kept unencrypted"
+        );
+    }
+
+    let value = match JsFuture::from((backend.load)(id)).await {
+        Ok(value) => value,
+        Err(error) => {
+            log::error!("unable to read {id} from IndexedDB: {error:?}");
+            return None;
+        }
+    };
+
+    if value.is_null() || value.is_undefined() {
+        return None;
+    }
+
+    match value.dyn_into::<Uint8Array>() {
+        Ok(bytes) => Some(bytes.to_vec()),
+        Err(_) => {
+            log::error!("stored record {id} is not a byte array");
+            None
+        }
+    }
+}
+
+pub fn queue_save(id: &str, json: String) {
+    queue_save_bytes(id, json.into_bytes());
+}
+
+pub fn queue_save_bytes(id: &str, payload: Vec<u8>) {
+    PENDING.with(|slot| {
+        slot.borrow_mut().insert(id.to_owned(), payload);
+    });
+
+    if WRITING.with(|flag| flag.replace(true)) {
+        return;
+    }
+
+    wasm_bindgen_futures::spawn_local(async move {
+        loop {
+            let Some((id, payload)) = PENDING.with(|slot| {
+                let mut pending = slot.borrow_mut();
+                let next = pending.keys().next().cloned();
+                next.and_then(|key| pending.remove_entry(&key))
+            }) else {
+                break;
+            };
+
+            let bytes = Uint8Array::from(payload.as_slice());
+            let length = payload.len();
+            let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+                log::error!("browser record-store backend is not installed");
+                continue;
+            };
+
+            match JsFuture::from((backend.save)(&id, &bytes)).await {
+                Ok(_) => log::debug!("persisted {id} to IndexedDB ({length} bytes)"),
+                Err(error) => {
+                    log::error!("unable to persist {id} to IndexedDB ({length} bytes): {error:?}")
+                }
+            }
+        }
+
+        WRITING.with(|flag| flag.set(false));
+    });
+}

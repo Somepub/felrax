@@ -1,3 +1,4 @@
+use crate::platform::ui_profile::compact_ui;
 use galileo::Map;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8,6 +9,7 @@ pub enum MapSymbolSize {
     PliLabelOutline,
     FeatureDot,
     FeatureMilSymbol,
+    FeaturePhosphorIcon,
     FeatureStroke,
     DraftPointRadius,
     DraftPointOutline,
@@ -15,7 +17,7 @@ pub enum MapSymbolSize {
 
 impl MapSymbolSize {
     pub fn points(self) -> f32 {
-        if crate::platform::ui_profile::compact_ui() {
+        if compact_ui() {
             match self {
                 Self::GpsMarker => 24.0,
                 Self::PliMarker => 24.0,
@@ -23,6 +25,7 @@ impl MapSymbolSize {
                 Self::PliLabelOutline => 4.8,
                 Self::FeatureDot => 0.5,
                 Self::FeatureMilSymbol => 20.0,
+                Self::FeaturePhosphorIcon => 36.0,
                 Self::FeatureStroke => 2.0,
                 Self::DraftPointRadius => 5.0,
                 Self::DraftPointOutline => 2.0,
@@ -35,6 +38,7 @@ impl MapSymbolSize {
                 Self::PliLabelOutline => 1.5,
                 Self::FeatureDot => 8.0,
                 Self::FeatureMilSymbol => 24.0,
+                Self::FeaturePhosphorIcon => 36.0,
                 Self::FeatureStroke => 2.0,
                 Self::DraftPointRadius => 5.0,
                 Self::DraftPointOutline => 2.0,

@@ -33,7 +33,7 @@ resvg = "0.47.0"
 tiny-skia = "0.12.0"
 tokio = "1"
 uuid.workspace = true
-anyhow = "1.0.102"
+anyhow = { workspace = true }
 base64 = "0.22"
 qrcode = "0.14"
 zeroize = "1.8"

@@ -14,6 +14,7 @@ class FelraxRuntimeHost(
     private var connection: FelraxRuntimeConnection? = null
     private var client: FelraxRuntimeClient? = null
     private var uiToken: IBinder? = null
+    @Volatile private var desiredUiVisible = false
 
     @Synchronized
     fun startService(
@@ -49,7 +50,10 @@ class FelraxRuntimeHost(
             hostPackage = hostPackage,
             onConnected = { client ->
                 this.client = client
-                uiToken?.let { client.attachUi(it) }
+                uiToken?.let {
+                    client.attachUi(it)
+                    client.setUiVisible(it, desiredUiVisible)
+                }
                 onConnected?.invoke(client)
             },
             onDisconnected = {
@@ -78,11 +82,18 @@ class FelraxRuntimeHost(
         val intent = serviceIntent().setAction(ACTION_EXIT).apply {
             putExtra(EXTRA_KILL_PROCESS, killProcessOnExit)
         }
-        appContext.startService(intent)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appContext.startForegroundService(intent)
+            } else {
+                appContext.startService(intent)
+            }
+        }
     }
 
     fun setUiVisible(visible: Boolean) {
         synchronized(this) {
+            desiredUiVisible = visible
             val token = uiToken ?: return
             runCatching { client?.setUiVisible(token, visible) }
         }
@@ -97,6 +108,7 @@ class FelraxRuntimeHost(
             connection?.close()
             connection = null
             uiToken = null
+            desiredUiVisible = false
         }
     }
 

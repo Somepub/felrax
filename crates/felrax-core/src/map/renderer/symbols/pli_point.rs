@@ -1,30 +1,21 @@
 use crate::map::renderer::pli::PliRenderFeature;
+use crate::map::renderer::rasterize_phosphor_icon;
 use crate::text::usvg_fontdb;
 use galileo::Color;
 use galileo::decoded_image::DecodedImage;
 use galileo::layer::feature_layer::symbol::Symbol;
 use galileo::render::point_paint::MarkerStyle;
 use galileo::render::render_bundle::RenderBundle;
-#[cfg(target_os = "android")]
-use galileo::render::text::{
-    FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment,
-};
-use galileo_types::cartesian::{
-    CartesianPoint2d as _, CartesianPoint3d as _, Point2, Point3, Size, Vector2,
-};
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Point3, Size, Vector2};
 use galileo_types::contour::Contour as _;
 use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
 use resvg::usvg::Tree;
 use resvg::{render, usvg};
-#[cfg(not(target_os = "android"))]
-use std::collections::HashMap;
 use std::sync::Arc;
-#[cfg(not(target_os = "android"))]
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 use tiny_skia::{Pixmap, Transform};
 
-#[cfg(not(target_os = "android"))]
 #[derive(Clone)]
 struct PliLabelImage {
     image: Arc<DecodedImage>,
@@ -34,15 +25,10 @@ struct PliLabelImage {
 pub struct PliArrowSymbol {
     shape_pts: &'static [(f32, f32)],
     symbol_size_px: f32,
-    #[cfg(target_os = "android")]
-    label_style: TextStyle,
-    #[cfg(not(target_os = "android"))]
     label_size_px: f32,
-    #[cfg(not(target_os = "android"))]
     label_outline_px: f32,
-    #[cfg(not(target_os = "android"))]
     label_cache: Mutex<HashMap<String, PliLabelImage>>,
-    bubble_image: Option<Arc<DecodedImage>>,
+    chat_image: Option<Arc<DecodedImage>>,
 }
 
 impl PliArrowSymbol {
@@ -58,60 +44,17 @@ impl PliArrowSymbol {
                 .into_boxed_slice(),
         );
 
-        #[cfg(target_os = "android")]
-        let label_style = pli_label_style(label_size_px, Color::WHITE, label_outline_px);
-
-        let svg_data = include_bytes!("../../../../assets/chat_bubble.svg");
-
-        let mut opt = usvg::Options::default();
-        opt.fontdb = usvg_fontdb();
-
-        let bubble_render_px = 256.0;
-        let bubble_image = match Tree::from_data(svg_data, &opt) {
-            Ok(tree) => match Pixmap::new(bubble_render_px as u32, bubble_render_px as u32) {
-                Some(mut pixmap) => {
-                    let svg_size = tree.size();
-                    let scale_x = bubble_render_px / svg_size.width();
-                    let scale_y = bubble_render_px / svg_size.height();
-                    render(
-                        &tree,
-                        Transform::from_scale(scale_x, scale_y),
-                        &mut pixmap.as_mut(),
-                    );
-                    match DecodedImage::from_raw(
-                        pixmap.data().to_vec(),
-                        Size::new(pixmap.width(), pixmap.height()),
-                    ) {
-                        Ok(decoded) => Some(Arc::new(decoded)),
-                        Err(error) => {
-                            log::warn!("unable to create PLI notification image: {error}");
-                            None
-                        }
-                    }
-                }
-                None => {
-                    log::warn!("unable to allocate PLI notification image");
-                    None
-                }
-            },
-            Err(error) => {
-                log::warn!("unable to parse PLI notification image: {error}");
-                None
-            }
-        };
-
         Self {
             shape_pts,
             symbol_size_px,
-            #[cfg(target_os = "android")]
-            label_style,
-            #[cfg(not(target_os = "android"))]
             label_size_px,
-            #[cfg(not(target_os = "android"))]
             label_outline_px,
-            #[cfg(not(target_os = "android"))]
             label_cache: Mutex::new(HashMap::new()),
-            bubble_image,
+            chat_image: rasterize_phosphor_icon(
+                "chat-circle-text",
+                Color::rgba(255, 255, 255, 255),
+                (symbol_size_px * 3.0).ceil() as u32,
+            ),
         }
     }
 }
@@ -140,14 +83,6 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
         };
         let outline = Some((outline_size, rgba8(Color::WHITE)));
 
-        #[cfg(not(target_os = "android"))]
-        let multipler = 2.0;
-        #[cfg(target_os = "android")]
-        let multipler = 2.0;
-
-        let margin_px = (self.symbol_size_px * 0.15).clamp(2.0, 10.0);
-        let label_offset_y = (self.symbol_size_px * multipler) + margin_px;
-
         bundle.add_screen_shape(
             p,
             self.shape_pts,
@@ -158,50 +93,38 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             false,
         );
 
-        #[cfg(target_os = "android")]
-        bundle.add_label(
-            p,
-            &feature.callsign,
-            &self.label_style,
-            Vector2::new(0.0, label_offset_y),
-            false,
-            false,
-            None,
-        );
-
-        #[cfg(not(target_os = "android"))]
-        if let Some(label) = self.label_image(&feature.callsign) {
-            let anchor_y = label_offset_y / label.size.height() as f32;
-            bundle.add_marker(
-                p,
-                &MarkerStyle::Image {
-                    image: label.image,
-                    anchor: Vector2::new(0.5, anchor_y),
-                    size: Some(label.size),
-                },
-            );
+        {
+            let margin_px = (self.symbol_size_px * 0.15).clamp(2.0, 10.0);
+            let label_offset_y = (self.symbol_size_px * 2.0) + margin_px;
+            if let Some(label) = self.label_image(&feature.callsign) {
+                let anchor_y = label_offset_y / label.size.height() as f32;
+                bundle.add_marker(
+                    p,
+                    &MarkerStyle::Image {
+                        image: label.image,
+                        anchor: Vector2::new(0.5, anchor_y),
+                        size: Some(label.size),
+                    },
+                );
+            }
         }
 
         if feature.has_unread {
-            let Some(bubble_image) = &self.bubble_image else {
+            let Some(chat_image) = &self.chat_image else {
                 return;
             };
-            let bubble_size = self.symbol_size_px * 5.0;
-            let offset_y = self.symbol_size_px * 1.2;
-
             bundle.add_marker(
-                &Point3::new(p.x(), p.y() + offset_y as f64, p.z()),
+                p,
                 &MarkerStyle::Image {
-                    image: bubble_image.clone(),
-                    anchor: Vector2::new(0.0, 1.5),
-                    size: Some(Size::new(bubble_size as u32, bubble_size as u32)),
+                    image: chat_image.clone(),
+                    anchor: Vector2::new(0.1, 0.95),
+                    size: Some(chat_image.size()),
                 },
             );
         }
     }
 }
 
-#[cfg(not(target_os = "android"))]
 impl PliArrowSymbol {
     fn label_image(&self, callsign: &str) -> Option<PliLabelImage> {
         if let Some(label) = self.label_cache.lock().ok()?.get(callsign).cloned() {
@@ -217,7 +140,6 @@ impl PliArrowSymbol {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 fn rasterize_pli_label(
     callsign: &str,
     font_size_px: f32,
@@ -301,7 +223,6 @@ fn rasterize_pli_label(
     })
 }
 
-#[cfg(not(target_os = "android"))]
 fn escape_xml(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -309,21 +230,6 @@ fn escape_xml(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
-}
-
-#[cfg(target_os = "android")]
-fn pli_label_style(label_size_px: f32, font_color: Color, label_outline_px: f32) -> TextStyle {
-    TextStyle {
-        font_family: vec!["Noto Sans".into()],
-        font_size: label_size_px,
-        font_color,
-        horizontal_alignment: HorizontalAlignment::Center,
-        vertical_alignment: VerticalAlignment::Top,
-        weight: FontWeight::BOLD,
-        style: FontStyle::Normal,
-        outline_width: label_outline_px,
-        outline_color: Color::BLACK,
-    }
 }
 
 fn pli_arrow_contour() -> ClosedContour<Point2<f32>> {

@@ -2,6 +2,7 @@ use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
     Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
 };
+use crate::transport::TransportCapabilities;
 use anyhow::{Result, anyhow};
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use prost::Message as _;
@@ -52,8 +53,8 @@ pub struct TransportClient {
 }
 
 impl TransportClient {
-    pub const fn capabilities() -> crate::transport::TransportCapabilities {
-        crate::transport::TransportCapabilities::history_stream()
+    pub const fn capabilities() -> TransportCapabilities {
+        TransportCapabilities::history_stream()
     }
 
     pub fn start(transport: &JsValue) -> Result<Arc<Self>> {
@@ -109,8 +110,9 @@ where
     F: FnMut(usize, u64),
 {
     if let Some(cache) = cached {
-        let cached_replay = compact_discovery(cache.snapshot);
-        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay);
+        let cached_replay = compact_discovery(cache.snapshot.clone());
+        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
+        let mut history_discovery = DiscoverySnapshot::default();
         let first = transport.fetch_page(cache.cursor, 0, false).await?;
         if first.store_id == cache.store_id {
             let mut replay = Vec::new();
@@ -125,7 +127,8 @@ where
                 on_progress(scanned, total);
                 for envelope in history_replay(&page) {
                     if is_discovery(&envelope) {
-                        discovery_snapshot.push(envelope);
+                        discovery_snapshot.push(envelope.clone());
+                        history_discovery.push(envelope);
                     } else if replay_seen.insert(envelope.encode_to_vec()) {
                         replay.push(envelope);
                     }
@@ -146,8 +149,9 @@ where
                     .await?;
             }
             let snapshot = discovery_snapshot.into_vec();
+            replay.extend(history_discovery.into_vec());
             return Ok(HistorySync {
-                cached_replay: snapshot.clone(),
+                cached_replay,
                 replay,
                 cache: ReplayCache {
                     store_id: page.store_id,
@@ -168,6 +172,7 @@ where
     let mut store_id = String::new();
     let mut high_watermark = 0;
     let mut discovery_snapshot = DiscoverySnapshot::default();
+    let mut history_discovery = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     loop {
         let page = transport.fetch_page(after, 0, false).await?;
@@ -179,7 +184,8 @@ where
         on_progress(scanned, high_watermark);
         for envelope in history_replay(&page) {
             if is_discovery(&envelope) {
-                discovery_snapshot.push(envelope);
+                discovery_snapshot.push(envelope.clone());
+                history_discovery.push(envelope);
             } else if replay_seen.insert(envelope.encode_to_vec()) {
                 replay.push(envelope);
             }
@@ -197,8 +203,9 @@ where
         }
     }
     let snapshot = discovery_snapshot.into_vec();
+    replay.extend(history_discovery.into_vec());
     Ok(HistorySync {
-        cached_replay: snapshot.clone(),
+        cached_replay: Vec::new(),
         replay,
         cache: ReplayCache {
             store_id,

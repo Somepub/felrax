@@ -1,44 +1,33 @@
-use felrax_core::platform::ipc::ClientInner;
-use felrax_core::plugin::{
-    PLUGIN_API_VERSION, PluginCommand, PluginEventEnvelope, PluginRequestEnvelope,
-    PluginResponseEnvelope, PluginResult,
-};
-use std::{ptr, slice};
-
+mod native_ui;
+mod plugin_sdk;
 mod rest_transport;
 mod runtime;
 mod transport;
 
 pub use felrax_core::group::{GroupProtocol, GroupProtocolConfig};
+pub use plugin_sdk::{
+    Client, FELRAX_ERR, FELRAX_ERR_DECODE, FELRAX_ERR_INVALID_ARGUMENT, FELRAX_ERR_PANIC,
+    FELRAX_NO_MSG, FELRAX_OK, PluginSessionClient,
+};
 pub use rest_transport::RestTransport;
 pub use runtime::{DesktopRuntime, DesktopRuntimeConfig};
+use std::{ptr, slice, time::Duration};
 pub use transport::{
     DesktopTransport, DesktopTransportSession, DesktopTransportStatus, HostTransport,
     HostTransportHandle,
 };
 
-pub const FELRAX_OK: i32 = 0;
-pub const FELRAX_NO_MSG: i32 = 1;
-pub const FELRAX_ERR: i32 = -1;
-
-static INIT_LOGGER: std::sync::Once = std::sync::Once::new();
-
-// C FFI boundary, compiles to the DLL/so that plugins link against.
-// Exposes the versioned Plugin API behind an opaque client pointer.
-// Wraps ClientInner behind an opaque *mut Client pointer.
-#[repr(C)]
-pub struct Client {
-    inner: ClientInner,
+#[unsafe(no_mangle)]
+pub extern "C" fn felrax_plugin_sdk_abi_version() -> u32 {
+    plugin_sdk::ABI_VERSION
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_client_connect() -> *mut Client {
-    init_logger();
-    log::debug!("Connecting to endpoint");
-    match ClientInner::connect() {
-        Ok(inner) => Box::into_raw(Box::new(Client { inner })),
-        Err(e) => {
-            log::error!("ClientInner::connect failed: {}", e);
+pub extern "C" fn felrax_client_connect() -> *mut Client {
+    match Client::connect() {
+        Ok(client) => Box::into_raw(Box::new(client)),
+        Err(error) => {
+            plugin_sdk::set_last_error(error);
             ptr::null_mut()
         }
     }
@@ -52,18 +41,23 @@ pub unsafe extern "C" fn felrax_plugin_request(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
+    unsafe { plugin_sdk::reset_output(out_ptr, out_len) };
     if client.is_null() || in_ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
+        plugin_sdk::set_last_error("invalid plugin request arguments");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
-    unsafe {
-        let request = slice::from_raw_parts(in_ptr, in_len);
-        match std::panic::catch_unwind(|| (*client).inner.send_plugin_request(request)) {
-            Ok(Ok(response)) => write_output(response, out_ptr, out_len),
-            Ok(Err(error)) => {
-                log::error!("plugin request error: {}", error);
-                FELRAX_ERR
-            }
-            Err(_) => FELRAX_ERR,
+    let request = unsafe { slice::from_raw_parts(in_ptr, in_len) };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe { &mut *client }.request(request)
+    })) {
+        Ok(Ok(response)) => unsafe { plugin_sdk::write_output(response, out_ptr, out_len) },
+        Ok(Err(error)) => {
+            plugin_sdk::set_last_error(error);
+            FELRAX_ERR
+        }
+        Err(_) => {
+            plugin_sdk::set_last_error("plugin request panicked");
+            FELRAX_ERR_PANIC
         }
     }
 }
@@ -74,20 +68,7 @@ pub unsafe extern "C" fn felrax_plugin_poll_event(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if client.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
-    }
-    unsafe {
-        match std::panic::catch_unwind(|| (*client).inner.poll_plugin_event()) {
-            Ok(Ok(Some(event))) => write_output(event, out_ptr, out_len),
-            Ok(Ok(None)) => FELRAX_NO_MSG,
-            Ok(Err(error)) => {
-                log::error!("plugin event poll error: {}", error);
-                FELRAX_ERR
-            }
-            Err(_) => FELRAX_ERR,
-        }
-    }
+    unsafe { plugin_event(client, None, out_ptr, out_len) }
 }
 
 #[unsafe(no_mangle)]
@@ -97,54 +78,45 @@ pub unsafe extern "C" fn felrax_plugin_wait_event(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
+    unsafe {
+        plugin_event(
+            client,
+            Some(Duration::from_millis(timeout_ms)),
+            out_ptr,
+            out_len,
+        )
+    }
+}
+
+unsafe fn plugin_event(
+    client: *mut Client,
+    timeout: Option<Duration>,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    unsafe { plugin_sdk::reset_output(out_ptr, out_len) };
     if client.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
+        plugin_sdk::set_last_error("invalid plugin event arguments");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
-    unsafe {
-        match std::panic::catch_unwind(|| {
-            (*client)
-                .inner
-                .wait_plugin_event(std::time::Duration::from_millis(timeout_ms))
-        }) {
-            Ok(Ok(Some(event))) => write_output(event, out_ptr, out_len),
-            Ok(Ok(None)) => FELRAX_NO_MSG,
-            Ok(Err(error)) => {
-                log::error!("plugin event wait error: {error}");
-                FELRAX_ERR
-            }
-            Err(_) => FELRAX_ERR,
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let client = unsafe { &mut *client };
+        match timeout {
+            Some(timeout) => client.wait_event(timeout),
+            None => client.poll_event(),
         }
-    }
-}
-
-unsafe fn write_output(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) -> i32 {
-    let boxed = bytes.into_boxed_slice();
-    unsafe {
-        *out_len = boxed.len();
-        *out_ptr = Box::into_raw(boxed) as *mut u8;
-    }
-    FELRAX_OK
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_client_close(client: *mut Client) {
-    if client.is_null() {
-        return;
-    }
-    unsafe {
-        drop(Box::from_raw(client));
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_free(p: *mut u8, len: usize) {
-    if p.is_null() || len == 0 {
-        return;
-    }
-
-    let raw = ptr::slice_from_raw_parts_mut(p, len);
-    unsafe {
-        drop(Box::<[u8]>::from_raw(raw));
+    }));
+    match result {
+        Ok(Ok(Some(event))) => unsafe { plugin_sdk::write_output(event, out_ptr, out_len) },
+        Ok(Ok(None)) => FELRAX_NO_MSG,
+        Ok(Err(error)) => {
+            plugin_sdk::set_last_error(error);
+            FELRAX_ERR
+        }
+        Err(_) => {
+            plugin_sdk::set_last_error("plugin event poll panicked");
+            FELRAX_ERR_PANIC
+        }
     }
 }
 
@@ -156,149 +128,43 @@ pub unsafe extern "C" fn felrax_envelope_group_id(
     out_capacity: usize,
     out_len: *mut usize,
 ) -> i32 {
-    use prost::Message as _;
-
     if envelope.is_null() || out_len.is_null() {
-        return FELRAX_ERR;
+        plugin_sdk::set_last_error("invalid envelope group-id arguments");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
-    let bytes = unsafe { std::slice::from_raw_parts(envelope, envelope_len) };
-    let Ok(decoded) = felrax_core::felrax_message::Envelope::decode(bytes) else {
-        return FELRAX_ERR;
+    unsafe { *out_len = 0 };
+    let bytes = unsafe { slice::from_raw_parts(envelope, envelope_len) };
+    let group_id = match plugin_sdk::envelope_group_id(bytes) {
+        Ok(group_id) => group_id,
+        Err(error) => {
+            plugin_sdk::set_last_error(error);
+            return FELRAX_ERR_DECODE;
+        }
     };
-    let group_id = decoded.group_id;
-    if group_id.len() > out_capacity {
-        return FELRAX_ERR;
+    if group_id.len() > out_capacity || (!group_id.is_empty() && out.is_null()) {
+        plugin_sdk::set_last_error("group-id output buffer is too small or missing");
+        return FELRAX_ERR_INVALID_ARGUMENT;
     }
     if !group_id.is_empty() {
-        if out.is_null() {
-            return FELRAX_ERR;
-        }
-        unsafe { std::ptr::copy_nonoverlapping(group_id.as_ptr(), out, group_id.len()) };
+        unsafe { ptr::copy_nonoverlapping(group_id.as_ptr(), out, group_id.len()) };
     }
     unsafe { *out_len = group_id.len() };
     FELRAX_OK
 }
 
-fn init_logger() {
-    INIT_LOGGER.call_once(|| {
-        let _ = env_logger::builder().is_test(false).try_init();
-    });
+#[unsafe(no_mangle)]
+pub extern "C" fn felrax_plugin_last_error() -> *const std::ffi::c_char {
+    plugin_sdk::last_error()
 }
 
-/// Safe Rust client for Plugin API v1. C/Python clients can use the exported
-/// `felrax_plugin_request` and `felrax_plugin_poll_event` functions instead.
-pub struct PluginSessionClient {
-    inner: ClientInner,
-    session_id: u64,
-    request_counter: u64,
-}
-
-impl PluginSessionClient {
-    pub fn connect(
-        plugin_id: impl Into<String>,
-        capabilities: Vec<String>,
-        token: Option<String>,
-    ) -> Result<Self, String> {
-        let plugin_id = plugin_id.into();
-        let token = token.or_else(|| std::env::var("FELRAX_PLUGIN_TOKEN").ok());
-        let mut client = Self {
-            inner: ClientInner::connect().map_err(|error| error.to_string())?,
-            session_id: 0,
-            request_counter: 0,
-        };
-        let response = client.send_envelope(PluginRequestEnvelope {
-            request_id: "connect".to_owned(),
-            session_id: None,
-            command: PluginCommand::Connect {
-                plugin_id,
-                api_version: PLUGIN_API_VERSION,
-                token,
-                capabilities,
-            },
-        })?;
-        client.session_id = response
-            .session_id
-            .ok_or_else(|| "host did not return a plugin session".to_owned())?;
-        Ok(client)
-    }
-
-    pub fn session_id(&self) -> u64 {
-        self.session_id
-    }
-
-    pub fn request(&mut self, command: PluginCommand) -> Result<PluginResult, String> {
-        self.request_counter = self.request_counter.saturating_add(1);
-        let response = self.send_envelope(PluginRequestEnvelope {
-            request_id: format!("request-{}", self.request_counter),
-            session_id: Some(self.session_id),
-            command,
-        })?;
-        response
-            .result
-            .ok_or_else(|| "host returned no plugin result".to_owned())
-    }
-
-    pub fn poll_event(&mut self) -> Result<Option<PluginEventEnvelope>, String> {
-        let Some(bytes) = self
-            .inner
-            .poll_plugin_event()
-            .map_err(|error| error.to_string())?
-        else {
-            return Ok(None);
-        };
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn heartbeat(&mut self) -> Result<u64, String> {
-        match self.request(PluginCommand::Heartbeat)? {
-            PluginResult::Heartbeat { server_time } => Ok(server_time),
-            _ => Err("host returned an unexpected heartbeat result".to_owned()),
-        }
-    }
-
-    pub fn publish_map_object(
-        &mut self,
-        id: impl Into<String>,
-        groups: Vec<String>,
-    ) -> Result<String, String> {
-        match self.request(PluginCommand::PublishMapObject {
-            id: id.into(),
-            groups,
-        })? {
-            PluginResult::PublishAccepted { operation_id } => Ok(operation_id),
-            _ => Err("host returned an unexpected publish result".to_owned()),
-        }
-    }
-
-    fn send_envelope(
-        &mut self,
-        request: PluginRequestEnvelope,
-    ) -> Result<PluginResponseEnvelope, String> {
-        let bytes = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
-        let response = self
-            .inner
-            .send_plugin_request(&bytes)
-            .map_err(|error| error.to_string())?;
-        let response: PluginResponseEnvelope =
-            serde_json::from_slice(&response).map_err(|error| error.to_string())?;
-        if response.ok {
-            Ok(response)
-        } else {
-            Err(response
-                .error
-                .map(|error| format!("{}: {}", error.code, error.message))
-                .unwrap_or_else(|| "plugin request failed".to_owned()))
-        }
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_client_close(client: *mut Client) {
+    if !client.is_null() {
+        drop(unsafe { Box::from_raw(client) });
     }
 }
 
-impl Drop for PluginSessionClient {
-    fn drop(&mut self) {
-        if self.session_id == 0 {
-            return;
-        }
-        let _ = self.request(PluginCommand::Disconnect);
-    }
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_free(pointer: *mut u8, length: usize) {
+    unsafe { plugin_sdk::free_buffer(pointer, length) };
 }

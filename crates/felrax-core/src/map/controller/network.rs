@@ -1,21 +1,21 @@
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
-    envelope::{EnvelopeError, builder},
+    envelope::{builder, EnvelopeError},
     felrax_message::{
-        ApplicationContent, Envelope, Feature, MlsMessageKind, Pli, Point, UpdateFeature,
-        command::Cmd, envelope::Body,
+        command::Cmd, envelope::Body, ApplicationContent, Envelope, Feature, MlsMessageKind, Pli,
+        Point, UpdateFeature,
     },
     group::GroupId,
     map::{
-        MapError, MapObjectInfo, MapObjectPayload,
         controller::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
         },
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
+        MapError, MapObjectInfo, MapObjectPayload,
     },
-    network::group_worker::DecodedGroupApplication,
+    network::protocol_worker::DecodedGroupApplication,
     profile::ProfileHandle,
     text::normalize_feature_text,
     time::now_ts,
@@ -25,16 +25,16 @@ use std::collections::BTreeSet;
 
 const MAX_REMOVE_IDS_PER_COMMAND: usize = 3;
 
-pub trait NetworkApplicationReceiver {
-    fn receive_mls_application(
+pub trait GroupApplicationReceiver {
+    fn receive_group_application(
         &mut self,
         map: &mut Map,
         application: DecodedGroupApplication,
     ) -> Result<ControllerResult, MapError>;
 }
 
-impl NetworkApplicationReceiver for MapController {
-    fn receive_mls_application(
+impl GroupApplicationReceiver for MapController {
+    fn receive_group_application(
         &mut self,
         map: &mut Map,
         application: DecodedGroupApplication,
@@ -232,26 +232,30 @@ impl NetworkApplicationReceiver for MapController {
                     return Ok(ControllerResult::unchanged());
                 }
 
-                let location = update.location.ok_or(EnvelopeError::InvalidCommand)?;
-                let callsign = self
-                    .profile
-                    .read()
-                    .groups
-                    .entries
-                    .values()
-                    .find(|group| group.id == group_id)
-                    .and_then(|group| group.members.get(&sender_uid))
-                    .map(|member| member.display_name.clone())
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| sender_uid.chars().take(10).collect());
+                let update = update.location.ok_or(EnvelopeError::InvalidCommand)?;
+                let advertised_callsign = update.callsign.trim().to_owned();
+                let callsign = if advertised_callsign.is_empty() {
+                    self.profile
+                        .read()
+                        .groups
+                        .entries
+                        .values()
+                        .find(|group| group.id == group_id)
+                        .and_then(|group| group.members.get(&sender_uid))
+                        .map(|member| member.display_name.clone())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| sender_uid.chars().take(10).collect())
+                } else {
+                    advertised_callsign
+                };
                 let location = Pli {
                     uid: sender_uid.clone(),
-                    callsign,
+                    callsign: callsign.clone(),
                     pos: Some(Point {
-                        lat: location.latitude_e7 as f64 / 10_000_000.0,
-                        lon: location.longitude_e7 as f64 / 10_000_000.0,
+                        lat: update.latitude_e7 as f64 / 10_000_000.0,
+                        lon: update.longitude_e7 as f64 / 10_000_000.0,
                     }),
-                    ts: location.ts,
+                    ts: update.ts,
                 };
                 let Some(pos) = location.pos.as_ref() else {
                     log::warn!("Network PLI ignored: decoded location has no position");
@@ -315,6 +319,33 @@ impl NetworkApplicationReceiver for MapController {
                         ui_changed: true,
                     });
                 }
+                if !update.callsign.trim().is_empty() {
+                    let member_updated = self.profile_store.edit(|profile| {
+                        let Some(group) = profile
+                            .groups
+                            .entries
+                            .values_mut()
+                            .find(|group| group.id == group_id)
+                        else {
+                            return false;
+                        };
+                        let Some(member) = group.members.get_mut(&sender_uid) else {
+                            return false;
+                        };
+                        if member.display_name == callsign {
+                            return false;
+                        }
+                        member.display_name.clone_from(&callsign);
+                        true
+                    });
+                    if member_updated {
+                        log::info!(
+                            "Updated group member callsign from authenticated PLI sender={} callsign={:?}",
+                            short_id(&sender_uid),
+                            callsign
+                        );
+                    }
+                }
                 self.discard_pending_local(&location.uid);
 
                 self.map_state
@@ -374,8 +405,6 @@ impl NetworkApplicationReceiver for MapController {
             }
 
             Some(Cmd::SendPicture(_)) => {
-                // Picture transport is not rendered yet. Historical replay can legitimately
-                // contain these messages, so ignoring one must not terminate the runtime thread.
                 log::warn!(
                     "Ignoring unsupported picture message={} group=\"{}\" sender={}",
                     short_binary_id(&env.transport_uid),
@@ -397,7 +426,14 @@ impl NetworkApplicationReceiver for MapController {
                 self.receive_camera(map, CameraEvent::WebRtcSignal { group_id, signal })
             }
 
-            Some(Cmd::MoveFeature(_)) => unreachable!("move was normalized to an update"),
+            Some(Cmd::MoveFeature(_)) => {
+                log::warn!(
+                    "Ignoring legacy move command message={} group=\"{}\"",
+                    short_binary_id(&env.transport_uid),
+                    group_name,
+                );
+                Err(EnvelopeError::InvalidCommand.into())
+            }
 
             _ => {
                 log::error!("Unknown command: {cmd:?}");
@@ -432,7 +468,7 @@ impl MapController {
         }
 
         log::warn!(
-            "Dropping raw group message={} that bypassed the group-message worker",
+            "Dropping unprocessed group envelope={} that bypassed the protocol worker",
             short_binary_id(&env.transport_uid)
         );
         Ok(ControllerResult::unchanged())

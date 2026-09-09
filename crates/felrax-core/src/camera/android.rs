@@ -3,25 +3,23 @@ use crate::{
     group::GroupId,
     platform::jni::{find_app_class, with_activity},
 };
+use std::sync::OnceLock;
 use std::sync::{
-    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
 };
 
 #[cfg(target_os = "android")]
 use iroh::Watcher as _;
 #[cfg(target_os = "android")]
 use jni::{
-    JNIEnv,
     objects::{JByteArray, JClass, JValue},
     sys::jbyteArray,
+    JNIEnv,
 };
 
 static IROH_RT: std::sync::LazyLock<Option<tokio::runtime::Runtime>> =
     std::sync::LazyLock::new(|| tokio::runtime::Runtime::new().ok());
-
-#[cfg(target_os = "android")]
-static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(target_os = "android")]
 pub struct IrohSettings {
@@ -33,31 +31,48 @@ pub struct IrohSettings {
     pub iframe_interval: i32,
 }
 
-#[cfg(target_os = "android")]
-static SETTINGS: Mutex<IrohSettings> = Mutex::new(IrohSettings {
-    fps: 15,
-    bitrate: 1_500_000,
-    width: 480,
-    height: 360,
-    front_camera: false,
-    iframe_interval: 1,
-});
+struct AndroidCameraState {
+    stream_groups: Vec<GroupId>,
+    generation: u64,
+    settings: IrohSettings,
+    sender: Option<SenderState>,
+    max_fps: i32,
+    decoder_class: Option<jni::objects::GlobalRef>,
+}
 
-#[cfg(target_os = "android")]
-static STATE: Mutex<Option<SenderState>> = Mutex::new(None);
-static STREAM_GROUPS: Mutex<Vec<GroupId>> = Mutex::new(Vec::new());
+static CAMERA_STATE: OnceLock<Mutex<AndroidCameraState>> = OnceLock::new();
+
+fn camera_state() -> &'static Mutex<AndroidCameraState> {
+    CAMERA_STATE.get_or_init(|| {
+        Mutex::new(AndroidCameraState {
+            stream_groups: Vec::new(),
+            generation: 0,
+            settings: IrohSettings {
+                fps: 15,
+                bitrate: 1_500_000,
+                width: 480,
+                height: 360,
+                front_camera: false,
+                iframe_interval: 1,
+            },
+            sender: None,
+            max_fps: 30,
+            decoder_class: None,
+        })
+    })
+}
 
 pub fn set_stream_groups(groups: &[GroupId]) {
-    if let Ok(mut active) = STREAM_GROUPS.lock() {
-        active.clear();
-        active.extend_from_slice(groups);
+    if let Ok(mut state) = camera_state().lock() {
+        state.stream_groups.clear();
+        state.stream_groups.extend_from_slice(groups);
     }
 }
 
 pub fn stream_groups() -> Vec<GroupId> {
-    STREAM_GROUPS
+    camera_state()
         .lock()
-        .map(|groups| groups.clone())
+        .map(|state| state.stream_groups.clone())
         .unwrap_or_default()
 }
 
@@ -67,7 +82,6 @@ struct SenderState {
     buffer: Vec<Vec<u8>>,
     sent_count: u64,
     shutdown: Arc<AtomicBool>,
-    generation: u64,
 }
 
 #[cfg(target_os = "android")]
@@ -114,26 +128,31 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             });
             let addr_json = serde_json::to_vec(&addr).map_err(|e| format!("json: {e}"))?;
 
-            if let Ok(guard) = STATE.lock() {
-                if let Some(ref s) = *guard {
+            if let Ok(guard) = camera_state().lock() {
+                if let Some(ref s) = guard.sender {
                     s.shutdown.store(true, Ordering::SeqCst);
                 }
             }
 
             std::thread::sleep(web_time::Duration::from_millis(100));
 
-            let session_gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-            let shutdown = Arc::new(AtomicBool::new(false));
-            {
-                let mut guard = STATE
+            let session_gen = {
+                let mut state = camera_state()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                *guard = Some(SenderState {
+                state.generation = state.generation.saturating_add(1);
+                state.generation
+            };
+            let shutdown = Arc::new(AtomicBool::new(false));
+            {
+                let mut guard = camera_state()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.sender = Some(SenderState {
                     nal_txs: Vec::new(),
                     buffer: Vec::new(),
                     sent_count: 0,
                     shutdown: shutdown.clone(),
-                    generation: session_gen,
                 });
             }
 
@@ -143,7 +162,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                 log::info!("iroh sender: accept loop started (gen={current_gen})");
                 loop {
                     if shut.load(Ordering::Relaxed)
-                        || GENERATION.load(Ordering::SeqCst) != current_gen
+                        || camera_state()
+                            .lock()
+                            .map(|state| state.generation != current_gen)
+                            .unwrap_or(true)
                     {
                         log::info!("iroh sender: shutting down accept loop (gen={current_gen})");
                         ep.close().await;
@@ -173,10 +195,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
 
                     let (nal_tx, nal_rx) = crossbeam_channel::bounded::<Vec<u8>>(256);
                     {
-                        let mut guard = STATE
+                        let mut guard = camera_state()
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if let Some(ref mut s) = *guard {
+                        if let Some(ref mut s) = guard.sender {
                             for nal in &s.buffer {
                                 let _ = nal_tx.send(nal.clone());
                             }
@@ -197,7 +219,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                     tokio::spawn(async move {
                         loop {
                             if s.load(Ordering::Relaxed)
-                                || GENERATION.load(Ordering::SeqCst) != flush_gen
+                                || camera_state()
+                                    .lock()
+                                    .map(|state| state.generation != flush_gen)
+                                    .unwrap_or(true)
                             {
                                 break;
                             }
@@ -246,14 +271,12 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_CameraSender_stopNode(_env: JNIEnv, _class: JClass) {
-    let _new_gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    if let Ok(guard) = STATE.lock() {
-        if let Some(ref s) = *guard {
+    if let Ok(mut guard) = camera_state().lock() {
+        guard.generation = guard.generation.saturating_add(1);
+        if let Some(ref s) = guard.sender {
             s.shutdown.store(true, Ordering::SeqCst);
         }
-    }
-    if let Ok(mut guard) = STATE.lock() {
-        *guard = None;
+        guard.sender = None;
     }
     log::info!("iroh sender: stopNode done");
 }
@@ -269,8 +292,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_sendNalNative(
         Ok(v) => v,
         Err(_) => return,
     };
-    if let Ok(mut guard) = STATE.lock() {
-        if let Some(ref mut s) = *guard {
+    if let Ok(mut guard) = camera_state().lock() {
+        if let Some(ref mut s) = guard.sender {
             let count = s.sent_count;
             if count == 0 || count % 100 == 0 {
                 log::info!("iroh sender: queue NAL #{count} ({} bytes)", nal.len());
@@ -291,9 +314,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetFps(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS
+    camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .settings
         .fps
 }
 
@@ -303,9 +327,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetBitrate(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS
+    camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .settings
         .bitrate
 }
 
@@ -315,9 +340,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetWidth(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS
+    camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .settings
         .width
 }
 
@@ -327,9 +353,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetHeight(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS
+    camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .settings
         .height
 }
 
@@ -339,9 +366,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_isFrontCamera(
     _env: JNIEnv,
     _class: JClass,
 ) -> bool {
-    SETTINGS
+    camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .settings
         .front_camera
 }
 
@@ -351,27 +379,25 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getIFrameInterval(
     _env: JNIEnv,
     _class: JClass,
 ) -> i32 {
-    SETTINGS
+    camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .settings
         .iframe_interval
 }
 
 #[cfg(target_os = "android")]
 pub fn configure_camera(fps: i32, bitrate: i32, width: i32, height: i32, front: bool, iframe: i32) {
-    let mut s = SETTINGS
+    let mut s = camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    s.fps = fps;
-    s.bitrate = bitrate;
-    s.width = width;
-    s.height = height;
-    s.front_camera = front;
-    s.iframe_interval = iframe;
+    s.settings.fps = fps;
+    s.settings.bitrate = bitrate;
+    s.settings.width = width;
+    s.settings.height = height;
+    s.settings.front_camera = front;
+    s.settings.iframe_interval = iframe;
 }
-
-#[cfg(target_os = "android")]
-static MAX_FPS: Mutex<i32> = Mutex::new(30);
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -380,18 +406,20 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_setMaxFps(
     _class: JClass,
     max_fps: i32,
 ) {
-    *MAX_FPS
+    camera_state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = max_fps;
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .max_fps = max_fps;
     log::info!("Camera max FPS reported: {max_fps}");
 }
 
 pub fn get_max_fps() -> i32 {
     #[cfg(target_os = "android")]
     {
-        *MAX_FPS
+        camera_state()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .max_fps
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -417,9 +445,6 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_pushPreviewNal(
 use crate::platform::jni::with_env;
 
 #[cfg(target_os = "android")]
-static DECODER_CLASS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
-
-#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_CameraSender_storeDecoderClass(
     env: JNIEnv,
@@ -429,7 +454,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_storeDecoderClass(
     match env.new_global_ref(cls) {
         Ok(r) => {
             log::info!("HardwareDecoder class stored");
-            let _ = DECODER_CLASS.set(r);
+            if let Ok(mut state) = camera_state().lock() {
+                state.decoder_class = Some(r);
+            }
         }
         Err(e) => log::error!("storeDecoderClass: new_global_ref failed: {e}"),
     }
@@ -437,7 +464,11 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_storeDecoderClass(
 
 #[cfg(target_os = "android")]
 pub fn hw_decoder_create(width: i32, height: i32) -> i64 {
-    let cls = match DECODER_CLASS.get() {
+    let cls = match camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.decoder_class.clone())
+    {
         Some(c) => c,
         None => {
             log::error!("hw_decoder: class not stored");
@@ -446,7 +477,7 @@ pub fn hw_decoder_create(width: i32, height: i32) -> i64 {
     };
     with_env(|env| {
         Ok(
-            match env.call_static_method(cls, "create", "(II)J", &[width.into(), height.into()]) {
+            match env.call_static_method(&cls, "create", "(II)J", &[width.into(), height.into()]) {
                 Ok(v) => v.j().unwrap_or(0),
                 Err(e) => {
                     log::error!("hw_decoder: create failed: {e}");
@@ -460,7 +491,11 @@ pub fn hw_decoder_create(width: i32, height: i32) -> i64 {
 
 #[cfg(target_os = "android")]
 pub fn hw_decoder_push(handle: i64, nal: &[u8]) -> bool {
-    let cls = match DECODER_CLASS.get() {
+    let cls = match camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.decoder_class.clone())
+    {
         Some(c) => c,
         None => return false,
     };
@@ -470,8 +505,12 @@ pub fn hw_decoder_push(handle: i64, nal: &[u8]) -> bool {
             Err(_) => return Ok(false),
         };
         Ok(
-            match env.call_static_method(cls, "pushNal", "(J[B)Z", &[handle.into(), (&jnal).into()])
-            {
+            match env.call_static_method(
+                &cls,
+                "pushNal",
+                "(J[B)Z",
+                &[handle.into(), (&jnal).into()],
+            ) {
                 Ok(v) => v.z().unwrap_or(false),
                 Err(_) => false,
             },
@@ -482,9 +521,12 @@ pub fn hw_decoder_push(handle: i64, nal: &[u8]) -> bool {
 
 #[cfg(target_os = "android")]
 pub fn hw_decoder_pull(handle: i64) -> Option<Vec<u8>> {
-    let cls = DECODER_CLASS.get()?;
+    let cls = camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.decoder_class.clone())?;
     with_env(|env| {
-        let result = match env.call_static_method(cls, "pullFrame", "(J)[B", &[handle.into()]) {
+        let result = match env.call_static_method(&cls, "pullFrame", "(J)[B", &[handle.into()]) {
             Ok(result) => result,
             Err(_) => return Ok(None),
         };
@@ -501,12 +543,16 @@ pub fn hw_decoder_pull(handle: i64) -> Option<Vec<u8>> {
 
 #[cfg(target_os = "android")]
 pub fn hw_decoder_release(handle: i64) {
-    let cls = match DECODER_CLASS.get() {
+    let cls = match camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.decoder_class.clone())
+    {
         Some(c) => c,
         None => return,
     };
     let _ = with_env(|env| {
-        let _ = env.call_static_method(cls, "release", "(J)V", &[handle.into()]);
+        let _ = env.call_static_method(&cls, "release", "(J)V", &[handle.into()]);
         Ok(())
     });
 }

@@ -1,7 +1,7 @@
 use crate::bbox::BBox;
 
 use super::render::Elem;
-use super::types::*;
+use super::*;
 
 pub struct ModifierCtx<'a> {
     pub elems: &'a mut Vec<Elem>,

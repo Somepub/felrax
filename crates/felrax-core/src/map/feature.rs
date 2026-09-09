@@ -7,8 +7,8 @@ use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Feature as FeatureProto, Rgba, Style, feature as proto_feature},
     map::{
-        MapError, MapSymbolSize, lat_lon_to_web_mercator, rasterize_symbol_svg,
-        renderer::{LayerType, ShapeFeature, ShapeStyle},
+        MapError, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator, rasterize_symbol_svg,
+        renderer::{LayerType, ShapeFeature, ShapeStyle, rasterize_phosphor_icon},
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
@@ -70,15 +70,34 @@ impl ShapeFeatureBuilder {
                 })
             }
 
-            proto_feature::Geom::PhosphorIcon(_) => {
+            proto_feature::Geom::PhosphorIcon(icon) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                let color = Color::rgba(
+                    rgba_msg.r as u8,
+                    rgba_msg.g as u8,
+                    rgba_msg.b as u8,
+                    rgba_msg.a as u8,
+                );
+                let size_px = MapSymbolSize::FeaturePhosphorIcon
+                    .physical_pixels(map)
+                    .ceil() as u32;
+                let image = rasterize_phosphor_icon(&icon.name, color, size_px);
+                let label_color = icon
+                    .label_rgba
+                    .as_ref()
+                    .map(|value| {
+                        Color::rgba(value.r as u8, value.g as u8, value.b as u8, value.a as u8)
+                    })
+                    .unwrap_or(Color::WHITE);
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
-                    style: ShapeStyle::Point {
-                        color: Color::rgba(0, 0, 0, 0),
-                        diameter_points: MapSymbolSize::FeatureMilSymbol.points() as f64,
+                    style: ShapeStyle::PhosphorIcon {
+                        image,
+                        label: icon.label,
+                        label_color,
+                        label_size: MarkerLabelSize::from_wire_value(icon.label_size).points(),
                     },
                 })
             }

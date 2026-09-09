@@ -7,7 +7,7 @@ pub mod host;
 pub mod wasm;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use host::{RuntimeHost, RuntimeOptions};
+pub use host::{HostRuntimeSettings, RuntimeHost, RuntimeOptions};
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm::WasmRuntime;

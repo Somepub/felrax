@@ -1,10 +1,13 @@
 use android_activity::AndroidApp;
 use jni::{
-    JNIEnv, JavaVM,
     objects::{GlobalRef, JClass, JObject, JValue},
+    JNIEnv, JavaVM,
 };
 use parking_lot::RwLock;
-use std::sync::{Arc, OnceLock};
+use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{Arc, OnceLock},
+};
 
 pub type JniResult<T> = Result<T, String>;
 
@@ -28,17 +31,21 @@ pub fn init(app: &AndroidApp) -> JniResult<()> {
         .attach_current_thread()
         .map_err(|e| format!("attach_current_thread failed: {e:?}"))?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
-    let context = env
-        .call_method(
-            &activity,
-            "getApplicationContext",
-            "()Landroid/content/Context;",
-            &[],
-        )
-        .map_err(|e| format!("getApplicationContext failed: {e:?}"))?
-        .l()
-        .map_err(|e| format!("getApplicationContext returned invalid object: {e:?}"))?;
-    install(vm.clone(), &mut env, context, Some(activity))
+    let result = (|| {
+        let context = env
+            .call_method(
+                &activity,
+                "getApplicationContext",
+                "()Landroid/content/Context;",
+                &[],
+            )
+            .map_err(|e| format!("getApplicationContext failed: {e:?}"))?
+            .l()
+            .map_err(|e| format!("getApplicationContext returned invalid object: {e:?}"))?;
+        install(vm.clone(), &mut env, context, Some(&activity))
+    })();
+    std::mem::forget(activity);
+    result
 }
 
 pub fn init_from_context(env: &mut JNIEnv<'_>, context: JObject<'_>) -> JniResult<()> {
@@ -68,7 +75,7 @@ fn install(
     vm: Arc<JavaVM>,
     env: &mut JNIEnv<'_>,
     context: JObject<'_>,
-    activity: Option<JObject<'_>>,
+    activity: Option<&JObject<'_>>,
 ) -> JniResult<()> {
     let context = env
         .new_global_ref(context)
@@ -125,7 +132,10 @@ pub fn with_env<R>(f: impl for<'a> FnOnce(&mut JNIEnv<'a>) -> JniResult<R>) -> J
 
     env.push_local_frame(64)
         .map_err(|e| format!("push_local_frame failed: {e:?}"))?;
-    let result = f(&mut env);
+    let result = match catch_unwind(AssertUnwindSafe(|| f(&mut env))) {
+        Ok(result) => result,
+        Err(_) => Err("Android JNI callback panicked".to_owned()),
+    };
     clear_pending_exception(&mut env);
 
     let pop_result = unsafe { env.pop_local_frame(&JObject::null()) };
@@ -154,6 +164,17 @@ pub fn with_activity<R>(
             .map_err(|e| format!("new_local_ref(activity) failed: {e:?}"))?;
         f(env, activity)
     })
+}
+
+pub fn set_activity(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> JniResult<()> {
+    let state = JNI
+        .get()
+        .ok_or_else(|| "Android JNI context not initialized".to_owned())?;
+    let activity = env
+        .new_global_ref(activity)
+        .map_err(|e| format!("new_global_ref(activity) failed: {e:?}"))?;
+    state.write().activity = Some(activity);
+    Ok(())
 }
 
 pub fn with_context<R>(

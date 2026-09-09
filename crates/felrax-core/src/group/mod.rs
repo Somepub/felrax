@@ -7,40 +7,15 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::{profile::Identity, time::now_ts};
 
 pub mod discovery;
-pub mod mls;
 pub mod presence;
-pub mod static_key;
+mod protocol;
+
+pub use protocol::{GroupProtocol, GroupProtocolConfig, SharedGroupKey, mls};
 
 pub type GroupId = u128;
 pub const UNSET: GroupId = 0;
 pub const GROUP_ID_LEN: usize = 16;
 pub const GROUP_NAME_MAX_CHARS: usize = 48;
-
-impl GroupProtocol {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Mls => "MLS",
-            Self::StaticGroupKey => "Shared key (AES-128-GCM)",
-            Self::TransportOnly => "Transport passthrough",
-        }
-    }
-
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::Mls => "Ordered ratcheting group encryption",
-            Self::StaticGroupKey => "Independent packets with one shared group key",
-            Self::TransportOnly => "No Felrax group encryption; transport handles security",
-        }
-    }
-
-    pub const fn compact_label(self) -> &'static str {
-        match self {
-            Self::Mls => "MLS",
-            Self::StaticGroupKey => "AES-GCM",
-            Self::TransportOnly => "Transport",
-        }
-    }
-}
 
 pub fn validate_group_name(name: &str) -> anyhow::Result<&str> {
     let name = name.trim();
@@ -73,55 +48,6 @@ pub enum MemberStatus {
     Pending,
     Active,
     Revoked,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum GroupProtocol {
-    Mls,
-    StaticGroupKey,
-    TransportOnly,
-}
-
-impl Default for GroupProtocol {
-    fn default() -> Self {
-        Self::Mls
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GroupProtocolConfig {
-    #[serde(default = "default_true")]
-    pub mls: bool,
-    #[serde(default = "default_true")]
-    pub static_group_key: bool,
-    #[serde(default = "default_true")]
-    pub transport_only: bool,
-}
-
-const fn default_true() -> bool {
-    true
-}
-
-impl Default for GroupProtocolConfig {
-    fn default() -> Self {
-        Self {
-            mls: true,
-            static_group_key: true,
-            transport_only: true,
-        }
-    }
-}
-
-impl GroupProtocolConfig {
-    pub fn allows(self, protocol: GroupProtocol) -> bool {
-        match protocol {
-            GroupProtocol::Mls => self.mls,
-            GroupProtocol::StaticGroupKey => self.static_group_key,
-            GroupProtocol::TransportOnly => self.transport_only,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,7 +110,7 @@ pub struct Group {
     #[zeroize(skip)]
     pub protocol: GroupProtocol,
     #[serde(default)]
-    pub static_group_key: Option<[u8; 16]>,
+    pub static_group_key: Option<SharedGroupKey>,
     #[serde(default)]
     pub owner_device_id: String,
     #[serde(default)]
@@ -217,8 +143,7 @@ impl Group {
     ) -> Self {
         let owner = GroupMember::from_identity(identity, MemberRole::Owner);
         let owner_device_id = owner.device_id.clone();
-        let static_group_key = (protocol == GroupProtocol::StaticGroupKey)
-            .then(crate::group::static_key::generate_key);
+        let static_group_key = protocol.requires_group_key().then(SharedGroupKey::generate);
         Self {
             id: if id == UNSET { random_group_id() } else { id },
             name: name.to_owned(),
@@ -235,7 +160,7 @@ impl Group {
         }
     }
 
-    pub fn static_key(&self) -> Option<&[u8; 16]> {
+    pub fn shared_key(&self) -> Option<&SharedGroupKey> {
         self.static_group_key.as_ref()
     }
 

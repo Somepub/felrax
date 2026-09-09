@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use galileo::{
     Map,
-    layer::{FeatureLayer, feature_layer::FeatureLayerOptions},
+    layer::{FeatureLayer, Layer, feature_layer::FeatureLayerOptions},
 };
 use galileo_types::{cartesian::Point2, geo::Crs, geometry_type::CartesianSpace2d};
 use parking_lot::RwLock;
@@ -75,6 +75,7 @@ impl LayerRegistry {
 
         map.add_layer(layer.clone());
         self.layers.write().draw = Some(layer.clone());
+        self.normalize_z_order(map);
 
         layer
     }
@@ -93,6 +94,7 @@ impl LayerRegistry {
         map.add_layer(layer.clone());
 
         self.layers.write().preview_layer = Some(layer.clone());
+        self.normalize_z_order(map);
 
         layer
     }
@@ -119,6 +121,7 @@ impl LayerRegistry {
 
         map.add_layer(layer.clone());
         self.layers.write().marker = Some(layer.clone());
+        self.normalize_z_order(map);
 
         layer
     }
@@ -140,6 +143,7 @@ impl LayerRegistry {
 
         map.add_layer(layer.clone());
         self.layers.write().self_marker = Some(layer.clone());
+        self.normalize_z_order(map);
 
         layer
     }
@@ -157,8 +161,29 @@ impl LayerRegistry {
 
         map.add_layer(layer.clone());
         self.layers.write().pli = Some(layer.clone());
+        self.normalize_z_order(map);
 
         layer
+    }
+
+    fn normalize_z_order(&self, map: &mut Map) {
+        let indices = map
+            .layers()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, layer)| layer_z_rank(layer).map(|_| index))
+            .collect::<Vec<_>>();
+
+        for left in 0..indices.len() {
+            let Some(right) = (left..indices.len()).min_by_key(|position| {
+                layer_z_rank(&map.layers()[indices[*position]]).unwrap_or(u8::MAX)
+            }) else {
+                continue;
+            };
+            if right != left {
+                map.layers_mut().swap(indices[left], indices[right]);
+            }
+        }
     }
 
     pub fn get_draw_layer(&self) -> Option<DrawLayer> {
@@ -183,5 +208,19 @@ impl LayerRegistry {
 
     pub fn get_self_marker_layer_mut(&self) -> Option<SelfMarkerLayer> {
         self.layers.read().self_marker.clone()
+    }
+}
+
+fn layer_z_rank(layer: &dyn Layer) -> Option<u8> {
+    if layer.as_any().is::<SelfMarkerLayer>() {
+        Some(0)
+    } else if layer.as_any().is::<PliLayer>() {
+        Some(1)
+    } else if layer.as_any().is::<DrawLayer>() || layer.as_any().is::<MarkerLayer>() {
+        Some(2)
+    } else if layer.as_any().is::<PreviewLayer>() {
+        Some(3)
+    } else {
+        None
     }
 }

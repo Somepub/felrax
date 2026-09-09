@@ -1,9 +1,7 @@
 use crate::ui::{
     app::{AddMapFlow, FelraxUi},
-    map_render::marker_preview::marker_cursor_texture,
-};
-use crate::ui::{
     components::{UiTheme, tokens::*},
+    map_render::marker_preview::marker_cursor_texture,
     panels::{FeatureToolsPickerResult, add_map_action_color, paint_add_map_action_preview},
     state::Panel,
     widgets::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu},
@@ -183,7 +181,12 @@ impl FelraxUi {
                     }
                 }
                 _ => {
-                    let size = MapSymbolSize::FeatureMilSymbol.points() * 1.5;
+                    let size = match action {
+                        AddMapAction::PhosphorIconPreset { .. } => {
+                            MapSymbolSize::FeaturePhosphorIcon.points()
+                        }
+                        _ => MapSymbolSize::FeatureMilSymbol.points() * 1.5,
+                    };
                     paint_add_map_action_preview(
                         ui,
                         Rect::from_center_size(center, Vec2::splat(size)),

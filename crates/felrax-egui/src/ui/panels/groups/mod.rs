@@ -19,7 +19,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use felrax_core::group::{
-    GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
+    GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, GroupProtocolConfig, discovery, display_group_id,
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
@@ -75,7 +75,7 @@ pub struct GroupsPanel {
 
 impl GroupsPanel {
     pub fn new(menu_state: UiStateHandle, profile_store: ProfileStoreHandle) -> Self {
-        let default_protocol = default_group_protocol(&profile_store);
+        let (default_protocol, protocols) = group_protocol_policy(&profile_store);
         Self {
             menu_state,
             profile_store,
@@ -85,7 +85,9 @@ impl GroupsPanel {
             delete_mode: false,
             selected_for_delete: BTreeSet::new(),
             new_group_member_ids: BTreeSet::new(),
-            new_group_protocol: default_protocol,
+            new_group_protocol: default_protocol
+                .or_else(|| protocols.first_enabled())
+                .unwrap_or(GroupProtocol::Mls),
             new_group_protocol_expanded: false,
             tab: GroupTab::List,
         }
@@ -452,32 +454,44 @@ impl GroupsPanel {
                 .color(theme.text_muted),
             );
 
-            ui.add_space(S16);
-            ComponentLayout::section_title(ui, theme, "PROTOCOL");
-            ui.add_space(S8);
-            let runtime_default_protocol = default_group_protocol(&self.profile_store);
-            for protocol in [
-                GroupProtocol::Mls,
-                GroupProtocol::StaticGroupKey,
-                GroupProtocol::TransportOnly,
-            ] {
-                let selected = self.new_group_protocol == protocol;
-                if protocol_option_card(
-                    ui,
-                    theme,
-                    protocol,
-                    runtime_default_protocol,
-                    selected,
-                    selected && self.new_group_protocol_expanded,
-                ) {
-                    if selected {
-                        self.new_group_protocol_expanded = !self.new_group_protocol_expanded;
-                    } else {
-                        self.new_group_protocol = protocol;
-                        self.new_group_protocol_expanded = true;
-                    }
+            let (default_protocol, protocol_config) = group_protocol_policy(&self.profile_store);
+            if let Some(protocol) = default_protocol {
+                self.new_group_protocol = protocol;
+            } else if !protocol_config.allows(self.new_group_protocol) {
+                if let Some(protocol) = protocol_config.first_enabled() {
+                    self.new_group_protocol = protocol;
                 }
+            }
+
+            if default_protocol.is_none() {
+                ui.add_space(S16);
+                ComponentLayout::section_title(ui, theme, "PROTOCOL");
                 ui.add_space(S8);
+                for protocol in [
+                    GroupProtocol::Mls,
+                    GroupProtocol::StaticGroupKey,
+                    GroupProtocol::TransportOnly,
+                ] {
+                    if !protocol_config.allows(protocol) {
+                        continue;
+                    }
+                    let selected = self.new_group_protocol == protocol;
+                    if protocol_option_card(
+                        ui,
+                        theme,
+                        protocol,
+                        selected,
+                        selected && self.new_group_protocol_expanded,
+                    ) {
+                        if selected {
+                            self.new_group_protocol_expanded = !self.new_group_protocol_expanded;
+                        } else {
+                            self.new_group_protocol = protocol;
+                            self.new_group_protocol_expanded = true;
+                        }
+                    }
+                    ui.add_space(S8);
+                }
             }
 
             ui.add_space(S10);
@@ -518,7 +532,7 @@ impl GroupsPanel {
 
             ui.add_space(S10);
 
-            let can_add = name_valid;
+            let can_add = name_valid && protocol_config.allows(self.new_group_protocol);
 
             if create_group_button(ui, theme, can_add)
                 || ui.input(|input| {
@@ -662,6 +676,7 @@ impl GroupsPanel {
                 if let Some(action) = group_row(
                     ui,
                     theme,
+                    group.id,
                     &name,
                     group.protocol,
                     is_public,
@@ -791,22 +806,22 @@ impl GroupsPanel {
     }
 }
 
-fn default_group_protocol(profile_store: &ProfileStoreHandle) -> GroupProtocol {
+fn group_protocol_policy(
+    _profile_store: &ProfileStoreHandle,
+) -> (Option<GroupProtocol>, GroupProtocolConfig) {
     if let Some(context) = felrax_core::platform::try_get_platform_context() {
-        return context.plugins.default_group_protocol();
+        return (
+            context.plugins.default_group_protocol(),
+            context.plugins.group_protocol_config(),
+        );
     }
-    if profile_store.is_hosted_view() {
-        GroupProtocol::StaticGroupKey
-    } else {
-        GroupProtocol::Mls
-    }
+    (None, GroupProtocolConfig::default())
 }
 
 fn protocol_option_card(
     ui: &mut Ui,
     theme: UiTheme,
     protocol: GroupProtocol,
-    default_protocol: GroupProtocol,
     selected: bool,
     expanded: bool,
 ) -> bool {
@@ -838,22 +853,14 @@ fn protocol_option_card(
             "MLS",
             "Ordered keys with rotation",
             "Ordered group encryption with key rotation.",
-            if default_protocol == GroupProtocol::Mls {
-                "Default for this native runtime."
-            } else {
-                "Best for reliable networks."
-            },
+            "Best for reliable networks.",
             "MLS",
         ),
         GroupProtocol::StaticGroupKey => (
             "Static group key",
-            "Independent AES-128-GCM packets",
-            "Each packet decrypts independently.",
-            if default_protocol == GroupProtocol::StaticGroupKey {
-                "Default for this WebView runtime."
-            } else {
-                "Best for intermittent networks."
-            },
+            "Static group key (AES-128-GCM)",
+            "Each packet decrypts independently with the shared group key.",
+            "Best for intermittent networks.",
             "AES-GCM",
         ),
         GroupProtocol::TransportOnly => (

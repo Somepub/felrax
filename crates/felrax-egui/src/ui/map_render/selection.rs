@@ -226,7 +226,7 @@ impl FelraxUi {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let size = MapSymbolSize::FeatureMilSymbol.points() * 1.55;
+                            let size = MapSymbolSize::FeaturePhosphorIcon.points() * 1.15;
                             paint_selected_frame(
                                 ui,
                                 Rect::from_center_size(center, vec2(size, size)),

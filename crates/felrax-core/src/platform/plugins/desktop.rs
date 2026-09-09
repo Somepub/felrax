@@ -13,7 +13,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
-    sync::OnceLock,
 };
 
 struct RunningPlugin {
@@ -34,19 +33,36 @@ struct PluginMetadata {
     development: bool,
 }
 
-static RUNNING: OnceLock<RwLock<HashMap<String, RunningPlugin>>> = OnceLock::new();
+pub struct DesktopPluginRegistry {
+    running: RwLock<HashMap<String, RunningPlugin>>,
+}
+
+pub type DesktopPluginRegistryHandle = std::sync::Arc<DesktopPluginRegistry>;
 
 fn default_api_version() -> u32 {
     PLUGIN_API_VERSION
 }
 
-pub fn init() -> Result<(), String> {
-    let _ = running();
-    Ok(())
+impl DesktopPluginRegistry {
+    pub fn new() -> Self {
+        Self {
+            running: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn init(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn running(&self) -> &RwLock<HashMap<String, RunningPlugin>> {
+        &self.running
+    }
 }
 
-fn running() -> &'static RwLock<HashMap<String, RunningPlugin>> {
-    RUNNING.get_or_init(|| RwLock::new(HashMap::new()))
+impl Default for DesktopPluginRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn is_plugin_binary(path: &Path) -> bool {
@@ -152,11 +168,15 @@ fn find_plugin_binary(plugin_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-pub fn start(plugin: &InstalledPlugin, token: &str) -> Result<(), String> {
-    match status(&plugin.id) {
+pub fn start(
+    registry: &DesktopPluginRegistry,
+    plugin: &InstalledPlugin,
+    token: &str,
+) -> Result<(), String> {
+    match status(registry, &plugin.id) {
         BackendPluginStatus::Alive => return Ok(()),
         BackendPluginStatus::Crashed(_) => {
-            running().write().remove(&plugin.id);
+            registry.running().write().remove(&plugin.id);
         }
         BackendPluginStatus::Stopped => {}
     }
@@ -185,15 +205,16 @@ pub fn start(plugin: &InstalledPlugin, token: &str) -> Result<(), String> {
         }
     };
 
-    running()
+    registry
+        .running()
         .write()
         .insert(plugin.id.clone(), RunningPlugin { child });
 
     Ok(())
 }
 
-pub fn stop(plugin: &InstalledPlugin) -> Result<(), String> {
-    let mut map = running().write();
+pub fn stop(registry: &DesktopPluginRegistry, plugin: &InstalledPlugin) -> Result<(), String> {
+    let mut map = registry.running().write();
 
     let Some(running_plugin) = map.get_mut(&plugin.id) else {
         return Ok(());
@@ -219,8 +240,8 @@ pub fn stop(plugin: &InstalledPlugin) -> Result<(), String> {
     Ok(())
 }
 
-pub fn status(id: &str) -> BackendPluginStatus {
-    let mut processes = running().write();
+pub fn status(registry: &DesktopPluginRegistry, id: &str) -> BackendPluginStatus {
+    let mut processes = registry.running().write();
     let Some(plugin) = processes.get_mut(id) else {
         return BackendPluginStatus::Stopped;
     };

@@ -1,6 +1,6 @@
 use super::MilSymbolOptions;
 use super::tables::DStandard;
-use super::types::*;
+use super::*;
 
 #[derive(Debug, Clone)]
 pub struct SymbolMetadata {

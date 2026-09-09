@@ -151,7 +151,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             discovery: true,
             ipc_namespace: std::env::var("FELRAX_IPC_NAMESPACE")
                 .unwrap_or_else(|_| "default".to_owned()),
-            group_protocol: felrax_core::group::GroupProtocol::Mls,
+            default_protocol: None,
             group_protocols: felrax_core::group::GroupProtocolConfig::default(),
         },
     )?;

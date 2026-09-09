@@ -6,7 +6,7 @@ use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{Command, GroupMemberRole, MlsMessageKind, SetGroupMemberRole, command::Cmd},
     group::{
-        MemberRole, MemberStatus,
+        GroupProtocol, MemberRole, MemberStatus,
         discovery::{self, NearbyDevice},
         display_group_id, mls,
         presence::GroupPresence,
@@ -42,7 +42,7 @@ impl PluginHost {
         request_id: &str,
         capabilities: &BTreeSet<String>,
         name: String,
-        protocol: Option<crate::group::GroupProtocol>,
+        protocol: Option<GroupProtocol>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_CREATE)?;
         if name.trim().is_empty() {
@@ -52,8 +52,12 @@ impl PluginHost {
             .profile_store
             .edit(|profile| {
                 let profile = &mut *profile;
-                let protocol = protocol.unwrap_or_else(|| self.default_group_protocol());
-                if !self.group_protocol_config().allows(protocol) {
+                let protocol_config = self.group_protocol_config();
+                let protocol = protocol
+                    .or_else(|| self.default_group_protocol())
+                    .or_else(|| protocol_config.first_enabled())
+                    .ok_or_else(|| anyhow::anyhow!("no group protocol is enabled"))?;
+                if !protocol_config.allows(protocol) {
                     return Err(anyhow::anyhow!("requested group protocol is disabled"));
                 }
                 profile
@@ -267,7 +271,7 @@ impl PluginHost {
             {
                 return None;
             }
-            if group.protocol != crate::group::GroupProtocol::Mls {
+            if group.protocol != GroupProtocol::Mls {
                 let group = profile
                     .groups
                     .entries
@@ -496,6 +500,7 @@ impl PluginHost {
             {
                 return false;
             }
+            member.display_name.clone_from(&presence.display_name);
             member.last_seen = Some(presence.observed_at);
             true
         });
@@ -515,6 +520,8 @@ impl PluginHost {
             .and_then(|group| group.members.get(&presence.device_id));
         self.state.lock().presence.observe(presence.clone(), member);
         self.publish(super::PluginEvent::GroupPresenceUpdated { presence });
+        self.dispatcher
+            .dispatch(super::DispatcherEvent::ProfileChanged);
         Ok(PluginResult::Accepted)
     }
 }

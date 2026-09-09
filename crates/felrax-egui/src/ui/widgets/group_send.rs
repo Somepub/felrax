@@ -51,7 +51,7 @@ impl GroupSendWidget {
 
         let theme = UiTheme::tactical_dark();
         let screen = ui.ctx().content_rect();
-        let backdrop = ui.interact(screen, Id::new("group_send_backdrop"), Sense::click());
+        let backdrop = ui.interact(screen, ui.id().with("group_send_backdrop"), Sense::click());
         ui.painter().rect_filled(screen, 0.0, theme.modal_scrim);
         if backdrop.clicked() {
             self.close();
@@ -358,7 +358,7 @@ fn group_row(
     ComponentDisplay::hover_or_tap_tooltip(
         ui,
         &response,
-        Id::new(("group_send_name", group.id)),
+        ui.id().with(("group_send_name", group.id)),
         &group.name,
     );
 
@@ -447,7 +447,7 @@ fn action_button(
         rect,
         theme,
         label,
-        Id::new(("group_send_action", label)),
+        ui.id().with(("group_send_action", label)),
         if primary {
             ButtonVariant::Primary
         } else {
@@ -491,7 +491,7 @@ fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
                     rect,
                     theme,
                     "",
-                    Id::new("group_send_close"),
+                    ui.id().with("group_send_close"),
                     ButtonVariant::Ghost,
                     ButtonContent::IconOnly(UiIcon::Close),
                     true,

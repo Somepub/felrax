@@ -2,7 +2,7 @@ use crate::{
     diagnostics::short_binary_id,
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{ApplicationContent, Envelope, MlsMessageKind, command::Cmd, envelope},
-    group::{GroupId, UNSET, decode_group_id},
+    group::{GroupId, UNSET, decode_group_id, display_group_id},
 };
 use parking_lot::Mutex;
 use prost::Message as _;
@@ -438,12 +438,12 @@ impl From<&NetworkEvent> for NetworkEventWire {
             source: event.source.clone(),
             status: event.status.clone(),
             message_type: event.message_type.clone(),
-            group_id: event.group_id.map(crate::group::display_group_id),
+            group_id: event.group_id.map(display_group_id),
             group_ids: event
                 .group_ids
                 .iter()
                 .copied()
-                .map(crate::group::display_group_id)
+                .map(display_group_id)
                 .collect(),
             payload_bytes: event.payload_bytes,
             envelope_bytes: event.envelope_bytes,

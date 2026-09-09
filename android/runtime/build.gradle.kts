@@ -1,8 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.internal.os.OperatingSystem
-import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.Exec
-import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.publish.maven.MavenPublication
 import java.util.Properties
 
@@ -26,11 +24,14 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
 
-    kotlin.compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }
+    kotlin.compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_1_8)
+        freeCompilerArgs.add("-Xmetadata-version=1.9.0")
+    }
     publishing { singleVariant("release") { withSourcesJar() } }
 }
 
@@ -52,7 +53,6 @@ afterEvaluate {
 
 val repositoryRoot = rootProject.projectDir.parentFile
 val rustProjectDir = rootProject.file("rust")
-val embeddedImeDex = repositoryRoot.resolve("crates/felrax-core/src/platform/ime/classes.dex")
 val felraxAndroidAbi = System.getenv("FELRAX_ANDROID_ABI") ?: "arm64-v8a"
 val felraxRustTarget = when (felraxAndroidAbi) {
     "x86_64" -> "x86_64-linux-android"
@@ -78,19 +78,11 @@ fun findNdkDir(): File? {
     return bundle.takeIf(File::isDirectory)
 }
 
-val prepareImeDex = tasks.register<Copy>("prepareImeDex") {
-    dependsOn(":ime-glue:buildClassesDexRelease")
-    from(rootProject.file("ime-glue/build/outputs/dex/release/classes.dex"))
-    into(embeddedImeDex.parentFile)
-}
-
 fun registerRustTask(
     variant: String,
     profile: String,
     release: Boolean,
-    imeDexTask: TaskProvider<Copy>,
 ) = tasks.register<Exec>("buildRust${variant.replaceFirstChar(Char::uppercaseChar)}") {
-    dependsOn(imeDexTask)
     workingDir = rustProjectDir
     val args = mutableListOf(
         "cargo", "ndk", "-t", felraxAndroidAbi, "build", "-p", "felrax-android",
@@ -103,7 +95,7 @@ fun registerRustTask(
         environment("FELRAX_STRESS_VISUAL_SEED", System.getenv("FELRAX_STRESS_VISUAL_SEED") ?: "24301")
     }
     commandLine(args)
-    inputs.files(repositoryRoot.resolve("Cargo.toml"), repositoryRoot.resolve("Cargo.lock"), embeddedImeDex)
+    inputs.files(repositoryRoot.resolve("Cargo.toml"), repositoryRoot.resolve("Cargo.lock"))
     inputs.property("stressVisual", System.getenv("FELRAX_STRESS_VISUAL") ?: "0")
     inputs.property("androidAbi", felraxAndroidAbi)
     inputs.property("stressVisualMode", System.getenv("FELRAX_STRESS_VISUAL_MODE") ?: "stream-burst")
@@ -132,8 +124,8 @@ fun registerRustTask(
     }
 }
 
-val buildRustDebug = registerRustTask("debug", "android-dev", false, prepareImeDex)
-val buildRustRelease = registerRustTask("release", "release", true, prepareImeDex)
+val buildRustDebug = registerRustTask("debug", "android-dev", false)
+val buildRustRelease = registerRustTask("release", "release", true)
 
 fun registerNetworkEngineBuild(variant: String, release: Boolean) =
     tasks.register<Exec>("buildEmbeddedNetworkEngine${variant.replaceFirstChar(Char::uppercaseChar)}") {
@@ -177,6 +169,8 @@ tasks.configureEach {
 
 dependencies {
     api(project(":sdk"))
-    implementation("androidx.core:core-ktx:1.13.1")
+    api(project(":ime-glue"))
+    implementation("androidx.core:core-ktx:1.10.1")
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
+    implementation("com.squareup.okhttp3:okhttp:4.11.0")
 }

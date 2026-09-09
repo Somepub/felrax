@@ -25,7 +25,7 @@ use crate::{
     envelope::builder::compact_feature,
     felrax_message::{AddFeature, Feature, feature::Geom},
     map::FeatureInput,
-    network::group_worker::DecodedGroupApplication,
+    network::protocol_worker::DecodedGroupApplication,
     runtime::RuntimeHandle,
 };
 
@@ -147,7 +147,7 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                             })),
                         }),
                     };
-                    dispatcher.dispatch(DispatcherEvent::MlsApplication(
+                    dispatcher.dispatch(DispatcherEvent::GroupApplication(
                         DecodedGroupApplication {
                             envelope: EnvelopeBuilder::mls(
                                 group_id,
@@ -636,6 +636,7 @@ fn synthetic_envelope(sequence: u64, group: GroupId) -> (Envelope, Vec<u8>) {
                     latitude_e7,
                     longitude_e7,
                     ts: 1_700_000_000 + sequence,
+                    callsign: String::new(),
                 }),
             })),
         }),

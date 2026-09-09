@@ -1,16 +1,19 @@
 use crate::platform::gps::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
-    group::{GroupProtocol, GroupProtocolConfig},
+    group::{self, GroupId, GroupProtocol, GroupProtocolConfig},
     map::MapController,
     network::{
         bus::NetworkBus,
-        group_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult, PlainGroupMessageProcessor},
+        protocol_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult},
     },
     notifications::NotificationCenterHandle,
     plugin::PluginHost,
     profile::{ProfileHandle, ProfileStoreHandle},
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::camera;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::profile::load_profile_store;
@@ -21,6 +24,7 @@ use crate::platform::ipc;
 #[cfg(target_arch = "wasm32")]
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
+use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -34,7 +38,7 @@ pub struct PlatformConfig {
     pub ipc: bool,
     pub discovery: bool,
     pub ipc_namespace: String,
-    pub group_protocol: GroupProtocol,
+    pub default_protocol: Option<GroupProtocol>,
     pub group_protocols: GroupProtocolConfig,
     #[cfg(target_arch = "wasm32")]
     pub wasm_storage: WasmProfileStorage,
@@ -48,7 +52,7 @@ impl Default for PlatformConfig {
             ipc: true,
             discovery: true,
             ipc_namespace: "default".to_owned(),
-            group_protocol: GroupProtocol::Mls,
+            default_protocol: None,
             group_protocols: GroupProtocolConfig::default(),
             #[cfg(target_arch = "wasm32")]
             wasm_storage: WasmProfileStorage::LocalStorage,
@@ -60,12 +64,19 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
-    pub group_worker: GroupMessageWorkerHandle,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub camera: camera::CameraServiceHandle,
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub desktop_camera: camera::desktop::DesktopCameraServiceHandle,
+    #[cfg(not(target_os = "android"))]
+    pub desktop_plugins: crate::platform::plugins::DesktopPluginRegistryHandle,
+    pub discovery: group::discovery::DiscoveryServiceHandle,
+    pub protocol_worker: GroupMessageWorkerHandle,
     pub plugins: Arc<PluginHost>,
     pub notifications: NotificationCenterHandle,
     pub gps: Option<Arc<gps::GpsManager>>,
     pub ipc_namespace: String,
-    pub group_protocol: GroupProtocol,
+    pub default_protocol: Option<GroupProtocol>,
     pub group_protocols: GroupProtocolConfig,
 }
 
@@ -74,22 +85,23 @@ pub type PlatformContextHandle = Arc<PlatformContext>;
 pub struct PlatformRuntime {
     pub context: PlatformContextHandle,
     pub dispatcher: Dispatcher,
-    pub group_worker: GroupMessageWorker,
-    pub(crate) plain_processor: PlainGroupMessageProcessor,
-    pub(crate) history_transients:
-        HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
-    pub(crate) pending_transients:
-        HashMap<(u8, crate::group::GroupId, String), GroupMessageWorkerResult>,
+    pub protocol_worker: GroupMessageWorker,
+    pub(crate) history_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
+    pub(crate) pending_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
 }
 
-static PLATFORM_CONTEXT: OnceLock<PlatformContextHandle> = OnceLock::new();
+static PLATFORM_CONTEXT: OnceLock<RwLock<Option<PlatformContextHandle>>> = OnceLock::new();
+
+fn platform_context_slot() -> &'static RwLock<Option<PlatformContextHandle>> {
+    PLATFORM_CONTEXT.get_or_init(|| RwLock::new(None))
+}
 
 pub fn get_platform_context() -> Option<PlatformContextHandle> {
     try_get_platform_context()
 }
 
 pub fn try_get_platform_context() -> Option<PlatformContextHandle> {
-    PLATFORM_CONTEXT.get().cloned()
+    platform_context_slot().read().clone()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -121,25 +133,46 @@ fn init_platform_with_store(
     config: PlatformConfig,
     last_known_location: LastKnownLocationStore,
 ) -> Result<PlatformRuntime, String> {
+    if config.group_protocols.first_enabled().is_none() {
+        return Err("at least one Felrax group protocol must be enabled".to_owned());
+    }
+    if config
+        .default_protocol
+        .is_some_and(|protocol| !config.group_protocols.allows(protocol))
+    {
+        return Err("selected Felrax group protocol is disabled".to_owned());
+    }
     let profile = profile_store.profile();
     let network = Arc::new(NetworkBus::new());
-    let group_worker = GroupMessageWorker::start(profile_store.clone(), network.clone())?;
-    let plain_processor = PlainGroupMessageProcessor::new(profile_store.clone(), network.clone());
-
-    let controller = MapController::new_with_last_known_location(
+    let discovery = Arc::new(group::discovery::DiscoveryService::new(network.clone()));
+    #[cfg(not(target_arch = "wasm32"))]
+    let camera = Arc::new(camera::CameraService::new());
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    let desktop_camera = Arc::new(camera::desktop::DesktopCameraService::new());
+    #[cfg(not(target_os = "android"))]
+    let desktop_plugins = Arc::new(crate::platform::plugins::DesktopPluginRegistry::new());
+    let protocol_worker = GroupMessageWorker::start_with_discovery(
         profile_store.clone(),
-        group_worker.handle(),
+        network.clone(),
+        discovery.clone(),
+    )?;
+
+    let controller = MapController::new_with_discovery(
+        profile_store.clone(),
+        protocol_worker.handle(),
         last_known_location,
+        discovery.clone(),
     );
     let dispatcher = Dispatcher::new(controller);
-    let plugins = PluginHost::new(
+    let plugins = PluginHost::new_with_discovery(
         profile_store.clone(),
         dispatcher.map_state(),
         dispatcher.handle(),
         network.clone(),
+        discovery.clone(),
     );
     let notifications = plugins.notifications();
-    plugins.set_default_group_protocol(config.group_protocol);
+    plugins.set_default_group_protocol(config.default_protocol);
     plugins.set_group_protocol_config(config.group_protocols);
     plugins.set_local_discovery(config.discovery);
 
@@ -159,16 +192,23 @@ fn init_platform_with_store(
         profile_store,
         profile,
         network: network.clone(),
-        group_worker: group_worker.handle(),
+        #[cfg(not(target_arch = "wasm32"))]
+        camera,
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        desktop_camera,
+        #[cfg(not(target_os = "android"))]
+        desktop_plugins,
+        discovery,
+        protocol_worker: protocol_worker.handle(),
         plugins: plugins.clone(),
         notifications,
         gps,
         ipc_namespace: config.ipc_namespace.clone(),
-        group_protocol: config.group_protocol,
+        default_protocol: config.default_protocol,
         group_protocols: config.group_protocols,
     });
 
-    let _ = PLATFORM_CONTEXT.set(context.clone());
+    *platform_context_slot().write() = Some(context.clone());
     plugins.refresh();
 
     if config.ipc {
@@ -184,9 +224,20 @@ fn init_platform_with_store(
     Ok(PlatformRuntime {
         context,
         dispatcher,
-        group_worker,
-        plain_processor,
+        protocol_worker,
         history_transients: HashMap::new(),
         pending_transients: HashMap::new(),
     })
+}
+
+impl Drop for PlatformRuntime {
+    fn drop(&mut self) {
+        let mut current = platform_context_slot().write();
+        if current
+            .as_ref()
+            .is_some_and(|context| Arc::ptr_eq(context, &self.context))
+        {
+            current.take();
+        }
+    }
 }

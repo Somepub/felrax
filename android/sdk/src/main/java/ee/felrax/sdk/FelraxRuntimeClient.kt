@@ -36,7 +36,10 @@ class FelraxRuntimeConnection internal constructor(
     }
 
     override fun onServiceConnected(name: ComponentName, service: IBinder) {
-        if (closed) return
+        if (closed) {
+            releaseBinding()
+            return
+        }
         try {
             retryAttempt = 0
             onConnected(FelraxRuntimeClient(IFelraxRuntime.Stub.asInterface(service)))
@@ -55,14 +58,20 @@ class FelraxRuntimeConnection internal constructor(
     }
 
     override fun onBindingDied(name: ComponentName) {
-        if (closed) return
+        if (closed) {
+            releaseBinding()
+            return
+        }
         onDisconnected?.invoke()
         releaseBinding()
         scheduleRetry()
     }
 
     override fun onNullBinding(name: ComponentName) {
-        if (closed) return
+        if (closed) {
+            releaseBinding()
+            return
+        }
         onError(IllegalStateException("Felrax runtime returned a null binding"))
         releaseBinding()
         scheduleRetry()

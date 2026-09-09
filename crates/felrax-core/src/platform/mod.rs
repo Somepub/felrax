@@ -7,6 +7,9 @@ mod runtime;
 pub mod secure_storage;
 pub mod ui_profile;
 
+#[cfg(target_arch = "wasm32")]
+pub mod web_store;
+
 #[cfg(target_os = "android")]
 pub mod jni;
 
@@ -15,9 +18,6 @@ pub mod invite_io;
 
 #[cfg(target_os = "android")]
 pub mod orientation;
-
-#[cfg(target_os = "android")]
-pub mod ime;
 
 #[cfg(target_arch = "wasm32")]
 pub use runtime::init_platform_wasm;

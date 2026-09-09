@@ -4,7 +4,7 @@ use crate::ui::components::{
     paint_named_phosphor_icon,
 };
 use crate::ui::widgets::AddMapAction;
-use eframe::egui::{Id, ScrollArea, Sense, Stroke, Ui, color_picker, vec2};
+use eframe::egui::{ScrollArea, Sense, Stroke, Ui, color_picker, vec2};
 use egui_phosphor_icons::Icon;
 use felrax_core::map::{MarkerLabelSize, MarkerMode};
 #[cfg(feature = "milgraphics")]
@@ -279,7 +279,7 @@ impl FeatureToolsPanel {
                                 let response = ui
                                     .interact(
                                         rect,
-                                        Id::new(("feature_tools_phosphor_option", name)),
+                                        ui.id().with(("feature_tools_phosphor_option", name)),
                                         Sense::click(),
                                     )
                                     .on_hover_text(phosphor_label(name));

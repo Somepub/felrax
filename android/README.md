@@ -6,14 +6,27 @@ The Android integration is split into thin host modules:
 runtime/          shared Felrax runtime, JNI, location, profile protection and bus
 sdk/              shared Plugin API, AIDL and protobuf bindings
 camera/           optional camera capture, H.264 transport and QR scanning
+native-host/      shared NativeActivity lifecycle, recovery and runtime host glue
 webview-runtime/  WebView canvas and JavaScript bridge
+felrax-android/   public one-coordinate Maven facade
 app/              native Felrax application UI and app-owned services
 webview/           WebView example application
+native-webview/    separate native-map + WebView-navigation example application
 ```
 
-`app` and `webview` consume the same runtime and SDK implementation. The WebView build does not
-copy source files from `app`; a third-party host uses the single public
-`ee.felrax:felrax-android-sdk` dependency and attaches the runtime to its own lifecycle/service.
+These are separate applications. `app` is the native Felrax application; `webview` is a
+host-owned WebView sample with a small Chat/Config/Settings/Map navigation bar above the canvas.
+The separate `native-webview` app is the combined sample with native egui/Galileo underneath a
+host WebView navigation bar. Use the matching Gradle task or CLI target to install one:
+
+```shell
+felrax start --android
+felrax start --android --webview
+felrax start --android --native-webview
+```
+
+The native host sample consumes the full native Maven facade. The standalone WebView sample uses
+the separate opt-in WebView artifact. Neither imports internal Felrax Gradle projects.
 
 To run the example install Android Studio with NDK.
 
@@ -42,26 +55,49 @@ cd ..
 .\build-rust.ps1 -Release
 ```
 
-For the WebView example and third-party integration, build and publish the local SDK first:
+Build and publish the default full native SDK with:
 
 ```shell
 cd android
 felrax build android --release
 ```
 
-The CLI builds the WebView SDK, publishes the public SDK plus its runtime and Plugin API Maven
-components to `android/build/repository`, and then the example resolves it as:
+The full SDK contains the plugin API, runtime and native UI:
 
 ```kotlin
-implementation("ee.felrax:felrax-android-sdk:1.0.0")
+implementation("ee.felrax:felrax-android-sdk:0.1.0-beta1")
 ```
 
-The same publication can be run directly with Gradle:
+Embed the native map inside an existing host activity:
+
+```kotlin
+@Composable
+fun MapScreen() {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context -> FelraxMapView(context) },
+        onRelease = FelraxMapView::close,
+    )
+}
+```
+
+Start `FelraxRuntime` with the REST endpoint or your own transport before showing the view. The
+map stays inside the view bounds and does not replace the host activity or its navigation.
+
+Available products:
 
 ```shell
-./gradlew :sdk:publishReleasePublicationToFelraxRepository \
-          :runtime:publishReleasePublicationToFelraxRepository \
-          :webview-runtime:publishReleasePublicationToFelraxRepository
+felrax build android --release --plugin
+felrax build android --release --full
+felrax build android --release --webview
+felrax build android --release --all
 ```
+
+The plugin-only coordinate is `ee.felrax:felrax-android-plugin-api:0.1.0-beta1`. WebView is not
+compiled into the default full SDK; request it separately as
+`ee.felrax:felrax-android-webview:0.1.0-beta1`.
+
+From `android/`, use `publishAndroidPluginSdk`, `publishAndroidFullSdk`, or
+`publishAndroidWebViewSdk`. `publishAndroidSdk` aliases the default full native SDK.
 
 After that you can run the application from the Android Studio.
