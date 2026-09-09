@@ -5,17 +5,17 @@ use crate::{
 };
 use std::sync::OnceLock;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[cfg(target_os = "android")]
 use iroh::Watcher as _;
 #[cfg(target_os = "android")]
 use jni::{
+    JNIEnv,
     objects::{JByteArray, JClass, JValue},
     sys::jbyteArray,
-    JNIEnv,
 };
 
 static IROH_RT: std::sync::LazyLock<Option<tokio::runtime::Runtime>> =

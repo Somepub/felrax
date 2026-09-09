@@ -1,3 +1,6 @@
+mod tak;
+
+use self::tak::plugins_servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::{
     storage::AppStorage,
@@ -19,7 +22,14 @@ use felrax_core::platform::{
 use felrax_core::plugin::{
     PluginCommand, PluginManagedPlugin, PluginManagedState, RegisteredPlugin, capability,
 };
+use felrax_core::profile::TakServerProtocol;
 use std::cell::Cell;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PluginsPanelTab {
+    Plugins,
+    Servers,
+}
 
 pub struct PluginsPanel {
     plugins: Vec<InstalledPlugin>,
@@ -27,6 +37,20 @@ pub struct PluginsPanel {
     pending_uninstall: Option<InstalledPlugin>,
     pending_managed_uninstall: Option<PluginManagedPlugin>,
     known_plugin_ids: std::collections::BTreeSet<String>,
+    tab: PluginsPanelTab,
+    server_name: String,
+    server_host: String,
+    server_port: String,
+    server_protocol: TakServerProtocol,
+    server_certificate_package: Option<Vec<u8>>,
+    server_certificate_package_name: Option<String>,
+    editing_server_id: Option<String>,
+    edit_server_name: String,
+    edit_server_host: String,
+    edit_server_port: String,
+    edit_server_protocol: TakServerProtocol,
+    #[cfg(target_os = "android")]
+    tak_import_pending: bool,
 }
 
 impl PluginsPanel {
@@ -39,6 +63,20 @@ impl PluginsPanel {
             pending_uninstall: None,
             pending_managed_uninstall: None,
             known_plugin_ids,
+            tab: PluginsPanelTab::Servers,
+            server_name: String::new(),
+            server_host: String::new(),
+            server_port: "8089".to_owned(),
+            server_protocol: TakServerProtocol::Ssl,
+            server_certificate_package: None,
+            server_certificate_package_name: None,
+            editing_server_id: None,
+            edit_server_name: String::new(),
+            edit_server_host: String::new(),
+            edit_server_port: String::new(),
+            edit_server_protocol: TakServerProtocol::Ssl,
+            #[cfg(target_os = "android")]
+            tak_import_pending: false,
         }
     }
 
@@ -113,6 +151,11 @@ impl PluginsPanel {
                 .filter(|plugin| plugin.enabled)
                 .count()
             + web_plugins.iter().filter(|plugin| plugin.enabled).count();
+        let tak_servers = platform
+            .as_ref()
+            .map(|context| context.profile.read().settings.tak_servers.clone())
+            .unwrap_or_default();
+        let active_servers = tak_servers.iter().filter(|server| server.enabled).count();
 
         let refresh_requested = Cell::new(false);
         let transport_label = if hosted {
@@ -146,17 +189,15 @@ impl PluginsPanel {
                 )
         };
         let subtitle = format!(
-            "{active_count} of {} active · {transport_label}",
-            if hosted {
-                managed_plugins.len()
-            } else {
-                self.plugins.len() + web_plugins.len()
-            }
+            "{active_servers}/{} servers · {active_count} plugins · {transport_label}",
+            tak_servers.len()
         );
-        let response = PanelShell::new("plugins_panel")
-            .title("Plugins")
+        let selected_tab = Cell::new(self.tab);
+        let response = PanelShell::new("plugins_servers_panel")
+            .title("Plugins & Servers")
             .subtitle(subtitle)
             .icon(UiIcon::Puzzle)
+            .header_actions_width(42.0)
             .show_with_header_actions(
                 ui,
                 |ui, theme| {
@@ -172,6 +213,22 @@ impl PluginsPanel {
                     }
                 },
                 |ui, theme| {
+                    plugins_servers_tabs(
+                        ui,
+                        theme,
+                        &selected_tab,
+                        tak_servers.len(),
+                        if hosted {
+                            managed_plugins.len()
+                        } else {
+                            self.plugins.len() + web_plugins.len()
+                        },
+                    );
+                    ui.add_space(S14);
+                    if selected_tab.get() == PluginsPanelTab::Servers {
+                        self.show_servers(ui, theme, toasts);
+                        return;
+                    }
                     if refresh_requested.get() {
                         if hosted {
                             if let Some(context) = try_get_platform_context() {
@@ -339,6 +396,7 @@ impl PluginsPanel {
                 },
             );
 
+        self.tab = selected_tab.get();
         if response.close_clicked {
             self.menu_state.write().show_plugins_selection = false;
         }

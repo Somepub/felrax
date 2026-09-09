@@ -1,8 +1,8 @@
 use crate::camera::RgbaFrame;
 use crossbeam_channel::Sender;
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::{Duration, Instant};
 
 #[derive(Clone)]

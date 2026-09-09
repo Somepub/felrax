@@ -1,4 +1,4 @@
-use super::nmea::{parse_nmea, NmeaState};
+use super::nmea::{NmeaState, parse_nmea};
 use super::{GpsSettings, LocationFixState, LocationProviderKind, LocationStatus};
 use crate::dispatcher::{DispatcherEvent, DispatcherHandle};
 use serialport::SerialPort;

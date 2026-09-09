@@ -21,6 +21,10 @@ pub fn open_encfx_file() -> Result<(), String> {
     call_void("openEncfxFile", "()V", &[])
 }
 
+pub fn open_tak_file() -> Result<(), String> {
+    call_void("openTakFile", "()V", &[])
+}
+
 pub fn save_encfx_file(name: &str, contents: &str) -> Result<(), String> {
     android_jni::with_activity(|env, activity| {
         let name = env
@@ -48,6 +52,10 @@ pub fn poll_qr_scan() -> Option<Result<String, String>> {
 
 pub fn poll_file_import() -> Option<Result<String, String>> {
     poll_result("pollEncfxImportResult")
+}
+
+pub fn poll_tak_file_selection() -> Option<Result<String, String>> {
+    poll_result("pollTakFileSelectionResult")
 }
 
 pub fn poll_file_export() -> Option<Result<String, String>> {

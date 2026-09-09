@@ -39,6 +39,7 @@ open class FelraxActivity : NativeActivity() {
         const val REQ_SAVE_ENCFX = 1004
         const val REQ_OPEN_LOCAL_TILE = 1005
         const val REQ_OPEN_XYZ_DIRECTORY = 1006
+        const val REQ_OPEN_TAK_FILE = 1007
         const val STARTUP_TIMEOUT_MS = 15_000L
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
         val NATIVE_ACTIVITY_STARTED = AtomicBoolean(false)
@@ -65,6 +66,7 @@ open class FelraxActivity : NativeActivity() {
     @Volatile private var qrScanResult: String? = null
     @Volatile private var encfxImportResult: String? = null
     @Volatile private var encfxExportResult: String? = null
+    @Volatile private var takFileSelectionResult: String? = null
     private var pendingEncfxContents: String? = null
     private var pendingLocalTileExtensions: Set<String> = emptySet()
     @Volatile private var localTileSelectionResult: String? = null
@@ -225,6 +227,32 @@ open class FelraxActivity : NativeActivity() {
         }
     }
 
+    fun openTakFile() {
+        runOnUiThread {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(
+                        Intent.EXTRA_MIME_TYPES,
+                        arrayOf(
+                            "application/zip",
+                            "application/x-pkcs12",
+                            "application/x-pem-file",
+                            "application/octet-stream",
+                            "text/plain",
+                        ),
+                    )
+                },
+                REQ_OPEN_TAK_FILE,
+            )
+        }
+    }
+
+    @Synchronized
+    fun pollTakFileSelectionResult(): String? =
+        takFileSelectionResult.also { takFileSelectionResult = null }
+
     @Synchronized
     fun pollEncfxImportResult(): String? =
         encfxImportResult.also { encfxImportResult = null }
@@ -302,6 +330,33 @@ open class FelraxActivity : NativeActivity() {
                         ?: "error:Unable to read the selected .encfx file."
                 } catch (error: Throwable) {
                     "error:${error.message ?: "Unable to read the selected .encfx file."}"
+                }
+            }
+            REQ_OPEN_TAK_FILE -> {
+                val uri = data?.data
+                if (resultCode != RESULT_OK || uri == null) {
+                    takFileSelectionResult = "error:TAK file selection was cancelled."
+                    return
+                }
+                takFileSelectionResult = try {
+                    val displayName = contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: "tak-package"
+                    val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val directory = java.io.File(filesDir, "tak_imports").apply { mkdirs() }
+                    val destination = java.io.File(directory, "${System.currentTimeMillis()}-$safeName")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        destination.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Unable to read the selected TAK file.")
+                    destination.absolutePath
+                } catch (error: Throwable) {
+                    "error:${error.message ?: "Unable to import the selected TAK file."}"
                 }
             }
             REQ_SAVE_ENCFX -> {

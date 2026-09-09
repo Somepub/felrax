@@ -10,10 +10,10 @@ pub mod transport;
 pub mod viewer;
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub use desktop::{grab_frame, list_cameras, start_capture, stop_capture, DesktopCamera};
+pub use desktop::{DesktopCamera, grab_frame, list_cameras, start_capture, stop_capture};
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub use decode::{check_ffmpeg_hw, FfmpegInfo};
+pub use decode::{FfmpegInfo, check_ffmpeg_hw};
 
 pub use decode::{decode_loop, decode_loop_software};
 pub use iroh::IrohStream;

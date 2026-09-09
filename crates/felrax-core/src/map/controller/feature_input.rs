@@ -221,6 +221,7 @@ impl MapController {
         mut feature: Feature,
     ) -> Result<ControllerResult, MapError> {
         text::normalize_feature_text(&mut feature);
+        self.send_tak_feature(&feature);
         let groups = self
             .map_state
             .read()
@@ -303,6 +304,7 @@ impl MapController {
             Some(MapObjectPayload::Feature(_)) => {
                 let owned = info.as_ref().is_some_and(|info| info.sender_uid == own_uid);
                 if owned {
+                    self.send_tak(Some(crate::tak::encode_remove(&uid)));
                     let groups = info
                         .as_ref()
                         .map(|info| info.groups.as_slice())

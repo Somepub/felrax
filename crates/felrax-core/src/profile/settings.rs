@@ -1,5 +1,64 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TakServerProtocol {
+    #[default]
+    Tcp,
+    Ssl,
+    Quic,
+}
+
+impl TakServerProtocol {
+    pub const ALL: &'static [Self] = &[Self::Tcp, Self::Ssl, Self::Quic];
+
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Tcp => 8087,
+            Self::Ssl => 8089,
+            Self::Quic => 8090,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Tcp => "TCP",
+            Self::Ssl => "SSL/TLS",
+            Self::Quic => "QUIC",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakServer {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub protocol: TakServerProtocol,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub send_to_tak: bool,
+    #[serde(default = "default_true")]
+    pub receive_from_tak: bool,
+    #[serde(default)]
+    pub certificate_package: Option<Vec<u8>>,
+    #[serde(default)]
+    pub certificate_package_name: Option<String>,
+}
+
+impl TakServer {
+    pub fn address(&self) -> String {
+        if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MapTilePreference {
     Online(String),
@@ -296,6 +355,9 @@ pub struct Settings {
     pub active_map_tile: Option<MapTilePreference>,
 
     #[serde(default)]
+    pub tak_servers: Vec<TakServer>,
+
+    #[serde(default)]
     pub tile_cache_limit: TileCacheLimit,
 
     #[cfg(target_os = "android")]
@@ -332,6 +394,7 @@ impl Default for Settings {
             show_fps_widget: false,
             confirm_map_object_delete: true,
             active_map_tile: None,
+            tak_servers: Vec::new(),
             tile_cache_limit: TileCacheLimit::default(),
             #[cfg(target_os = "android")]
             screen_orientation: ScreenOrientation::Auto,

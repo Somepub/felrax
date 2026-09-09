@@ -49,6 +49,11 @@ unsafe extern "C" {
         envelope_len: usize,
         source: u32,
     ) -> bool;
+    pub fn felrax_runtime_deliver_tak_cot(
+        runtime: *mut c_void,
+        cot: *const u8,
+        cot_len: usize,
+    ) -> i32;
     pub fn felrax_runtime_report_replay_status(
         runtime: *mut c_void,
         active: bool,

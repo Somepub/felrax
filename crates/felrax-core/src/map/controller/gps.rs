@@ -69,6 +69,7 @@ impl GpsReceiver for MapController {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(gps.clone());
         }
+        self.send_tak_pli_if_due(&gps);
 
         let envelope_size = if self.pli_report_due(&gps) {
             let now = now_ts().seconds.max(0) as u64;
