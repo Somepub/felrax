@@ -203,6 +203,10 @@ impl FelraxHandle {
     pub fn power_snapshot(&self) -> Result<serde_json::Value> {
         self.runtime.power_snapshot()
     }
+
+    pub fn receive_tak_cot(&self, cot: &str) -> Result<usize> {
+        self.runtime.receive_tak_cot(cot)
+    }
 }
 
 pub trait FelraxAppExt {
@@ -293,6 +297,19 @@ impl FelraxRuntime {
         let bytes = unsafe { std::slice::from_raw_parts(buffer.data, buffer.len).to_vec() };
         unsafe { ffi::felrax_buffer_free(buffer) };
         Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    fn receive_tak_cot(&self, cot: &str) -> Result<usize> {
+        let raw = self.raw()?;
+        if cot.is_empty() {
+            bail!("cot is required");
+        }
+        let count = unsafe { ffi::felrax_runtime_deliver_tak_cot(raw, cot.as_ptr(), cot.len()) };
+        if count >= 0 {
+            Ok(count as usize)
+        } else {
+            bail!(last_error())
+        }
     }
 }
 

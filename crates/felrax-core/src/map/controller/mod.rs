@@ -19,7 +19,7 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, GroupProtocol, MlsMessageKind, StreamAnnounce, StreamTransport,
+        GroupMemberStatus, GroupProtocol, MlsMessageKind, Pli, StreamAnnounce, StreamTransport,
         WebRtcSignal, command::Cmd,
     },
     group::{
@@ -127,6 +127,8 @@ pub struct MapController {
     local_restore_total: usize,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
     feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
+    tak_forwarder: Option<crossbeam_channel::Sender<String>>,
+    last_tak_pli_broadcast_at: Option<u64>,
 }
 
 impl MapController {
@@ -192,11 +194,17 @@ impl MapController {
             local_restore_total: 0,
             pending_feature_removals: BTreeMap::new(),
             feature_forwarder: None,
+            tak_forwarder: None,
+            last_tak_pli_broadcast_at: None,
         }
     }
 
     pub fn set_feature_forwarder(&mut self, forwarder: crossbeam_channel::Sender<FeatureInput>) {
         self.feature_forwarder = Some(forwarder);
+    }
+
+    pub fn set_tak_forwarder(&mut self, forwarder: crossbeam_channel::Sender<String>) {
+        self.tak_forwarder = Some(forwarder);
     }
 
     pub fn refresh_profile_identity(&mut self) -> ControllerResult {

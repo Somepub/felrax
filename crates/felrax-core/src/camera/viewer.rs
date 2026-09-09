@@ -1,9 +1,9 @@
+use crate::camera::RgbaFrame;
 use crate::camera::decode::decode_loop;
 use crate::camera::transport::StreamReceiver;
-use crate::camera::RgbaFrame;
-use crossbeam_channel::{bounded, Receiver};
-use std::sync::atomic::AtomicBool;
+use crossbeam_channel::{Receiver, bounded};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 pub struct StreamViewer {
     pub frame_rx: Receiver<RgbaFrame>,
     running: Arc<AtomicBool>,

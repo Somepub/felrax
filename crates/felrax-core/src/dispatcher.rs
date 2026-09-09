@@ -10,6 +10,7 @@ use crate::{
     platform::gps::{GpsLocation, LocationStatus},
     plugin::PluginCommand,
     profile::ProfileHandle,
+    tak::{TakCotObject, TakCotParser},
 };
 use crossbeam_channel::{Receiver, Sender};
 use galileo::Map;
@@ -92,6 +93,23 @@ impl DispatcherHandle {
         self.dispatch(DispatcherEvent::Input(InputEvent::Feature(feature_input)))
     }
 
+    pub fn dispatch_tak_cot(&self, xml: &str, received_at: u64) -> Result<usize, String> {
+        let objects = TakCotParser::new()
+            .parse_events(xml, received_at)
+            .map_err(|error| error.to_string())?;
+        let mut accepted = 0;
+        for object in objects {
+            let input = match object {
+                TakCotObject::Upsert(info) => FeatureInput::MirrorUpsert { info },
+                TakCotObject::Remove(uid) => FeatureInput::MirrorRemove { uid },
+            };
+            if self.dispatch_feature(input) {
+                accepted += 1;
+            }
+        }
+        Ok(accepted)
+    }
+
     pub fn dispatch_interaction(&self, interaction_input: InteractionInput) -> bool {
         self.dispatch(DispatcherEvent::Input(InputEvent::Interaction(
             interaction_input,
@@ -172,6 +190,10 @@ impl Dispatcher {
 
     pub fn set_feature_forwarder(&mut self, forwarder: Sender<FeatureInput>) {
         self.controller.set_feature_forwarder(forwarder);
+    }
+
+    pub fn set_tak_forwarder(&mut self, forwarder: Sender<String>) {
+        self.controller.set_tak_forwarder(forwarder);
     }
 
     pub fn set_gps_forwarder(&mut self, forwarder: Sender<PluginCommand>) {

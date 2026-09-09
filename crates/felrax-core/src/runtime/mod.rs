@@ -54,6 +54,8 @@ pub struct RuntimeHandle {
     pub(crate) running: Arc<AtomicBool>,
     pub(crate) map: SharedMap,
     pub(crate) dispatcher: DispatcherHandle,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) tak_servers: Arc<crate::tak::TakServerManager>,
     pub(crate) map_state: MapStateHandle,
     pub(crate) renderer: RendererHandle,
     pub(crate) profile: ProfileHandle,
@@ -62,6 +64,8 @@ pub struct RuntimeHandle {
 
 impl RuntimeHandle {
     pub fn stop(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tak_servers.stop();
         let _ = self.command_tx.send(RuntimeCommand::Stop);
         self.running.store(false, Ordering::SeqCst);
         self.wake();

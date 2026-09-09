@@ -154,7 +154,9 @@ pub(super) fn decode_stateless_group_application(
         InboundProtocol::StaticGroupKey => {
             SharedKeyHandler.decode(group_id, group, member, envelope)
         }
-        InboundProtocol::TransportOnly => TransportHandler.decode(group_id, group, member, envelope),
+        InboundProtocol::TransportOnly => {
+            TransportHandler.decode(group_id, group, member, envelope)
+        }
         InboundProtocol::Mls(_) => anyhow::bail!("MLS payload sent to stateless decoder"),
     }
 }
@@ -264,7 +266,7 @@ mod tests {
                 &envelope,
                 InboundProtocol::TransportOnly,
             )
-                .is_err()
+            .is_err()
         );
     }
 }

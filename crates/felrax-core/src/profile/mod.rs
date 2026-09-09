@@ -10,7 +10,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{
     CoordinateFormat, LocationMode, ManualIntervalUnit, MapTilePreference, NativeLocationPlatform,
-    ReportingRate, ScreenOrientation, Settings, TileCacheLimit,
+    ReportingRate, ScreenOrientation, Settings, TakServer, TakServerProtocol, TileCacheLimit,
 };
 use std::sync::Arc;
 

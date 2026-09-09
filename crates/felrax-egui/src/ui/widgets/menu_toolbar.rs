@@ -42,7 +42,7 @@ const TOOLBAR: &[ToolbarItem] = &[
     ToolbarItem {
         panel: Panel::Plugins,
         icon: UiIcon::Puzzle,
-        label: "Plugins",
+        label: "Plugins & Servers",
     },
     ToolbarItem {
         panel: Panel::Groups,

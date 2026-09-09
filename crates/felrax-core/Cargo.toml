@@ -88,6 +88,10 @@ socket2 = "0.5"
 rust_h264 = "0.4"
 iroh = "1.0.0-rc.0"
 tokio = { workspace = true }
+quinn = { version = "0.11.9", default-features = true }
+rustls = { version = "0.23.40", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.3"
+zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
 mls-rs-crypto-rustcrypto = "0.22.1"
 
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]

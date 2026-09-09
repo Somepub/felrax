@@ -1,19 +1,19 @@
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
-    envelope::{builder, EnvelopeError},
+    envelope::{EnvelopeError, builder},
     felrax_message::{
-        command::Cmd, envelope::Body, ApplicationContent, Envelope, Feature, MlsMessageKind, Pli,
-        Point, UpdateFeature,
+        ApplicationContent, Envelope, Feature, MlsMessageKind, Pli, Point, UpdateFeature,
+        command::Cmd, envelope::Body,
     },
     group::GroupId,
     map::{
+        MapError, MapObjectInfo, MapObjectPayload,
         controller::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
         },
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
-        MapError, MapObjectInfo, MapObjectPayload,
     },
     network::protocol_worker::DecodedGroupApplication,
     profile::ProfileHandle,
