@@ -477,9 +477,7 @@ impl FelraxUi {
 
         self.notify_pending_group_invites();
 
-        if self.manual_location_placement && !map_state_handle.read().is_manual_location_mode() {
-            self.manual_location_placement = false;
-        }
+        self.manual_location_placement = map_state_handle.read().is_manual_location_mode();
 
         {
             let state = map_state_handle.read();

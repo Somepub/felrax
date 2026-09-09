@@ -208,10 +208,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
 
     let runtime = ensure_android_runtime(
         &data_dir,
-        HostRuntimeSettings::new(
-            felrax_core::group::GroupProtocol::Mls,
-            felrax_core::group::GroupProtocolConfig::default(),
-        ),
+        HostRuntimeSettings::new(None, felrax_core::group::GroupProtocolConfig::default()),
     )?;
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
@@ -335,7 +332,7 @@ fn ensure_android_runtime(
     let platform = init_platform(
         data_dir.clone(),
         PlatformConfig {
-            group_protocol: settings.protocol,
+            default_protocol: settings.default_protocol,
             group_protocols: settings.protocols,
             ..PlatformConfig::default()
         },
@@ -366,7 +363,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
         context,
         data_dir,
         activate_embedded_transport,
-        0,
+        u32::MAX,
         7,
     )
 }

@@ -52,8 +52,12 @@ impl PluginHost {
             .profile_store
             .edit(|profile| {
                 let profile = &mut *profile;
-                let protocol = protocol.unwrap_or_else(|| self.default_group_protocol());
-                if !self.group_protocol_config().allows(protocol) {
+                let protocol_config = self.group_protocol_config();
+                let protocol = protocol
+                    .or_else(|| self.default_group_protocol())
+                    .or_else(|| protocol_config.first_enabled())
+                    .ok_or_else(|| anyhow::anyhow!("no group protocol is enabled"))?;
+                if !protocol_config.allows(protocol) {
                     return Err(anyhow::anyhow!("requested group protocol is disabled"));
                 }
                 profile

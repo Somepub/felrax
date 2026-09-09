@@ -725,16 +725,15 @@ fn tile_cache_limit_card(ui: &mut Ui, theme: UiTheme, value: &mut TileCacheLimit
         pos2(rect.right() - 132.0, rect.top() + 18.0),
         vec2(120.0, 28.0),
     );
-    ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(combo_rect), |ui| {
-        ComboBox::from_id_salt("settings_tile_cache_limit")
-            .selected_text(value.label())
-            .width(112.0)
-            .show_ui(ui, |ui| {
-                for limit in TileCacheLimit::ALL {
-                    ui.selectable_value(value, *limit, limit.label());
-                }
-            });
-    });
+    let mut combo_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(combo_rect));
+    ComboBox::from_id_salt("settings_tile_cache_limit")
+        .selected_text(value.label())
+        .width(112.0)
+        .show_ui(&mut combo_ui, |ui| {
+            for limit in TileCacheLimit::ALL {
+                ui.selectable_value(value, *limit, limit.label());
+            }
+        });
     *value != before
 }
 
@@ -1120,7 +1119,8 @@ fn location_endpoint_card(
     value: &mut String,
     description: &str,
 ) -> (bool, bool) {
-    let height = if selected { 108.0 } else { 64.0 };
+    let expanded_height = 108.0;
+    let height = if selected { expanded_height } else { 64.0 };
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, height),
         if enabled {
@@ -1201,10 +1201,8 @@ fn location_endpoint_card(
             rect.left_top() + vec2(12.0, 35.0),
             pos2(rect.right() - 12.0, rect.top() + 67.0),
         );
-        ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(input_rect), |ui| {
-            ComponentInputs::text_input(ui, theme, spec, value)
-        })
-        .inner
+        let mut input_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(input_rect));
+        ComponentInputs::text_input(&mut input_ui, theme, spec, value)
     } else {
         false
     };
@@ -1218,7 +1216,10 @@ fn location_endpoint_card(
         );
     }
     if response.clicked() {
-        ui.scroll_to_rect(rect, Some(Align::Center));
+        ui.scroll_to_rect(
+            Rect::from_min_size(rect.min, vec2(rect.width(), expanded_height)),
+            Some(Align::Center),
+        );
     }
     (response.clicked(), field_changed)
 }
@@ -1233,7 +1234,8 @@ fn serial_location_card(
     port: &mut String,
     baud_rate: &mut u32,
 ) -> (bool, bool) {
-    let height = if selected { 166.0 } else { 64.0 };
+    let expanded_height = 166.0;
+    let height = if selected { expanded_height } else { 64.0 };
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, height),
         if enabled {
@@ -1304,50 +1306,48 @@ fn serial_location_card(
         rect.left_top() + vec2(12.0, 35.0),
         pos2(rect.right() - 12.0, rect.top() + 67.0),
     );
-    ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(input_rect), |ui| {
-        ComponentInputs::combo(
-            ui,
-            "settings.serial_gps_port",
-            &port_label,
-            InputWidth::Fill,
-            theme,
-            |ui| {
-                if ports.is_empty() {
-                    ui.label("No serial ports detected");
+    let mut input_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(input_rect));
+    ComponentInputs::combo(
+        &mut input_ui,
+        "settings.serial_gps_port",
+        &port_label,
+        InputWidth::Fill,
+        theme,
+        |ui| {
+            if ports.is_empty() {
+                ui.label("No serial ports detected");
+            }
+            for available in &ports {
+                if ui.selectable_label(port == available, available).clicked() {
+                    port.clone_from(available);
+                    changed = true;
                 }
-                for available in &ports {
-                    if ui.selectable_label(port == available, available).clicked() {
-                        port.clone_from(available);
-                        changed = true;
-                    }
-                }
-            },
-        );
-    });
+            }
+        },
+    );
     let baud_rect = Rect::from_min_max(
         rect.left_top() + vec2(12.0, 73.0),
         pos2(rect.right() - 12.0, rect.top() + 105.0),
     );
-    ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(baud_rect), |ui| {
-        ComponentInputs::combo(
-            ui,
-            "settings.serial_gps_baud_rate",
-            &format!("{baud_rate} baud"),
-            InputWidth::Fill,
-            theme,
-            |ui| {
-                for baud in [4800, 9600, 19200, 38400, 57600, 115200] {
-                    if ui
-                        .selectable_label(*baud_rate == baud, format!("{baud} baud"))
-                        .clicked()
-                    {
-                        *baud_rate = baud;
-                        changed = true;
-                    }
+    let mut baud_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(baud_rect));
+    ComponentInputs::combo(
+        &mut baud_ui,
+        "settings.serial_gps_baud_rate",
+        &format!("{baud_rate} baud"),
+        InputWidth::Fill,
+        theme,
+        |ui| {
+            for baud in [4800, 9600, 19200, 38400, 57600, 115200] {
+                if ui
+                    .selectable_label(*baud_rate == baud, format!("{baud} baud"))
+                    .clicked()
+                {
+                    *baud_rate = baud;
+                    changed = true;
                 }
-            },
-        );
-    });
+            }
+        },
+    );
     ui.painter().text(
         rect.left_bottom() + vec2(12.0, -9.0),
         Align2::LEFT_BOTTOM,
@@ -1356,7 +1356,10 @@ fn serial_location_card(
         theme.text_muted,
     );
     if response.clicked() {
-        ui.scroll_to_rect(rect, Some(Align::Center));
+        ui.scroll_to_rect(
+            Rect::from_min_size(rect.min, vec2(rect.width(), expanded_height)),
+            Some(Align::Center),
+        );
     }
     (response.clicked(), changed)
 }
@@ -1370,7 +1373,8 @@ fn radio_location_card(
     enabled: bool,
     port: &mut u16,
 ) -> (bool, bool) {
-    let height = if selected { 108.0 } else { 64.0 };
+    let expanded_height = 108.0;
+    let height = if selected { expanded_height } else { 64.0 };
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, height),
         if enabled {
@@ -1435,12 +1439,11 @@ fn radio_location_card(
         rect.left_top() + vec2(12.0, 35.0),
         pos2(rect.right() - 12.0, rect.top() + 67.0),
     );
-    ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(input_rect), |ui| {
-        ui.add_sized(
-            [ui.available_width(), 32.0],
-            DragValue::new(port).range(1..=u16::MAX),
-        );
-    });
+    let mut input_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(input_rect));
+    input_ui.add_sized(
+        [input_ui.available_width(), 32.0],
+        DragValue::new(port).range(1..=u16::MAX),
+    );
     ui.painter().text(
         rect.left_bottom() + vec2(12.0, -9.0),
         Align2::LEFT_BOTTOM,
@@ -1449,7 +1452,10 @@ fn radio_location_card(
         theme.text_muted,
     );
     if response.clicked() {
-        ui.scroll_to_rect(rect, Some(Align::Center));
+        ui.scroll_to_rect(
+            Rect::from_min_size(rect.min, vec2(rect.width(), expanded_height)),
+            Some(Align::Center),
+        );
     }
     (response.clicked(), *port != port_before)
 }

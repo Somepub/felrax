@@ -181,7 +181,7 @@ class FelraxWebView @JvmOverloads constructor(
                             endpoint,
                             cacheFile = replayCacheFile(groupProtocol),
                         ),
-                        groupProtocol = groupProtocol,
+                        defaultProtocol = groupProtocol,
                     ),
                 )
             } catch (error: Throwable) {

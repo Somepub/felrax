@@ -128,6 +128,16 @@ impl GroupProtocolConfig {
             GroupProtocol::TransportOnly => self.transport_only,
         }
     }
+
+    pub fn first_enabled(self) -> Option<GroupProtocol> {
+        [
+            GroupProtocol::Mls,
+            GroupProtocol::StaticGroupKey,
+            GroupProtocol::TransportOnly,
+        ]
+        .into_iter()
+        .find(|protocol| self.allows(*protocol))
+    }
 }
 
 #[cfg(test)]
@@ -137,8 +147,14 @@ mod tests {
     #[test]
     fn protocol_codes_and_masks_are_stable() {
         assert_eq!(GroupProtocol::from_code(0), Some(GroupProtocol::Mls));
-        assert_eq!(GroupProtocol::from_code(1), Some(GroupProtocol::StaticGroupKey));
-        assert_eq!(GroupProtocol::from_code(2), Some(GroupProtocol::TransportOnly));
+        assert_eq!(
+            GroupProtocol::from_code(1),
+            Some(GroupProtocol::StaticGroupKey)
+        );
+        assert_eq!(
+            GroupProtocol::from_code(2),
+            Some(GroupProtocol::TransportOnly)
+        );
         assert_eq!(GroupProtocol::from_code(3), None);
         assert_eq!(GroupProtocolConfig::default().mask(), 7);
         assert_eq!(GroupProtocolConfig::from_mask(5).mask(), 5);

@@ -248,10 +248,10 @@ class FelraxRuntimeService : Service() {
                         it,
                         cacheFile = replayCacheFile(lastGroupProtocol),
                     ),
-                    groupProtocol = lastGroupProtocol,
+                    defaultProtocol = lastGroupProtocol,
                 )
             }
-                ?: FelraxConfig(groupProtocol = lastGroupProtocol)
+                ?: FelraxConfig(defaultProtocol = lastGroupProtocol)
             val handle = FelraxRuntime.start(applicationContext, config)
             runtime = handle
             handle.startLocation()
