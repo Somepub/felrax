@@ -12,7 +12,7 @@ prost-types = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1.49.0", features = ["rt", "sync", "time"] }
 tokio-stream = "0.1.18"
-tonic = { version = "0.14.3", features = ["transport"] }
+tonic = { version = "0.14.3", features = ["transport", "tls-webpki-roots"] }
 tonic-prost = "0.14.3"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

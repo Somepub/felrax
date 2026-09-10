@@ -1,0 +1,44 @@
+services:
+  felrax-server:
+    build:
+      context: ..
+      dockerfile: Dockerfile.server
+    restart: unless-stopped
+    environment:
+      FELRAX_GRPC_BIND: 0.0.0.0:50051
+      FELRAX_HTTP_BIND: 0.0.0.0:8080
+      FELRAX_DATABASE: /data/felrax-server.sqlite3
+      FELRAX_ACCESS_TOKEN: ${FELRAX_ACCESS_TOKEN:-}
+      FELRAX_MAX_CONNECTIONS: ${FELRAX_MAX_CONNECTIONS:-256}
+      FELRAX_MAX_MESSAGES_PER_SECOND: ${FELRAX_MAX_MESSAGES_PER_SECOND:-5000}
+      FELRAX_MAX_MESSAGES_PER_CONNECTION_PER_SECOND: ${FELRAX_MAX_MESSAGES_PER_CONNECTION_PER_SECOND:-100}
+      FELRAX_RETENTION_DAYS: ${FELRAX_RETENTION_DAYS:-30}
+      FELRAX_MAX_HISTORY_ENVELOPES: ${FELRAX_MAX_HISTORY_ENVELOPES:-1000000}
+      FELRAX_MAX_HISTORY_BYTES: ${FELRAX_MAX_HISTORY_BYTES:-1073741824}
+    expose:
+      - "50051"
+      - "8080"
+    volumes:
+      - felrax-server-data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - felrax-server
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      FELRAX_DOMAIN: ${FELRAX_DOMAIN:?Set FELRAX_DOMAIN in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/certs:/etc/caddy/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  felrax-server-data:
+  caddy-data:
+  caddy-config:

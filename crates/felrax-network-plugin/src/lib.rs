@@ -65,7 +65,7 @@ mod native_runtime {
     use super::{DeliverySource, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
         proto::message::{Envelope, ReplayStatus, Version, envelope},
-        transport::{self, ReplayCacheStore, TransportClient},
+        transport::{self, ReplayCacheStore, TransportClient, TransportConfig},
     };
     use std::{collections::VecDeque, sync::Arc};
     use tokio::sync::mpsc;
@@ -117,13 +117,25 @@ mod native_runtime {
             replay_cache_store: Option<ReplayCacheStore>,
             sink: Arc<dyn RuntimeSink>,
         ) -> anyhow::Result<Self> {
-            let address = address.into();
+            Self::start_with_config(
+                TransportConfig::new(address.into()),
+                replay_cache_store,
+                sink,
+            )
+            .await
+        }
+
+        pub async fn start_with_config(
+            config: TransportConfig,
+            replay_cache_store: Option<ReplayCacheStore>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();
             let inbound_commands = commands.clone();
             let connected_commands = commands.clone();
             let disconnected_commands = commands.clone();
-            let transport = TransportClient::start(
-                &address,
+            let transport = TransportClient::start_with_config(
+                config.clone(),
                 move |envelope| {
                     let _ = inbound_commands.send(Command::Inbound(envelope));
                 },
@@ -157,7 +169,7 @@ mod native_runtime {
                             }
                             start_history_if_ready(
                                 &mut state,
-                                &address,
+                                &config,
                                 &replay_cache_store,
                                 &sink,
                                 &actor_commands,
@@ -186,7 +198,7 @@ mod native_runtime {
                             sink.stream_connected(generation);
                             start_history_if_ready(
                                 &mut state,
-                                &address,
+                                &config,
                                 &replay_cache_store,
                                 &sink,
                                 &actor_commands,
@@ -212,7 +224,7 @@ mod native_runtime {
                             state.history_retry_pending = false;
                             start_history_if_ready(
                                 &mut state,
-                                &address,
+                                &config,
                                 &replay_cache_store,
                                 &sink,
                                 &actor_commands,
@@ -323,7 +335,7 @@ mod native_runtime {
 
     fn start_history_if_ready(
         state: &mut State,
-        address: &str,
+        config: &TransportConfig,
         cache_store: &Option<ReplayCacheStore>,
         sink: &Arc<dyn RuntimeSink>,
         commands: &mpsc::UnboundedSender<Command>,
@@ -340,23 +352,24 @@ mod native_runtime {
         state.history_retry_pending = false;
         sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
-        let address = address.to_owned();
+        let config = config.clone();
         let commands = commands.clone();
         let host_generation = state.host_generation;
         let stream_generation = state.stream_generation;
         let _ = cache_store;
         spawn_task(async move {
             let progress_commands = commands.clone();
-            let result = transport::sync_history(&address, cached, move |scanned, total| {
-                let _ = progress_commands.send(Command::HistoryProgress {
-                    host_generation,
-                    stream_generation,
-                    scanned,
-                    total,
-                });
-            })
-            .await
-            .map_err(|error| format!("{error:#}"));
+            let result =
+                transport::sync_history_with_config(&config, cached, move |scanned, total| {
+                    let _ = progress_commands.send(Command::HistoryProgress {
+                        host_generation,
+                        stream_generation,
+                        scanned,
+                        total,
+                    });
+                })
+                .await
+                .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
                 host_generation,
                 stream_generation,

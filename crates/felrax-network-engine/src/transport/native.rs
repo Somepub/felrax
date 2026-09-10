@@ -17,11 +17,32 @@ use tokio::sync::watch;
 use tokio::time::sleep;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
+use tonic::{Request, metadata::MetadataValue};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
 const FETCH_MAX_BYTES: u32 = 256 * 1024;
 const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct TransportConfig {
+    pub endpoint: String,
+    pub access_token: String,
+}
+
+impl TransportConfig {
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            endpoint: normalize_endpoint(&endpoint.into()),
+            access_token: String::new(),
+        }
+    }
+
+    pub fn with_access_token(mut self, access_token: impl Into<String>) -> Self {
+        self.access_token = access_token.into();
+        self
+    }
+}
 
 pub struct HistorySync {
     pub cached_replay: Vec<Envelope>,
@@ -125,12 +146,23 @@ pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Enve
 pub async fn sync_history<F>(
     addr: &str,
     cached: Option<ReplayCache>,
+    on_progress: F,
+) -> Result<HistorySync>
+where
+    F: FnMut(usize, u64) + Send,
+{
+    sync_history_with_config(&TransportConfig::new(addr), cached, on_progress).await
+}
+
+pub async fn sync_history_with_config<F>(
+    config: &TransportConfig,
+    cached: Option<ReplayCache>,
     mut on_progress: F,
 ) -> Result<HistorySync>
 where
     F: FnMut(usize, u64) + Send,
 {
-    let channel = configured_endpoint(format!("http://{addr}"))?
+    let channel = configured_endpoint(config.endpoint.clone())?
         .connect()
         .await
         .context("failed to connect for fetch")?;
@@ -140,7 +172,7 @@ where
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
         let mut history_discovery = DiscoverySnapshot::default();
-        let first = fetch_page(&mut client, cache.cursor, 0, false).await?;
+        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
         if first.store_id == cache.store_id {
             let mut replay = Vec::new();
             let mut replay_seen = HashSet::new();
@@ -171,8 +203,14 @@ where
                 if !page.has_more {
                     break;
                 }
-                page =
-                    fetch_page(&mut client, after, high_watermark.saturating_add(1), false).await?;
+                page = fetch_page(
+                    &mut client,
+                    config,
+                    after,
+                    high_watermark.saturating_add(1),
+                    false,
+                )
+                .await?;
             }
             let snapshot = discovery_snapshot.into_vec();
             replay.extend(history_discovery.into_vec());
@@ -201,7 +239,7 @@ where
     let mut history_discovery = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     loop {
-        let page = fetch_page(&mut client, after, 0, false).await?;
+        let page = fetch_page(&mut client, config, after, 0, false).await?;
         if store_id.is_empty() {
             store_id = page.store_id.clone();
             high_watermark = page.high_watermark;
@@ -416,30 +454,35 @@ fn binary_id(bytes: &[u8]) -> String {
 
 async fn fetch_page(
     client: &mut FelraxBusClient<Channel>,
+    config: &TransportConfig,
     after_cursor: u64,
     before_cursor: u64,
     newest_first: bool,
 ) -> Result<FetchPage> {
     Ok(client
-        .fetch(tonic::Request::new(FetchRequest {
-            after_cursor,
-            before_cursor,
-            limit: FETCH_PAGE_SIZE,
-            newest_first,
-            max_bytes: FETCH_MAX_BYTES,
-        }))
+        .fetch(authenticated_request(
+            FetchRequest {
+                after_cursor,
+                before_cursor,
+                limit: FETCH_PAGE_SIZE,
+                newest_first,
+                max_bytes: FETCH_MAX_BYTES,
+            },
+            config,
+        )?)
         .await?
         .into_inner())
 }
 
 pub async fn fetch_history_page(addr: &str, request: FetchRequest) -> Result<FetchPage> {
-    let channel = configured_endpoint(format!("http://{addr}"))?
+    let config = TransportConfig::new(addr);
+    let channel = configured_endpoint(config.endpoint.clone())?
         .connect()
         .await
         .context("failed to connect for fetch")?;
     let mut client = FelraxBusClient::new(channel);
     Ok(client
-        .fetch(tonic::Request::new(request))
+        .fetch(authenticated_request(request, &config)?)
         .await?
         .into_inner())
 }
@@ -465,12 +508,32 @@ impl TransportClient {
         G: Fn(u64) + Send + Sync + 'static,
         H: Fn(u64) + Send + Sync + 'static,
     {
+        Self::start_with_config(
+            TransportConfig::new(addr),
+            on_event,
+            on_connected,
+            on_disconnected,
+        )
+        .await
+    }
+
+    pub async fn start_with_config<F, G, H>(
+        config: TransportConfig,
+        on_event: F,
+        on_connected: G,
+        on_disconnected: H,
+    ) -> Result<Arc<Self>>
+    where
+        F: Fn(Envelope) + Send + Sync + 'static,
+        G: Fn(u64) + Send + Sync + 'static,
+        H: Fn(u64) + Send + Sync + 'static,
+    {
         let (tx, mut rx) = mpsc::channel::<Envelope>(4_096);
         let (shutdown, mut shutdown_rx) = watch::channel(false);
         let on_event = Arc::new(on_event);
         let on_connected = Arc::new(on_connected);
         let on_disconnected = Arc::new(on_disconnected);
-        let addr = addr.to_owned();
+        let config = config.clone();
         tokio::spawn({
             let on_event = on_event.clone();
             let on_connected = on_connected.clone();
@@ -483,7 +546,7 @@ impl TransportClient {
                     if *shutdown_rx.borrow() {
                         return;
                     }
-                    let channel = match connect_with_retry(&addr, Duration::from_secs(10)).await {
+                    let channel = match connect_with_retry(&config, Duration::from_secs(10)).await {
                         Ok(channel) => channel,
                         Err(error) => {
                             log::error!(
@@ -496,10 +559,15 @@ impl TransportClient {
                     };
                     let mut client = FelraxBusClient::new(channel);
                     let (stream_tx, stream_rx) = mpsc::channel::<Envelope>(128);
-                    let mut response = match client
-                        .stream(tonic::Request::new(ReceiverStream::new(stream_rx)))
-                        .await
-                    {
+                    let request =
+                        match authenticated_request(ReceiverStream::new(stream_rx), &config) {
+                            Ok(request) => request,
+                            Err(error) => {
+                                log::error!("grpc authorization setup failed: {error:#}");
+                                return;
+                            }
+                        };
+                    let mut response = match client.stream(request).await {
                         Ok(response) => response.into_inner(),
                         Err(error) => {
                             log::error!("grpc stream setup failed: {error:#}");
@@ -569,12 +637,14 @@ impl TransportClient {
     }
 }
 
-async fn connect_with_retry(addr: &str, timeout: Duration) -> Result<Channel> {
-    let url = format!("http://{addr}");
+async fn connect_with_retry(config: &TransportConfig, timeout: Duration) -> Result<Channel> {
     let started = std::time::Instant::now();
     let mut last_error = None;
     while started.elapsed() < timeout {
-        match configured_endpoint(url.clone())?.connect().await {
+        match configured_endpoint(config.endpoint.clone())?
+            .connect()
+            .await
+        {
             Ok(channel) => return Ok(channel),
             Err(error) => {
                 last_error = Some(error);
@@ -594,6 +664,25 @@ fn configured_endpoint(url: String) -> Result<Endpoint> {
         .http2_keep_alive_interval(Duration::from_secs(30))
         .keep_alive_timeout(Duration::from_secs(10))
         .keep_alive_while_idle(true))
+}
+
+fn normalize_endpoint(endpoint: &str) -> String {
+    let endpoint = endpoint.trim().trim_end_matches('/');
+    if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+        endpoint.to_owned()
+    } else {
+        format!("http://{endpoint}")
+    }
+}
+
+fn authenticated_request<T>(value: T, config: &TransportConfig) -> Result<Request<T>> {
+    let mut request = Request::new(value);
+    if !config.access_token.is_empty() {
+        let value = MetadataValue::try_from(format!("Bearer {}", config.access_token))
+            .context("invalid access token")?;
+        request.metadata_mut().insert("authorization", value);
+    }
+    Ok(request)
 }
 
 #[cfg(test)]

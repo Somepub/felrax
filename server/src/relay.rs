@@ -1,0 +1,141 @@
+use crate::{ServerConfig, store::MessageStore, validation};
+use felrax_network_engine::proto::message::{Envelope, FetchPage, FetchRequest};
+use prost::Message as _;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex as StdMutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::{Mutex, Notify, mpsc};
+
+pub type SubscriberId = u64;
+
+pub struct Relay {
+    store: Mutex<MessageStore>,
+    subscribers: Mutex<HashMap<SubscriberId, mpsc::Sender<Envelope>>>,
+    next_subscriber: Mutex<u64>,
+    stored: Notify,
+    max_message_bytes: usize,
+    subscriber_capacity: usize,
+    max_connections: usize,
+    ingress_rate: StdMutex<validation::RateWindow>,
+    retention_days: u64,
+    max_history_envelopes: u64,
+    max_history_bytes: u64,
+}
+
+impl Relay {
+    pub fn open(config: &ServerConfig) -> anyhow::Result<Self> {
+        Ok(Self {
+            store: Mutex::new(MessageStore::open(&config.database)?),
+            subscribers: Mutex::new(HashMap::new()),
+            next_subscriber: Mutex::new(1),
+            stored: Notify::new(),
+            max_message_bytes: config.max_message_bytes,
+            subscriber_capacity: config.subscriber_capacity.max(1),
+            max_connections: config.max_connections,
+            ingress_rate: StdMutex::new(validation::RateWindow::new(
+                config.max_messages_per_second,
+            )),
+            retention_days: config.retention_days,
+            max_history_envelopes: config.max_history_envelopes,
+            max_history_bytes: config.max_history_bytes,
+        })
+    }
+
+    pub async fn subscribe(&self) -> Result<(SubscriberId, mpsc::Receiver<Envelope>), String> {
+        let mut subscribers = self.subscribers.lock().await;
+        if self.max_connections > 0 && subscribers.len() >= self.max_connections {
+            return Err("connection limit reached".to_owned());
+        }
+        let mut next = self.next_subscriber.lock().await;
+        let id = *next;
+        *next = next.saturating_add(1).max(1);
+        let (tx, rx) = mpsc::channel(self.subscriber_capacity);
+        subscribers.insert(id, tx);
+        log::info!("Felrax subscriber connected id={id}");
+        Ok((id, rx))
+    }
+
+    pub async fn unsubscribe(&self, id: SubscriberId) {
+        self.subscribers.lock().await.remove(&id);
+        log::info!("Felrax subscriber disconnected id={id}");
+    }
+
+    pub async fn accept(
+        &self,
+        envelope: Envelope,
+        exclude: Option<SubscriberId>,
+    ) -> Result<bool, String> {
+        let encoded_len = envelope.encoded_len();
+        validation::envelope(&envelope, encoded_len, self.max_message_bytes)?;
+        if !self
+            .ingress_rate
+            .lock()
+            .map_err(|_| "rate limiter unavailable".to_owned())?
+            .allow()
+        {
+            return Err("rate limit exceeded".to_owned());
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |value| value.as_secs());
+        let inserted = self
+            .store
+            .lock()
+            .await
+            .add(&envelope, now)
+            .map_err(|error| error.to_string())?;
+        if !inserted {
+            return Ok(false);
+        }
+        self.stored.notify_waiters();
+        let mut subscribers = self.subscribers.lock().await;
+        subscribers.retain(|id, tx| {
+            if Some(*id) == exclude {
+                return true;
+            }
+            match tx.try_send(envelope.clone()) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    log::warn!("disconnecting slow Felrax subscriber id={id}");
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => false,
+            }
+        });
+        Ok(true)
+    }
+
+    pub async fn fetch(&self, request: FetchRequest) -> Result<FetchPage, String> {
+        self.store
+            .lock()
+            .await
+            .fetch(request)
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn wait_for_message(&self) {
+        self.stored.notified().await;
+    }
+
+    pub async fn compact(&self) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |value| value.as_secs());
+        match self.store.lock().await.compact(
+            self.retention_days,
+            self.max_history_envelopes,
+            self.max_history_bytes,
+            now,
+        ) {
+            Ok(removed) if removed > 0 => {
+                log::info!("Felrax retention removed {removed} envelopes")
+            }
+            Ok(_) => {}
+            Err(error) => log::warn!("Felrax retention failed: {error}"),
+        }
+    }
+}
+
+pub type RelayHandle = Arc<Relay>;

@@ -388,10 +388,13 @@ async fn main() -> Result<()> {
         priority: priority_to_sdk_tx,
     };
 
-    //let server_addr = "192.168.3.11:50051";
-    let server_addr = "212.227.39.208:50051";
-    let network = NetworkRuntime::start(
-        server_addr,
+    let endpoint = std::env::var("FELRAX_SERVER_ENDPOINT")
+        .unwrap_or_else(|_| "http://127.0.0.1:50051".to_owned());
+    let access_token = std::env::var("FELRAX_SERVER_ACCESS_TOKEN").unwrap_or_default();
+    let config = felrax_network_engine::transport::TransportConfig::new(endpoint)
+        .with_access_token(access_token);
+    let network = NetworkRuntime::start_with_config(
+        config,
         felrax_network_engine::transport::default_replay_cache_store(),
         Arc::new(DesktopSink(sdk_ingress)),
     )

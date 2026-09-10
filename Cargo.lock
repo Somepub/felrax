@@ -3047,6 +3047,8 @@ dependencies = [
  "egui",
  "egui_phosphor_icons",
  "euclid",
+ "felrax-network-engine",
+ "felrax-network-plugin",
  "ffmpeg-sidecar",
  "galileo",
  "galileo-egui",
@@ -3277,7 +3279,9 @@ dependencies = [
  "log",
  "prost 0.14.3",
  "prost-types 0.14.3",
+ "rusqlite",
  "serde",
+ "serde_json",
  "tokio",
  "tokio-stream",
  "tonic",
@@ -11174,11 +11178,13 @@ dependencies = [
  "socket2 0.6.3",
  "sync_wrapper",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tower",
  "tower-layer",
  "tower-service",
  "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
