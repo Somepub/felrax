@@ -34,11 +34,13 @@ impl PluginsPanel {
                     match imported {
                         Ok(import) => self.accept_tak_import(import, toasts),
                         Err(error) => {
-                            toasts.add(Toast::error(format!("TAK import failed: {error}")))
+                            toasts.add(Toast::error(format!("TAK import failed: {error}")));
                         }
                     }
                 }
-                Err(error) => toasts.add(Toast::error(format!("TAK import failed: {error}"))),
+                Err(error) => {
+                    toasts.add(Toast::error(format!("TAK import failed: {error}")));
+                }
             }
         }
 

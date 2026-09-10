@@ -126,7 +126,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitPluginEvent(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     timeout_millis: i64,
 ) -> jbyteArray {
