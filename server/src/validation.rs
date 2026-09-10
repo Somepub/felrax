@@ -44,19 +44,19 @@ pub fn envelope(envelope: &Envelope, encoded_len: usize, max_bytes: usize) -> Re
     if envelope.transport_uid.is_empty() || envelope.transport_uid.len() > 128 {
         return Err("invalid transport UID".to_owned());
     }
-    if envelope.group_id.len() != 16 {
-        return Err("invalid group ID".to_owned());
-    }
-    if !matches!(
-        envelope.body,
-        Some(
-            envelope::Body::Mls(_)
-                | envelope::Body::Discovery(_)
-                | envelope::Body::StaticGroup(_)
-                | envelope::Body::Transport(_)
-        )
-    ) {
-        return Err("envelope body cannot be relayed".to_owned());
+    match envelope.body.as_ref() {
+        Some(envelope::Body::Mls(_))
+        | Some(envelope::Body::StaticGroup(_))
+        | Some(envelope::Body::Transport(_))
+            if envelope.group_id.len() != 16 =>
+        {
+            return Err("invalid group ID".to_owned());
+        }
+        Some(envelope::Body::Discovery(_))
+        | Some(envelope::Body::Mls(_))
+        | Some(envelope::Body::StaticGroup(_))
+        | Some(envelope::Body::Transport(_)) => {}
+        _ => return Err("envelope body cannot be relayed".to_owned()),
     }
     Ok(())
 }
