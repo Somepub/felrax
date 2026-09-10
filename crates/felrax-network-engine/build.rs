@@ -15,6 +15,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let message = clean_path(message);
     let discovery = clean_path(discovery);
     let proto_dir = clean_path(proto_dir);
+    let mut include_dirs = vec![proto_dir.to_string_lossy().into_owned()];
+    if cfg!(target_os = "linux") {
+        include_dirs.push("/usr/include".to_owned());
+    }
+    let include_dirs = include_dirs.iter().map(String::as_str).collect::<Vec<_>>();
 
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let build_transport = target_arch != "wasm32";
@@ -28,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 message.to_string_lossy().as_ref(),
                 discovery.to_string_lossy().as_ref(),
             ],
-            &[proto_dir.to_string_lossy().as_ref()],
+            &include_dirs,
         )?;
     Ok(())
 }
