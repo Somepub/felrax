@@ -658,7 +658,7 @@ async fn connect_with_retry(config: &TransportConfig, timeout: Duration) -> Resu
 }
 
 fn configured_endpoint(url: String) -> Result<Endpoint> {
-    Ok(Channel::from_shared(url)
+    Ok(Endpoint::new(url)
         .context("invalid grpc url")?
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .http2_keep_alive_interval(Duration::from_secs(30))
