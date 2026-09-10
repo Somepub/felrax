@@ -160,6 +160,11 @@ impl RuntimeHost {
             profile.clone(),
             dispatcher_handle.clone(),
         ));
+        let felrax_servers = Arc::new(crate::servers::FelraxServerManager::start(
+            profile.clone(),
+            context.network.clone(),
+            context.profile_store.data_dir(),
+        ));
         platform
             .dispatcher
             .set_tak_forwarder(tak_servers.outbound_sender());
@@ -205,6 +210,7 @@ impl RuntimeHost {
             map,
             dispatcher: dispatcher_handle,
             tak_servers,
+            felrax_servers,
             map_state,
             renderer,
             profile,

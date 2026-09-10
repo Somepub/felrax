@@ -59,6 +59,41 @@ impl TakServer {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FelraxServer {
+    pub id: String,
+    pub name: String,
+    pub endpoint: String,
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+impl std::fmt::Debug for FelraxServer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FelraxServer")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("endpoint", &self.endpoint)
+            .field("access_token", &"<redacted>")
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
+impl FelraxServer {
+    pub fn normalized_endpoint(&self) -> String {
+        let endpoint = self.endpoint.trim().trim_end_matches('/');
+        if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+            endpoint.to_owned()
+        } else {
+            format!("http://{endpoint}")
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MapTilePreference {
     Online(String),
@@ -358,6 +393,9 @@ pub struct Settings {
     pub tak_servers: Vec<TakServer>,
 
     #[serde(default)]
+    pub felrax_servers: Vec<FelraxServer>,
+
+    #[serde(default)]
     pub tile_cache_limit: TileCacheLimit,
 
     #[cfg(target_os = "android")]
@@ -395,6 +433,7 @@ impl Default for Settings {
             confirm_map_object_delete: true,
             active_map_tile: None,
             tak_servers: Vec::new(),
+            felrax_servers: Vec::new(),
             tile_cache_limit: TileCacheLimit::default(),
             #[cfg(target_os = "android")]
             screen_orientation: ScreenOrientation::Auto,

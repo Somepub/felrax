@@ -56,6 +56,8 @@ pub struct RuntimeHandle {
     pub(crate) dispatcher: DispatcherHandle,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) tak_servers: Arc<crate::tak::TakServerManager>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) felrax_servers: Arc<crate::servers::FelraxServerManager>,
     pub(crate) map_state: MapStateHandle,
     pub(crate) renderer: RendererHandle,
     pub(crate) profile: ProfileHandle,
@@ -66,6 +68,8 @@ impl RuntimeHandle {
     pub fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.tak_servers.stop();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.felrax_servers.stop();
         let _ = self.command_tx.send(RuntimeCommand::Stop);
         self.running.store(false, Ordering::SeqCst);
         self.wake();

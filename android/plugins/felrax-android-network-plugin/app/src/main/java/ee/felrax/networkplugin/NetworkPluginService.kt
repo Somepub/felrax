@@ -42,12 +42,14 @@ class NetworkPluginService : Service() {
     override fun onCreate() {
         super.onCreate()
         val networkSettings = getSharedPreferences("felrax.runtime", MODE_PRIVATE)
-        val host = networkSettings.getString("network.host", SERVER_HOST) ?: SERVER_HOST
-        val port = networkSettings.getInt("network.port", SERVER_PORT)
-        Log.i(TAG, "Native network transport starting protocol=gRPC endpoint=$host:$port")
+        val legacyHost = networkSettings.getString("network.host", SERVER_HOST) ?: SERVER_HOST
+        val legacyPort = networkSettings.getInt("network.port", SERVER_PORT)
+        val endpoint = networkSettings.getString("network.endpoint", null) ?: "$legacyHost:$legacyPort"
+        val accessToken = networkSettings.getString("network.accessToken", "").orEmpty()
+        Log.i(TAG, "Native network transport starting protocol=gRPC endpoint=$endpoint")
         client = GrpcClient(
-            host = host,
-            port = port,
+            endpoint = endpoint,
+            accessToken = accessToken,
             cachePath = File(filesDir, REPLAY_CACHE_FILE).absolutePath,
             listener = ::handleInbound,
             onStreamConnected = { generation ->
@@ -291,7 +293,7 @@ class NetworkPluginService : Service() {
 
     private companion object {
         const val TAG = "felrax-plugin-network"
-        const val SERVER_HOST = "212.227.39.208"
+        const val SERVER_HOST = "127.0.0.1"
         const val SERVER_PORT = 50051
         const val HEARTBEAT_SECONDS = 5L
         const val REPLAY_CACHE_FILE = "map-replay.pb"

@@ -24,8 +24,6 @@ pub use transport::{IngressSource, Transport, TransportContext, TransportError, 
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;
-const DEFAULT_ENDPOINT: &str = "http://212.227.39.208:8080";
-
 pub use felrax_desktop_sdk::{GroupProtocol, GroupProtocolConfig};
 
 enum TransportSelection {
@@ -58,7 +56,7 @@ impl Default for Builder {
             default_protocol: None,
             protocols: GroupProtocolConfig::default(),
             visible: true,
-            transport: TransportSelection::Rest(DEFAULT_ENDPOINT.to_owned()),
+            transport: TransportSelection::Disabled,
             overlay_host_label: None,
         }
     }

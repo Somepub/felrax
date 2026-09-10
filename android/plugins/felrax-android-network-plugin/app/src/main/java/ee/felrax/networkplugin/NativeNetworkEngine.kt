@@ -15,6 +15,7 @@ enum class NetworkIngressSource(val wireName: String) {
 
 class NativeNetworkEngine(
     private val address: String,
+    private val accessToken: String,
     private val cachePath: String,
     private val listener: Listener
 ) : AutoCloseable {
@@ -28,7 +29,7 @@ class NativeNetworkEngine(
 
     fun start() {
         check(handle == 0L) { "network engine is already started" }
-        handle = nativeStart(address, cachePath, this)
+        handle = nativeStart(address, accessToken, cachePath, this)
         check(handle != 0L) { "failed to start native network engine" }
     }
 
@@ -71,6 +72,7 @@ class NativeNetworkEngine(
 
         @JvmStatic private external fun nativeStart(
             address: String,
+            accessToken: String,
             cachePath: String,
             callback: NativeNetworkEngine
         ): Long

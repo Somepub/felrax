@@ -50,6 +50,7 @@ fn main() -> Result<()> {
             build_desktop(&workspace, options)
         }
         [plugin, options @ ..] if plugin == "plugin" => start_plugin(&workspace, options),
+        [server, options @ ..] if server == "server" => start_server(&workspace, options),
         _ => {
             print_usage();
             bail!("unknown or incomplete command")
@@ -59,8 +60,20 @@ fn main() -> Result<()> {
 
 fn print_usage() {
     eprintln!(
-        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --native-webview\n  felrax start --android\n  felrax start --android --webview\n  felrax start --android --native-webview\n  felrax restart\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release] [--plugin|--full|--webview|--all]\n  felrax build desktop [--debug|--release] [--full] [--webview] [--target <triple>]\n  felrax version [show|check]\n  felrax version set <version> [--dry-run]\n  felrax release [prepare] <version> [--dry-run]\n  felrax plugin [network] [--desktop|--webview|--android]"
+        "Felrax developer commands:\n  felrax start\n  felrax start --webview\n  felrax start --native-webview\n  felrax start --android\n  felrax start --android --webview\n  felrax start --android --native-webview\n  felrax restart\n  felrax server\n  felrax test --sandbox [--android|--desktop] [--stream-burst|--history|--cache] [--visual-objects low|medium|high] [--end-to-end]\n  felrax build wasm [--fast|--dev] [--opt]\n  felrax build npm [--fast|--dev] [--opt]\n  felrax build android [--debug|--release] [--plugin|--full|--webview|--all]\n  felrax build desktop [--debug|--release] [--full] [--webview] [--target <triple>]\n  felrax version [show|check]\n  felrax version set <version> [--dry-run]\n  felrax release [prepare] <version> [--dry-run]\n  felrax plugin [network] [--desktop|--webview|--android]"
     );
+}
+
+fn start_server(workspace: &Path, options: &[String]) -> Result<()> {
+    let mut command = Command::new("cargo");
+    command
+        .current_dir(workspace)
+        .arg("run")
+        .arg("-p")
+        .arg("felrax-server")
+        .arg("--")
+        .args(options);
+    run_checked(&mut command)
 }
 
 fn run_test(workspace: &Path, options: &[String]) -> Result<()> {

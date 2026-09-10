@@ -3,15 +3,16 @@ package ee.felrax.networkplugin
 import felrax_message.FelraxMessage
 
 class GrpcClient(
-    host: String,
-    port: Int = 50051,
+    endpoint: String,
+    accessToken: String,
     cachePath: String,
     listener: (FelraxMessage.Envelope, NetworkIngressSource) -> Unit,
     onStreamConnected: (Long) -> Unit = {},
     onStreamDisconnected: (Long) -> Unit = {}
 ) {
     private val engine = NativeNetworkEngine(
-        "$host:$port",
+        endpoint,
+        accessToken,
         cachePath,
         object : NativeNetworkEngine.Listener {
             override fun onInbound(
