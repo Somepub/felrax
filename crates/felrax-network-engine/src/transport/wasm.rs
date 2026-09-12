@@ -13,7 +13,7 @@ use wasm_bindgen::{JsCast, JsValue};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
 const FETCH_MAX_BYTES: u32 = 256 * 1024;
-const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
+const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 3;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
 pub struct HistorySync {
@@ -149,10 +149,11 @@ where
                     .await?;
             }
             let snapshot = discovery_snapshot.into_vec();
-            replay.extend(history_discovery.into_vec());
+            let mut ordered_replay = history_discovery.into_vec();
+            ordered_replay.extend(replay);
             return Ok(HistorySync {
                 cached_replay,
-                replay,
+                replay: ordered_replay,
                 cache: ReplayCache {
                     store_id: page.store_id,
                     cursor: high_watermark,
@@ -203,10 +204,11 @@ where
         }
     }
     let snapshot = discovery_snapshot.into_vec();
-    replay.extend(history_discovery.into_vec());
+    let mut ordered_replay = history_discovery.into_vec();
+    ordered_replay.extend(replay);
     Ok(HistorySync {
         cached_replay: Vec::new(),
-        replay,
+        replay: ordered_replay,
         cache: ReplayCache {
             store_id,
             cursor: high_watermark,

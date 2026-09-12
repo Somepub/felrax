@@ -1,6 +1,6 @@
-use chacha20poly1305::{
-    ChaCha20Poly1305, Nonce,
-    aead::{Aead, KeyInit, Payload},
+use aes_gcm::{
+    Aes256Gcm, Nonce as AesNonce,
+    aead::{Aead as AesAead, KeyInit as AesKeyInit, Payload as AesPayload},
 };
 use rand::RngCore;
 use std::{fs, io::Write, path::PathBuf};
@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 const SERVICE: &str = "felrax";
 const ACCOUNT: &str = "profile-protection-key-v1";
 const AAD: &[u8] = b"felrax.profile";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
@@ -22,8 +22,8 @@ pub(super) fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
     rand::rng().fill_bytes(&mut nonce);
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
+            AesNonce::from_slice(&nonce),
+            AesPayload {
                 msg: plaintext,
                 aad: AAD,
             },
@@ -38,13 +38,17 @@ pub(super) fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn unprotect(protected: &[u8]) -> Result<Vec<u8>, String> {
-    let (nonce, ciphertext) = parse(protected)?;
+    let (version, nonce, ciphertext) = parse(protected)?;
     let key = load_key()?;
+
+    if version != VERSION {
+        return Err(format!("Unsupported Linux profile version {version}"));
+    }
 
     cipher(&key)?
         .decrypt(
-            Nonce::from_slice(nonce),
-            Payload {
+            AesNonce::from_slice(nonce),
+            AesPayload {
                 msg: ciphertext,
                 aad: AAD,
             },
@@ -167,12 +171,12 @@ fn parse_key(secret: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     Ok(Zeroizing::new(key))
 }
 
-fn cipher(key: &[u8; KEY_LEN]) -> Result<ChaCha20Poly1305, String> {
-    ChaCha20Poly1305::new_from_slice(key)
+fn cipher(key: &[u8; KEY_LEN]) -> Result<Aes256Gcm, String> {
+    Aes256Gcm::new_from_slice(key)
         .map_err(|_| "Unable to initialize the Linux profile cipher".to_owned())
 }
 
-fn parse(protected: &[u8]) -> Result<(&[u8], &[u8]), String> {
+fn parse(protected: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
     if protected.len() < HEADER_LEN + TAG_LEN {
         return Err("Protected Linux profile is truncated".to_owned());
     }
@@ -183,5 +187,9 @@ fn parse(protected: &[u8]) -> Result<(&[u8], &[u8]), String> {
         ));
     }
 
-    Ok((&protected[1..HEADER_LEN], &protected[HEADER_LEN..]))
+    Ok((
+        protected[0],
+        &protected[1..HEADER_LEN],
+        &protected[HEADER_LEN..],
+    ))
 }

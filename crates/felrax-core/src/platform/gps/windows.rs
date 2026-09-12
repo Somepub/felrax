@@ -14,7 +14,6 @@ use std::{
 
 const STARTUP_WARMUP: Duration = Duration::from_secs(30);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_secs(1);
-const NETWORK_FALLBACK_AFTER: Duration = Duration::from_secs(90);
 
 pub struct WindowsGpsManager {
     dispatcher: DispatcherHandle,
@@ -231,15 +230,11 @@ fn run_windows_location(
 
         Err(error) => {
             log::error!("Failed to initialize Windows Location API: {}", error);
-            if preference == ProviderPreference::Auto && !api_url.is_empty() {
-                run_network_location(dispatcher, settings, api_url, stop_rx);
-            } else {
-                dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                    LocationProviderKind::WindowsLocation,
-                    LocationFixState::Unavailable,
-                    false,
-                )));
-            }
+            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                LocationProviderKind::WindowsLocation,
+                LocationFixState::Unavailable,
+                false,
+            )));
             return;
         }
     };
@@ -249,17 +244,12 @@ fn run_windows_location(
             .checked_sub(Duration::from_secs(3600))
             .unwrap_or(Instant::now()),
     ));
-    let last_native_fix_at = Arc::new(Mutex::new(Instant::now()));
     let startup_deadline = Instant::now() + STARTUP_WARMUP;
     let mut startup_fix = false;
-    let mut last_network_request_at = Instant::now()
-        .checked_sub(NETWORK_FALLBACK_AFTER)
-        .unwrap_or_else(Instant::now);
 
     let dispatcher_cb = dispatcher.clone();
     let settings_cb = settings.clone();
     let last_sent_cb = last_sent.clone();
-    let last_native_fix_at_cb = last_native_fix_at.clone();
 
     let handler = match api.on_location_changed(move |windows_coord| {
         let (enabled, interval_ms) = {
@@ -274,19 +264,17 @@ fn run_windows_location(
             return;
         }
 
-        if dispatch_windows_location(&dispatcher_cb, &windows_coord, &last_sent_cb, interval_ms) {
-            *last_native_fix_at_cb
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
-        }
+        dispatch_windows_location(&dispatcher_cb, &windows_coord, &last_sent_cb, interval_ms);
     }) {
         Ok(handler) => handler,
 
         Err(error) => {
             log::error!("Failed to register location handler: {}", error);
-            if preference == ProviderPreference::Auto && !api_url.is_empty() {
-                run_network_location(dispatcher, settings, api_url, stop_rx);
-            }
+            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                LocationProviderKind::WindowsLocation,
+                LocationFixState::Unavailable,
+                false,
+            )));
             return;
         }
     };
@@ -299,11 +287,6 @@ fn run_windows_location(
         match api.get_location() {
             Ok(coord) => {
                 startup_fix = dispatch_windows_location(&dispatcher, &coord, &last_sent, 0);
-                if startup_fix {
-                    *last_native_fix_at
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
-                }
             }
 
             Err(error) => {
@@ -338,45 +321,9 @@ fn run_windows_location(
                     let fixed =
                         dispatch_windows_location(&dispatcher, &coord, &last_sent, interval_ms);
                     startup_fix |= fixed;
-                    if fixed {
-                        *last_native_fix_at
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
-                    }
                 }
                 Err(error) => {
                     log::debug!("Windows location poll unavailable: {error}");
-                }
-            }
-        }
-
-        if enabled
-            && preference == ProviderPreference::Auto
-            && !api_url.is_empty()
-            && last_native_fix_at
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .elapsed()
-                >= NETWORK_FALLBACK_AFTER
-            && last_network_request_at.elapsed() >= Duration::from_secs(30)
-        {
-            last_network_request_at = Instant::now();
-            match crate::platform::gps::fetch_location_api(&api_url) {
-                Ok(location) => {
-                    dispatcher.dispatch(DispatcherEvent::Gps(location));
-                    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                        LocationProviderKind::NetworkLocation,
-                        LocationFixState::Fix,
-                        true,
-                    )));
-                }
-                Err(error) => {
-                    log::warn!("Windows network location request failed: {error}");
-                    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                        LocationProviderKind::NetworkLocation,
-                        LocationFixState::Unavailable,
-                        false,
-                    )));
                 }
             }
         }

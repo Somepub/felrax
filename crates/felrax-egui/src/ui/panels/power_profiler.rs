@@ -1,9 +1,9 @@
 use crate::ui::{
-    components::{tokens::*, ComponentIcons, PanelShell, UiIcon, UiTheme},
+    components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
     state::{Panel, UiStateHandle},
 };
 use crate::ui_runtime::UiRuntime;
-use eframe::egui::{vec2, Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
+use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, vec2};
 use felrax_core::{
     map::MapStateHandle,
     network::{

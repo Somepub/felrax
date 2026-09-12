@@ -26,6 +26,8 @@ const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
 pub struct RestTransport {
     server_url: String,
     client: reqwest::blocking::Client,
+    access_token: String,
+    subscription_token: String,
     active: AtomicBool,
     outbound_ids: Mutex<OutboundIds>,
     inbound_ids: Mutex<OutboundIds>,
@@ -116,12 +118,24 @@ impl RestTransport {
         Ok(Self {
             server_url,
             client,
+            access_token: String::new(),
+            subscription_token: String::new(),
             active: AtomicBool::new(false),
             outbound_ids: Mutex::new(OutboundIds::default()),
             inbound_ids: Mutex::new(OutboundIds::default()),
             generation: AtomicU64::new(0),
             replay_cache_path,
         })
+    }
+
+    pub fn with_subscription_token(mut self, token: impl Into<String>) -> Self {
+        self.subscription_token = token.into();
+        self
+    }
+
+    pub fn with_access_token(mut self, token: impl Into<String>) -> Self {
+        self.access_token = token.into();
+        self
     }
 
     fn receive_loop(self: Arc<Self>, session: DesktopTransportSession, generation: u64) {
@@ -139,6 +153,7 @@ impl RestTransport {
         let mut scanned = 0_u64;
         let mut cached_snapshot_delivered = false;
         let mut discovery_snapshot = DiscoverySnapshot::default();
+        let mut history_app_bytes = Vec::<Vec<u8>>::new();
         if let Some(cache) = cached {
             for envelope in cache.snapshot {
                 discovery_snapshot.push(envelope);
@@ -147,7 +162,7 @@ impl RestTransport {
         session.report_replay_status(true, 0, 0);
         while self.is_current(generation) {
             let route = if history { "v1/envelopes" } else { "v1/live" };
-            let response = self
+            let mut request = self
                 .client
                 .get(format!("{}/{route}", self.server_url))
                 .query(&[
@@ -155,7 +170,14 @@ impl RestTransport {
                     ("limit", "1000".to_owned()),
                     ("maxBytes", (256 * 1024).to_string()),
                     ("waitMs", "25000".to_owned()),
-                ])
+                ]);
+            if !self.subscription_token.is_empty() {
+                request = request.header("x-felrax-subscription", &self.subscription_token);
+            }
+            if !self.access_token.is_empty() {
+                request = request.header("authorization", format!("Bearer {}", self.access_token));
+            }
+            let response = request
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
                 .and_then(reqwest::blocking::Response::json::<FetchPage>);
@@ -182,6 +204,7 @@ impl RestTransport {
                 scanned = 0;
                 cached_snapshot_delivered = false;
                 discovery_snapshot = DiscoverySnapshot::default();
+                history_app_bytes.clear();
                 continue;
             }
             store_id = page.store_id;
@@ -212,15 +235,11 @@ impl RestTransport {
                     }
                     continue;
                 }
-                self.deliver_inbound(
-                    &session,
-                    &bytes,
-                    if history {
-                        NetworkIngressSource::History
-                    } else {
-                        NetworkIngressSource::Stream
-                    },
-                );
+                if history {
+                    history_app_bytes.push(bytes);
+                } else {
+                    self.deliver_inbound(&session, &bytes, NetworkIngressSource::Stream);
+                }
             }
             if history && page.has_more && cursor == cursor_before_page {
                 log::warn!("Felrax REST history page made no cursor progress at {cursor}");
@@ -239,6 +258,9 @@ impl RestTransport {
                         &envelope.encode_to_vec(),
                         NetworkIngressSource::History,
                     );
+                }
+                for bytes in history_app_bytes.drain(..) {
+                    self.deliver_inbound(&session, &bytes, NetworkIngressSource::History);
                 }
                 if let Some(path) = self.replay_cache_path.as_deref() {
                     save_replay_cache(
@@ -328,11 +350,18 @@ impl DesktopTransport for RestTransport {
         let generation = self.generation.load(Ordering::SeqCst);
         let mut retry_attempt = 0_u32;
         while self.is_current(generation) {
-            match self
+            let mut request = self
                 .client
                 .post(format!("{}/v1/envelopes", self.server_url))
                 .header("content-type", "application/x-protobuf")
-                .body(bytes.to_vec())
+                .body(bytes.to_vec());
+            if !self.subscription_token.is_empty() {
+                request = request.header("x-felrax-subscription", &self.subscription_token);
+            }
+            if !self.access_token.is_empty() {
+                request = request.header("authorization", format!("Bearer {}", self.access_token));
+            }
+            match request
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
             {

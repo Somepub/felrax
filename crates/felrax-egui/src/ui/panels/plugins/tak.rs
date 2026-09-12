@@ -412,7 +412,7 @@ pub(super) fn plugins_servers_tabs(
             let width = ((ui.available_width() - S8) / 3.0).max(1.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = S4;
-                let (felrax_rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+                let (_, felrax_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
                     felrax_rect,
@@ -429,7 +429,7 @@ pub(super) fn plugins_servers_tabs(
                 ) {
                     selected.set(PluginsPanelTab::FelraxServers);
                 }
-                let (servers_rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+                let (_, servers_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
                     servers_rect,
@@ -446,7 +446,7 @@ pub(super) fn plugins_servers_tabs(
                 ) {
                     selected.set(PluginsPanelTab::TakServers);
                 }
-                let (plugins_rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+                let (_, plugins_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
                     plugins_rect,
@@ -549,7 +549,7 @@ fn tak_server_card(ui: &mut Ui, theme: UiTheme, server: &TakServer) -> TakServer
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let (toggle_rect, _) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::hover());
+                    let (_, toggle_rect) = ui.allocate_space(vec2(38.0, 22.0));
                     if ComponentButtons::toggle(
                         ui,
                         toggle_rect,
@@ -627,7 +627,7 @@ fn server_toggle_row(
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(F11).color(theme.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (toggle_rect, _) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::hover());
+            let (_, toggle_rect) = ui.allocate_space(vec2(38.0, 22.0));
             if ComponentButtons::toggle(ui, toggle_rect, theme, checked, id, true) {
                 *action = clicked_action;
             }
@@ -672,10 +672,7 @@ fn full_width_button(
     content: ButtonContent,
     enabled: bool,
 ) -> bool {
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), ButtonSize::Regular.height()),
-        Sense::hover(),
-    );
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ButtonSize::Regular.height()));
     ComponentButtons::button(ui, rect, theme, label, id, variant, content, enabled)
 }
 

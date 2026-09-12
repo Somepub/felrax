@@ -505,11 +505,11 @@ impl MapController {
                     target_signing_public_key,
                     expires_at: invite.expires_at,
                     protocol: match GroupProtocol::try_from(invite.protocol)
-                        .unwrap_or(GroupProtocol::Mls)
+                        .unwrap_or(GroupProtocol::StaticGroupKey)
                     {
                         GroupProtocol::StaticGroupKey => group::GroupProtocol::StaticGroupKey,
                         GroupProtocol::TransportOnly => group::GroupProtocol::TransportOnly,
-                        _ => group::GroupProtocol::Mls,
+                        _ => group::GroupProtocol::StaticGroupKey,
                     },
                     static_key_packages: invite
                         .static_key_packages

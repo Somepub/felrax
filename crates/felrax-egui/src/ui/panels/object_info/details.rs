@@ -84,7 +84,7 @@ pub(super) fn copy_row_display(
                         .color(theme.accent_green),
                 );
             }
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+            let (_, rect) = ui.allocate_space(Vec2::splat(26.0));
             if ComponentButtons::icon_button(
                 ui,
                 rect,
@@ -213,7 +213,7 @@ pub(super) fn coordinate_actions(
     let available_width = ui.available_width();
     let copy_id = Id::new(("copy_coordinates", uid));
     let copied = copy_feedback_active(ui, copy_id);
-    let (copy_rect, _) = ui.allocate_exact_size(vec2(available_width, 38.0), Sense::hover());
+    let (_, copy_rect) = ui.allocate_space(vec2(available_width, 38.0));
     if ComponentButtons::button(
         ui,
         copy_rect,

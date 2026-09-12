@@ -9,19 +9,9 @@ enum class FelraxGroupProtocol(val code: Int, val storageNamespace: String) {
     TRANSPORT_ONLY(2, "transport-only"),
 }
 
-data class FelraxGroupProtocolConfig(
-    val mls: Boolean = true,
-    val staticGroupKey: Boolean = true,
-    val transportOnly: Boolean = true,
-) {
-    internal val mask: Int
-        get() = (if (mls) 1 else 0) or (if (staticGroupKey) 2 else 0) or (if (transportOnly) 4 else 0)
-}
-
 data class FelraxConfig(
     val transport: FelraxTransport? = null,
-    val defaultProtocol: FelraxGroupProtocol? = null,
-    val groupProtocols: FelraxGroupProtocolConfig = FelraxGroupProtocolConfig(),
+    val defaultProtocol: FelraxGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY,
     val dataNamespace: String? = null,
 )
 
@@ -89,8 +79,8 @@ object FelraxRuntime {
         }
         val appContext = context.applicationContext
         val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
-            ?: config.defaultProtocol?.storageNamespace
-        val runtimeDataDir = if (namespace == null ||
+            ?: config.defaultProtocol.storageNamespace
+        val runtimeDataDir = if (
             config.defaultProtocol == FelraxGroupProtocol.MLS && config.dataNamespace == null
         ) {
             appContext.filesDir
@@ -102,8 +92,7 @@ object FelraxRuntime {
                 appContext,
                 runtimeDataDir.absolutePath,
                 config.transport == null,
-                config.defaultProtocol?.code ?: -1,
-                config.groupProtocols.mask,
+                config.defaultProtocol.code,
             ),
         ) {
             "Unable to start Felrax runtime"

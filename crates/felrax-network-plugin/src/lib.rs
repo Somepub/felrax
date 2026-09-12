@@ -24,9 +24,10 @@ pub trait RuntimeSink: Send + Sync + 'static {
         &self,
         envelope: felrax_network_engine::proto::message::Envelope,
         source: DeliverySource,
-    );
+    ) -> bool;
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
+    fn history_sync_complete(&self, _stats: HistorySyncStats) {}
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -35,9 +36,20 @@ pub trait RuntimeSink: 'static {
         &self,
         envelope: felrax_network_engine::proto::message::Envelope,
         source: DeliverySource,
-    );
+    ) -> bool;
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
+    fn history_sync_complete(&self, _stats: HistorySyncStats) {}
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HistorySyncStats {
+    pub scanned: u64,
+    pub total: u64,
+    pub cursor: u64,
+    pub cached_delivered: u64,
+    pub replay_delivered: u64,
+    pub filtered: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +74,7 @@ impl DeliverySource {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native_runtime {
-    use super::{DeliverySource, RuntimeSink, spawn_task, wait_history_retry};
+    use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
         proto::message::{Envelope, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient, TransportConfig},
@@ -251,16 +263,47 @@ mod native_runtime {
                             }
                             match result {
                                 Ok(sync) => {
+                                    let cached_delivered = sync.cached_replay.len() as u64;
+                                    let replay_delivered = sync.replay.len() as u64;
+                                    let stats = HistorySyncStats {
+                                        scanned: sync.scanned as u64,
+                                        total: sync.total,
+                                        cursor: sync.cache.cursor,
+                                        cached_delivered,
+                                        replay_delivered,
+                                        filtered: (sync.scanned as u64)
+                                            .saturating_sub(cached_delivered)
+                                            .saturating_sub(replay_delivered),
+                                    };
+                                    let mut accepted = true;
                                     for envelope in sync.cached_replay {
-                                        sink.deliver(envelope, DeliverySource::Cache);
+                                        accepted &= sink.deliver(envelope, DeliverySource::Cache);
                                     }
                                     for envelope in sync.replay {
-                                        sink.deliver(envelope, DeliverySource::History);
+                                        accepted &= sink.deliver(envelope, DeliverySource::History);
                                     }
-                                    sink.deliver(
+                                    accepted &= sink.deliver(
                                         replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
+                                    if !accepted {
+                                        log::warn!(
+                                            "network history delivery was rejected; keeping previous replay cursor and retrying"
+                                        );
+                                        state.history_syncing = false;
+                                        state.history_retry_pending = true;
+                                        state.synced = None;
+                                        let retry_commands = actor_commands.clone();
+                                        spawn_task(async move {
+                                            wait_history_retry().await;
+                                            let _ = retry_commands.send(Command::HistoryRetry {
+                                                host_generation,
+                                                stream_generation,
+                                            });
+                                        });
+                                        continue;
+                                    }
+                                    sink.history_sync_complete(stats);
                                     if let Some(store) = &replay_cache_store {
                                         store.save(&sync.cache);
                                     }
@@ -403,7 +446,7 @@ pub use native_runtime::NetworkRuntime;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_runtime {
-    use super::{DeliverySource, RuntimeSink, spawn_task, wait_history_retry};
+    use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
         proto::message::{Envelope, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient},
@@ -566,16 +609,47 @@ mod wasm_runtime {
                             }
                             match result {
                                 Ok(sync) => {
+                                    let cached_delivered = sync.cached_replay.len() as u64;
+                                    let replay_delivered = sync.replay.len() as u64;
+                                    let stats = HistorySyncStats {
+                                        scanned: sync.scanned as u64,
+                                        total: sync.total,
+                                        cursor: sync.cache.cursor,
+                                        cached_delivered,
+                                        replay_delivered,
+                                        filtered: (sync.scanned as u64)
+                                            .saturating_sub(cached_delivered)
+                                            .saturating_sub(replay_delivered),
+                                    };
+                                    let mut accepted = true;
                                     for envelope in sync.cached_replay {
-                                        sink.deliver(envelope, DeliverySource::Cache);
+                                        accepted &= sink.deliver(envelope, DeliverySource::Cache);
                                     }
                                     for envelope in sync.replay {
-                                        sink.deliver(envelope, DeliverySource::History);
+                                        accepted &= sink.deliver(envelope, DeliverySource::History);
                                     }
-                                    sink.deliver(
+                                    accepted &= sink.deliver(
                                         replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
+                                    if !accepted {
+                                        log::warn!(
+                                            "network history delivery was rejected; keeping previous replay cursor and retrying"
+                                        );
+                                        state.history_syncing = false;
+                                        state.history_retry_pending = true;
+                                        state.synced = None;
+                                        let retry_commands = actor_commands.clone();
+                                        spawn_task(async move {
+                                            wait_history_retry().await;
+                                            let _ = retry_commands.send(Command::HistoryRetry {
+                                                host_generation,
+                                                stream_generation,
+                                            });
+                                        });
+                                        continue;
+                                    }
+                                    sink.history_sync_complete(stats);
                                     if let Some(store) = &replay_cache_store {
                                         store.save(&sync.cache);
                                     }

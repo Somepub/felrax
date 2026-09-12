@@ -490,38 +490,88 @@ fn compact(path: &Path, current: Vec<LocalMapObject>) -> Result<(), String> {
 fn load_records(path: &Path) -> HashMap<String, MapObjectInfo> {
     use std::io::Read as _;
     let backup = path.with_extension("bak");
-    let read = |candidate: &Path| -> Option<HashMap<String, MapObjectInfo>> {
-        let mut file = std::fs::File::open(candidate).ok()?;
+    let read = |candidate: &Path| -> Option<(HashMap<String, MapObjectInfo>, bool)> {
+        let mut file = match std::fs::File::open(candidate) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                log::warn!(
+                    "Unable to open local map cache {}: {error}",
+                    candidate.display()
+                );
+                return Some((HashMap::new(), false));
+            }
+        };
         let mut entries = HashMap::new();
         loop {
-            let mut length = [0_u8; 4];
-            match file.read_exact(&mut length) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Some(entries);
-                }
+            let mut first = [0_u8; 1];
+            let bytes_read = match file.read(&mut first) {
+                Ok(bytes_read) => bytes_read,
                 Err(error) => {
                     log::warn!(
                         "Unable to read local map cache {}: {error}",
                         candidate.display()
                     );
-                    return None;
+                    return Some((entries, false));
                 }
+            };
+            if bytes_read == 0 {
+                return Some((entries, true));
+            }
+            let mut length = [0_u8; 4];
+            length[0] = first[0];
+            if file.read_exact(&mut length[1..]).is_err() {
+                log::warn!(
+                    "Rejecting truncated local map cache record header {}",
+                    candidate.display()
+                );
+                return Some((entries, false));
             }
             let length = u32::from_le_bytes(length) as usize;
             if length == 0 || length > MAX_RECORD_BYTES {
-                log::warn!("Rejecting corrupt local map cache record length {length}");
-                return None;
+                log::warn!(
+                    "Rejecting corrupt local map cache record {} length={length}",
+                    candidate.display()
+                );
+                return Some((entries, false));
             }
             let mut protected = vec![0_u8; length];
             if file.read_exact(&mut protected).is_err() {
-                log::warn!("Rejecting truncated local map cache record");
-                return None;
+                log::warn!(
+                    "Rejecting truncated local map cache record {}",
+                    candidate.display()
+                );
+                return Some((entries, false));
             }
-            let batch = secure_storage::unprotect(&protected)
-                .ok()
-                .and_then(|bytes| LocalMapBatch::decode(bytes.as_slice()).ok())
-                .filter(|batch| batch.version == CACHE_VERSION && valid_integrity(batch))?;
+            let bytes = match secure_storage::unprotect(&protected) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    log::warn!(
+                        "Unable to decrypt local map cache {}: {error}",
+                        candidate.display()
+                    );
+                    return Some((entries, false));
+                }
+            };
+            let batch = match LocalMapBatch::decode(bytes.as_slice()) {
+                Ok(batch) => batch,
+                Err(error) => {
+                    log::warn!(
+                        "Unable to decode local map cache {}: {error}",
+                        candidate.display()
+                    );
+                    return Some((entries, false));
+                }
+            };
+            if batch.version != CACHE_VERSION || !valid_integrity(&batch) {
+                log::warn!(
+                    "Rejecting invalid local map cache {} version={} records={}",
+                    candidate.display(),
+                    batch.version,
+                    batch.record_count
+                );
+                return Some((entries, false));
+            }
             for uid in batch.removed_ids {
                 entries.remove(&uid);
             }
@@ -532,16 +582,25 @@ fn load_records(path: &Path) -> HashMap<String, MapObjectInfo> {
             }
         }
     };
-    if let Some(entries) = read(path) {
-        return entries;
-    }
-    if path.exists() {
+    if let Some((entries, complete)) = read(path) {
+        if complete {
+            return entries;
+        }
         log::warn!(
-            "Primary local map cache rejected; attempting backup {}",
+            "Primary local map cache was partially recovered; attempting backup {}",
             backup.display()
         );
+        if let Some((backup_entries, backup_complete)) = read(&backup) {
+            if backup_entries.len() > entries.len() || (backup_complete && entries.is_empty()) {
+                return backup_entries;
+            }
+        }
+        return entries;
     }
-    read(&backup).unwrap_or_default()
+    if let Some((entries, _)) = read(&backup) {
+        return entries;
+    }
+    HashMap::new()
 }
 
 #[cfg(test)]

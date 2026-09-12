@@ -1,4 +1,4 @@
-use crate::{relay::RelayHandle, validation};
+use crate::{relay::RelayHandle, subscriptions::SubscriptionAccess, validation};
 use felrax_network_engine::proto::message::{
     Ack, Envelope, FetchPage, FetchRequest,
     felrax_bus_server::{FelraxBus, FelraxBusServer},
@@ -14,6 +14,7 @@ pub(crate) struct Service {
     relay: RelayHandle,
     token: String,
     max_messages_per_connection_per_second: u32,
+    require_subscriptions: bool,
 }
 
 pub fn service(
@@ -21,11 +22,13 @@ pub fn service(
     token: String,
     max_message_bytes: usize,
     max_messages_per_connection_per_second: u32,
+    require_subscriptions: bool,
 ) -> FelraxBusServer<Service> {
     FelraxBusServer::new(Service {
         relay,
         token,
         max_messages_per_connection_per_second,
+        require_subscriptions,
     })
     .max_decoding_message_size(max_message_bytes)
     .max_encoding_message_size(max_message_bytes)
@@ -41,6 +44,28 @@ impl Service {
             .then_some(())
             .ok_or_else(|| Status::unauthenticated("invalid access token"))
     }
+
+    fn subscription_access<T>(
+        &self,
+        request: &Request<T>,
+    ) -> Result<Option<SubscriptionAccess>, Status> {
+        let token = request
+            .metadata()
+            .get("x-felrax-subscription")
+            .and_then(|value| value.to_str().ok());
+        let Some(token) = token else {
+            return if self.require_subscriptions {
+                Ok(Some(SubscriptionAccess::default()))
+            } else {
+                Ok(None)
+            };
+        };
+        self.relay
+            .subscription_access(token)
+            .map_err(Status::internal)?
+            .ok_or_else(|| Status::permission_denied("invalid or expired group subscription"))
+            .map(Some)
+    }
 }
 
 #[tonic::async_trait]
@@ -52,10 +77,11 @@ impl FelraxBus for Service {
         request: Request<Streaming<Envelope>>,
     ) -> Result<Response<Self::StreamStream>, Status> {
         self.authorize(&request)?;
+        let access = self.subscription_access(&request)?;
         let mut inbound = request.into_inner();
         let (subscriber_id, rx) = self
             .relay
-            .subscribe()
+            .subscribe(access)
             .await
             .map_err(Status::resource_exhausted)?;
         let relay = self.relay.clone();
@@ -83,7 +109,15 @@ impl FelraxBus for Service {
 
     async fn send(&self, request: Request<Envelope>) -> Result<Response<Ack>, Status> {
         self.authorize(&request)?;
+        let access = self.subscription_access(&request)?;
         let envelope = request.into_inner();
+        if let Some(access) = access.as_ref()
+            && !access.allows_outbound(&envelope)
+        {
+            return Err(Status::permission_denied(
+                "device is not subscribed to this group",
+            ));
+        }
         let uid = envelope.transport_uid.clone();
         self.relay
             .accept(envelope, None)
@@ -94,8 +128,10 @@ impl FelraxBus for Service {
 
     async fn fetch(&self, request: Request<FetchRequest>) -> Result<Response<FetchPage>, Status> {
         self.authorize(&request)?;
+        let access = self.subscription_access(&request)?;
+        let request = request.into_inner();
         self.relay
-            .fetch(request.into_inner())
+            .fetch_authorized(request, access.as_ref())
             .await
             .map(Response::new)
             .map_err(Status::internal)

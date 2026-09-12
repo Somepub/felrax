@@ -528,6 +528,10 @@ pub fn message_group_id(message: &[u8]) -> anyhow::Result<u128> {
     group_id_from_bytes(group_id)
 }
 
+pub fn message_epoch(message: &[u8]) -> anyhow::Result<Option<u64>> {
+    Ok(MlsMessage::from_bytes(message)?.epoch())
+}
+
 fn client(
     identity: &Identity,
     storage: MlsStorage,

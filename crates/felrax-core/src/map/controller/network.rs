@@ -49,7 +49,7 @@ impl GroupApplicationReceiver for MapController {
             self_sender,
             member_activated,
             transport_size,
-            ..
+            source,
         } = application;
         let content_clone = content.clone();
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
@@ -102,7 +102,8 @@ impl GroupApplicationReceiver for MapController {
                     .contains(&feature.uid)
                 {
                     log::debug!(
-                        "Network object ignored source=network action=add kind={} object={} group=\"{}\" reason=locally-hidden",
+                        "Network object ignored source={} action=add kind={} object={} group=\"{}\" reason=locally-hidden",
+                        source.wire_name(),
                         feature_kind(&feature),
                         short_id(&feature.uid),
                         group_name
@@ -111,7 +112,8 @@ impl GroupApplicationReceiver for MapController {
                 }
 
                 log::debug!(
-                    "Network object accepted source=network action=add kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    "Network object accepted source={} action=add kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    source.wire_name(),
                     feature_kind(&feature),
                     short_id(&feature.uid),
                     short_id(&sender_uid),
@@ -152,7 +154,8 @@ impl GroupApplicationReceiver for MapController {
                     .contains(&feature.uid)
                 {
                     log::debug!(
-                        "Network object ignored source=network action=update kind={} object={} group=\"{}\" reason=locally-hidden",
+                        "Network object ignored source={} action=update kind={} object={} group=\"{}\" reason=locally-hidden",
+                        source.wire_name(),
                         feature_kind(&feature),
                         short_id(&feature.uid),
                         group_name
@@ -161,7 +164,8 @@ impl GroupApplicationReceiver for MapController {
                 }
 
                 log::debug!(
-                    "Network object accepted source=network action=update kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    "Network object accepted source={} action=update kind={} object={} sender={} group=\"{}\" message={} bytes={}",
+                    source.wire_name(),
                     feature_kind(&feature),
                     short_id(&feature.uid),
                     short_id(&sender_uid),
@@ -213,7 +217,8 @@ impl GroupApplicationReceiver for MapController {
                     removed += 1;
                 }
                 log::debug!(
-                    "Network objects accepted source=network action=remove objects={} sender={} group=\"{}\" message={} bytes={}",
+                    "Network objects accepted source={} action=remove objects={} sender={} group=\"{}\" message={} bytes={}",
+                    source.wire_name(),
                     removed,
                     short_id(&sender_uid),
                     group_name,
@@ -265,7 +270,8 @@ impl GroupApplicationReceiver for MapController {
                 let now = now_ts().seconds.max(0) as u64;
                 if PliFreshness::at(location.ts, now) == PliFreshness::Expired {
                     log::debug!(
-                        "Network PLI ignored source=network callsign=\"{}\" sender={} group=\"{}\" reason=expired age={}s",
+                        "Network PLI ignored source={} callsign=\"{}\" sender={} group=\"{}\" reason=expired age={}s",
+                        source.wire_name(),
                         location.callsign,
                         short_id(&location.uid),
                         group_name,
@@ -310,7 +316,8 @@ impl GroupApplicationReceiver for MapController {
                     state.object_info.write().mark_received(&location.uid, now);
                     state.pli.write().mark_received(&location.uid, now);
                     log::trace!(
-                        "Network PLI ignored source=network sender={} group=\"{}\" reason=duplicate-observation",
+                        "Network PLI ignored source={} sender={} group=\"{}\" reason=duplicate-observation",
+                        source.wire_name(),
                         short_id(&location.uid),
                         group_name
                     );
@@ -355,7 +362,8 @@ impl GroupApplicationReceiver for MapController {
                     .remove(&location.uid);
 
                 log::debug!(
-                    "Network object accepted source=network action=update kind=pli callsign=\"{}\" sender={} group=\"{}\" message={} lat={:.7} lon={:.7} age={}s bytes={}",
+                    "Network object accepted source={} action=update kind=pli callsign=\"{}\" sender={} group=\"{}\" message={} lat={:.7} lon={:.7} age={}s bytes={}",
+                    source.wire_name(),
                     location.callsign,
                     short_id(&location.uid),
                     group_name,

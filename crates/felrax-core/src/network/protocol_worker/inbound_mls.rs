@@ -24,6 +24,7 @@ impl GroupMessageProcessor {
         group_id: GroupId,
         payload: &MlsPayload,
         transport_uid: &[u8],
+        source: NetworkIngressSource,
     ) -> Option<GroupMessageWorkerResult> {
         let result = self.profile_store.edit_without_save(|profile| {
             let Some(group) = profile.groups.receive_group(group_id) else {
@@ -96,6 +97,10 @@ impl GroupMessageProcessor {
                 Some(GroupMessageWorkerResult::ProfileChanged)
             }
             Err(error) => {
+                if source == NetworkIngressSource::History {
+                    self.network
+                        .note_server_history_decrypt_failure(transport_uid);
+                }
                 self.network
                     .monitor()
                     .mark_discarded(transport_uid, "mls-commit-failed");
@@ -119,6 +124,15 @@ impl GroupMessageProcessor {
         let message = match envelope.body.as_ref() {
             Some(Body::Mls(payload)) => payload.message.clone(),
             _ => return InboundOutcome::Complete(None),
+        };
+        let message_epoch = mls::message_epoch(&message).ok().flatten();
+        let current_epoch = {
+            let profile = self.profile_store.profile();
+            let profile = profile.read();
+            profile
+                .groups
+                .receive_group(group_id)
+                .map(|group| group.key_epoch)
         };
         let transaction = self.profile_store.edit_without_save(|profile| {
             let group = profile
@@ -187,6 +201,10 @@ impl GroupMessageProcessor {
             Err(error) => {
                 match error.downcast_ref::<mls_rs::error::MlsError>() {
                     Some(mls_rs::error::MlsError::CantProcessMessageFromSelf) => {
+                        if source == NetworkIngressSource::History {
+                            self.network
+                                .note_server_history_filtered(&envelope.transport_uid, "self-echo");
+                        }
                         self.network
                             .monitor()
                             .mark_discarded(&envelope.transport_uid, "self-echo");
@@ -196,17 +214,53 @@ impl GroupMessageProcessor {
                         )
                     }
                     Some(mls_rs::error::MlsError::KeyMissing(generation)) => {
-                        self.network
-                            .monitor()
-                            .mark_discarded(&envelope.transport_uid, "history-key-unavailable");
-                        log::trace!(
-                            "Ignoring MLS application message={} group={} generation={generation}: this device already consumed it, so its ratchet key is gone (expected for replayed history)",
-                            short_binary_id(&envelope.transport_uid),
-                            display_group_id(group_id)
-                        )
+                        if source == NetworkIngressSource::History {
+                            self.network.note_server_history_filtered(
+                                &envelope.transport_uid,
+                                "history-already-processed",
+                            );
+                            self.network
+                                .monitor()
+                                .mark_replayed(&envelope.transport_uid);
+                            log::trace!(
+                                "Ignoring MLS application message={} group={} generation={generation}: this device already consumed it, so its ratchet key is gone (expected for replayed history)",
+                                short_binary_id(&envelope.transport_uid),
+                                display_group_id(group_id)
+                            );
+                        } else {
+                            self.network
+                                .monitor()
+                                .mark_discarded(&envelope.transport_uid, "mls-key-unavailable");
+                            log::warn!(
+                                "Unable to process live MLS application message={} group={} generation={generation}: message key is unavailable",
+                                short_binary_id(&envelope.transport_uid),
+                                display_group_id(group_id)
+                            );
+                        }
                     }
                     Some(mls_rs::error::MlsError::InvalidFutureGeneration(_))
                     | Some(mls_rs::error::MlsError::InvalidEpoch) => {
+                        if source == NetworkIngressSource::History
+                            && message_epoch.zip(current_epoch).is_some_and(
+                                |(message_epoch, current_epoch)| message_epoch < current_epoch,
+                            )
+                        {
+                            self.network.note_server_history_filtered(
+                                &envelope.transport_uid,
+                                "stale-mls-epoch",
+                            );
+                            self.network
+                                .monitor()
+                                .mark_discarded(&envelope.transport_uid, "stale-mls-epoch");
+                            log::debug!(
+                                "Skipping stale MLS history application message={} group={} message_epoch={:?} current_epoch={:?}",
+                                short_binary_id(&envelope.transport_uid),
+                                display_group_id(group_id),
+                                message_epoch,
+                                current_epoch
+                            );
+                            return InboundOutcome::Complete(None);
+                        }
                         log::debug!(
                             "Holding MLS application message={} group={} until history/commit recovery (error={error})",
                             short_binary_id(&envelope.transport_uid),
@@ -214,7 +268,32 @@ impl GroupMessageProcessor {
                         );
                         return InboundOutcome::Pending;
                     }
+                    Some(mls_rs::error::MlsError::EpochNotFound)
+                        if source == NetworkIngressSource::History
+                            && message_epoch.zip(current_epoch).is_some_and(
+                                |(message_epoch, current_epoch)| message_epoch < current_epoch,
+                            ) =>
+                    {
+                        self.network.note_server_history_filtered(
+                            &envelope.transport_uid,
+                            "pre-join-mls-epoch",
+                        );
+                        self.network
+                            .monitor()
+                            .mark_discarded(&envelope.transport_uid, "pre-join-mls-epoch");
+                        log::debug!(
+                            "Skipping pre-join MLS history application message={} group={} message_epoch={:?} current_epoch={:?}",
+                            short_binary_id(&envelope.transport_uid),
+                            display_group_id(group_id),
+                            message_epoch,
+                            current_epoch
+                        );
+                    }
                     _ => {
+                        if source == NetworkIngressSource::History {
+                            self.network
+                                .note_server_history_decrypt_failure(&envelope.transport_uid);
+                        }
                         metrics.failed.fetch_add(1, Ordering::Relaxed);
                         self.network
                             .monitor()

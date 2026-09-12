@@ -38,6 +38,17 @@ pub struct InboundEnvelope {
     pub source: NetworkIngressSource,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ServerReplayDiagnostics {
+    pub scanned: u64,
+    pub total: u64,
+    pub cursor: u64,
+    pub cached_delivered: u64,
+    pub replay_delivered: u64,
+    pub filtered: u64,
+    pub decrypt_failed: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublishDisposition {
     Delivered { transports: usize },
@@ -107,6 +118,8 @@ struct Inner {
     replay_draining: AtomicBool,
     monitor: NetworkMonitor,
     inbound_ids: Mutex<InboundIds>,
+    server_replay: Mutex<HashMap<String, ServerReplayDiagnostics>>,
+    server_envelopes: Mutex<HashMap<Vec<u8>, String>>,
 }
 
 #[derive(Default)]
@@ -165,6 +178,8 @@ impl NetworkBus {
                 replay_draining: AtomicBool::new(false),
                 monitor: NetworkMonitor::default(),
                 inbound_ids: Mutex::new(InboundIds::default()),
+                server_replay: Mutex::new(HashMap::new()),
+                server_envelopes: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -204,6 +219,24 @@ impl NetworkBus {
     }
 
     pub fn receive_bytes(&self, bytes: &[u8], source: NetworkIngressSource) -> Vec<u8> {
+        self.receive_bytes_from_server(None, bytes, source)
+    }
+
+    pub fn receive_server_bytes(
+        &self,
+        server_id: impl Into<String>,
+        bytes: &[u8],
+        source: NetworkIngressSource,
+    ) -> Vec<u8> {
+        self.receive_bytes_from_server(Some(server_id.into()), bytes, source)
+    }
+
+    fn receive_bytes_from_server(
+        &self,
+        server_id: Option<String>,
+        bytes: &[u8],
+        source: NetworkIngressSource,
+    ) -> Vec<u8> {
         let env = match self.decode_envelope(bytes) {
             Ok(env) => env,
             Err(err) => {
@@ -215,12 +248,24 @@ impl NetworkBus {
             }
         };
 
+        if source == NetworkIngressSource::History {
+            if let Some(server_id) = server_id {
+                self.remember_server_envelope(&env.transport_uid, server_id);
+            }
+        }
+
         self.inner
             .monitor
             .record_inbound(&env, bytes.len(), source.clone());
 
         let inbound_id_reserved = !env.transport_uid.is_empty();
         if inbound_id_reserved && !self.accept_inbound_id(&env.transport_uid) {
+            if source == NetworkIngressSource::History {
+                self.inner
+                    .server_envelopes
+                    .lock()
+                    .remove(&env.transport_uid);
+            }
             self.inner
                 .monitor
                 .mark_discarded(&env.transport_uid, "duplicate-envelope");
@@ -241,7 +286,7 @@ impl NetworkBus {
 
         if let Some(envelope::Body::ReplayStatus(status)) = env.body.as_ref() {
             log::debug!(
-                "Received local history status active={} scanned={} total={}",
+                "Received history status active={} scanned={} total={}",
                 status.active,
                 status.scanned,
                 status.total
@@ -314,6 +359,75 @@ impl NetworkBus {
         }
         self.wake();
         self.encode_ack(&env.transport_uid, true)
+    }
+
+    fn remember_server_envelope(&self, uid: &[u8], server_id: String) {
+        if uid.is_empty() {
+            return;
+        }
+        let mut entries = self.inner.server_envelopes.lock();
+        if entries.len() >= INBOUND_DEDUP_CAPACITY {
+            if let Some(oldest) = entries.keys().next().cloned() {
+                entries.remove(&oldest);
+            }
+        }
+        entries.insert(uid.to_vec(), server_id);
+    }
+
+    pub fn update_server_replay(
+        &self,
+        server_id: impl Into<String>,
+        diagnostics: ServerReplayDiagnostics,
+    ) {
+        let server_id = server_id.into();
+        let mut replay = self.inner.server_replay.lock();
+        let prior = replay.get(&server_id).copied().unwrap_or_default();
+        replay.insert(
+            server_id,
+            ServerReplayDiagnostics {
+                filtered: diagnostics.filtered.saturating_add(prior.filtered),
+                decrypt_failed: prior.decrypt_failed,
+                ..diagnostics
+            },
+        );
+    }
+
+    pub(crate) fn register_server_replay(&self, server_id: impl Into<String>) {
+        self.inner
+            .server_replay
+            .lock()
+            .entry(server_id.into())
+            .or_default();
+    }
+
+    pub(crate) fn note_server_history_decrypt_failure(&self, uid: &[u8]) {
+        let Some(server_id) = self.inner.server_envelopes.lock().remove(uid) else {
+            return;
+        };
+        let mut replay = self.inner.server_replay.lock();
+        let diagnostics = replay.entry(server_id).or_default();
+        diagnostics.decrypt_failed = diagnostics.decrypt_failed.saturating_add(1);
+    }
+
+    pub(crate) fn note_server_history_filtered(&self, uid: &[u8], reason: &str) {
+        let Some(server_id) = self.inner.server_envelopes.lock().remove(uid) else {
+            return;
+        };
+        if reason == "unknown-or-disabled-group" {
+            self.forget_inbound_id(uid);
+        }
+        let mut replay = self.inner.server_replay.lock();
+        let diagnostics = replay.entry(server_id).or_default();
+        diagnostics.filtered = diagnostics.filtered.saturating_add(1);
+        log::debug!(
+            "Felrax server history envelope filtered reason={} envelope={}",
+            reason,
+            short_binary_id(uid)
+        );
+    }
+
+    pub fn server_replay_diagnostics(&self, server_id: &str) -> Option<ServerReplayDiagnostics> {
+        self.inner.server_replay.lock().get(server_id).copied()
     }
 
     pub fn try_recv_inbound(&self) -> Option<InboundEnvelope> {

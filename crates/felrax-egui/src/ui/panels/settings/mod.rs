@@ -13,14 +13,14 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    pos2, vec2, Align, Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense,
-    Stroke, StrokeKind, Ui,
+    Align, Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
 use felrax_core::map::{MaintenanceInput, MapStateHandle};
 use felrax_core::platform::gps::{
-    apply_profile_settings, GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState,
-    LocationProviderKind, LocationStatusHandle,
+    GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
+    LocationStatusHandle, apply_profile_settings,
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
@@ -52,6 +52,7 @@ pub struct SettingsPanel {
     gps_state: GpsStateHandle,
     map_state: MapStateHandle,
     confirm_clear_local_objects: bool,
+    pending_server_replay_cache_enabled: Option<bool>,
     open_sections: u8,
     callsign_draft: Option<String>,
 }
@@ -76,6 +77,7 @@ impl SettingsPanel {
             gps_state,
             map_state,
             confirm_clear_local_objects: false,
+            pending_server_replay_cache_enabled: None,
             open_sections,
             callsign_draft: None,
         }
@@ -87,6 +89,7 @@ impl SettingsPanel {
         }
 
         let mut clear_local_objects_clicked = false;
+        let mut server_replay_cache_change = None;
         let mut tile_cache_limit_changed = None;
 
         let response = PanelShell::new("settings_panel")
@@ -94,8 +97,12 @@ impl SettingsPanel {
             .subtitle("Device & reporting")
             .icon(UiIcon::Settings)
             .show(ui, |ui, theme| {
-                tile_cache_limit_changed =
-                    self.show_body(ui, theme, &mut clear_local_objects_clicked);
+                tile_cache_limit_changed = self.show_body(
+                    ui,
+                    theme,
+                    &mut clear_local_objects_clicked,
+                    &mut server_replay_cache_change,
+                );
             });
 
         if response.close_clicked {
@@ -105,12 +112,15 @@ impl SettingsPanel {
         if clear_local_objects_clicked {
             self.confirm_clear_local_objects = true;
         }
+        if server_replay_cache_change.is_some() {
+            self.pending_server_replay_cache_enabled = server_replay_cache_change;
+        }
 
         if self.confirm_clear_local_objects {
             match (Confirmation {
                 id: "clear_local_map_objects",
                 title: "Clear locally stored objects?",
-                message: "This removes locally cached map objects from this device and the current map. Nothing is deleted from the network; shared objects can be downloaded again on the next sync.",
+                message: "This removes locally materialized map objects from this device and the current map. Nothing is deleted from the network. Static-key and transport-only history can rebuild from the server; previously consumed MLS history may require a new encrypted snapshot.",
                 confirm_label: "Clear objects",
                 destructive: true,
             })
@@ -128,6 +138,46 @@ impl SettingsPanel {
                 }
                 Some(ConfirmationResult::Cancelled) => {
                     self.confirm_clear_local_objects = false;
+                }
+                None => {}
+            }
+        }
+
+        if let Some(enabled) = self.pending_server_replay_cache_enabled {
+            let (title, message, confirm_label, destructive) = if enabled {
+                (
+                    "Enable server replay cache?",
+                    "Felrax will close after saving this setting. Open it again to resume cached server replay progress.",
+                    "Enable and close",
+                    false,
+                )
+            } else {
+                (
+                    "Disable server replay cache?",
+                    "Felrax will close after saving this setting. Open it again to fetch server history from cursor zero. The encrypted map snapshot remains available because previously consumed MLS messages cannot be decrypted twice.",
+                    "Disable and close",
+                    true,
+                )
+            };
+            match (Confirmation {
+                id: "server_replay_cache_shutdown",
+                title,
+                message,
+                confirm_label,
+                destructive,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.profile_store.edit(|profile| {
+                        profile.settings.server_replay_cache_enabled = enabled;
+                    });
+                    self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
+                    crate::request_shutdown();
+                    self.pending_server_replay_cache_enabled = None;
+                }
+                Some(ConfirmationResult::Cancelled) => {
+                    self.pending_server_replay_cache_enabled = None;
                 }
                 None => {}
             }

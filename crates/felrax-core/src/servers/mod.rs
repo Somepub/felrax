@@ -3,10 +3,10 @@ use crate::{
     profile::{FelraxServer, ProfileHandle},
 };
 use felrax_network_engine::{
-    proto::message::Envelope as TransportEnvelope,
+    proto::message::{Envelope as TransportEnvelope, envelope},
     transport::{ReplayCacheStore, TransportConfig},
 };
-use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
+use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
 use parking_lot::Mutex;
 use prost::Message as _;
 use std::{
@@ -139,6 +139,7 @@ async fn start_server(
     data_dir: Option<PathBuf>,
 ) -> anyhow::Result<ActiveServer> {
     let transport_id = transport_id(&server.id);
+    network.register_server_replay(server.id.clone());
     let outbound = network.register_transport(transport_id);
     let sink = Arc::new(ServerSink {
         id: server.id.clone(),
@@ -151,7 +152,8 @@ async fn start_server(
         )
     });
     let config = TransportConfig::new(server.normalized_endpoint())
-        .with_access_token(server.access_token.clone());
+        .with_access_token(server.access_token.clone())
+        .with_subscription_token(server.subscription_token.clone());
     let runtime = match NetworkRuntime::start_with_config(config, cache, sink).await {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -209,8 +211,9 @@ struct ServerSink {
 }
 
 impl RuntimeSink for ServerSink {
-    fn deliver(&self, envelope: TransportEnvelope, source: DeliverySource) {
-        self.network.receive_bytes(
+    fn deliver(&self, envelope: TransportEnvelope, source: DeliverySource) -> bool {
+        let response = self.network.receive_server_bytes(
+            self.id.clone(),
             &envelope.encode_to_vec(),
             match source {
                 DeliverySource::Stream => NetworkIngressSource::Stream,
@@ -218,6 +221,41 @@ impl RuntimeSink for ServerSink {
                 DeliverySource::Cache => NetworkIngressSource::Cache,
                 DeliverySource::Control => NetworkIngressSource::Control,
             },
+        );
+        TransportEnvelope::decode(response.as_slice())
+            .ok()
+            .and_then(|response| response.body)
+            .is_some_and(|body| matches!(body, envelope::Body::Ack(ack) if ack.ok))
+    }
+
+    fn history_sync_complete(&self, stats: HistorySyncStats) {
+        let diagnostics = crate::network::bus::ServerReplayDiagnostics {
+            scanned: stats.scanned,
+            total: stats.total,
+            cursor: stats.cursor,
+            cached_delivered: stats.cached_delivered,
+            replay_delivered: stats.replay_delivered,
+            filtered: stats.filtered,
+            decrypt_failed: self
+                .network
+                .server_replay_diagnostics(&self.id)
+                .map(|value| value.decrypt_failed)
+                .unwrap_or_default(),
+        };
+        self.network
+            .update_server_replay(self.id.clone(), diagnostics);
+        log::info!(
+            "Felrax server history sync complete id={} scanned={} delivered={} cached={} filtered={} decrypt_failed={} cursor={} total={}",
+            self.id,
+            stats.scanned,
+            stats
+                .cached_delivered
+                .saturating_add(stats.replay_delivered),
+            stats.cached_delivered,
+            stats.filtered,
+            diagnostics.decrypt_failed,
+            stats.cursor,
+            stats.total,
         );
     }
 

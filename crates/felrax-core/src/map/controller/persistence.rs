@@ -79,28 +79,7 @@ impl MapController {
         })
     }
 
-    fn restore_local_object(
-        &mut self,
-        map: &mut Map,
-        mut info: MapObjectInfo,
-    ) -> Result<(), MapError> {
-        let object_id = info.object_id.clone();
-        let mut callsign_refreshed = false;
-        if let MapObjectPayload::Pli(pli) = &mut info.payload {
-            let callsign = self
-                .profile
-                .read()
-                .groups
-                .entries
-                .values()
-                .find_map(|group| group.members.get(&pli.uid))
-                .map(|member| member.display_name.clone())
-                .filter(|callsign| !callsign.is_empty());
-            if let Some(callsign) = callsign {
-                callsign_refreshed = pli.callsign != callsign;
-                pli.callsign = callsign;
-            }
-        }
+    fn restore_local_object(&mut self, map: &mut Map, info: MapObjectInfo) -> Result<(), MapError> {
         let kind = match &info.payload {
             MapObjectPayload::Feature(feature) => feature_kind(feature),
             MapObjectPayload::Pli(_) => "pli",
@@ -153,9 +132,6 @@ impl MapController {
             groups
         );
         self.map_state.read().object_info.write().upsert(info);
-        if callsign_refreshed {
-            self.persist_object(&object_id);
-        }
         Ok(())
     }
 

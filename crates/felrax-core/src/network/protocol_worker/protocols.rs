@@ -132,6 +132,7 @@ pub(super) fn encode_stateless_group_envelope(
     sequence: u64,
     content: &ApplicationContent,
 ) -> anyhow::Result<Envelope> {
+    anyhow::ensure!(protocol.is_available(), "group protocol is not compiled in");
     match protocol {
         GroupProtocol::StaticGroupKey => {
             SharedKeyHandler.encode(identity, group_id, shared_key, sequence, content)

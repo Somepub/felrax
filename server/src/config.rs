@@ -15,6 +15,7 @@ pub struct ServerConfig {
     pub retention_days: u64,
     pub max_history_envelopes: u64,
     pub max_history_bytes: u64,
+    pub require_subscriptions: bool,
 }
 
 impl ServerConfig {
@@ -39,7 +40,19 @@ impl ServerConfig {
             retention_days: parse("FELRAX_RETENTION_DAYS", 30)?,
             max_history_envelopes: parse("FELRAX_MAX_HISTORY_ENVELOPES", 1_000_000)?,
             max_history_bytes: parse("FELRAX_MAX_HISTORY_BYTES", 1_073_741_824)?,
+            require_subscriptions: parse_bool("FELRAX_REQUIRE_SUBSCRIPTIONS", false)?,
         })
+    }
+}
+
+fn parse_bool(key: &str, default: bool) -> Result<bool> {
+    match std::env::var(key) {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => Ok(true),
+            "0" | "false" | "no" | "off" => Ok(false),
+            _ => Err(anyhow::anyhow!("invalid {key}: expected true or false")),
+        },
+        Err(_) => Ok(default),
     }
 }
 

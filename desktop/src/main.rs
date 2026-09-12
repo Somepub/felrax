@@ -98,15 +98,7 @@ fn felrax_data_dir() -> PathBuf {
         return PathBuf::from(root).join("Felrax");
     }
 
-    #[cfg(target_os = "macos")]
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("Felrax");
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     {
         if let Some(root) = std::env::var_os("XDG_DATA_HOME") {
             return PathBuf::from(root).join("felrax");
@@ -151,8 +143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             discovery: true,
             ipc_namespace: std::env::var("FELRAX_IPC_NAMESPACE")
                 .unwrap_or_else(|_| "default".to_owned()),
-            default_protocol: None,
-            group_protocols: felrax_core::group::GroupProtocolConfig::default(),
+            default_protocol: felrax_core::group::GroupProtocol::StaticGroupKey,
         },
     )?;
 

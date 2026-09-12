@@ -28,7 +28,7 @@ impl Groups {
         name: impl Into<String>,
         identity: &mut Identity,
     ) -> anyhow::Result<GroupId> {
-        self.add_with_protocol(name, identity, GroupProtocol::Mls)
+        self.add_with_protocol(name, identity, GroupProtocol::StaticGroupKey)
     }
 
     pub fn add_with_protocol(
@@ -37,6 +37,7 @@ impl Groups {
         identity: &mut Identity,
         protocol: GroupProtocol,
     ) -> anyhow::Result<GroupId> {
+        anyhow::ensure!(protocol.is_available(), "group protocol is not compiled in");
         let mut id = random_group_id();
         while self.is_in_group(id) {
             id = random_group_id();
@@ -74,7 +75,7 @@ impl Groups {
         name: impl Into<String>,
         identity: &Identity,
     ) -> GroupId {
-        self.add_with_id_and_protocol(id, name, identity, GroupProtocol::Mls)
+        self.add_with_id_and_protocol(id, name, identity, GroupProtocol::StaticGroupKey)
     }
 
     pub fn add_with_id_and_protocol(

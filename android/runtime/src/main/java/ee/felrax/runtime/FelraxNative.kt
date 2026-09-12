@@ -23,6 +23,5 @@ object FelraxNative {
         dataDir: String,
         activateEmbeddedTransport: Boolean,
         protocol: Int,
-        protocolMask: Int,
     ): Boolean
 }

@@ -328,6 +328,7 @@ where
             ui.ctx()
                 .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online)),
         );
+        let overall_cache_label = self.cache_usage_label(ui, None);
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
             .icon(UiIcon::Map)
@@ -363,6 +364,14 @@ where
                                 source.set(selected_source);
                             },
                         );
+                        if let Some(label) = overall_cache_label.as_deref() {
+                            ui.label(
+                                RichText::new(label)
+                                    .size(F10)
+                                    .color(theme.text_muted)
+                                    .monospace(),
+                            );
+                        }
                     });
                     ui.add_space(S10);
                     selected_online_tile = self.show_body(ui, theme, source.get());
@@ -402,21 +411,21 @@ where
         source: TileSource,
     ) -> Option<TileSelection> {
         let selected_tile_id = Id::new("tiles_panel_selected_tile");
-        let cache_label = self.cache_usage_label(ui);
-
         let selected_tile: BaseTile = ui
             .ctx()
             .data(|data| data.get_temp(selected_tile_id).unwrap_or(self.current));
 
         let selected = match source {
-            TileSource::Online => self
-                .show_online(
+            TileSource::Online => {
+                let selected_cache_label = self.cache_usage_label(ui, Some(selected_tile));
+                self.show_online(
                     ui,
                     theme,
                     self.current_local.is_none().then_some(selected_tile),
-                    cache_label.as_deref(),
+                    selected_cache_label.as_deref(),
                 )
-                .map(TileSelection::Online),
+                .map(TileSelection::Online)
+            }
             TileSource::Local => self.show_local(ui, theme).map(TileSelection::Local),
         };
 
@@ -429,27 +438,31 @@ where
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn cache_usage_label(&self, ui: &mut Ui) -> Option<String> {
+    fn cache_usage_label(&self, ui: &mut Ui, tile: Option<BaseTile>) -> Option<String> {
         let path = self.tile_cache_dir.as_ref()?;
         let now = ui.input(|input| input.time);
+        let stats_id = Id::new(("tiles_panel_cache_stats", tile));
+        let pending_id = Id::new(("tiles_panel_cache_stats_pending", tile));
         let cached = ui.ctx().data(|data| {
-            data.get_temp::<(f64, crate::map::TileCacheStats)>(Id::new("tiles_panel_cache_stats"))
+            data.get_temp::<(f64, crate::map::TileCacheStats)>(stats_id)
         });
         let pending = ui.ctx().data(|data| {
-            data.get_temp::<bool>(Id::new("tiles_panel_cache_stats_pending"))
+            data.get_temp::<bool>(pending_id)
                 .unwrap_or(false)
         });
         if cached.is_none_or(|(at, _)| now - at > 2.0) && !pending {
             let path = path.clone();
             let ctx = ui.ctx().clone();
             ctx.data_mut(|data| {
-                data.insert_temp(Id::new("tiles_panel_cache_stats_pending"), true);
+                data.insert_temp(pending_id, true);
             });
             std::thread::spawn(move || {
-                let stats = crate::map::tile_cache_stats(&path);
+                let stats = tile
+                    .map(|tile| crate::map::tile_cache_stats_for_tile(&path, tile))
+                    .unwrap_or_else(|| crate::map::tile_cache_stats(&path));
                 ctx.data_mut(|data| {
-                    data.insert_temp(Id::new("tiles_panel_cache_stats"), (now, stats));
-                    data.insert_temp(Id::new("tiles_panel_cache_stats_pending"), false);
+                    data.insert_temp(stats_id, (now, stats));
+                    data.insert_temp(pending_id, false);
                 });
                 ctx.request_repaint();
             });
@@ -466,7 +479,7 @@ where
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn cache_usage_label(&self, _ui: &mut Ui) -> Option<String> {
+    fn cache_usage_label(&self, _ui: &mut Ui, _tile: Option<BaseTile>) -> Option<String> {
         let _ = &self.tile_cache_dir;
         None
     }

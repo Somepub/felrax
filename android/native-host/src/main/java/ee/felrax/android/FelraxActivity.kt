@@ -554,7 +554,7 @@ open class FelraxActivity : NativeActivity() {
                     applicationContext,
                     FelraxConfig(
                         transport = createTransport(serverUrl),
-                        defaultProtocol = FelraxGroupProtocol.MLS,
+                        defaultProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY,
                     ),
                 ).also { it.startLocation() }
             }

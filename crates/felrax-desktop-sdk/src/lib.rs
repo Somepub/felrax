@@ -4,7 +4,7 @@ mod rest_transport;
 mod runtime;
 mod transport;
 
-pub use felrax_core::group::{GroupProtocol, GroupProtocolConfig};
+pub use felrax_core::group::GroupProtocol;
 pub use plugin_sdk::{
     Client, FELRAX_ERR, FELRAX_ERR_DECODE, FELRAX_ERR_INVALID_ARGUMENT, FELRAX_ERR_PANIC,
     FELRAX_NO_MSG, FELRAX_OK, PluginSessionClient,

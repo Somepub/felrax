@@ -38,20 +38,21 @@ impl Clone for Callback {
 }
 
 impl Callback {
-    fn call_inbound(&self, bytes: Vec<u8>, source: DeliverySource) {
+    fn call_inbound(&self, bytes: Vec<u8>, source: DeliverySource) -> bool {
         let Ok(mut env) = self.vm.attach_current_thread_as_daemon() else {
-            return;
+            return false;
         };
         let Ok(value) = env.byte_array_from_slice(&bytes) else {
-            return;
+            return false;
         };
         let value = JObject::from(value);
-        let _ = env.call_method(
+        env.call_method(
             self.object.as_obj(),
             "onInbound",
             "([BI)V",
             &[JValue::Object(&value), JValue::Int(source as i32)],
-        );
+        )
+        .is_ok()
     }
 
     fn call_generation(&self, method: &str, generation: u64) {
@@ -68,8 +69,8 @@ impl Callback {
 }
 
 impl RuntimeSink for Callback {
-    fn deliver(&self, envelope: Envelope, source: DeliverySource) {
-        self.call_inbound(envelope.encode_to_vec(), source);
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) -> bool {
+        self.call_inbound(envelope.encode_to_vec(), source)
     }
 
     fn stream_connected(&self, generation: u64) {

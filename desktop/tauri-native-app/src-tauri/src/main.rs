@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .window("main")
                 .top_inset(64.0)
                 .gps(true)
-                .group_protocol(GroupProtocol::Mls)
+                .default_protocol(GroupProtocol::StaticGroupKey)
                 .rest_transport(endpoint);
             if let Some(data_dir) = std::env::var_os("FELRAX_DATA_DIR") {
                 plugin = plugin.data_dir(data_dir);
