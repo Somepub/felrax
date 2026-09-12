@@ -8,6 +8,8 @@ fn spawn_task(future: impl std::future::Future<Output = ()> + 'static) {
     wasm_bindgen_futures::spawn_local(future);
 }
 
+const PENDING_LIVE_CAPACITY: usize = 8_192;
+
 #[cfg(not(target_arch = "wasm32"))]
 async fn wait_history_retry() {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -28,6 +30,17 @@ pub trait RuntimeSink: Send + Sync + 'static {
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
     fn history_sync_complete(&self, _stats: HistorySyncStats) {}
+    fn deliver_batch(
+        &self,
+        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
+        source: DeliverySource,
+    ) -> bool {
+        let mut accepted = true;
+        for envelope in envelopes {
+            accepted &= self.deliver(envelope, source);
+        }
+        accepted
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -40,6 +53,17 @@ pub trait RuntimeSink: 'static {
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
     fn history_sync_complete(&self, _stats: HistorySyncStats) {}
+    fn deliver_batch(
+        &self,
+        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
+        source: DeliverySource,
+    ) -> bool {
+        let mut accepted = true;
+        for envelope in envelopes {
+            accepted &= self.deliver(envelope, source);
+        }
+        accepted
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -97,7 +121,7 @@ mod native_runtime {
         HistoryComplete {
             host_generation: u64,
             stream_generation: u64,
-            result: Result<transport::HistorySync, String>,
+            result: Result<transport::HistoryBatchSync, String>,
         },
         HistoryRetry {
             host_generation: u64,
@@ -120,6 +144,7 @@ mod native_runtime {
         history_syncing: bool,
         history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
+        live_overflowed: bool,
         replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
     }
 
@@ -170,6 +195,7 @@ mod native_runtime {
                     history_syncing: false,
                     history_retry_pending: false,
                     pending_live: VecDeque::new(),
+                    live_overflowed: false,
                     replay_cache: cache,
                 };
                 while let Some(command) = receiver.recv().await {
@@ -195,11 +221,22 @@ mod native_runtime {
                                 state.history_syncing = false;
                                 state.history_retry_pending = false;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
                             if state.history_syncing || state.history_retry_pending {
+                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+                                    if !state.live_overflowed {
+                                        log::warn!(
+                                            "network live backlog reached {}; replaying history before releasing live traffic",
+                                            super::PENDING_LIVE_CAPACITY
+                                        );
+                                    }
+                                    state.pending_live.pop_front();
+                                    state.live_overflowed = true;
+                                }
                                 state.pending_live.push_back(envelope);
                             } else {
                                 sink.deliver(envelope, DeliverySource::Stream);
@@ -222,6 +259,7 @@ mod native_runtime {
                                 state.history_retry_pending = false;
                                 state.synced = None;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                             sink.stream_disconnected(generation);
                         }
@@ -263,26 +301,17 @@ mod native_runtime {
                             }
                             match result {
                                 Ok(sync) => {
-                                    let cached_delivered = sync.cached_replay.len() as u64;
-                                    let replay_delivered = sync.replay.len() as u64;
                                     let stats = HistorySyncStats {
                                         scanned: sync.scanned as u64,
                                         total: sync.total,
                                         cursor: sync.cache.cursor,
-                                        cached_delivered,
-                                        replay_delivered,
+                                        cached_delivered: sync.cached_delivered,
+                                        replay_delivered: sync.replay_delivered,
                                         filtered: (sync.scanned as u64)
-                                            .saturating_sub(cached_delivered)
-                                            .saturating_sub(replay_delivered),
+                                            .saturating_sub(sync.cached_delivered)
+                                            .saturating_sub(sync.replay_delivered),
                                     };
-                                    let mut accepted = true;
-                                    for envelope in sync.cached_replay {
-                                        accepted &= sink.deliver(envelope, DeliverySource::Cache);
-                                    }
-                                    for envelope in sync.replay {
-                                        accepted &= sink.deliver(envelope, DeliverySource::History);
-                                    }
-                                    accepted &= sink.deliver(
+                                    let accepted = sink.deliver(
                                         replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
@@ -334,7 +363,22 @@ mod native_runtime {
                                 }
                             }
                             state.history_syncing = false;
-                            flush_live(&mut state, &sink);
+                            if state.live_overflowed {
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                                state.history_retry_pending = true;
+                                state.synced = None;
+                                let retry_commands = actor_commands.clone();
+                                spawn_task(async move {
+                                    wait_history_retry().await;
+                                    let _ = retry_commands.send(Command::HistoryRetry {
+                                        host_generation,
+                                        stream_generation,
+                                    });
+                                });
+                            } else {
+                                flush_live(&mut state, &sink);
+                            }
                         }
                         Command::HistoryProgress {
                             host_generation,
@@ -400,19 +444,33 @@ mod native_runtime {
         let host_generation = state.host_generation;
         let stream_generation = state.stream_generation;
         let _ = cache_store;
+        let batch_sink = sink.clone();
         spawn_task(async move {
             let progress_commands = commands.clone();
-            let result =
-                transport::sync_history_with_config(&config, cached, move |scanned, total| {
+            let result = transport::sync_history_streaming_with_config(
+                &config,
+                cached,
+                move |scanned, total| {
                     let _ = progress_commands.send(Command::HistoryProgress {
                         host_generation,
                         stream_generation,
                         scanned,
                         total,
                     });
-                })
-                .await
-                .map_err(|error| format!("{error:#}"));
+                },
+                move |envelopes, cached| {
+                    batch_sink.deliver_batch(
+                        envelopes,
+                        if cached {
+                            DeliverySource::Cache
+                        } else {
+                            DeliverySource::History
+                        },
+                    )
+                },
+            )
+            .await
+            .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
                 host_generation,
                 stream_generation,
@@ -471,7 +529,7 @@ mod wasm_runtime {
         HistoryComplete {
             host_generation: u64,
             stream_generation: u64,
-            result: Result<transport::HistorySync, String>,
+            result: Result<transport::HistoryBatchSync, String>,
         },
         HistoryRetry {
             host_generation: u64,
@@ -494,6 +552,7 @@ mod wasm_runtime {
         history_syncing: bool,
         history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
+        live_overflowed: bool,
         replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
     }
 
@@ -516,6 +575,7 @@ mod wasm_runtime {
                     history_syncing: false,
                     history_retry_pending: false,
                     pending_live: VecDeque::new(),
+                    live_overflowed: false,
                     replay_cache: cache,
                 };
                 while let Some(command) = receiver.recv().await {
@@ -541,11 +601,22 @@ mod wasm_runtime {
                                 state.history_syncing = false;
                                 state.history_retry_pending = false;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
                             if state.history_syncing || state.history_retry_pending {
+                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+                                    if !state.live_overflowed {
+                                        log::warn!(
+                                            "network live backlog reached {}; replaying history before releasing live traffic",
+                                            super::PENDING_LIVE_CAPACITY
+                                        );
+                                    }
+                                    state.pending_live.pop_front();
+                                    state.live_overflowed = true;
+                                }
                                 state.pending_live.push_back(envelope);
                             } else {
                                 sink.deliver(envelope, DeliverySource::Stream);
@@ -568,6 +639,7 @@ mod wasm_runtime {
                                 state.history_retry_pending = false;
                                 state.synced = None;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                             sink.stream_disconnected(generation);
                         }
@@ -609,26 +681,17 @@ mod wasm_runtime {
                             }
                             match result {
                                 Ok(sync) => {
-                                    let cached_delivered = sync.cached_replay.len() as u64;
-                                    let replay_delivered = sync.replay.len() as u64;
                                     let stats = HistorySyncStats {
                                         scanned: sync.scanned as u64,
                                         total: sync.total,
                                         cursor: sync.cache.cursor,
-                                        cached_delivered,
-                                        replay_delivered,
+                                        cached_delivered: sync.cached_delivered,
+                                        replay_delivered: sync.replay_delivered,
                                         filtered: (sync.scanned as u64)
-                                            .saturating_sub(cached_delivered)
-                                            .saturating_sub(replay_delivered),
+                                            .saturating_sub(sync.cached_delivered)
+                                            .saturating_sub(sync.replay_delivered),
                                     };
-                                    let mut accepted = true;
-                                    for envelope in sync.cached_replay {
-                                        accepted &= sink.deliver(envelope, DeliverySource::Cache);
-                                    }
-                                    for envelope in sync.replay {
-                                        accepted &= sink.deliver(envelope, DeliverySource::History);
-                                    }
-                                    accepted &= sink.deliver(
+                                    let accepted = sink.deliver(
                                         replay_status(false, sync.scanned, sync.total),
                                         DeliverySource::Control,
                                     );
@@ -680,7 +743,22 @@ mod wasm_runtime {
                                 }
                             }
                             state.history_syncing = false;
-                            flush_live(&mut state, &sink);
+                            if state.live_overflowed {
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                                state.history_retry_pending = true;
+                                state.synced = None;
+                                let retry_commands = actor_commands.clone();
+                                spawn_task(async move {
+                                    wait_history_retry().await;
+                                    let _ = retry_commands.send(Command::HistoryRetry {
+                                        host_generation,
+                                        stream_generation,
+                                    });
+                                });
+                            } else {
+                                flush_live(&mut state, &sink);
+                            }
                         }
                         Command::HistoryProgress {
                             host_generation,
@@ -760,16 +838,31 @@ mod wasm_runtime {
         let stream_generation = state.stream_generation;
         let _ = cache_store;
         let transport = transport.clone();
+        let batch_sink = sink.clone();
         spawn_task(async move {
             let progress_commands = commands.clone();
-            let result = transport::sync_history(&transport, cached, move |scanned, total| {
-                let _ = progress_commands.send(Command::HistoryProgress {
-                    host_generation,
-                    stream_generation,
-                    scanned,
-                    total,
-                });
-            })
+            let result = transport::sync_history_streaming(
+                &transport,
+                cached,
+                move |scanned, total| {
+                    let _ = progress_commands.send(Command::HistoryProgress {
+                        host_generation,
+                        stream_generation,
+                        scanned,
+                        total,
+                    });
+                },
+                move |envelopes, cached| {
+                    batch_sink.deliver_batch(
+                        envelopes,
+                        if cached {
+                            DeliverySource::Cache
+                        } else {
+                            DeliverySource::History
+                        },
+                    )
+                },
+            )
             .await
             .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
