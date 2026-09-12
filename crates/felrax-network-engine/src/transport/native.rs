@@ -59,6 +59,14 @@ pub struct HistorySync {
     pub total: u64,
 }
 
+pub struct HistoryBatchSync {
+    pub cached_delivered: u64,
+    pub replay_delivered: u64,
+    pub cache: ReplayCache,
+    pub scanned: usize,
+    pub total: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ReplayCacheStore {
     path: PathBuf,
@@ -291,6 +299,144 @@ where
     })
 }
 
+pub async fn sync_history_streaming_with_config<F, P>(
+    config: &TransportConfig,
+    cached: Option<ReplayCache>,
+    mut on_progress: P,
+    mut on_batch: F,
+) -> Result<HistoryBatchSync>
+where
+    F: FnMut(Vec<Envelope>, bool) -> bool + Send,
+    P: FnMut(usize, u64) + Send,
+{
+    let channel = configured_endpoint(config.endpoint.clone())?
+        .connect()
+        .await
+        .context("failed to connect for fetch")?;
+    let mut client = FelraxBusClient::new(channel);
+
+    if let Some(cache) = cached {
+        let cached_replay = compact_discovery(cache.snapshot.clone());
+        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
+        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
+        if first.store_id == cache.store_id {
+            let cached_delivered = cached_replay.len() as u64;
+            if !cached_replay.is_empty() && !on_batch(cached_replay, true) {
+                return Err(anyhow::anyhow!("history delivery rejected cached replay"));
+            }
+            let mut replay_seen = HashSet::new();
+            let mut replay_delivered: u64 = 0;
+            let mut scanned = 0;
+            let mut after = cache.cursor;
+            let high_watermark = first.high_watermark;
+            let total = high_watermark.saturating_sub(cache.cursor);
+            let mut page = first;
+            loop {
+                scanned += page.items.len();
+                on_progress(scanned, total);
+                let mut batch = Vec::new();
+                for envelope in history_replay(&page) {
+                    if is_discovery(&envelope) {
+                        discovery_snapshot.push(envelope.clone());
+                    }
+                    if remember_replay(&mut replay_seen, &envelope) {
+                        batch.push(envelope);
+                    }
+                }
+                let delivered = batch.len() as u64;
+                if delivered > 0 && !on_batch(batch, false) {
+                    return Err(anyhow::anyhow!("history delivery rejected replay batch"));
+                }
+                replay_delivered = replay_delivered.saturating_add(delivered);
+                let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+                if page.has_more && next_after == after {
+                    return Err(anyhow::anyhow!(
+                        "history fetch made no cursor progress at {}",
+                        after
+                    ));
+                }
+                after = next_after;
+                if !page.has_more {
+                    return Ok(HistoryBatchSync {
+                        cached_delivered,
+                        replay_delivered,
+                        cache: ReplayCache {
+                            store_id: page.store_id,
+                            cursor: high_watermark,
+                            snapshot: discovery_snapshot.into_vec(),
+                            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                        },
+                        scanned,
+                        total,
+                    });
+                }
+                page = fetch_page(
+                    &mut client,
+                    config,
+                    after,
+                    high_watermark.saturating_add(1),
+                    false,
+                )
+                .await?;
+            }
+        }
+        log::info!("server store changed; rebuilding replay cache");
+    }
+
+    let mut after = 0;
+    let mut scanned = 0;
+    let mut store_id = String::new();
+    let mut high_watermark = 0;
+    let mut discovery_snapshot = DiscoverySnapshot::default();
+    let mut replay_seen = HashSet::new();
+    let mut replay_delivered: u64 = 0;
+    loop {
+        let page = fetch_page(&mut client, config, after, 0, false).await?;
+        if store_id.is_empty() {
+            store_id = page.store_id.clone();
+            high_watermark = page.high_watermark;
+        }
+        scanned += page.items.len();
+        on_progress(scanned, high_watermark);
+        let mut batch = Vec::new();
+        for envelope in history_replay(&page) {
+            if is_discovery(&envelope) {
+                discovery_snapshot.push(envelope.clone());
+            }
+            if remember_replay(&mut replay_seen, &envelope) {
+                batch.push(envelope);
+            }
+        }
+        let delivered = batch.len() as u64;
+        if delivered > 0 && !on_batch(batch, false) {
+            return Err(anyhow::anyhow!("history delivery rejected replay batch"));
+        }
+        replay_delivered = replay_delivered.saturating_add(delivered);
+        let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+        if page.has_more && next_after == after {
+            return Err(anyhow::anyhow!(
+                "history fetch made no cursor progress at {}",
+                after
+            ));
+        }
+        after = next_after;
+        if !page.has_more {
+            return Ok(HistoryBatchSync {
+                cached_delivered: 0,
+                replay_delivered,
+                cache: ReplayCache {
+                    store_id,
+                    cursor: high_watermark,
+                    snapshot: discovery_snapshot.into_vec(),
+                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                },
+                scanned,
+                total: high_watermark,
+            });
+        }
+    }
+}
+
 fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
     page.items.iter().filter_map(|item| {
         item.envelope
@@ -307,6 +453,13 @@ fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
                 _ => false,
             })
     })
+}
+
+fn remember_replay(seen: &mut HashSet<Vec<u8>>, envelope: &Envelope) -> bool {
+    if envelope.transport_uid.is_empty() {
+        return true;
+    }
+    seen.insert(envelope.transport_uid.clone())
 }
 
 fn is_discovery(envelope: &Envelope) -> bool {
