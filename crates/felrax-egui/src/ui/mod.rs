@@ -18,6 +18,6 @@ mod widgets;
 #[cfg(not(target_arch = "wasm32"))]
 pub use panels::CameraFeedPanel;
 
-pub use app::{FelraxUi, STORAGE_KEY};
+pub use app::FelraxUi;
 pub use platform::margin::get_main_frame;
 pub use state::{UiState, UiStateHandle};

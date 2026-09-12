@@ -4,13 +4,12 @@ mod tak;
 use self::tak::plugins_servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::{
-    storage::AppStorage,
     ui::{
         components::{
             ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
             EmptyStateContent, PanelShell, UiIcon, UiTheme,
         },
-        state::UiStateHandle,
+        state::{UiSessionState, UiStateHandle},
         toast::{Toast, Toasts},
         widgets::{Confirmation, ConfirmationResult},
     },
@@ -100,7 +99,7 @@ impl PluginsPanel {
         }
     }
 
-    pub fn refresh_development(&mut self, storage: &mut AppStorage) {
+    pub fn refresh_development(&mut self, storage: &mut UiSessionState) {
         let plugins = PluginManager::discover();
         for plugin in plugins.iter().filter(|plugin| plugin.development) {
             let first_seen = self.known_plugin_ids.insert(plugin.id.clone());
@@ -128,7 +127,7 @@ impl PluginsPanel {
         self.plugins = plugins;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, storage: &mut AppStorage, toasts: &mut Toasts) {
+    pub fn show(&mut self, ui: &mut Ui, storage: &mut UiSessionState, toasts: &mut Toasts) {
         if !self.menu_state.read().show_plugins_selection {
             return;
         }

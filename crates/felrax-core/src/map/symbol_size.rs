@@ -5,6 +5,7 @@ use galileo::Map;
 pub enum MapSymbolSize {
     GpsMarker,
     PliMarker,
+    PliChatBadge,
     PliLabel,
     PliLabelOutline,
     FeatureDot,
@@ -21,6 +22,7 @@ impl MapSymbolSize {
             match self {
                 Self::GpsMarker => 24.0,
                 Self::PliMarker => 24.0,
+                Self::PliChatBadge => 28.0,
                 Self::PliLabel => 24.0,
                 Self::PliLabelOutline => 4.8,
                 Self::FeatureDot => 0.5,
@@ -34,6 +36,7 @@ impl MapSymbolSize {
             match self {
                 Self::GpsMarker => 10.0,
                 Self::PliMarker => 10.0,
+                Self::PliChatBadge => 25.0,
                 Self::PliLabel => 12.0,
                 Self::PliLabelOutline => 1.5,
                 Self::FeatureDot => 8.0,
@@ -47,7 +50,20 @@ impl MapSymbolSize {
     }
 
     pub fn physical_pixels(self, map: &Map) -> f32 {
-        self.points() * map.view().dpi_scale_factor().max(1.0)
+        let platform_scale = match self {
+            Self::PliChatBadge => {
+                #[cfg(target_os = "android")]
+                {
+                    4.0
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    2.0
+                }
+            }
+            _ => 1.0,
+        };
+        self.points() * platform_scale * map.view().dpi_scale_factor().max(1.0)
     }
 
     pub fn raster_scale(self, map: &Map) -> f32 {

@@ -218,12 +218,10 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
-    let persistence_file = data_dir.join("felrax.ron");
-
     let mut native_options = eframe::NativeOptions::default();
     native_options.android_app = Some(app.clone());
-    native_options.persist_window = true;
-    native_options.persistence_path = Some(persistence_file);
+    native_options.persist_window = false;
+    native_options.persistence_path = None;
 
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {

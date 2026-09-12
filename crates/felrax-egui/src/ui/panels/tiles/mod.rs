@@ -133,150 +133,6 @@ const ONLINE_TILES: &[OnlineTile] = &[
         description: "Hybrid imagery via quadkey",
         attribution: "Bing / Microsoft",
     },
-    OnlineTile {
-        tile: BaseTile::EsriClarity,
-        label: "Esri Clarity",
-        description: "World imagery clarity",
-        attribution: "Esri / ArcGIS",
-    },
-    OnlineTile {
-        tile: BaseTile::EsriNatGeoWorld,
-        label: "Esri NatGeo",
-        description: "National Geographic world map",
-        attribution: "Esri / ArcGIS",
-    },
-    OnlineTile {
-        tile: BaseTile::EsriUsaTopoMaps,
-        label: "Esri USA Topo",
-        description: "USA topographic map",
-        attribution: "Esri / ArcGIS",
-    },
-    OnlineTile {
-        tile: BaseTile::EsriWorldTopo,
-        label: "Esri World Topo",
-        description: "World topographic map",
-        attribution: "Esri / ArcGIS",
-    },
-    OnlineTile {
-        tile: BaseTile::UsgsBasemap,
-        label: "USGS Topo",
-        description: "USGS topo basemap",
-        attribution: "USGS / National Map",
-    },
-    OnlineTile {
-        tile: BaseTile::UsgsImageryOnly,
-        label: "USGS Imagery",
-        description: "USGS imagery only",
-        attribution: "USGS / National Map",
-    },
-    OnlineTile {
-        tile: BaseTile::UsgsImageryTopo,
-        label: "USGS Img Topo",
-        description: "USGS imagery with topo",
-        attribution: "USGS / National Map",
-    },
-    OnlineTile {
-        tile: BaseTile::UsgsShadedRelief,
-        label: "USGS Relief",
-        description: "USGS shaded relief",
-        attribution: "USGS / National Map",
-    },
-    OnlineTile {
-        tile: BaseTile::NaipUsdaConusPrime,
-        label: "NAIP USDA",
-        description: "USDA CONUS aerial imagery",
-        attribution: "USDA NAIP",
-    },
-    OnlineTile {
-        tile: BaseTile::OpenTopoMap,
-        label: "OpenTopoMap",
-        description: "Open topographic tiles",
-        attribution: "OpenTopoMap / OSM",
-    },
-    OnlineTile {
-        tile: BaseTile::MtbMapCzEurope,
-        label: "MTBMap.cz",
-        description: "MTB map Europe",
-        attribution: "MTBMap.cz / OSM",
-    },
-    OnlineTile {
-        tile: BaseTile::MichelinOsm,
-        label: "Michelin OSM",
-        description: "Michelin-style OSM map",
-        attribution: "ViaMichelin / OSM",
-    },
-    OnlineTile {
-        tile: BaseTile::CycleOsm,
-        label: "CycleOSM",
-        description: "Cycling-focused OSM map",
-        attribution: "CycleOSM / OSM",
-    },
-    OnlineTile {
-        tile: BaseTile::OpenSeaMapBaseChart,
-        label: "SeaMap Base",
-        description: "OpenSeaMap base chart",
-        attribution: "OpenSeaMap / OSM",
-    },
-    OnlineTile {
-        tile: BaseTile::OpenSeaMapSeamarks,
-        label: "Seamarks",
-        description: "OpenSeaMap seamark overlay",
-        attribution: "OpenSeaMap / OSM",
-    },
-    OnlineTile {
-        tile: BaseTile::PolandOrtofotoStd,
-        label: "PL Ortofoto",
-        description: "Poland WMTS ortho imagery",
-        attribution: "Geoportal Poland",
-    },
-    OnlineTile {
-        tile: BaseTile::BasemapDeRasterFarbe,
-        label: "basemap.de Color",
-        description: "German raster color map",
-        attribution: "basemap.de",
-    },
-    OnlineTile {
-        tile: BaseTile::BasemapDeRasterGrau,
-        label: "basemap.de Gray",
-        description: "German raster gray map",
-        attribution: "basemap.de",
-    },
-    OnlineTile {
-        tile: BaseTile::CanadaTransportation,
-        label: "Canada Transport",
-        description: "Canada transportation WMS",
-        attribution: "Natural Resources Canada",
-    },
-    OnlineTile {
-        tile: BaseTile::CanadaToporama,
-        label: "Canada Toporama",
-        description: "Canada topographic WMS",
-        attribution: "Natural Resources Canada",
-    },
-    OnlineTile {
-        tile: BaseTile::GrgGoogleRoadOnlyOverlay,
-        label: "GRG Road Overlay",
-        description: "Google road-only overlay",
-        attribution: "Google tiles",
-    },
-    OnlineTile {
-        tile: BaseTile::GrgGoogleTerrainShadingOverlay,
-        label: "GRG Terrain Shade",
-        description: "Google terrain shading overlay",
-        attribution: "Google terrain",
-    },
-    OnlineTile {
-        tile: BaseTile::GrgWaymarkedTrailsCycleRoutesOverlay,
-        label: "GRG Cycle Routes",
-        description: "Waymarked cycle route overlay",
-        attribution: "Waymarked Trails / OSM",
-    },
-    OnlineTile {
-        tile: BaseTile::FemaNfhlFloodHazardZones,
-        label: "FEMA Flood",
-        description: "NFHL flood hazard WMS overlay",
-        attribution: "FEMA NFHL",
-    },
 ];
 
 enum TileSelection {
@@ -350,6 +206,14 @@ where
                 },
                 |ui, theme| {
                     ui.horizontal(|ui| {
+                        if let Some(label) = overall_cache_label.as_deref() {
+                            ui.label(
+                                RichText::new(label)
+                                    .size(F10)
+                                    .color(theme.text_muted)
+                                    .monospace(),
+                            );
+                        }
                         ui.with_layout(
                             eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                             |ui| {
@@ -364,14 +228,6 @@ where
                                 source.set(selected_source);
                             },
                         );
-                        if let Some(label) = overall_cache_label.as_deref() {
-                            ui.label(
-                                RichText::new(label)
-                                    .size(F10)
-                                    .color(theme.text_muted)
-                                    .monospace(),
-                            );
-                        }
                     });
                     ui.add_space(S10);
                     selected_online_tile = self.show_body(ui, theme, source.get());
@@ -443,13 +299,12 @@ where
         let now = ui.input(|input| input.time);
         let stats_id = Id::new(("tiles_panel_cache_stats", tile));
         let pending_id = Id::new(("tiles_panel_cache_stats_pending", tile));
-        let cached = ui.ctx().data(|data| {
-            data.get_temp::<(f64, crate::map::TileCacheStats)>(stats_id)
-        });
-        let pending = ui.ctx().data(|data| {
-            data.get_temp::<bool>(pending_id)
-                .unwrap_or(false)
-        });
+        let cached = ui
+            .ctx()
+            .data(|data| data.get_temp::<(f64, crate::map::TileCacheStats)>(stats_id));
+        let pending = ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(pending_id).unwrap_or(false));
         if cached.is_none_or(|(at, _)| now - at > 2.0) && !pending {
             let path = path.clone();
             let ctx = ui.ctx().clone();
@@ -514,7 +369,7 @@ where
         let adding_id = Id::new("tiles_panel_adding");
 
         let mut local_tiles: Vec<LocalTileSource> = ui.ctx().data_mut(|data| {
-            data.get_persisted(local_tiles_id)
+            data.get_temp(local_tiles_id)
                 .unwrap_or_else(default_local_tiles)
         });
 
@@ -537,9 +392,8 @@ where
                 LocalTileAction::Select => {
                     active_local = Some(tile.id.clone());
                     selected_source = Some(tile.clone());
-                    ui.ctx().data_mut(|data| {
-                        data.insert_persisted(active_local_id, active_local.clone())
-                    });
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(active_local_id, active_local.clone()));
                 }
                 LocalTileAction::Remove => remove_id = Some(tile.id.clone()),
                 LocalTileAction::None => {}
@@ -553,11 +407,11 @@ where
             if active_local.as_deref() == Some(id.as_str()) {
                 active_local = None;
                 ui.ctx()
-                    .data_mut(|data| data.insert_persisted(active_local_id, active_local));
+                    .data_mut(|data| data.insert_temp(active_local_id, active_local));
             }
 
             ui.ctx()
-                .data_mut(|data| data.insert_persisted(local_tiles_id, local_tiles.clone()));
+                .data_mut(|data| data.insert_temp(local_tiles_id, local_tiles.clone()));
         }
 
         if adding {
@@ -588,4 +442,18 @@ where
 
         selected_source
     }
+}
+
+fn tile_card_width(ui: &Ui) -> f32 {
+    let available = ui.available_rect_before_wrap();
+    let scroll = &ui.style().spacing.scroll;
+    let scrollbar_space = if scroll.floating {
+        scroll.bar_width + scroll.bar_inner_margin
+    } else {
+        2.0
+    };
+    let visible_right = available.right().min(ui.clip_rect().right()) - scrollbar_space;
+    (visible_right - available.left())
+        .max(1.0)
+        .min(available.width())
 }

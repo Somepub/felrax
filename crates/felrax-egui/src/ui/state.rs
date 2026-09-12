@@ -1,5 +1,48 @@
 use parking_lot::RwLock;
+use std::collections::HashSet;
 use std::sync::Arc;
+
+pub(crate) struct UiSessionState {
+    pub enabled_plugins: HashSet<String>,
+    pub disabled_plugins: HashSet<String>,
+    pub deleted_feature_uids: HashSet<String>,
+    pub settings_open_sections: u8,
+}
+
+impl Default for UiSessionState {
+    fn default() -> Self {
+        Self {
+            enabled_plugins: HashSet::new(),
+            disabled_plugins: HashSet::new(),
+            deleted_feature_uids: HashSet::new(),
+            settings_open_sections: 0b0000_0011,
+        }
+    }
+}
+
+impl UiSessionState {
+    pub fn is_plugin_enabled(&self, id: &str) -> bool {
+        self.enabled_plugins.contains(id)
+    }
+
+    pub fn enable_plugin(&mut self, id: String) {
+        self.disabled_plugins.remove(&id);
+        self.enabled_plugins.insert(id);
+    }
+
+    pub fn disable_plugin(&mut self, id: &str) {
+        self.enabled_plugins.remove(id);
+        self.disabled_plugins.insert(id.to_owned());
+    }
+
+    pub fn disabled_plugin_ids(&self) -> Vec<String> {
+        self.disabled_plugins.iter().cloned().collect()
+    }
+
+    pub fn plugin_has_saved_choice(&self, id: &str) -> bool {
+        self.enabled_plugins.contains(id) || self.disabled_plugins.contains(id)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Panel {

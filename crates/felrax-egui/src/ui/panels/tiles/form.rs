@@ -151,11 +151,11 @@ pub(super) fn add_local_form(
                     });
 
                     ui.ctx().data_mut(|data| {
-                        data.insert_persisted(local_tiles_id, local_tiles.clone())
+                        data.insert_temp(local_tiles_id, local_tiles.clone())
                     });
 
                     ui.ctx()
-                        .data_mut(|data| data.insert_persisted(active_local_id, Some(id)));
+                        .data_mut(|data| data.insert_temp(active_local_id, Some(id)));
 
                     ui.ctx().data_mut(|data| {
                         data.remove::<String>(name_id);

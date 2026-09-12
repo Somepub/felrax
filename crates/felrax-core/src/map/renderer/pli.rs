@@ -54,9 +54,10 @@ impl PliRenderer {
         }
 
         let size_px = MapSymbolSize::PliMarker.physical_pixels(map);
+        let chat_size_px = MapSymbolSize::PliChatBadge.physical_pixels(map);
         let label_size_px = MapSymbolSize::PliLabel.physical_pixels(map);
         let label_outline_px = MapSymbolSize::PliLabelOutline.physical_pixels(map);
-        let symbol = PliArrowSymbol::new(size_px, label_size_px, label_outline_px);
+        let symbol = PliArrowSymbol::new(size_px, chat_size_px, label_size_px, label_outline_px);
 
         let layer = layers.ensure_pli_layer(map, symbol);
 

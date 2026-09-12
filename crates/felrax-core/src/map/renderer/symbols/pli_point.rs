@@ -1,5 +1,5 @@
 use crate::map::renderer::pli::PliRenderFeature;
-use crate::map::renderer::rasterize_phosphor_icon;
+use crate::map::renderer::rasterize_phosphor_badge;
 use crate::text::usvg_fontdb;
 use galileo::Color;
 use galileo::decoded_image::DecodedImage;
@@ -32,7 +32,12 @@ pub struct PliArrowSymbol {
 }
 
 impl PliArrowSymbol {
-    pub fn new(symbol_size_px: f32, label_size_px: f32, label_outline_px: f32) -> Self {
+    pub fn new(
+        symbol_size_px: f32,
+        chat_size_px: f32,
+        label_size_px: f32,
+        label_outline_px: f32,
+    ) -> Self {
         // Not sure if good idea to leak each contour that is constructed
         let contour = Box::leak(Box::new(pli_arrow_contour()));
         // Same here
@@ -50,10 +55,9 @@ impl PliArrowSymbol {
             label_size_px,
             label_outline_px,
             label_cache: Mutex::new(HashMap::new()),
-            chat_image: rasterize_phosphor_icon(
+            chat_image: rasterize_phosphor_badge(
                 "chat-circle-text",
-                Color::rgba(255, 255, 255, 255),
-                (symbol_size_px * 3.0).ceil() as u32,
+                chat_size_px.ceil().max(1.0) as u32,
             ),
         }
     }
@@ -113,12 +117,18 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             let Some(chat_image) = &self.chat_image else {
                 return;
             };
+            let chat_size = chat_image.size();
+            let badge_size = chat_size.width().max(chat_size.height()) as f32;
+            let offset = (self.symbol_size_px + badge_size) * 0.5 + 8.0;
             bundle.add_marker(
                 p,
                 &MarkerStyle::Image {
                     image: chat_image.clone(),
-                    anchor: Vector2::new(0.1, 0.95),
-                    size: Some(chat_image.size()),
+                    anchor: Vector2::new(
+                        0.5 - offset / chat_size.width() as f32,
+                        0.5 + offset / chat_size.height() as f32,
+                    ),
+                    size: Some(chat_size),
                 },
             );
         }
