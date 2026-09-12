@@ -44,6 +44,7 @@ pub struct ProfileStore {
     backend: ProfileStoreBackend,
     profile: ProfileHandle,
     sequence: Mutex<SequenceState>,
+    save_lock: Mutex<()>,
     hosted_command_tx: Mutex<Option<crossbeam_channel::Sender<PluginCommand>>>,
     hosted_ready: AtomicBool,
 }
@@ -131,6 +132,7 @@ impl ProfileStore {
             },
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
+            save_lock: Mutex::new(()),
             hosted_command_tx: Mutex::new(None),
             hosted_ready: AtomicBool::new(false),
         };
@@ -191,6 +193,7 @@ impl ProfileStore {
             backend,
             profile: Arc::new(RwLock::new(profile)),
             sequence: Mutex::new(sequence),
+            save_lock: Mutex::new(()),
             hosted_command_tx: Mutex::new(None),
             hosted_ready: AtomicBool::new(false),
         };
@@ -339,6 +342,7 @@ impl ProfileStore {
     }
 
     pub fn save(&self) {
+        let _save_guard = self.save_lock.lock();
         let (json, group_count, epoch_count) = {
             let profile = self.profile.read();
             let Ok(json) = serde_json::to_string(&*profile) else {
@@ -457,6 +461,7 @@ fn recover_damaged_profile(path: &Path) {
 }
 
 fn migrate_profile(profile: &mut LocalProfile) {
+    profile.settings.ensure_public_felrax_server();
     let location_api_url = profile.settings.linux_location_api_url.trim();
     if location_api_url.is_empty()
         || (!location_api_url.starts_with("http://") && !location_api_url.starts_with("https://"))

@@ -6,6 +6,7 @@ impl SettingsPanel {
         ui: &mut Ui,
         theme: UiTheme,
         clear_local_objects_clicked: &mut bool,
+        server_replay_cache_change: &mut Option<bool>,
     ) -> Option<TileCacheLimit> {
         let mut changed = false;
         let mut open_sections = self.open_sections;
@@ -639,7 +640,7 @@ impl SettingsPanel {
             |ui| {
                 ui.label(
                 RichText::new(
-                    "Profile, identity secrets, and group keys are encrypted at rest. Map objects and replay data are stored separately and may be larger. Device or OS keyring loss can make protected data unrecoverable.",
+                    "Profile, identity secrets, group keys, and the materialized map snapshot are encrypted at rest. Server replay progress is stored separately. Device or OS keyring loss can make protected data unrecoverable.",
                 )
                 .size(FS)
                 .color(theme.text_muted),
@@ -647,14 +648,29 @@ impl SettingsPanel {
                 ui.add_space(S12);
 
                 ui.label(
-                    RichText::new("Retention: monitor history and temporary replay data are bounded; map storage follows the selected tile/cache limits. Backups are kept to support recovery—review them before removing them.")
+                    RichText::new("Retention: monitor history and replay data are bounded. The map snapshot preserves the latest object state, including MLS updates whose one-time ratchet keys have already been consumed.")
                         .size(FS)
                         .color(theme.text_muted),
                 );
                 ui.add_space(S12);
 
-                let (button_rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), BUTTON_H), Sense::hover());
+                if !self.profile_store.is_hosted_view() {
+                    let mut cache_enabled = profile.settings.server_replay_cache_enabled;
+                    if ComponentRows::toggle_card(
+                        ui,
+                        theme,
+                        "Server replay cache",
+                        "Remember server history progress for faster startup",
+                        &mut cache_enabled,
+                        58.0,
+                        false,
+                    ) {
+                        *server_replay_cache_change = Some(cache_enabled);
+                    }
+                    ui.add_space(S12);
+                }
+
+                let (_, button_rect) = ui.allocate_space(vec2(ui.available_width(), BUTTON_H));
                 if ComponentButtons::danger_button(
                     ui,
                     button_rect,

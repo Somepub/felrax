@@ -1,12 +1,12 @@
 use crate::{ffi, last_error};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use std::{
     error::Error,
-    ffi::{c_void, CString},
+    ffi::{CString, c_void},
     ptr,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::Duration,

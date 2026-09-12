@@ -30,7 +30,7 @@ class FelraxRuntimeService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var killProcessOnExit = false
     @Volatile private var lastEndpoint: String? = null
-    @Volatile private var lastGroupProtocol = FelraxGroupProtocol.MLS
+    @Volatile private var lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
     @Volatile private var groupProtocolConfigured = false
     private val runtimeExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "felrax-runtime-lifecycle").apply { isDaemon = true }
@@ -164,11 +164,7 @@ class FelraxRuntimeService : Service() {
                     groupProtocolConfigured = true
                 }
             if (!groupProtocolConfigured && intent?.hasExtra(EXTRA_UI_ATTACHED) == true) {
-                lastGroupProtocol = if (intent.getBooleanExtra(EXTRA_UI_ATTACHED, false)) {
-                    FelraxGroupProtocol.MLS
-                } else {
-                    FelraxGroupProtocol.STATIC_GROUP_KEY
-                }
+                lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
                 groupProtocolConfigured = true
             }
             if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
@@ -188,9 +184,7 @@ class FelraxRuntimeService : Service() {
     override fun onBind(intent: Intent?): IBinder = runtimeBinder
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.i(TAG, "Felrax task removed; stopping runtime owner")
-        lifecycleHandler.removeCallbacks(backgroundFallback)
-        lifecycleHandler.post { requestExit() }
+        Log.i(TAG, "Felrax task removed; keeping runtime owner")
         super.onTaskRemoved(rootIntent)
     }
 

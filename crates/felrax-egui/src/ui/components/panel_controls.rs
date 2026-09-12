@@ -68,8 +68,7 @@ impl ComponentPanelControls {
         active: bool,
         tooltip: &str,
     ) -> bool {
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE), Sense::hover());
+        let (_, rect) = ui.allocate_space(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE));
         let control_id = Id::new(id);
         let response = ComponentButtons::button_response(
             ui,

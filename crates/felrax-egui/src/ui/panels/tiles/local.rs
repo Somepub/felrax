@@ -148,7 +148,7 @@ pub(super) fn local_tile_row(
 }
 
 pub(super) fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
         rect,

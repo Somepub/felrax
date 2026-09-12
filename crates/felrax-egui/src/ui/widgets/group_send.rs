@@ -439,8 +439,7 @@ fn action_button(
     enabled: bool,
     primary: bool,
 ) -> eframe::egui::Response {
-    let (allocated_rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let (_, allocated_rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     let rect = allocated_rect.shrink2(vec2(S10, 0.0));
     ComponentButtons::button_response(
         ui,
@@ -485,7 +484,7 @@ fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(S8);
-                let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                let (_, rect) = ui.allocate_space(vec2(28.0, 28.0));
                 if ComponentButtons::button(
                     ui,
                     rect,

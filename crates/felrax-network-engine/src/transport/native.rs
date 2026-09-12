@@ -21,13 +21,14 @@ use tonic::{Request, metadata::MetadataValue};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
 const FETCH_MAX_BYTES: u32 = 256 * 1024;
-const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
+const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 3;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct TransportConfig {
     pub endpoint: String,
     pub access_token: String,
+    pub subscription_token: String,
 }
 
 impl TransportConfig {
@@ -35,11 +36,17 @@ impl TransportConfig {
         Self {
             endpoint: normalize_endpoint(&endpoint.into()),
             access_token: String::new(),
+            subscription_token: String::new(),
         }
     }
 
     pub fn with_access_token(mut self, access_token: impl Into<String>) -> Self {
         self.access_token = access_token.into();
+        self
+    }
+
+    pub fn with_subscription_token(mut self, subscription_token: impl Into<String>) -> Self {
+        self.subscription_token = subscription_token.into();
         self
     }
 }
@@ -64,15 +71,14 @@ impl ReplayCacheStore {
 
     pub fn load(&self) -> Option<ReplayCache> {
         let bytes = std::fs::read(&self.path).ok()?;
-        let mut cache = ReplayCache::decode(bytes.as_slice()).ok()?;
+        let cache = ReplayCache::decode(bytes.as_slice()).ok()?;
         if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
             log::info!(
-                "resetting discovery replay snapshot schema={} expected={}",
+                "resetting server replay cache schema={} expected={}",
                 cache.discovery_schema_version,
                 DISCOVERY_CACHE_SCHEMA_VERSION
             );
-            cache.snapshot.clear();
-            cache.discovery_schema_version = DISCOVERY_CACHE_SCHEMA_VERSION;
+            return None;
         }
         Some(cache)
     }
@@ -213,10 +219,11 @@ where
                 .await?;
             }
             let snapshot = discovery_snapshot.into_vec();
-            replay.extend(history_discovery.into_vec());
+            let mut ordered_replay = history_discovery.into_vec();
+            ordered_replay.extend(replay);
             return Ok(HistorySync {
                 cached_replay,
-                replay,
+                replay: ordered_replay,
                 cache: ReplayCache {
                     store_id: page.store_id,
                     cursor: high_watermark,
@@ -266,11 +273,13 @@ where
             break;
         }
     }
+
     let snapshot = discovery_snapshot.into_vec();
-    replay.extend(history_discovery.into_vec());
+    let mut ordered_replay = history_discovery.into_vec();
+    ordered_replay.extend(replay);
     Ok(HistorySync {
         cached_replay: Vec::new(),
-        replay,
+        replay: ordered_replay,
         cache: ReplayCache {
             store_id,
             cursor: high_watermark,
@@ -681,6 +690,13 @@ fn authenticated_request<T>(value: T, config: &TransportConfig) -> Result<Reques
         let value = MetadataValue::try_from(format!("Bearer {}", config.access_token))
             .context("invalid access token")?;
         request.metadata_mut().insert("authorization", value);
+    }
+    if !config.subscription_token.is_empty() {
+        let value = MetadataValue::try_from(config.subscription_token.as_str())
+            .context("invalid subscription token")?;
+        request
+            .metadata_mut()
+            .insert("x-felrax-subscription", value);
     }
     Ok(request)
 }

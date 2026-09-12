@@ -27,7 +27,8 @@ impl PluginsPanel {
                 if self.editing_felrax_server_id.as_deref() == Some(server.id.as_str()) {
                     self.show_felrax_server_editor(ui, theme, &server, toasts);
                 } else {
-                    match server_card(ui, theme, &server) {
+                    let diagnostics = context.network.server_replay_diagnostics(&server.id);
+                    match server_card(ui, theme, &server, diagnostics) {
                         ServerAction::Toggle => {
                             update_server(&context.profile_store, &server.id, |entry| {
                                 entry.enabled = !entry.enabled;
@@ -89,6 +90,16 @@ impl PluginsPanel {
                     "Optional bearer token",
                 );
                 ui.add_space(S10);
+                field_label(ui, theme, "Subscription token");
+                ComponentInputs::password_input(
+                    ui,
+                    input_theme,
+                    "felrax_server_subscription_token",
+                    &mut self.felrax_server_subscription_token,
+                    InputWidth::Fill,
+                    "Optional public-server group token",
+                );
+                ui.add_space(S10);
                 let valid = !self.felrax_server_name.trim().is_empty()
                     && valid_endpoint(&self.felrax_server_endpoint);
                 if full_width_button(
@@ -106,12 +117,14 @@ impl PluginsPanel {
                             name: self.felrax_server_name.trim().to_owned(),
                             endpoint: self.felrax_server_endpoint.trim().to_owned(),
                             access_token: self.felrax_server_token.clone(),
+                            subscription_token: self.felrax_server_subscription_token.clone(),
                             enabled: true,
                         });
                     });
                     self.felrax_server_name.clear();
                     self.felrax_server_endpoint.clear();
                     self.felrax_server_token.clear();
+                    self.felrax_server_subscription_token.clear();
                     toasts.add(Toast::success("Felrax server added"));
                 }
             });
@@ -124,6 +137,8 @@ impl PluginsPanel {
             .clone_from(&server.endpoint);
         self.edit_felrax_server_token
             .clone_from(&server.access_token);
+        self.edit_felrax_server_subscription_token
+            .clone_from(&server.subscription_token);
     }
 
     fn show_felrax_server_editor(
@@ -172,6 +187,16 @@ impl PluginsPanel {
                     "Optional bearer token",
                 );
                 ui.add_space(S10);
+                field_label(ui, theme, "Subscription token");
+                ComponentInputs::password_input(
+                    ui,
+                    input_theme,
+                    "felrax_edit_server_subscription_token",
+                    &mut self.edit_felrax_server_subscription_token,
+                    InputWidth::Fill,
+                    "Optional public-server group token",
+                );
+                ui.add_space(S10);
                 ui.horizontal(|ui| {
                     let valid = !self.edit_felrax_server_name.trim().is_empty()
                         && valid_endpoint(&self.edit_felrax_server_endpoint);
@@ -188,10 +213,12 @@ impl PluginsPanel {
                         let name = self.edit_felrax_server_name.trim().to_owned();
                         let endpoint = self.edit_felrax_server_endpoint.trim().to_owned();
                         let token = self.edit_felrax_server_token.clone();
+                        let subscription_token = self.edit_felrax_server_subscription_token.clone();
                         update_server(&context.profile_store, &server.id, |entry| {
                             entry.name = name;
                             entry.endpoint = endpoint;
                             entry.access_token = token;
+                            entry.subscription_token = subscription_token;
                         });
                         self.editing_felrax_server_id = None;
                         toasts.add(Toast::success("Felrax server updated"));
@@ -221,7 +248,12 @@ enum ServerAction {
     Remove,
 }
 
-fn server_card(ui: &mut Ui, theme: UiTheme, server: &FelraxServer) -> ServerAction {
+fn server_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    server: &FelraxServer,
+    diagnostics: Option<felrax_core::network::bus::ServerReplayDiagnostics>,
+) -> ServerAction {
     let mut action = ServerAction::None;
     let stroke = Stroke::new(
         SW,
@@ -270,7 +302,7 @@ fn server_card(ui: &mut Ui, theme: UiTheme, server: &FelraxServer) -> ServerActi
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::hover());
+                    let (_, rect) = ui.allocate_space(vec2(38.0, 22.0));
                     if ComponentButtons::toggle(
                         ui,
                         rect,
@@ -310,6 +342,22 @@ fn server_card(ui: &mut Ui, theme: UiTheme, server: &FelraxServer) -> ServerActi
                     action = ServerAction::Remove;
                 }
             });
+            if let Some(diagnostics) = diagnostics {
+                ui.add_space(S6);
+                ui.label(
+                    RichText::new(format!(
+                        "History: {} scanned · {} delivered · {} failed",
+                        diagnostics.scanned,
+                        diagnostics
+                            .cached_delivered
+                            .saturating_add(diagnostics.replay_delivered),
+                        diagnostics.decrypt_failed,
+                    ))
+                    .size(F10)
+                    .color(theme.text_muted)
+                    .monospace(),
+                );
+            }
         });
     action
 }
@@ -380,9 +428,6 @@ fn full_width_button(
     content: ButtonContent,
     enabled: bool,
 ) -> bool {
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), ButtonSize::Regular.height()),
-        Sense::hover(),
-    );
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ButtonSize::Regular.height()));
     ComponentButtons::button(ui, rect, theme, label, id, variant, content, enabled)
 }

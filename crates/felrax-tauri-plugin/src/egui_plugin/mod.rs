@@ -3,10 +3,10 @@ mod plugin;
 mod renderer;
 
 pub use plugin::{AppHandleExt, Builder};
-use tauri_runtime::window::WindowId;
 use tauri_runtime::UserEvent;
-use tauri_runtime_wry::tao::window::WindowId as TaoWindowId;
+use tauri_runtime::window::WindowId;
 use tauri_runtime_wry::EventLoopIterationContext;
+use tauri_runtime_wry::tao::window::WindowId as TaoWindowId;
 
 /// Gets the WindowId from its TaoWindowId
 pub(crate) fn get_id_from_tao_id<T: UserEvent>(

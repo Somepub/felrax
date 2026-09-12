@@ -31,6 +31,7 @@ pub use runtime::{
     PlatformConfig, PlatformContext, PlatformContextHandle, PlatformRuntime, get_platform_context,
     try_get_platform_context,
 };
+pub(crate) use runtime::DeferredGroupEnvelope;
 use thiserror::Error;
 
 #[derive(Error, Debug)]

@@ -6,6 +6,8 @@ edition.workspace = true
 [features]
 default = ["native"]
 native = []
+mls = ["dep:mls-rs", "dep:mls-rs-core", "dep:mls-rs-crypto-rustcrypto"]
+transport-only = []
 android-preview = []
 dev-group = []
 milgraphics = []
@@ -40,15 +42,14 @@ crossbeam-channel = "0.5.15"
 resvg = "0.47.0"
 tiny-skia = "0.12.0"
 short-uuid = "0.2.1"
-chacha20poly1305 = "0.11.0"
 aes-gcm = "0.10.3"
 sha2 = "0.10.9"
 base64 = "0.22"
 ed25519-dalek = { version = "2.2", features = ["rand_core"] }
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 zeroize = { version = "1.8", features = ["derive", "serde"] }
-mls-rs = { version = "0.56.0", default-features = false, features = ["std", "rfc_compliant", "tree_index", "prior_epoch"] }
-mls-rs-core = { version = "0.27.0", features = ["serde"] }
+mls-rs = { version = "0.56.0", optional = true, default-features = false, features = ["std", "rfc_compliant", "tree_index", "prior_epoch"] }
+mls-rs-core = { version = "0.27.0", optional = true, features = ["serde"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"
@@ -94,7 +95,7 @@ quinn = { version = "0.11.9", default-features = true }
 rustls = { version = "0.23.40", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.3"
 zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
-mls-rs-crypto-rustcrypto = "0.22.1"
+mls-rs-crypto-rustcrypto = { version = "0.22.1", optional = true }
 
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
 reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "rustls-tls"] }
@@ -117,7 +118,7 @@ web-sys = { version = "0.3", features = [
     "EventTarget",
 ] }
 getrandom = { version = "=0.4.2", features = ["wasm_js"] }
-mls-rs-crypto-rustcrypto = { version = "0.22.1", default-features = false, features = ["browser"] }
+mls-rs-crypto-rustcrypto = { version = "0.22.1", optional = true, default-features = false, features = ["browser"] }
 
 [build-dependencies]
 prost-build = "0.14.3"

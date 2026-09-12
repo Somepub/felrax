@@ -25,6 +25,17 @@ pub enum NetworkIngressSource {
     Control,
 }
 
+impl NetworkIngressSource {
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::History => "history",
+            Self::Cache => "cache",
+            Self::Control => "control",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NetworkDirection {

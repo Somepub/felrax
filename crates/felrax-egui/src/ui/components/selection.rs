@@ -112,7 +112,7 @@ impl ComponentSelection {
         icon: UiIcon,
         active: bool,
     ) -> bool {
-        let (rect, _) = ui.allocate_exact_size(vec2(chip.width, chip.height), Sense::hover());
+        let (_, rect) = ui.allocate_space(vec2(chip.width, chip.height));
         ComponentButtons::button(
             ui,
             rect,

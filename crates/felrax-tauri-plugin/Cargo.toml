@@ -7,6 +7,8 @@ links = "felrax-tauri-plugin"
 [features]
 default = ["bundled-sdk"]
 bundled-sdk = []
+mls = ["felrax-desktop-sdk/mls"]
+transport-only = ["felrax-desktop-sdk/transport-only"]
 
 [dependencies]
 anyhow = { workspace = true }

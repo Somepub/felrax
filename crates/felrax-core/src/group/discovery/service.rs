@@ -307,6 +307,13 @@ impl DiscoveryService {
     }
 
     pub fn stage_inbound_invite(&self, request: NearbyInviteRequest, now: u64) {
+        if !request.protocol.is_available() {
+            log::warn!(
+                "Ignoring inbound {} invite: protocol is not compiled into this Felrax build",
+                request.protocol.label()
+            );
+            return;
+        }
         if !request.verify() {
             log::warn!("Dropping nearby invite with an invalid owner signature");
             return;

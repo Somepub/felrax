@@ -22,7 +22,7 @@ struct WasmNetworkSink {
 }
 
 impl RuntimeSink for WasmNetworkSink {
-    fn deliver(&self, envelope: Envelope, source: DeliverySource) {
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) -> bool {
         if !matches!(
             envelope.body.as_ref(),
             Some(
@@ -33,10 +33,10 @@ impl RuntimeSink for WasmNetworkSink {
                     | envelope::Body::Discovery(_)
             )
         ) {
-            return;
+            return false;
         }
         let Some(context) = try_get_platform_context() else {
-            return;
+            return false;
         };
         let ingress_source = match source {
             DeliverySource::Stream => NetworkIngressSource::Stream,
@@ -55,7 +55,7 @@ impl RuntimeSink for WasmNetworkSink {
         };
         let Ok(bytes) = serde_json::to_vec(&request) else {
             log::warn!("failed to encode network ingress request");
-            return;
+            return false;
         };
         let response = context.plugins.handle_json(&bytes);
         if let Ok(response) = serde_json::from_slice::<PluginResponseEnvelope>(&response) {
@@ -65,7 +65,9 @@ impl RuntimeSink for WasmNetworkSink {
                     response.error.map(|error| error.message)
                 );
             }
+            return response.ok;
         }
+        false
     }
 
     fn stream_connected(&self, generation: u64) {

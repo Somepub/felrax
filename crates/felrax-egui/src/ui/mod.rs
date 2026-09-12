@@ -7,8 +7,8 @@ mod map_render;
 mod panels;
 mod platform;
 pub use platform::keyboard::{
-    clear_keyboard_host, install_keyboard_host, keyboard_editing_active, keyboard_host,
-    keyboard_inset_bottom_px, KeyboardHost, KeyboardState,
+    KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
+    keyboard_editing_active, keyboard_host, keyboard_inset_bottom_px,
 };
 mod state;
 mod toast;

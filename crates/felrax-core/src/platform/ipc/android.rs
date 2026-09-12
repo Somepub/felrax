@@ -221,7 +221,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 .values()
                 .find(|candidate| candidate.id == group)
                 .map(|candidate| candidate.protocol)
-                .unwrap_or(GroupProtocol::Mls);
+                .unwrap_or(GroupProtocol::StaticGroupKey);
             let content =
                 EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
             messages.push(OutboundGroupMessage {

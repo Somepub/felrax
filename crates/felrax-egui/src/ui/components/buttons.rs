@@ -130,8 +130,7 @@ impl ComponentButtons {
             ButtonContent::Text => horizontal_padding + text_width,
         };
         let width = min_width.min(ui.available_width().max(size.height()));
-        let (rect, _) =
-            ui.allocate_exact_size(eframe::egui::vec2(width, size.height()), Sense::click());
+        let (_, rect) = ui.allocate_space(eframe::egui::vec2(width, size.height()));
         Self::button(ui, rect, theme, label, id, variant, content, enabled)
     }
 

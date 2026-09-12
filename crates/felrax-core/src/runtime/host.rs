@@ -1,6 +1,6 @@
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{
-    group::{GroupProtocol, GroupProtocolConfig},
+    group::GroupProtocol,
     platform::PlatformRuntime,
     runtime::common::process_runtime_once,
 };
@@ -25,67 +25,28 @@ pub struct RuntimeOptions {
 #[derive(Debug, Clone, Copy)]
 pub struct HostRuntimeSettings {
     pub gps: bool,
-    pub default_protocol: Option<GroupProtocol>,
-    pub protocols: GroupProtocolConfig,
+    pub default_protocol: GroupProtocol,
 }
 
 impl HostRuntimeSettings {
-    pub const fn new(
-        default_protocol: Option<GroupProtocol>,
-        protocols: GroupProtocolConfig,
-    ) -> Self {
+    pub const fn new(default_protocol: GroupProtocol) -> Self {
         Self {
             gps: true,
             default_protocol,
-            protocols,
         }
     }
 
-    pub fn from_codes(protocol: u32, protocols_mask: u32) -> Result<Self, String> {
-        let default_protocol = if protocol == u32::MAX {
-            None
-        } else {
-            Some(
-                GroupProtocol::from_code(protocol)
-                    .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?,
-            )
-        };
-        let protocols = GroupProtocolConfig::from_mask(protocols_mask);
-        if protocols.first_enabled().is_none() {
-            return Err("at least one Felrax group protocol must be enabled".to_owned());
+    pub fn from_code(protocol: u32) -> Result<Self, String> {
+        let protocol = GroupProtocol::from_code(protocol)
+            .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?;
+        if !protocol.is_available() {
+            return Err(format!("Felrax group protocol {} is not compiled in", protocol.label()));
         }
-        if default_protocol.is_some_and(|protocol| !protocols.allows(protocol)) {
-            return Err("selected Felrax group protocol is disabled".to_owned());
-        }
-        Ok(Self::new(default_protocol, protocols))
+        Ok(Self::new(protocol))
     }
 
-    pub fn from_environment(default_protocol: Option<GroupProtocol>) -> Result<Self, String> {
-        let default_protocol = match std::env::var("FELRAX_GROUP_PROTOCOL") {
-            Ok(value) => {
-                let code = value
-                    .parse::<u32>()
-                    .map_err(|error| format!("invalid FELRAX_GROUP_PROTOCOL: {error}"))?;
-                Some(
-                    GroupProtocol::from_code(code)
-                        .ok_or_else(|| format!("unsupported Felrax group protocol code {code}"))?,
-                )
-            }
-            Err(_) => default_protocol,
-        };
-        let protocols_mask = std::env::var("FELRAX_GROUP_PROTOCOLS")
-            .ok()
-            .map(|value| {
-                value
-                    .parse::<u32>()
-                    .map_err(|error| format!("invalid FELRAX_GROUP_PROTOCOLS: {error}"))
-            })
-            .transpose()?
-            .unwrap_or(GroupProtocolConfig::default().mask());
-        let mut settings = Self::from_codes(
-            default_protocol.map_or(u32::MAX, GroupProtocol::code),
-            protocols_mask,
-        )?;
+    pub fn from_environment(default_protocol: GroupProtocol) -> Result<Self, String> {
+        let mut settings = Self::from_code(default_protocol.code())?;
         settings.gps = std::env::var("FELRAX_GPS")
             .ok()
             .map(|value| {
@@ -160,10 +121,16 @@ impl RuntimeHost {
             profile.clone(),
             dispatcher_handle.clone(),
         ));
+        let replay_cache_enabled = profile.read().settings.server_replay_cache_enabled;
+        if !replay_cache_enabled {
+            log::info!("Server replay cache disabled; history will start from cursor zero");
+        }
         let felrax_servers = Arc::new(crate::servers::FelraxServerManager::start(
             profile.clone(),
             context.network.clone(),
-            context.profile_store.data_dir(),
+            replay_cache_enabled
+                .then(|| context.profile_store.data_dir())
+                .flatten(),
         ));
         platform
             .dispatcher

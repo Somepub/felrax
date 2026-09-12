@@ -86,6 +86,10 @@ impl GroupMessageProcessor {
         ) = match transaction {
             Ok(value) => value,
             Err(error) => {
+                if source == NetworkIngressSource::History {
+                    self.network
+                        .note_server_history_decrypt_failure(&envelope.transport_uid);
+                }
                 metrics.failed.fetch_add(1, Ordering::Relaxed);
                 self.network.monitor().mark_discarded(
                     &envelope.transport_uid,
