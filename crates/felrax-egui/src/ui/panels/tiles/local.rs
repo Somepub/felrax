@@ -13,8 +13,9 @@ pub(super) fn local_tile_row(
     active: bool,
 ) -> LocalTileAction {
     let row_h = 82.0;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width().max(1.0), row_h), Sense::click());
+    let width = tile_card_width(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
 
     let fill = if active {
         theme.primary_soft
@@ -30,16 +31,15 @@ pub(super) fn local_tile_row(
         Stroke::new(SW, theme.border)
     };
 
-    ui.painter().rect_filled(rect, 12.0, fill);
-    ui.painter()
-        .rect_stroke(rect, 12.0, stroke, StrokeKind::Inside);
+    painter.rect_filled(rect, 12.0, fill);
+    painter.rect_stroke(rect, 12.0, stroke, StrokeKind::Inside);
 
     let icon_rect = Rect::from_min_size(
         pos2(rect.left() + 12.0, rect.top() + 20.0),
         vec2(36.0, 36.0),
     );
 
-    ui.painter().rect_filled(
+    painter.rect_filled(
         icon_rect,
         R8,
         if active { theme.primary } else { theme.input },
@@ -65,7 +65,7 @@ pub(super) fn local_tile_row(
         pos2(text_right, rect.bottom() - 8.0),
     );
 
-    ui.painter().with_clip_rect(clip).text(
+    painter.with_clip_rect(clip).text(
         pos2(text_left, rect.top() + 18.0),
         Align2::LEFT_CENTER,
         &tile.name,
@@ -73,7 +73,7 @@ pub(super) fn local_tile_row(
         theme.text,
     );
 
-    ui.painter().with_clip_rect(clip).text(
+    painter.with_clip_rect(clip).text(
         pos2(text_left, rect.top() + 38.0),
         Align2::LEFT_CENTER,
         short_path(&tile.path, 44),
@@ -87,9 +87,9 @@ pub(super) fn local_tile_row(
     };
     let tag_rect = Rect::from_min_size(pos2(text_left, rect.top() + 56.0), vec2(tag_width, 17.0));
 
-    ui.painter().rect_filled(tag_rect, 4.0, theme.input);
+    painter.rect_filled(tag_rect, 4.0, theme.input);
 
-    ui.painter().text(
+    painter.text(
         tag_rect.center(),
         Align2::CENTER_CENTER,
         tile.format.label().to_uppercase(),
@@ -98,7 +98,7 @@ pub(super) fn local_tile_row(
     );
 
     if tile.size_mb > 0 {
-        ui.painter().text(
+        painter.with_clip_rect(clip).text(
             pos2(tag_rect.right() + 8.0, tag_rect.center().y),
             Align2::LEFT_CENTER,
             size_label(tile.size_mb),
@@ -124,7 +124,7 @@ pub(super) fn local_tile_row(
         Color32::TRANSPARENT
     };
 
-    ui.painter().rect_filled(rect, R7, fill);
+    painter.rect_filled(rect, R7, fill);
 
     phosphor_icon(
         ui,

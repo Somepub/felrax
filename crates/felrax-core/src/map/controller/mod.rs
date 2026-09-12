@@ -28,6 +28,7 @@ use crate::{
     },
     map::{
         LocalMapStore, LocalPersistenceSnapshot, MapError, MapObjectInfo, MapObjectPayload,
+        chat::ChatHistoryStore,
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
@@ -122,6 +123,7 @@ pub struct MapController {
     next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
     local_map_store: LocalMapStore,
+    chat_history: ChatHistoryStore,
     last_known_location: LastKnownLocationStore,
     local_restore: VecDeque<MapObjectInfo>,
     local_restore_total: usize,
@@ -174,8 +176,14 @@ impl MapController {
         let profile = profile_store.profile();
         let local_map_store =
             LocalMapStore::open(profile_store.data_dir(), profile_store.is_persistent());
+        let chat_history = ChatHistoryStore::open(
+            profile_store.data_dir(),
+            profile_store.is_persistent(),
+        );
+        let map_state = MapStateHandle::default();
+        chat_history.restore(&mut map_state.read().chat.write());
         Self {
-            map_state: MapStateHandle::default(),
+            map_state,
             renderer: RendererHandle::default(),
             profile,
             profile_store,
@@ -189,6 +197,7 @@ impl MapController {
             next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),
             local_map_store,
+            chat_history,
             last_known_location,
             local_restore: VecDeque::new(),
             local_restore_total: 0,
@@ -197,6 +206,14 @@ impl MapController {
             tak_forwarder: None,
             last_tak_pli_broadcast_at: None,
         }
+    }
+
+    pub(super) fn persist_chat_history(&self) {
+        let chat = {
+            let state = self.map_state.read();
+            state.chat.read().clone()
+        };
+        self.chat_history.save(&chat);
     }
 
     pub fn set_feature_forwarder(&mut self, forwarder: crossbeam_channel::Sender<FeatureInput>) {

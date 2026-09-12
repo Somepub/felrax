@@ -7,7 +7,9 @@ pub(super) fn online_tile_card(
     active: bool,
     cache_label: Option<&str>,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 82.0), Sense::click());
+    let width = tile_card_width(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 82.0), Sense::click());
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
 
     let fill = if active {
         theme.primary_soft
@@ -23,15 +25,14 @@ pub(super) fn online_tile_card(
         Stroke::new(SW, theme.border)
     };
 
-    ui.painter().rect_filled(rect, 12.0, fill);
-    ui.painter()
-        .rect_stroke(rect, 12.0, stroke, StrokeKind::Inside);
+    painter.rect_filled(rect, 12.0, fill);
+    painter.rect_stroke(rect, 12.0, stroke, StrokeKind::Inside);
 
     let icon_rect = Rect::from_min_size(
         pos2(rect.left() + 12.0, rect.center().y - 18.0),
         vec2(36.0, 36.0),
     );
-    ui.painter().rect_filled(
+    painter.rect_filled(
         icon_rect,
         R8,
         if active { theme.primary } else { theme.input },
@@ -59,7 +60,7 @@ pub(super) fn online_tile_card(
         pos2(rect.right() - 12.0, rect.bottom() - 8.0),
     );
 
-    ui.painter().with_clip_rect(text_clip).text(
+    painter.with_clip_rect(text_clip).text(
         pos2(text_left, text_top),
         Align2::LEFT_TOP,
         tile.label,
@@ -67,7 +68,7 @@ pub(super) fn online_tile_card(
         theme.text,
     );
 
-    ui.painter().with_clip_rect(text_clip).text(
+    painter.with_clip_rect(text_clip).text(
         pos2(text_left, text_top + 20.0),
         Align2::LEFT_TOP,
         tile.description,
@@ -76,7 +77,7 @@ pub(super) fn online_tile_card(
     );
 
     let tag_font = FontId::proportional(9.0);
-    let tag_galley = ui.painter().layout_no_wrap(
+    let tag_galley = painter.layout_no_wrap(
         tile.attribution.to_uppercase(),
         tag_font.clone(),
         theme.text_muted,
@@ -85,15 +86,15 @@ pub(super) fn online_tile_card(
         pos2(text_left, text_top + 42.0),
         vec2(tag_galley.size().x + 10.0, 16.0),
     );
-    ui.painter().rect_filled(tag_rect, R4, theme.input);
-    ui.painter().galley(
+    painter.rect_filled(tag_rect, R4, theme.input);
+    painter.galley(
         tag_rect.min + vec2(5.0, (tag_rect.height() - tag_galley.size().y) * 0.5),
         tag_galley,
         theme.text_muted,
     );
 
     if active && let Some(cache_label) = cache_label {
-        ui.painter().text(
+        painter.text(
             pos2(rect.right() - 12.0, tag_rect.center().y),
             Align2::RIGHT_CENTER,
             cache_label,
@@ -112,7 +113,7 @@ pub(super) fn active_tile_info(
 ) -> (String, UiIcon) {
     let local = local_id.and_then(|id| {
         ui.ctx().data_mut(|data| {
-            data.get_persisted::<Vec<LocalTileSource>>(Id::new("tiles_panel_local_tiles"))
+            data.get_temp::<Vec<LocalTileSource>>(Id::new("tiles_panel_local_tiles"))
                 .unwrap_or_else(default_local_tiles)
                 .into_iter()
                 .find(|tile| tile.id == id)

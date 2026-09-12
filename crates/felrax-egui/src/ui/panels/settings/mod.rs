@@ -186,10 +186,6 @@ impl SettingsPanel {
         tile_cache_limit_changed
     }
 
-    pub fn open_sections(&self) -> u8 {
-        self.open_sections
-    }
-
     fn apply_location_settings(&self, settings: &felrax_core::profile::Settings) {
         let Some(gps) = &self.gps else {
             return;

@@ -459,6 +459,7 @@ pub fn tile_cache_stats(root: &Path) -> TileCacheStats {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn tile_cache_stats_for_tile(root: &Path, tile: BaseTile) -> TileCacheStats {
     let prefix = tile_cache_prefix(tile);
+    let quad_key_tiles = matches!(tile.endpoint(), Some(TileEndpoint::QuadKey { .. }));
     let mut entries = Vec::new();
     collect_cache_files(root, &mut entries);
     let prefix = prefix.trim_end_matches('/');
@@ -471,7 +472,12 @@ pub fn tile_cache_stats_for_tile(root: &Path, tile: BaseTile) -> TileCacheStats 
         relative == prefix
             || relative
                 .strip_prefix(prefix)
-                .is_some_and(|suffix| suffix.starts_with('/'))
+                .is_some_and(|suffix| {
+                    suffix.starts_with('/')
+                        || suffix.starts_with('?')
+                        || suffix.starts_with('&')
+                        || quad_key_tiles
+                })
     });
     TileCacheStats {
         files: entries.len() as u64,

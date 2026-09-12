@@ -159,6 +159,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let menu_state = UiStateHandle::default();
 
     let mut native_options = eframe::NativeOptions::default();
+    native_options.persist_window = false;
+    native_options.persistence_path = None;
 
     #[cfg(feature = "android-preview")]
     let (window_size, min_window_size, window_title, app_name) = (
