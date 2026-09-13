@@ -1,6 +1,13 @@
 use super::*;
 
 impl MapController {
+    pub(super) fn same_pli_fix(left: &GpsLocation, right: &GpsLocation) -> bool {
+        left.origin == right.origin
+            && left.timestamp == right.timestamp
+            && left.latitude == right.latitude
+            && left.longitude == right.longitude
+    }
+
     pub(super) fn observe_group_member_activity(
         &self,
         group_id: GroupId,

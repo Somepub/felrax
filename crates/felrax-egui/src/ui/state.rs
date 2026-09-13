@@ -50,6 +50,7 @@ pub enum Panel {
     Camera,
     Tiles,
     Plugins,
+    Servers,
     Groups,
     Settings,
     ObjectInfo,
@@ -66,6 +67,7 @@ pub struct UiState {
     pub show_camera_feed: bool,
     pub show_tiles_overlay: bool,
     pub show_plugins_selection: bool,
+    pub show_servers_selection: bool,
     pub show_groups: bool,
     pub show_settings: bool,
     pub show_object_info: bool,
@@ -91,6 +93,7 @@ impl UiState {
             show_camera_feed: false,
             show_tiles_overlay: false,
             show_plugins_selection: false,
+            show_servers_selection: false,
             show_groups: false,
             show_settings: false,
             show_object_info: false,
@@ -110,6 +113,8 @@ impl UiState {
             Some(Panel::Tiles)
         } else if self.show_plugins_selection {
             Some(Panel::Plugins)
+        } else if self.show_servers_selection {
+            Some(Panel::Servers)
         } else if self.show_groups {
             Some(Panel::Groups)
         } else if self.show_settings {
@@ -157,6 +162,9 @@ impl UiState {
             Panel::Plugins => {
                 self.show_plugins_selection = true;
             }
+            Panel::Servers => {
+                self.show_servers_selection = true;
+            }
             Panel::Groups => {
                 self.show_groups = true;
             }
@@ -194,6 +202,9 @@ impl UiState {
             Panel::Plugins => {
                 self.show_plugins_selection = false;
             }
+            Panel::Servers => {
+                self.show_servers_selection = false;
+            }
             Panel::Groups => {
                 self.show_groups = false;
             }
@@ -222,6 +233,7 @@ impl UiState {
         self.show_camera_feed = false;
         self.show_tiles_overlay = false;
         self.show_plugins_selection = false;
+        self.show_servers_selection = false;
         self.show_groups = false;
         self.show_settings = false;
         self.show_object_info = false;

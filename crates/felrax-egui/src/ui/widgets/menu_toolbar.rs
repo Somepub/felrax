@@ -40,9 +40,9 @@ const TOOLBAR: &[ToolbarItem] = &[
         label: "Map Tiles",
     },
     ToolbarItem {
-        panel: Panel::Plugins,
-        icon: UiIcon::Puzzle,
-        label: "Plugins & Servers",
+        panel: Panel::Servers,
+        icon: UiIcon::NetworkWeb,
+        label: "Servers",
     },
     ToolbarItem {
         panel: Panel::Groups,
@@ -57,6 +57,11 @@ const TOOLBAR: &[ToolbarItem] = &[
 ];
 
 const MORE_MENU: &[ToolbarItem] = &[
+    ToolbarItem {
+        panel: Panel::Plugins,
+        icon: UiIcon::Puzzle,
+        label: "Plugins",
+    },
     ToolbarItem {
         panel: Panel::NetworkMonitor,
         icon: UiIcon::Pulse,

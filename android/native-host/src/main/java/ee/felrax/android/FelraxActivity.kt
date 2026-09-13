@@ -75,13 +75,15 @@ open class FelraxActivity : NativeActivity() {
         Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")
         if (!NATIVE_ACTIVITY_STARTED.compareAndSet(false, true)) {
             Log.w(TAG, "Native activity recreated in retained process; requesting clean relaunch")
+            FelraxUiLifecycle.markStopping(this)
             sendBroadcast(
                 Intent(this, FelraxRecoveryReceiver::class.java)
-                    .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI),
+                    .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI)
+                    .putExtra(FelraxRecoveryReceiver.EXTRA_STALE_PID, Process.myPid()),
             )
-            Process.killProcess(Process.myPid())
             return
         }
+        FelraxUiLifecycle.markStarting(this)
         packageManager.setComponentEnabledSetting(
             ComponentName(this, ee.felrax.runtime.ipc.FelraxBusService::class.java),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
@@ -147,6 +149,7 @@ open class FelraxActivity : NativeActivity() {
 
     fun markNativeUiReady() {
         nativeUiReady = true
+        FelraxUiLifecycle.markRunning(this)
         redrawHandler.removeCallbacks(startupWatchdog)
         runOnUiThread {
             onNativeUiReady()
@@ -434,14 +437,18 @@ open class FelraxActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        FelraxUiLifecycle.markStopping(this)
+        Log.i(TAG, "Native UI teardown starting pid=${Process.myPid()}")
         setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
         val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
         if (::runtimeHost.isInitialized) {
             if (shouldRetireUiProcess && !keepRuntimeOnFinish()) {
+                Log.i(TAG, "Requesting runtime shutdown pid=${Process.myPid()}")
                 runtimeHost.requestExit(killProcessOnExit = true)
             }
+            Log.d(TAG, "Closing runtime host connection pid=${Process.myPid()}")
             runtimeHost.close()
         }
         if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
@@ -460,6 +467,7 @@ open class FelraxActivity : NativeActivity() {
             "onDestroy finishing=$isFinishing changingConfiguration=$isChangingConfigurations",
         )
         super.onDestroy()
+        Log.i(TAG, "Native activity teardown returned pid=${Process.myPid()}")
     }
 
     fun recoverNativeRecreation() {
@@ -468,9 +476,11 @@ open class FelraxActivity : NativeActivity() {
         }
         nativeRecoveryStarted = true
         Log.w(TAG, "Stale native process detected; relaunching cleanly")
+        FelraxUiLifecycle.markStopping(this)
         sendBroadcast(
             Intent(this, FelraxRecoveryReceiver::class.java)
-                .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI),
+                .setAction(FelraxRecoveryReceiver.ACTION_RECOVER_NATIVE_UI)
+                .putExtra(FelraxRecoveryReceiver.EXTRA_STALE_PID, Process.myPid()),
         )
     }
 

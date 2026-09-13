@@ -73,6 +73,10 @@ impl MapController {
         }
         let location = self.map_state.read().current_gps.read().clone();
         if let Some(mut location) = location
+            && self
+                .last_pli_location
+                .as_ref()
+                .is_none_or(|last| !Self::same_pli_fix(last, &location))
             && self.pli_refresh_due(&location)
         {
             if location.origin == GpsOrigin::Manual {
@@ -196,6 +200,8 @@ impl MapController {
         };
         if success {
             self.mark_pli_completed(&location);
+            self.pending_pli
+                .retain(|_, pending| !Self::same_pli_fix(pending, &location));
             log::debug!("PLI completed group=\"{}\"", display_group_id(group_id));
         } else {
             let now = now_ts().seconds.max(0) as u64;
@@ -233,6 +239,21 @@ impl MapController {
             .collect::<Vec<_>>();
         let count = groups.len();
         for group in groups {
+            if self
+                .last_pli_location
+                .as_ref()
+                .is_some_and(|last| Self::same_pli_fix(last, gps))
+                || self
+                    .pli_in_flight
+                    .get(&group)
+                    .is_some_and(|in_flight| Self::same_pli_fix(in_flight, gps))
+                || self
+                    .pending_pli
+                    .get(&group)
+                    .is_some_and(|pending| Self::same_pli_fix(pending, gps))
+            {
+                continue;
+            }
             self.pending_pli.insert(group, gps.clone());
         }
         if count > 0 && self.next_pli_group_send_at.is_none() {

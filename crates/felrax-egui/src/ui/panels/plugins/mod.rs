@@ -4,8 +4,8 @@ mod tak;
 use self::tak::plugins_servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::ui::{
-    components::{
-        ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
+        components::{
+        ComponentButtons, ComponentDisplay, ComponentIcons,
         EmptyStateContent, PanelShell, UiIcon, UiTheme,
     },
     state::{UiSessionState, UiStateHandle},
@@ -126,7 +126,9 @@ impl PluginsPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, storage: &mut UiSessionState, toasts: &mut Toasts) {
-        if !self.menu_state.read().show_plugins_selection {
+        let servers_only = self.menu_state.read().show_servers_selection;
+        let plugins_only = self.menu_state.read().show_plugins_selection;
+        if !servers_only && !plugins_only {
             return;
         }
 
@@ -182,7 +184,6 @@ impl PluginsPanel {
             .filter(|server| server.enabled)
             .count();
 
-        let refresh_requested = Cell::new(false);
         let transport_label = if hosted {
             if managed_plugins.iter().any(|plugin| {
                 plugin.enabled
@@ -218,40 +219,38 @@ impl PluginsPanel {
             active_servers + active_felrax_servers,
             tak_servers.len() + felrax_servers.len()
         );
-        let selected_tab = Cell::new(self.tab);
-        let response = PanelShell::new("plugins_servers_panel")
-            .title("Plugins & Servers")
-            .subtitle(subtitle)
+        let selected_tab = Cell::new(if plugins_only {
+            PluginsPanelTab::Plugins
+        } else if matches!(self.tab, PluginsPanelTab::Plugins) {
+            PluginsPanelTab::FelraxServers
+        } else {
+            self.tab
+        });
+        let response = PanelShell::new(if plugins_only {
+            "plugins_panel"
+        } else {
+            "servers_panel"
+        })
+            .title(if plugins_only { "Plugins" } else { "Servers" })
+            .subtitle(if plugins_only {
+                format!("{active_count} plugins · {transport_label}")
+            } else {
+                subtitle
+            })
             .icon(UiIcon::Puzzle)
-            .header_actions_width(42.0)
-            .show_with_header_actions(
-                ui,
-                |ui, theme| {
-                    if ComponentPanelControls::button(
-                        ui,
-                        theme,
-                        "plugins_refresh",
-                        UiIcon::Refresh,
-                        false,
-                        "Refresh plugins",
-                    ) {
-                        refresh_requested.set(true);
+            .show(ui, |ui, theme| {
+                    if !plugins_only {
+                        plugins_servers_tabs(
+                            ui,
+                            theme,
+                            &selected_tab,
+                            felrax_servers.len(),
+                            tak_servers.len(),
+                            0,
+                            false,
+                        );
+                        ui.add_space(S14);
                     }
-                },
-                |ui, theme| {
-                    plugins_servers_tabs(
-                        ui,
-                        theme,
-                        &selected_tab,
-                        felrax_servers.len(),
-                        tak_servers.len(),
-                        if hosted {
-                            managed_plugins.len()
-                        } else {
-                            self.plugins.len() + web_plugins.len()
-                        },
-                    );
-                    ui.add_space(S14);
                     match selected_tab.get() {
                         PluginsPanelTab::FelraxServers => {
                             self.show_felrax_servers(ui, theme, toasts);
@@ -261,18 +260,8 @@ impl PluginsPanel {
                             self.show_tak_servers(ui, theme, toasts);
                             return;
                         }
+                        PluginsPanelTab::Plugins if servers_only => return,
                         PluginsPanelTab::Plugins => {}
-                    }
-                    if refresh_requested.get() {
-                        if hosted {
-                            if let Some(context) = try_get_platform_context() {
-                                context
-                                    .profile_store
-                                    .forward_hosted_command(PluginCommand::RefreshManagedPlugins);
-                            }
-                        } else {
-                            self.refresh_development(storage);
-                        }
                     }
                     let installed_empty = if hosted {
                         installed_managed.is_empty()
@@ -427,12 +416,13 @@ impl PluginsPanel {
                             ui.add_space(S8);
                         }
                     }
-                },
-            );
+            });
 
         self.tab = selected_tab.get();
         if response.close_clicked {
-            self.menu_state.write().show_plugins_selection = false;
+            let mut state = self.menu_state.write();
+            state.show_plugins_selection = false;
+            state.show_servers_selection = false;
         }
 
         if let Some(plugin) = self.pending_uninstall.clone() {

@@ -504,15 +504,15 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             continue;
         }
         if let Some(previous) = latest_transient.insert(key.clone(), index) {
-            let previous_timestamp = results[previous]
+            let previous_rank = results[previous]
                 .as_ref()
-                .map(transient_timestamp)
+                .map(transient_rank)
                 .unwrap_or_default();
-            let current_timestamp = results[index]
+            let current_rank = results[index]
                 .as_ref()
-                .map(transient_timestamp)
+                .map(transient_rank)
                 .unwrap_or_default();
-            let dropped = if current_timestamp >= previous_timestamp {
+            let dropped = if current_rank >= previous_rank {
                 results[previous].take()
             } else {
                 let dropped = results[index].take();
@@ -579,6 +579,18 @@ fn transient_timestamp(result: &GroupMessageWorkerResult) -> u64 {
         .unwrap_or(application.content.sent_at)
 }
 
+fn transient_rank(result: &GroupMessageWorkerResult) -> (u64, u64, u64) {
+    let GroupMessageWorkerResult::Application(application) = result else {
+        return (0, 0, 0);
+    };
+    let fix_timestamp = transient_timestamp(result);
+    (
+        fix_timestamp,
+        application.content.sent_at,
+        application.content.sequence,
+    )
+}
+
 fn retain_latest_transient(
     transients: &mut HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
     key: (u8, GroupId, String),
@@ -592,7 +604,7 @@ fn retain_latest_transient(
             (false, None)
         }
         Entry::Occupied(mut entry) => {
-            if transient_timestamp(&result) >= transient_timestamp(entry.get()) {
+            if transient_rank(&result) >= transient_rank(entry.get()) {
                 let previous = entry.insert(result);
                 (true, Some(previous))
             } else {
