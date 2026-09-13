@@ -47,19 +47,13 @@ impl FelraxRuntime {
             config.endpoint,
             config.namespace,
             config.settings.gps,
-            config
-                .settings
-                .default_protocol
-                .map_or(u32::MAX, GroupProtocol::code),
+            config.settings.default_protocol.code(),
         );
         let sdk = FelraxSdk::open_with_options(
             &config.data_dir,
             &config.namespace,
             config.settings.gps,
-            config
-                .settings
-                .default_protocol
-                .map_or(u32::MAX, GroupProtocol::code),
+            config.settings.default_protocol.code(),
         )?;
         sdk.attach_rest_transport(&config.endpoint)?;
         Ok(Self { sdk })

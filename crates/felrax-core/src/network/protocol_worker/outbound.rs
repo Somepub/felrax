@@ -113,6 +113,7 @@ impl GroupMessageProcessor {
                     group.shared_key(),
                     message.content.sequence,
                     &message.content,
+                    &message.policy,
                 )
             });
             match result {

@@ -58,6 +58,36 @@ pub fn envelope(envelope: &Envelope, encoded_len: usize, max_bytes: usize) -> Re
         | Some(envelope::Body::Transport(_)) => {}
         _ => return Err("envelope body cannot be relayed".to_owned()),
     }
+    match envelope.body.as_ref() {
+        Some(envelope::Body::StaticGroup(payload)) => validate_state_metadata(
+            &payload.state_key,
+            payload.state_version,
+            payload.state_tombstone,
+        )?,
+        Some(envelope::Body::Transport(payload)) => validate_state_metadata(
+            &payload.state_key,
+            payload.state_version,
+            payload.state_tombstone,
+        )?,
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_state_metadata(
+    state_key: &[u8],
+    state_version: u64,
+    state_tombstone: bool,
+) -> Result<(), String> {
+    if state_key.len() > 64 {
+        return Err("state key is too large".to_owned());
+    }
+    if state_key.is_empty() && (state_version != 0 || state_tombstone) {
+        return Err("state metadata is incomplete".to_owned());
+    }
+    if !state_key.is_empty() && state_version == 0 {
+        return Err("state version is missing".to_owned());
+    }
     Ok(())
 }
 

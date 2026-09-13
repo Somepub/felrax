@@ -3,16 +3,14 @@ mod tak;
 
 use self::tak::plugins_servers_tabs;
 use crate::ui::components::tokens::*;
-use crate::{
-    ui::{
-        components::{
-            ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
-            EmptyStateContent, PanelShell, UiIcon, UiTheme,
-        },
-        state::{UiSessionState, UiStateHandle},
-        toast::{Toast, Toasts},
-        widgets::{Confirmation, ConfirmationResult},
+use crate::ui::{
+    components::{
+        ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
+        EmptyStateContent, PanelShell, UiIcon, UiTheme,
     },
+    state::{UiSessionState, UiStateHandle},
+    toast::{Toast, Toasts},
+    widgets::{Confirmation, ConfirmationResult},
 };
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use felrax_core::platform::{

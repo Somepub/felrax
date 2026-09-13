@@ -121,6 +121,7 @@ struct Inner {
     inbound_ids: Mutex<InboundIds>,
     server_replay: Mutex<HashMap<String, ServerReplayDiagnostics>>,
     server_envelopes: Mutex<HashMap<Vec<u8>, String>>,
+    pending_server_checkpoints: Mutex<HashMap<String, Vec<u8>>>,
 }
 
 #[derive(Default)]
@@ -164,6 +165,7 @@ struct QueuedEnvelope {
 pub struct PublishPolicy {
     pub coalesce_key: Option<(Vec<u8>, Vec<u8>)>,
     pub expires_at: u64,
+    pub state_tombstone: bool,
 }
 
 impl NetworkBus {
@@ -181,6 +183,7 @@ impl NetworkBus {
                 inbound_ids: Mutex::new(InboundIds::default()),
                 server_replay: Mutex::new(HashMap::new()),
                 server_envelopes: Mutex::new(HashMap::new()),
+                pending_server_checkpoints: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -430,6 +433,29 @@ impl NetworkBus {
 
     pub fn server_replay_diagnostics(&self, server_id: &str) -> Option<ServerReplayDiagnostics> {
         self.inner.server_replay.lock().get(server_id).copied()
+    }
+
+    pub fn stage_server_checkpoint(&self, server_id: String, replay_cache: Vec<u8>) {
+        if replay_cache.is_empty() {
+            return;
+        }
+        self.inner
+            .pending_server_checkpoints
+            .lock()
+            .insert(server_id, replay_cache);
+        self.wake();
+    }
+
+    pub(crate) fn has_pending_server_checkpoints(&self) -> bool {
+        !self.inner.pending_server_checkpoints.lock().is_empty()
+    }
+
+    pub(crate) fn take_pending_server_checkpoints(&self) -> Vec<(String, Vec<u8>)> {
+        self.inner
+            .pending_server_checkpoints
+            .lock()
+            .drain()
+            .collect()
     }
 
     pub fn try_recv_inbound(&self) -> Option<InboundEnvelope> {
@@ -947,6 +973,7 @@ mod tests {
         let policy = PublishPolicy {
             coalesce_key: Some((encode_group_id(42), b"pli".to_vec())),
             expires_at: now_ts().seconds.max(0) as u64 + 60,
+            state_tombstone: false,
         };
         assert_eq!(
             bus.send_envelope_with_policy(mls("one", 1), None, policy.clone()),
@@ -961,6 +988,7 @@ mod tests {
         let expired = PublishPolicy {
             coalesce_key: None,
             expires_at: 1,
+            state_tombstone: false,
         };
         assert_eq!(
             bus.send_envelope_with_policy(mls("old", 3), None, expired),
@@ -977,6 +1005,7 @@ mod tests {
         let expired = PublishPolicy {
             coalesce_key: None,
             expires_at: 1,
+            state_tombstone: false,
         };
         assert_eq!(
             bus.send_envelope_with_policy(mls("expired", 1), Some((observer, 42)), expired,),

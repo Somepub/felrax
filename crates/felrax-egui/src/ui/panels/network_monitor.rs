@@ -611,7 +611,11 @@ impl NetworkMonitorPanel {
             .unwrap_or_else(|| {
                 events
                     .last()
-                    .map(|event| event.observed_at_ms.saturating_sub(events[0].observed_at_ms))
+                    .map(|event| {
+                        event
+                            .observed_at_ms
+                            .saturating_sub(events[0].observed_at_ms)
+                    })
                     .unwrap_or_default()
             });
         let duration = format!(" · {duration_ms} ms");
@@ -1325,15 +1329,16 @@ fn is_cache_restore_parent(event: &NetworkEvent) -> bool {
 }
 
 fn is_cache_restore_event(event: &NetworkEvent) -> bool {
-    event.source == NetworkIngressSource::Cache
-        && event.direction == NetworkDirection::Inbound
+    event.source == NetworkIngressSource::Cache && event.direction == NetworkDirection::Inbound
 }
 
 fn cache_restore_duration(event: &NetworkEvent) -> Option<u64> {
-    event
-        .protobuf_detail
-        .lines()
-        .find_map(|line| line.strip_prefix("Duration: ")?.strip_suffix(" ms")?.parse().ok())
+    event.protobuf_detail.lines().find_map(|line| {
+        line.strip_prefix("Duration: ")?
+            .strip_suffix(" ms")?
+            .parse()
+            .ok()
+    })
 }
 
 fn event_metadata_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>) -> String {
@@ -1363,7 +1368,8 @@ fn event_metadata_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>)
         direction,
         source_label(event),
         status_label(&event.status),
-        group, event.self_sent,
+        group,
+        event.self_sent,
     )
 }
 

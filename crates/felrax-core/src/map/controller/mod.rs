@@ -27,9 +27,10 @@ use crate::{
         presence::DEFAULT_PRESENCE_TTL_SECS,
     },
     map::{
-        LocalMapStore, LocalPersistenceSnapshot, MapError, MapObjectInfo, MapObjectPayload,
+        LocalMapCheckpointStore, LocalMapStore, LocalPersistenceSnapshot, MapError, MapObjectInfo,
+        MapObjectPayload,
         chat::ChatHistoryStore,
-        pli::{PliFreshness, PliLocationUpdate},
+        pli::{PLI_REMOVE_AFTER_SECS, PliFreshness, PliLocationUpdate},
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
         state::MapStateHandle,
     },
@@ -50,14 +51,14 @@ pub use gps::GpsReceiver;
 use helpers::{
     command_log_summary, command_object_id, command_publish_policy, prepare_local_restore,
 };
-pub(crate) use persistence::RestoredMapObject;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, MaintenanceInput};
 pub use network::GroupApplicationReceiver;
+pub(crate) use persistence::RestoredMapObject;
 use prost::Message as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-const REMOVE_BATCH_MAX_IDS: usize = 3;
+const REMOVE_BATCH_MAX_IDS: usize = 1;
 const PLI_GROUP_SPACING: web_time::Duration = web_time::Duration::from_millis(300);
 const EARTH_RADIUS_METERS: f64 = 6_371_000.0;
 
@@ -179,10 +180,8 @@ impl MapController {
         let profile = profile_store.profile();
         let local_map_store =
             LocalMapStore::open(profile_store.data_dir(), profile_store.is_persistent());
-        let chat_history = ChatHistoryStore::open(
-            profile_store.data_dir(),
-            profile_store.is_persistent(),
-        );
+        let chat_history =
+            ChatHistoryStore::open(profile_store.data_dir(), profile_store.is_persistent());
         let map_state = MapStateHandle::default();
         chat_history.restore(&mut map_state.read().chat.write());
         Self {

@@ -29,7 +29,12 @@ pub trait RuntimeSink: Send + Sync + 'static {
     ) -> bool;
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
-    fn history_sync_complete(&self, _stats: HistorySyncStats) {}
+    fn history_sync_complete(
+        &self,
+        _stats: HistorySyncStats,
+        _cache: felrax_network_engine::proto::message::ReplayCache,
+    ) {
+    }
     fn deliver_batch(
         &self,
         envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
@@ -52,7 +57,12 @@ pub trait RuntimeSink: 'static {
     ) -> bool;
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
-    fn history_sync_complete(&self, _stats: HistorySyncStats) {}
+    fn history_sync_complete(
+        &self,
+        _stats: HistorySyncStats,
+        _cache: felrax_network_engine::proto::message::ReplayCache,
+    ) {
+    }
     fn deliver_batch(
         &self,
         envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
@@ -168,6 +178,15 @@ mod native_runtime {
             replay_cache_store: Option<ReplayCacheStore>,
             sink: Arc<dyn RuntimeSink>,
         ) -> anyhow::Result<Self> {
+            Self::start_with_config_and_cache(config, replay_cache_store, None, sink).await
+        }
+
+        pub async fn start_with_config_and_cache(
+            config: TransportConfig,
+            replay_cache_store: Option<ReplayCacheStore>,
+            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();
             let inbound_commands = commands.clone();
             let connected_commands = commands.clone();
@@ -185,7 +204,8 @@ mod native_runtime {
                 },
             )
             .await?;
-            let cache = replay_cache_store.as_ref().and_then(ReplayCacheStore::load);
+            let cache = initial_cache
+                .or_else(|| replay_cache_store.as_ref().and_then(ReplayCacheStore::load));
             let actor_commands = commands.clone();
             spawn_task(async move {
                 let mut state = State {
@@ -314,7 +334,12 @@ mod native_runtime {
                                         server_total: sync.server_total,
                                     };
                                     let accepted = sink.deliver(
-                                        replay_status(false, sync.scanned, sync.total, sync.server_total),
+                                        replay_status(
+                                            false,
+                                            sync.scanned,
+                                            sync.total,
+                                            sync.server_total,
+                                        ),
                                         DeliverySource::Control,
                                     );
                                     if !accepted {
@@ -334,7 +359,7 @@ mod native_runtime {
                                         });
                                         continue;
                                     }
-                                    sink.history_sync_complete(stats);
+                                    sink.history_sync_complete(stats, sync.cache.clone());
                                     if let Some(store) = &replay_cache_store {
                                         store.save(&sync.cache);
                                     }
@@ -565,9 +590,19 @@ mod wasm_runtime {
             replay_cache_store: Option<ReplayCacheStore>,
             sink: Arc<dyn RuntimeSink>,
         ) -> anyhow::Result<Self> {
+            Self::start_with_cache(transport, replay_cache_store, None, sink).await
+        }
+
+        pub async fn start_with_cache(
+            transport: JsValue,
+            replay_cache_store: Option<ReplayCacheStore>,
+            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();
             let transport = TransportClient::start(&transport)?;
-            let cache = replay_cache_store.as_ref().and_then(ReplayCacheStore::load);
+            let cache = initial_cache
+                .or_else(|| replay_cache_store.as_ref().and_then(ReplayCacheStore::load));
             let actor_commands = commands.clone();
             spawn_task(async move {
                 let mut state = State {
@@ -696,7 +731,12 @@ mod wasm_runtime {
                                         server_total: sync.server_total,
                                     };
                                     let accepted = sink.deliver(
-                                        replay_status(false, sync.scanned, sync.total, sync.server_total),
+                                        replay_status(
+                                            false,
+                                            sync.scanned,
+                                            sync.total,
+                                            sync.server_total,
+                                        ),
                                         DeliverySource::Control,
                                     );
                                     if !accepted {
@@ -716,7 +756,7 @@ mod wasm_runtime {
                                         });
                                         continue;
                                     }
-                                    sink.history_sync_complete(stats);
+                                    sink.history_sync_complete(stats, sync.cache.clone());
                                     if let Some(store) = &replay_cache_store {
                                         store.save(&sync.cache);
                                     }

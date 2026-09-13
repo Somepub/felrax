@@ -198,7 +198,12 @@ impl ChatHistoryStore {
                 log::error!("Unable to queue chat history persistence");
             }
             if self.worker.is_none() {
-                let snapshot = self.pending.0.lock().ok().and_then(|mut pending| pending.take());
+                let snapshot = self
+                    .pending
+                    .0
+                    .lock()
+                    .ok()
+                    .and_then(|mut pending| pending.take());
                 if let (Some(path), Some(snapshot)) = (self.path.as_ref(), snapshot)
                     && let Err(error) = write_chat_history(path, &snapshot)
                 {
