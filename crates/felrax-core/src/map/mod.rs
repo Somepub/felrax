@@ -15,6 +15,7 @@ mod symbol_size;
 
 use crate::{envelope::EnvelopeError, map::feature::FeatureError};
 pub use chat::{ChatHandle, ChatMessage, ChatState};
+pub(crate) use controller::RestoredMapObject;
 pub use controller::{
     CameraEvent, CameraInput, CameraReceiver, ChatInput, ControllerResult, FeatureInput,
     GpsReceiver, GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput,
@@ -29,7 +30,7 @@ pub use handler::{
     finish_graphic_placement,
 };
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
-pub(crate) use persistence::LocalMapStore;
+pub(crate) use persistence::{LocalMapCheckpointStore, LocalMapStore};
 pub use persistence_metrics::LocalPersistenceSnapshot;
 pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
 pub use query::{FeatureHit, FeatureQuery};

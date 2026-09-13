@@ -27,6 +27,7 @@ pub use runtime::init_platform;
 
 pub use gpu::gpu_percent;
 pub use power::{PowerActivityState, activity_state, battery_percent};
+pub(crate) use runtime::DeferredGroupEnvelope;
 pub use runtime::{
     PlatformConfig, PlatformContext, PlatformContextHandle, PlatformRuntime, get_platform_context,
     try_get_platform_context,

@@ -230,35 +230,9 @@ impl MapController {
             .get(&feature.uid)
             .map(|info| info.groups.clone())
             .unwrap_or_default();
-        let prior_feature = self
-            .map_state
-            .read()
-            .object_info
-            .read()
-            .get(&feature.uid)
-            .and_then(|info| match &info.payload {
-                MapObjectPayload::Feature(feature) => Some(feature.clone()),
-                _ => None,
-            });
-        let position_only = prior_feature.as_ref().is_some_and(|prior| {
-            let mut prior_without_position = prior.clone();
-            prior_without_position.pos = feature.pos.clone();
-            prior_without_position == feature && prior.pos != feature.pos
-        });
         let identity = self.profile.read().identity.clone();
         let envelope_size = self.broadcast_to(&groups, |identity, group, sequence| {
-            if position_only && let Some(position) = feature.pos.as_ref() {
-                EnvelopeBuilder::move_feature_command(
-                    identity,
-                    group,
-                    sequence,
-                    feature.uid.clone(),
-                    position.lat,
-                    position.lon,
-                )
-            } else {
-                EnvelopeBuilder::update_feature_command(identity, group, sequence, feature.clone())
-            }
+            EnvelopeBuilder::update_feature_command(identity, group, sequence, feature.clone())
         });
         let info = MapObjectInfo::feature(
             feature.clone(),

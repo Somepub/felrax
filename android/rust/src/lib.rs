@@ -208,7 +208,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
 
     let runtime = ensure_android_runtime(
         &data_dir,
-        HostRuntimeSettings::new(None, felrax_core::group::GroupProtocolConfig::default()),
+        HostRuntimeSettings::new(felrax_core::group::GroupProtocol::StaticGroupKey),
     )?;
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
@@ -218,12 +218,10 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
-    let persistence_file = data_dir.join("felrax.ron");
-
     let mut native_options = eframe::NativeOptions::default();
     native_options.android_app = Some(app.clone());
-    native_options.persist_window = true;
-    native_options.persistence_path = Some(persistence_file);
+    native_options.persist_window = false;
+    native_options.persistence_path = None;
 
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
@@ -333,7 +331,6 @@ fn ensure_android_runtime(
         data_dir.clone(),
         PlatformConfig {
             default_protocol: settings.default_protocol,
-            group_protocols: settings.protocols,
             ..PlatformConfig::default()
         },
     )
@@ -363,8 +360,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
         context,
         data_dir,
         activate_embedded_transport,
-        u32::MAX,
-        7,
+        felrax_core::group::GroupProtocol::StaticGroupKey.code(),
     )
 }
 
@@ -376,7 +372,6 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntimeWithProto
     data_dir: JString,
     activate_embedded_transport: jboolean,
     protocol: jint,
-    protocol_mask: jint,
 ) -> jboolean {
     start_runtime_internal(
         &mut env,
@@ -384,7 +379,6 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntimeWithProto
         data_dir,
         activate_embedded_transport,
         protocol as u32,
-        protocol_mask as u32,
     )
 }
 
@@ -394,7 +388,6 @@ fn start_runtime_internal(
     data_dir: JString,
     activate_embedded_transport: jboolean,
     protocol: u32,
-    protocol_mask: u32,
 ) -> jboolean {
     let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         init_android_logger();
@@ -406,7 +399,7 @@ fn start_runtime_internal(
         let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
-        let settings = HostRuntimeSettings::from_codes(protocol, protocol_mask)?;
+        let settings = HostRuntimeSettings::from_code(protocol)?;
         ensure_android_runtime(data_dir, settings)?;
         if activate_embedded_transport == JNI_TRUE {
             for plugin in PluginManager::discover()

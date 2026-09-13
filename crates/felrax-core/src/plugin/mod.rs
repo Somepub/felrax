@@ -13,7 +13,7 @@ use crate::platform::gps::GpsOrigin;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_discovery::discovery_packet::Body,
-    group::{GroupId, GroupProtocol, GroupProtocolConfig, discovery, presence::PresenceRegistry},
+    group::{GroupId, GroupProtocol, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
     notifications::{NotificationCenter, NotificationCenterHandle},
@@ -58,8 +58,7 @@ pub struct PluginHost {
     publication_tx: crossbeam_channel::Sender<PublishUpdate>,
     publication_rx: crossbeam_channel::Receiver<PublishUpdate>,
     local_discovery: AtomicBool,
-    default_group_protocol: Mutex<Option<GroupProtocol>>,
-    group_protocols: Mutex<GroupProtocolConfig>,
+    default_group_protocol: Mutex<GroupProtocol>,
     plugin_started_at: Mutex<HashMap<String, Instant>>,
     state: Mutex<HostState>,
 }
@@ -94,8 +93,7 @@ impl PluginHost {
             publication_tx,
             publication_rx,
             local_discovery: AtomicBool::new(true),
-            default_group_protocol: Mutex::new(None),
-            group_protocols: Mutex::new(GroupProtocolConfig::default()),
+            default_group_protocol: Mutex::new(GroupProtocol::StaticGroupKey),
             plugin_started_at: Mutex::new(HashMap::new()),
             state: Mutex::new(HostState::default()),
         });
@@ -125,20 +123,12 @@ impl PluginHost {
         self.local_discovery.store(enabled, Ordering::Release);
     }
 
-    pub fn set_default_group_protocol(&self, protocol: Option<GroupProtocol>) {
+    pub fn set_default_group_protocol(&self, protocol: GroupProtocol) {
         *self.default_group_protocol.lock() = protocol;
     }
 
-    pub fn default_group_protocol(&self) -> Option<GroupProtocol> {
+    pub fn default_group_protocol(&self) -> GroupProtocol {
         *self.default_group_protocol.lock()
-    }
-
-    pub fn set_group_protocol_config(&self, config: GroupProtocolConfig) {
-        *self.group_protocols.lock() = config;
-    }
-
-    pub fn group_protocol_config(&self) -> GroupProtocolConfig {
-        *self.group_protocols.lock()
     }
 
     pub fn register_plugin(
@@ -794,18 +784,14 @@ impl PluginHost {
                 settings,
                 map_camera,
             } => self.update_ui_profile(&capabilities, callsign, settings, map_camera)?,
-            PluginCommand::CreateGroupWithMembers {
-                name,
-                device_ids,
-                protocol,
-            } => self.create_group_with_members(
-                &plugin_id,
-                request_id,
-                &capabilities,
-                name,
-                device_ids,
-                protocol,
-            )?,
+            PluginCommand::CreateGroupWithMembers { name, device_ids } => self
+                .create_group_with_members(
+                    &plugin_id,
+                    request_id,
+                    &capabilities,
+                    name,
+                    device_ids,
+                )?,
             PluginCommand::InviteGroupMember { id, device_id } => {
                 self.invite_group_member(&capabilities, id, device_id)?
             }
@@ -830,8 +816,8 @@ impl PluginHost {
                 self.uninstall_managed_plugin(&capabilities, plugin_id)?
             }
             PluginCommand::ListGroups => self.list_groups(&capabilities)?,
-            PluginCommand::CreateGroup { name, protocol } => {
-                self.create_group(&plugin_id, request_id, &capabilities, name, protocol)?
+            PluginCommand::CreateGroup { name } => {
+                self.create_group(&plugin_id, request_id, &capabilities, name)?
             }
             PluginCommand::UpdateGroup {
                 id,
@@ -974,9 +960,15 @@ impl PluginHost {
                 active,
                 scanned,
                 total,
+                server_total,
             } => {
                 require(&capabilities, capability::NETWORK_TRANSPORT)?;
-                self.network.report_replay_status(active, scanned, total);
+                self.network.report_replay_status_with_server_total(
+                    active,
+                    scanned,
+                    total,
+                    server_total,
+                );
                 PluginResult::Accepted
             }
             PluginCommand::Heartbeat => PluginResult::Heartbeat {

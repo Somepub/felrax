@@ -168,6 +168,7 @@ impl MapController {
                     .chat
                     .write()
                     .push_message(to_uid.clone(), msg.clone());
+                self.persist_chat_history();
 
                 self.broadcast_chat_message(to_uid, text, msg.uid);
 
@@ -206,6 +207,7 @@ impl MapController {
 
             ChatInput::MarkRead { uid } => {
                 self.map_state.read().chat.write().mark_read(&uid);
+                self.persist_chat_history();
 
                 let render = self.renderer.write().render(
                     map,

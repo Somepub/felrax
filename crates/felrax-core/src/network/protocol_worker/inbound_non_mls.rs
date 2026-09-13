@@ -86,6 +86,10 @@ impl GroupMessageProcessor {
         ) = match transaction {
             Ok(value) => value,
             Err(error) => {
+                if source == NetworkIngressSource::History {
+                    self.network
+                        .note_server_history_decrypt_failure(&envelope.transport_uid);
+                }
                 metrics.failed.fetch_add(1, Ordering::Relaxed);
                 self.network.monitor().mark_discarded(
                     &envelope.transport_uid,
@@ -122,6 +126,14 @@ impl GroupMessageProcessor {
         self.network
             .monitor()
             .annotate_application(&envelope.transport_uid, group_id, &content);
+        if self_sender {
+            self.network
+                .monitor()
+                .mark_self_sent(&envelope.transport_uid);
+            self.network
+                .monitor()
+                .mark_discarded(&envelope.transport_uid, "self-echo");
+        }
         InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(
             DecodedGroupApplication {
                 envelope,

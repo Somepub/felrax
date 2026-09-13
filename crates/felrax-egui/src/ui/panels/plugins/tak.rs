@@ -16,7 +16,7 @@ use felrax_core::{
 use std::cell::Cell;
 
 impl PluginsPanel {
-    pub(super) fn show_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
+    pub(super) fn show_tak_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
         let Some(context) = try_get_platform_context() else {
             ui.label("TAK servers require an initialized runtime.");
             return;
@@ -34,11 +34,13 @@ impl PluginsPanel {
                     match imported {
                         Ok(import) => self.accept_tak_import(import, toasts),
                         Err(error) => {
-                            toasts.add(Toast::error(format!("TAK import failed: {error}")))
+                            toasts.add(Toast::error(format!("TAK import failed: {error}")));
                         }
                     }
                 }
-                Err(error) => toasts.add(Toast::error(format!("TAK import failed: {error}"))),
+                Err(error) => {
+                    toasts.add(Toast::error(format!("TAK import failed: {error}")));
+                }
             }
         }
 
@@ -101,7 +103,7 @@ impl PluginsPanel {
                     ui,
                     input_theme,
                     TextInputSpec::text("tak_server_name", "Operations server"),
-                    &mut self.server_name,
+                    &mut self.tak_server_name,
                 );
                 ui.add_space(S10);
                 field_label(ui, theme, "Address or hostname");
@@ -109,7 +111,7 @@ impl PluginsPanel {
                     ui,
                     input_theme,
                     TextInputSpec::text("tak_server_host", "tak.example.com"),
-                    &mut self.server_host,
+                    &mut self.tak_server_host,
                 );
                 ui.add_space(S10);
                 let field_width = ((ui.available_width() - S8) * 0.5).max(90.0);
@@ -118,25 +120,25 @@ impl PluginsPanel {
                     ComponentInputs::combo(
                         &mut columns[0],
                         "tak_server_protocol",
-                        self.server_protocol.label(),
+                        self.tak_server_protocol.label(),
                         InputWidth::Exact(field_width),
                         input_theme,
                         |ui| {
                             for protocol in TakServerProtocol::ALL {
                                 if ui
                                     .selectable_label(
-                                        *protocol == self.server_protocol,
+                                        *protocol == self.tak_server_protocol,
                                         protocol.label(),
                                     )
                                     .clicked()
                                 {
                                     let previous_default =
-                                        self.server_protocol.default_port().to_string();
-                                    self.server_protocol = *protocol;
-                                    if self.server_port.is_empty()
-                                        || self.server_port == previous_default
+                                        self.tak_server_protocol.default_port().to_string();
+                                    self.tak_server_protocol = *protocol;
+                                    if self.tak_server_port.is_empty()
+                                        || self.tak_server_port == previous_default
                                     {
-                                        self.server_port = protocol.default_port().to_string();
+                                        self.tak_server_port = protocol.default_port().to_string();
                                     }
                                 }
                             }
@@ -148,12 +150,12 @@ impl PluginsPanel {
                         input_theme,
                         TextInputSpec::text("tak_server_port", "8089")
                             .width(InputWidth::Exact(field_width)),
-                        &mut self.server_port,
+                        &mut self.tak_server_port,
                     );
                 });
                 ui.add_space(S8);
                 if matches!(
-                    self.server_protocol,
+                    self.tak_server_protocol,
                     TakServerProtocol::Ssl | TakServerProtocol::Quic
                 ) && full_width_button(
                     ui,
@@ -186,7 +188,7 @@ impl PluginsPanel {
                         "TAK file import is unavailable in the web build",
                     ));
                 }
-                if let Some(name) = &self.server_certificate_package_name {
+                if let Some(name) = &self.tak_server_certificate_package_name {
                     ui.label(
                         eframe::egui::RichText::new(name)
                             .size(F9)
@@ -195,12 +197,12 @@ impl PluginsPanel {
                 }
                 ui.add_space(S8);
                 let valid_port = self
-                    .server_port
+                    .tak_server_port
                     .parse::<u16>()
                     .ok()
                     .filter(|port| *port > 0);
-                let valid = !self.server_name.trim().is_empty()
-                    && !self.server_host.trim().is_empty()
+                let valid = !self.tak_server_name.trim().is_empty()
+                    && !self.tak_server_host.trim().is_empty()
                     && valid_port.is_some();
                 if full_width_button(
                     ui,
@@ -213,23 +215,23 @@ impl PluginsPanel {
                 ) {
                     let server = TakServer {
                         id: uuid::Uuid::new_v4().to_string(),
-                        name: self.server_name.trim().to_owned(),
-                        host: self.server_host.trim().to_owned(),
+                        name: self.tak_server_name.trim().to_owned(),
+                        host: self.tak_server_host.trim().to_owned(),
                         port: valid_port.unwrap_or_default(),
-                        protocol: self.server_protocol,
+                        protocol: self.tak_server_protocol,
                         enabled: true,
                         send_to_tak: true,
                         receive_from_tak: true,
-                        certificate_package: self.server_certificate_package.take(),
-                        certificate_package_name: self.server_certificate_package_name.take(),
+                        certificate_package: self.tak_server_certificate_package.take(),
+                        certificate_package_name: self.tak_server_certificate_package_name.take(),
                     };
                     context.profile_store.edit(|profile| {
                         profile.settings.tak_servers.push(server);
                     });
-                    self.server_name.clear();
-                    self.server_host.clear();
-                    self.server_port = "8089".to_owned();
-                    self.server_protocol = TakServerProtocol::Ssl;
+                    self.tak_server_name.clear();
+                    self.tak_server_host.clear();
+                    self.tak_server_port = "8089".to_owned();
+                    self.tak_server_protocol = TakServerProtocol::Ssl;
                     toasts.add(Toast::success("TAK server added"));
                 }
             });
@@ -237,10 +239,10 @@ impl PluginsPanel {
 
     fn begin_server_edit(&mut self, server: &TakServer) {
         self.editing_server_id = Some(server.id.clone());
-        self.edit_server_name.clone_from(&server.name);
-        self.edit_server_host.clone_from(&server.host);
-        self.edit_server_port = server.port.to_string();
-        self.edit_server_protocol = server.protocol;
+        self.edit_tak_server_name.clone_from(&server.name);
+        self.edit_tak_server_host.clone_from(&server.host);
+        self.edit_tak_server_port = server.port.to_string();
+        self.edit_tak_server_protocol = server.protocol;
     }
 
     fn show_server_editor(
@@ -268,7 +270,7 @@ impl PluginsPanel {
                     ui,
                     input_theme,
                     TextInputSpec::text("tak_edit_server_name", "Server name"),
-                    &mut self.edit_server_name,
+                    &mut self.edit_tak_server_name,
                 );
                 ui.add_space(S10);
                 field_label(ui, theme, "Address or hostname");
@@ -276,7 +278,7 @@ impl PluginsPanel {
                     ui,
                     input_theme,
                     TextInputSpec::text("tak_edit_server_host", "tak.example.com"),
-                    &mut self.edit_server_host,
+                    &mut self.edit_tak_server_host,
                 );
                 ui.add_space(S10);
                 let field_width = ((ui.available_width() - S8) * 0.5).max(90.0);
@@ -285,25 +287,26 @@ impl PluginsPanel {
                     ComponentInputs::combo(
                         &mut columns[0],
                         "tak_edit_server_protocol",
-                        self.edit_server_protocol.label(),
+                        self.edit_tak_server_protocol.label(),
                         InputWidth::Exact(field_width),
                         input_theme,
                         |ui| {
                             for protocol in TakServerProtocol::ALL {
                                 if ui
                                     .selectable_label(
-                                        *protocol == self.edit_server_protocol,
+                                        *protocol == self.edit_tak_server_protocol,
                                         protocol.label(),
                                     )
                                     .clicked()
                                 {
                                     let previous =
-                                        self.edit_server_protocol.default_port().to_string();
-                                    self.edit_server_protocol = *protocol;
-                                    if self.edit_server_port.is_empty()
-                                        || self.edit_server_port == previous
+                                        self.edit_tak_server_protocol.default_port().to_string();
+                                    self.edit_tak_server_protocol = *protocol;
+                                    if self.edit_tak_server_port.is_empty()
+                                        || self.edit_tak_server_port == previous
                                     {
-                                        self.edit_server_port = protocol.default_port().to_string();
+                                        self.edit_tak_server_port =
+                                            protocol.default_port().to_string();
                                     }
                                 }
                             }
@@ -315,17 +318,17 @@ impl PluginsPanel {
                         input_theme,
                         TextInputSpec::text("tak_edit_server_port", "8089")
                             .width(InputWidth::Exact(field_width)),
-                        &mut self.edit_server_port,
+                        &mut self.edit_tak_server_port,
                     );
                 });
                 ui.add_space(S10);
                 let valid_port = self
-                    .edit_server_port
+                    .edit_tak_server_port
                     .parse::<u16>()
                     .ok()
                     .filter(|port| *port > 0);
-                let valid = !self.edit_server_name.trim().is_empty()
-                    && !self.edit_server_host.trim().is_empty()
+                let valid = !self.edit_tak_server_name.trim().is_empty()
+                    && !self.edit_tak_server_host.trim().is_empty()
                     && valid_port.is_some();
                 ui.horizontal(|ui| {
                     if ComponentButtons::action_button(
@@ -338,10 +341,10 @@ impl PluginsPanel {
                         ButtonSize::Compact,
                         valid,
                     ) {
-                        let name = self.edit_server_name.trim().to_owned();
-                        let host = self.edit_server_host.trim().to_owned();
+                        let name = self.edit_tak_server_name.trim().to_owned();
+                        let host = self.edit_tak_server_host.trim().to_owned();
                         let port = valid_port.unwrap_or_default();
-                        let protocol = self.edit_server_protocol;
+                        let protocol = self.edit_tak_server_protocol;
                         update_tak_server(&context.profile_store, &server.id, |entry| {
                             entry.name = name;
                             entry.host = host;
@@ -372,21 +375,21 @@ impl PluginsPanel {
         (name, bytes, imported): (String, Vec<u8>, Option<ImportedTakServer>),
         toasts: &mut Toasts,
     ) {
-        self.server_certificate_package_name = Some(name);
-        self.server_certificate_package = Some(bytes);
+        self.tak_server_certificate_package_name = Some(name);
+        self.tak_server_certificate_package = Some(bytes);
         if let Some(imported) = imported {
-            if self.server_name.trim().is_empty() {
-                self.server_name = imported.name;
+            if self.tak_server_name.trim().is_empty() {
+                self.tak_server_name = imported.name;
             }
-            if self.server_host.trim().is_empty() {
-                self.server_host = imported.host;
+            if self.tak_server_host.trim().is_empty() {
+                self.tak_server_host = imported.host;
             }
-            if self.server_port.is_empty()
-                || self.server_port == self.server_protocol.default_port().to_string()
+            if self.tak_server_port.is_empty()
+                || self.tak_server_port == self.tak_server_protocol.default_port().to_string()
             {
-                self.server_port = imported.port.to_string();
+                self.tak_server_port = imported.port.to_string();
             }
-            self.server_protocol = imported.protocol;
+            self.tak_server_protocol = imported.protocol;
         }
         toasts.add(Toast::success("TAK certificate package imported"));
     }
@@ -396,8 +399,10 @@ pub(super) fn plugins_servers_tabs(
     ui: &mut Ui,
     theme: UiTheme,
     selected: &Cell<PluginsPanelTab>,
+    felrax_server_count: usize,
     server_count: usize,
     plugin_count: usize,
+    show_plugins: bool,
 ) {
     Frame::new()
         .fill(theme.secondary.gamma_multiply(0.55))
@@ -405,17 +410,18 @@ pub(super) fn plugins_servers_tabs(
         .corner_radius(R8)
         .inner_margin(Margin::same(4))
         .show(ui, |ui| {
-            let width = ((ui.available_width() - S4) * 0.5).max(1.0);
+            let columns = if show_plugins { 3.0 } else { 2.0 };
+            let width = ((ui.available_width() - S8) / columns).max(1.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = S4;
-                let (servers_rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+                let (_, felrax_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
-                    servers_rect,
+                    felrax_rect,
                     theme,
-                    &format!("TAK servers  {server_count}"),
-                    Id::new("plugins_servers_tab_servers"),
-                    if selected.get() == PluginsPanelTab::Servers {
+                    &format!("Servers  {felrax_server_count}"),
+                    Id::new("plugins_servers_tab_felrax"),
+                    if selected.get() == PluginsPanelTab::FelraxServers {
                         ButtonVariant::Accent
                     } else {
                         ButtonVariant::Ghost
@@ -423,24 +429,43 @@ pub(super) fn plugins_servers_tabs(
                     ButtonContent::IconLeading(UiIcon::NetworkWeb),
                     true,
                 ) {
-                    selected.set(PluginsPanelTab::Servers);
+                    selected.set(PluginsPanelTab::FelraxServers);
                 }
-                let (plugins_rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+                let (_, servers_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
-                    plugins_rect,
+                    servers_rect,
                     theme,
-                    &format!("Plugins  {plugin_count}"),
-                    Id::new("plugins_servers_tab_plugins"),
-                    if selected.get() == PluginsPanelTab::Plugins {
+                    &format!("TAK Servers  {server_count}"),
+                    Id::new("plugins_servers_tab_servers"),
+                    if selected.get() == PluginsPanelTab::TakServers {
                         ButtonVariant::Accent
                     } else {
                         ButtonVariant::Ghost
                     },
-                    ButtonContent::IconLeading(UiIcon::Puzzle),
+                    ButtonContent::IconLeading(UiIcon::NetworkWeb),
                     true,
                 ) {
-                    selected.set(PluginsPanelTab::Plugins);
+                    selected.set(PluginsPanelTab::TakServers);
+                }
+                if show_plugins {
+                    let (_, plugins_rect) = ui.allocate_space(vec2(width, 32.0));
+                    if ComponentButtons::button(
+                        ui,
+                        plugins_rect,
+                        theme,
+                        &format!("Plugins  {plugin_count}"),
+                        Id::new("plugins_servers_tab_plugins"),
+                        if selected.get() == PluginsPanelTab::Plugins {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonContent::IconLeading(UiIcon::Puzzle),
+                        true,
+                    ) {
+                        selected.set(PluginsPanelTab::Plugins);
+                    }
                 }
             });
         });
@@ -528,7 +553,7 @@ fn tak_server_card(ui: &mut Ui, theme: UiTheme, server: &TakServer) -> TakServer
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let (toggle_rect, _) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::hover());
+                    let (_, toggle_rect) = ui.allocate_space(vec2(38.0, 22.0));
                     if ComponentButtons::toggle(
                         ui,
                         toggle_rect,
@@ -606,7 +631,7 @@ fn server_toggle_row(
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(F11).color(theme.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (toggle_rect, _) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::hover());
+            let (_, toggle_rect) = ui.allocate_space(vec2(38.0, 22.0));
             if ComponentButtons::toggle(ui, toggle_rect, theme, checked, id, true) {
                 *action = clicked_action;
             }
@@ -651,10 +676,7 @@ fn full_width_button(
     content: ButtonContent,
     enabled: bool,
 ) -> bool {
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), ButtonSize::Regular.height()),
-        Sense::hover(),
-    );
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ButtonSize::Regular.height()));
     ComponentButtons::button(ui, rect, theme, label, id, variant, content, enabled)
 }
 

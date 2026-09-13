@@ -159,10 +159,9 @@ impl PluginHost {
         capabilities: &BTreeSet<String>,
         name: String,
         device_ids: Vec<String>,
-        protocol: Option<GroupProtocol>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
-        let result = self.create_group(plugin_id, request_id, capabilities, name, protocol)?;
+        let result = self.create_group(plugin_id, request_id, capabilities, name)?;
         let PluginResult::Group { group } = &result else {
             return Ok(result);
         };
@@ -253,7 +252,7 @@ impl PluginHost {
             .values()
             .find(|group| group.id == group_id)
             .map(|group| group.protocol)
-            .unwrap_or(GroupProtocol::Mls);
+            .unwrap_or(GroupProtocol::StaticGroupKey);
         if protocol != GroupProtocol::Mls {
             drop(profile);
             discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())

@@ -11,10 +11,8 @@ use std::{
     net::TcpStream,
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-const NETWORK_FALLBACK_AFTER: Duration = Duration::from_secs(90);
 
 pub struct LinuxGpsManager {
     dispatcher: DispatcherHandle,
@@ -247,19 +245,14 @@ fn run_gpsd(
 
         Err(error) => {
             log::warn!("Failed to connect to gpsd at {address}: {error}");
-            if preference == ProviderPreference::Auto && !api_url.is_empty() {
-                run_location_api(dispatcher.clone(), settings, api_url, stop_rx);
-            } else {
-                dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                    LocationProviderKind::LinuxGpsd,
-                    LocationFixState::Unavailable,
-                    false,
-                )));
-            }
+            dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+                LocationProviderKind::LinuxGpsd,
+                LocationFixState::Unavailable,
+                false,
+            )));
             return;
         }
     };
-    let mut last_fix_at = Instant::now();
 
     loop {
         if stop_rx.try_recv().is_ok() {
@@ -284,27 +277,14 @@ fn run_gpsd(
             Ok(data) => data,
             Err(error) => {
                 log::warn!("gpsd read error: {error}");
-                if preference == ProviderPreference::Auto && !api_url.is_empty() {
-                    run_location_api(dispatcher.clone(), settings, api_url, stop_rx);
-                }
                 break;
             }
         };
 
         if data.latitude == 0.0 && data.longitude == 0.0 {
-            if preference == ProviderPreference::Auto
-                && !api_url.is_empty()
-                && last_fix_at.elapsed() >= NETWORK_FALLBACK_AFTER
-            {
-                log::info!("No Linux GPSD fix for 90 seconds; switching to network location");
-                run_location_api(dispatcher.clone(), settings, api_url, stop_rx);
-                break;
-            }
             thread::sleep(Duration::from_millis(interval_ms));
             continue;
         }
-
-        last_fix_at = Instant::now();
 
         let location = GpsLocation {
             latitude: data.latitude,
@@ -348,7 +328,7 @@ fn run_location_api(
         )));
         return;
     }
-    log::info!("Using Linux location API fallback: {url}");
+    log::info!("Using Linux location API: {url}");
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
         LocationProviderKind::NetworkLocation,
         LocationFixState::Searching,

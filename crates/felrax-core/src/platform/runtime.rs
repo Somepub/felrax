@@ -1,10 +1,10 @@
 use crate::platform::gps::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
-    group::{self, GroupId, GroupProtocol, GroupProtocolConfig},
+    group::{self, GroupId, GroupProtocol},
     map::MapController,
     network::{
-        bus::NetworkBus,
+        bus::{InboundEnvelope, NetworkBus},
         protocol_worker::{GroupMessageWorker, GroupMessageWorkerHandle, GroupMessageWorkerResult},
     },
     notifications::NotificationCenterHandle,
@@ -25,8 +25,9 @@ use crate::platform::ipc;
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
 use parking_lot::RwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, OnceLock};
+use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -38,8 +39,7 @@ pub struct PlatformConfig {
     pub ipc: bool,
     pub discovery: bool,
     pub ipc_namespace: String,
-    pub default_protocol: Option<GroupProtocol>,
-    pub group_protocols: GroupProtocolConfig,
+    pub default_protocol: GroupProtocol,
     #[cfg(target_arch = "wasm32")]
     pub wasm_storage: WasmProfileStorage,
 }
@@ -52,8 +52,7 @@ impl Default for PlatformConfig {
             ipc: true,
             discovery: true,
             ipc_namespace: "default".to_owned(),
-            default_protocol: None,
-            group_protocols: GroupProtocolConfig::default(),
+            default_protocol: GroupProtocol::StaticGroupKey,
             #[cfg(target_arch = "wasm32")]
             wasm_storage: WasmProfileStorage::LocalStorage,
         }
@@ -64,6 +63,7 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
+    pub(crate) map_checkpoints: crate::map::LocalMapCheckpointStore,
     #[cfg(not(target_arch = "wasm32"))]
     pub camera: camera::CameraServiceHandle,
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -76,8 +76,13 @@ pub struct PlatformContext {
     pub notifications: NotificationCenterHandle,
     pub gps: Option<Arc<gps::GpsManager>>,
     pub ipc_namespace: String,
-    pub default_protocol: Option<GroupProtocol>,
-    pub group_protocols: GroupProtocolConfig,
+    pub default_protocol: GroupProtocol,
+}
+
+impl PlatformContext {
+    pub fn replay_checkpoint(&self, server_id: &str) -> Option<Vec<u8>> {
+        self.map_checkpoints.load(server_id)
+    }
 }
 
 pub type PlatformContextHandle = Arc<PlatformContext>;
@@ -88,6 +93,13 @@ pub struct PlatformRuntime {
     pub protocol_worker: GroupMessageWorker,
     pub(crate) history_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
     pub(crate) pending_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
+    pub(crate) cache_transient_watermarks: HashMap<(u8, GroupId, String), u64>,
+    pub(crate) deferred_groups: VecDeque<DeferredGroupEnvelope>,
+}
+
+pub(crate) struct DeferredGroupEnvelope {
+    pub inbound: InboundEnvelope,
+    pub first_seen: Instant,
 }
 
 static PLATFORM_CONTEXT: OnceLock<RwLock<Option<PlatformContextHandle>>> = OnceLock::new();
@@ -133,13 +145,7 @@ fn init_platform_with_store(
     config: PlatformConfig,
     last_known_location: LastKnownLocationStore,
 ) -> Result<PlatformRuntime, String> {
-    if config.group_protocols.first_enabled().is_none() {
-        return Err("at least one Felrax group protocol must be enabled".to_owned());
-    }
-    if config
-        .default_protocol
-        .is_some_and(|protocol| !config.group_protocols.allows(protocol))
-    {
+    if !config.default_protocol.is_available() {
         return Err("selected Felrax group protocol is disabled".to_owned());
     }
     let profile = profile_store.profile();
@@ -163,6 +169,7 @@ fn init_platform_with_store(
         last_known_location,
         discovery.clone(),
     );
+    let map_checkpoints = controller.local_checkpoint_store();
     let dispatcher = Dispatcher::new(controller);
     let plugins = PluginHost::new_with_discovery(
         profile_store.clone(),
@@ -173,25 +180,17 @@ fn init_platform_with_store(
     );
     let notifications = plugins.notifications();
     plugins.set_default_group_protocol(config.default_protocol);
-    plugins.set_group_protocol_config(config.group_protocols);
     plugins.set_local_discovery(config.discovery);
 
-    let gps = if config.gps {
-        let gps = Arc::new(gps::GpsManager::new(dispatcher.handle()));
-        if !config.defer_gps_start {
-            let settings = profile.read().settings.clone();
-            gps::apply_profile_settings(&gps, &settings)?;
-            log::info!("GPS location updates started");
-        }
-        Some(gps)
-    } else {
-        None
-    };
+    let gps = config
+        .gps
+        .then(|| Arc::new(gps::GpsManager::new(dispatcher.handle())));
 
     let context = Arc::new(PlatformContext {
         profile_store,
         profile,
         network: network.clone(),
+        map_checkpoints,
         #[cfg(not(target_arch = "wasm32"))]
         camera,
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -205,11 +204,18 @@ fn init_platform_with_store(
         gps,
         ipc_namespace: config.ipc_namespace.clone(),
         default_protocol: config.default_protocol,
-        group_protocols: config.group_protocols,
     });
 
     *platform_context_slot().write() = Some(context.clone());
     plugins.refresh();
+
+    if !config.defer_gps_start {
+        if let Some(gps) = context.gps.as_ref() {
+            let settings = context.profile.read().settings.clone();
+            gps::apply_profile_settings(gps, &settings)?;
+            log::info!("GPS location updates started");
+        }
+    }
 
     if config.ipc {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -227,6 +233,8 @@ fn init_platform_with_store(
         protocol_worker,
         history_transients: HashMap::new(),
         pending_transients: HashMap::new(),
+        cache_transient_watermarks: HashMap::new(),
+        deferred_groups: VecDeque::new(),
     })
 }
 

@@ -29,7 +29,7 @@ struct InboundDelivery {
     source: DeliverySource,
 }
 
-fn process_envelope(envelope: Envelope, source: DeliverySource, to_sdk: &SdkIngress) {
+fn process_envelope(envelope: Envelope, source: DeliverySource, to_sdk: &SdkIngress) -> bool {
     match envelope.body.as_ref() {
         Some(
             envelope::Body::Mls(_)
@@ -45,13 +45,16 @@ fn process_envelope(envelope: Envelope, source: DeliverySource, to_sdk: &SdkIngr
             };
             if sender.send(InboundDelivery { envelope, source }).is_err() {
                 log::error!("sdk receiver dropped");
+                return false;
             }
+            true
         }
         _ => {
             log::warn!(
                 "dropping unsupported inbound message={}; network traffic must be encrypted",
                 short_message_id(&envelope.transport_uid)
             );
+            false
         }
     }
 }
@@ -97,13 +100,13 @@ fn envelope_summary(env: &Envelope) -> String {
 struct DesktopSink(SdkIngress);
 
 impl RuntimeSink for DesktopSink {
-    fn deliver(&self, envelope: Envelope, source: DeliverySource) {
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) -> bool {
         log::debug!(
             "GRPC→PLUGIN source={} {}",
             source.wire_name(),
             envelope_summary(&envelope)
         );
-        process_envelope(envelope, source, &self.0);
+        process_envelope(envelope, source, &self.0)
     }
 
     fn stream_connected(&self, generation: u64) {
@@ -388,10 +391,13 @@ async fn main() -> Result<()> {
         priority: priority_to_sdk_tx,
     };
 
-    //let server_addr = "192.168.3.11:50051";
-    let server_addr = "212.227.39.208:50051";
-    let network = NetworkRuntime::start(
-        server_addr,
+    let endpoint = std::env::var("FELRAX_SERVER_ENDPOINT")
+        .unwrap_or_else(|_| "http://127.0.0.1:50051".to_owned());
+    let access_token = std::env::var("FELRAX_SERVER_ACCESS_TOKEN").unwrap_or_default();
+    let config = felrax_network_engine::transport::TransportConfig::new(endpoint)
+        .with_access_token(access_token);
+    let network = NetworkRuntime::start_with_config(
+        config,
         felrax_network_engine::transport::default_replay_cache_store(),
         Arc::new(DesktopSink(sdk_ingress)),
     )

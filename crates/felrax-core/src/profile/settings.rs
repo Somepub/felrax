@@ -59,6 +59,65 @@ impl TakServer {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FelraxServer {
+    pub id: String,
+    pub name: String,
+    pub endpoint: String,
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub subscription_token: String,
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+impl std::fmt::Debug for FelraxServer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FelraxServer")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("endpoint", &self.endpoint)
+            .field("access_token", &"<redacted>")
+            .field("subscription_token", &"<redacted>")
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
+impl FelraxServer {
+    pub const PUBLIC_ID: &'static str = "public-felrax";
+    pub const PUBLIC_ENDPOINT: &'static str = "https://public.felrax.app";
+
+    pub fn public_default() -> Self {
+        Self {
+            id: Self::PUBLIC_ID.to_owned(),
+            name: "Public Felrax Server".to_owned(),
+            endpoint: Self::PUBLIC_ENDPOINT.to_owned(),
+            access_token: String::new(),
+            subscription_token: String::new(),
+            enabled: false,
+        }
+    }
+
+    pub fn is_public_server(&self) -> bool {
+        self.id == Self::PUBLIC_ID
+            || self
+                .normalized_endpoint()
+                .eq_ignore_ascii_case(Self::PUBLIC_ENDPOINT)
+    }
+
+    pub fn normalized_endpoint(&self) -> String {
+        let endpoint = self.endpoint.trim().trim_end_matches('/');
+        if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+            endpoint.to_owned()
+        } else {
+            format!("http://{endpoint}")
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MapTilePreference {
     Online(String),
@@ -358,7 +417,17 @@ pub struct Settings {
     pub tak_servers: Vec<TakServer>,
 
     #[serde(default)]
+    pub felrax_servers: Vec<FelraxServer>,
+
+    #[serde(default)]
     pub tile_cache_limit: TileCacheLimit,
+
+    #[serde(
+        default = "default_true",
+        alias = "localDataCacheEnabled",
+        alias = "local_data_cache_enabled"
+    )]
+    pub server_replay_cache_enabled: bool,
 
     #[cfg(target_os = "android")]
     #[serde(default)]
@@ -395,7 +464,9 @@ impl Default for Settings {
             confirm_map_object_delete: true,
             active_map_tile: None,
             tak_servers: Vec::new(),
+            felrax_servers: vec![FelraxServer::public_default()],
             tile_cache_limit: TileCacheLimit::default(),
+            server_replay_cache_enabled: true,
             #[cfg(target_os = "android")]
             screen_orientation: ScreenOrientation::Auto,
         }
@@ -431,6 +502,18 @@ fn native_location_platform() -> NativeLocationPlatform {
 }
 
 impl Settings {
+    pub fn ensure_public_felrax_server(&mut self) -> bool {
+        if self
+            .felrax_servers
+            .iter()
+            .any(FelraxServer::is_public_server)
+        {
+            return false;
+        }
+        self.felrax_servers.push(FelraxServer::public_default());
+        true
+    }
+
     pub fn location_interval_seconds(&self) -> u32 {
         if self.reporting_rate != ReportingRate::Manual {
             return self

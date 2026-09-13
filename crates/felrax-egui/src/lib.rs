@@ -1,16 +1,14 @@
 mod map;
-mod storage;
 mod ui;
 mod ui_runtime;
 mod util;
 
-use crate::ui::STORAGE_KEY;
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
-pub use crate::ui_runtime::UiRuntime;
 pub use crate::ui::{
-    clear_keyboard_host, install_keyboard_host, keyboard_editing_active,
-    keyboard_host, keyboard_inset_bottom_px, KeyboardHost, KeyboardState,
+    KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
+    keyboard_editing_active, keyboard_host, keyboard_inset_bottom_px,
 };
+pub use crate::ui_runtime::UiRuntime;
 
 use eframe::egui::Ui;
 use galileo::error::GalileoError;
@@ -55,10 +53,8 @@ pub enum UiError {
 }
 
 impl eframe::App for FelraxUi {
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
         self.save_map_camera();
-        self.sync_storage();
-        eframe::set_value(storage, STORAGE_KEY, &self.get_storage());
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

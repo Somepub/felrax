@@ -8,6 +8,8 @@ fn spawn_task(future: impl std::future::Future<Output = ()> + 'static) {
     wasm_bindgen_futures::spawn_local(future);
 }
 
+const PENDING_LIVE_CAPACITY: usize = 8_192;
+
 #[cfg(not(target_arch = "wasm32"))]
 async fn wait_history_retry() {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -24,9 +26,26 @@ pub trait RuntimeSink: Send + Sync + 'static {
         &self,
         envelope: felrax_network_engine::proto::message::Envelope,
         source: DeliverySource,
-    );
+    ) -> bool;
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
+    fn history_sync_complete(
+        &self,
+        _stats: HistorySyncStats,
+        _cache: felrax_network_engine::proto::message::ReplayCache,
+    ) {
+    }
+    fn deliver_batch(
+        &self,
+        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
+        source: DeliverySource,
+    ) -> bool {
+        let mut accepted = true;
+        for envelope in envelopes {
+            accepted &= self.deliver(envelope, source);
+        }
+        accepted
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -35,9 +54,37 @@ pub trait RuntimeSink: 'static {
         &self,
         envelope: felrax_network_engine::proto::message::Envelope,
         source: DeliverySource,
-    );
+    ) -> bool;
     fn stream_connected(&self, generation: u64);
     fn stream_disconnected(&self, generation: u64);
+    fn history_sync_complete(
+        &self,
+        _stats: HistorySyncStats,
+        _cache: felrax_network_engine::proto::message::ReplayCache,
+    ) {
+    }
+    fn deliver_batch(
+        &self,
+        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
+        source: DeliverySource,
+    ) -> bool {
+        let mut accepted = true;
+        for envelope in envelopes {
+            accepted &= self.deliver(envelope, source);
+        }
+        accepted
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HistorySyncStats {
+    pub scanned: u64,
+    pub total: u64,
+    pub cursor: u64,
+    pub cached_delivered: u64,
+    pub replay_delivered: u64,
+    pub filtered: u64,
+    pub server_total: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,10 +109,10 @@ impl DeliverySource {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native_runtime {
-    use super::{DeliverySource, RuntimeSink, spawn_task, wait_history_retry};
+    use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
         proto::message::{Envelope, ReplayStatus, Version, envelope},
-        transport::{self, ReplayCacheStore, TransportClient},
+        transport::{self, ReplayCacheStore, TransportClient, TransportConfig},
     };
     use std::{collections::VecDeque, sync::Arc};
     use tokio::sync::mpsc;
@@ -85,7 +132,7 @@ mod native_runtime {
         HistoryComplete {
             host_generation: u64,
             stream_generation: u64,
-            result: Result<transport::HistorySync, String>,
+            result: Result<transport::HistoryBatchSync, String>,
         },
         HistoryRetry {
             host_generation: u64,
@@ -108,6 +155,7 @@ mod native_runtime {
         history_syncing: bool,
         history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
+        live_overflowed: bool,
         replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
     }
 
@@ -117,13 +165,34 @@ mod native_runtime {
             replay_cache_store: Option<ReplayCacheStore>,
             sink: Arc<dyn RuntimeSink>,
         ) -> anyhow::Result<Self> {
-            let address = address.into();
+            Self::start_with_config(
+                TransportConfig::new(address.into()),
+                replay_cache_store,
+                sink,
+            )
+            .await
+        }
+
+        pub async fn start_with_config(
+            config: TransportConfig,
+            replay_cache_store: Option<ReplayCacheStore>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
+            Self::start_with_config_and_cache(config, replay_cache_store, None, sink).await
+        }
+
+        pub async fn start_with_config_and_cache(
+            config: TransportConfig,
+            replay_cache_store: Option<ReplayCacheStore>,
+            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();
             let inbound_commands = commands.clone();
             let connected_commands = commands.clone();
             let disconnected_commands = commands.clone();
-            let transport = TransportClient::start(
-                &address,
+            let transport = TransportClient::start_with_config(
+                config.clone(),
                 move |envelope| {
                     let _ = inbound_commands.send(Command::Inbound(envelope));
                 },
@@ -135,7 +204,8 @@ mod native_runtime {
                 },
             )
             .await?;
-            let cache = replay_cache_store.as_ref().and_then(ReplayCacheStore::load);
+            let cache = initial_cache
+                .or_else(|| replay_cache_store.as_ref().and_then(ReplayCacheStore::load));
             let actor_commands = commands.clone();
             spawn_task(async move {
                 let mut state = State {
@@ -146,6 +216,7 @@ mod native_runtime {
                     history_syncing: false,
                     history_retry_pending: false,
                     pending_live: VecDeque::new(),
+                    live_overflowed: false,
                     replay_cache: cache,
                 };
                 while let Some(command) = receiver.recv().await {
@@ -157,7 +228,7 @@ mod native_runtime {
                             }
                             start_history_if_ready(
                                 &mut state,
-                                &address,
+                                &config,
                                 &replay_cache_store,
                                 &sink,
                                 &actor_commands,
@@ -171,11 +242,22 @@ mod native_runtime {
                                 state.history_syncing = false;
                                 state.history_retry_pending = false;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
                             if state.history_syncing || state.history_retry_pending {
+                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+                                    if !state.live_overflowed {
+                                        log::warn!(
+                                            "network live backlog reached {}; replaying history before releasing live traffic",
+                                            super::PENDING_LIVE_CAPACITY
+                                        );
+                                    }
+                                    state.pending_live.pop_front();
+                                    state.live_overflowed = true;
+                                }
                                 state.pending_live.push_back(envelope);
                             } else {
                                 sink.deliver(envelope, DeliverySource::Stream);
@@ -186,7 +268,7 @@ mod native_runtime {
                             sink.stream_connected(generation);
                             start_history_if_ready(
                                 &mut state,
-                                &address,
+                                &config,
                                 &replay_cache_store,
                                 &sink,
                                 &actor_commands,
@@ -198,6 +280,7 @@ mod native_runtime {
                                 state.history_retry_pending = false;
                                 state.synced = None;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                             sink.stream_disconnected(generation);
                         }
@@ -212,7 +295,7 @@ mod native_runtime {
                             state.history_retry_pending = false;
                             start_history_if_ready(
                                 &mut state,
-                                &address,
+                                &config,
                                 &replay_cache_store,
                                 &sink,
                                 &actor_commands,
@@ -239,16 +322,44 @@ mod native_runtime {
                             }
                             match result {
                                 Ok(sync) => {
-                                    for envelope in sync.cached_replay {
-                                        sink.deliver(envelope, DeliverySource::Cache);
-                                    }
-                                    for envelope in sync.replay {
-                                        sink.deliver(envelope, DeliverySource::History);
-                                    }
-                                    sink.deliver(
-                                        replay_status(false, sync.scanned, sync.total),
+                                    let stats = HistorySyncStats {
+                                        scanned: sync.scanned as u64,
+                                        total: sync.total,
+                                        cursor: sync.cache.cursor,
+                                        cached_delivered: sync.cached_delivered,
+                                        replay_delivered: sync.replay_delivered,
+                                        filtered: (sync.scanned as u64)
+                                            .saturating_sub(sync.cached_delivered)
+                                            .saturating_sub(sync.replay_delivered),
+                                        server_total: sync.server_total,
+                                    };
+                                    let accepted = sink.deliver(
+                                        replay_status(
+                                            false,
+                                            sync.scanned,
+                                            sync.total,
+                                            sync.server_total,
+                                        ),
                                         DeliverySource::Control,
                                     );
+                                    if !accepted {
+                                        log::warn!(
+                                            "network history delivery was rejected; keeping previous replay cursor and retrying"
+                                        );
+                                        state.history_syncing = false;
+                                        state.history_retry_pending = true;
+                                        state.synced = None;
+                                        let retry_commands = actor_commands.clone();
+                                        spawn_task(async move {
+                                            wait_history_retry().await;
+                                            let _ = retry_commands.send(Command::HistoryRetry {
+                                                host_generation,
+                                                stream_generation,
+                                            });
+                                        });
+                                        continue;
+                                    }
+                                    sink.history_sync_complete(stats, sync.cache.clone());
                                     if let Some(store) = &replay_cache_store {
                                         store.save(&sync.cache);
                                     }
@@ -261,7 +372,7 @@ mod native_runtime {
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
                                     sink.deliver(
-                                        replay_status(true, 0, 0),
+                                        replay_status(true, 0, 0, 0),
                                         DeliverySource::Control,
                                     );
                                     state.history_syncing = false;
@@ -279,7 +390,22 @@ mod native_runtime {
                                 }
                             }
                             state.history_syncing = false;
-                            flush_live(&mut state, &sink);
+                            if state.live_overflowed {
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                                state.history_retry_pending = true;
+                                state.synced = None;
+                                let retry_commands = actor_commands.clone();
+                                spawn_task(async move {
+                                    wait_history_retry().await;
+                                    let _ = retry_commands.send(Command::HistoryRetry {
+                                        host_generation,
+                                        stream_generation,
+                                    });
+                                });
+                            } else {
+                                flush_live(&mut state, &sink);
+                            }
                         }
                         Command::HistoryProgress {
                             host_generation,
@@ -291,7 +417,7 @@ mod native_runtime {
                             && state.stream_generation == stream_generation =>
                         {
                             sink.deliver(
-                                replay_status(true, scanned, total),
+                                replay_status(true, scanned, total, 0),
                                 DeliverySource::Control,
                             );
                         }
@@ -323,7 +449,7 @@ mod native_runtime {
 
     fn start_history_if_ready(
         state: &mut State,
-        address: &str,
+        config: &TransportConfig,
         cache_store: &Option<ReplayCacheStore>,
         sink: &Arc<dyn RuntimeSink>,
         commands: &mpsc::UnboundedSender<Command>,
@@ -338,23 +464,38 @@ mod native_runtime {
         state.synced = Some(pair);
         state.history_syncing = true;
         state.history_retry_pending = false;
-        sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
+        sink.deliver(replay_status(true, 0, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
-        let address = address.to_owned();
+        let config = config.clone();
         let commands = commands.clone();
         let host_generation = state.host_generation;
         let stream_generation = state.stream_generation;
         let _ = cache_store;
+        let batch_sink = sink.clone();
         spawn_task(async move {
             let progress_commands = commands.clone();
-            let result = transport::sync_history(&address, cached, move |scanned, total| {
-                let _ = progress_commands.send(Command::HistoryProgress {
-                    host_generation,
-                    stream_generation,
-                    scanned,
-                    total,
-                });
-            })
+            let result = transport::sync_history_streaming_with_config(
+                &config,
+                cached,
+                move |scanned, total| {
+                    let _ = progress_commands.send(Command::HistoryProgress {
+                        host_generation,
+                        stream_generation,
+                        scanned,
+                        total,
+                    });
+                },
+                move |envelopes, cached| {
+                    batch_sink.deliver_batch(
+                        envelopes,
+                        if cached {
+                            DeliverySource::Cache
+                        } else {
+                            DeliverySource::History
+                        },
+                    )
+                },
+            )
             .await
             .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
@@ -371,7 +512,7 @@ mod native_runtime {
         }
     }
 
-    fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {
+    fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
@@ -380,6 +521,7 @@ mod native_runtime {
                 active,
                 scanned: scanned as u64,
                 total,
+                server_total,
             })),
         }
     }
@@ -390,7 +532,7 @@ pub use native_runtime::NetworkRuntime;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_runtime {
-    use super::{DeliverySource, RuntimeSink, spawn_task, wait_history_retry};
+    use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
         proto::message::{Envelope, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient},
@@ -415,7 +557,7 @@ mod wasm_runtime {
         HistoryComplete {
             host_generation: u64,
             stream_generation: u64,
-            result: Result<transport::HistorySync, String>,
+            result: Result<transport::HistoryBatchSync, String>,
         },
         HistoryRetry {
             host_generation: u64,
@@ -438,6 +580,7 @@ mod wasm_runtime {
         history_syncing: bool,
         history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
+        live_overflowed: bool,
         replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
     }
 
@@ -447,9 +590,19 @@ mod wasm_runtime {
             replay_cache_store: Option<ReplayCacheStore>,
             sink: Arc<dyn RuntimeSink>,
         ) -> anyhow::Result<Self> {
+            Self::start_with_cache(transport, replay_cache_store, None, sink).await
+        }
+
+        pub async fn start_with_cache(
+            transport: JsValue,
+            replay_cache_store: Option<ReplayCacheStore>,
+            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();
             let transport = TransportClient::start(&transport)?;
-            let cache = replay_cache_store.as_ref().and_then(ReplayCacheStore::load);
+            let cache = initial_cache
+                .or_else(|| replay_cache_store.as_ref().and_then(ReplayCacheStore::load));
             let actor_commands = commands.clone();
             spawn_task(async move {
                 let mut state = State {
@@ -460,6 +613,7 @@ mod wasm_runtime {
                     history_syncing: false,
                     history_retry_pending: false,
                     pending_live: VecDeque::new(),
+                    live_overflowed: false,
                     replay_cache: cache,
                 };
                 while let Some(command) = receiver.recv().await {
@@ -485,11 +639,22 @@ mod wasm_runtime {
                                 state.history_syncing = false;
                                 state.history_retry_pending = false;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
                             if state.history_syncing || state.history_retry_pending {
+                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+                                    if !state.live_overflowed {
+                                        log::warn!(
+                                            "network live backlog reached {}; replaying history before releasing live traffic",
+                                            super::PENDING_LIVE_CAPACITY
+                                        );
+                                    }
+                                    state.pending_live.pop_front();
+                                    state.live_overflowed = true;
+                                }
                                 state.pending_live.push_back(envelope);
                             } else {
                                 sink.deliver(envelope, DeliverySource::Stream);
@@ -512,6 +677,7 @@ mod wasm_runtime {
                                 state.history_retry_pending = false;
                                 state.synced = None;
                                 state.pending_live.clear();
+                                state.live_overflowed = false;
                             }
                             sink.stream_disconnected(generation);
                         }
@@ -553,16 +719,44 @@ mod wasm_runtime {
                             }
                             match result {
                                 Ok(sync) => {
-                                    for envelope in sync.cached_replay {
-                                        sink.deliver(envelope, DeliverySource::Cache);
-                                    }
-                                    for envelope in sync.replay {
-                                        sink.deliver(envelope, DeliverySource::History);
-                                    }
-                                    sink.deliver(
-                                        replay_status(false, sync.scanned, sync.total),
+                                    let stats = HistorySyncStats {
+                                        scanned: sync.scanned as u64,
+                                        total: sync.total,
+                                        cursor: sync.cache.cursor,
+                                        cached_delivered: sync.cached_delivered,
+                                        replay_delivered: sync.replay_delivered,
+                                        filtered: (sync.scanned as u64)
+                                            .saturating_sub(sync.cached_delivered)
+                                            .saturating_sub(sync.replay_delivered),
+                                        server_total: sync.server_total,
+                                    };
+                                    let accepted = sink.deliver(
+                                        replay_status(
+                                            false,
+                                            sync.scanned,
+                                            sync.total,
+                                            sync.server_total,
+                                        ),
                                         DeliverySource::Control,
                                     );
+                                    if !accepted {
+                                        log::warn!(
+                                            "network history delivery was rejected; keeping previous replay cursor and retrying"
+                                        );
+                                        state.history_syncing = false;
+                                        state.history_retry_pending = true;
+                                        state.synced = None;
+                                        let retry_commands = actor_commands.clone();
+                                        spawn_task(async move {
+                                            wait_history_retry().await;
+                                            let _ = retry_commands.send(Command::HistoryRetry {
+                                                host_generation,
+                                                stream_generation,
+                                            });
+                                        });
+                                        continue;
+                                    }
+                                    sink.history_sync_complete(stats, sync.cache.clone());
                                     if let Some(store) = &replay_cache_store {
                                         store.save(&sync.cache);
                                     }
@@ -575,7 +769,7 @@ mod wasm_runtime {
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
                                     sink.deliver(
-                                        replay_status(true, 0, 0),
+                                        replay_status(true, 0, 0, 0),
                                         DeliverySource::Control,
                                     );
                                     state.history_syncing = false;
@@ -593,7 +787,22 @@ mod wasm_runtime {
                                 }
                             }
                             state.history_syncing = false;
-                            flush_live(&mut state, &sink);
+                            if state.live_overflowed {
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                                state.history_retry_pending = true;
+                                state.synced = None;
+                                let retry_commands = actor_commands.clone();
+                                spawn_task(async move {
+                                    wait_history_retry().await;
+                                    let _ = retry_commands.send(Command::HistoryRetry {
+                                        host_generation,
+                                        stream_generation,
+                                    });
+                                });
+                            } else {
+                                flush_live(&mut state, &sink);
+                            }
                         }
                         Command::HistoryProgress {
                             host_generation,
@@ -605,7 +814,7 @@ mod wasm_runtime {
                             && state.stream_generation == stream_generation =>
                         {
                             sink.deliver(
-                                replay_status(true, scanned, total),
+                                replay_status(true, scanned, total, 0),
                                 DeliverySource::Control,
                             );
                         }
@@ -666,23 +875,38 @@ mod wasm_runtime {
         state.synced = Some(pair);
         state.history_syncing = true;
         state.history_retry_pending = false;
-        sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
+        sink.deliver(replay_status(true, 0, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
         let commands = commands.clone();
         let host_generation = state.host_generation;
         let stream_generation = state.stream_generation;
         let _ = cache_store;
         let transport = transport.clone();
+        let batch_sink = sink.clone();
         spawn_task(async move {
             let progress_commands = commands.clone();
-            let result = transport::sync_history(&transport, cached, move |scanned, total| {
-                let _ = progress_commands.send(Command::HistoryProgress {
-                    host_generation,
-                    stream_generation,
-                    scanned,
-                    total,
-                });
-            })
+            let result = transport::sync_history_streaming(
+                &transport,
+                cached,
+                move |scanned, total| {
+                    let _ = progress_commands.send(Command::HistoryProgress {
+                        host_generation,
+                        stream_generation,
+                        scanned,
+                        total,
+                    });
+                },
+                move |envelopes, cached| {
+                    batch_sink.deliver_batch(
+                        envelopes,
+                        if cached {
+                            DeliverySource::Cache
+                        } else {
+                            DeliverySource::History
+                        },
+                    )
+                },
+            )
             .await
             .map_err(|error| format!("{error:#}"));
             let _ = commands.send(Command::HistoryComplete {
@@ -699,7 +923,7 @@ mod wasm_runtime {
         }
     }
 
-    fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {
+    fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: wasm_transport_uid(),
@@ -708,6 +932,7 @@ mod wasm_runtime {
                 active,
                 scanned: scanned as u64,
                 total,
+                server_total,
             })),
         }
     }

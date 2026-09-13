@@ -42,7 +42,6 @@ impl PluginHost {
         request_id: &str,
         capabilities: &BTreeSet<String>,
         name: String,
-        protocol: Option<GroupProtocol>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_CREATE)?;
         if name.trim().is_empty() {
@@ -52,13 +51,11 @@ impl PluginHost {
             .profile_store
             .edit(|profile| {
                 let profile = &mut *profile;
-                let protocol_config = self.group_protocol_config();
-                let protocol = protocol
-                    .or_else(|| self.default_group_protocol())
-                    .or_else(|| protocol_config.first_enabled())
-                    .ok_or_else(|| anyhow::anyhow!("no group protocol is enabled"))?;
-                if !protocol_config.allows(protocol) {
-                    return Err(anyhow::anyhow!("requested group protocol is disabled"));
+                let protocol = self.default_group_protocol();
+                if !protocol.is_available() {
+                    return Err(anyhow::anyhow!(
+                        "requested group protocol is not compiled in"
+                    ));
                 }
                 profile
                     .groups

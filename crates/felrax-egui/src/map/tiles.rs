@@ -43,7 +43,7 @@ pub struct LocalTileSource {
     pub size_mb: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum BaseTile {
     Osm,
 
@@ -454,6 +454,50 @@ pub fn tile_cache_stats(root: &Path) -> TileCacheStats {
         files: entries.len() as u64,
         bytes: entries.iter().map(|(_, size, _)| *size).sum(),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn tile_cache_stats_for_tile(root: &Path, tile: BaseTile) -> TileCacheStats {
+    let prefix = tile_cache_prefix(tile);
+    let quad_key_tiles = matches!(tile.endpoint(), Some(TileEndpoint::QuadKey { .. }));
+    let mut entries = Vec::new();
+    collect_cache_files(root, &mut entries);
+    let prefix = prefix.trim_end_matches('/');
+    entries.retain(|(path, _, _)| {
+        let relative = path
+            .strip_prefix(root)
+            .ok()
+            .map(|value| value.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        relative == prefix
+            || relative.strip_prefix(prefix).is_some_and(|suffix| {
+                suffix.starts_with('/')
+                    || suffix.starts_with('?')
+                    || suffix.starts_with('&')
+                    || quad_key_tiles
+            })
+    });
+    TileCacheStats {
+        files: entries.len() as u64,
+        bytes: entries.iter().map(|(_, size, _)| *size).sum(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn tile_cache_prefix(tile: BaseTile) -> String {
+    let url = tile.tile_url(0, 0, 0);
+    let stripped = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(&url);
+    let path = stripped.split('?').next().unwrap_or(stripped);
+    if let Some(prefix) = path.split("&x=0").next() {
+        return prefix.to_owned();
+    }
+    if let Some(index) = path.find("/0/0/0") {
+        return path[..index].to_owned();
+    }
+    path.to_owned()
 }
 
 impl fmt::Display for BaseTile {

@@ -157,8 +157,7 @@ impl Chat {
                 },
             );
 
-            let (send_rect, _) =
-                ui.allocate_exact_size(Vec2::new(30.0, 30.0), eframe::egui::Sense::hover());
+            let (_, send_rect) = ui.allocate_space(Vec2::new(30.0, 30.0));
             let send_clicked = ComponentButtons::button(
                 ui,
                 send_rect,

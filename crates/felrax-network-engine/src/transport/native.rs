@@ -17,11 +17,39 @@ use tokio::sync::watch;
 use tokio::time::sleep;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
+use tonic::{Request, metadata::MetadataValue};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
 const FETCH_MAX_BYTES: u32 = 256 * 1024;
-const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
+const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 3;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct TransportConfig {
+    pub endpoint: String,
+    pub access_token: String,
+    pub subscription_token: String,
+}
+
+impl TransportConfig {
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            endpoint: normalize_endpoint(&endpoint.into()),
+            access_token: String::new(),
+            subscription_token: String::new(),
+        }
+    }
+
+    pub fn with_access_token(mut self, access_token: impl Into<String>) -> Self {
+        self.access_token = access_token.into();
+        self
+    }
+
+    pub fn with_subscription_token(mut self, subscription_token: impl Into<String>) -> Self {
+        self.subscription_token = subscription_token.into();
+        self
+    }
+}
 
 pub struct HistorySync {
     pub cached_replay: Vec<Envelope>,
@@ -29,6 +57,16 @@ pub struct HistorySync {
     pub cache: ReplayCache,
     pub scanned: usize,
     pub total: u64,
+    pub server_total: u64,
+}
+
+pub struct HistoryBatchSync {
+    pub cached_delivered: u64,
+    pub replay_delivered: u64,
+    pub cache: ReplayCache,
+    pub scanned: usize,
+    pub total: u64,
+    pub server_total: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -42,16 +80,20 @@ impl ReplayCacheStore {
     }
 
     pub fn load(&self) -> Option<ReplayCache> {
-        let bytes = std::fs::read(&self.path).ok()?;
-        let mut cache = ReplayCache::decode(bytes.as_slice()).ok()?;
+        let bytes = std::fs::read(&self.path)
+            .or_else(|_| {
+                let backup = self.path.with_extension("pb.bak");
+                std::fs::read(backup)
+            })
+            .ok()?;
+        let cache = ReplayCache::decode(bytes.as_slice()).ok()?;
         if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
             log::info!(
-                "resetting discovery replay snapshot schema={} expected={}",
+                "resetting server replay cache schema={} expected={}",
                 cache.discovery_schema_version,
                 DISCOVERY_CACHE_SCHEMA_VERSION
             );
-            cache.snapshot.clear();
-            cache.discovery_schema_version = DISCOVERY_CACHE_SCHEMA_VERSION;
+            return None;
         }
         Some(cache)
     }
@@ -64,14 +106,27 @@ impl ReplayCacheStore {
             }
         }
         let temp = self.path.with_extension("tmp");
-        if let Err(error) = std::fs::write(&temp, cache.encode_to_vec()) {
-            log::warn!("failed to write replay cache: {error}");
-            return;
-        }
-        if self.path.exists() {
-            let _ = std::fs::remove_file(&self.path);
-        }
-        if let Err(error) = std::fs::rename(&temp, &self.path) {
+        let bytes = cache.encode_to_vec();
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&temp)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()?;
+            let backup = self.path.with_extension("pb.bak");
+            let had_existing = self.path.exists();
+            if had_existing {
+                let _ = std::fs::remove_file(&backup);
+                std::fs::rename(&self.path, &backup)?;
+            }
+            if let Err(error) = std::fs::rename(&temp, &self.path) {
+                if had_existing {
+                    let _ = std::fs::rename(&backup, &self.path);
+                }
+                return Err(error);
+            }
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = std::fs::remove_file(&temp);
             log::warn!("failed to install replay cache: {error}");
         }
     }
@@ -125,12 +180,23 @@ pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Enve
 pub async fn sync_history<F>(
     addr: &str,
     cached: Option<ReplayCache>,
+    on_progress: F,
+) -> Result<HistorySync>
+where
+    F: FnMut(usize, u64) + Send,
+{
+    sync_history_with_config(&TransportConfig::new(addr), cached, on_progress).await
+}
+
+pub async fn sync_history_with_config<F>(
+    config: &TransportConfig,
+    cached: Option<ReplayCache>,
     mut on_progress: F,
 ) -> Result<HistorySync>
 where
     F: FnMut(usize, u64) + Send,
 {
-    let channel = configured_endpoint(format!("http://{addr}"))?
+    let channel = configured_endpoint(config.endpoint.clone())?
         .connect()
         .await
         .context("failed to connect for fetch")?;
@@ -140,7 +206,7 @@ where
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
         let mut history_discovery = DiscoverySnapshot::default();
-        let first = fetch_page(&mut client, cache.cursor, 0, false).await?;
+        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
         if first.store_id == cache.store_id {
             let mut replay = Vec::new();
             let mut replay_seen = HashSet::new();
@@ -148,6 +214,7 @@ where
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
             let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -171,14 +238,21 @@ where
                 if !page.has_more {
                     break;
                 }
-                page =
-                    fetch_page(&mut client, after, high_watermark.saturating_add(1), false).await?;
+                page = fetch_page(
+                    &mut client,
+                    config,
+                    after,
+                    high_watermark.saturating_add(1),
+                    false,
+                )
+                .await?;
             }
             let snapshot = discovery_snapshot.into_vec();
-            replay.extend(history_discovery.into_vec());
+            let mut ordered_replay = history_discovery.into_vec();
+            ordered_replay.extend(replay);
             return Ok(HistorySync {
                 cached_replay,
-                replay,
+                replay: ordered_replay,
                 cache: ReplayCache {
                     store_id: page.store_id,
                     cursor: high_watermark,
@@ -187,6 +261,7 @@ where
                 },
                 scanned,
                 total,
+                server_total,
             });
         }
         log::info!("server store changed; rebuilding replay cache");
@@ -197,14 +272,16 @@ where
     let mut scanned = 0;
     let mut store_id = String::new();
     let mut high_watermark = 0;
+    let mut server_total = 0;
     let mut discovery_snapshot = DiscoverySnapshot::default();
     let mut history_discovery = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     loop {
-        let page = fetch_page(&mut client, after, 0, false).await?;
+        let page = fetch_page(&mut client, config, after, 0, false).await?;
         if store_id.is_empty() {
             store_id = page.store_id.clone();
             high_watermark = page.high_watermark;
+            server_total = page.message_count;
         }
         scanned += page.items.len();
         on_progress(scanned, high_watermark);
@@ -228,11 +305,13 @@ where
             break;
         }
     }
+
     let snapshot = discovery_snapshot.into_vec();
-    replay.extend(history_discovery.into_vec());
+    let mut ordered_replay = history_discovery.into_vec();
+    ordered_replay.extend(replay);
     Ok(HistorySync {
         cached_replay: Vec::new(),
-        replay,
+        replay: ordered_replay,
         cache: ReplayCache {
             store_id,
             cursor: high_watermark,
@@ -241,7 +320,151 @@ where
         },
         scanned,
         total: high_watermark,
+        server_total,
     })
+}
+
+pub async fn sync_history_streaming_with_config<F, P>(
+    config: &TransportConfig,
+    cached: Option<ReplayCache>,
+    mut on_progress: P,
+    mut on_batch: F,
+) -> Result<HistoryBatchSync>
+where
+    F: FnMut(Vec<Envelope>, bool) -> bool + Send,
+    P: FnMut(usize, u64) + Send,
+{
+    let channel = configured_endpoint(config.endpoint.clone())?
+        .connect()
+        .await
+        .context("failed to connect for fetch")?;
+    let mut client = FelraxBusClient::new(channel);
+
+    if let Some(cache) = cached {
+        let cached_replay = compact_discovery(cache.snapshot.clone());
+        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
+        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
+        if first.store_id == cache.store_id {
+            let cached_delivered = cached_replay.len() as u64;
+            if !cached_replay.is_empty() && !on_batch(cached_replay, true) {
+                return Err(anyhow::anyhow!("history delivery rejected cached replay"));
+            }
+            let mut replay_seen = HashSet::new();
+            let mut replay_delivered: u64 = 0;
+            let mut scanned = 0;
+            let mut after = cache.cursor;
+            let high_watermark = first.high_watermark;
+            let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
+            let mut page = first;
+            loop {
+                scanned += page.items.len();
+                on_progress(scanned, total);
+                let mut batch = Vec::new();
+                for envelope in history_replay(&page) {
+                    if is_discovery(&envelope) {
+                        discovery_snapshot.push(envelope.clone());
+                    }
+                    if remember_replay(&mut replay_seen, &envelope) {
+                        batch.push(envelope);
+                    }
+                }
+                let delivered = batch.len() as u64;
+                if delivered > 0 && !on_batch(batch, false) {
+                    return Err(anyhow::anyhow!("history delivery rejected replay batch"));
+                }
+                replay_delivered = replay_delivered.saturating_add(delivered);
+                let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+                if page.has_more && next_after == after {
+                    return Err(anyhow::anyhow!(
+                        "history fetch made no cursor progress at {}",
+                        after
+                    ));
+                }
+                after = next_after;
+                if !page.has_more {
+                    return Ok(HistoryBatchSync {
+                        cached_delivered,
+                        replay_delivered,
+                        cache: ReplayCache {
+                            store_id: page.store_id,
+                            cursor: high_watermark,
+                            snapshot: discovery_snapshot.into_vec(),
+                            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                        },
+                        scanned,
+                        total,
+                        server_total,
+                    });
+                }
+                page = fetch_page(
+                    &mut client,
+                    config,
+                    after,
+                    high_watermark.saturating_add(1),
+                    false,
+                )
+                .await?;
+            }
+        }
+        log::info!("server store changed; rebuilding replay cache");
+    }
+
+    let mut after = 0;
+    let mut scanned = 0;
+    let mut store_id = String::new();
+    let mut high_watermark = 0;
+    let mut server_total = 0;
+    let mut discovery_snapshot = DiscoverySnapshot::default();
+    let mut replay_seen = HashSet::new();
+    let mut replay_delivered: u64 = 0;
+    loop {
+        let page = fetch_page(&mut client, config, after, 0, false).await?;
+        if store_id.is_empty() {
+            store_id = page.store_id.clone();
+            high_watermark = page.high_watermark;
+            server_total = page.message_count;
+        }
+        scanned += page.items.len();
+        on_progress(scanned, high_watermark);
+        let mut batch = Vec::new();
+        for envelope in history_replay(&page) {
+            if is_discovery(&envelope) {
+                discovery_snapshot.push(envelope.clone());
+            }
+            if remember_replay(&mut replay_seen, &envelope) {
+                batch.push(envelope);
+            }
+        }
+        let delivered = batch.len() as u64;
+        if delivered > 0 && !on_batch(batch, false) {
+            return Err(anyhow::anyhow!("history delivery rejected replay batch"));
+        }
+        replay_delivered = replay_delivered.saturating_add(delivered);
+        let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+        if page.has_more && next_after == after {
+            return Err(anyhow::anyhow!(
+                "history fetch made no cursor progress at {}",
+                after
+            ));
+        }
+        after = next_after;
+        if !page.has_more {
+            return Ok(HistoryBatchSync {
+                cached_delivered: 0,
+                replay_delivered,
+                cache: ReplayCache {
+                    store_id,
+                    cursor: high_watermark,
+                    snapshot: discovery_snapshot.into_vec(),
+                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                },
+                scanned,
+                total: high_watermark,
+                server_total,
+            });
+        }
+    }
 }
 
 fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
@@ -260,6 +483,13 @@ fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
                 _ => false,
             })
     })
+}
+
+fn remember_replay(seen: &mut HashSet<Vec<u8>>, envelope: &Envelope) -> bool {
+    if envelope.transport_uid.is_empty() {
+        return true;
+    }
+    seen.insert(envelope.transport_uid.clone())
 }
 
 fn is_discovery(envelope: &Envelope) -> bool {
@@ -416,30 +646,35 @@ fn binary_id(bytes: &[u8]) -> String {
 
 async fn fetch_page(
     client: &mut FelraxBusClient<Channel>,
+    config: &TransportConfig,
     after_cursor: u64,
     before_cursor: u64,
     newest_first: bool,
 ) -> Result<FetchPage> {
     Ok(client
-        .fetch(tonic::Request::new(FetchRequest {
-            after_cursor,
-            before_cursor,
-            limit: FETCH_PAGE_SIZE,
-            newest_first,
-            max_bytes: FETCH_MAX_BYTES,
-        }))
+        .fetch(authenticated_request(
+            FetchRequest {
+                after_cursor,
+                before_cursor,
+                limit: FETCH_PAGE_SIZE,
+                newest_first,
+                max_bytes: FETCH_MAX_BYTES,
+            },
+            config,
+        )?)
         .await?
         .into_inner())
 }
 
 pub async fn fetch_history_page(addr: &str, request: FetchRequest) -> Result<FetchPage> {
-    let channel = configured_endpoint(format!("http://{addr}"))?
+    let config = TransportConfig::new(addr);
+    let channel = configured_endpoint(config.endpoint.clone())?
         .connect()
         .await
         .context("failed to connect for fetch")?;
     let mut client = FelraxBusClient::new(channel);
     Ok(client
-        .fetch(tonic::Request::new(request))
+        .fetch(authenticated_request(request, &config)?)
         .await?
         .into_inner())
 }
@@ -465,12 +700,32 @@ impl TransportClient {
         G: Fn(u64) + Send + Sync + 'static,
         H: Fn(u64) + Send + Sync + 'static,
     {
+        Self::start_with_config(
+            TransportConfig::new(addr),
+            on_event,
+            on_connected,
+            on_disconnected,
+        )
+        .await
+    }
+
+    pub async fn start_with_config<F, G, H>(
+        config: TransportConfig,
+        on_event: F,
+        on_connected: G,
+        on_disconnected: H,
+    ) -> Result<Arc<Self>>
+    where
+        F: Fn(Envelope) + Send + Sync + 'static,
+        G: Fn(u64) + Send + Sync + 'static,
+        H: Fn(u64) + Send + Sync + 'static,
+    {
         let (tx, mut rx) = mpsc::channel::<Envelope>(4_096);
         let (shutdown, mut shutdown_rx) = watch::channel(false);
         let on_event = Arc::new(on_event);
         let on_connected = Arc::new(on_connected);
         let on_disconnected = Arc::new(on_disconnected);
-        let addr = addr.to_owned();
+        let config = config.clone();
         tokio::spawn({
             let on_event = on_event.clone();
             let on_connected = on_connected.clone();
@@ -483,7 +738,7 @@ impl TransportClient {
                     if *shutdown_rx.borrow() {
                         return;
                     }
-                    let channel = match connect_with_retry(&addr, Duration::from_secs(10)).await {
+                    let channel = match connect_with_retry(&config, Duration::from_secs(10)).await {
                         Ok(channel) => channel,
                         Err(error) => {
                             log::error!(
@@ -496,10 +751,15 @@ impl TransportClient {
                     };
                     let mut client = FelraxBusClient::new(channel);
                     let (stream_tx, stream_rx) = mpsc::channel::<Envelope>(128);
-                    let mut response = match client
-                        .stream(tonic::Request::new(ReceiverStream::new(stream_rx)))
-                        .await
-                    {
+                    let request =
+                        match authenticated_request(ReceiverStream::new(stream_rx), &config) {
+                            Ok(request) => request,
+                            Err(error) => {
+                                log::error!("grpc authorization setup failed: {error:#}");
+                                return;
+                            }
+                        };
+                    let mut response = match client.stream(request).await {
                         Ok(response) => response.into_inner(),
                         Err(error) => {
                             log::error!("grpc stream setup failed: {error:#}");
@@ -511,10 +771,13 @@ impl TransportClient {
                     log::info!("grpc stream established");
                     generation = generation.saturating_add(1);
                     on_connected(generation);
-                    reconnect_delay = Duration::from_millis(250);
+                    let connected_at = std::time::Instant::now();
                     if let Some(envelope) = pending.take() {
                         if let Err(error) = stream_tx.send(envelope).await {
                             pending = Some(error.0);
+                            on_disconnected(generation);
+                            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
+                            sleep(reconnect_delay).await;
                             continue;
                         }
                     }
@@ -547,6 +810,11 @@ impl TransportClient {
                             }
                         }
                     }
+                    if connected_at.elapsed() >= Duration::from_secs(5) {
+                        reconnect_delay = Duration::from_millis(250);
+                    } else {
+                        reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
+                    }
                     sleep(reconnect_delay).await;
                 }
             }
@@ -569,12 +837,14 @@ impl TransportClient {
     }
 }
 
-async fn connect_with_retry(addr: &str, timeout: Duration) -> Result<Channel> {
-    let url = format!("http://{addr}");
+async fn connect_with_retry(config: &TransportConfig, timeout: Duration) -> Result<Channel> {
     let started = std::time::Instant::now();
     let mut last_error = None;
     while started.elapsed() < timeout {
-        match configured_endpoint(url.clone())?.connect().await {
+        match configured_endpoint(config.endpoint.clone())?
+            .connect()
+            .await
+        {
             Ok(channel) => return Ok(channel),
             Err(error) => {
                 last_error = Some(error);
@@ -588,12 +858,38 @@ async fn connect_with_retry(addr: &str, timeout: Duration) -> Result<Channel> {
 }
 
 fn configured_endpoint(url: String) -> Result<Endpoint> {
-    Ok(Channel::from_shared(url)
+    Ok(Endpoint::new(url)
         .context("invalid grpc url")?
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .http2_keep_alive_interval(Duration::from_secs(30))
         .keep_alive_timeout(Duration::from_secs(10))
         .keep_alive_while_idle(true))
+}
+
+fn normalize_endpoint(endpoint: &str) -> String {
+    let endpoint = endpoint.trim().trim_end_matches('/');
+    if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+        endpoint.to_owned()
+    } else {
+        format!("http://{endpoint}")
+    }
+}
+
+fn authenticated_request<T>(value: T, config: &TransportConfig) -> Result<Request<T>> {
+    let mut request = Request::new(value);
+    if !config.access_token.is_empty() {
+        let value = MetadataValue::try_from(format!("Bearer {}", config.access_token))
+            .context("invalid access token")?;
+        request.metadata_mut().insert("authorization", value);
+    }
+    if !config.subscription_token.is_empty() {
+        let value = MetadataValue::try_from(config.subscription_token.as_str())
+            .context("invalid subscription token")?;
+        request
+            .metadata_mut()
+            .insert("x-felrax-subscription", value);
+    }
+    Ok(request)
 }
 
 #[cfg(test)]

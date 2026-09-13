@@ -150,12 +150,11 @@ pub(super) fn add_local_form(
                         size_mb: source_size_mb(&path, format),
                     });
 
-                    ui.ctx().data_mut(|data| {
-                        data.insert_persisted(local_tiles_id, local_tiles.clone())
-                    });
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(local_tiles_id, local_tiles.clone()));
 
                     ui.ctx()
-                        .data_mut(|data| data.insert_persisted(active_local_id, Some(id)));
+                        .data_mut(|data| data.insert_temp(active_local_id, Some(id)));
 
                     ui.ctx().data_mut(|data| {
                         data.remove::<String>(name_id);
@@ -192,7 +191,7 @@ pub(super) fn form_primary_button(
     enabled: bool,
     width: f32,
 ) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+    let (_, rect) = ui.allocate_space(vec2(width, 36.0));
     ComponentButtons::button(
         ui,
         rect,
@@ -206,7 +205,7 @@ pub(super) fn form_primary_button(
 }
 
 pub(super) fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 36.0));
     ComponentButtons::button(
         ui,
         rect,
@@ -220,7 +219,7 @@ pub(super) fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) ->
 }
 
 pub(super) fn source_picker_button(ui: &mut Ui, theme: UiTheme, label: &str) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
         rect,

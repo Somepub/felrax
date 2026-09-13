@@ -1,5 +1,18 @@
 use super::*;
 
+#[derive(Debug, Clone)]
+pub(crate) struct RestoredMapObject {
+    pub object_id: String,
+    pub kind: String,
+    pub sender_uid: String,
+    pub groups: Vec<GroupId>,
+    pub encoded_size: usize,
+    pub updated_at: u64,
+    pub received_at: Option<u64>,
+    pub position: Option<(f64, f64)>,
+    pub callsign: Option<String>,
+}
+
 impl MapController {
     pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
         self.renderer
@@ -41,6 +54,23 @@ impl MapController {
         self.local_restore =
             prepare_local_restore(objects, &self.local_map_store, own_uid.as_str());
         self.local_restore_total = self.local_restore.len();
+        self.local_restore_watermarks = self
+            .local_restore
+            .iter()
+            .filter_map(|info| {
+                let MapObjectPayload::Pli(pli) = &info.payload else {
+                    return None;
+                };
+                Some(
+                    info.groups
+                        .iter()
+                        .copied()
+                        .map(|group_id| (group_id, pli.uid.clone(), pli.ts))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .flatten()
+            .collect();
     }
 
     pub fn local_restore_remaining(&self) -> usize {
@@ -53,6 +83,17 @@ impl MapController {
 
     pub fn local_persistence_snapshot(&self) -> LocalPersistenceSnapshot {
         self.local_map_store.persistence_snapshot()
+    }
+
+    pub(crate) fn local_checkpoint_store(&self) -> LocalMapCheckpointStore {
+        self.local_map_store.checkpoint_store()
+    }
+
+    pub(crate) fn persist_replay_checkpoints(&self, checkpoints: Vec<(String, Vec<u8>)>) {
+        let store = self.local_map_store.checkpoint_store();
+        for (server_id, replay_cache) in checkpoints {
+            store.save(server_id, replay_cache);
+        }
     }
 
     pub fn restore_local_page(
@@ -79,28 +120,15 @@ impl MapController {
         })
     }
 
-    fn restore_local_object(
-        &mut self,
-        map: &mut Map,
-        mut info: MapObjectInfo,
-    ) -> Result<(), MapError> {
-        let object_id = info.object_id.clone();
-        let mut callsign_refreshed = false;
-        if let MapObjectPayload::Pli(pli) = &mut info.payload {
-            let callsign = self
-                .profile
-                .read()
-                .groups
-                .entries
-                .values()
-                .find_map(|group| group.members.get(&pli.uid))
-                .map(|member| member.display_name.clone())
-                .filter(|callsign| !callsign.is_empty());
-            if let Some(callsign) = callsign {
-                callsign_refreshed = pli.callsign != callsign;
-                pli.callsign = callsign;
-            }
-        }
+    pub(crate) fn take_local_restore_events(&mut self) -> Vec<RestoredMapObject> {
+        std::mem::take(&mut self.local_restore_events)
+    }
+
+    pub(crate) fn take_local_restore_watermarks(&mut self) -> Vec<(GroupId, String, u64)> {
+        std::mem::take(&mut self.local_restore_watermarks)
+    }
+
+    fn restore_local_object(&mut self, map: &mut Map, info: MapObjectInfo) -> Result<(), MapError> {
         let kind = match &info.payload {
             MapObjectPayload::Feature(feature) => feature_kind(feature),
             MapObjectPayload::Pli(_) => "pli",
@@ -113,6 +141,22 @@ impl MapController {
                 .filter_map(|id| profile.groups.name_for_id(*id))
                 .collect::<Vec<_>>()
                 .join(", ")
+        };
+        let restore_event = RestoredMapObject {
+            object_id: info.object_id.clone(),
+            kind: kind.to_owned(),
+            sender_uid: info.sender_uid.clone(),
+            groups: info.groups.clone(),
+            encoded_size: info.encoded_size,
+            updated_at: info.updated_at,
+            received_at: info.received_at,
+            position: info.position(),
+            callsign: match &info.payload {
+                MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
+                    Some(pli.callsign.clone())
+                }
+                MapObjectPayload::Feature(_) => None,
+            },
         };
         match &info.payload {
             MapObjectPayload::Feature(feature) => {
@@ -153,9 +197,7 @@ impl MapController {
             groups
         );
         self.map_state.read().object_info.write().upsert(info);
-        if callsign_refreshed {
-            self.persist_object(&object_id);
-        }
+        self.local_restore_events.push(restore_event);
         Ok(())
     }
 

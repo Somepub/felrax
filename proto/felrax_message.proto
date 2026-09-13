@@ -45,6 +45,10 @@ message StaticGroupPayload {
   bytes nonce = 4;
   bytes ciphertext = 5;
   bytes signature = 6;
+  bytes state_key = 7;
+  uint64 state_version = 8;
+  uint64 expires_at = 9;
+  bool state_tombstone = 10;
 }
 
 message TransportPayload {
@@ -52,6 +56,10 @@ message TransportPayload {
   uint64 sequence = 2;
   bytes payload = 3;
   bytes signature = 4;
+  bytes state_key = 5;
+  uint64 state_version = 6;
+  uint64 expires_at = 7;
+  bool state_tombstone = 8;
 }
 
 enum MlsMessageKind {
@@ -69,6 +77,7 @@ message ReplayStatus {
   bool active = 1;
   uint64 scanned = 2;
   uint64 total = 3;
+  uint64 server_total = 4;
 }
 
 message FetchRequest {
@@ -89,6 +98,7 @@ message FetchPage {
   uint64 high_watermark = 2;
   repeated StoredEnvelope items = 3;
   bool has_more = 4;
+  uint64 message_count = 5;
 }
 
 message ReplayCache {
@@ -96,6 +106,17 @@ message ReplayCache {
   uint64 cursor = 2;
   repeated Envelope snapshot = 3;
   uint32 discovery_schema_version = 4;
+}
+
+message GroupMembershipGrant {
+  bytes group_id = 1;
+  string device_id = 2;
+  bytes owner_signing_public_key = 3;
+  uint64 issued_at = 4;
+  uint64 expires_at = 5;
+  bytes signature = 6;
+  bytes device_signing_public_key = 7;
+  bytes device_signature = 8;
 }
 
 message LocalMapObject {
@@ -121,6 +142,13 @@ message LocalMapBatch {
   repeated string removed_ids = 3;
   bytes checksum = 4;
   uint32 record_count = 5;
+  repeated LocalReplayCheckpoint replay_checkpoints = 6;
+  repeated string removed_replay_checkpoint_ids = 7;
+}
+
+message LocalReplayCheckpoint {
+  string server_id = 1;
+  bytes replay_cache = 2;
 }
 
 service FelraxBus {

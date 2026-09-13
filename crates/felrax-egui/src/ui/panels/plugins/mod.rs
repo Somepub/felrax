@@ -1,18 +1,16 @@
+mod servers;
 mod tak;
 
 use self::tak::plugins_servers_tabs;
 use crate::ui::components::tokens::*;
-use crate::{
-    storage::AppStorage,
-    ui::{
+use crate::ui::{
         components::{
-            ComponentButtons, ComponentDisplay, ComponentIcons, ComponentPanelControls,
-            EmptyStateContent, PanelShell, UiIcon, UiTheme,
-        },
-        state::UiStateHandle,
-        toast::{Toast, Toasts},
-        widgets::{Confirmation, ConfirmationResult},
+        ComponentButtons, ComponentDisplay, ComponentIcons,
+        EmptyStateContent, PanelShell, UiIcon, UiTheme,
     },
+    state::{UiSessionState, UiStateHandle},
+    toast::{Toast, Toasts},
+    widgets::{Confirmation, ConfirmationResult},
 };
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use felrax_core::platform::{
@@ -28,7 +26,8 @@ use std::cell::Cell;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PluginsPanelTab {
     Plugins,
-    Servers,
+    FelraxServers,
+    TakServers,
 }
 
 pub struct PluginsPanel {
@@ -38,17 +37,26 @@ pub struct PluginsPanel {
     pending_managed_uninstall: Option<PluginManagedPlugin>,
     known_plugin_ids: std::collections::BTreeSet<String>,
     tab: PluginsPanelTab,
-    server_name: String,
-    server_host: String,
-    server_port: String,
-    server_protocol: TakServerProtocol,
-    server_certificate_package: Option<Vec<u8>>,
-    server_certificate_package_name: Option<String>,
+    felrax_server_name: String,
+    felrax_server_endpoint: String,
+    felrax_server_token: String,
+    felrax_server_subscription_token: String,
+    editing_felrax_server_id: Option<String>,
+    edit_felrax_server_name: String,
+    edit_felrax_server_endpoint: String,
+    edit_felrax_server_token: String,
+    edit_felrax_server_subscription_token: String,
+    tak_server_name: String,
+    tak_server_host: String,
+    tak_server_port: String,
+    tak_server_protocol: TakServerProtocol,
+    tak_server_certificate_package: Option<Vec<u8>>,
+    tak_server_certificate_package_name: Option<String>,
     editing_server_id: Option<String>,
-    edit_server_name: String,
-    edit_server_host: String,
-    edit_server_port: String,
-    edit_server_protocol: TakServerProtocol,
+    edit_tak_server_name: String,
+    edit_tak_server_host: String,
+    edit_tak_server_port: String,
+    edit_tak_server_protocol: TakServerProtocol,
     #[cfg(target_os = "android")]
     tak_import_pending: bool,
 }
@@ -63,24 +71,33 @@ impl PluginsPanel {
             pending_uninstall: None,
             pending_managed_uninstall: None,
             known_plugin_ids,
-            tab: PluginsPanelTab::Servers,
-            server_name: String::new(),
-            server_host: String::new(),
-            server_port: "8089".to_owned(),
-            server_protocol: TakServerProtocol::Ssl,
-            server_certificate_package: None,
-            server_certificate_package_name: None,
+            tab: PluginsPanelTab::FelraxServers,
+            felrax_server_name: String::new(),
+            felrax_server_endpoint: String::new(),
+            felrax_server_token: String::new(),
+            felrax_server_subscription_token: String::new(),
+            editing_felrax_server_id: None,
+            edit_felrax_server_name: String::new(),
+            edit_felrax_server_endpoint: String::new(),
+            edit_felrax_server_token: String::new(),
+            edit_felrax_server_subscription_token: String::new(),
+            tak_server_name: String::new(),
+            tak_server_host: String::new(),
+            tak_server_port: "8089".to_owned(),
+            tak_server_protocol: TakServerProtocol::Ssl,
+            tak_server_certificate_package: None,
+            tak_server_certificate_package_name: None,
             editing_server_id: None,
-            edit_server_name: String::new(),
-            edit_server_host: String::new(),
-            edit_server_port: String::new(),
-            edit_server_protocol: TakServerProtocol::Ssl,
+            edit_tak_server_name: String::new(),
+            edit_tak_server_host: String::new(),
+            edit_tak_server_port: String::new(),
+            edit_tak_server_protocol: TakServerProtocol::Ssl,
             #[cfg(target_os = "android")]
             tak_import_pending: false,
         }
     }
 
-    pub fn refresh_development(&mut self, storage: &mut AppStorage) {
+    pub fn refresh_development(&mut self, storage: &mut UiSessionState) {
         let plugins = PluginManager::discover();
         for plugin in plugins.iter().filter(|plugin| plugin.development) {
             let first_seen = self.known_plugin_ids.insert(plugin.id.clone());
@@ -108,8 +125,10 @@ impl PluginsPanel {
         self.plugins = plugins;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, storage: &mut AppStorage, toasts: &mut Toasts) {
-        if !self.menu_state.read().show_plugins_selection {
+    pub fn show(&mut self, ui: &mut Ui, storage: &mut UiSessionState, toasts: &mut Toasts) {
+        let servers_only = self.menu_state.read().show_servers_selection;
+        let plugins_only = self.menu_state.read().show_plugins_selection;
+        if !servers_only && !plugins_only {
             return;
         }
 
@@ -156,8 +175,15 @@ impl PluginsPanel {
             .map(|context| context.profile.read().settings.tak_servers.clone())
             .unwrap_or_default();
         let active_servers = tak_servers.iter().filter(|server| server.enabled).count();
+        let felrax_servers = platform
+            .as_ref()
+            .map(|context| context.profile.read().settings.felrax_servers.clone())
+            .unwrap_or_default();
+        let active_felrax_servers = felrax_servers
+            .iter()
+            .filter(|server| server.enabled)
+            .count();
 
-        let refresh_requested = Cell::new(false);
         let transport_label = if hosted {
             if managed_plugins.iter().any(|plugin| {
                 plugin.enabled
@@ -189,56 +215,53 @@ impl PluginsPanel {
                 )
         };
         let subtitle = format!(
-            "{active_servers}/{} servers · {active_count} plugins · {transport_label}",
-            tak_servers.len()
+            "{}/{} servers · {active_count} plugins · {transport_label}",
+            active_servers + active_felrax_servers,
+            tak_servers.len() + felrax_servers.len()
         );
-        let selected_tab = Cell::new(self.tab);
-        let response = PanelShell::new("plugins_servers_panel")
-            .title("Plugins & Servers")
-            .subtitle(subtitle)
+        let selected_tab = Cell::new(if plugins_only {
+            PluginsPanelTab::Plugins
+        } else if matches!(self.tab, PluginsPanelTab::Plugins) {
+            PluginsPanelTab::FelraxServers
+        } else {
+            self.tab
+        });
+        let response = PanelShell::new(if plugins_only {
+            "plugins_panel"
+        } else {
+            "servers_panel"
+        })
+            .title(if plugins_only { "Plugins" } else { "Servers" })
+            .subtitle(if plugins_only {
+                format!("{active_count} plugins · {transport_label}")
+            } else {
+                subtitle
+            })
             .icon(UiIcon::Puzzle)
-            .header_actions_width(42.0)
-            .show_with_header_actions(
-                ui,
-                |ui, theme| {
-                    if ComponentPanelControls::button(
-                        ui,
-                        theme,
-                        "plugins_refresh",
-                        UiIcon::Refresh,
-                        false,
-                        "Refresh plugins",
-                    ) {
-                        refresh_requested.set(true);
+            .show(ui, |ui, theme| {
+                    if !plugins_only {
+                        plugins_servers_tabs(
+                            ui,
+                            theme,
+                            &selected_tab,
+                            felrax_servers.len(),
+                            tak_servers.len(),
+                            0,
+                            false,
+                        );
+                        ui.add_space(S14);
                     }
-                },
-                |ui, theme| {
-                    plugins_servers_tabs(
-                        ui,
-                        theme,
-                        &selected_tab,
-                        tak_servers.len(),
-                        if hosted {
-                            managed_plugins.len()
-                        } else {
-                            self.plugins.len() + web_plugins.len()
-                        },
-                    );
-                    ui.add_space(S14);
-                    if selected_tab.get() == PluginsPanelTab::Servers {
-                        self.show_servers(ui, theme, toasts);
-                        return;
-                    }
-                    if refresh_requested.get() {
-                        if hosted {
-                            if let Some(context) = try_get_platform_context() {
-                                context
-                                    .profile_store
-                                    .forward_hosted_command(PluginCommand::RefreshManagedPlugins);
-                            }
-                        } else {
-                            self.refresh_development(storage);
+                    match selected_tab.get() {
+                        PluginsPanelTab::FelraxServers => {
+                            self.show_felrax_servers(ui, theme, toasts);
+                            return;
                         }
+                        PluginsPanelTab::TakServers => {
+                            self.show_tak_servers(ui, theme, toasts);
+                            return;
+                        }
+                        PluginsPanelTab::Plugins if servers_only => return,
+                        PluginsPanelTab::Plugins => {}
                     }
                     let installed_empty = if hosted {
                         installed_managed.is_empty()
@@ -393,12 +416,13 @@ impl PluginsPanel {
                             ui.add_space(S8);
                         }
                     }
-                },
-            );
+            });
 
         self.tab = selected_tab.get();
         if response.close_clicked {
-            self.menu_state.write().show_plugins_selection = false;
+            let mut state = self.menu_state.write();
+            state.show_plugins_selection = false;
+            state.show_servers_selection = false;
         }
 
         if let Some(plugin) = self.pending_uninstall.clone() {

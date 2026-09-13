@@ -1,4 +1,4 @@
-use eframe::egui::{pos2, Frame, Rect};
+use eframe::egui::{Frame, Rect, pos2};
 
 pub fn get_main_frame() -> Frame {
     if felrax_core::platform::ui_profile::embedded_host() {

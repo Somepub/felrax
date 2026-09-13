@@ -2,7 +2,7 @@ use super::*;
 use felrax_core::group::{GroupId, GroupProtocol};
 
 pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
         rect,

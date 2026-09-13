@@ -38,20 +38,21 @@ impl Clone for Callback {
 }
 
 impl Callback {
-    fn call_inbound(&self, bytes: Vec<u8>, source: DeliverySource) {
+    fn call_inbound(&self, bytes: Vec<u8>, source: DeliverySource) -> bool {
         let Ok(mut env) = self.vm.attach_current_thread_as_daemon() else {
-            return;
+            return false;
         };
         let Ok(value) = env.byte_array_from_slice(&bytes) else {
-            return;
+            return false;
         };
         let value = JObject::from(value);
-        let _ = env.call_method(
+        env.call_method(
             self.object.as_obj(),
             "onInbound",
             "([BI)V",
             &[JValue::Object(&value), JValue::Int(source as i32)],
-        );
+        )
+        .is_ok()
     }
 
     fn call_generation(&self, method: &str, generation: u64) {
@@ -68,8 +69,8 @@ impl Callback {
 }
 
 impl RuntimeSink for Callback {
-    fn deliver(&self, envelope: Envelope, source: DeliverySource) {
-        self.call_inbound(envelope.encode_to_vec(), source);
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) -> bool {
+        self.call_inbound(envelope.encode_to_vec(), source)
     }
 
     fn stream_connected(&self, generation: u64) {
@@ -91,11 +92,13 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSt
     mut env: JNIEnv,
     _class: JObject,
     address: JString,
+    access_token: JString,
     cache_path: JString,
     callback: JObject,
 ) -> jlong {
-    let (Ok(address), Ok(cache_path), Ok(vm), Ok(object)) = (
+    let (Ok(address), Ok(access_token), Ok(cache_path), Ok(vm), Ok(object)) = (
         env.get_string(&address),
+        env.get_string(&access_token),
         env.get_string(&cache_path),
         env.get_java_vm(),
         env.new_global_ref(callback),
@@ -103,6 +106,7 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSt
         return 0;
     };
     let address: String = address.into();
+    let access_token: String = access_token.into();
     let cache_path: String = cache_path.into();
     let callback = Callback {
         vm: Arc::new(vm),
@@ -122,7 +126,11 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSt
                 let store = felrax_network_engine::transport::ReplayCacheStore::at(PathBuf::from(
                     cache_path,
                 ));
-                let plugin = NetworkRuntime::start(address, Some(store), Arc::new(callback)).await;
+                let config = felrax_network_engine::transport::TransportConfig::new(address)
+                    .with_access_token(access_token);
+                let plugin =
+                    NetworkRuntime::start_with_config(config, Some(store), Arc::new(callback))
+                        .await;
                 let Ok(plugin) = plugin else {
                     return;
                 };

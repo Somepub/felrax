@@ -1,5 +1,48 @@
 use parking_lot::RwLock;
+use std::collections::HashSet;
 use std::sync::Arc;
+
+pub(crate) struct UiSessionState {
+    pub enabled_plugins: HashSet<String>,
+    pub disabled_plugins: HashSet<String>,
+    pub deleted_feature_uids: HashSet<String>,
+    pub settings_open_sections: u8,
+}
+
+impl Default for UiSessionState {
+    fn default() -> Self {
+        Self {
+            enabled_plugins: HashSet::new(),
+            disabled_plugins: HashSet::new(),
+            deleted_feature_uids: HashSet::new(),
+            settings_open_sections: 0b0000_0011,
+        }
+    }
+}
+
+impl UiSessionState {
+    pub fn is_plugin_enabled(&self, id: &str) -> bool {
+        self.enabled_plugins.contains(id)
+    }
+
+    pub fn enable_plugin(&mut self, id: String) {
+        self.disabled_plugins.remove(&id);
+        self.enabled_plugins.insert(id);
+    }
+
+    pub fn disable_plugin(&mut self, id: &str) {
+        self.enabled_plugins.remove(id);
+        self.disabled_plugins.insert(id.to_owned());
+    }
+
+    pub fn disabled_plugin_ids(&self) -> Vec<String> {
+        self.disabled_plugins.iter().cloned().collect()
+    }
+
+    pub fn plugin_has_saved_choice(&self, id: &str) -> bool {
+        self.enabled_plugins.contains(id) || self.disabled_plugins.contains(id)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Panel {
@@ -7,6 +50,7 @@ pub enum Panel {
     Camera,
     Tiles,
     Plugins,
+    Servers,
     Groups,
     Settings,
     ObjectInfo,
@@ -23,6 +67,7 @@ pub struct UiState {
     pub show_camera_feed: bool,
     pub show_tiles_overlay: bool,
     pub show_plugins_selection: bool,
+    pub show_servers_selection: bool,
     pub show_groups: bool,
     pub show_settings: bool,
     pub show_object_info: bool,
@@ -48,6 +93,7 @@ impl UiState {
             show_camera_feed: false,
             show_tiles_overlay: false,
             show_plugins_selection: false,
+            show_servers_selection: false,
             show_groups: false,
             show_settings: false,
             show_object_info: false,
@@ -67,6 +113,8 @@ impl UiState {
             Some(Panel::Tiles)
         } else if self.show_plugins_selection {
             Some(Panel::Plugins)
+        } else if self.show_servers_selection {
+            Some(Panel::Servers)
         } else if self.show_groups {
             Some(Panel::Groups)
         } else if self.show_settings {
@@ -114,6 +162,9 @@ impl UiState {
             Panel::Plugins => {
                 self.show_plugins_selection = true;
             }
+            Panel::Servers => {
+                self.show_servers_selection = true;
+            }
             Panel::Groups => {
                 self.show_groups = true;
             }
@@ -151,6 +202,9 @@ impl UiState {
             Panel::Plugins => {
                 self.show_plugins_selection = false;
             }
+            Panel::Servers => {
+                self.show_servers_selection = false;
+            }
             Panel::Groups => {
                 self.show_groups = false;
             }
@@ -179,6 +233,7 @@ impl UiState {
         self.show_camera_feed = false;
         self.show_tiles_overlay = false;
         self.show_plugins_selection = false;
+        self.show_servers_selection = false;
         self.show_groups = false;
         self.show_settings = false;
         self.show_object_info = false;

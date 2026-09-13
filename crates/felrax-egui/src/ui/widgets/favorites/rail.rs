@@ -273,9 +273,8 @@ impl SmartSidebar {
                         });
                         ui.add_space(S4);
 
-                        let (button_rect, _) = ui.allocate_exact_size(
-                            vec2(settings.rail_width, 28.0), Sense::hover(),
-                        );
+                        let (_, button_rect) =
+                            ui.allocate_space(vec2(settings.rail_width, 28.0));
                         if ComponentButtons::button(
                             ui, button_rect, theme,
                             if selection_mode { "Cancel" } else { "Close" },

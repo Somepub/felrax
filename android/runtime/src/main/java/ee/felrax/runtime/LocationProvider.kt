@@ -55,6 +55,7 @@ object LocationProvider : LocationListener {
     private const val MAX_LAST_KNOWN_AGE_MS = 30_000L
     private const val STARTUP_WARMUP_MS = 30_000L
     private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
+    private const val STARTUP_RETRY_INTERVAL_MS = 5_000L
     private const val CONTINUOUS_WATCHDOG_MIN_MS = 15_000L
     private const val CONTINUOUS_WATCHDOG_MAX_MS = 120_000L
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -423,8 +424,21 @@ object LocationProvider : LocationListener {
 
     private fun startDutyCycledProvider(provider: String) {
         dutyCycled = true
+        startupWarmup = true
         nextSingleFixAtElapsedMs = SystemClock.elapsedRealtime()
+        scheduleDutyCycleWarmup(requestGeneration)
         requestSingleFix(provider, requestGeneration)
+    }
+
+    private fun scheduleDutyCycleWarmup(generation: Long) {
+        val timeout = Runnable {
+            if (generation != requestGeneration || !startupWarmup || !enabled) return@Runnable
+            startupWarmup = false
+            startupWarmupTimeout = null
+            Log.d("ee.felrax.android", "Duty-cycle location warm-up timeout; restoring interval=${intervalMs}ms")
+        }
+        startupWarmupTimeout = timeout
+        handler?.postDelayed(timeout, STARTUP_WARMUP_MS)
     }
 
     @Suppress("DEPRECATION")
@@ -441,7 +455,12 @@ object LocationProvider : LocationListener {
             scheduleNextSingleFix(provider, generation)
             return
         }
-        nextSingleFixAtElapsedMs = now + intervalMs
+        val retryInterval = if (startupWarmup) {
+            STARTUP_RETRY_INTERVAL_MS
+        } else {
+            intervalMs
+        }
+        nextSingleFixAtElapsedMs = now + retryInterval
         try {
             locationManager?.requestSingleUpdate(provider, this, handlerThread!!.looper)
             val timeout = Runnable {
@@ -450,7 +469,10 @@ object LocationProvider : LocationListener {
                 scheduleNextSingleFix(provider, generation)
             }
             requestTimeout = timeout
-            handler?.postDelayed(timeout, SINGLE_FIX_TIMEOUT_MS)
+            handler?.postDelayed(
+                timeout,
+                if (startupWarmup) STARTUP_RETRY_INTERVAL_MS else SINGLE_FIX_TIMEOUT_MS,
+            )
         } catch (error: Exception) {
             Log.e("ee.felrax.android", "Single location request failed provider=$provider", error)
             scheduleNextSingleFix(provider, generation)
@@ -578,6 +600,12 @@ object LocationProvider : LocationListener {
             requestTimeout?.let { handler?.removeCallbacks(it) }
             requestTimeout = null
             try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
+            if (startupWarmup) {
+                startupWarmup = false
+                startupWarmupTimeout?.let { handler?.removeCallbacks(it) }
+                startupWarmupTimeout = null
+                nextSingleFixAtElapsedMs = SystemClock.elapsedRealtime() + intervalMs
+            }
             scheduleNextSingleFix(provider, requestGeneration)
         }
         if (gpsFix) {
