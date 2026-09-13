@@ -771,10 +771,13 @@ impl TransportClient {
                     log::info!("grpc stream established");
                     generation = generation.saturating_add(1);
                     on_connected(generation);
-                    reconnect_delay = Duration::from_millis(250);
+                    let connected_at = std::time::Instant::now();
                     if let Some(envelope) = pending.take() {
                         if let Err(error) = stream_tx.send(envelope).await {
                             pending = Some(error.0);
+                            on_disconnected(generation);
+                            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
+                            sleep(reconnect_delay).await;
                             continue;
                         }
                     }
@@ -806,6 +809,11 @@ impl TransportClient {
                                 }
                             }
                         }
+                    }
+                    if connected_at.elapsed() >= Duration::from_secs(5) {
+                        reconnect_delay = Duration::from_millis(250);
+                    } else {
+                        reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
                     }
                     sleep(reconnect_delay).await;
                 }

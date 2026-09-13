@@ -79,6 +79,7 @@ pub struct NetworkEvent {
     pub self_sent: bool,
     pub protobuf_detail: String,
     transport_uid: Vec<u8>,
+    discovery_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +185,11 @@ impl NetworkMonitor {
             .inbound_bytes
             .saturating_add(envelope_bytes as u64);
         push_event(&mut state, event);
+        if self_sent {
+            let _ = mark_latest_discarded(&mut state, "self-echo");
+        } else {
+            supersede_previous_discovery(&mut state);
+        }
     }
 
     pub fn annotate_inbound_application(
@@ -228,6 +234,7 @@ impl NetworkMonitor {
             self_sent: false,
             protobuf_detail: format!("Invalid protobuf envelope ({envelope_bytes} bytes)"),
             transport_uid: Vec::new(),
+            discovery_key: None,
         };
         state.totals.inbound_count = state.totals.inbound_count.saturating_add(1);
         state.totals.inbound_bytes = state
@@ -364,6 +371,7 @@ impl NetworkMonitor {
                 self_sent: false,
                 protobuf_detail: format!("Restoring {objects} map object(s) from local cache"),
                 transport_uid: Vec::new(),
+                discovery_key: None,
             },
         );
     }
@@ -405,6 +413,7 @@ impl NetworkMonitor {
                 self_sent: false,
                 protobuf_detail: detail.join("\n"),
                 transport_uid: Vec::new(),
+                discovery_key: None,
             },
         );
     }
@@ -558,6 +567,7 @@ impl NetworkEvent {
             self_sent: event.self_sent,
             protobuf_detail: event.protobuf_detail,
             transport_uid: Vec::new(),
+            discovery_key: None,
         })
     }
 }
@@ -585,8 +595,9 @@ fn event_from_envelope(
         payload_bytes: payload_bytes(envelope),
         envelope_bytes,
         self_sent,
-        protobuf_detail: metadata.protobuf_detail,
-        transport_uid: envelope.transport_uid.clone(),
+            protobuf_detail: metadata.protobuf_detail,
+            transport_uid: envelope.transport_uid.clone(),
+            discovery_key: discovery_identity_key(envelope),
     }
 }
 
@@ -902,6 +913,112 @@ fn push_event(state: &mut MonitorState, event: NetworkEvent) {
         state.totals.omitted_events = state.totals.omitted_events.saturating_add(1);
     }
     state.events.push_back(Arc::new(event));
+}
+
+fn mark_latest_discarded(state: &mut MonitorState, reason: &str) -> bool {
+    let Some(slot) = state.events.len().checked_sub(1) else {
+        return false;
+    };
+    let mut event = (*state.events[slot]).clone();
+    if matches!(event.status, NetworkEventStatus::Discarded { .. }) {
+        return false;
+    }
+    event.status = NetworkEventStatus::Discarded {
+        reason: reason.to_owned(),
+    };
+    event.protobuf_detail = format!("{}\n\nDiscarded: {reason}", event.protobuf_detail);
+    state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
+    state.totals.discarded_bytes = state
+        .totals
+        .discarded_bytes
+        .saturating_add(event.envelope_bytes as u64);
+    state.events[slot] = Arc::new(event);
+    true
+}
+
+fn supersede_previous_discovery(state: &mut MonitorState) {
+    let Some(current_slot) = state.events.len().checked_sub(1) else {
+        return;
+    };
+    let Some(key) = state.events[current_slot].discovery_key.clone() else {
+        return;
+    };
+    for slot in 0..current_slot {
+        let previous = &state.events[slot];
+        if previous.direction != NetworkDirection::Inbound
+            || !matches!(
+                previous.source,
+                NetworkIngressSource::Cache
+                    | NetworkIngressSource::History
+                    | NetworkIngressSource::Stream
+            )
+            || previous.discovery_key.as_deref() != Some(key.as_str())
+            || matches!(previous.status, NetworkEventStatus::Discarded { .. })
+        {
+            continue;
+        }
+        let mut event = (**previous).clone();
+        event.status = NetworkEventStatus::Discarded {
+            reason: "superseded-discovery".to_owned(),
+        };
+        event.protobuf_detail = format!(
+            "{}\n\nDiscarded: superseded-discovery",
+            event.protobuf_detail
+        );
+        state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
+        state.totals.discarded_bytes = state
+            .totals
+            .discarded_bytes
+            .saturating_add(event.envelope_bytes as u64);
+        state.events[slot] = Arc::new(event);
+    }
+}
+
+fn discovery_identity_key(envelope: &Envelope) -> Option<String> {
+    let Some(envelope::Body::Discovery(payload)) = envelope.body.as_ref() else {
+        return None;
+    };
+    let packet = DiscoveryPacket::decode(payload.packet.as_slice()).ok()?;
+    match packet.body? {
+        discovery_packet::Body::Announcement(value) => {
+            Some(format!("announcement:{}", hex_bytes(&value.signing_public_key)))
+        }
+        discovery_packet::Body::Presence(value) => Some(format!(
+            "presence:{}:{}",
+            hex_bytes(&value.member_id),
+            value
+                .group_ids
+                .iter()
+                .map(|group_id| hex_bytes(group_id))
+                .collect::<Vec<_>>()
+                .join(",")
+        )),
+        discovery_packet::Body::Invite(value) => {
+            Some(format!("invite:{}", hex_bytes(&value.invite_id)))
+        }
+        discovery_packet::Body::KeyPackageRequest(value) => Some(format!(
+            "key-package-request:{}",
+            hex_bytes(&value.request_id)
+        )),
+        discovery_packet::Body::KeyPackageResponse(value) => Some(format!(
+            "key-package-response:{}",
+            hex_bytes(&value.request_id)
+        )),
+        discovery_packet::Body::InviteDecision(value) => Some(format!(
+            "invite-decision:{}:{}",
+            hex_bytes(&value.invite_id),
+            hex_bytes(&value.signing_public_key)
+        )),
+    }
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    let mut value = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(value, "{byte:02x}");
+    }
+    value
 }
 
 fn next_sequence(state: &mut MonitorState) -> u64 {

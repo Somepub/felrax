@@ -287,10 +287,11 @@ impl NetworkBus {
 
         if let Some(envelope::Body::ReplayStatus(status)) = env.body.as_ref() {
             log::debug!(
-                "Received history status active={} scanned={} total={}",
+                "Received history status active={} scanned={} total={} server_total={}",
                 status.active,
                 status.scanned,
-                status.total
+                status.total,
+                status.server_total,
             );
         }
 
