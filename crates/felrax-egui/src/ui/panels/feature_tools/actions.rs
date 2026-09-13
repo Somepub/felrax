@@ -1,0 +1,404 @@
+use super::*;
+
+impl FeatureToolsPanel {
+    pub(super) fn subtitle(&self, tab: FeatureType) -> String {
+        match tab {
+            FeatureType::Symbols => match self.marker_meta.read().mode {
+                MarkerMode::Dot => "Symbols · Dot".to_owned(),
+                MarkerMode::Text => "Symbols · Text".to_owned(),
+                MarkerMode::MilSymbol => "Symbols · MilSymbol".to_owned(),
+                MarkerMode::PhosphorIcon => "Symbols · Icon".to_owned(),
+                MarkerMode::None => "Choose a symbol".to_owned(),
+            },
+            FeatureType::Drawing => "Shapes and tactical graphics".to_owned(),
+        }
+    }
+
+    pub(super) fn active_placement_status(&self) -> Option<String> {
+        #[cfg(feature = "milgraphics")]
+        let graphic_status = {
+            let graphic = self.graphic_meta.read();
+
+            if graphic.mode == GraphicMode::None {
+                None
+            } else {
+                Some((
+                    graphic.state.graphic.label().to_owned(),
+                    graphic.pending.len(),
+                    graphic.state.graphic.min_points(),
+                ))
+            }
+        };
+        #[cfg(not(feature = "milgraphics"))]
+        let graphic_status: Option<(String, usize, usize)> = None;
+
+        if let Some((label, pending, min_points)) = graphic_status {
+            return Some(if min_points <= 1 {
+                format!("ADDING {} — MAP PLACEMENT ACTIVE", label.to_uppercase())
+            } else {
+                format!(
+                    "ADDING {} — {pending}/{min_points} POINTS",
+                    label.to_uppercase()
+                )
+            });
+        }
+
+        let drawing = self.drawing.read();
+
+        if drawing.mode != DrawMode::None {
+            let needed = match drawing.mode {
+                DrawMode::Rectangle | DrawMode::Circle => 2,
+                DrawMode::None => 0,
+            };
+
+            let placed = usize::from(drawing.first_point.is_some());
+
+            return Some(format!(
+                "ADDING {} — {placed}/{needed} POINTS",
+                drawing.mode.as_str().to_uppercase()
+            ));
+        }
+
+        let marker_mode = self.marker_meta.read().mode;
+
+        if marker_mode != MarkerMode::None {
+            let label = match marker_mode {
+                MarkerMode::Dot => "Dot",
+                MarkerMode::Text => "Text",
+                MarkerMode::MilSymbol => "MilSymbol",
+                MarkerMode::PhosphorIcon => "Icon",
+                MarkerMode::None => "",
+            };
+
+            return Some(format!(
+                "ADDING {} — MAP PLACEMENT ACTIVE",
+                label.to_uppercase()
+            ));
+        }
+
+        None
+    }
+
+    #[cfg(feature = "milgraphics")]
+    pub(super) fn active_graphic(&self) -> Option<GraphicSidc> {
+        let graphic = self.graphic_meta.read();
+
+        if graphic.mode == GraphicMode::None {
+            None
+        } else {
+            Some(graphic.state.graphic)
+        }
+    }
+
+    #[cfg(feature = "milgraphics")]
+    pub(super) fn graphic_grid(
+        &mut self,
+        ui: &mut Ui,
+        graphics: &[GraphicSidc],
+        active_graphic: Option<GraphicSidc>,
+        theme: UiTheme,
+    ) {
+        let chip_width = self.two_col_width(ui);
+        let mut index = 0;
+
+        while index < graphics.len() {
+            ui.horizontal(|ui| {
+                for column in 0..2 {
+                    if let Some(graphic) = graphics.get(index + column).copied() {
+                        if self.choice_chip(
+                            ui,
+                            chip_width,
+                            graphic.label(),
+                            graphic_icon(graphic),
+                            active_graphic == Some(graphic),
+                            theme,
+                            AddMapAction::MilGraphicPreset {
+                                sidc: graphic.sidc().to_owned(),
+                                label: graphic.label().to_owned(),
+                                min_points: graphic.min_points(),
+                            },
+                        ) {
+                            self.start_graphic(graphic);
+                        }
+                    } else {
+                        ui.allocate_exact_size(vec2(chip_width, TOOL_CHIP_H), Sense::hover());
+                    }
+                }
+            });
+
+            index += 2;
+
+            if index < graphics.len() {
+                ui.add_space(S10);
+            }
+        }
+    }
+
+    pub(super) fn section(
+        &mut self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        title: &str,
+        add_contents: impl FnOnce(&mut Self, &mut Ui),
+    ) {
+        ComponentLayout::section_title(ui, theme, title);
+        ui.add_space(S10);
+        add_contents(self, ui);
+    }
+
+    pub(super) fn choice_chip(
+        &self,
+        ui: &mut Ui,
+        width: f32,
+        label: &str,
+        icon: UiIcon,
+        active: bool,
+        theme: UiTheme,
+        drag_action: AddMapAction,
+    ) -> bool {
+        let drag_action = if matches!(drag_action, AddMapAction::QuickMilSymbol) {
+            let marker = self.marker_meta.read();
+            let builder = marker.milsymbol_builder.clone().unwrap_or_default();
+            AddMapAction::MilSymbolPreset {
+                sidc: marker.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
+                label: label.to_owned(),
+                text_fields: builder.text.to_map(),
+                standard: builder.standard.wire_value(),
+            }
+        } else {
+            drag_action
+        };
+
+        feature_preview_chip(
+            ui,
+            theme,
+            label,
+            icon,
+            active,
+            width,
+            &drag_action,
+            self.favorites_enabled,
+        )
+    }
+
+    pub(super) fn two_col_width(&self, ui: &Ui) -> f32 {
+        let gap = ui.spacing().item_spacing.x;
+
+        ((ui.available_width() - gap) / 2.0).floor().max(1.0)
+    }
+
+    pub(super) fn select_dot(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::Dot {
+            self.marker_meta.write().cancel();
+            return;
+        }
+        self.cancel_drawing();
+        self.cancel_graphic();
+        self.marker_meta.write().select_dot();
+        self.options_scroll_requested = true;
+    }
+
+    pub(super) fn select_text(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::Text {
+            self.marker_meta.write().cancel();
+            return;
+        }
+        self.cancel_drawing();
+        self.cancel_graphic();
+        self.marker_meta.write().select_text();
+        self.options_scroll_requested = true;
+    }
+
+    pub(super) fn select_mil_symbol(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::MilSymbol {
+            self.marker_meta.write().cancel();
+            return;
+        }
+        self.cancel_drawing();
+        self.cancel_graphic();
+        self.marker_meta.write().select_mil_symbol();
+        self.options_scroll_requested = true;
+    }
+
+    pub(super) fn select_phosphor_icon(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::PhosphorIcon {
+            self.marker_meta.write().cancel();
+            return;
+        }
+        self.cancel_drawing();
+        self.cancel_graphic();
+        let name = self
+            .marker_meta
+            .read()
+            .phosphor_icon
+            .clone()
+            .unwrap_or_else(|| "map-pin".to_owned());
+        self.marker_meta.write().select_phosphor_icon(name);
+        self.options_scroll_requested = true;
+    }
+
+    pub(super) fn start_drawing(&mut self, mode: DrawMode) {
+        if self.drawing.read().mode == mode {
+            self.cancel_drawing();
+            return;
+        }
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
+        self.drawing.write().start(mode);
+        self.options_scroll_requested = true;
+    }
+
+    #[cfg(feature = "milgraphics")]
+    pub(super) fn start_graphic(&mut self, graphic: GraphicSidc) {
+        if self.active_graphic() == Some(graphic) {
+            self.cancel_graphic();
+            return;
+        }
+        self.marker_meta.write().cancel();
+        self.cancel_drawing();
+
+        let mut meta = self.graphic_meta.write();
+
+        meta.reset();
+        meta.state.graphic = graphic;
+        meta.mode = GraphicMode::Placing;
+    }
+
+    pub(super) fn scroll_to_options_if_requested(
+        &mut self,
+        ui: &mut Ui,
+        options_start: eframe::egui::Pos2,
+    ) {
+        if std::mem::take(&mut self.options_scroll_requested) {
+            ui.scroll_to_rect(
+                Rect::from_min_size(options_start, vec2(ui.available_width(), 1.0)),
+                Some(Align::Min),
+            );
+        }
+    }
+
+    pub(super) fn scroll_to_milsymbol_options_if_requested(
+        &mut self,
+        ui: &mut Ui,
+        _options_start: eframe::egui::Pos2,
+    ) {
+        if !std::mem::take(&mut self.options_scroll_requested) {
+            return;
+        }
+
+        if felrax_core::platform::ui_profile::compact_ui() {
+            ui.scroll_to_rect(
+                Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 1.0)),
+                Some(Align::Max),
+            );
+        } else {
+            ui.scroll_to_rect(
+                Rect::from_min_size(_options_start, vec2(ui.available_width(), 1.0)),
+                Some(Align::Min),
+            );
+        }
+    }
+
+    pub(super) fn cancel_drawing(&self) {
+        self.drawing.write().cancel();
+        self.dispatcher
+            .dispatch_interaction(InteractionInput::ClearDraftPoints);
+    }
+
+    pub(super) fn cancel_graphic(&self) {
+        let mut meta = self.graphic_meta.write();
+
+        meta.mode = GraphicMode::None;
+        meta.reset();
+        drop(meta);
+        self.dispatcher
+            .dispatch_interaction(InteractionInput::ClearDraftPoints);
+    }
+
+    pub(super) fn cancel_active_placement(&mut self) {
+        self.cancel_drawing();
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
+        self.options_scroll_requested = false;
+    }
+
+    pub(super) fn current_add_map_action(&self) -> Option<AddMapAction> {
+        #[cfg(feature = "milgraphics")]
+        {
+            let graphic = self.graphic_meta.read();
+            if graphic.mode != GraphicMode::None {
+                return Some(AddMapAction::MilGraphicPreset {
+                    sidc: graphic.state.graphic.sidc().to_owned(),
+                    label: graphic.state.graphic.label().to_owned(),
+                    min_points: graphic.state.graphic.min_points(),
+                });
+            }
+            drop(graphic);
+        }
+
+        let drawing = self.drawing.read();
+        if drawing.mode != DrawMode::None {
+            let drawing_kind = match drawing.mode {
+                DrawMode::Rectangle => AddMapDrawing::Rectangle,
+                DrawMode::Circle => AddMapDrawing::Circle,
+                DrawMode::None => return None,
+            };
+            return Some(AddMapAction::DrawingPreset {
+                drawing: drawing_kind,
+                rgba: drawing.style.color.to_array(),
+                fill: drawing.style.fill,
+                stroke_width: drawing.style.stroke_width,
+            });
+        }
+        drop(drawing);
+
+        let marker = self.marker_meta.read();
+        match marker.mode {
+            MarkerMode::Dot => Some(AddMapAction::QuickMarker {
+                rgba: marker.style.color.to_array(),
+            }),
+            MarkerMode::Text => Some(AddMapAction::QuickText {
+                rgba: marker.style.color.to_array(),
+                value: marker.text_value.clone(),
+                size: marker.text_size.wire_value(),
+            }),
+            MarkerMode::MilSymbol => {
+                let builder = marker.milsymbol_builder.clone().unwrap_or_default();
+                Some(AddMapAction::MilSymbolPreset {
+                    sidc: marker.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
+                    label: "MilSymbol".to_owned(),
+                    text_fields: builder.text.to_map(),
+                    standard: builder.standard.wire_value(),
+                })
+            }
+            MarkerMode::PhosphorIcon => Some(AddMapAction::PhosphorIconPreset {
+                name: marker
+                    .phosphor_icon
+                    .clone()
+                    .unwrap_or_else(|| "map-pin".to_owned()),
+                label: marker.phosphor_label.clone(),
+                label_rgba: Some(marker.phosphor_label_color.to_array()),
+                label_size: marker.phosphor_label_size.wire_value(),
+                rgba: marker.style.color.to_array(),
+            }),
+            MarkerMode::None => None,
+        }
+    }
+
+    pub(super) fn dismiss(&self) {
+        let mut menu = self.menu_state.write();
+
+        menu.show_draw_selection = false;
+        menu.show_marker_selection = false;
+        self.cancel_drawing();
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
+    }
+
+    pub(super) fn close_all(&self) {
+        self.dismiss();
+        self.cancel_drawing();
+        self.marker_meta.write().cancel();
+        self.cancel_graphic();
+    }
+}

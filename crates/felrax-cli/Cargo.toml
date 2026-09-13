@@ -1,0 +1,20 @@
+[package]
+name = "felrax"
+version.workspace = true
+edition.workspace = true
+default-run = "felrax"
+
+[[bin]]
+name = "felrax"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+felrax-core = { workspace = true }
+serde_json = { workspace = true }
+semver = "1.0"
+sysinfo = "0.37"
+toml_edit = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }

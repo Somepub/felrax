@@ -1,98 +1,522 @@
 #![cfg(target_os = "android")]
-use android_activity::AndroidApp;
 
+mod ime;
+use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
+mod embedded_view;
+
+use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
-use felrax_core::gps::{GpsLocation, GpsManager};
-use felrax_ui::{create_draw_handler, create_marker_handler, FelraxUi, SelfMarker};
-use galileo::Map;
+use felrax_core::{
+    map::{
+        create_draw_handler, create_graphic_handler, create_marker_handler,
+        create_selection_handler,
+    },
+    platform::{
+        init_platform, jni as platform_jni,
+        plugins::{android as android_plugins, PluginManager},
+        PlatformConfig,
+    },
+    runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
+    text::init_fonts,
+};
+use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
-    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, MapBuilder,
+    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
-use log::info;
+use jni::{
+    objects::{GlobalRef, JClass, JObject, JString},
+    sys::{jboolean, jint, JNI_FALSE, JNI_TRUE},
+    JNIEnv,
+};
 use log::LevelFilter;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::{Mutex as StdMutex, OnceLock};
 use wgpu::Backends;
 
-#[no_mangle]
-pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(LevelFilter::Info));
+struct AndroidRuntimeState {
+    runtime: Option<RuntimeHandle>,
+    egui_context: Option<eframe::egui::Context>,
+    ui_started: bool,
+    rendering_active: bool,
+}
 
-    let (gps_tx, gps_rx) = mpsc::channel::<GpsLocation>();
-    let data_dir = app.internal_data_path().unwrap();
+static ANDROID_STATE: OnceLock<StdMutex<AndroidRuntimeState>> = OnceLock::new();
+static ANDROID_RUNTIME_INIT: OnceLock<StdMutex<()>> = OnceLock::new();
+
+fn android_state() -> &'static StdMutex<AndroidRuntimeState> {
+    ANDROID_STATE.get_or_init(|| {
+        StdMutex::new(AndroidRuntimeState {
+            runtime: None,
+            egui_context: None,
+            ui_started: false,
+            rendering_active: true,
+        })
+    })
+}
+
+fn reset_android_state(clear_runtime: bool) {
+    felrax_egui::clear_keyboard_host();
+    if let Ok(mut state) = android_state().lock() {
+        state.ui_started = false;
+        state.egui_context = None;
+        state.rendering_active = true;
+        if clear_runtime {
+            state.runtime = None;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+) {
+    if let Ok(state) = android_state().lock() {
+        if !state.rendering_active {
+            return;
+        }
+        if let Some(ctx) = &state.egui_context {
+            ctx.request_repaint();
+        }
+        if let Some(runtime) = &state.runtime {
+            runtime.wake();
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingActive(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+    active: jboolean,
+) {
+    if let Ok(mut state) = android_state().lock() {
+        state.rendering_active = active == JNI_TRUE;
+    }
+}
+
+pub struct EguiImeHandler {
+    egui_ctx: eframe::egui::Context,
+}
+
+impl EguiImeHandler {
+    pub fn new(egui_ctx: eframe::egui::Context) -> Self {
+        Self { egui_ctx }
+    }
+}
+
+impl AndroidImeEditableHandler for EguiImeHandler {
+    fn text_updated(&self) {
+        self.egui_ctx.request_repaint();
+    }
+
+    fn perform_editor_action(&self, action: i32) -> bool {
+        const IME_ACTION_DONE: i32 = 6;
+        if action != IME_ACTION_DONE {
+            return false;
+        }
+
+        let _ = with_ime(|ime| {
+            if let Some(key) = ime.active_key() {
+                ime.hide_keyboard(key);
+            }
+        });
+        self.egui_ctx.memory_mut(|memory| {
+            if let Some(focused) = memory.focused() {
+                memory.surrender_focus(focused);
+            }
+        });
+        self.egui_ctx.request_repaint();
+        true
+    }
+}
+
+#[unsafe(no_mangle)]
+pub fn android_main(app: AndroidApp) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_android_main(app)));
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            reset_android_state(true);
+            log::error!("Android startup failed: {error}");
+        }
+        Err(_) => {
+            reset_android_state(true);
+            log::error!("Android startup panicked");
+        }
+    }
+}
+
+fn run_android_main(app: AndroidApp) -> Result<(), String> {
+    let startup_started = web_time::Instant::now();
+    init_android_logger();
+
+    log::debug!(
+        "Android startup logger ready elapsed={:?}",
+        startup_started.elapsed()
+    );
+
+    platform_jni::init(&app)
+        .map_err(|error| format!("Failed to initialize Android JNI: {error:?}"))?;
+
+    // winit only permits one Android event loop per process. A foreground
+    // service can keep the process alive after the NativeActivity task is
+    // removed, so recover through the isolated Kotlin relauncher instead of
+    // attempting a second event loop and panicking with RecreationAttempt.
+    let already_started = android_state()
+        .lock()
+        .map(|mut state| {
+            let already_started = state.ui_started;
+            state.ui_started = true;
+            already_started
+        })
+        .map_err(|_| "Android runtime state lock poisoned".to_owned())?;
+    if already_started {
+        log::warn!("Native UI recreation requested in retained process; restarting cleanly");
+        if let Err(err) = platform_jni::with_activity(|env, activity| {
+            env.call_method(activity, "recoverNativeRecreation", "()V", &[])
+                .map_err(|e| format!("FelraxActivity.recoverNativeRecreation failed: {e:?}"))?;
+            Ok(())
+        }) {
+            log::error!("Unable to schedule native recreation recovery: {err}");
+        }
+        return Ok(());
+    }
+
+    android_plugins::init()
+        .map_err(|error| format!("Failed to initialize Android plugin JNI: {error:?}"))?;
+    log::debug!(
+        "Android startup JNI ready elapsed={:?}",
+        startup_started.elapsed()
+    );
+
+    let _ = init_fonts();
+    log::debug!(
+        "Android startup fonts ready elapsed={:?}",
+        startup_started.elapsed()
+    );
+
+    let data_dir = app
+        .internal_data_path()
+        .ok_or_else(|| "Android internal data path missing".to_owned())?;
 
     let tile_cache_dir = data_dir.join("tile_cache");
-    std::fs::create_dir_all(&tile_cache_dir).expect("Failed to create tile cache dir");
+    std::fs::create_dir_all(&tile_cache_dir)
+        .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let mut raster_layer = RasterTileLayerBuilder::new_osm()
-        .with_file_cache_checked(&tile_cache_dir.clone())
-        .build()
-        .expect("failed to create layer");
-    // perf: prevent lag when panning
-    raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
+    let runtime = ensure_android_runtime(
+        &data_dir,
+        HostRuntimeSettings::new(felrax_core::group::GroupProtocol::StaticGroupKey),
+    )?;
+    log::debug!(
+        "Android startup runtime ready elapsed={:?}",
+        startup_started.elapsed()
+    );
 
-    let init_map = MapBuilder::default()
-        .with_latlon(59.437, 24.7536)
-        .with_z_level(8)
-        .with_layer(raster_layer)
-        .build();
+    let handlers = create_handlers(&runtime);
+    let menu_state = UiStateHandle::default();
 
-    let (map, overlay_state) = FelraxUi::create_initial_map_with_layers(init_map);
-
-    let (draw_meta, marker_meta, drawing_in_progress, layer_manager) = {
-        let overlay = overlay_state.read();
-        (
-            overlay.draw_meta.clone(),
-            overlay.marker_meta.clone(),
-            overlay.drawing_in_progress.clone(),
-            overlay.layer_manager.clone(),
-        )
-    };
-
-    let draw_handler = create_draw_handler(draw_meta, drawing_in_progress, layer_manager.clone());
-    let marker_handler = create_marker_handler(marker_meta, layer_manager.clone());
-
-    let persistence_file = data_dir.join("felrax.ron");
     let mut native_options = eframe::NativeOptions::default();
     native_options.android_app = Some(app.clone());
-    native_options.persist_window = true;
-    native_options.persistence_path = Some(persistence_file.into());
+    native_options.persist_window = false;
+    native_options.persistence_path = None;
+
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
-            // Vulkan crashes - I have wasted many weeks and read countless tombstones - no fucking clue why it dosent work
-            // Make sure to force GL otherwise it will crash
             create_new.instance_descriptor.backends = Backends::GL;
+
+            create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+                for adapter in adapters {
+                    let info = adapter.get_info();
+
+                    log::info!(
+                        "Available GPU: name={} backend={:?} type={:?}",
+                        info.name,
+                        info.backend,
+                        info.device_type,
+                    );
+                }
+
+                let adapter = adapters
+                    .iter()
+                    .find(|adapter| {
+                        surface.map_or(true, |surface| {
+                            !surface.get_capabilities(adapter).formats.is_empty()
+                        })
+                    })
+                    .ok_or_else(|| "No compatible graphics adapter found".to_owned())?;
+
+                let info = adapter.get_info();
+
+                log::info!(
+                    "Selected GPU: name={} backend={:?} type={:?}",
+                    info.name,
+                    info.backend,
+                    info.device_type,
+                );
+
+                Ok(adapter.clone())
+            }));
         }
+
         WgpuSetup::Existing(_) => {}
     }
 
-    let gps_manager = GpsManager::new();
-    gps_manager.set_location_callback(move |location: GpsLocation| {
-        let _ = gps_tx.send(location);
-    });
-    gps_manager
-        .start_location_updates(&app)
-        .expect("Failed to start GPS");
-
-    InitBuilder::new(map)
+    let shared_map = runtime.map();
+    let runtime_for_app = runtime.clone();
+    let tile_cache_dir_for_app = tile_cache_dir.clone();
+    InitBuilder::new_shared_map(shared_map)
         .with_native_options(native_options)
         .with_logging(false)
-        .with_handlers([
-            Box::new(draw_handler) as Box<dyn UserEventHandler>,
-            Box::new(marker_handler) as Box<dyn UserEventHandler>,
-        ])
-        .with_app_builder(move |mut map_state, cc| {
-            Box::new(FelraxUi::new(
+        .with_handlers(handlers)
+        .with_app_name("Felrax")
+        .with_app_builder(move |map_state, cc| {
+            log::debug!(
+                "Android startup graphics ready elapsed={:?}",
+                startup_started.elapsed()
+            );
+            init_ime_for_activity(cc.egui_ctx.clone());
+            if let Ok(mut state) = android_state().lock() {
+                state.egui_context = Some(cc.egui_ctx.clone());
+            }
+
+            let ui = FelraxUi::new(
                 map_state,
+                UiRuntime::embedded(runtime_for_app.clone()),
                 cc,
-                gps_rx,
-                tile_cache_dir.clone(),
-                overlay_state.clone(),
-            ))
+                tile_cache_dir_for_app.clone(),
+                menu_state.clone(),
+            );
+            if let Err(err) = platform_jni::with_activity(|env, activity| {
+                env.call_method(activity, "markNativeUiReady", "()V", &[])
+                    .map_err(|e| format!("FelraxActivity.markNativeUiReady failed: {e:?}"))?;
+                Ok(())
+            }) {
+                log::warn!("Unable to mark Android UI ready: {err}");
+            }
+            log::debug!(
+                "Android startup UI ready elapsed={:?}",
+                startup_started.elapsed()
+            );
+            Box::new(ui)
         })
         .init()
-        .expect("Couldn't create Android window");
+        .map_err(|error| format!("Couldn't create Android window: {error:?}"))?;
+
+    Ok(())
+}
+
+fn ensure_android_runtime(
+    data_dir: impl AsRef<Path>,
+    settings: HostRuntimeSettings,
+) -> Result<RuntimeHandle, String> {
+    let _init_guard = ANDROID_RUNTIME_INIT
+        .get_or_init(|| StdMutex::new(()))
+        .lock()
+        .map_err(|_| "Android runtime initialization lock poisoned".to_owned())?;
+    if let Ok(state) = android_state().lock() {
+        if let Some(runtime) = &state.runtime {
+            return Ok(runtime.clone());
+        }
+    }
+
+    let data_dir = data_dir.as_ref().to_path_buf();
+    let tile_cache_dir = data_dir.join("tile_cache");
+    std::fs::create_dir_all(&tile_cache_dir)
+        .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
+
+    let platform = init_platform(
+        data_dir.clone(),
+        PlatformConfig {
+            default_protocol: settings.default_protocol,
+            ..PlatformConfig::default()
+        },
+    )
+    .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
+    let map = create_map(tile_cache_dir)?;
+    let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
+        .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;
+    #[cfg(feature = "stress-visual")]
+    felrax_core::stress::start_visual_workload(&runtime, false);
+    android_state()
+        .lock()
+        .map_err(|_| "Android runtime state lock poisoned".to_owned())?
+        .runtime = Some(runtime.clone());
+    Ok(runtime)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
+    mut env: JNIEnv,
+    _class: JClass,
+    context: JObject,
+    data_dir: JString,
+    activate_embedded_transport: jboolean,
+) -> jboolean {
+    start_runtime_internal(
+        &mut env,
+        context,
+        data_dir,
+        activate_embedded_transport,
+        felrax_core::group::GroupProtocol::StaticGroupKey.code(),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntimeWithProtocol(
+    mut env: JNIEnv,
+    _class: JClass,
+    context: JObject,
+    data_dir: JString,
+    activate_embedded_transport: jboolean,
+    protocol: jint,
+) -> jboolean {
+    start_runtime_internal(
+        &mut env,
+        context,
+        data_dir,
+        activate_embedded_transport,
+        protocol as u32,
+    )
+}
+
+fn start_runtime_internal(
+    env: &mut JNIEnv,
+    context: JObject,
+    data_dir: JString,
+    activate_embedded_transport: jboolean,
+    protocol: u32,
+) -> jboolean {
+    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        init_android_logger();
+        platform_jni::init_from_context(env, context)?;
+        android_plugins::init()?;
+        let data_dir = env
+            .get_string(&data_dir)
+            .map_err(|error| format!("unable to read runtime data directory: {error:?}"))?;
+        let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
+        std::fs::create_dir_all(&data_dir)
+            .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
+        let settings = HostRuntimeSettings::from_code(protocol)?;
+        ensure_android_runtime(data_dir, settings)?;
+        if activate_embedded_transport == JNI_TRUE {
+            for plugin in PluginManager::discover()
+                .into_iter()
+                .filter(|plugin| plugin.development)
+            {
+                if let Err(error) = PluginManager::activate_development(&plugin) {
+                    log::warn!("Unable to activate embedded plugin {}: {error}", plugin.id);
+                }
+            }
+        }
+        Ok::<_, String>(())
+    }));
+    match started {
+        Ok(Ok(())) => JNI_TRUE,
+        Ok(Err(error)) => {
+            log::error!("Unable to start embedded Felrax runtime: {error}");
+            JNI_FALSE
+        }
+        Err(_) => {
+            log::error!("Embedded Felrax runtime panicked during startup");
+            JNI_FALSE
+        }
+    }
+}
+
+fn init_android_logger() {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_tag("felrax-app")
+            .with_max_level(LevelFilter::Debug)
+            .with_filter(
+                android_logger::FilterBuilder::new()
+                    .parse("off,felrax_core=debug,felrax_egui=debug,felrax_android=debug,galileo=debug")
+                    .build(),
+            ),
+    );
+}
+
+fn create_map(tile_cache_dir: std::path::PathBuf) -> Result<Map, String> {
+    let mut raster_layer = RasterTileLayerBuilder::new_osm()
+        .with_file_cache_modifier_checked(
+            tile_cache_dir,
+            Box::new(galileo::layer::data_provider::remove_parameters_modifier),
+        )
+        .build()
+        .map_err(|error| format!("failed to create raster tile layer: {error:?}"))?;
+
+    raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
+
+    Ok(MapBuilder::default()
+        .with_latlon(59.437, 24.7536)
+        .with_z_level(8)
+        .with_layer(raster_layer)
+        .build())
+}
+
+fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
+    let core_state = runtime.map_state();
+    let renderer_handle = runtime.renderer();
+    let dispatcher_handle = runtime.dispatcher();
+    let profile = runtime.profile();
+
+    let (drawing, marker_meta, graphic_meta) = {
+        let state = core_state.read();
+
+        (
+            state.draw_meta.clone(),
+            state.marker_meta.clone(),
+            state.graphic_meta.clone(),
+        )
+    };
+
+    vec![
+        Box::new(create_draw_handler(dispatcher_handle.clone(), drawing)),
+        Box::new(create_graphic_handler(
+            dispatcher_handle.clone(),
+            graphic_meta,
+        )),
+        Box::new(create_marker_handler(
+            dispatcher_handle.clone(),
+            marker_meta,
+        )),
+        Box::new(create_selection_handler(
+            dispatcher_handle.clone(),
+            renderer_handle.clone(),
+            core_state.clone(),
+            profile,
+        )),
+    ]
+}
+
+pub(crate) fn init_ime_for_embedded_activity(
+    egui_ctx: eframe::egui::Context,
+    activity: &GlobalRef,
+) -> Result<(), String> {
+    platform_jni::with_env(|env| {
+        let activity = env
+            .new_local_ref(activity.as_obj())
+            .map_err(|error| format!("new_local_ref(activity) failed: {error:?}"))?;
+        platform_jni::set_activity(env, &activity)?;
+        let ime_context = AndroidImeContext::new(env, &activity)
+            .map_err(|error| format!("AndroidImeContext::new: {error:#}"))?;
+        ime::init_global(ime_context, EguiImeHandler::new(egui_ctx));
+        ime::install_keyboard_host();
+        Ok(())
+    })
+}
+
+fn init_ime_for_activity(egui_ctx: eframe::egui::Context) {
+    let ime_context = platform_jni::with_activity(|env, activity| {
+        AndroidImeContext::new(env, &activity).map_err(|e| format!("AndroidImeContext::new: {e:#}"))
+    })
+    .ok();
+
+    if let Some(ctx) = ime_context {
+        ime::init_global(ctx, EguiImeHandler::new(egui_ctx));
+        ime::install_keyboard_host();
+    }
 }

@@ -1,0 +1,948 @@
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_task(future: impl std::future::Future<Output = ()> + Send + 'static) {
+    tokio::spawn(future);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn spawn_task(future: impl std::future::Future<Output = ()> + 'static) {
+    wasm_bindgen_futures::spawn_local(future);
+}
+
+const PENDING_LIVE_CAPACITY: usize = 8_192;
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn wait_history_retry() {
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn wait_history_retry() {
+    gloo_timers::future::TimeoutFuture::new(1_000).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub trait RuntimeSink: Send + Sync + 'static {
+    fn deliver(
+        &self,
+        envelope: felrax_network_engine::proto::message::Envelope,
+        source: DeliverySource,
+    ) -> bool;
+    fn stream_connected(&self, generation: u64);
+    fn stream_disconnected(&self, generation: u64);
+    fn history_sync_complete(
+        &self,
+        _stats: HistorySyncStats,
+        _cache: felrax_network_engine::proto::message::ReplayCache,
+    ) {
+    }
+    fn deliver_batch(
+        &self,
+        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
+        source: DeliverySource,
+    ) -> bool {
+        let mut accepted = true;
+        for envelope in envelopes {
+            accepted &= self.deliver(envelope, source);
+        }
+        accepted
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub trait RuntimeSink: 'static {
+    fn deliver(
+        &self,
+        envelope: felrax_network_engine::proto::message::Envelope,
+        source: DeliverySource,
+    ) -> bool;
+    fn stream_connected(&self, generation: u64);
+    fn stream_disconnected(&self, generation: u64);
+    fn history_sync_complete(
+        &self,
+        _stats: HistorySyncStats,
+        _cache: felrax_network_engine::proto::message::ReplayCache,
+    ) {
+    }
+    fn deliver_batch(
+        &self,
+        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
+        source: DeliverySource,
+    ) -> bool {
+        let mut accepted = true;
+        for envelope in envelopes {
+            accepted &= self.deliver(envelope, source);
+        }
+        accepted
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HistorySyncStats {
+    pub scanned: u64,
+    pub total: u64,
+    pub cursor: u64,
+    pub cached_delivered: u64,
+    pub replay_delivered: u64,
+    pub filtered: u64,
+    pub server_total: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum DeliverySource {
+    Stream = 0,
+    History = 1,
+    Cache = 2,
+    Control = 3,
+}
+
+impl DeliverySource {
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::History => "history",
+            Self::Cache => "cache",
+            Self::Control => "control",
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native_runtime {
+    use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
+    use felrax_network_engine::{
+        proto::message::{Envelope, ReplayStatus, Version, envelope},
+        transport::{self, ReplayCacheStore, TransportClient, TransportConfig},
+    };
+    use std::{collections::VecDeque, sync::Arc};
+    use tokio::sync::mpsc;
+
+    #[derive(Clone)]
+    pub struct NetworkRuntime {
+        commands: mpsc::UnboundedSender<Command>,
+    }
+
+    enum Command {
+        HostAvailable,
+        HostUnavailable,
+        Outbound(Envelope),
+        Inbound(Envelope),
+        StreamConnected(u64),
+        StreamDisconnected(u64),
+        HistoryComplete {
+            host_generation: u64,
+            stream_generation: u64,
+            result: Result<transport::HistoryBatchSync, String>,
+        },
+        HistoryRetry {
+            host_generation: u64,
+            stream_generation: u64,
+        },
+        HistoryProgress {
+            host_generation: u64,
+            stream_generation: u64,
+            scanned: usize,
+            total: u64,
+        },
+        Stop,
+    }
+
+    struct State {
+        host_available: bool,
+        stream_generation: u64,
+        synced: Option<(u64, u64)>,
+        host_generation: u64,
+        history_syncing: bool,
+        history_retry_pending: bool,
+        pending_live: VecDeque<Envelope>,
+        live_overflowed: bool,
+        replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+    }
+
+    impl NetworkRuntime {
+        pub async fn start(
+            address: impl Into<String>,
+            replay_cache_store: Option<ReplayCacheStore>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
+            Self::start_with_config(
+                TransportConfig::new(address.into()),
+                replay_cache_store,
+                sink,
+            )
+            .await
+        }
+
+        pub async fn start_with_config(
+            config: TransportConfig,
+            replay_cache_store: Option<ReplayCacheStore>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
+            Self::start_with_config_and_cache(config, replay_cache_store, None, sink).await
+        }
+
+        pub async fn start_with_config_and_cache(
+            config: TransportConfig,
+            replay_cache_store: Option<ReplayCacheStore>,
+            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
+            let (commands, mut receiver) = mpsc::unbounded_channel();
+            let inbound_commands = commands.clone();
+            let connected_commands = commands.clone();
+            let disconnected_commands = commands.clone();
+            let transport = TransportClient::start_with_config(
+                config.clone(),
+                move |envelope| {
+                    let _ = inbound_commands.send(Command::Inbound(envelope));
+                },
+                move |generation| {
+                    let _ = connected_commands.send(Command::StreamConnected(generation));
+                },
+                move |generation| {
+                    let _ = disconnected_commands.send(Command::StreamDisconnected(generation));
+                },
+            )
+            .await?;
+            let cache = initial_cache
+                .or_else(|| replay_cache_store.as_ref().and_then(ReplayCacheStore::load));
+            let actor_commands = commands.clone();
+            spawn_task(async move {
+                let mut state = State {
+                    host_available: false,
+                    stream_generation: 0,
+                    synced: None,
+                    host_generation: 0,
+                    history_syncing: false,
+                    history_retry_pending: false,
+                    pending_live: VecDeque::new(),
+                    live_overflowed: false,
+                    replay_cache: cache,
+                };
+                while let Some(command) = receiver.recv().await {
+                    match command {
+                        Command::HostAvailable => {
+                            if !state.host_available {
+                                state.host_available = true;
+                                state.host_generation = state.host_generation.saturating_add(1);
+                            }
+                            start_history_if_ready(
+                                &mut state,
+                                &config,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::HostUnavailable => {
+                            if state.host_available {
+                                state.host_available = false;
+                                state.host_generation = state.host_generation.saturating_add(1);
+                                state.synced = None;
+                                state.history_syncing = false;
+                                state.history_retry_pending = false;
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                            }
+                        }
+                        Command::Outbound(envelope) => transport.send(envelope).await,
+                        Command::Inbound(envelope) => {
+                            if state.history_syncing || state.history_retry_pending {
+                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+                                    if !state.live_overflowed {
+                                        log::warn!(
+                                            "network live backlog reached {}; replaying history before releasing live traffic",
+                                            super::PENDING_LIVE_CAPACITY
+                                        );
+                                    }
+                                    state.pending_live.pop_front();
+                                    state.live_overflowed = true;
+                                }
+                                state.pending_live.push_back(envelope);
+                            } else {
+                                sink.deliver(envelope, DeliverySource::Stream);
+                            }
+                        }
+                        Command::StreamConnected(generation) => {
+                            state.stream_generation = generation;
+                            sink.stream_connected(generation);
+                            start_history_if_ready(
+                                &mut state,
+                                &config,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::StreamDisconnected(generation) => {
+                            if state.stream_generation == generation {
+                                state.history_syncing = false;
+                                state.history_retry_pending = false;
+                                state.synced = None;
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                            }
+                            sink.stream_disconnected(generation);
+                        }
+                        Command::HistoryRetry {
+                            host_generation,
+                            stream_generation,
+                        } if state.host_available
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation
+                            && state.history_retry_pending =>
+                        {
+                            state.history_retry_pending = false;
+                            start_history_if_ready(
+                                &mut state,
+                                &config,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::HistoryRetry { .. } => {}
+                        Command::HistoryComplete {
+                            host_generation,
+                            stream_generation,
+                            result,
+                        } => {
+                            if !state.history_syncing {
+                                continue;
+                            }
+                            if state.host_generation != host_generation
+                                || state.stream_generation != stream_generation
+                            {
+                                log::info!(
+                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={})",
+                                    state.host_generation,
+                                    state.stream_generation
+                                );
+                                continue;
+                            }
+                            match result {
+                                Ok(sync) => {
+                                    let stats = HistorySyncStats {
+                                        scanned: sync.scanned as u64,
+                                        total: sync.total,
+                                        cursor: sync.cache.cursor,
+                                        cached_delivered: sync.cached_delivered,
+                                        replay_delivered: sync.replay_delivered,
+                                        filtered: (sync.scanned as u64)
+                                            .saturating_sub(sync.cached_delivered)
+                                            .saturating_sub(sync.replay_delivered),
+                                        server_total: sync.server_total,
+                                    };
+                                    let accepted = sink.deliver(
+                                        replay_status(
+                                            false,
+                                            sync.scanned,
+                                            sync.total,
+                                            sync.server_total,
+                                        ),
+                                        DeliverySource::Control,
+                                    );
+                                    if !accepted {
+                                        log::warn!(
+                                            "network history delivery was rejected; keeping previous replay cursor and retrying"
+                                        );
+                                        state.history_syncing = false;
+                                        state.history_retry_pending = true;
+                                        state.synced = None;
+                                        let retry_commands = actor_commands.clone();
+                                        spawn_task(async move {
+                                            wait_history_retry().await;
+                                            let _ = retry_commands.send(Command::HistoryRetry {
+                                                host_generation,
+                                                stream_generation,
+                                            });
+                                        });
+                                        continue;
+                                    }
+                                    sink.history_sync_complete(stats, sync.cache.clone());
+                                    if let Some(store) = &replay_cache_store {
+                                        store.save(&sync.cache);
+                                    }
+                                    state.replay_cache = Some(sync.cache);
+                                    log::info!(
+                                        "network history sync complete: {} message(s)",
+                                        sync.scanned
+                                    );
+                                }
+                                Err(error) => {
+                                    log::warn!("network history sync failed: {error}");
+                                    sink.deliver(
+                                        replay_status(true, 0, 0, 0),
+                                        DeliverySource::Control,
+                                    );
+                                    state.history_syncing = false;
+                                    state.history_retry_pending = true;
+                                    state.synced = None;
+                                    let retry_commands = actor_commands.clone();
+                                    spawn_task(async move {
+                                        wait_history_retry().await;
+                                        let _ = retry_commands.send(Command::HistoryRetry {
+                                            host_generation,
+                                            stream_generation,
+                                        });
+                                    });
+                                    continue;
+                                }
+                            }
+                            state.history_syncing = false;
+                            if state.live_overflowed {
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                                state.history_retry_pending = true;
+                                state.synced = None;
+                                let retry_commands = actor_commands.clone();
+                                spawn_task(async move {
+                                    wait_history_retry().await;
+                                    let _ = retry_commands.send(Command::HistoryRetry {
+                                        host_generation,
+                                        stream_generation,
+                                    });
+                                });
+                            } else {
+                                flush_live(&mut state, &sink);
+                            }
+                        }
+                        Command::HistoryProgress {
+                            host_generation,
+                            stream_generation,
+                            scanned,
+                            total,
+                        } if state.history_syncing
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation =>
+                        {
+                            sink.deliver(
+                                replay_status(true, scanned, total, 0),
+                                DeliverySource::Control,
+                            );
+                        }
+                        Command::HistoryProgress { .. } => {}
+                        Command::Stop => break,
+                    }
+                }
+                transport.stop();
+            });
+            Ok(Self { commands })
+        }
+
+        pub fn host_available(&self) {
+            let _ = self.commands.send(Command::HostAvailable);
+        }
+
+        pub fn host_unavailable(&self) {
+            let _ = self.commands.send(Command::HostUnavailable);
+        }
+
+        pub fn send(&self, envelope: Envelope) {
+            let _ = self.commands.send(Command::Outbound(envelope));
+        }
+
+        pub fn stop(&self) {
+            let _ = self.commands.send(Command::Stop);
+        }
+    }
+
+    fn start_history_if_ready(
+        state: &mut State,
+        config: &TransportConfig,
+        cache_store: &Option<ReplayCacheStore>,
+        sink: &Arc<dyn RuntimeSink>,
+        commands: &mpsc::UnboundedSender<Command>,
+    ) {
+        if !state.host_available || state.stream_generation == 0 || state.history_syncing {
+            return;
+        }
+        let pair = (state.host_generation, state.stream_generation);
+        if state.synced == Some(pair) {
+            return;
+        }
+        state.synced = Some(pair);
+        state.history_syncing = true;
+        state.history_retry_pending = false;
+        sink.deliver(replay_status(true, 0, 0, 0), DeliverySource::Control);
+        let cached = state.replay_cache.clone();
+        let config = config.clone();
+        let commands = commands.clone();
+        let host_generation = state.host_generation;
+        let stream_generation = state.stream_generation;
+        let _ = cache_store;
+        let batch_sink = sink.clone();
+        spawn_task(async move {
+            let progress_commands = commands.clone();
+            let result = transport::sync_history_streaming_with_config(
+                &config,
+                cached,
+                move |scanned, total| {
+                    let _ = progress_commands.send(Command::HistoryProgress {
+                        host_generation,
+                        stream_generation,
+                        scanned,
+                        total,
+                    });
+                },
+                move |envelopes, cached| {
+                    batch_sink.deliver_batch(
+                        envelopes,
+                        if cached {
+                            DeliverySource::Cache
+                        } else {
+                            DeliverySource::History
+                        },
+                    )
+                },
+            )
+            .await
+            .map_err(|error| format!("{error:#}"));
+            let _ = commands.send(Command::HistoryComplete {
+                host_generation,
+                stream_generation,
+                result,
+            });
+        });
+    }
+
+    fn flush_live(state: &mut State, sink: &Arc<dyn RuntimeSink>) {
+        while let Some(envelope) = state.pending_live.pop_front() {
+            sink.deliver(envelope, DeliverySource::Stream);
+        }
+    }
+
+    fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
+            group_id: vec![0; 16],
+            body: Some(envelope::Body::ReplayStatus(ReplayStatus {
+                active,
+                scanned: scanned as u64,
+                total,
+                server_total,
+            })),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_runtime::NetworkRuntime;
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_runtime {
+    use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
+    use felrax_network_engine::{
+        proto::message::{Envelope, ReplayStatus, Version, envelope},
+        transport::{self, ReplayCacheStore, TransportClient},
+    };
+    use prost::Message as _;
+    use std::{collections::VecDeque, sync::Arc};
+    use tokio::sync::mpsc;
+    use wasm_bindgen::JsValue;
+
+    #[derive(Clone)]
+    pub struct NetworkRuntime {
+        commands: mpsc::UnboundedSender<Command>,
+    }
+
+    enum Command {
+        HostAvailable,
+        HostUnavailable,
+        Outbound(Envelope),
+        Inbound(Envelope),
+        StreamConnected(u64),
+        StreamDisconnected(u64),
+        HistoryComplete {
+            host_generation: u64,
+            stream_generation: u64,
+            result: Result<transport::HistoryBatchSync, String>,
+        },
+        HistoryRetry {
+            host_generation: u64,
+            stream_generation: u64,
+        },
+        HistoryProgress {
+            host_generation: u64,
+            stream_generation: u64,
+            scanned: usize,
+            total: u64,
+        },
+        Stop,
+    }
+
+    struct State {
+        host_available: bool,
+        stream_generation: u64,
+        synced: Option<(u64, u64)>,
+        host_generation: u64,
+        history_syncing: bool,
+        history_retry_pending: bool,
+        pending_live: VecDeque<Envelope>,
+        live_overflowed: bool,
+        replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+    }
+
+    impl NetworkRuntime {
+        pub async fn start(
+            transport: JsValue,
+            replay_cache_store: Option<ReplayCacheStore>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
+            Self::start_with_cache(transport, replay_cache_store, None, sink).await
+        }
+
+        pub async fn start_with_cache(
+            transport: JsValue,
+            replay_cache_store: Option<ReplayCacheStore>,
+            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            sink: Arc<dyn RuntimeSink>,
+        ) -> anyhow::Result<Self> {
+            let (commands, mut receiver) = mpsc::unbounded_channel();
+            let transport = TransportClient::start(&transport)?;
+            let cache = initial_cache
+                .or_else(|| replay_cache_store.as_ref().and_then(ReplayCacheStore::load));
+            let actor_commands = commands.clone();
+            spawn_task(async move {
+                let mut state = State {
+                    host_available: false,
+                    stream_generation: 0,
+                    synced: None,
+                    host_generation: 0,
+                    history_syncing: false,
+                    history_retry_pending: false,
+                    pending_live: VecDeque::new(),
+                    live_overflowed: false,
+                    replay_cache: cache,
+                };
+                while let Some(command) = receiver.recv().await {
+                    match command {
+                        Command::HostAvailable => {
+                            if !state.host_available {
+                                state.host_available = true;
+                                state.host_generation = state.host_generation.saturating_add(1);
+                            }
+                            start_history_if_ready(
+                                &mut state,
+                                &transport,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::HostUnavailable => {
+                            if state.host_available {
+                                state.host_available = false;
+                                state.host_generation = state.host_generation.saturating_add(1);
+                                state.synced = None;
+                                state.history_syncing = false;
+                                state.history_retry_pending = false;
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                            }
+                        }
+                        Command::Outbound(envelope) => transport.send(envelope).await,
+                        Command::Inbound(envelope) => {
+                            if state.history_syncing || state.history_retry_pending {
+                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+                                    if !state.live_overflowed {
+                                        log::warn!(
+                                            "network live backlog reached {}; replaying history before releasing live traffic",
+                                            super::PENDING_LIVE_CAPACITY
+                                        );
+                                    }
+                                    state.pending_live.pop_front();
+                                    state.live_overflowed = true;
+                                }
+                                state.pending_live.push_back(envelope);
+                            } else {
+                                sink.deliver(envelope, DeliverySource::Stream);
+                            }
+                        }
+                        Command::StreamConnected(generation) => {
+                            state.stream_generation = generation;
+                            sink.stream_connected(generation);
+                            start_history_if_ready(
+                                &mut state,
+                                &transport,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::StreamDisconnected(generation) => {
+                            if state.stream_generation == generation {
+                                state.history_syncing = false;
+                                state.history_retry_pending = false;
+                                state.synced = None;
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                            }
+                            sink.stream_disconnected(generation);
+                        }
+                        Command::HistoryRetry {
+                            host_generation,
+                            stream_generation,
+                        } if state.host_available
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation
+                            && state.history_retry_pending =>
+                        {
+                            state.history_retry_pending = false;
+                            start_history_if_ready(
+                                &mut state,
+                                &transport,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
+                        Command::HistoryRetry { .. } => {}
+                        Command::HistoryComplete {
+                            host_generation,
+                            stream_generation,
+                            result,
+                        } => {
+                            if !state.history_syncing {
+                                continue;
+                            }
+                            if state.host_generation != host_generation
+                                || state.stream_generation != stream_generation
+                            {
+                                log::info!(
+                                    "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={})",
+                                    state.host_generation,
+                                    state.stream_generation
+                                );
+                                continue;
+                            }
+                            match result {
+                                Ok(sync) => {
+                                    let stats = HistorySyncStats {
+                                        scanned: sync.scanned as u64,
+                                        total: sync.total,
+                                        cursor: sync.cache.cursor,
+                                        cached_delivered: sync.cached_delivered,
+                                        replay_delivered: sync.replay_delivered,
+                                        filtered: (sync.scanned as u64)
+                                            .saturating_sub(sync.cached_delivered)
+                                            .saturating_sub(sync.replay_delivered),
+                                        server_total: sync.server_total,
+                                    };
+                                    let accepted = sink.deliver(
+                                        replay_status(
+                                            false,
+                                            sync.scanned,
+                                            sync.total,
+                                            sync.server_total,
+                                        ),
+                                        DeliverySource::Control,
+                                    );
+                                    if !accepted {
+                                        log::warn!(
+                                            "network history delivery was rejected; keeping previous replay cursor and retrying"
+                                        );
+                                        state.history_syncing = false;
+                                        state.history_retry_pending = true;
+                                        state.synced = None;
+                                        let retry_commands = actor_commands.clone();
+                                        spawn_task(async move {
+                                            wait_history_retry().await;
+                                            let _ = retry_commands.send(Command::HistoryRetry {
+                                                host_generation,
+                                                stream_generation,
+                                            });
+                                        });
+                                        continue;
+                                    }
+                                    sink.history_sync_complete(stats, sync.cache.clone());
+                                    if let Some(store) = &replay_cache_store {
+                                        store.save(&sync.cache);
+                                    }
+                                    state.replay_cache = Some(sync.cache);
+                                    log::info!(
+                                        "network history sync complete: {} message(s)",
+                                        sync.scanned
+                                    );
+                                }
+                                Err(error) => {
+                                    log::warn!("network history sync failed: {error}");
+                                    sink.deliver(
+                                        replay_status(true, 0, 0, 0),
+                                        DeliverySource::Control,
+                                    );
+                                    state.history_syncing = false;
+                                    state.history_retry_pending = true;
+                                    state.synced = None;
+                                    let retry_commands = actor_commands.clone();
+                                    spawn_task(async move {
+                                        wait_history_retry().await;
+                                        let _ = retry_commands.send(Command::HistoryRetry {
+                                            host_generation,
+                                            stream_generation,
+                                        });
+                                    });
+                                    continue;
+                                }
+                            }
+                            state.history_syncing = false;
+                            if state.live_overflowed {
+                                state.pending_live.clear();
+                                state.live_overflowed = false;
+                                state.history_retry_pending = true;
+                                state.synced = None;
+                                let retry_commands = actor_commands.clone();
+                                spawn_task(async move {
+                                    wait_history_retry().await;
+                                    let _ = retry_commands.send(Command::HistoryRetry {
+                                        host_generation,
+                                        stream_generation,
+                                    });
+                                });
+                            } else {
+                                flush_live(&mut state, &sink);
+                            }
+                        }
+                        Command::HistoryProgress {
+                            host_generation,
+                            stream_generation,
+                            scanned,
+                            total,
+                        } if state.history_syncing
+                            && state.host_generation == host_generation
+                            && state.stream_generation == stream_generation =>
+                        {
+                            sink.deliver(
+                                replay_status(true, scanned, total, 0),
+                                DeliverySource::Control,
+                            );
+                        }
+                        Command::HistoryProgress { .. } => {}
+                        Command::Stop => break,
+                    }
+                }
+                transport.stop();
+            });
+            Ok(Self { commands })
+        }
+
+        pub fn host_available(&self) {
+            let _ = self.commands.send(Command::HostAvailable);
+        }
+
+        pub fn host_unavailable(&self) {
+            let _ = self.commands.send(Command::HostUnavailable);
+        }
+
+        pub fn send(&self, envelope: Envelope) {
+            let _ = self.commands.send(Command::Outbound(envelope));
+        }
+
+        pub fn deliver_inbound_bytes(&self, bytes: &[u8]) {
+            if let Ok(envelope) = Envelope::decode(bytes) {
+                let _ = self.commands.send(Command::Inbound(envelope));
+            }
+        }
+
+        pub fn notify_connected(&self, generation: u64) {
+            let _ = self.commands.send(Command::StreamConnected(generation));
+        }
+
+        pub fn notify_disconnected(&self, generation: u64) {
+            let _ = self.commands.send(Command::StreamDisconnected(generation));
+        }
+
+        pub fn stop(&self) {
+            let _ = self.commands.send(Command::Stop);
+        }
+    }
+
+    fn start_history_if_ready(
+        state: &mut State,
+        transport: &Arc<TransportClient>,
+        cache_store: &Option<ReplayCacheStore>,
+        sink: &Arc<dyn RuntimeSink>,
+        commands: &mpsc::UnboundedSender<Command>,
+    ) {
+        if !state.host_available || state.stream_generation == 0 || state.history_syncing {
+            return;
+        }
+        let pair = (state.host_generation, state.stream_generation);
+        if state.synced == Some(pair) {
+            return;
+        }
+        state.synced = Some(pair);
+        state.history_syncing = true;
+        state.history_retry_pending = false;
+        sink.deliver(replay_status(true, 0, 0, 0), DeliverySource::Control);
+        let cached = state.replay_cache.clone();
+        let commands = commands.clone();
+        let host_generation = state.host_generation;
+        let stream_generation = state.stream_generation;
+        let _ = cache_store;
+        let transport = transport.clone();
+        let batch_sink = sink.clone();
+        spawn_task(async move {
+            let progress_commands = commands.clone();
+            let result = transport::sync_history_streaming(
+                &transport,
+                cached,
+                move |scanned, total| {
+                    let _ = progress_commands.send(Command::HistoryProgress {
+                        host_generation,
+                        stream_generation,
+                        scanned,
+                        total,
+                    });
+                },
+                move |envelopes, cached| {
+                    batch_sink.deliver_batch(
+                        envelopes,
+                        if cached {
+                            DeliverySource::Cache
+                        } else {
+                            DeliverySource::History
+                        },
+                    )
+                },
+            )
+            .await
+            .map_err(|error| format!("{error:#}"));
+            let _ = commands.send(Command::HistoryComplete {
+                host_generation,
+                stream_generation,
+                result,
+            });
+        });
+    }
+
+    fn flush_live(state: &mut State, sink: &Arc<dyn RuntimeSink>) {
+        while let Some(envelope) = state.pending_live.pop_front() {
+            sink.deliver(envelope, DeliverySource::Stream);
+        }
+    }
+
+    fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: wasm_transport_uid(),
+            group_id: vec![0; 16],
+            body: Some(envelope::Body::ReplayStatus(ReplayStatus {
+                active,
+                scanned: scanned as u64,
+                total,
+                server_total,
+            })),
+        }
+    }
+
+    fn wasm_transport_uid() -> Vec<u8> {
+        (0..16)
+            .map(|_| (js_sys::Math::random() * 256.0) as u8)
+            .collect()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use wasm_runtime::NetworkRuntime;

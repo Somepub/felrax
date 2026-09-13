@@ -1,0 +1,357 @@
+use crate::{
+    felrax_message::Envelope,
+    group::GroupId,
+    map::{
+        CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver,
+        GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput,
+        MapController, MapError, MapStateHandle, RendererHandle,
+    },
+    network::protocol_worker::{DecodedGroupApplication, OutboundObjectUpdate},
+    platform::gps::{GpsLocation, LocationStatus},
+    plugin::PluginCommand,
+    profile::ProfileHandle,
+    tak::{TakCotObject, TakCotParser},
+};
+use crossbeam_channel::{Receiver, Sender};
+use galileo::Map;
+use parking_lot::RwLock;
+use std::sync::Arc;
+
+type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
+
+#[derive(Debug, Clone)]
+pub enum DispatcherEvent {
+    NetworkControl(Envelope),
+    GroupApplication(DecodedGroupApplication),
+    ProfileChanged,
+    OutboundCompleted(Vec<OutboundObjectUpdate>),
+    PliCompleted { group_id: GroupId, success: bool },
+    Gps(GpsLocation),
+    LocationStatus(LocationStatus),
+    Input(InputEvent),
+}
+
+type GpsForwarder = Arc<RwLock<Option<Sender<PluginCommand>>>>;
+
+#[derive(Clone)]
+pub struct DispatcherHandle {
+    network_tx: Sender<DispatcherEvent>,
+    interactive_tx: Sender<DispatcherEvent>,
+    runtime_waker: RuntimeWaker,
+    gps_forwarder: GpsForwarder,
+}
+
+impl DispatcherHandle {
+    pub fn dispatch(&self, event: DispatcherEvent) -> bool {
+        let event = match event {
+            DispatcherEvent::Gps(gps) => match gps.sanitized() {
+                Some(gps) => DispatcherEvent::Gps(gps),
+                None => return false,
+            },
+            event => event,
+        };
+        self.dispatch_event(event, true)
+    }
+
+    pub fn dispatch_hosted_gps(&self, gps: GpsLocation) -> bool {
+        let Some(gps) = gps.sanitized() else {
+            return false;
+        };
+        self.dispatch_event(DispatcherEvent::Gps(gps), false)
+    }
+
+    fn dispatch_event(&self, event: DispatcherEvent, forward_gps: bool) -> bool {
+        if forward_gps && let DispatcherEvent::Gps(gps) = &event {
+            if let Some(forwarder) = self.gps_forwarder.read().as_ref() {
+                let _ = forwarder.send(PluginCommand::DispatchGps {
+                    location: gps.clone(),
+                });
+            }
+        }
+        let sender = match &event {
+            DispatcherEvent::NetworkControl(_) => &self.network_tx,
+            DispatcherEvent::GroupApplication(_)
+            | DispatcherEvent::ProfileChanged
+            | DispatcherEvent::OutboundCompleted(_)
+            | DispatcherEvent::PliCompleted { .. } => &self.network_tx,
+            DispatcherEvent::Gps(_)
+            | DispatcherEvent::LocationStatus(_)
+            | DispatcherEvent::Input(_) => &self.interactive_tx,
+        };
+        let accepted = sender.send(event).is_ok();
+        if accepted {
+            self.wake_runtime();
+        }
+        accepted
+    }
+
+    pub fn dispatch_gps(&self, gps: GpsLocation) -> bool {
+        self.dispatch(DispatcherEvent::Gps(gps))
+    }
+
+    pub fn dispatch_feature(&self, feature_input: FeatureInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Feature(feature_input)))
+    }
+
+    pub fn dispatch_tak_cot(&self, xml: &str, received_at: u64) -> Result<usize, String> {
+        let objects = TakCotParser::new()
+            .parse_events(xml, received_at)
+            .map_err(|error| error.to_string())?;
+        let mut accepted = 0;
+        for object in objects {
+            let input = match object {
+                TakCotObject::Upsert(info) => FeatureInput::MirrorUpsert { info },
+                TakCotObject::Remove(uid) => FeatureInput::MirrorRemove { uid },
+            };
+            if self.dispatch_feature(input) {
+                accepted += 1;
+            }
+        }
+        Ok(accepted)
+    }
+
+    pub fn dispatch_interaction(&self, interaction_input: InteractionInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Interaction(
+            interaction_input,
+        )))
+    }
+
+    pub fn dispatch_chat(&self, chat_input: ChatInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Chat(chat_input)))
+    }
+
+    pub fn dispatch_camera(&self, camera_input: CameraInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Camera(camera_input)))
+    }
+
+    pub fn dispatch_maintenance(&self, maintenance_input: MaintenanceInput) -> bool {
+        self.dispatch(DispatcherEvent::Input(InputEvent::Maintenance(
+            maintenance_input,
+        )))
+    }
+
+    pub fn set_runtime_waker(&self, wake_tx: Sender<()>) {
+        *self.runtime_waker.write() = Some(wake_tx);
+    }
+
+    pub fn clear_runtime_waker(&self) {
+        *self.runtime_waker.write() = None;
+    }
+
+    fn wake_runtime(&self) {
+        if let Some(wake_tx) = self.runtime_waker.read().as_ref() {
+            let _ = wake_tx.try_send(());
+        }
+    }
+}
+
+pub struct Dispatcher {
+    handle: DispatcherHandle,
+    network_rx: Receiver<DispatcherEvent>,
+    interactive_rx: Receiver<DispatcherEvent>,
+    controller: MapController,
+}
+
+impl Dispatcher {
+    pub fn new(controller: MapController) -> Self {
+        let (network_tx, network_rx) = crossbeam_channel::bounded(8_192);
+        let (interactive_tx, interactive_rx) = crossbeam_channel::unbounded();
+
+        let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
+
+        Self {
+            handle: DispatcherHandle {
+                network_tx,
+                interactive_tx,
+                runtime_waker,
+                gps_forwarder: Arc::new(RwLock::new(None)),
+            },
+            network_rx,
+            interactive_rx,
+            controller,
+        }
+    }
+
+    pub fn initialize(&mut self, map: &mut Map) -> Result<(), MapError> {
+        self.controller.initialize(map)
+    }
+
+    pub fn handle(&self) -> DispatcherHandle {
+        self.handle.clone()
+    }
+
+    pub fn controller(&self) -> &MapController {
+        &self.controller
+    }
+
+    pub fn controller_mut(&mut self) -> &mut MapController {
+        &mut self.controller
+    }
+
+    pub fn set_feature_forwarder(&mut self, forwarder: Sender<FeatureInput>) {
+        self.controller.set_feature_forwarder(forwarder);
+    }
+
+    pub fn set_tak_forwarder(&mut self, forwarder: Sender<String>) {
+        self.controller.set_tak_forwarder(forwarder);
+    }
+
+    pub fn set_gps_forwarder(&mut self, forwarder: Sender<PluginCommand>) {
+        *self.handle.gps_forwarder.write() = Some(forwarder);
+    }
+
+    pub fn map_state(&self) -> MapStateHandle {
+        self.controller.map_state.clone()
+    }
+
+    pub fn profile(&self) -> ProfileHandle {
+        self.controller.profile.clone()
+    }
+
+    pub fn renderer(&self) -> RendererHandle {
+        self.controller.renderer.clone()
+    }
+
+    pub fn has_queued(&self) -> bool {
+        !self.interactive_rx.is_empty() || !self.network_rx.is_empty()
+    }
+
+    pub fn queued_len(&self) -> usize {
+        self.interactive_rx.len() + self.network_rx.len()
+    }
+
+    pub fn has_local_restore(&self) -> bool {
+        self.controller.has_local_restore()
+    }
+
+    pub fn has_location(&self) -> bool {
+        let state = self.controller.map_state.read();
+        state.current_gps.read().is_some() && !state.is_current_gps_cached()
+    }
+
+    pub fn poll_local_restore(&mut self) {
+        self.controller.poll_local_restore();
+    }
+
+    pub fn flush_local_store(&self) {
+        self.controller.flush_local_store();
+    }
+
+    pub fn local_restore_remaining(&self) -> usize {
+        self.controller.local_restore_remaining()
+    }
+
+    pub fn local_restore_total(&self) -> usize {
+        self.controller.local_restore_total()
+    }
+
+    pub(crate) fn take_local_restore_events(&mut self) -> Vec<crate::map::RestoredMapObject> {
+        self.controller.take_local_restore_events()
+    }
+
+    pub(crate) fn take_local_restore_watermarks(
+        &mut self,
+    ) -> Vec<(crate::group::GroupId, String, u64)> {
+        self.controller.take_local_restore_watermarks()
+    }
+
+    pub fn local_persistence_snapshot(&self) -> crate::map::LocalPersistenceSnapshot {
+        self.controller.local_persistence_snapshot()
+    }
+
+    pub(crate) fn persist_replay_checkpoints(&self, checkpoints: Vec<(String, Vec<u8>)>) {
+        self.controller.persist_replay_checkpoints(checkpoints);
+    }
+
+    pub fn flush_deferred_network(&mut self) -> usize {
+        self.controller.flush_deferred_network()
+    }
+
+    pub fn pli_send_due(&self) -> bool {
+        self.controller.pli_send_due()
+    }
+
+    pub fn flush_pending_pli(&mut self) -> usize {
+        self.controller.flush_pending_pli()
+    }
+
+    pub fn restore_local_page(
+        &mut self,
+        map: &mut Map,
+        limit: usize,
+        max_duration: web_time::Duration,
+    ) -> Result<ControllerResult, MapError> {
+        self.controller.restore_local_page(map, limit, max_duration)
+    }
+
+    pub fn process_queued(
+        &mut self,
+        map: &mut Map,
+        limit: usize,
+        max_duration: web_time::Duration,
+    ) -> Result<ControllerResult, MapError> {
+        let mut result = ControllerResult::unchanged();
+        let started = web_time::Instant::now();
+
+        for _ in 0..limit {
+            let event = self
+                .interactive_rx
+                .try_recv()
+                .or_else(|_| self.network_rx.try_recv());
+            let Ok(event) = event else {
+                break;
+            };
+            let current = self.process(map, event)?;
+            result.merge(current);
+            if started.elapsed() >= max_duration {
+                break;
+            }
+        }
+
+        Ok(result)
+    }
+
+    pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        self.controller.tick_pli(map)
+    }
+
+    pub fn tick_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        self.controller.tick_location(map)
+    }
+
+    pub fn process(
+        &mut self,
+        map: &mut Map,
+        event: DispatcherEvent,
+    ) -> Result<ControllerResult, MapError> {
+        match event {
+            DispatcherEvent::Gps(gps) => self.controller.receive_gps(map, gps),
+            DispatcherEvent::LocationStatus(status) => {
+                *self.controller.map_state.read().location_status.write() = status;
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+            DispatcherEvent::NetworkControl(env) => self.controller.receive_network_control(env),
+            DispatcherEvent::GroupApplication(application) => {
+                self.controller.receive_group_application(map, application)
+            }
+            DispatcherEvent::ProfileChanged => Ok(self.controller.refresh_profile_identity()),
+            DispatcherEvent::OutboundCompleted(updates) => {
+                Ok(self.controller.observe_outbound_completed(&updates))
+            }
+            DispatcherEvent::PliCompleted { group_id, success } => {
+                Ok(self.controller.observe_pli_completed(group_id, success))
+            }
+            DispatcherEvent::Input(input) => self.controller.receive_input(map, input),
+        }
+    }
+
+    pub fn process_network_control(
+        &mut self,
+        envelope: Envelope,
+    ) -> Result<ControllerResult, MapError> {
+        self.controller.receive_network_control(envelope)
+    }
+}

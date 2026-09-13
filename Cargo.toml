@@ -1,27 +1,48 @@
 [workspace]
-members = [
-    "desktop",
-    "crate/ui",
-    "android/rust"
-]
-exclude = ["galileo"]
 resolver = "2"
+
+default-members = [
+    "crates/felrax-cli",
+]
+
+members = [
+    "crates/felrax-egui",
+    "crates/felrax-core",
+    "crates/felrax-network-engine",
+    "crates/felrax-network-plugin",
+    "crates/felrax-cli",
+    "crates/felrax-desktop-sdk",
+    "crates/felrax-tauri-plugin",
+    "crates/felrax-wasm-sdk",
+    "server",
+    "desktop",
+    "desktop/plugins/felrax-desktop-network-plugin",
+    "desktop/tauri-app/src-tauri",
+    "desktop/tauri-native-app/src-tauri",
+    "android/rust",
+    "android/plugins/felrax-android-network-plugin/rust",
+]
+
+exclude = [
+    "galileo",
+]
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0"
+version = "0.1.0-beta1"
 
 [workspace.dependencies]
 galileo = { path = "galileo/galileo" }
 galileo-types = { path = "galileo/galileo-types" }
 galileo-egui = { path = "galileo/galileo-egui" }
 
-eframe     = { version = "0.33", default-features = false }
-egui       = { version = "0.33", default-features = false }
-egui-wgpu  = { version = "0.33", default-features = false }
-egui-winit = { version = "0.33", default-features = false }
-wgpu       = { version = "27.0.1", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles"] }
-winit      = { version = "0.30", default-features = false }
+eframe     = { version = "=0.34.1", default-features = false }
+egui       = { version = "=0.34.1", default-features = false }
+egui_phosphor_icons = "0.3"
+egui-wgpu  = { version = "=0.34.1", default-features = false }
+egui-winit = { version = "=0.34.1", default-features = false }
+wgpu       = { version = "=29.0.4", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
+winit      = { version = "=0.30.13", default-features = false }
 
 log         = "0.4"
 env_logger  = "0.11"
@@ -29,6 +50,34 @@ serde       = "1.0"
 serde_json  = "1.0"
 parking_lot = { version = "0.12.5" }
 web-time = "1.1.0"
+prost = "0.14.3"
+prost-types = "0.14.3"
+thiserror = "2.0.18"
+uuid = { version = "1.21.0", features = ["v4"] }
+tokio = { version = "1.35.0" }
+anyhow = "1.0.104"
 
-felrax_ui = { path = "crate/ui" }
-felrax_core = { path = "crate/core" }
+felrax-egui = { path = "crates/felrax-egui" }
+felrax-core = { path = "crates/felrax-core" }
+
+[profile.android-dev]
+inherits = "dev"
+debug = 0
+strip = "debuginfo"
+opt-level = 1
+
+[profile.wasm-dev]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 256
+debug = 0
+strip = "symbols"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+debug = 0
+strip = "symbols"

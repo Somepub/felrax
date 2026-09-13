@@ -1,0 +1,264 @@
+use parking_lot::RwLock;
+use std::{collections::HashMap, sync::Arc};
+use web_time::{SystemTime, UNIX_EPOCH};
+
+pub const PLI_STALE_AFTER_SECS: u64 = 30 * 60;
+pub const PLI_REMOVE_AFTER_SECS: u64 = 60 * 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PliFreshness {
+    Fresh,
+    Stale,
+    Expired,
+}
+
+impl PliFreshness {
+    pub fn at(timestamp: u64, now: u64) -> Self {
+        match now.saturating_sub(timestamp) {
+            age if age > PLI_REMOVE_AFTER_SECS => Self::Expired,
+            age if age >= PLI_STALE_AFTER_SECS => Self::Stale,
+            _ => Self::Fresh,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PliLocationUpdate {
+    pub uid: String,
+    pub callsign: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub ts: u64,
+    pub received_at: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PliRecord {
+    pub uid: String,
+    pub callsign: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub ts: u64,
+    pub received_at: u64,
+    pub stale: bool,
+    pub unread: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PliTickResult {
+    pub stale_changed: Vec<(String, bool)>,
+    pub removed: Vec<String>,
+}
+
+pub(crate) fn display_callsign(callsign: &str, uid: &str) -> String {
+    let callsign = callsign.trim();
+    if callsign.is_empty() {
+        uid.chars().take(8).collect()
+    } else {
+        callsign.to_owned()
+    }
+}
+
+impl PliTickResult {
+    pub fn empty() -> Self {
+        Self {
+            stale_changed: Vec::new(),
+            removed: Vec::new(),
+        }
+    }
+
+    pub fn changed(&self) -> bool {
+        !self.stale_changed.is_empty() || !self.removed.is_empty()
+    }
+}
+
+#[derive(Default, Debug, Clone)]
+pub struct PliState {
+    entries: HashMap<String, PliRecord>,
+}
+
+pub type PliStateHandle = Arc<RwLock<PliState>>;
+
+impl PliState {
+    pub fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+
+    pub fn entries(&self) -> &HashMap<String, PliRecord> {
+        &self.entries
+    }
+
+    pub fn get(&self, uid: &str) -> Option<&PliRecord> {
+        self.entries.get(uid)
+    }
+
+    pub fn get_mut(&mut self, uid: &str) -> Option<&mut PliRecord> {
+        self.entries.get_mut(uid)
+    }
+
+    pub fn remove(&mut self, uid: &str) -> bool {
+        self.entries.remove(uid).is_some()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn mark_received(&mut self, uid: &str, received_at: u64) {
+        if let Some(entry) = self.entries.get_mut(uid) {
+            entry.received_at = received_at;
+        }
+    }
+
+    pub fn update_callsign(&mut self, uid: &str, callsign: &str) -> bool {
+        let Some(entry) = self.entries.get_mut(uid) else {
+            return false;
+        };
+        if entry.callsign == callsign {
+            return false;
+        }
+        entry.callsign = callsign.to_owned();
+        true
+    }
+
+    pub fn upsert_location(&mut self, update: &PliLocationUpdate) -> PliRecord {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.upsert_location_at(update, now)
+    }
+
+    fn upsert_location_at(&mut self, update: &PliLocationUpdate, now: u64) -> PliRecord {
+        let stale = PliFreshness::at(update.ts, now) != PliFreshness::Fresh;
+        let entry = self
+            .entries
+            .entry(update.uid.clone())
+            .or_insert_with(|| PliRecord {
+                uid: update.uid.clone(),
+                callsign: update.callsign.clone(),
+                lat: update.lat,
+                lon: update.lon,
+                ts: update.ts,
+                received_at: update.received_at,
+                stale,
+                unread: false,
+            });
+
+        entry.callsign = update.callsign.clone();
+        entry.lat = update.lat;
+        entry.lon = update.lon;
+        entry.ts = update.ts;
+        entry.received_at = update.received_at;
+        entry.stale = stale;
+        entry.clone()
+    }
+
+    pub fn set_unread(&mut self, uid: &str, unread: bool) -> bool {
+        let Some(entry) = self.entries.get_mut(uid) else {
+            return false;
+        };
+
+        if entry.unread == unread {
+            return false;
+        }
+
+        entry.unread = unread;
+
+        true
+    }
+
+    pub fn tick(&mut self) -> PliTickResult {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.tick_at(now)
+    }
+
+    fn tick_at(&mut self, now: u64) -> PliTickResult {
+        let mut result = PliTickResult::empty();
+
+        let mut remove = Vec::new();
+
+        for (uid, entry) in self.entries.iter_mut() {
+            let freshness = PliFreshness::at(entry.ts, now);
+            let stale = freshness == PliFreshness::Stale;
+
+            if stale != entry.stale {
+                entry.stale = stale;
+
+                result.stale_changed.push((uid.clone(), stale));
+            }
+
+            if freshness == PliFreshness::Expired {
+                remove.push(uid.clone());
+            }
+        }
+
+        for uid in &remove {
+            self.entries.remove(uid);
+        }
+
+        result.removed = remove;
+
+        result
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &PliRecord> {
+        self.entries.values()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update(ts: u64) -> PliLocationUpdate {
+        PliLocationUpdate {
+            uid: "peer".to_owned(),
+            callsign: "Peer".to_owned(),
+            lat: 59.0,
+            lon: 24.0,
+            ts,
+            received_at: ts,
+        }
+    }
+
+    #[test]
+    fn freshness_transitions_at_thirty_minutes_and_one_hour() {
+        let now = 10_000;
+        assert_eq!(
+            PliFreshness::at(now - PLI_STALE_AFTER_SECS + 1, now),
+            PliFreshness::Fresh
+        );
+        assert_eq!(
+            PliFreshness::at(now - PLI_STALE_AFTER_SECS, now),
+            PliFreshness::Stale
+        );
+        assert_eq!(
+            PliFreshness::at(now - PLI_REMOVE_AFTER_SECS, now),
+            PliFreshness::Stale
+        );
+        assert_eq!(
+            PliFreshness::at(now - PLI_REMOVE_AFTER_SECS - 1, now),
+            PliFreshness::Expired
+        );
+    }
+
+    #[test]
+    fn tick_marks_stale_then_removes_expired_pli() {
+        let mut state = PliState::new();
+        state.upsert_location_at(&update(10_000), 10_000);
+
+        let stale = state.tick_at(10_000 + PLI_STALE_AFTER_SECS);
+        assert_eq!(stale.stale_changed, vec![("peer".to_owned(), true)]);
+        assert!(stale.removed.is_empty());
+
+        let expired = state.tick_at(10_000 + PLI_REMOVE_AFTER_SECS + 1);
+        assert_eq!(expired.removed, vec!["peer".to_owned()]);
+        assert!(state.get("peer").is_none());
+    }
+}

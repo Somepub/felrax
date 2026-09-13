@@ -1,0 +1,5 @@
+[versions]
+rustls-platform-verifier = "0.6.2"
+
+[libraries]
+rustls-platform-verifier = { group = "rustls", name = "rustls-platform-verifier", version.ref = "rustls-platform-verifier" }

@@ -14,3 +14,5 @@
 .cxx
 local.properties
 /app/src/main/jniLibs
+/runtime/src/main/jniLibs/**/libfelrax_android.so
+/runtime/src/main/jniLibs/**/libc++_shared.so

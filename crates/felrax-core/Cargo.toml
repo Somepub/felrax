@@ -1,0 +1,126 @@
+[package]
+name = "felrax-core"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["native"]
+native = []
+mls = ["dep:mls-rs", "dep:mls-rs-core", "dep:mls-rs-crypto-rustcrypto"]
+transport-only = []
+android-preview = []
+dev-group = []
+milgraphics = []
+stress-visual = []
+
+[dependencies]
+galileo = { workspace = true }
+galileo-types = { workspace = true }
+galileo-egui = { workspace = true }
+
+wgpu = { workspace = true }
+egui = { workspace = true }
+egui_phosphor_icons = { workspace = true }
+eframe = { workspace = true }
+uuid = { workspace = true, features = ["rng-getrandom"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+parking_lot = { workspace = true }
+prost = { workspace = true }
+prost-types = { workspace = true }
+web-time = { workspace = true }
+
+rand = "0.9.2"
+euclid = "0.22.13"
+chrono = { version = "0.4.43", features = ["serde"] }
+geoconvert = "1.0.2"
+anyhow = { workspace = true }
+lazy_static = "1.5.0"
+crossbeam-channel = "0.5.15"
+resvg = "0.47.0"
+tiny-skia = "0.12.0"
+short-uuid = "0.2.1"
+aes-gcm = "0.10.3"
+sha2 = "0.10.9"
+hmac = "0.12.1"
+base64 = "0.22"
+ed25519-dalek = { version = "2.2", features = ["rand_core"] }
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+zeroize = { version = "1.8", features = ["derive", "serde"] }
+mls-rs = { version = "0.56.0", optional = true, default-features = false, features = ["std", "rfc_compliant", "tree_index", "prior_epoch"] }
+mls-rs-core = { version = "0.27.0", optional = true, features = ["serde"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+ndk = "0.9.0"
+ndk-sys = "0.6.0"
+ndk-context = "0.1.1"
+android-activity = { version = "0.6", features = ["native-activity"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+irox-winlocation-api = "0.5.3"
+serialport = "4.7.1"
+named_pipe = "0.4.1"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Power",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+is_executable = "1.0.5"
+keyring = "4.1.5"
+serialport = "4.7.1"
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+ffmpeg-sidecar = "2.5"
+nokhwa = "0.10.11"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+felrax-network-engine = { path = "../felrax-network-engine" }
+felrax-network-plugin = { path = "../felrax-network-plugin" }
+socket2 = "0.5"
+rust_h264 = "0.4"
+iroh = "1.0.0-rc.0"
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+quinn = { version = "0.11.9", default-features = true }
+rustls = { version = "0.23.40", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.3"
+zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
+mls-rs-crypto-rustcrypto = { version = "0.22.1", optional = true }
+
+[target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
+reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.114"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Location",
+    "UrlSearchParams",
+    "Navigator",
+    "Geolocation",
+    "PositionOptions",
+    "Position",
+    "Coordinates",
+    "PositionError",
+    "Storage",
+    "EventTarget",
+] }
+getrandom = { version = "=0.4.2", features = ["wasm_js"] }
+mls-rs-crypto-rustcrypto = { version = "0.22.1", optional = true, default-features = false, features = ["browser"] }
+
+[build-dependencies]
+prost-build = "0.14.3"
+anyhow = { workspace = true }

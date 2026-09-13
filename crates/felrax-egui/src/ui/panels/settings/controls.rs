@@ -1,0 +1,56 @@
+use super::*;
+
+pub(super) fn collapsible_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    open_sections: &mut u8,
+    section: u8,
+    icon: UiIcon,
+    title: &str,
+    body: impl FnOnce(&mut Ui),
+) {
+    ComponentLayout::card(ui, theme, |ui| {
+        let open = *open_sections & section != 0;
+        let (_, header) = ui.allocate_space(vec2(ui.available_width(), 32.0));
+        let response = ui.interact(
+            header,
+            ui.id().with(("settings_section", section)),
+            Sense::click(),
+        );
+
+        ComponentIcons::paint(
+            ui,
+            pos2(header.left() + 10.0, header.center().y),
+            icon,
+            theme.text_muted,
+            15.0,
+        );
+        ui.painter().text(
+            pos2(header.left() + 26.0, header.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(FS),
+            theme.text,
+        );
+        ComponentIcons::paint(
+            ui,
+            pos2(header.right() - 10.0, header.center().y),
+            if open {
+                UiIcon::CaretDown
+            } else {
+                UiIcon::CaretRight
+            },
+            theme.text_muted,
+            13.0,
+        );
+
+        if response.clicked() {
+            *open_sections ^= section;
+        }
+
+        if *open_sections & section != 0 {
+            ui.add_space(S12);
+            body(ui);
+        }
+    });
+}

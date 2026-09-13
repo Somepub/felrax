@@ -1,0 +1,1 @@
+-keep class ee.felrax.android.HardwareDecoder { *; }
