@@ -4,9 +4,7 @@ use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Bo
 use crate::group::{GroupId, decode_group_id, mls};
 use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness};
 use crate::network::{
-    bus::InboundEnvelope,
-    monitor::NetworkIngressSource,
-    protocol_worker::GroupMessageWorkerResult,
+    bus::InboundEnvelope, monitor::NetworkIngressSource, protocol_worker::GroupMessageWorkerResult,
 };
 use crate::time::now_ts;
 use crate::{
@@ -70,13 +68,25 @@ pub(crate) fn process_runtime_once(
             .or_insert(timestamp);
     }
     let network_remaining = drain_network_into_dispatcher(platform);
-    let group_results_remaining = drain_group_results_into_dispatcher(platform);
+    let mut group_results_remaining = drain_group_results_into_dispatcher(platform);
+    if platform.context.network.has_pending_server_checkpoints()
+        && !platform.context.network.has_inbound()
+    {
+        platform.protocol_worker.barrier();
+        group_results_remaining |= drain_group_results_into_dispatcher(platform);
+    }
     platform.dispatcher.flush_local_store();
-    platform.context.network.finish_replay_if_idle(
-        !platform.context.network.has_inbound()
-            && !platform.protocol_worker.has_results()
-            && !platform.dispatcher.has_queued(),
-    );
+    let replay_idle = !platform.context.network.has_inbound()
+        && !platform.protocol_worker.has_results()
+        && !platform.dispatcher.has_queued();
+    platform.context.network.finish_replay_if_idle(replay_idle);
+    if replay_idle && !platform.context.network.replay_status().active {
+        let checkpoints = platform.context.network.take_pending_server_checkpoints();
+        if !checkpoints.is_empty() {
+            platform.dispatcher.persist_replay_checkpoints(checkpoints);
+            platform.dispatcher.flush_local_store();
+        }
+    }
 
     let pli_maintenance_due = {
         let last = *shared.last_pli_maintenance.read();
@@ -409,10 +419,10 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             });
         if expired_pli {
             if application.source == NetworkIngressSource::History {
-                platform
-                    .context
-                    .network
-                    .note_server_history_filtered(&application.envelope.transport_uid, "expired-pli");
+                platform.context.network.note_server_history_filtered(
+                    &application.envelope.transport_uid,
+                    "expired-pli",
+                );
             }
             platform
                 .context

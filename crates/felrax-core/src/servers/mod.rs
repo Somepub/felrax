@@ -1,10 +1,11 @@
 use crate::{
+    map::LocalMapCheckpointStore,
     network::{bus::NetworkBus, monitor::NetworkIngressSource},
     profile::{FelraxServer, ProfileHandle},
 };
 use felrax_network_engine::{
-    proto::message::{Envelope as TransportEnvelope, envelope},
-    transport::{ReplayCacheStore, TransportConfig},
+    proto::message::{Envelope as TransportEnvelope, ReplayCache, envelope},
+    transport::TransportConfig,
 };
 use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
 use parking_lot::Mutex;
@@ -12,7 +13,6 @@ use prost::Message as _;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -30,7 +30,7 @@ impl FelraxServerManager {
     pub fn start(
         profile: ProfileHandle,
         network: Arc<NetworkBus>,
-        data_dir: Option<PathBuf>,
+        checkpoint_store: Option<LocalMapCheckpointStore>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
@@ -41,9 +41,12 @@ impl FelraxServerManager {
                     .enable_all()
                     .build();
                 match runtime {
-                    Ok(runtime) => {
-                        runtime.block_on(run_manager(profile, network, data_dir, worker_stop))
-                    }
+                    Ok(runtime) => runtime.block_on(run_manager(
+                        profile,
+                        network,
+                        checkpoint_store,
+                        worker_stop,
+                    )),
                     Err(error) => log::error!("Felrax server runtime failed: {error}"),
                 }
             })
@@ -79,7 +82,7 @@ struct ActiveServer {
 async fn run_manager(
     profile: ProfileHandle,
     network: Arc<NetworkBus>,
-    data_dir: Option<PathBuf>,
+    checkpoint_store: Option<LocalMapCheckpointStore>,
     stop: Arc<AtomicBool>,
 ) {
     let mut active = HashMap::<String, ActiveServer>::new();
@@ -103,6 +106,12 @@ async fn run_manager(
         }
 
         for server in configured.into_iter().filter(|server| server.enabled) {
+            if checkpoint_store
+                .as_ref()
+                .is_some_and(|store| !store.is_ready())
+            {
+                continue;
+            }
             let restart = active
                 .get(&server.id)
                 .is_some_and(|current| current.config != server);
@@ -112,7 +121,7 @@ async fn run_manager(
             if active.contains_key(&server.id) {
                 continue;
             }
-            match start_server(server.clone(), network.clone(), data_dir.clone()).await {
+            match start_server(server.clone(), network.clone(), checkpoint_store.clone()).await {
                 Ok(worker) => {
                     active.insert(server.id.clone(), worker);
                 }
@@ -136,7 +145,7 @@ async fn run_manager(
 async fn start_server(
     server: FelraxServer,
     network: Arc<NetworkBus>,
-    data_dir: Option<PathBuf>,
+    checkpoint_store: Option<LocalMapCheckpointStore>,
 ) -> anyhow::Result<ActiveServer> {
     let transport_id = transport_id(&server.id);
     network.register_server_replay(server.id.clone());
@@ -145,16 +154,30 @@ async fn start_server(
         id: server.id.clone(),
         network: network.clone(),
     });
-    let cache = data_dir.map(|dir| {
-        ReplayCacheStore::at(
-            dir.join("server-cache")
-                .join(format!("{}.pb", safe_file_name(&server.id))),
-        )
-    });
+    let initial_cache = checkpoint_store
+        .as_ref()
+        .and_then(|store| store.load(&server.id))
+        .and_then(|bytes| match ReplayCache::decode(bytes.as_slice()) {
+            Ok(cache) => Some(cache),
+            Err(error) => {
+                log::warn!(
+                    "Ignoring invalid map-bound replay checkpoint id={} error={error}",
+                    server.id
+                );
+                None
+            }
+        });
     let config = TransportConfig::new(server.normalized_endpoint())
         .with_access_token(server.access_token.clone())
         .with_subscription_token(server.subscription_token.clone());
-    let runtime = match NetworkRuntime::start_with_config(config, cache, sink).await {
+    let runtime = match NetworkRuntime::start_with_config_and_cache(
+        config,
+        None,
+        initial_cache,
+        sink,
+    )
+    .await
+    {
         Ok(runtime) => runtime,
         Err(error) => {
             network.unregister_transport(transport_id);
@@ -228,7 +251,9 @@ impl RuntimeSink for ServerSink {
             .is_some_and(|body| matches!(body, envelope::Body::Ack(ack) if ack.ok))
     }
 
-    fn history_sync_complete(&self, stats: HistorySyncStats) {
+    fn history_sync_complete(&self, stats: HistorySyncStats, cache: ReplayCache) {
+        self.network
+            .stage_server_checkpoint(self.id.clone(), cache.encode_to_vec());
         let diagnostics = crate::network::bus::ServerReplayDiagnostics {
             scanned: stats.scanned,
             total: stats.total,
@@ -281,17 +306,4 @@ fn transport_id(id: &str) -> u64 {
     "felrax-server".hash(&mut hasher);
     id.hash(&mut hasher);
     hasher.finish()
-}
-
-fn safe_file_name(value: &str) -> String {
-    value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }

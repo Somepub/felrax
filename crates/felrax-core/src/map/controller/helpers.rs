@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn command_publish_policy(
     content: &ApplicationContent,
     group_id: GroupId,
+    own_uid: &str,
 ) -> PublishPolicy {
     let Some(cmd) = content
         .command
@@ -14,16 +15,39 @@ pub(super) fn command_publish_policy(
     let group = group::encode_group_id(group_id);
     match cmd {
         Cmd::UpdatePli(update) => PublishPolicy {
-            coalesce_key: Some((group, b"pli".to_vec())),
+            coalesce_key: Some((group, format!("pli:{own_uid}").into_bytes())),
             expires_at: update
                 .location
                 .as_ref()
                 .map_or(content.sent_at, |location| location.ts)
-                .saturating_add(180),
+                .saturating_add(PLI_REMOVE_AFTER_SECS),
+            state_tombstone: false,
+        },
+        Cmd::AddFeature(add) => PublishPolicy {
+            coalesce_key: add
+                .feature
+                .as_ref()
+                .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
+            expires_at: 0,
+            state_tombstone: false,
+        },
+        Cmd::UpdateFeature(update) => PublishPolicy {
+            coalesce_key: update
+                .feature
+                .as_ref()
+                .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
+            expires_at: 0,
+            state_tombstone: false,
         },
         Cmd::MoveFeature(moved) => PublishPolicy {
-            coalesce_key: Some((group, format!("move:{}", moved.uid).into_bytes())),
-            expires_at: content.sent_at.saturating_add(10 * 60),
+            coalesce_key: Some((group, format!("feature:{}", moved.uid).into_bytes())),
+            expires_at: 0,
+            state_tombstone: false,
+        },
+        Cmd::RemoveFeatures(removed) if removed.uids.len() == 1 => PublishPolicy {
+            coalesce_key: Some((group, format!("feature:{}", removed.uids[0]).into_bytes())),
+            expires_at: 0,
+            state_tombstone: true,
         },
         Cmd::PublishWebrtcSignal(signal) => PublishPolicy {
             coalesce_key: signal.signal.as_ref().map(|signal| {
@@ -33,6 +57,7 @@ pub(super) fn command_publish_policy(
                 )
             }),
             expires_at: content.sent_at.saturating_add(60),
+            state_tombstone: false,
         },
         Cmd::UpdateStream(stream) => PublishPolicy {
             coalesce_key: stream
@@ -40,6 +65,7 @@ pub(super) fn command_publish_policy(
                 .as_ref()
                 .map(|stream| (group, format!("stream:{}", stream.stream_uid).into_bytes())),
             expires_at: 0,
+            state_tombstone: false,
         },
         _ => PublishPolicy::default(),
     }
@@ -102,6 +128,7 @@ pub(super) fn command_object_id(content: &ApplicationContent, own_uid: &str) -> 
         }
         Some(Cmd::MoveFeature(moved)) => Some(moved.uid.clone()),
         Some(Cmd::UpdatePli(_)) => Some(own_uid.to_owned()),
+        Some(Cmd::RemoveFeatures(remove)) if remove.uids.len() == 1 => remove.uids.first().cloned(),
         _ => None,
     }
 }

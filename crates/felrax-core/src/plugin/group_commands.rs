@@ -53,7 +53,9 @@ impl PluginHost {
                 let profile = &mut *profile;
                 let protocol = self.default_group_protocol();
                 if !protocol.is_available() {
-                    return Err(anyhow::anyhow!("requested group protocol is not compiled in"));
+                    return Err(anyhow::anyhow!(
+                        "requested group protocol is not compiled in"
+                    ));
                 }
                 profile
                     .groups

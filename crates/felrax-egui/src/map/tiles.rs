@@ -470,14 +470,12 @@ pub fn tile_cache_stats_for_tile(root: &Path, tile: BaseTile) -> TileCacheStats 
             .map(|value| value.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
         relative == prefix
-            || relative
-                .strip_prefix(prefix)
-                .is_some_and(|suffix| {
-                    suffix.starts_with('/')
-                        || suffix.starts_with('?')
-                        || suffix.starts_with('&')
-                        || quad_key_tiles
-                })
+            || relative.strip_prefix(prefix).is_some_and(|suffix| {
+                suffix.starts_with('/')
+                    || suffix.starts_with('?')
+                    || suffix.starts_with('&')
+                    || quad_key_tiles
+            })
     });
     TileCacheStats {
         files: entries.len() as u64,

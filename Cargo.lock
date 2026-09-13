@@ -3018,6 +3018,7 @@ dependencies = [
  "galileo-types",
  "geoconvert",
  "getrandom 0.4.2",
+ "hmac",
  "iroh",
  "irox-winlocation-api",
  "is_executable",

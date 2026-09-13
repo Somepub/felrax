@@ -388,12 +388,19 @@ impl NetworkMonitor {
             format!("Updated at: {}", format_timestamp_local(item.updated_at)),
         ];
         if let Some(received_at) = item.received_at {
-            detail.push(format!("Received at: {}", format_timestamp_local(received_at)));
+            detail.push(format!(
+                "Received at: {}",
+                format_timestamp_local(received_at)
+            ));
         }
         if let Some((latitude, longitude)) = item.position {
             detail.push(format!("Location: {latitude:.7}, {longitude:.7}"));
         }
-        if let Some(callsign) = item.callsign.as_deref().filter(|callsign| !callsign.is_empty()) {
+        if let Some(callsign) = item
+            .callsign
+            .as_deref()
+            .filter(|callsign| !callsign.is_empty())
+        {
             detail.push(format!("Callsign: {callsign}"));
         }
         push_event(
@@ -595,9 +602,9 @@ fn event_from_envelope(
         payload_bytes: payload_bytes(envelope),
         envelope_bytes,
         self_sent,
-            protobuf_detail: metadata.protobuf_detail,
-            transport_uid: envelope.transport_uid.clone(),
-            discovery_key: discovery_identity_key(envelope),
+        protobuf_detail: metadata.protobuf_detail,
+        transport_uid: envelope.transport_uid.clone(),
+        discovery_key: discovery_identity_key(envelope),
     }
 }
 
@@ -705,7 +712,10 @@ fn envelope_protobuf_detail(envelope: &Envelope) -> String {
             lines.push(format!("Key ID: {}", compact_bytes(&payload.key_id)));
             lines.push(format!("Sender: {}", payload.sender_device_id));
             lines.push(format!("Sequence: {}", payload.sequence));
-            lines.push(format!("Ciphertext: {}", compact_bytes(&payload.ciphertext)));
+            lines.push(format!(
+                "Ciphertext: {}",
+                compact_bytes(&payload.ciphertext)
+            ));
         }
         Some(envelope::Body::Transport(payload)) => {
             lines.push("Body: transport".to_owned());
@@ -737,29 +747,59 @@ fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
     match packet.body.as_ref() {
         Some(discovery_packet::Body::Announcement(announcement)) => {
             lines.push("Type: announcement".to_owned());
-            lines.push(format!("Discovery ID: {}", compact_bytes(&announcement.discovery_id)));
+            lines.push(format!(
+                "Discovery ID: {}",
+                compact_bytes(&announcement.discovery_id)
+            ));
             lines.push(format!("Name: {}", announcement.display_name));
-            lines.push(format!("Expires at: {}", format_timestamp_local(announcement.expires_at)));
+            lines.push(format!(
+                "Expires at: {}",
+                format_timestamp_local(announcement.expires_at)
+            ));
         }
         Some(discovery_packet::Body::Presence(presence)) => {
             lines.push("Type: presence".to_owned());
             lines.push(format!("Member ID: {}", compact_bytes(&presence.member_id)));
             lines.push(format!("Groups: {}", presence.group_ids.len()));
-            lines.push(format!("Observed at: {}", format_timestamp_local(presence.observed_at)));
-            lines.push(format!("Expires at: {}", format_timestamp_local(presence.expires_at)));
+            lines.push(format!(
+                "Observed at: {}",
+                format_timestamp_local(presence.observed_at)
+            ));
+            lines.push(format!(
+                "Expires at: {}",
+                format_timestamp_local(presence.expires_at)
+            ));
         }
         Some(discovery_packet::Body::KeyPackageRequest(request)) => {
             lines.push("Type: key-package request".to_owned());
-            lines.push(format!("Request ID: {}", compact_bytes(&request.request_id)));
-            lines.push(format!("Target: {}", compact_bytes(&request.target_discovery_id)));
+            lines.push(format!(
+                "Request ID: {}",
+                compact_bytes(&request.request_id)
+            ));
+            lines.push(format!(
+                "Target: {}",
+                compact_bytes(&request.target_discovery_id)
+            ));
             lines.push(format!("Group ID: {}", compact_bytes(&request.group_id)));
-            lines.push(format!("Expires at: {}", format_timestamp_local(request.expires_at)));
+            lines.push(format!(
+                "Expires at: {}",
+                format_timestamp_local(request.expires_at)
+            ));
         }
         Some(discovery_packet::Body::KeyPackageResponse(response)) => {
             lines.push("Type: key-package response".to_owned());
-            lines.push(format!("Request ID: {}", compact_bytes(&response.request_id)));
-            lines.push(format!("Key package: {}", compact_bytes(&response.key_package)));
-            lines.push(format!("Expires at: {}", format_timestamp_local(response.expires_at)));
+            lines.push(format!(
+                "Request ID: {}",
+                compact_bytes(&response.request_id)
+            ));
+            lines.push(format!(
+                "Key package: {}",
+                compact_bytes(&response.key_package)
+            ));
+            lines.push(format!(
+                "Expires at: {}",
+                format_timestamp_local(response.expires_at)
+            ));
         }
         Some(discovery_packet::Body::Invite(invite)) => {
             lines.push("Type: group invite".to_owned());
@@ -767,14 +807,20 @@ fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
             lines.push(format!("Group: {}", invite.group_name));
             lines.push(format!("Protocol: {:?}", invite.protocol));
             lines.push(format!("Members: {}", invite.members.len()));
-            lines.push(format!("Expires at: {}", format_timestamp_local(invite.expires_at)));
+            lines.push(format!(
+                "Expires at: {}",
+                format_timestamp_local(invite.expires_at)
+            ));
         }
         Some(discovery_packet::Body::InviteDecision(decision)) => {
             lines.push("Type: invite decision".to_owned());
             lines.push(format!("Invite ID: {}", compact_bytes(&decision.invite_id)));
             lines.push(format!("Group ID: {}", compact_bytes(&decision.group_id)));
             lines.push(format!("Accepted: {}", decision.accepted));
-            lines.push(format!("Decided at: {}", format_timestamp_local(decision.decided_at)));
+            lines.push(format!(
+                "Decided at: {}",
+                format_timestamp_local(decision.decided_at)
+            ));
         }
         None => lines.push("Type: none".to_owned()),
     }
@@ -786,7 +832,11 @@ fn application_protobuf_detail(content: &ApplicationContent) -> String {
         format!("Sent at: {}", format_timestamp_local(content.sent_at)),
         format!("Sequence: {}", content.sequence),
     ];
-    let Some(command) = content.command.as_ref().and_then(|command| command.cmd.as_ref()) else {
+    let Some(command) = content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    else {
         lines.push("Command: none".to_owned());
         return lines.join("\n");
     };
@@ -795,9 +845,11 @@ fn application_protobuf_detail(content: &ApplicationContent) -> String {
             lines.push("Command: PLI update".to_owned());
             if let Some(location) = update.location.as_ref() {
                 lines.push(format!("Fix at: {}", format_timestamp_local(location.ts)));
-                lines.push(format!("Location: {:.7}, {:.7}",
+                lines.push(format!(
+                    "Location: {:.7}, {:.7}",
                     location.latitude_e7 as f64 / 10_000_000.0,
-                    location.longitude_e7 as f64 / 10_000_000.0));
+                    location.longitude_e7 as f64 / 10_000_000.0
+                ));
                 if !location.callsign.is_empty() {
                     lines.push(format!("Callsign: {}", location.callsign));
                 }
@@ -807,9 +859,11 @@ fn application_protobuf_detail(content: &ApplicationContent) -> String {
         }
         Cmd::MoveFeature(move_feature) => {
             lines.push(format!("Command: move feature {}", move_feature.uid));
-            lines.push(format!("Location: {:.7}, {:.7}",
+            lines.push(format!(
+                "Location: {:.7}, {:.7}",
                 move_feature.latitude_e7 as f64 / 10_000_000.0,
-                move_feature.longitude_e7 as f64 / 10_000_000.0));
+                move_feature.longitude_e7 as f64 / 10_000_000.0
+            ));
         }
         Cmd::SendChatMessage(message) => {
             lines.push("Command: chat message".to_owned());
@@ -980,9 +1034,10 @@ fn discovery_identity_key(envelope: &Envelope) -> Option<String> {
     };
     let packet = DiscoveryPacket::decode(payload.packet.as_slice()).ok()?;
     match packet.body? {
-        discovery_packet::Body::Announcement(value) => {
-            Some(format!("announcement:{}", hex_bytes(&value.signing_public_key)))
-        }
+        discovery_packet::Body::Announcement(value) => Some(format!(
+            "announcement:{}",
+            hex_bytes(&value.signing_public_key)
+        )),
         discovery_packet::Body::Presence(value) => Some(format!(
             "presence:{}:{}",
             hex_bytes(&value.member_id),
@@ -1130,7 +1185,11 @@ mod tests {
         assert_eq!(metadata.message_type, "discovery/presence");
         assert_eq!(metadata.group_id, Some(group_id));
         assert_eq!(metadata.group_ids, vec![group_id, second_group_id]);
-        assert!(metadata.protobuf_detail.contains("Member ID: <8 B · bbbbbbbb>"));
+        assert!(
+            metadata
+                .protobuf_detail
+                .contains("Member ID: <8 B · bbbbbbbb>")
+        );
         assert!(metadata.protobuf_detail.contains("Type: presence"));
         assert!(!metadata.protobuf_detail.contains("187,\n"));
     }

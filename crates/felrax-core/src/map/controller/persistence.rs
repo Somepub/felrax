@@ -85,6 +85,17 @@ impl MapController {
         self.local_map_store.persistence_snapshot()
     }
 
+    pub(crate) fn local_checkpoint_store(&self) -> LocalMapCheckpointStore {
+        self.local_map_store.checkpoint_store()
+    }
+
+    pub(crate) fn persist_replay_checkpoints(&self, checkpoints: Vec<(String, Vec<u8>)>) {
+        let store = self.local_map_store.checkpoint_store();
+        for (server_id, replay_cache) in checkpoints {
+            store.save(server_id, replay_cache);
+        }
+    }
+
     pub fn restore_local_page(
         &mut self,
         map: &mut Map,

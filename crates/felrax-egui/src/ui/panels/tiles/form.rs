@@ -150,9 +150,8 @@ pub(super) fn add_local_form(
                         size_mb: source_size_mb(&path, format),
                     });
 
-                    ui.ctx().data_mut(|data| {
-                        data.insert_temp(local_tiles_id, local_tiles.clone())
-                    });
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(local_tiles_id, local_tiles.clone()));
 
                     ui.ctx()
                         .data_mut(|data| data.insert_temp(active_local_id, Some(id)));

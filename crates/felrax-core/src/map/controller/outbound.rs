@@ -396,7 +396,7 @@ impl MapController {
                 let content = build(&identity, group, 0);
                 let summary = command_log_summary(&content);
                 let object_id = command_object_id(&content, &identity.uid);
-                let policy = command_publish_policy(&content, group);
+                let policy = command_publish_policy(&content, group, &identity.uid);
                 (
                     group, group_name, epoch, protocol, summary, object_id, policy, content,
                 )

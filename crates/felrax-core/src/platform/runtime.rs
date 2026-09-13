@@ -63,6 +63,7 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
+    pub(crate) map_checkpoints: crate::map::LocalMapCheckpointStore,
     #[cfg(not(target_arch = "wasm32"))]
     pub camera: camera::CameraServiceHandle,
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -76,6 +77,12 @@ pub struct PlatformContext {
     pub gps: Option<Arc<gps::GpsManager>>,
     pub ipc_namespace: String,
     pub default_protocol: GroupProtocol,
+}
+
+impl PlatformContext {
+    pub fn replay_checkpoint(&self, server_id: &str) -> Option<Vec<u8>> {
+        self.map_checkpoints.load(server_id)
+    }
 }
 
 pub type PlatformContextHandle = Arc<PlatformContext>;
@@ -162,6 +169,7 @@ fn init_platform_with_store(
         last_known_location,
         discovery.clone(),
     );
+    let map_checkpoints = controller.local_checkpoint_store();
     let dispatcher = Dispatcher::new(controller);
     let plugins = PluginHost::new_with_discovery(
         profile_store.clone(),
@@ -182,6 +190,7 @@ fn init_platform_with_store(
         profile_store,
         profile,
         network: network.clone(),
+        map_checkpoints,
         #[cfg(not(target_arch = "wasm32"))]
         camera,
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]

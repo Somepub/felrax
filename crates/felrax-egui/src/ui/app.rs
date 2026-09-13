@@ -1001,10 +1001,7 @@ impl FelraxUi {
                 Ok(()) => {
                     self.active_local_tile = Some(source.id.clone());
                     ctx.data_mut(|data| {
-                        data.insert_temp(
-                            Id::new(ACTIVE_LOCAL_TILE_ID),
-                            Some(source.id.clone()),
-                        );
+                        data.insert_temp(Id::new(ACTIVE_LOCAL_TILE_ID), Some(source.id.clone()));
                     });
                     self.profile_store.edit(|profile| {
                         profile.settings.active_map_tile =
@@ -1029,7 +1026,6 @@ impl FelraxUi {
             log::error!("Failed to apply tile cache limit: {error}");
         }
     }
-
 }
 
 fn encode_base_tile(tile: BaseTile) -> String {

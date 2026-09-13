@@ -1,8 +1,6 @@
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{
-    group::GroupProtocol,
-    platform::PlatformRuntime,
-    runtime::common::process_runtime_once,
+    group::GroupProtocol, platform::PlatformRuntime, runtime::common::process_runtime_once,
 };
 use galileo::{Map, SharedMap};
 use parking_lot::RwLock;
@@ -40,7 +38,10 @@ impl HostRuntimeSettings {
         let protocol = GroupProtocol::from_code(protocol)
             .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?;
         if !protocol.is_available() {
-            return Err(format!("Felrax group protocol {} is not compiled in", protocol.label()));
+            return Err(format!(
+                "Felrax group protocol {} is not compiled in",
+                protocol.label()
+            ));
         }
         Ok(Self::new(protocol))
     }
@@ -128,9 +129,7 @@ impl RuntimeHost {
         let felrax_servers = Arc::new(crate::servers::FelraxServerManager::start(
             profile.clone(),
             context.network.clone(),
-            replay_cache_enabled
-                .then(|| context.profile_store.data_dir())
-                .flatten(),
+            replay_cache_enabled.then(|| context.map_checkpoints.clone()),
         ));
         platform
             .dispatcher

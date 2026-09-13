@@ -784,16 +784,14 @@ impl PluginHost {
                 settings,
                 map_camera,
             } => self.update_ui_profile(&capabilities, callsign, settings, map_camera)?,
-            PluginCommand::CreateGroupWithMembers {
-                name,
-                device_ids,
-            } => self.create_group_with_members(
-                &plugin_id,
-                request_id,
-                &capabilities,
-                name,
-                device_ids,
-            )?,
+            PluginCommand::CreateGroupWithMembers { name, device_ids } => self
+                .create_group_with_members(
+                    &plugin_id,
+                    request_id,
+                    &capabilities,
+                    name,
+                    device_ids,
+                )?,
             PluginCommand::InviteGroupMember { id, device_id } => {
                 self.invite_group_member(&capabilities, id, device_id)?
             }
@@ -965,8 +963,12 @@ impl PluginHost {
                 server_total,
             } => {
                 require(&capabilities, capability::NETWORK_TRANSPORT)?;
-                self.network
-                    .report_replay_status_with_server_total(active, scanned, total, server_total);
+                self.network.report_replay_status_with_server_total(
+                    active,
+                    scanned,
+                    total,
+                    server_total,
+                );
                 PluginResult::Accepted
             }
             PluginCommand::Heartbeat => PluginResult::Heartbeat {

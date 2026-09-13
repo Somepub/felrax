@@ -20,6 +20,7 @@ fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
         policy: PublishPolicy {
             coalesce_key: key.map(|key| (vec![7], key.to_vec())),
             expires_at: 0,
+            state_tombstone: false,
         },
         publication: None,
         object_id: None,

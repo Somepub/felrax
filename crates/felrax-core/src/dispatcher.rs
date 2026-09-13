@@ -249,12 +249,18 @@ impl Dispatcher {
         self.controller.take_local_restore_events()
     }
 
-    pub(crate) fn take_local_restore_watermarks(&mut self) -> Vec<(crate::group::GroupId, String, u64)> {
+    pub(crate) fn take_local_restore_watermarks(
+        &mut self,
+    ) -> Vec<(crate::group::GroupId, String, u64)> {
         self.controller.take_local_restore_watermarks()
     }
 
     pub fn local_persistence_snapshot(&self) -> crate::map::LocalPersistenceSnapshot {
         self.controller.local_persistence_snapshot()
+    }
+
+    pub(crate) fn persist_replay_checkpoints(&self, checkpoints: Vec<(String, Vec<u8>)>) {
+        self.controller.persist_replay_checkpoints(checkpoints);
     }
 
     pub fn flush_deferred_network(&mut self) -> usize {
