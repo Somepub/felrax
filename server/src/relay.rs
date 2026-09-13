@@ -162,6 +162,7 @@ impl Relay {
                 .await?;
             output.store_id = page.store_id.clone();
             output.high_watermark = page.high_watermark;
+            output.message_count = page.message_count;
             let last = page.items.last().map(|item| item.cursor);
             let page_has_more = page.has_more;
             output.items.extend(page.items.into_iter().filter(|item| {

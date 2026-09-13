@@ -78,47 +78,44 @@ impl ProfileStore {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
+        let backup_path = protected_path.with_extension("enc.bak");
         log::debug!("ProfileStore::load: reading {}", protected_path.display());
-        let (mut profile, writable) = match fs::read(&protected_path) {
-            Ok(protected) => {
-                log::debug!(
-                    "ProfileStore::load: found {} bytes at {}",
-                    protected.len(),
-                    protected_path.display()
-                );
-                match unprotect(&protected).and_then(|plaintext| {
-                    let plaintext = Zeroizing::new(plaintext);
-                    serde_json::from_slice::<LocalProfile>(&plaintext)
-                        .map_err(|error| format!("Protected profile is invalid: {error}"))
-                }) {
-                    Ok(profile) => {
-                        log::debug!(
-                            "Loaded protected profile callsign={:?} uid={}",
-                            profile.identity.callsign,
-                            profile.identity.uid.chars().take(8).collect::<String>(),
-                        );
-                        (profile, true)
-                    }
-                    Err(error) => {
-                        log::error!(
-                            "Unable to unlock protected profile {}: {}",
-                            protected_path.display(),
-                            error
-                        );
+        let (mut profile, writable) = match load_profile_file(&protected_path) {
+            Ok(profile) => (profile, true),
+            Err(primary_error) => match load_profile_file(&backup_path) {
+                Ok(profile) => {
+                    log::warn!(
+                        "Primary profile unavailable ({}); recovering validated backup {}",
+                        primary_error,
+                        backup_path.display()
+                    );
+                    if protected_path.exists() {
                         recover_damaged_profile(&protected_path);
-                        (LocalProfile::default(), true)
                     }
+                    if let Err(error) = fs::copy(&backup_path, &protected_path) {
+                        log::error!(
+                            "Unable to restore profile backup {}: {error}",
+                            protected_path.display()
+                        );
+                    }
+                    (profile, true)
                 }
-            }
-            Err(read_error) => {
-                log::error!(
-                    "[felrax-debug] ProfileStore::load: no file at {} ({}); starting fresh",
-                    protected_path.display(),
-                    read_error
-                );
-                (LocalProfile::default(), true)
-            }
+                Err(backup_error) => {
+                    log::error!(
+                        "Unable to load profile or backup (primary: {primary_error}; backup: {backup_error}); starting fresh"
+                    );
+                    if protected_path.exists() {
+                        recover_damaged_profile(&protected_path);
+                    }
+                    (LocalProfile::default(), true)
+                }
+            },
         };
+        log::debug!(
+            "Loaded profile callsign={:?} uid={}",
+            profile.identity.callsign,
+            profile.identity.uid.chars().take(8).collect::<String>(),
+        );
         migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
@@ -404,6 +401,23 @@ impl ProfileStore {
             ProfileStoreBackend::Memory => {}
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_profile_file(path: &Path) -> Result<LocalProfile, String> {
+    let protected = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    log::debug!(
+        "ProfileStore::load: found {} bytes at {}",
+        protected.len(),
+        path.display()
+    );
+    unprotect(&protected)
+        .map_err(|error| format!("unable to decrypt {}: {error}", path.display()))
+        .and_then(|plaintext| {
+            let plaintext = Zeroizing::new(plaintext);
+            serde_json::from_slice::<LocalProfile>(&plaintext)
+                .map_err(|error| format!("invalid profile {}: {error}", path.display()))
+        })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

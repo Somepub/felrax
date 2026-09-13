@@ -201,6 +201,9 @@ impl GroupMessageProcessor {
             Err(error) => {
                 match error.downcast_ref::<mls_rs::error::MlsError>() {
                     Some(mls_rs::error::MlsError::CantProcessMessageFromSelf) => {
+                        self.network
+                            .monitor()
+                            .mark_self_sent(&envelope.transport_uid);
                         if source == NetworkIngressSource::History {
                             self.network
                                 .note_server_history_filtered(&envelope.transport_uid, "self-echo");

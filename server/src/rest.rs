@@ -45,6 +45,7 @@ struct FetchQuery {
 struct Page {
     store_id: String,
     high_watermark: u64,
+    message_count: u64,
     items: Vec<Item>,
     has_more: bool,
 }
@@ -149,6 +150,7 @@ async fn page(
     let mut output = Page {
         store_id: String::new(),
         high_watermark: 0,
+        message_count: 0,
         items: Vec::new(),
         has_more: false,
     };
@@ -167,6 +169,7 @@ async fn page(
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
         output.store_id = value.store_id.clone();
         output.high_watermark = value.high_watermark;
+        output.message_count = value.message_count;
         let mut last_cursor = None;
         for item in &value.items {
             last_cursor = Some(item.cursor);
@@ -318,6 +321,7 @@ fn from_page(page: FetchPage) -> Page {
     Page {
         store_id: page.store_id,
         high_watermark: page.high_watermark,
+        message_count: page.message_count,
         has_more: page.has_more,
         items: page
             .items

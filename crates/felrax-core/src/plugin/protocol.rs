@@ -228,6 +228,8 @@ pub enum PluginCommand {
         active: bool,
         scanned: u64,
         total: u64,
+        #[serde(default)]
+        server_total: u64,
     },
     Heartbeat,
     Disconnect,

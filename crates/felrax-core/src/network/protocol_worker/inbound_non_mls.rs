@@ -126,6 +126,14 @@ impl GroupMessageProcessor {
         self.network
             .monitor()
             .annotate_application(&envelope.transport_uid, group_id, &content);
+        if self_sender {
+            self.network
+                .monitor()
+                .mark_self_sent(&envelope.transport_uid);
+            self.network
+                .monitor()
+                .mark_discarded(&envelope.transport_uid, "self-echo");
+        }
         InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(
             DecodedGroupApplication {
                 envelope,

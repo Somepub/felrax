@@ -20,6 +20,7 @@ pub use controller::{
     GpsReceiver, GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput,
     MaintenanceInput, MapController,
 };
+pub(crate) use controller::RestoredMapObject;
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{

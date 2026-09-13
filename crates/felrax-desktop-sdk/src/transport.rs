@@ -26,6 +26,17 @@ impl DesktopTransportSession {
         self.network.report_replay_status(active, scanned, total);
     }
 
+    pub fn report_replay_status_with_server_total(
+        &self,
+        active: bool,
+        scanned: u64,
+        total: u64,
+        server_total: u64,
+    ) {
+        self.network
+            .report_replay_status_with_server_total(active, scanned, total, server_total);
+    }
+
     pub fn connected(&self) {
         if !self.connected.swap(true, Ordering::SeqCst) {
             let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;

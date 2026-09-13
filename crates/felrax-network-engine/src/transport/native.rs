@@ -57,6 +57,7 @@ pub struct HistorySync {
     pub cache: ReplayCache,
     pub scanned: usize,
     pub total: u64,
+    pub server_total: u64,
 }
 
 pub struct HistoryBatchSync {
@@ -65,6 +66,7 @@ pub struct HistoryBatchSync {
     pub cache: ReplayCache,
     pub scanned: usize,
     pub total: u64,
+    pub server_total: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -78,7 +80,12 @@ impl ReplayCacheStore {
     }
 
     pub fn load(&self) -> Option<ReplayCache> {
-        let bytes = std::fs::read(&self.path).ok()?;
+        let bytes = std::fs::read(&self.path)
+            .or_else(|_| {
+                let backup = self.path.with_extension("pb.bak");
+                std::fs::read(backup)
+            })
+            .ok()?;
         let cache = ReplayCache::decode(bytes.as_slice()).ok()?;
         if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
             log::info!(
@@ -99,14 +106,27 @@ impl ReplayCacheStore {
             }
         }
         let temp = self.path.with_extension("tmp");
-        if let Err(error) = std::fs::write(&temp, cache.encode_to_vec()) {
-            log::warn!("failed to write replay cache: {error}");
-            return;
-        }
-        if self.path.exists() {
-            let _ = std::fs::remove_file(&self.path);
-        }
-        if let Err(error) = std::fs::rename(&temp, &self.path) {
+        let bytes = cache.encode_to_vec();
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&temp)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()?;
+            let backup = self.path.with_extension("pb.bak");
+            let had_existing = self.path.exists();
+            if had_existing {
+                let _ = std::fs::remove_file(&backup);
+                std::fs::rename(&self.path, &backup)?;
+            }
+            if let Err(error) = std::fs::rename(&temp, &self.path) {
+                if had_existing {
+                    let _ = std::fs::rename(&backup, &self.path);
+                }
+                return Err(error);
+            }
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = std::fs::remove_file(&temp);
             log::warn!("failed to install replay cache: {error}");
         }
     }
@@ -194,6 +214,7 @@ where
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
             let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -240,6 +261,7 @@ where
                 },
                 scanned,
                 total,
+                server_total,
             });
         }
         log::info!("server store changed; rebuilding replay cache");
@@ -250,6 +272,7 @@ where
     let mut scanned = 0;
     let mut store_id = String::new();
     let mut high_watermark = 0;
+    let mut server_total = 0;
     let mut discovery_snapshot = DiscoverySnapshot::default();
     let mut history_discovery = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
@@ -258,6 +281,7 @@ where
         if store_id.is_empty() {
             store_id = page.store_id.clone();
             high_watermark = page.high_watermark;
+            server_total = page.message_count;
         }
         scanned += page.items.len();
         on_progress(scanned, high_watermark);
@@ -296,6 +320,7 @@ where
         },
         scanned,
         total: high_watermark,
+        server_total,
     })
 }
 
@@ -330,6 +355,7 @@ where
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
             let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -368,6 +394,7 @@ where
                         },
                         scanned,
                         total,
+                        server_total,
                     });
                 }
                 page = fetch_page(
@@ -387,6 +414,7 @@ where
     let mut scanned = 0;
     let mut store_id = String::new();
     let mut high_watermark = 0;
+    let mut server_total = 0;
     let mut discovery_snapshot = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     let mut replay_delivered: u64 = 0;
@@ -395,6 +423,7 @@ where
         if store_id.is_empty() {
             store_id = page.store_id.clone();
             high_watermark = page.high_watermark;
+            server_total = page.message_count;
         }
         scanned += page.items.len();
         on_progress(scanned, high_watermark);
@@ -432,6 +461,7 @@ where
                 },
                 scanned,
                 total: high_watermark,
+                server_total,
             });
         }
     }

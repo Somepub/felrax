@@ -61,9 +61,16 @@ pub(crate) fn process_runtime_once(
 ) {
     platform.context.plugins.maintain();
     platform.protocol_worker.pump();
+    platform.dispatcher.poll_local_restore();
+    for (group_id, sender_uid, timestamp) in platform.dispatcher.take_local_restore_watermarks() {
+        platform
+            .cache_transient_watermarks
+            .entry((0, group_id, sender_uid))
+            .and_modify(|cached| *cached = (*cached).max(timestamp))
+            .or_insert(timestamp);
+    }
     let network_remaining = drain_network_into_dispatcher(platform);
     let group_results_remaining = drain_group_results_into_dispatcher(platform);
-    platform.dispatcher.poll_local_restore();
     platform.dispatcher.flush_local_store();
     platform.context.network.finish_replay_if_idle(
         !platform.context.network.has_inbound()
@@ -119,18 +126,37 @@ pub(crate) fn process_runtime_once(
         let mut result = ControllerResult::unchanged();
         if has_local_restore {
             let restore_before = platform.dispatcher.local_restore_remaining();
+            let restore_total = platform.dispatcher.local_restore_total();
+            if restore_before == restore_total && restore_total > 0 {
+                platform
+                    .context
+                    .network
+                    .monitor()
+                    .record_cache_restore(restore_total);
+            }
             result.merge(platform.dispatcher.restore_local_page(
                 &mut *map_guard,
                 LOCAL_RESTORE_BUDGET,
                 MAP_LOCK_WORK_BUDGET,
             )?);
+            let monitor = platform.context.network.monitor();
+            for item in platform.dispatcher.take_local_restore_events() {
+                if item.kind == "pli" {
+                    for group_id in &item.groups {
+                        platform
+                            .cache_transient_watermarks
+                            .entry((0, *group_id, item.sender_uid.clone()))
+                            .and_modify(|timestamp| *timestamp = (*timestamp).max(item.updated_at))
+                            .or_insert(item.updated_at);
+                    }
+                }
+                monitor.record_cache_restore_item(&item);
+            }
             let restored =
                 restore_before.saturating_sub(platform.dispatcher.local_restore_remaining());
-            platform
-                .context
-                .network
-                .monitor()
-                .record_cache_restore(restored);
+            if restored > 0 && platform.dispatcher.local_restore_remaining() == 0 {
+                monitor.complete_cache_restore(restore_total);
+            }
         }
         if has_queued {
             result.merge(platform.dispatcher.process_queued(
@@ -424,19 +450,46 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         let Some(key) = key else {
             continue;
         };
+        let result_timestamp = results[index]
+            .as_ref()
+            .map(transient_timestamp)
+            .unwrap_or_default();
+        if application.source == NetworkIngressSource::History
+            && key.0 == 0
+            && platform
+                .cache_transient_watermarks
+                .get(&key)
+                .is_some_and(|cached_timestamp| result_timestamp <= *cached_timestamp)
+        {
+            if let Some(dropped) = results[index].take() {
+                mark_superseded_history(platform, &dropped);
+            }
+            coalesced += 1;
+            continue;
+        }
         if history_active {
-            if let Some(result) = results[index].take()
-                && retain_latest_transient(&mut platform.history_transients, key, result)
-            {
-                coalesced += 1;
+            if let Some(result) = results[index].take() {
+                let (was_coalesced, dropped) =
+                    retain_latest_transient(&mut platform.history_transients, key, result);
+                if let Some(dropped) = dropped {
+                    mark_superseded_history(platform, &dropped);
+                }
+                if was_coalesced {
+                    coalesced += 1;
+                }
             }
             continue;
         }
         if backlog {
-            if let Some(result) = results[index].take()
-                && retain_latest_transient(&mut platform.pending_transients, key, result)
-            {
-                coalesced += 1;
+            if let Some(result) = results[index].take() {
+                let (was_coalesced, dropped) =
+                    retain_latest_transient(&mut platform.pending_transients, key, result);
+                if let Some(dropped) = dropped {
+                    mark_superseded_history(platform, &dropped);
+                }
+                if was_coalesced {
+                    coalesced += 1;
+                }
             }
             continue;
         }
@@ -449,11 +502,15 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 .as_ref()
                 .map(transient_timestamp)
                 .unwrap_or_default();
-            if current_timestamp >= previous_timestamp {
-                results[previous] = None;
+            let dropped = if current_timestamp >= previous_timestamp {
+                results[previous].take()
             } else {
-                results[index] = None;
-                latest_transient.insert(key, previous);
+                let dropped = results[index].take();
+                latest_transient.insert(key.clone(), previous);
+                dropped
+            };
+            if let Some(dropped) = dropped {
+                mark_superseded_history(platform, &dropped);
             }
             coalesced += 1;
         }
@@ -516,21 +573,52 @@ fn retain_latest_transient(
     transients: &mut HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
     key: (u8, GroupId, String),
     result: GroupMessageWorkerResult,
-) -> bool {
+) -> (bool, Option<GroupMessageWorkerResult>) {
     use std::collections::hash_map::Entry;
 
     match transients.entry(key) {
         Entry::Vacant(entry) => {
             entry.insert(result);
-            false
+            (false, None)
         }
         Entry::Occupied(mut entry) => {
             if transient_timestamp(&result) >= transient_timestamp(entry.get()) {
-                entry.insert(result);
+                let previous = entry.insert(result);
+                (true, Some(previous))
+            } else {
+                (true, Some(result))
             }
-            true
         }
     }
+}
+
+fn mark_superseded_history(platform: &PlatformRuntime, result: &GroupMessageWorkerResult) {
+    let GroupMessageWorkerResult::Application(application) = result else {
+        return;
+    };
+    if application.source != NetworkIngressSource::History {
+        return;
+    }
+    let reason = match application
+        .content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    {
+        Some(Cmd::UpdatePli(_)) => "superseded-pli",
+        Some(Cmd::UpdateFeature(_)) | Some(Cmd::MoveFeature(_)) => "superseded-feature",
+        Some(Cmd::UpdateStream(_)) => "superseded-stream",
+        _ => "superseded-transient",
+    };
+    platform
+        .context
+        .network
+        .note_server_history_filtered(&application.envelope.transport_uid, reason);
+    platform
+        .context
+        .network
+        .monitor()
+        .mark_discarded(&application.envelope.transport_uid, reason);
 }
 
 fn should_accept_group_envelope(

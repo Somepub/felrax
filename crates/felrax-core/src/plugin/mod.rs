@@ -962,9 +962,11 @@ impl PluginHost {
                 active,
                 scanned,
                 total,
+                server_total,
             } => {
                 require(&capabilities, capability::NETWORK_TRANSPORT)?;
-                self.network.report_replay_status(active, scanned, total);
+                self.network
+                    .report_replay_status_with_server_total(active, scanned, total, server_total);
                 PluginResult::Accepted
             }
             PluginCommand::Heartbeat => PluginResult::Heartbeat {

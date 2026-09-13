@@ -22,6 +22,7 @@ pub struct HistorySync {
     pub cache: ReplayCache,
     pub scanned: usize,
     pub total: u64,
+    pub server_total: u64,
 }
 
 pub struct HistoryBatchSync {
@@ -30,6 +31,7 @@ pub struct HistoryBatchSync {
     pub cache: ReplayCache,
     pub scanned: usize,
     pub total: u64,
+    pub server_total: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -129,6 +131,7 @@ where
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
             let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -170,6 +173,7 @@ where
                 },
                 scanned,
                 total,
+                server_total,
             });
         }
         log::info!("server store changed; rebuilding replay cache");
@@ -253,6 +257,7 @@ where
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
             let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -291,6 +296,7 @@ where
                         },
                         scanned,
                         total,
+                        server_total,
                     });
                 }
                 page = transport
@@ -305,6 +311,7 @@ where
     let mut scanned = 0;
     let mut store_id = String::new();
     let mut high_watermark = 0;
+    let mut server_total = 0;
     let mut discovery_snapshot = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     let mut replay_delivered: u64 = 0;
@@ -313,6 +320,7 @@ where
         if store_id.is_empty() {
             store_id = page.store_id.clone();
             high_watermark = page.high_watermark;
+            server_total = page.message_count;
         }
         scanned += page.items.len();
         on_progress(scanned, high_watermark);
@@ -350,6 +358,7 @@ where
                 },
                 scanned,
                 total: high_watermark,
+                server_total,
             });
         }
     }
@@ -639,6 +648,10 @@ fn get_bytes(value: &JsValue, key: &str) -> Result<Vec<u8>> {
 fn parse_fetch_page(value: &JsValue) -> Result<FetchPage> {
     let store_id = get_string(value, "storeId")?;
     let high_watermark = get_u64(value, "highWatermark")?;
+    let message_count = get(value, "messageCount")
+        .ok()
+        .and_then(|value| value.as_f64())
+        .map_or(0, |value| value as u64);
     let has_more = get_bool(value, "hasMore")?;
     let items_value = get(value, "items")?;
     let items_array: Array = items_value
@@ -656,6 +669,7 @@ fn parse_fetch_page(value: &JsValue) -> Result<FetchPage> {
     Ok(FetchPage {
         store_id,
         high_watermark,
+        message_count,
         items,
         has_more,
     })

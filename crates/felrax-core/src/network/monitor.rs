@@ -3,6 +3,8 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{ApplicationContent, Envelope, MlsMessageKind, command::Cmd, envelope},
     group::{GroupId, UNSET, decode_group_id, display_group_id},
+    map::RestoredMapObject,
+    time::format_timestamp_local,
 };
 use parking_lot::Mutex;
 use prost::Message as _;
@@ -199,7 +201,7 @@ impl NetworkMonitor {
         };
         let mut event = (*state.events[slot]).clone();
         event.message_type = application_message_type(content);
-        event.protobuf_detail = compact_protobuf_debug(content);
+        event.protobuf_detail = application_protobuf_detail(content);
         if let Some(group_id) = group_id {
             event.group_id = Some(group_id);
             event.group_ids = vec![group_id];
@@ -263,6 +265,21 @@ impl NetworkMonitor {
             .totals
             .discarded_bytes
             .saturating_add(event.envelope_bytes as u64);
+        state.events[slot] = Arc::new(event);
+        true
+    }
+
+    pub(crate) fn mark_self_sent(&self, transport_uid: &[u8]) -> bool {
+        let mut state = self.inner.lock();
+        let Some(slot) = state
+            .events
+            .iter()
+            .rposition(|event| event.transport_uid.as_slice() == transport_uid)
+        else {
+            return false;
+        };
+        let mut event = (*state.events[slot]).clone();
+        event.self_sent = true;
         state.events[slot] = Arc::new(event);
         true
     }
@@ -345,10 +362,68 @@ impl NetworkMonitor {
                 payload_bytes: 0,
                 envelope_bytes: 0,
                 self_sent: false,
-                protobuf_detail: format!("Restored {objects} map object(s) from local cache"),
+                protobuf_detail: format!("Restoring {objects} map object(s) from local cache"),
                 transport_uid: Vec::new(),
             },
         );
+    }
+
+    pub(crate) fn record_cache_restore_item(&self, item: &RestoredMapObject) {
+        let mut state = self.inner.lock();
+        let sequence = next_sequence(&mut state);
+        let group_id = item.groups.first().copied();
+        let mut detail = vec![
+            "Restored from local cache".to_owned(),
+            format!("Object: {}", item.object_id),
+            format!("Kind: {}", item.kind),
+            format!("Sender: {}", item.sender_uid),
+            format!("Updated at: {}", format_timestamp_local(item.updated_at)),
+        ];
+        if let Some(received_at) = item.received_at {
+            detail.push(format!("Received at: {}", format_timestamp_local(received_at)));
+        }
+        if let Some((latitude, longitude)) = item.position {
+            detail.push(format!("Location: {latitude:.7}, {longitude:.7}"));
+        }
+        if let Some(callsign) = item.callsign.as_deref().filter(|callsign| !callsign.is_empty()) {
+            detail.push(format!("Callsign: {callsign}"));
+        }
+        push_event(
+            &mut state,
+            NetworkEvent {
+                sequence,
+                observed_at_ms: now_millis(),
+                message_id: format!("cache-object-{}", item.object_id),
+                direction: NetworkDirection::Inbound,
+                source: NetworkIngressSource::Cache,
+                status: NetworkEventStatus::Received,
+                message_type: format!("cache/map-object/{}", item.kind),
+                group_id,
+                group_ids: item.groups.clone(),
+                payload_bytes: item.encoded_size,
+                envelope_bytes: 0,
+                self_sent: false,
+                protobuf_detail: detail.join("\n"),
+                transport_uid: Vec::new(),
+            },
+        );
+    }
+
+    pub(crate) fn complete_cache_restore(&self, objects: usize) {
+        let mut state = self.inner.lock();
+        let Some(slot) = state
+            .events
+            .iter()
+            .rposition(|event| event.message_type == "cache/map-objects")
+        else {
+            return;
+        };
+        let mut event = (*state.events[slot]).clone();
+        let duration_ms = now_millis().saturating_sub(event.observed_at_ms);
+        event.protobuf_detail = format!(
+            "Restored {objects} map object(s) from local cache\nDuration: {duration_ms} ms"
+        );
+        state.events[slot] = Arc::new(event);
     }
 
     pub fn annotate_application(
@@ -368,12 +443,7 @@ impl NetworkMonitor {
             event.message_type.clone_from(&message_type);
             event.group_id = Some(group_id);
             event.group_ids = vec![group_id];
-            let outer = event
-                .protobuf_detail
-                .split("\n\nDecoded ApplicationContent:\n")
-                .next()
-                .unwrap_or_default();
-            event.protobuf_detail = format!("{outer}\n\nDecoded ApplicationContent:\n{decoded}");
+            event.protobuf_detail.clone_from(&decoded);
         }
     }
 
@@ -543,7 +613,7 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                 .map_or_else(
                     || "discovery/unknown".to_owned(),
                     |packet| {
-                        decoded_detail = Some(compact_protobuf_debug(&packet));
+                        decoded_detail = Some(discovery_packet_detail(&packet));
                         match packet.body.as_ref() {
                             Some(discovery_packet::Body::Announcement(_)) => {
                                 "discovery/announcement"
@@ -589,7 +659,7 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
     };
     let outer = envelope_protobuf_detail(envelope);
     let protobuf_detail = decoded_detail
-        .map(|decoded| format!("{outer}\n\nDecoded DiscoveryPacket:\n{decoded}"))
+        .map(|decoded| format!("{outer}\n\nDiscovery packet:\n{decoded}"))
         .unwrap_or(outer);
     EventMetadata {
         message_type,
@@ -600,55 +670,155 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
 }
 
 fn envelope_protobuf_detail(envelope: &Envelope) -> String {
-    let group_id = compact_bytes(&envelope.group_id);
-    let transport_uid = compact_bytes(&envelope.transport_uid);
-    let body = match envelope.body.as_ref() {
-        Some(envelope::Body::Mls(payload)) => format!(
-            "MlsPayload {{\n    kind: {:?},\n    epoch: {},\n    message: {},\n  }}",
-            MlsMessageKind::try_from(payload.kind).ok(),
-            payload.epoch,
-            compact_bytes(&payload.message)
-        ),
-        Some(envelope::Body::Discovery(payload)) => format!(
-            "DiscoveryPayload {{\n    packet: {},\n  }}",
-            compact_bytes(&payload.packet)
-        ),
-        Some(envelope::Body::StaticGroup(payload)) => compact_protobuf_debug(payload),
-        Some(envelope::Body::Transport(payload)) => compact_protobuf_debug(payload),
-        Some(envelope::Body::ReplayStatus(payload)) => compact_protobuf_debug(payload),
-        Some(envelope::Body::Ack(payload)) => format!(
-            "Ack {{\n    uid: {},\n    ok: {},\n  }}",
-            compact_bytes(&payload.uid),
-            payload.ok
-        ),
-        None => "None".to_owned(),
-    };
-    format!(
-        "Envelope {{\n  version: {},\n  transport_uid: {},\n  group_id: {},\n  body: {},\n}}",
-        envelope.version, transport_uid, group_id, body
-    )
+    let mut lines = vec![
+        format!("Version: {}", envelope.version),
+        format!("Transport ID: {}", compact_bytes(&envelope.transport_uid)),
+        format!("Group ID: {}", compact_bytes(&envelope.group_id)),
+    ];
+    match envelope.body.as_ref() {
+        Some(envelope::Body::Mls(payload)) => {
+            lines.push("Body: MLS".to_owned());
+            lines.push(format!(
+                "Kind: {:?}",
+                MlsMessageKind::try_from(payload.kind).ok()
+            ));
+            lines.push(format!("Epoch: {}", payload.epoch));
+            lines.push(format!("Ciphertext: {}", compact_bytes(&payload.message)));
+        }
+        Some(envelope::Body::Discovery(payload)) => {
+            lines.push("Body: discovery".to_owned());
+            lines.push(format!("Packet: {}", compact_bytes(&payload.packet)));
+        }
+        Some(envelope::Body::StaticGroup(payload)) => {
+            lines.push("Body: static group".to_owned());
+            lines.push(format!("Key ID: {}", compact_bytes(&payload.key_id)));
+            lines.push(format!("Sender: {}", payload.sender_device_id));
+            lines.push(format!("Sequence: {}", payload.sequence));
+            lines.push(format!("Ciphertext: {}", compact_bytes(&payload.ciphertext)));
+        }
+        Some(envelope::Body::Transport(payload)) => {
+            lines.push("Body: transport".to_owned());
+            lines.push(format!("Sender: {}", payload.sender_device_id));
+            lines.push(format!("Sequence: {}", payload.sequence));
+            lines.push(format!("Payload: {}", compact_bytes(&payload.payload)));
+        }
+        Some(envelope::Body::ReplayStatus(payload)) => {
+            lines.push("Body: replay status".to_owned());
+            lines.push(format!("Active: {}", payload.active));
+            lines.push(format!("Scanned: {}", payload.scanned));
+            lines.push(format!("Total: {}", payload.total));
+            if payload.server_total > 0 {
+                lines.push(format!("Server total: {}", payload.server_total));
+            }
+        }
+        Some(envelope::Body::Ack(payload)) => {
+            lines.push("Body: acknowledgement".to_owned());
+            lines.push(format!("Acknowledged ID: {}", compact_bytes(&payload.uid)));
+            lines.push(format!("OK: {}", payload.ok));
+        }
+        None => lines.push("Body: none".to_owned()),
+    }
+    lines.join("\n")
+}
+
+fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
+    let mut lines = vec![format!("Version: {}", packet.version)];
+    match packet.body.as_ref() {
+        Some(discovery_packet::Body::Announcement(announcement)) => {
+            lines.push("Type: announcement".to_owned());
+            lines.push(format!("Discovery ID: {}", compact_bytes(&announcement.discovery_id)));
+            lines.push(format!("Name: {}", announcement.display_name));
+            lines.push(format!("Expires at: {}", format_timestamp_local(announcement.expires_at)));
+        }
+        Some(discovery_packet::Body::Presence(presence)) => {
+            lines.push("Type: presence".to_owned());
+            lines.push(format!("Member ID: {}", compact_bytes(&presence.member_id)));
+            lines.push(format!("Groups: {}", presence.group_ids.len()));
+            lines.push(format!("Observed at: {}", format_timestamp_local(presence.observed_at)));
+            lines.push(format!("Expires at: {}", format_timestamp_local(presence.expires_at)));
+        }
+        Some(discovery_packet::Body::KeyPackageRequest(request)) => {
+            lines.push("Type: key-package request".to_owned());
+            lines.push(format!("Request ID: {}", compact_bytes(&request.request_id)));
+            lines.push(format!("Target: {}", compact_bytes(&request.target_discovery_id)));
+            lines.push(format!("Group ID: {}", compact_bytes(&request.group_id)));
+            lines.push(format!("Expires at: {}", format_timestamp_local(request.expires_at)));
+        }
+        Some(discovery_packet::Body::KeyPackageResponse(response)) => {
+            lines.push("Type: key-package response".to_owned());
+            lines.push(format!("Request ID: {}", compact_bytes(&response.request_id)));
+            lines.push(format!("Key package: {}", compact_bytes(&response.key_package)));
+            lines.push(format!("Expires at: {}", format_timestamp_local(response.expires_at)));
+        }
+        Some(discovery_packet::Body::Invite(invite)) => {
+            lines.push("Type: group invite".to_owned());
+            lines.push(format!("Group ID: {}", compact_bytes(&invite.group_id)));
+            lines.push(format!("Group: {}", invite.group_name));
+            lines.push(format!("Protocol: {:?}", invite.protocol));
+            lines.push(format!("Members: {}", invite.members.len()));
+            lines.push(format!("Expires at: {}", format_timestamp_local(invite.expires_at)));
+        }
+        Some(discovery_packet::Body::InviteDecision(decision)) => {
+            lines.push("Type: invite decision".to_owned());
+            lines.push(format!("Invite ID: {}", compact_bytes(&decision.invite_id)));
+            lines.push(format!("Group ID: {}", compact_bytes(&decision.group_id)));
+            lines.push(format!("Accepted: {}", decision.accepted));
+            lines.push(format!("Decided at: {}", format_timestamp_local(decision.decided_at)));
+        }
+        None => lines.push("Type: none".to_owned()),
+    }
+    lines.join("\n")
 }
 
 fn application_protobuf_detail(content: &ApplicationContent) -> String {
-    let mut display = content.clone();
-    let picture_bytes = display
-        .command
-        .as_mut()
-        .and_then(|command| command.cmd.as_mut())
-        .and_then(|command| match command {
-            Cmd::SendPicture(picture) => picture.picture.as_mut(),
-            _ => None,
-        })
-        .map(|picture| std::mem::take(&mut picture.avif_data));
-    let mut detail = compact_protobuf_debug(&display);
-    if let Some(bytes) = picture_bytes {
-        detail = detail.replacen(
-            "avif_data: []",
-            &format!("avif_data: {}", compact_bytes(&bytes)),
-            1,
-        );
+    let mut lines = vec![
+        format!("Sent at: {}", format_timestamp_local(content.sent_at)),
+        format!("Sequence: {}", content.sequence),
+    ];
+    let Some(command) = content.command.as_ref().and_then(|command| command.cmd.as_ref()) else {
+        lines.push("Command: none".to_owned());
+        return lines.join("\n");
+    };
+    match command {
+        Cmd::UpdatePli(update) => {
+            lines.push("Command: PLI update".to_owned());
+            if let Some(location) = update.location.as_ref() {
+                lines.push(format!("Fix at: {}", format_timestamp_local(location.ts)));
+                lines.push(format!("Location: {:.7}, {:.7}",
+                    location.latitude_e7 as f64 / 10_000_000.0,
+                    location.longitude_e7 as f64 / 10_000_000.0));
+                if !location.callsign.is_empty() {
+                    lines.push(format!("Callsign: {}", location.callsign));
+                }
+            } else {
+                lines.push("Location: unavailable".to_owned());
+            }
+        }
+        Cmd::MoveFeature(move_feature) => {
+            lines.push(format!("Command: move feature {}", move_feature.uid));
+            lines.push(format!("Location: {:.7}, {:.7}",
+                move_feature.latitude_e7 as f64 / 10_000_000.0,
+                move_feature.longitude_e7 as f64 / 10_000_000.0));
+        }
+        Cmd::SendChatMessage(message) => {
+            lines.push("Command: chat message".to_owned());
+            if let Some(message) = message.message.as_ref() {
+                lines.push(format!("Recipient: {}", message.recipient_uid));
+                lines.push(format!("Text: {}", message.message));
+            }
+        }
+        Cmd::SendPicture(picture) => {
+            lines.push("Command: picture".to_owned());
+            if let Some(picture) = picture.picture.as_ref() {
+                if !picture.title.is_empty() {
+                    lines.push(format!("Title: {}", picture.title));
+                }
+                lines.push(format!("Image: {}", compact_bytes(&picture.avif_data)));
+            }
+        }
+        _ => lines.push(format!("Command: {}", application_message_type(content))),
     }
-    detail
+    lines.join("\n")
 }
 
 fn compact_bytes(bytes: &[u8]) -> String {
@@ -701,49 +871,6 @@ fn compact_feature_kind(feature: &crate::felrax_message::CompactFeature) -> &'st
         Some(Geom::PhosphorIcon(_)) => "phosphor-icon",
         None => "feature",
     }
-}
-
-fn compact_protobuf_debug(value: &impl std::fmt::Debug) -> String {
-    compact_numeric_byte_lists(&format!("{value:#?}"))
-}
-
-fn compact_numeric_byte_lists(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut output = String::with_capacity(value.len());
-    let mut cursor = 0;
-    let mut copied_until = 0;
-    while cursor < bytes.len() {
-        if bytes[cursor] != b'[' {
-            cursor += 1;
-            continue;
-        }
-        let Some(relative_end) = bytes[cursor + 1..].iter().position(|byte| *byte == b']') else {
-            break;
-        };
-        let end = cursor + 1 + relative_end;
-        let body = &value[cursor + 1..end];
-        let parsed = body
-            .split(',')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .map(str::parse::<u8>)
-            .collect::<Result<Vec<_>, _>>();
-        if let Ok(field) = parsed
-            && !field.is_empty()
-        {
-            output.push_str(&value[copied_until..cursor]);
-            let preview = field
-                .iter()
-                .take(4)
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            output.push_str(&format!("<{} B · {}>", field.len(), preview));
-            copied_until = end + 1;
-        }
-        cursor = end + 1;
-    }
-    output.push_str(&value[copied_until..]);
-    output
 }
 
 fn payload_bytes(envelope: &Envelope) -> usize {
@@ -857,12 +984,12 @@ mod tests {
         let event = snapshot.events.last().unwrap();
         assert_eq!(event.message_type, "app/pli/update");
         assert_eq!(event.group_id, Some(7));
-        assert!(event.protobuf_detail.contains("Decoded ApplicationContent"));
-        assert!(event.protobuf_detail.contains("sequence: 11"));
+        assert!(event.protobuf_detail.contains("Command: PLI update"));
+        assert!(event.protobuf_detail.contains("Sequence: 11"));
     }
 
     #[test]
-    fn discovery_presence_reports_its_group_and_compacts_byte_fields() {
+    fn discovery_presence_reports_its_group_and_uses_compact_details() {
         let group_id = 77;
         let second_group_id = 88;
         let packet = DiscoveryPacket {
@@ -886,11 +1013,8 @@ mod tests {
         assert_eq!(metadata.message_type, "discovery/presence");
         assert_eq!(metadata.group_id, Some(group_id));
         assert_eq!(metadata.group_ids, vec![group_id, second_group_id]);
-        assert!(
-            metadata
-                .protobuf_detail
-                .contains("member_id: <8 B · bbbbbbbb>")
-        );
+        assert!(metadata.protobuf_detail.contains("Member ID: <8 B · bbbbbbbb>"));
+        assert!(metadata.protobuf_detail.contains("Type: presence"));
         assert!(!metadata.protobuf_detail.contains("187,\n"));
     }
 

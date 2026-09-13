@@ -42,7 +42,11 @@ impl LastKnownLocationStore {
         let location = path
             .as_ref()
             .filter(|_| persistent)
-            .and_then(|path| fs::read(path).ok())
+            .and_then(|path| {
+                fs::read(path)
+                    .or_else(|_| fs::read(path.with_extension("encfx.bak")))
+                    .ok()
+            })
             .and_then(|bytes| unprotect(&bytes).ok())
             .and_then(|bytes| serde_json::from_slice::<GpsLocation>(&bytes).ok())
             .and_then(|location| location.sanitized());
@@ -62,7 +66,12 @@ impl LastKnownLocationStore {
                         if let Some(parent) = path.parent() {
                             let _ = fs::create_dir_all(parent);
                         }
-                        let _ = fs::write(&path, protected);
+                        if let Err(error) = write_location_cache(&path, &protected) {
+                            log::warn!(
+                                "unable to persist last known location {}: {error}",
+                                path.display()
+                            );
+                        }
                     }
                 })
                 .ok();
@@ -120,4 +129,29 @@ impl LastKnownLocationStore {
             }
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_location_cache(path: &std::path::Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("encfx.tmp");
+    let mut file = fs::File::create(&temporary)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.sync_all()?;
+    let backup = path.with_extension("encfx.bak");
+    let had_existing = path.exists();
+    if had_existing {
+        let _ = fs::remove_file(&backup);
+        fs::rename(path, &backup)?;
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        if had_existing {
+            let _ = fs::rename(&backup, path);
+        }
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
 }

@@ -55,6 +55,11 @@ impl MessageStore {
             [],
             |row| row.get::<_, i64>(0),
         )? as u64;
+        let message_count = self.connection.query_row(
+            "SELECT COUNT(*) FROM envelopes",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? as u64;
         let before = if request.before_cursor == 0 {
             high_watermark.saturating_add(1)
         } else {
@@ -92,9 +97,19 @@ impl MessageStore {
                 });
             }
         }
+        log::debug!(
+            "history fetch store={} after={} returned={} server_total={} high_watermark={} has_more={}",
+            self.store_id,
+            request.after_cursor,
+            items.len(),
+            message_count,
+            high_watermark,
+            has_more,
+        );
         Ok(FetchPage {
             store_id: self.store_id.clone(),
             high_watermark,
+            message_count,
             items,
             has_more,
         })

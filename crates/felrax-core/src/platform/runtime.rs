@@ -86,6 +86,7 @@ pub struct PlatformRuntime {
     pub protocol_worker: GroupMessageWorker,
     pub(crate) history_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
     pub(crate) pending_transients: HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
+    pub(crate) cache_transient_watermarks: HashMap<(u8, GroupId, String), u64>,
     pub(crate) deferred_groups: VecDeque<DeferredGroupEnvelope>,
 }
 
@@ -223,6 +224,7 @@ fn init_platform_with_store(
         protocol_worker,
         history_transients: HashMap::new(),
         pending_transients: HashMap::new(),
+        cache_transient_watermarks: HashMap::new(),
         deferred_groups: VecDeque::new(),
     })
 }

@@ -34,6 +34,7 @@ use web_time::Duration;
 const EVENT_ROW_HEIGHT: f32 = 64.0;
 const HISTORY_BURST_WINDOW_MS: u64 = 2_000;
 const HISTORY_BURST_MIN_EVENTS: usize = 6;
+const CACHE_BURST_WINDOW_MS: u64 = 2_000;
 const PAGE_SIZE: usize = 120;
 fn total_row_height() -> f32 {
     if felrax_core::platform::ui_profile::compact_ui() {
@@ -216,32 +217,22 @@ impl NetworkMonitorPanel {
                 chrome_visible,
                 |ui, theme| {
                     if felrax_core::platform::ui_profile::compact_ui()
-                        && ComponentPanelControls::button(
+                        && ComponentPanelControls::button_without_tooltip(
                             ui,
                             theme,
                             "network_monitor_chrome",
                             UiIcon::Funnel,
                             chrome_visible,
-                            if chrome_visible {
-                                "Hide filters and totals"
-                            } else {
-                                "Show filters and totals"
-                            },
                         )
                     {
                         *self.chrome_visible.lock() = !chrome_visible;
                     }
-                    if ComponentPanelControls::button(
+                    if ComponentPanelControls::button_without_tooltip(
                         ui,
                         theme,
                         "network_monitor_pause",
                         if paused { UiIcon::Play } else { UiIcon::Pause },
                         paused,
-                        if paused {
-                            "Resume monitor"
-                        } else {
-                            "Pause monitor"
-                        },
                     ) {
                         let mut state = self.paused.lock();
                         *state = !*state;
@@ -251,13 +242,12 @@ impl NetworkMonitorPanel {
                             *self.paused_snapshot.lock() = None;
                         }
                     }
-                    if ComponentPanelControls::button(
+                    if ComponentPanelControls::button_without_tooltip(
                         ui,
                         theme,
                         "network_monitor_clear",
                         UiIcon::Trash,
                         false,
-                        "Clear network monitor",
                     ) {
                         if self.profile_store.is_hosted_view() {
                             self.profile_store
@@ -442,6 +432,9 @@ impl NetworkMonitorPanel {
             ui.add_space(S6);
         }
 
+        show_load_summary(ui, theme, events);
+        ui.add_space(S6);
+
         let direction = *self.direction_filter.lock();
         let kind = *self.kind_filter.lock();
         let source = *self.source_filter.lock();
@@ -550,6 +543,24 @@ impl NetworkMonitorPanel {
         let mut slot = 0;
         while index < events.len() {
             let first = &events[index];
+            if is_cache_restore_event(first) {
+                let mut end = index + 1;
+                while end < events.len()
+                    && is_cache_restore_event(&events[end])
+                    && events[end]
+                        .observed_at_ms
+                        .saturating_sub(first.observed_at_ms)
+                        <= CACHE_BURST_WINDOW_MS
+                {
+                    end += 1;
+                }
+                ui.push_id(("network_monitor_slot", slot), |ui| {
+                    self.show_cache_burst(ui, theme, &events[index..end], groups);
+                });
+                index = end;
+                slot += 1;
+                continue;
+            }
             if is_history_rx(first) {
                 let mut end = index + 1;
                 while end < events.len()
@@ -578,6 +589,94 @@ impl NetworkMonitorPanel {
         }
     }
 
+    fn show_cache_burst(
+        &self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        events: &[Arc<NetworkEvent>],
+        groups: &BTreeMap<GroupId, String>,
+    ) {
+        let id = events[0].sequence;
+        let open = self.open_bursts.lock().contains(&id);
+        let has_parent = is_cache_restore_parent(&events[0]);
+        let objects = events.len().saturating_sub(usize::from(has_parent));
+        let bytes = events
+            .iter()
+            .skip(usize::from(has_parent))
+            .map(|event| event.payload_bytes as u64)
+            .sum::<u64>();
+        let duration_ms = has_parent
+            .then(|| cache_restore_duration(&events[0]))
+            .flatten()
+            .unwrap_or_else(|| {
+                events
+                    .last()
+                    .map(|event| event.observed_at_ms.saturating_sub(events[0].observed_at_ms))
+                    .unwrap_or_default()
+            });
+        let duration = format!(" · {duration_ms} ms");
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
+        let response = ui.interact(rect, ui.id().with(("cache_burst", id)), Sense::click());
+        paint_card(ui, rect, theme, false, open);
+        paint_icon_box(ui, rect, UiIcon::Local, theme.section);
+        let text_left = rect.left() + 48.0;
+        ui.painter().text(
+            pos2(text_left, rect.top() + 20.0),
+            Align2::LEFT_CENTER,
+            "Cache restore",
+            FontId::monospace(FMS),
+            theme.section,
+        );
+        ui.painter().text(
+            pos2(text_left, rect.top() + 40.0),
+            Align2::LEFT_CENTER,
+            format!(
+                "{} · {} item(s) · {}{}",
+                format_event_time(events[0].observed_at_ms),
+                objects,
+                format_bytes(bytes),
+                duration
+            ),
+            FontId::monospace(FMONO),
+            theme.text_muted,
+        );
+        ComponentIcons::paint(
+            ui,
+            pos2(rect.right() - S16, rect.center().y),
+            if open {
+                UiIcon::CaretDown
+            } else {
+                UiIcon::CaretRight
+            },
+            theme.text_muted,
+            BTN_ICON,
+        );
+        if response.clicked() {
+            let mut bursts = self.open_bursts.lock();
+            if open {
+                bursts.remove(&id);
+            } else {
+                bursts.insert(id);
+            }
+        }
+        ui.add_space(S6);
+        if open {
+            Frame::new()
+                .fill(theme.card.gamma_multiply(0.86))
+                .stroke(Stroke::new(SW, theme.border_soft))
+                .corner_radius(R8)
+                .inner_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    for (slot, event) in events.iter().skip(usize::from(has_parent)).enumerate() {
+                        ui.push_id(("cache_event_slot", slot), |ui| {
+                            self.show_event(ui, theme, event, groups);
+                        });
+                    }
+                });
+            ui.add_space(S6);
+        }
+    }
+
     fn show_history_burst(
         &self,
         ui: &mut Ui,
@@ -591,9 +690,9 @@ impl NetworkMonitorPanel {
             .iter()
             .map(|event| event.envelope_bytes as u64)
             .sum::<u64>();
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
         let response = ui.interact(rect, ui.id().with(("history_burst", id)), Sense::click());
-        paint_card(ui, rect, theme, response.hovered(), open);
+        paint_card(ui, rect, theme, false, open);
         paint_icon_box(
             ui,
             rect,
@@ -772,13 +871,13 @@ fn show_event_row(
     selected: bool,
 ) -> bool {
     let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), EVENT_ROW_HEIGHT), Sense::hover());
+        ui.allocate_exact_size(vec2(ui.available_width(), EVENT_ROW_HEIGHT), Sense::click());
     let response = ui.interact(
         rect,
         ui.id().with(("network_event", event.sequence)),
         Sense::click(),
     );
-    paint_card(ui, rect, theme, response.hovered(), selected);
+    paint_card(ui, rect, theme, false, selected);
     let direction_color = if matches!(event.status, NetworkEventStatus::Discarded { .. }) {
         theme.danger
     } else {
@@ -864,14 +963,6 @@ fn show_event_row(
         theme.text_muted,
         BTN_ICON,
     );
-    response.clone().on_hover_text(format!(
-        "{}\n{}\nMessage {}\nPayload {} · Envelope {}",
-        event.message_type,
-        event_group_label(event, groups),
-        event.message_id,
-        format_bytes(event.payload_bytes as u64),
-        format_bytes(event.envelope_bytes as u64)
-    ));
     response.clicked()
 }
 
@@ -905,27 +996,6 @@ fn show_event_detail(
                         .monospace()
                         .size(F9)
                         .color(theme.text_muted),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ComponentButtons::action_button(
-                        ui,
-                        theme,
-                        "Copy",
-                        ui.id().with(("network_copy", event.sequence)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::IconOnly(UiIcon::Copy),
-                        ButtonSize::Compact,
-                        true,
-                    ) {
-                        ui.ctx().copy_text(full_event_text(event, groups));
-                    }
-                    ui.label(
-                        RichText::new("TREE")
-                            .monospace()
-                            .size(F9)
-                            .strong()
-                            .color(theme.primary),
                     );
                 });
             });
@@ -1032,6 +1102,78 @@ fn visible_totals(
     totals
 }
 
+fn show_load_summary(ui: &mut Ui, theme: UiTheme, events: &[Arc<NetworkEvent>]) {
+    let mut cache = 0_u64;
+    let mut history = 0_u64;
+    let mut stream = 0_u64;
+    let mut discarded = 0_u64;
+    for event in events {
+        if event.direction != NetworkDirection::Inbound {
+            continue;
+        }
+        match event.source {
+            NetworkIngressSource::Cache => cache = cache.saturating_add(1),
+            NetworkIngressSource::History => history = history.saturating_add(1),
+            NetworkIngressSource::Stream => stream = stream.saturating_add(1),
+            NetworkIngressSource::Control => {}
+        }
+        if matches!(event.status, NetworkEventStatus::Discarded { .. }) {
+            discarded = discarded.saturating_add(1);
+        }
+    }
+    let replay = replay_progress(events);
+    let replay_text = replay.map_or_else(String::new, |(active, scanned, total, server_total)| {
+        let server_text = (server_total > 0)
+            .then(|| format!(" server {server_total}"))
+            .unwrap_or_default();
+        if active {
+            format!(" · replay {scanned}/{total}{server_text}")
+        } else {
+            format!(" · replay complete {scanned}/{total}{server_text}")
+        }
+    });
+    let text = format!(
+        "Loaded · cache {cache} · history {history} · live {stream} · discarded {discarded}{replay_text}"
+    );
+    Frame::new()
+        .fill(theme.card)
+        .stroke(Stroke::new(SW, theme.border_soft))
+        .corner_radius(R8)
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(text)
+                    .monospace()
+                    .size(F9)
+                    .color(theme.text_muted),
+            );
+        });
+}
+
+fn replay_progress(events: &[Arc<NetworkEvent>]) -> Option<(bool, u64, u64, u64)> {
+    let event = events
+        .iter()
+        .rev()
+        .find(|event| event.message_type == "control/replay-status")?;
+    let active = parse_replay_field(&event.protobuf_detail, "active")? == "true";
+    let scanned = parse_replay_field(&event.protobuf_detail, "scanned")?
+        .parse()
+        .ok()?;
+    let total = parse_replay_field(&event.protobuf_detail, "total")?
+        .parse()
+        .ok()?;
+    let server_total = parse_replay_field(&event.protobuf_detail, "Server total")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_default();
+    Some((active, scanned, total, server_total))
+}
+
+fn parse_replay_field<'a>(detail: &'a str, field: &str) -> Option<&'a str> {
+    let marker = format!("{field}: ");
+    let value = detail.split_once(marker.as_str())?.1;
+    Some(value.split([',', '\n', '}']).next()?.trim())
+}
+
 fn event_visible(
     event: &NetworkEvent,
     direction: DirectionFilter,
@@ -1040,6 +1182,9 @@ fn event_visible(
     query: &str,
     groups: &BTreeMap<GroupId, String>,
 ) -> bool {
+    if event.message_type == "control/replay-status" {
+        return false;
+    }
     let direction_matches = match direction {
         DirectionFilter::All => true,
         DirectionFilter::Rx => event.direction == NetworkDirection::Inbound,
@@ -1095,8 +1240,10 @@ fn event_visible(
 
 fn event_kind(event: &NetworkEvent) -> EventKind {
     let message_type = event.message_type.as_str();
-    if message_type.starts_with("app/pli/") {
+    if message_type.starts_with("app/pli/") || message_type == "cache/map-object/pli" {
         EventKind::Pli
+    } else if message_type.starts_with("cache/map-object/") {
+        EventKind::Map
     } else if message_type.starts_with("app/chat/") {
         EventKind::Chat
     } else if message_type.starts_with("app/picture/")
@@ -1120,12 +1267,20 @@ fn event_kind(event: &NetworkEvent) -> EventKind {
 }
 
 fn detail_title(event: &NetworkEvent) -> &'static str {
-    if event.message_type.starts_with("app/") {
-        "ApplicationEnvelope"
-    } else if event.message_type.starts_with("discovery/") {
-        "DiscoveryEnvelope"
-    } else {
-        "Envelope"
+    match event.message_type.as_str() {
+        "app/pli/update" => "PLI update",
+        "app/chat/send" => "Chat message",
+        "app/picture/send" => "Picture",
+        "app/feature/move" => "Feature move",
+        "discovery/invite" => "Group invite",
+        "discovery/presence" => "Group presence",
+        "discovery/announcement" => "Device announcement",
+        "discovery/invite-decision" => "Invite decision",
+        "control/replay-status" => "Replay status",
+        "control/ack" => "Acknowledgement",
+        _ if event.message_type.starts_with("app/") => "Application",
+        _ if event.message_type.starts_with("discovery/") => "Discovery",
+        _ => "Envelope",
     }
 }
 
@@ -1163,6 +1318,24 @@ fn is_history_rx(event: &NetworkEvent) -> bool {
     event.source == NetworkIngressSource::History && event.direction == NetworkDirection::Inbound
 }
 
+fn is_cache_restore_parent(event: &NetworkEvent) -> bool {
+    event.source == NetworkIngressSource::Cache
+        && event.direction == NetworkDirection::Inbound
+        && event.message_type == "cache/map-objects"
+}
+
+fn is_cache_restore_event(event: &NetworkEvent) -> bool {
+    event.source == NetworkIngressSource::Cache
+        && event.direction == NetworkDirection::Inbound
+}
+
+fn cache_restore_duration(event: &NetworkEvent) -> Option<u64> {
+    event
+        .protobuf_detail
+        .lines()
+        .find_map(|line| line.strip_prefix("Duration: ")?.strip_suffix(" ms")?.parse().ok())
+}
+
 fn event_metadata_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>) -> String {
     let direction = match event.direction {
         NetworkDirection::Inbound => "inbound",
@@ -1185,25 +1358,12 @@ fn event_metadata_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>)
             .join(", ")
     };
     format!(
-        "Observed: {}\nDirection: {} · Source: {} · Status: {}\nGroup: {}\nMessage: {} · Self: {}",
+        "Observed: {}\nDirection: {} · Source: {} · Status: {}\nGroup: {}\nSelf: {}",
         format_event_time(event.observed_at_ms),
         direction,
         source_label(event),
         status_label(&event.status),
-        group,
-        event.message_id,
-        event.self_sent,
-    )
-}
-
-fn full_event_text(event: &NetworkEvent, groups: &BTreeMap<GroupId, String>) -> String {
-    format!(
-        "{} · {} · {}\n{}\n\nPROTOBUF\n{}",
-        event.message_type,
-        event_group_label(event, groups),
-        event.message_id,
-        event_metadata_text(event, groups),
-        event.protobuf_detail
+        group, event.self_sent,
     )
 }
 

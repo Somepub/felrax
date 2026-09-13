@@ -245,6 +245,14 @@ impl Dispatcher {
         self.controller.local_restore_total()
     }
 
+    pub(crate) fn take_local_restore_events(&mut self) -> Vec<crate::map::RestoredMapObject> {
+        self.controller.take_local_restore_events()
+    }
+
+    pub(crate) fn take_local_restore_watermarks(&mut self) -> Vec<(crate::group::GroupId, String, u64)> {
+        self.controller.take_local_restore_watermarks()
+    }
+
     pub fn local_persistence_snapshot(&self) -> crate::map::LocalPersistenceSnapshot {
         self.controller.local_persistence_snapshot()
     }
