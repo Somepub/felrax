@@ -1,0 +1,7 @@
+{
+  "id": "example.python",
+  "name": "Python Plugin API Example",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "capabilities": ["groups.read", "map.objects.read"]
+}

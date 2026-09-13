@@ -1,0 +1,158 @@
+syntax = "proto3";
+package felrax_message;
+
+import "felrax_command.proto";
+import "felrax_group.proto";
+
+option java_multiple_files = false;
+option java_outer_classname = "FelraxMessage";
+option java_package = "felrax_message";
+
+enum Version {
+  VERSION_UNSPECIFIED = 0;
+  VERSION_1 = 1;
+}
+
+message Envelope {
+  Version version = 1;
+  bytes transport_uid = 2;
+  bytes group_id = 3;
+
+  oneof body {
+    Ack ack = 11;
+    ReplayStatus replay_status = 12;
+    MlsPayload mls = 13;
+    DiscoveryPayload discovery = 14;
+    StaticGroupPayload static_group = 15;
+    TransportPayload transport = 16;
+  }
+}
+
+message DiscoveryPayload {
+  bytes packet = 1;
+}
+
+message MlsPayload {
+  MlsMessageKind kind = 1;
+  uint64 epoch = 2;
+  bytes message = 3;
+}
+
+message StaticGroupPayload {
+  bytes key_id = 1;
+  string sender_device_id = 2;
+  uint64 sequence = 3;
+  bytes nonce = 4;
+  bytes ciphertext = 5;
+  bytes signature = 6;
+  bytes state_key = 7;
+  uint64 state_version = 8;
+  uint64 expires_at = 9;
+  bool state_tombstone = 10;
+}
+
+message TransportPayload {
+  string sender_device_id = 1;
+  uint64 sequence = 2;
+  bytes payload = 3;
+  bytes signature = 4;
+  bytes state_key = 5;
+  uint64 state_version = 6;
+  uint64 expires_at = 7;
+  bool state_tombstone = 8;
+}
+
+enum MlsMessageKind {
+  MLS_MESSAGE_KIND_UNSPECIFIED = 0;
+  MLS_APPLICATION = 1;
+  MLS_COMMIT = 2;
+}
+
+message Ack {
+  bytes uid = 1;
+  bool ok = 2;
+}
+
+message ReplayStatus {
+  bool active = 1;
+  uint64 scanned = 2;
+  uint64 total = 3;
+  uint64 server_total = 4;
+}
+
+message FetchRequest {
+  uint64 after_cursor = 1;
+  uint64 before_cursor = 2;
+  uint32 limit = 3;
+  bool newest_first = 4;
+  uint32 max_bytes = 5;
+}
+
+message StoredEnvelope {
+  uint64 cursor = 1;
+  Envelope envelope = 2;
+}
+
+message FetchPage {
+  string store_id = 1;
+  uint64 high_watermark = 2;
+  repeated StoredEnvelope items = 3;
+  bool has_more = 4;
+  uint64 message_count = 5;
+}
+
+message ReplayCache {
+  string store_id = 1;
+  uint64 cursor = 2;
+  repeated Envelope snapshot = 3;
+  uint32 discovery_schema_version = 4;
+}
+
+message GroupMembershipGrant {
+  bytes group_id = 1;
+  string device_id = 2;
+  bytes owner_signing_public_key = 3;
+  uint64 issued_at = 4;
+  uint64 expires_at = 5;
+  bytes signature = 6;
+  bytes device_signing_public_key = 7;
+  bytes device_signature = 8;
+}
+
+message LocalMapObject {
+  string object_id = 1;
+  uint64 created_at = 2;
+  uint64 updated_at = 3;
+  string sender_uid = 4;
+  repeated bytes group_id = 5;
+  bool internal = 6;
+  uint64 encoded_size = 7;
+  string owner_plugin_id = 8;
+  bool plugin_persistent = 9;
+
+  oneof payload {
+    Feature feature = 10;
+    Pli pli = 11;
+  }
+}
+
+message LocalMapBatch {
+  uint32 version = 1;
+  repeated LocalMapObject upserts = 2;
+  repeated string removed_ids = 3;
+  bytes checksum = 4;
+  uint32 record_count = 5;
+  repeated LocalReplayCheckpoint replay_checkpoints = 6;
+  repeated string removed_replay_checkpoint_ids = 7;
+}
+
+message LocalReplayCheckpoint {
+  string server_id = 1;
+  bytes replay_cache = 2;
+}
+
+service FelraxBus {
+  rpc Stream(stream Envelope) returns (stream Envelope);
+  rpc Send(Envelope) returns (Ack);
+  rpc Fetch(FetchRequest) returns (FetchPage);
+}

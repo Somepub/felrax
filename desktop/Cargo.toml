@@ -3,15 +3,33 @@ name = "felrax-desktop"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+mls = ["felrax-core/mls", "felrax-egui/mls"]
+transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
+android-preview = ["felrax-egui/android-preview"]
+dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
+milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
+hotreload = [
+    "dep:dioxus-devtools",
+    "felrax-egui/hotreload",
+]
+stress-visual = ["felrax-core/stress-visual"]
+
 [dependencies]
-felrax_ui = { workspace = true }
-felrax_core = { workspace = true }
+felrax-egui = { workspace = true }
+felrax-core = { workspace = true }
 
 galileo = { workspace = true }
 galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
 eframe = { workspace = true }
 
+image = "0.25.10"
+subsecond = { version = "0.8.0-alpha.0", optional = true }
+dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
 log = { workspace = true }
 env_logger = { workspace = true }
+ctrlc = "3.4"
 parking_lot = { workspace = true }
+web-time = { workspace = true }

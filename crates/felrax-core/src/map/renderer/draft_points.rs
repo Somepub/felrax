@@ -1,0 +1,174 @@
+use crate::map::{
+    MapSymbolSize,
+    renderer::{
+        layers::{DrawLayer, LayerRegistry},
+        shape::{ShapeFeature, ShapeStyle},
+    },
+};
+#[cfg(feature = "milgraphics")]
+use crate::{
+    felrax_message::{Feature, MilGraphic, Point, feature::Geom as FeatureGeom},
+    map::{feature::ShapeFeatureBuilder, web_mercator_to_lat_lon},
+};
+use galileo::{Map, layer::FeatureId};
+use galileo_types::{cartesian::Point2, geometry::Geom};
+
+#[derive(Default)]
+pub struct DraftPointRenderer {
+    point_ids: Vec<FeatureId>,
+    graphic_ids: Vec<FeatureId>,
+    draw_layer: Option<DrawLayer>,
+}
+
+impl DraftPointRenderer {
+    pub fn set_points(
+        &mut self,
+        map: &mut Map,
+        layers: &mut LayerRegistry,
+        points: Vec<Point2>,
+        _draft_sidc: Option<&str>,
+        _draft_label: Option<&str>,
+        _draft_stroke: Option<&str>,
+        _draft_fill: Option<&str>,
+        _draft_stroke_width: Option<f32>,
+    ) -> bool {
+        self.clear(map, layers);
+
+        if points.is_empty() {
+            return false;
+        }
+
+        let preview_layer = layers.ensure_preview_layer(map);
+        let radius_px = MapSymbolSize::DraftPointRadius.physical_pixels(map);
+        let outline_px = MapSymbolSize::DraftPointOutline.physical_pixels(map);
+
+        #[cfg(feature = "milgraphics")]
+        let graphic_entry = _draft_sidc.and_then(|sidc| build_draft_milgraphic(map, &points, sidc));
+        #[cfg(not(feature = "milgraphics"))]
+        let graphic_entry: Option<ShapeFeature> = None;
+
+        {
+            let mut layer_write = preview_layer.write();
+            for point in &points {
+                let id = layer_write.features_mut().add(ShapeFeature {
+                    geom: Geom::Point(*point),
+                    style: ShapeStyle::ScreenCircle {
+                        fill_rgba: [255, 210, 0, 230],
+                        radius_px,
+                        outline: Some((outline_px, [0, 0, 0, 255])),
+                        hide_on_overlay: false,
+                    },
+                });
+                self.point_ids.push(id);
+            }
+        }
+        {
+            let layer_read = preview_layer.read();
+            for id in &self.point_ids {
+                layer_read.update_feature(*id);
+            }
+        }
+
+        if let Some(graphic) = graphic_entry {
+            let draw_layer = layers.ensure_draw_layer(map);
+            let id = draw_layer.write().features_mut().add(graphic);
+            draw_layer.read().update_feature(id);
+            self.graphic_ids.push(id);
+            self.draw_layer = Some(draw_layer);
+        }
+
+        map.redraw();
+        true
+    }
+
+    pub fn clear(&mut self, map: &mut Map, layers: &mut LayerRegistry) -> bool {
+        let has_points = !self.point_ids.is_empty();
+        let has_graphic = !self.graphic_ids.is_empty();
+        if !has_points && !has_graphic {
+            return false;
+        }
+        if has_points {
+            let layer = layers.ensure_preview_layer(map);
+            let mut layer_write = layer.write();
+            for id in self.point_ids.drain(..) {
+                layer_write.features_mut().remove(id);
+            }
+            layer_write.update_all_features();
+        }
+        if has_graphic {
+            if let Some(ref draw_layer) = self.draw_layer {
+                let mut layer_write = draw_layer.write();
+                for id in self.graphic_ids.drain(..) {
+                    layer_write.features_mut().remove(id);
+                }
+                layer_write.update_all_features();
+            }
+            self.draw_layer = None;
+        }
+        map.redraw();
+        true
+    }
+}
+
+#[cfg(feature = "milgraphics")]
+fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<ShapeFeature> {
+    let control_points = points
+        .iter()
+        .map(|point| {
+            let (lat, lon) = web_mercator_to_lat_lon(*point);
+            Point { lat, lon }
+        })
+        .collect::<Vec<_>>();
+    let first_point = control_points.first()?.clone();
+    ShapeFeatureBuilder::from_proto(
+        Feature {
+            pos: Some(first_point),
+            geom: Some(FeatureGeom::Milgraphic(MilGraphic {
+                sidc: sidc.to_owned(),
+                control_points,
+            })),
+            ..Default::default()
+        },
+        map,
+    )
+    .ok()
+}
+
+#[cfg(all(test, feature = "milgraphics"))]
+mod tests {
+    use super::*;
+    use galileo::MapBuilder;
+
+    #[test]
+    fn frontal_attack_draft_stays_with_its_map_control_points() {
+        let map = MapBuilder::default().build();
+        let map_y = 5_000_000.0;
+        let feature = build_draft_milgraphic(
+            &map,
+            &[
+                Point2::new(1_000_000.0, map_y),
+                Point2::new(1_002_000.0, map_y + 500.0),
+                Point2::new(1_004_000.0, map_y),
+            ],
+            "TG:FrontalAttack",
+        )
+        .expect("frontal attack draft geometry");
+
+        let ShapeStyle::MilGraphic { graphic, .. } = feature.style else {
+            panic!("draft did not produce milgraphic geometry");
+        };
+        let rendered_points = graphic
+            .paths
+            .iter()
+            .flat_map(|path| &path.contours)
+            .flat_map(|contour| &contour.points)
+            .collect::<Vec<_>>();
+        let rendered_y = rendered_points.iter().map(|point| -point.1).sum::<f64>()
+            / rendered_points.len() as f64;
+
+        assert!(
+            (rendered_y - map_y).abs() < 10_000.0,
+            "draft rendered at y={rendered_y}, away from controls at y={map_y}"
+        );
+    }
+}

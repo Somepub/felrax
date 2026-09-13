@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+        <title>Felrax WASM</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                width: 100%;
+                height: 100%;
+                overflow: hidden;
+            }
+
+            #felrax-map {
+                display: block;
+                width: 100%;
+                height: 100%;
+                touch-action: none;
+                overscroll-behavior: none;
+            }
+        </style>
+    </head>
+
+    <body>
+        <canvas id="felrax-map"></canvas>
+
+        <script type="module">
+            import init, { start_map, startNetwork } from "./pkg/felrax_wasm_sdk.js";
+
+            const canvas = document.getElementById("felrax-map");
+        
+            function resizeCanvas() {
+                const ratio = window.devicePixelRatio || 1;
+        
+                canvas.width = Math.floor(window.innerWidth * ratio);
+                canvas.height = Math.floor(window.innerHeight * ratio);
+        
+                canvas.style.width = `${window.innerWidth}px`;
+                canvas.style.height = `${window.innerHeight}px`;
+            }
+        
+            resizeCanvas();
+            window.addEventListener("resize", resizeCanvas);
+
+            await init();
+            start_map();
+
+            const stubTransport = {
+                fetch: async (request) => ({
+                    storeId: "dev",
+                    highWatermark: 0,
+                    hasMore: false,
+                    items: [],
+                }),
+                send: async (bytes) => {},
+            };
+
+            const network = await startNetwork(stubTransport);
+            network.setConnected(1);
+        </script>
+    </body>
+</html>

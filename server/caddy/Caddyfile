@@ -1,0 +1,15 @@
+{
+    auto_https off
+}
+
+http://{$FELRAX_DOMAIN} {
+    redir https://{host}{uri} permanent
+}
+
+https://{$FELRAX_DOMAIN} {
+    tls /etc/caddy/certs/fullchain.pem /etc/caddy/certs/privkey.pem
+
+    @grpc protocol grpc
+    reverse_proxy @grpc h2c://felrax-server:50051
+    reverse_proxy felrax-server:8080
+}

@@ -1,0 +1,37 @@
+[package]
+name = "felrax-desktop-sdk"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+mls = ["felrax-core/mls", "felrax-egui/mls"]
+transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
+
+[dependencies]
+felrax-core = { workspace = true }
+felrax-egui = { workspace = true }
+galileo = { workspace = true }
+galileo-egui = { workspace = true }
+eframe = { workspace = true, features = ["wgpu"] }
+egui-wgpu = { workspace = true }
+
+prost = { workspace = true }
+prost-types = { workspace = true }
+parking_lot = { workspace = true }
+uuid = { workspace = true }
+
+crossbeam-channel = "0.5"
+log = "0.4"
+env_logger = "0.11.8"
+serde_json = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+base64 = "0.22"
+reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+sysinfo = "0.37"
+
+[target.'cfg(windows)'.dependencies]
+named_pipe = "0.4"

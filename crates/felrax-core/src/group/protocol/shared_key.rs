@@ -1,0 +1,336 @@
+use crate::{
+    felrax_discovery::StaticGroupKeyPackage, felrax_message::StaticGroupPayload, group::GroupId,
+    profile::Identity,
+};
+use aes_gcm::{
+    Aes128Gcm, KeyInit, Nonce,
+    aead::{Aead, Payload},
+};
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use hmac::{Hmac, Mac};
+use prost::Message;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+pub const KEY_LEN: usize = 16;
+pub const NONCE_LEN: usize = 12;
+pub const KEY_ID_LEN: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(transparent)]
+pub struct SharedGroupKey([u8; KEY_LEN]);
+
+impl SharedGroupKey {
+    pub fn generate() -> Self {
+        let mut key = [0; KEY_LEN];
+        rand::rng().fill_bytes(&mut key);
+        Self(key)
+    }
+
+    pub fn id(&self) -> [u8; KEY_ID_LEN] {
+        let digest = Sha256::digest(self.as_bytes());
+        let mut id = [0u8; KEY_ID_LEN];
+        id.copy_from_slice(&digest[..KEY_ID_LEN]);
+        id
+    }
+
+    fn encrypt(
+        &self,
+        group_id: GroupId,
+        sender_device_id: impl Into<String>,
+        sequence: u64,
+        plaintext: &[u8],
+    ) -> anyhow::Result<StaticGroupPayload> {
+        let sender_device_id = sender_device_id.into();
+        let mut nonce = [0; NONCE_LEN];
+        rand::rng().fill_bytes(&mut nonce);
+        let cipher = Aes128Gcm::new_from_slice(self.as_bytes())
+            .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
+        let ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: &aad(group_id, &sender_device_id, sequence, self),
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("static group encryption failed"))?;
+        Ok(StaticGroupPayload {
+            key_id: self.id().to_vec(),
+            sender_device_id,
+            sequence,
+            nonce: nonce.to_vec(),
+            ciphertext,
+            signature: Vec::new(),
+            state_key: Vec::new(),
+            state_version: 0,
+            expires_at: 0,
+            state_tombstone: false,
+        })
+    }
+
+    pub fn encrypt_signed(
+        &self,
+        identity: &Identity,
+        group_id: GroupId,
+        sequence: u64,
+        plaintext: &[u8],
+    ) -> anyhow::Result<StaticGroupPayload> {
+        self.encrypt_signed_with_state(identity, group_id, sequence, plaintext, None, 0, false)
+    }
+
+    pub fn encrypt_signed_with_state(
+        &self,
+        identity: &Identity,
+        group_id: GroupId,
+        sequence: u64,
+        plaintext: &[u8],
+        state_key: Option<Vec<u8>>,
+        expires_at: u64,
+        state_tombstone: bool,
+    ) -> anyhow::Result<StaticGroupPayload> {
+        let mut payload = self.encrypt(group_id, identity.device_id(), sequence, plaintext)?;
+        payload.state_key = state_key.unwrap_or_default();
+        payload.state_version = u64::from(!payload.state_key.is_empty()) * sequence;
+        payload.expires_at = expires_at;
+        payload.state_tombstone = state_tombstone;
+        payload.signature = identity
+            .sign_bytes(&signing_bytes(group_id, &payload))
+            .to_vec();
+        Ok(payload)
+    }
+
+    pub fn state_key(&self, group_id: GroupId, label: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.as_bytes())
+            .map_err(|_| anyhow::anyhow!("invalid state-key HMAC key"))?;
+        mac.update(b"felrax-state-key-v1");
+        mac.update(&group_id.to_be_bytes());
+        mac.update(label);
+        Ok(mac.finalize().into_bytes().to_vec())
+    }
+
+    pub fn decrypt(
+        &self,
+        group_id: GroupId,
+        payload: &StaticGroupPayload,
+    ) -> anyhow::Result<Vec<u8>> {
+        if payload.key_id.as_slice() != self.id() {
+            anyhow::bail!("static group key ID mismatch");
+        }
+        let nonce: [u8; NONCE_LEN] = payload
+            .nonce
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid static group nonce"))?;
+        let cipher = Aes128Gcm::new_from_slice(self.as_bytes())
+            .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
+        cipher
+            .decrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &payload.ciphertext,
+                    aad: &aad(group_id, &payload.sender_device_id, payload.sequence, self),
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("static group authentication failed"))
+    }
+
+    pub fn verify_signature(
+        group_id: GroupId,
+        payload: &StaticGroupPayload,
+        signing_public_key: &[u8; 32],
+    ) -> bool {
+        let Ok(signature): Result<[u8; 64], _> = payload.signature.as_slice().try_into() else {
+            return false;
+        };
+        VerifyingKey::from_bytes(signing_public_key)
+            .ok()
+            .is_some_and(|key| {
+                key.verify(
+                    &signing_bytes(group_id, payload),
+                    &Signature::from_bytes(&signature),
+                )
+                .is_ok()
+            })
+    }
+
+    pub fn wrap_for(
+        &self,
+        identity: &Identity,
+        group_id: GroupId,
+        recipient_device_id: impl Into<Vec<u8>>,
+        recipient_encryption_public_key: &[u8; 32],
+    ) -> anyhow::Result<StaticGroupKeyPackage> {
+        let recipient_device_id = recipient_device_id.into();
+        let mut ephemeral_bytes = [0; 32];
+        rand::rng().fill_bytes(&mut ephemeral_bytes);
+        let ephemeral_secret = x25519_dalek::StaticSecret::from(ephemeral_bytes);
+        let ephemeral_public = x25519_dalek::PublicKey::from(&ephemeral_secret);
+        let shared = ephemeral_secret.diffie_hellman(&x25519_dalek::PublicKey::from(
+            *recipient_encryption_public_key,
+        ));
+        let wrapping_key = wrapping_key(shared.as_bytes(), group_id, &self.id());
+        let mut nonce = [0; NONCE_LEN];
+        rand::rng().fill_bytes(&mut nonce);
+        let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
+            .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
+        let ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: self.as_bytes(),
+                    aad: &recipient_device_id,
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("static group key wrapping failed"))?;
+        let mut package = StaticGroupKeyPackage {
+            key_id: self.id().to_vec(),
+            recipient_device_id,
+            ephemeral_public_key: ephemeral_public.to_bytes().to_vec(),
+            nonce: nonce.to_vec(),
+            ciphertext,
+            sender_signing_public_key: identity.signing_public_key().to_vec(),
+            signature: Vec::new(),
+        };
+        package.signature = identity
+            .sign_bytes(&package_signing_bytes(group_id, &package))
+            .to_vec();
+        Ok(package)
+    }
+
+    pub fn unwrap_from(
+        identity: &Identity,
+        group_id: GroupId,
+        package: &StaticGroupKeyPackage,
+    ) -> anyhow::Result<Self> {
+        if package.recipient_device_id != identity.device_id().as_bytes() {
+            anyhow::bail!("static group key package is for another device");
+        }
+        let ephemeral_public: [u8; 32] = package
+            .ephemeral_public_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid static group ephemeral key"))?;
+        let nonce: [u8; NONCE_LEN] = package
+            .nonce
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid static group wrapping nonce"))?;
+        let shared = x25519_dalek::StaticSecret::from(identity.encryption_secret)
+            .diffie_hellman(&x25519_dalek::PublicKey::from(ephemeral_public));
+        let key_id: [u8; KEY_ID_LEN] = package
+            .key_id
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid static group key ID"))?;
+        let wrapping_key = wrapping_key(shared.as_bytes(), group_id, &key_id);
+        let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
+            .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
+        let key = cipher
+            .decrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &package.ciphertext,
+                    aad: &package.recipient_device_id,
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("static group key unwrap authentication failed"))?;
+        key.try_into()
+            .map(Self)
+            .map_err(|_| anyhow::anyhow!("invalid static group key length"))
+    }
+
+    pub fn verify_key_package_signature(
+        group_id: GroupId,
+        package: &StaticGroupKeyPackage,
+        signing_public_key: &[u8; 32],
+    ) -> bool {
+        let Ok(signature): Result<[u8; 64], _> = package.signature.as_slice().try_into() else {
+            return false;
+        };
+        VerifyingKey::from_bytes(signing_public_key)
+            .ok()
+            .is_some_and(|key| {
+                key.verify(
+                    &package_signing_bytes(group_id, package),
+                    &Signature::from_bytes(&signature),
+                )
+                .is_ok()
+            })
+    }
+
+    fn as_bytes(&self) -> &[u8; KEY_LEN] {
+        &self.0
+    }
+}
+
+fn aad(group_id: GroupId, sender_device_id: &str, sequence: u64, key: &SharedGroupKey) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(16 + 8 + sender_device_id.len() + KEY_ID_LEN);
+    aad.extend_from_slice(&group_id.to_be_bytes());
+    aad.extend_from_slice(&sequence.to_be_bytes());
+    aad.extend_from_slice(sender_device_id.as_bytes());
+    aad.extend_from_slice(&key.id());
+    aad
+}
+
+fn signing_bytes(group_id: GroupId, payload: &StaticGroupPayload) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(16 + payload.encoded_len());
+    bytes.extend_from_slice(&group_id.to_be_bytes());
+    let mut unsigned = payload.clone();
+    unsigned.signature.clear();
+    unsigned.state_key.clear();
+    unsigned.state_version = 0;
+    unsigned.expires_at = 0;
+    unsigned.state_tombstone = false;
+    bytes.extend_from_slice(&unsigned.encode_to_vec());
+    bytes
+}
+
+fn package_signing_bytes(group_id: GroupId, package: &StaticGroupKeyPackage) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(16 + package.encoded_len());
+    bytes.extend_from_slice(&group_id.to_be_bytes());
+    let mut unsigned = package.clone();
+    unsigned.signature.clear();
+    bytes.extend_from_slice(&unsigned.encode_to_vec());
+    bytes
+}
+
+fn wrapping_key(
+    shared_secret: &[u8; 32],
+    group_id: GroupId,
+    key_id: &[u8; KEY_ID_LEN],
+) -> [u8; KEY_LEN] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"felrax-static-group-key-v1");
+    hasher.update(shared_secret);
+    hasher.update(group_id.to_be_bytes());
+    hasher.update(key_id);
+    let digest = hasher.finalize();
+    let mut key = [0u8; KEY_LEN];
+    key.copy_from_slice(&digest[..KEY_LEN]);
+    key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost::Message;
+
+    #[test]
+    fn messages_are_independent_and_round_trip() {
+        let identity = Identity::generate();
+        let key = SharedGroupKey::generate();
+        let first = key.encrypt_signed(&identity, 7, 1, b"one").unwrap();
+        let second = key.encrypt_signed(&identity, 7, 2, b"two").unwrap();
+        assert_eq!(key.decrypt(7, &second).unwrap(), b"two");
+        assert_eq!(key.decrypt(7, &first).unwrap(), b"one");
+        assert!(SharedGroupKey::verify_signature(
+            7,
+            &first,
+            &identity.signing_public_key()
+        ));
+        assert!(StaticGroupPayload::decode(first.encode_to_vec().as_slice()).is_ok());
+    }
+}
