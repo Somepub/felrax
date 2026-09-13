@@ -69,6 +69,7 @@ message ReplayStatus {
   bool active = 1;
   uint64 scanned = 2;
   uint64 total = 3;
+  uint64 server_total = 4;
 }
 
 message FetchRequest {
@@ -89,6 +90,7 @@ message FetchPage {
   uint64 high_watermark = 2;
   repeated StoredEnvelope items = 3;
   bool has_more = 4;
+  uint64 message_count = 5;
 }
 
 message ReplayCache {

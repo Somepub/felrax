@@ -42,6 +42,7 @@ pub struct InboundEnvelope {
 pub struct ServerReplayDiagnostics {
     pub scanned: u64,
     pub total: u64,
+    pub server_total: u64,
     pub cursor: u64,
     pub cached_delivered: u64,
     pub replay_delivered: u64,
@@ -449,10 +450,21 @@ impl NetworkBus {
     }
 
     pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
+        self.report_replay_status_with_server_total(active, scanned, total, 0);
+    }
+
+    pub fn report_replay_status_with_server_total(
+        &self,
+        active: bool,
+        scanned: u64,
+        total: u64,
+        server_total: u64,
+    ) {
         self.apply_replay_status(&ReplayStatus {
             active,
             scanned,
             total,
+            server_total,
         });
         self.wake();
     }

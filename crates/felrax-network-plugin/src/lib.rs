@@ -74,6 +74,7 @@ pub struct HistorySyncStats {
     pub cached_delivered: u64,
     pub replay_delivered: u64,
     pub filtered: u64,
+    pub server_total: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,9 +311,10 @@ mod native_runtime {
                                         filtered: (sync.scanned as u64)
                                             .saturating_sub(sync.cached_delivered)
                                             .saturating_sub(sync.replay_delivered),
+                                        server_total: sync.server_total,
                                     };
                                     let accepted = sink.deliver(
-                                        replay_status(false, sync.scanned, sync.total),
+                                        replay_status(false, sync.scanned, sync.total, sync.server_total),
                                         DeliverySource::Control,
                                     );
                                     if !accepted {
@@ -345,7 +347,7 @@ mod native_runtime {
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
                                     sink.deliver(
-                                        replay_status(true, 0, 0),
+                                        replay_status(true, 0, 0, 0),
                                         DeliverySource::Control,
                                     );
                                     state.history_syncing = false;
@@ -390,7 +392,7 @@ mod native_runtime {
                             && state.stream_generation == stream_generation =>
                         {
                             sink.deliver(
-                                replay_status(true, scanned, total),
+                                replay_status(true, scanned, total, 0),
                                 DeliverySource::Control,
                             );
                         }
@@ -437,7 +439,7 @@ mod native_runtime {
         state.synced = Some(pair);
         state.history_syncing = true;
         state.history_retry_pending = false;
-        sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
+        sink.deliver(replay_status(true, 0, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
         let config = config.clone();
         let commands = commands.clone();
@@ -485,7 +487,7 @@ mod native_runtime {
         }
     }
 
-    fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {
+    fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: uuid::Uuid::new_v4().as_bytes().to_vec(),
@@ -494,6 +496,7 @@ mod native_runtime {
                 active,
                 scanned: scanned as u64,
                 total,
+                server_total,
             })),
         }
     }
@@ -690,9 +693,10 @@ mod wasm_runtime {
                                         filtered: (sync.scanned as u64)
                                             .saturating_sub(sync.cached_delivered)
                                             .saturating_sub(sync.replay_delivered),
+                                        server_total: sync.server_total,
                                     };
                                     let accepted = sink.deliver(
-                                        replay_status(false, sync.scanned, sync.total),
+                                        replay_status(false, sync.scanned, sync.total, sync.server_total),
                                         DeliverySource::Control,
                                     );
                                     if !accepted {
@@ -725,7 +729,7 @@ mod wasm_runtime {
                                 Err(error) => {
                                     log::warn!("network history sync failed: {error}");
                                     sink.deliver(
-                                        replay_status(true, 0, 0),
+                                        replay_status(true, 0, 0, 0),
                                         DeliverySource::Control,
                                     );
                                     state.history_syncing = false;
@@ -770,7 +774,7 @@ mod wasm_runtime {
                             && state.stream_generation == stream_generation =>
                         {
                             sink.deliver(
-                                replay_status(true, scanned, total),
+                                replay_status(true, scanned, total, 0),
                                 DeliverySource::Control,
                             );
                         }
@@ -831,7 +835,7 @@ mod wasm_runtime {
         state.synced = Some(pair);
         state.history_syncing = true;
         state.history_retry_pending = false;
-        sink.deliver(replay_status(true, 0, 0), DeliverySource::Control);
+        sink.deliver(replay_status(true, 0, 0, 0), DeliverySource::Control);
         let cached = state.replay_cache.clone();
         let commands = commands.clone();
         let host_generation = state.host_generation;
@@ -879,7 +883,7 @@ mod wasm_runtime {
         }
     }
 
-    fn replay_status(active: bool, scanned: usize, total: u64) -> Envelope {
+    fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: wasm_transport_uid(),
@@ -888,6 +892,7 @@ mod wasm_runtime {
                 active,
                 scanned: scanned as u64,
                 total,
+                server_total,
             })),
         }
     }

@@ -50,6 +50,7 @@ pub use gps::GpsReceiver;
 use helpers::{
     command_log_summary, command_object_id, command_publish_policy, prepare_local_restore,
 };
+pub(crate) use persistence::RestoredMapObject;
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, MaintenanceInput};
 pub use network::GroupApplicationReceiver;
 use prost::Message as _;
@@ -127,6 +128,8 @@ pub struct MapController {
     last_known_location: LastKnownLocationStore,
     local_restore: VecDeque<MapObjectInfo>,
     local_restore_total: usize,
+    local_restore_events: Vec<RestoredMapObject>,
+    local_restore_watermarks: Vec<(GroupId, String, u64)>,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
     feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
     tak_forwarder: Option<crossbeam_channel::Sender<String>>,
@@ -201,6 +204,8 @@ impl MapController {
             last_known_location,
             local_restore: VecDeque::new(),
             local_restore_total: 0,
+            local_restore_events: Vec::new(),
+            local_restore_watermarks: Vec::new(),
             pending_feature_removals: BTreeMap::new(),
             feature_forwarder: None,
             tak_forwarder: None,

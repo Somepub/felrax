@@ -87,6 +87,31 @@ impl ComponentPanelControls {
         response.on_hover_text(tooltip).clicked()
     }
 
+    pub fn button_without_tooltip(
+        ui: &mut Ui,
+        theme: UiTheme,
+        id: impl std::hash::Hash,
+        icon: UiIcon,
+        active: bool,
+    ) -> bool {
+        let (_, rect) = ui.allocate_space(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE));
+        let response = ComponentButtons::button_response(
+            ui,
+            rect,
+            theme,
+            "",
+            Id::new(id),
+            if active {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonContent::IconOnly(icon),
+            true,
+        );
+        response.clicked()
+    }
+
     pub fn indicator(ui: &mut Ui, theme: UiTheme, icon: UiIcon, active: bool, tooltip: &str) {
         let (rect, response) =
             ui.allocate_exact_size(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE), Sense::hover());

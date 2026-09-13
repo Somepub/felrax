@@ -346,12 +346,13 @@ fn server_card(
                 ui.add_space(S6);
                 ui.label(
                     RichText::new(format!(
-                        "History: {} scanned · {} delivered · {} failed",
+                        "History: {} scanned · {} delivered · {} failed · {} server total",
                         diagnostics.scanned,
                         diagnostics
                             .cached_delivered
                             .saturating_add(diagnostics.replay_delivered),
                         diagnostics.decrypt_failed,
+                        diagnostics.server_total,
                     ))
                     .size(F10)
                     .color(theme.text_muted)

@@ -232,6 +232,7 @@ impl RuntimeSink for ServerSink {
         let diagnostics = crate::network::bus::ServerReplayDiagnostics {
             scanned: stats.scanned,
             total: stats.total,
+            server_total: stats.server_total,
             cursor: stats.cursor,
             cached_delivered: stats.cached_delivered,
             replay_delivered: stats.replay_delivered,
@@ -245,7 +246,7 @@ impl RuntimeSink for ServerSink {
         self.network
             .update_server_replay(self.id.clone(), diagnostics);
         log::info!(
-            "Felrax server history sync complete id={} scanned={} delivered={} cached={} filtered={} decrypt_failed={} cursor={} total={}",
+            "Felrax server history sync complete id={} scanned={} delivered={} cached={} filtered={} decrypt_failed={} cursor={} total={} server_total={}",
             self.id,
             stats.scanned,
             stats
@@ -256,6 +257,7 @@ impl RuntimeSink for ServerSink {
             diagnostics.decrypt_failed,
             stats.cursor,
             stats.total,
+            stats.server_total,
         );
     }
 

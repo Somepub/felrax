@@ -24,6 +24,9 @@ interface FelraxTransportSession {
     fun connected()
     fun disconnected(detail: String? = null)
     fun replayStatus(active: Boolean, scanned: Long, total: Long)
+    fun replayStatusWithServerTotal(active: Boolean, scanned: Long, total: Long, serverTotal: Long) {
+        replayStatus(active, scanned, total)
+    }
 }
 
 interface FelraxTransport : AutoCloseable {

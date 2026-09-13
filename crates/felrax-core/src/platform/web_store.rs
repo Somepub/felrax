@@ -1,7 +1,7 @@
 use js_sys::{Promise, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 
 #[derive(Clone, Copy)]
@@ -81,6 +81,10 @@ pub fn queue_save_bytes(id: &str, payload: Vec<u8>) {
         return;
     }
 
+    start_writer();
+}
+
+fn start_writer() {
     wasm_bindgen_futures::spawn_local(async move {
         loop {
             let Some((id, payload)) = PENDING.with(|slot| {
@@ -98,14 +102,53 @@ pub fn queue_save_bytes(id: &str, payload: Vec<u8>) {
                 continue;
             };
 
-            match JsFuture::from((backend.save)(&id, &bytes)).await {
-                Ok(_) => log::debug!("persisted {id} to IndexedDB ({length} bytes)"),
-                Err(error) => {
-                    log::error!("unable to persist {id} to IndexedDB ({length} bytes): {error:?}")
+            let mut saved = false;
+            for attempt in 1..=3 {
+                match JsFuture::from((backend.save)(&id, &bytes)).await {
+                    Ok(_) => {
+                        saved = true;
+                        log::debug!("persisted {id} to IndexedDB ({length} bytes)");
+                        break;
+                    }
+                    Err(error) if attempt < 3 => {
+                        log::warn!(
+                            "IndexedDB write failed for {id} (attempt {attempt}/3); retrying: {error:?}"
+                        );
+                    }
+                    Err(error) => {
+                        log::error!(
+                            "unable to persist {id} to IndexedDB after 3 attempts ({length} bytes): {error:?}"
+                        );
+                    }
                 }
+            }
+            if !saved {
+                PENDING.with(|slot| {
+                    slot.borrow_mut().insert(id, payload);
+                });
+                schedule_retry();
+                break;
             }
         }
 
         WRITING.with(|flag| flag.set(false));
     });
+}
+
+fn schedule_retry() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let callback = Closure::once_into_js(|| {
+        if PENDING.with(|slot| slot.borrow().is_empty()) {
+            return;
+        }
+        if !WRITING.with(|flag| flag.replace(true)) {
+            start_writer();
+        }
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+        callback.as_ref().unchecked_ref(),
+        2_000,
+    );
 }

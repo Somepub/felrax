@@ -83,6 +83,8 @@ impl OutboundIds {
 struct FetchPage {
     store_id: String,
     high_watermark: u64,
+    #[serde(default)]
+    message_count: u64,
     items: Vec<StoredEnvelope>,
     has_more: bool,
 }
@@ -247,7 +249,12 @@ impl RestTransport {
                 continue;
             }
             if history {
-                session.report_replay_status(true, scanned, page.high_watermark);
+                session.report_replay_status_with_server_total(
+                    true,
+                    scanned,
+                    page.high_watermark,
+                    page.message_count,
+                );
             }
             if history && (!page.has_more || cursor >= page.high_watermark) {
                 history = false;
@@ -273,7 +280,12 @@ impl RestTransport {
                         },
                     );
                 }
-                session.report_replay_status(false, scanned, page.high_watermark);
+                session.report_replay_status_with_server_total(
+                    false,
+                    scanned,
+                    page.high_watermark,
+                    page.message_count,
+                );
                 log::info!("Felrax REST history sync complete cursor={cursor}");
             }
         }
@@ -509,7 +521,9 @@ fn hex_id(bytes: &[u8]) -> String {
 }
 
 fn load_replay_cache(path: &Path) -> Option<ReplayCache> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = std::fs::read(path)
+        .or_else(|_| std::fs::read(path.with_extension("pb.bak")))
+        .ok()?;
     let mut cache = ReplayCache::decode(bytes.as_slice()).ok()?;
     if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
         cache.snapshot.clear();
@@ -526,17 +540,26 @@ fn save_replay_cache(path: &Path, cache: &ReplayCache) {
         return;
     }
     let temporary = path.with_extension("tmp");
-    if let Err(error) = std::fs::write(&temporary, cache.encode_to_vec()) {
-        log::warn!("failed to write REST replay cache: {error}");
-        return;
-    }
-    if path.exists()
-        && let Err(error) = std::fs::remove_file(path)
-    {
-        log::warn!("failed to replace REST replay cache: {error}");
-        return;
-    }
-    if let Err(error) = std::fs::rename(temporary, path) {
+    let backup = path.with_extension("pb.bak");
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temporary)?;
+        std::io::Write::write_all(&mut file, &cache.encode_to_vec())?;
+        file.sync_all()?;
+        let had_existing = path.exists();
+        if had_existing {
+            let _ = std::fs::remove_file(&backup);
+            std::fs::rename(path, &backup)?;
+        }
+        if let Err(error) = std::fs::rename(&temporary, path) {
+            if had_existing {
+                let _ = std::fs::rename(&backup, path);
+            }
+            return Err(error);
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
         log::warn!("failed to install REST replay cache: {error}");
     }
 }
