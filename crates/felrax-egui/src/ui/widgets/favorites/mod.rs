@@ -200,18 +200,18 @@ pub enum FavoritesWidgetResult {
 }
 
 impl FavoritesWidget {
-    fn load_persisted_state(&mut self, ui: &Ui) {
+    fn load_session_state(&mut self, ui: &Ui) {
         if self.loaded {
             return;
         }
 
         self.items = ui.ctx().data_mut(|data| {
-            data.get_persisted(Id::new("smart_sidebar_items"))
+            data.get_temp(Id::new("smart_sidebar_items"))
                 .unwrap_or_default()
         });
         self.items.truncate(MAX_FAVORITES);
         self.settings = ui.ctx().data_mut(|data| {
-            data.get_persisted(Id::new("smart_sidebar_settings"))
+            data.get_temp(Id::new("smart_sidebar_settings"))
                 .unwrap_or_default()
         });
         self.loaded = true;
@@ -224,7 +224,7 @@ impl FavoritesWidget {
         panel_open: bool,
         selection_mode: bool,
     ) -> Option<FavoritesWidgetResult> {
-        self.load_persisted_state(ui);
+        self.load_session_state(ui);
         let margins = MapWidget::Favorites.margins(ui.ctx());
 
         let right_occlusion = if panel_open {
@@ -315,7 +315,7 @@ impl FavoritesWidget {
 
         if selection.item_added || selection.item_removed {
             ui.ctx().data_mut(|data| {
-                data.insert_persisted(Id::new("smart_sidebar_items"), self.items.clone());
+                data.insert_temp(Id::new("smart_sidebar_items"), self.items.clone());
             });
         }
 

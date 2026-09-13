@@ -57,6 +57,10 @@ internal class FelraxTransportBinding(
         }
 
         override fun replayStatus(active: Boolean, scanned: Long, total: Long) {
+            replayStatusWithServerTotal(active, scanned, total, total)
+        }
+
+        override fun replayStatusWithServerTotal(active: Boolean, scanned: Long, total: Long, serverTotal: Long) {
             check(this@FelraxTransportBinding.active.get()) {
                 "Felrax transport ${transport.id} is not active"
             }
@@ -65,7 +69,8 @@ internal class FelraxTransportBinding(
                 JSONObject()
                     .put("active", active)
                     .put("scanned", scanned)
-                    .put("total", total),
+                    .put("total", total)
+                    .put("serverTotal", serverTotal),
             )
         }
     }

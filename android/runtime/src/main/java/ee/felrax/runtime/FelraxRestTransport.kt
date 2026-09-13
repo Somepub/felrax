@@ -11,6 +11,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.io.File
+import java.io.FileOutputStream
 import java.util.LinkedHashMap
 import java.util.LinkedHashSet
 import java.util.concurrent.atomic.AtomicBoolean
@@ -150,7 +151,12 @@ class FelraxRestTransport(
                     retryAttempt = sleepRetry(retryAttempt)
                     continue
                 }
-                if (history) session?.replayStatus(true, scanned, page.getLong("highWatermark"))
+                if (history) session?.replayStatusWithServerTotal(
+                    true,
+                    scanned,
+                    page.getLong("highWatermark"),
+                    page.optLong("messageCount", 0L),
+                )
                 if (history && (!page.getBoolean("hasMore") || cursor >= page.getLong("highWatermark"))) {
                     history = false
                     discoverySnapshot.values().forEach { deliverInbound(it, FelraxIngressSource.HISTORY) }
@@ -162,7 +168,12 @@ class FelraxRestTransport(
                             .setDiscoverySchemaVersion(DISCOVERY_CACHE_SCHEMA_VERSION)
                             .build(),
                     )
-                    session?.replayStatus(false, scanned, page.getLong("highWatermark"))
+                    session?.replayStatusWithServerTotal(
+                        false,
+                        scanned,
+                        page.getLong("highWatermark"),
+                        page.optLong("messageCount", 0L),
+                    )
                     Log.i(
                         TAG,
                         "REST history sync complete cursor=$cursor scanned=$scanned discarded=$discardedHistory",
@@ -292,8 +303,13 @@ class FelraxRestTransport(
     }
 
     private fun loadReplayCache(): FelraxMessage.ReplayCache? = cacheFile
-        ?.takeIf { it.isFile }
-        ?.let { runCatching { FelraxMessage.ReplayCache.parseFrom(it.readBytes()) }.getOrNull() }
+        ?.let { file ->
+            sequenceOf(file, File(file.parentFile, "${file.name}.bak"))
+                .firstNotNullOfOrNull { candidate ->
+                    candidate.takeIf { it.isFile }
+                        ?.let { runCatching { FelraxMessage.ReplayCache.parseFrom(it.readBytes()) }.getOrNull() }
+                }
+        }
         ?.takeIf { it.discoverySchemaVersion == DISCOVERY_CACHE_SCHEMA_VERSION }
 
     private fun saveReplayCache(cache: FelraxMessage.ReplayCache) {
@@ -301,9 +317,20 @@ class FelraxRestTransport(
         runCatching {
             file.parentFile?.mkdirs()
             val temporary = File(file.parentFile, "${file.name}.tmp")
-            temporary.writeBytes(cache.toByteArray())
-            if (file.exists()) file.delete()
-            check(temporary.renameTo(file)) { "unable to install replay cache" }
+            FileOutputStream(temporary).use { output ->
+                output.write(cache.toByteArray())
+                output.fd.sync()
+            }
+            val backup = File(file.parentFile, "${file.name}.bak")
+            val hadExisting = file.exists()
+            if (hadExisting) {
+                if (backup.exists()) check(backup.delete()) { "unable to replace replay cache backup" }
+                check(file.renameTo(backup)) { "unable to backup replay cache" }
+            }
+            if (!temporary.renameTo(file)) {
+                if (hadExisting) backup.renameTo(file)
+                error("unable to install replay cache")
+            }
         }.onFailure { Log.w(TAG, "Unable to save REST replay cache", it) }
     }
 

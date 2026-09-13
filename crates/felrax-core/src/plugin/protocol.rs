@@ -121,8 +121,6 @@ pub enum PluginCommand {
     CreateGroupWithMembers {
         name: String,
         device_ids: Vec<String>,
-        #[serde(default)]
-        protocol: Option<GroupProtocol>,
     },
     InviteGroupMember {
         id: String,
@@ -149,8 +147,6 @@ pub enum PluginCommand {
     ListGroups,
     CreateGroup {
         name: String,
-        #[serde(default)]
-        protocol: Option<GroupProtocol>,
     },
     UpdateGroup {
         id: String,
@@ -232,6 +228,8 @@ pub enum PluginCommand {
         active: bool,
         scanned: u64,
         total: u64,
+        #[serde(default)]
+        server_total: u64,
     },
     Heartbeat,
     Disconnect,

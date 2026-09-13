@@ -10,7 +10,7 @@ pub mod discovery;
 pub mod presence;
 mod protocol;
 
-pub use protocol::{GroupProtocol, GroupProtocolConfig, SharedGroupKey, mls};
+pub use protocol::{GroupProtocol, SharedGroupKey, mls};
 
 pub type GroupId = u128;
 pub const UNSET: GroupId = 0;
@@ -132,7 +132,12 @@ fn initial_epoch() -> u64 {
 impl Group {
     #[cfg(test)]
     pub(crate) fn new(name: &str, identity: &Identity) -> Self {
-        Self::new_with_protocol(random_group_id(), name, identity, GroupProtocol::Mls)
+        Self::new_with_protocol(
+            random_group_id(),
+            name,
+            identity,
+            GroupProtocol::StaticGroupKey,
+        )
     }
 
     pub(crate) fn new_with_protocol(

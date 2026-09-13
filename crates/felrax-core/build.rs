@@ -11,10 +11,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let command_proto_file = proto_dir.join("felrax_command.proto");
     let group_proto_file = proto_dir.join("felrax_group.proto");
     let discovery_proto_file = proto_dir.join("felrax_discovery.proto");
+    let mut include_dirs = vec![proto_dir.clone()];
+    if cfg!(target_os = "linux") {
+        include_dirs.push(PathBuf::from("/usr/include"));
+    }
 
     prost_build::Config::new().compile_protos(
         &[proto_file.clone(), discovery_proto_file.clone()],
-        &[proto_dir.clone()],
+        &include_dirs,
     )?;
 
     println!("cargo:rerun-if-changed={}", proto_file.display());

@@ -29,8 +29,8 @@ pub use layers::LayerRegistry;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
 pub use raster::{
-    rasterize_phosphor_icon, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
-    rasterize_symbol_svg,
+    rasterize_phosphor_badge, rasterize_phosphor_icon, rasterize_symbol_rgba,
+    rasterize_symbol_rgba_contained, rasterize_symbol_svg,
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;

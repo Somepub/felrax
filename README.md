@@ -58,6 +58,8 @@ builds, stages, and runs it in the foreground. Use `felrax plugin --android` for
 the Android network plugin, or pass an explicit plugin ID such as
 `felrax plugin network --desktop`. Development plugins are enabled automatically.
 
+Run the built-in encrypted-envelope relay with `felrax server`. Native Felrax clients can add it from Plugins & Servers under the Servers tab. TAK endpoints remain under TAK Servers, and executable extensions remain under Plugins. See [server/README.md](server/README.md) for deployment configuration.
+
 ## Stress testing
 
 Run the deterministic headless checks with:

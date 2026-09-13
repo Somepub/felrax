@@ -9,9 +9,11 @@ use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{ApplicationContent, Envelope, TransportPayload, envelope::Body},
     group::{Group, GroupId, GroupMember, GroupProtocol, SharedGroupKey},
+    network::bus::PublishPolicy,
     profile::Identity,
 };
 use prost::Message as _;
+use sha2::{Digest, Sha256};
 
 use super::inbound::InboundProtocol;
 
@@ -23,6 +25,7 @@ trait StatelessProtocolHandler {
         shared_key: Option<&SharedGroupKey>,
         sequence: u64,
         content: &ApplicationContent,
+        policy: &PublishPolicy,
     ) -> anyhow::Result<Envelope>;
 
     fn decode(
@@ -46,9 +49,23 @@ impl StatelessProtocolHandler for SharedKeyHandler {
         shared_key: Option<&SharedGroupKey>,
         sequence: u64,
         content: &ApplicationContent,
+        policy: &PublishPolicy,
     ) -> anyhow::Result<Envelope> {
         let key = shared_key.ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
-        let payload = key.encrypt_signed(identity, group_id, sequence, &content.encode_to_vec())?;
+        let state_key = policy
+            .coalesce_key
+            .as_ref()
+            .map(|(_, label)| key.state_key(group_id, label))
+            .transpose()?;
+        let payload = key.encrypt_signed_with_state(
+            identity,
+            group_id,
+            sequence,
+            &content.encode_to_vec(),
+            state_key,
+            policy.expires_at,
+            policy.state_tombstone,
+        )?;
         Ok(EnvelopeBuilder::static_group(group_id, payload))
     }
 
@@ -90,7 +107,15 @@ impl StatelessProtocolHandler for TransportHandler {
         _shared_key: Option<&SharedGroupKey>,
         sequence: u64,
         content: &ApplicationContent,
+        policy: &PublishPolicy,
     ) -> anyhow::Result<Envelope> {
+        let state_key = policy.coalesce_key.as_ref().map(|(_, label)| {
+            let mut hash = Sha256::new();
+            hash.update(b"felrax-transport-state-key-v1");
+            hash.update(group_id.to_be_bytes());
+            hash.update(label);
+            hash.finalize().to_vec()
+        });
         Ok(EnvelopeBuilder::transport(
             group_id,
             TransportPayload {
@@ -98,6 +123,10 @@ impl StatelessProtocolHandler for TransportHandler {
                 sequence,
                 payload: content.encode_to_vec(),
                 signature: Vec::new(),
+                state_key: state_key.clone().unwrap_or_default(),
+                state_version: u64::from(state_key.is_some()) * sequence,
+                expires_at: policy.expires_at,
+                state_tombstone: policy.state_tombstone,
             },
         ))
     }
@@ -131,13 +160,15 @@ pub(super) fn encode_stateless_group_envelope(
     shared_key: Option<&SharedGroupKey>,
     sequence: u64,
     content: &ApplicationContent,
+    policy: &PublishPolicy,
 ) -> anyhow::Result<Envelope> {
+    anyhow::ensure!(protocol.is_available(), "group protocol is not compiled in");
     match protocol {
         GroupProtocol::StaticGroupKey => {
-            SharedKeyHandler.encode(identity, group_id, shared_key, sequence, content)
+            SharedKeyHandler.encode(identity, group_id, shared_key, sequence, content, policy)
         }
         GroupProtocol::TransportOnly => {
-            TransportHandler.encode(identity, group_id, shared_key, sequence, content)
+            TransportHandler.encode(identity, group_id, shared_key, sequence, content, policy)
         }
         GroupProtocol::Mls => anyhow::bail!("MLS messages must use the MLS encryption path"),
     }
@@ -189,6 +220,7 @@ mod tests {
             group.shared_key(),
             first.sequence,
             &first,
+            &PublishPolicy::default(),
         )
         .unwrap();
         let second_envelope = encode_stateless_group_envelope(
@@ -198,6 +230,7 @@ mod tests {
             group.shared_key(),
             second.sequence,
             &second,
+            &PublishPolicy::default(),
         )
         .unwrap();
         assert_eq!(
@@ -243,6 +276,7 @@ mod tests {
             None,
             content.sequence,
             &content,
+            &PublishPolicy::default(),
         )
         .unwrap();
         assert_eq!(

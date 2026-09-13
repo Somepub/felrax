@@ -24,9 +24,7 @@ pub use transport::{IngressSource, Transport, TransportContext, TransportError, 
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;
-const DEFAULT_ENDPOINT: &str = "http://212.227.39.208:8080";
-
-pub use felrax_desktop_sdk::{GroupProtocol, GroupProtocolConfig};
+pub use felrax_desktop_sdk::GroupProtocol;
 
 enum TransportSelection {
     Rest(String),
@@ -40,8 +38,7 @@ pub struct Builder {
     window_label: String,
     top_inset: f32,
     gps: bool,
-    default_protocol: Option<GroupProtocol>,
-    protocols: GroupProtocolConfig,
+    default_protocol: GroupProtocol,
     visible: bool,
     transport: TransportSelection,
     overlay_host_label: Option<String>,
@@ -55,10 +52,9 @@ impl Default for Builder {
             window_label: "main".to_owned(),
             top_inset: 0.0,
             gps: true,
-            default_protocol: None,
-            protocols: GroupProtocolConfig::default(),
+            default_protocol: GroupProtocol::StaticGroupKey,
             visible: true,
-            transport: TransportSelection::Rest(DEFAULT_ENDPOINT.to_owned()),
+            transport: TransportSelection::Disabled,
             overlay_host_label: None,
         }
     }
@@ -94,18 +90,8 @@ impl Builder {
         self
     }
 
-    pub fn group_protocol(mut self, protocol: GroupProtocol) -> Self {
-        self.default_protocol = Some(protocol);
-        self
-    }
-
-    pub fn default_protocol(mut self, protocol: Option<GroupProtocol>) -> Self {
+    pub fn default_protocol(mut self, protocol: GroupProtocol) -> Self {
         self.default_protocol = protocol;
-        self
-    }
-
-    pub fn group_protocols(mut self, protocols: GroupProtocolConfig) -> Self {
-        self.protocols = protocols;
         self
     }
 
@@ -160,7 +146,6 @@ impl Builder {
             namespace,
             self.gps,
             self.default_protocol,
-            self.protocols,
         )?);
 
         app.wry_plugin(EguiBuilder::new(app.handle().clone()));
@@ -233,8 +218,7 @@ impl FelraxRuntime {
         data_dir: PathBuf,
         namespace: String,
         gps: bool,
-        default_protocol: Option<GroupProtocol>,
-        protocols: GroupProtocolConfig,
+        default_protocol: GroupProtocol,
     ) -> Result<Self> {
         let sdk_version = unsafe { ffi::felrax_sdk_abi_version() };
         if sdk_version != SDK_ABI_VERSION {
@@ -249,12 +233,11 @@ impl FelraxRuntime {
         let data_dir = CString::new(data_dir.to_string_lossy().as_bytes())?;
         let namespace = CString::new(namespace)?;
         let raw = unsafe {
-            ffi::felrax_runtime_start_with_protocol_config(
+            ffi::felrax_runtime_start_with_protocol(
                 data_dir.as_ptr(),
                 namespace.as_ptr(),
                 gps,
-                default_protocol.map_or(-1, |protocol| protocol.code() as i32),
-                protocols.mask(),
+                default_protocol.code(),
             )
         };
         if raw.is_null() {

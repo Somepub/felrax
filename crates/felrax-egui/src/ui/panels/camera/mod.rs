@@ -10,7 +10,7 @@ use crate::ui::{
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Color32, ColorImage, Context, Id, RichText, Sense, TextureHandle, TextureOptions, Ui, vec2,
+    Color32, ColorImage, Context, Id, RichText, TextureHandle, TextureOptions, Ui, vec2,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -685,7 +685,7 @@ fn camera_group_available(group: &Group) -> bool {
 }
 
 fn stream_button(ui: &mut Ui, theme: UiTheme, label: &str, _color: Color32, enabled: bool) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 38.0));
     ComponentButtons::button(
         ui,
         rect,

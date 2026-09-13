@@ -64,6 +64,8 @@ impl ChatReceiver for MapController {
             return Ok(ControllerResult::unchanged());
         }
 
+        self.persist_chat_history();
+
         let render = self.renderer.write().render(
             map,
             &self.map_state,

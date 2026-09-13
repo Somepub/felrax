@@ -7,8 +7,8 @@ use felrax_core::{
         PluginResponseEnvelope,
     },
 };
-use felrax_network_engine::proto::message::{Envelope, envelope};
-use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
+use felrax_network_engine::proto::message::{Envelope, ReplayCache, envelope};
+use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
 use prost::Message as _;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -22,7 +22,7 @@ struct WasmNetworkSink {
 }
 
 impl RuntimeSink for WasmNetworkSink {
-    fn deliver(&self, envelope: Envelope, source: DeliverySource) {
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) -> bool {
         if !matches!(
             envelope.body.as_ref(),
             Some(
@@ -33,10 +33,10 @@ impl RuntimeSink for WasmNetworkSink {
                     | envelope::Body::Discovery(_)
             )
         ) {
-            return;
+            return false;
         }
         let Some(context) = try_get_platform_context() else {
-            return;
+            return false;
         };
         let ingress_source = match source {
             DeliverySource::Stream => NetworkIngressSource::Stream,
@@ -55,7 +55,7 @@ impl RuntimeSink for WasmNetworkSink {
         };
         let Ok(bytes) = serde_json::to_vec(&request) else {
             log::warn!("failed to encode network ingress request");
-            return;
+            return false;
         };
         let response = context.plugins.handle_json(&bytes);
         if let Ok(response) = serde_json::from_slice::<PluginResponseEnvelope>(&response) {
@@ -65,7 +65,9 @@ impl RuntimeSink for WasmNetworkSink {
                     response.error.map(|error| error.message)
                 );
             }
+            return response.ok;
         }
+        false
     }
 
     fn stream_connected(&self, generation: u64) {
@@ -74,6 +76,14 @@ impl RuntimeSink for WasmNetworkSink {
 
     fn stream_disconnected(&self, generation: u64) {
         log::warn!("network channel disconnected generation={generation}");
+    }
+
+    fn history_sync_complete(&self, _stats: HistorySyncStats, cache: ReplayCache) {
+        if let Some(context) = try_get_platform_context() {
+            context
+                .network
+                .stage_server_checkpoint(PLUGIN_ID.to_owned(), cache.encode_to_vec());
+        }
     }
 }
 
@@ -166,9 +176,12 @@ pub async fn start_network(transport: JsValue) -> Result<NetworkHandle, JsValue>
         )));
     }
 
+    let initial_cache = context
+        .replay_checkpoint(PLUGIN_ID)
+        .and_then(|bytes| ReplayCache::decode(bytes.as_slice()).ok());
     let sink: Arc<dyn RuntimeSink> = Arc::new(WasmNetworkSink { session_id });
 
-    let runtime = NetworkRuntime::start(transport, None, sink)
+    let runtime = NetworkRuntime::start_with_cache(transport, None, initial_cache, sink)
         .await
         .map_err(|error| js_error("failed to start wasm network runtime", error))?;
     runtime.host_available();

@@ -56,6 +56,7 @@ impl Identity {
         true
     }
 
+    #[cfg(feature = "mls")]
     pub(crate) fn owns_public_key(&self, public_key: &[u8; 32]) -> bool {
         self.signing_key().verifying_key().to_bytes() == *public_key
     }

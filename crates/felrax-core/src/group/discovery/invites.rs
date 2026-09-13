@@ -212,6 +212,13 @@ pub fn start_outbound_invite(request: NearbyInviteRequest) {
 }
 
 pub fn stage_inbound_invite(request: NearbyInviteRequest) {
+    if !request.protocol.is_available() {
+        log::warn!(
+            "Ignoring inbound {} invite: protocol is not compiled into this Felrax build",
+            request.protocol.label()
+        );
+        return;
+    }
     if request.verify() {
         let now = time::now_ts().seconds.max(0) as u64;
         let Some(service) = active_service() else {
@@ -224,7 +231,8 @@ pub fn stage_inbound_invite(request: NearbyInviteRequest) {
             return;
         }
         log::trace!(
-            "Staging inbound MLS invite group={} name=\"{}\" sender={}",
+            "Staging inbound {} invite group={} name=\"{}\" sender={}",
+            request.protocol.label(),
             group::display_group_id(request.group_id),
             request.group_name,
             request.sender_device_id
@@ -290,6 +298,10 @@ pub fn accept_invite(
     request: &NearbyInviteRequest,
 ) -> anyhow::Result<u128> {
     anyhow::ensure!(request.verify(), "nearby invite owner signature is invalid");
+    anyhow::ensure!(
+        request.protocol.is_available(),
+        "invited group protocol is not compiled in"
+    );
 
     let group_id = request.group_id;
 

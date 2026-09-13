@@ -26,6 +26,8 @@ const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
 pub struct RestTransport {
     server_url: String,
     client: reqwest::blocking::Client,
+    access_token: String,
+    subscription_token: String,
     active: AtomicBool,
     outbound_ids: Mutex<OutboundIds>,
     inbound_ids: Mutex<OutboundIds>,
@@ -81,6 +83,8 @@ impl OutboundIds {
 struct FetchPage {
     store_id: String,
     high_watermark: u64,
+    #[serde(default)]
+    message_count: u64,
     items: Vec<StoredEnvelope>,
     has_more: bool,
 }
@@ -116,12 +120,24 @@ impl RestTransport {
         Ok(Self {
             server_url,
             client,
+            access_token: String::new(),
+            subscription_token: String::new(),
             active: AtomicBool::new(false),
             outbound_ids: Mutex::new(OutboundIds::default()),
             inbound_ids: Mutex::new(OutboundIds::default()),
             generation: AtomicU64::new(0),
             replay_cache_path,
         })
+    }
+
+    pub fn with_subscription_token(mut self, token: impl Into<String>) -> Self {
+        self.subscription_token = token.into();
+        self
+    }
+
+    pub fn with_access_token(mut self, token: impl Into<String>) -> Self {
+        self.access_token = token.into();
+        self
     }
 
     fn receive_loop(self: Arc<Self>, session: DesktopTransportSession, generation: u64) {
@@ -139,6 +155,7 @@ impl RestTransport {
         let mut scanned = 0_u64;
         let mut cached_snapshot_delivered = false;
         let mut discovery_snapshot = DiscoverySnapshot::default();
+        let mut history_app_bytes = Vec::<Vec<u8>>::new();
         if let Some(cache) = cached {
             for envelope in cache.snapshot {
                 discovery_snapshot.push(envelope);
@@ -147,7 +164,7 @@ impl RestTransport {
         session.report_replay_status(true, 0, 0);
         while self.is_current(generation) {
             let route = if history { "v1/envelopes" } else { "v1/live" };
-            let response = self
+            let mut request = self
                 .client
                 .get(format!("{}/{route}", self.server_url))
                 .query(&[
@@ -155,7 +172,14 @@ impl RestTransport {
                     ("limit", "1000".to_owned()),
                     ("maxBytes", (256 * 1024).to_string()),
                     ("waitMs", "25000".to_owned()),
-                ])
+                ]);
+            if !self.subscription_token.is_empty() {
+                request = request.header("x-felrax-subscription", &self.subscription_token);
+            }
+            if !self.access_token.is_empty() {
+                request = request.header("authorization", format!("Bearer {}", self.access_token));
+            }
+            let response = request
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
                 .and_then(reqwest::blocking::Response::json::<FetchPage>);
@@ -182,6 +206,7 @@ impl RestTransport {
                 scanned = 0;
                 cached_snapshot_delivered = false;
                 discovery_snapshot = DiscoverySnapshot::default();
+                history_app_bytes.clear();
                 continue;
             }
             store_id = page.store_id;
@@ -212,15 +237,11 @@ impl RestTransport {
                     }
                     continue;
                 }
-                self.deliver_inbound(
-                    &session,
-                    &bytes,
-                    if history {
-                        NetworkIngressSource::History
-                    } else {
-                        NetworkIngressSource::Stream
-                    },
-                );
+                if history {
+                    history_app_bytes.push(bytes);
+                } else {
+                    self.deliver_inbound(&session, &bytes, NetworkIngressSource::Stream);
+                }
             }
             if history && page.has_more && cursor == cursor_before_page {
                 log::warn!("Felrax REST history page made no cursor progress at {cursor}");
@@ -228,7 +249,12 @@ impl RestTransport {
                 continue;
             }
             if history {
-                session.report_replay_status(true, scanned, page.high_watermark);
+                session.report_replay_status_with_server_total(
+                    true,
+                    scanned,
+                    page.high_watermark,
+                    page.message_count,
+                );
             }
             if history && (!page.has_more || cursor >= page.high_watermark) {
                 history = false;
@@ -239,6 +265,9 @@ impl RestTransport {
                         &envelope.encode_to_vec(),
                         NetworkIngressSource::History,
                     );
+                }
+                for bytes in history_app_bytes.drain(..) {
+                    self.deliver_inbound(&session, &bytes, NetworkIngressSource::History);
                 }
                 if let Some(path) = self.replay_cache_path.as_deref() {
                     save_replay_cache(
@@ -251,7 +280,12 @@ impl RestTransport {
                         },
                     );
                 }
-                session.report_replay_status(false, scanned, page.high_watermark);
+                session.report_replay_status_with_server_total(
+                    false,
+                    scanned,
+                    page.high_watermark,
+                    page.message_count,
+                );
                 log::info!("Felrax REST history sync complete cursor={cursor}");
             }
         }
@@ -328,11 +362,18 @@ impl DesktopTransport for RestTransport {
         let generation = self.generation.load(Ordering::SeqCst);
         let mut retry_attempt = 0_u32;
         while self.is_current(generation) {
-            match self
+            let mut request = self
                 .client
                 .post(format!("{}/v1/envelopes", self.server_url))
                 .header("content-type", "application/x-protobuf")
-                .body(bytes.to_vec())
+                .body(bytes.to_vec());
+            if !self.subscription_token.is_empty() {
+                request = request.header("x-felrax-subscription", &self.subscription_token);
+            }
+            if !self.access_token.is_empty() {
+                request = request.header("authorization", format!("Bearer {}", self.access_token));
+            }
+            match request
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
             {
@@ -480,7 +521,9 @@ fn hex_id(bytes: &[u8]) -> String {
 }
 
 fn load_replay_cache(path: &Path) -> Option<ReplayCache> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = std::fs::read(path)
+        .or_else(|_| std::fs::read(path.with_extension("pb.bak")))
+        .ok()?;
     let mut cache = ReplayCache::decode(bytes.as_slice()).ok()?;
     if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
         cache.snapshot.clear();
@@ -497,17 +540,26 @@ fn save_replay_cache(path: &Path, cache: &ReplayCache) {
         return;
     }
     let temporary = path.with_extension("tmp");
-    if let Err(error) = std::fs::write(&temporary, cache.encode_to_vec()) {
-        log::warn!("failed to write REST replay cache: {error}");
-        return;
-    }
-    if path.exists()
-        && let Err(error) = std::fs::remove_file(path)
-    {
-        log::warn!("failed to replace REST replay cache: {error}");
-        return;
-    }
-    if let Err(error) = std::fs::rename(temporary, path) {
+    let backup = path.with_extension("pb.bak");
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temporary)?;
+        std::io::Write::write_all(&mut file, &cache.encode_to_vec())?;
+        file.sync_all()?;
+        let had_existing = path.exists();
+        if had_existing {
+            let _ = std::fs::remove_file(&backup);
+            std::fs::rename(path, &backup)?;
+        }
+        if let Err(error) = std::fs::rename(&temporary, path) {
+            if had_existing {
+                let _ = std::fs::rename(&backup, path);
+            }
+            return Err(error);
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
         log::warn!("failed to install REST replay cache: {error}");
     }
 }

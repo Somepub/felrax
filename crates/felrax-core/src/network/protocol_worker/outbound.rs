@@ -73,6 +73,29 @@ impl GroupMessageProcessor {
         let started = Instant::now();
         let mut completed = Vec::new();
         let mut pli_completed = Vec::new();
+        messages.retain(|message| {
+            if message.protocol.is_available() {
+                return true;
+            }
+            metrics.failed.fetch_add(1, Ordering::Relaxed);
+            if let Some(publication) = &message.publication {
+                publication.update(
+                    message.group_id,
+                    PublishUpdateKind::Failed {
+                        reason: "group protocol is not compiled in".to_owned(),
+                    },
+                );
+            }
+            if message.is_pli {
+                pli_completed.push((message.group_id, false));
+            }
+            log::error!(
+                "Unable to publish {} group=\"{}\": protocol is not compiled in",
+                message.protocol.label(),
+                message.group_name
+            );
+            false
+        });
         for message in &mut messages {
             message.content.sequence = self.profile_store.next_sequence();
         }
@@ -90,6 +113,7 @@ impl GroupMessageProcessor {
                     group.shared_key(),
                     message.content.sequence,
                     &message.content,
+                    &message.policy,
                 )
             });
             match result {

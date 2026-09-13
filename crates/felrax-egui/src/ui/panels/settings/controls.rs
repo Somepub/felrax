@@ -11,8 +11,12 @@ pub(super) fn collapsible_card(
 ) {
     ComponentLayout::card(ui, theme, |ui| {
         let open = *open_sections & section != 0;
-        let (header, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+        let (_, header) = ui.allocate_space(vec2(ui.available_width(), 32.0));
+        let response = ui.interact(
+            header,
+            ui.id().with(("settings_section", section)),
+            Sense::click(),
+        );
 
         ComponentIcons::paint(
             ui,

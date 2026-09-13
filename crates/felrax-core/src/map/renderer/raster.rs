@@ -122,3 +122,16 @@ pub fn rasterize_phosphor_icon(
     );
     rasterize_symbol_svg(&svg, size, size, 1.0)
 }
+
+pub fn rasterize_phosphor_badge(name: &str, size_px: u32) -> Option<Arc<DecodedImage>> {
+    let glyph = Icon::from_name(name)?.as_str();
+    let size = size_px.max(1);
+    let stroke = (size as f32 * 0.055).clamp(1.5, 4.0);
+    let icon_size = (size as f32 * 0.72).max(8.0);
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><text x="{}" y="{}" text-anchor="middle" font-family="Phosphor" font-size="{icon_size}" fill="#ffffff" stroke="#2ae674" stroke-width="{stroke}" stroke-linejoin="round" paint-order="stroke fill">{glyph}</text></svg>"##,
+        size as f32 * 0.5,
+        size as f32 * 0.78,
+    );
+    rasterize_symbol_svg(&svg, size, size, 1.0)
+}

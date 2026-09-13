@@ -1,8 +1,8 @@
 use super::tokens::*;
 use super::{ComponentIcons, UiIcon, UiTheme};
 use eframe::egui::{
-    Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Rect, RichText, Sense, Stroke,
-    Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Align2, Color32, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense,
+    Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -183,13 +183,21 @@ impl ComponentRows {
         height: f32,
         active_border: bool,
     ) -> bool {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+        let response = ui.interact(
+            rect,
+            ui.id().with(Id::new(("toggle_card", label))),
+            Sense::click(),
+        );
         let enabled = *value;
         ui.painter().rect(
             rect,
             R8,
-            if enabled { theme.card_hover } else { theme.card },
+            if enabled {
+                theme.card_hover
+            } else {
+                theme.card
+            },
             Stroke::new(
                 SW,
                 if enabled && active_border {
@@ -214,14 +222,16 @@ impl ComponentRows {
             FontId::proportional(10.0),
             theme.text_muted,
         );
-        let switch_rect = Rect::from_center_size(
-            pos2(rect.right() - 28.0, rect.center().y),
-            vec2(42.0, 24.0),
-        );
+        let switch_rect =
+            Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
         ui.painter().rect(
             switch_rect,
             12.0,
-            if enabled { theme.accent_green } else { theme.input },
+            if enabled {
+                theme.accent_green
+            } else {
+                theme.input
+            },
             Stroke::new(
                 SW,
                 if enabled {

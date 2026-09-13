@@ -1,7 +1,6 @@
 use crate::ui_runtime::UiRuntime;
 use crate::{
     map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer},
-    storage::AppStorage,
     ui::format::short_object_id,
     ui::{
         components::ComponentIcons,
@@ -11,7 +10,7 @@ use crate::{
             MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
             PowerProfilerPanel, SettingsPanel, TileSwitch,
         },
-        state::{Panel, UiState, UiStateHandle},
+        state::{Panel, UiSessionState, UiState, UiStateHandle},
         toast::{Toast, ToastAction, Toasts},
         widgets::{
             Chat, FavoritesWidget, FavoritesWidgetResult, FpsCounter, GroupSendWidget, Info,
@@ -58,7 +57,6 @@ use crate::util::polling;
 #[cfg(not(target_arch = "wasm32"))]
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
-pub const STORAGE_KEY: &str = "FELRAX";
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 const PENDING_ONLINE_TILE_ID: &str = "tiles_pending_online";
 const PENDING_LOCAL_TILE_ID: &str = "tiles_pending_local";
@@ -82,7 +80,7 @@ fn process_memory_label() -> String {
 pub struct FelraxUi {
     pub(super) map_state: EguiMapState,
     pub(super) runtime: UiRuntime,
-    pub(super) storage: AppStorage,
+    pub(super) storage: UiSessionState,
     pub(super) menu_state: UiStateHandle,
     pub(super) tile_cache_dir: PathBuf,
     pub(super) base_tile: BaseTile,
@@ -145,15 +143,11 @@ impl FelraxUi {
         tile_cache_dir: PathBuf,
         menu_state: UiStateHandle,
     ) -> Self {
-        let storage = cc
-            .storage
-            .and_then(|storage| eframe::get_value(storage, STORAGE_KEY))
-            .unwrap_or_default();
         Self::new_with_context(
             map_state,
             runtime,
             &cc.egui_ctx,
-            storage,
+            UiSessionState::default(),
             tile_cache_dir,
             menu_state,
             false,
@@ -172,7 +166,7 @@ impl FelraxUi {
             map_state,
             runtime,
             egui_ctx,
-            AppStorage::default(),
+            UiSessionState::default(),
             tile_cache_dir,
             menu_state,
             false,
@@ -184,7 +178,7 @@ impl FelraxUi {
         mut map_state: EguiMapState,
         runtime: UiRuntime,
         egui_ctx: &egui::Context,
-        mut storage: AppStorage,
+        mut storage: UiSessionState,
         tile_cache_dir: PathBuf,
         menu_state: UiStateHandle,
         embedded_host: bool,
@@ -214,19 +208,19 @@ impl FelraxUi {
         };
         let has_profile_tile = saved_online_tile.is_some() || saved_local_tile.is_some();
 
-        let mut base_tile = saved_online_tile.unwrap_or(storage.active_base_tile);
+        let mut base_tile = saved_online_tile.unwrap_or(BaseTile::Osm);
         let persisted_active_local = egui_ctx.data_mut(|data| {
-            data.get_persisted::<Option<String>>(Id::new(ACTIVE_LOCAL_TILE_ID))
+            data.get_temp::<Option<String>>(Id::new(ACTIVE_LOCAL_TILE_ID))
                 .flatten()
         });
         let mut active_local_tile = if has_profile_tile {
             saved_local_tile
         } else {
-            storage.active_local_tile.clone().or(persisted_active_local)
+            persisted_active_local
         };
         let restored_local = active_local_tile.as_deref().and_then(|active_id| {
             egui_ctx.data_mut(|data| {
-                data.get_persisted::<Vec<LocalTileSource>>(Id::new(LOCAL_TILES_ID))
+                data.get_temp::<Vec<LocalTileSource>>(Id::new(LOCAL_TILES_ID))
                     .unwrap_or_default()
                     .into_iter()
                     .find(|source| source.id == active_id)
@@ -988,7 +982,7 @@ impl FelraxUi {
                     self.base_tile = tile;
                     self.active_local_tile = None;
                     ctx.data_mut(|data| {
-                        data.insert_persisted(Id::new(ACTIVE_LOCAL_TILE_ID), None::<String>);
+                        data.insert_temp(Id::new(ACTIVE_LOCAL_TILE_ID), None::<String>);
                     });
                     self.profile_store.edit(|profile| {
                         profile.settings.active_map_tile =
@@ -1007,10 +1001,7 @@ impl FelraxUi {
                 Ok(()) => {
                     self.active_local_tile = Some(source.id.clone());
                     ctx.data_mut(|data| {
-                        data.insert_persisted(
-                            Id::new(ACTIVE_LOCAL_TILE_ID),
-                            Some(source.id.clone()),
-                        );
+                        data.insert_temp(Id::new(ACTIVE_LOCAL_TILE_ID), Some(source.id.clone()));
                     });
                     self.profile_store.edit(|profile| {
                         profile.settings.active_map_tile =
@@ -1034,16 +1025,6 @@ impl FelraxUi {
         ) {
             log::error!("Failed to apply tile cache limit: {error}");
         }
-    }
-
-    pub fn get_storage(&self) -> &AppStorage {
-        &self.storage
-    }
-
-    pub fn sync_storage(&mut self) {
-        self.storage.settings_open_sections = self.settings.open_sections();
-        self.storage.active_base_tile = self.base_tile;
-        self.storage.active_local_tile = self.active_local_tile.clone();
     }
 }
 

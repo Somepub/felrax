@@ -40,9 +40,9 @@ const TOOLBAR: &[ToolbarItem] = &[
         label: "Map Tiles",
     },
     ToolbarItem {
-        panel: Panel::Plugins,
-        icon: UiIcon::Puzzle,
-        label: "Plugins & Servers",
+        panel: Panel::Servers,
+        icon: UiIcon::NetworkWeb,
+        label: "Servers",
     },
     ToolbarItem {
         panel: Panel::Groups,
@@ -57,6 +57,11 @@ const TOOLBAR: &[ToolbarItem] = &[
 ];
 
 const MORE_MENU: &[ToolbarItem] = &[
+    ToolbarItem {
+        panel: Panel::Plugins,
+        icon: UiIcon::Puzzle,
+        label: "Plugins",
+    },
     ToolbarItem {
         panel: Panel::NetworkMonitor,
         icon: UiIcon::Pulse,
@@ -239,12 +244,8 @@ impl MenuToolbar {
                             }
 
                             ui.add_space(metrics.gap);
-                            let more_rect = ui
-                                .allocate_exact_size(
-                                    vec2(metrics.button, metrics.button),
-                                    Sense::hover(),
-                                )
-                                .0;
+                            let more_rect =
+                                ui.allocate_space(vec2(metrics.button, metrics.button)).1;
                             let more_active = MORE_MENU
                                 .iter()
                                 .any(|item| active_panel == Some(item.panel));
@@ -279,10 +280,8 @@ impl MenuToolbar {
                                 .show(|ui| {
                                     ui.spacing_mut().item_spacing.y = 4.0;
                                     for item in MORE_MENU {
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            vec2(ui.available_width(), 38.0),
-                                            Sense::hover(),
-                                        );
+                                        let (_, rect) =
+                                            ui.allocate_space(vec2(ui.available_width(), 38.0));
                                         let active = active_panel == Some(item.panel);
                                         if ComponentButtons::button(
                                             ui,

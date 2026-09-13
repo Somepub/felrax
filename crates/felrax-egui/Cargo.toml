@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [features]
+default = []
+mls = ["felrax-core/mls"]
+transport-only = ["felrax-core/transport-only"]
 android-preview = ["felrax-core/android-preview"]
 dev-group = ["felrax-core/dev-group"]
 hotreload = ["dep:dioxus-devtools", "dep:subsecond"]

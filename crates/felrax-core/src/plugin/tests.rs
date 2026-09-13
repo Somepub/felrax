@@ -178,7 +178,6 @@ fn group_changes_produce_ordered_secret_free_events() {
         session_id: Some(session_id),
         command: PluginCommand::CreateGroup {
             name: "Alpha".to_owned(),
-            protocol: None,
         },
     });
     assert!(created.ok);
@@ -248,7 +247,6 @@ fn ungranted_capability_is_rejected() {
         session_id: Some(session_id),
         command: PluginCommand::CreateGroup {
             name: "Denied".to_owned(),
-            protocol: None,
         },
     });
     assert_eq!(response.error.unwrap().code, "capabilityDenied");
@@ -310,7 +308,6 @@ fn network_envelopes_bypass_ordinary_plugin_events() {
             session_id: Some(session_id),
             command: PluginCommand::CreateGroup {
                 name: "Alpha".to_owned(),
-                protocol: None,
             },
         })
         .ok

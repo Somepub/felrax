@@ -13,7 +13,7 @@ use wasm_bindgen::{JsCast, JsValue};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
 const FETCH_MAX_BYTES: u32 = 256 * 1024;
-const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
+const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 3;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
 pub struct HistorySync {
@@ -22,6 +22,16 @@ pub struct HistorySync {
     pub cache: ReplayCache,
     pub scanned: usize,
     pub total: u64,
+    pub server_total: u64,
+}
+
+pub struct HistoryBatchSync {
+    pub cached_delivered: u64,
+    pub replay_delivered: u64,
+    pub cache: ReplayCache,
+    pub scanned: usize,
+    pub total: u64,
+    pub server_total: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -121,6 +131,7 @@ where
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
             let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -149,10 +160,11 @@ where
                     .await?;
             }
             let snapshot = discovery_snapshot.into_vec();
-            replay.extend(history_discovery.into_vec());
+            let mut ordered_replay = history_discovery.into_vec();
+            ordered_replay.extend(replay);
             return Ok(HistorySync {
                 cached_replay,
-                replay,
+                replay: ordered_replay,
                 cache: ReplayCache {
                     store_id: page.store_id,
                     cursor: high_watermark,
@@ -161,6 +173,7 @@ where
                 },
                 scanned,
                 total,
+                server_total,
             });
         }
         log::info!("server store changed; rebuilding replay cache");
@@ -203,10 +216,11 @@ where
         }
     }
     let snapshot = discovery_snapshot.into_vec();
-    replay.extend(history_discovery.into_vec());
+    let mut ordered_replay = history_discovery.into_vec();
+    ordered_replay.extend(replay);
     Ok(HistorySync {
         cached_replay: Vec::new(),
-        replay,
+        replay: ordered_replay,
         cache: ReplayCache {
             store_id,
             cursor: high_watermark,
@@ -216,6 +230,138 @@ where
         scanned,
         total: high_watermark,
     })
+}
+
+pub async fn sync_history_streaming<F, P>(
+    transport: &TransportClient,
+    cached: Option<ReplayCache>,
+    mut on_progress: P,
+    mut on_batch: F,
+) -> Result<HistoryBatchSync>
+where
+    F: FnMut(Vec<Envelope>, bool) -> bool,
+    P: FnMut(usize, u64),
+{
+    if let Some(cache) = cached {
+        let cached_replay = compact_discovery(cache.snapshot.clone());
+        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
+        let first = transport.fetch_page(cache.cursor, 0, false).await?;
+        if first.store_id == cache.store_id {
+            let cached_delivered = cached_replay.len() as u64;
+            if !cached_replay.is_empty() && !on_batch(cached_replay, true) {
+                return Err(anyhow!("history delivery rejected cached replay"));
+            }
+            let mut replay_seen = HashSet::new();
+            let mut replay_delivered: u64 = 0;
+            let mut scanned = 0;
+            let mut after = cache.cursor;
+            let high_watermark = first.high_watermark;
+            let total = high_watermark.saturating_sub(cache.cursor);
+            let server_total = first.message_count;
+            let mut page = first;
+            loop {
+                scanned += page.items.len();
+                on_progress(scanned, total);
+                let mut batch = Vec::new();
+                for envelope in history_replay(&page) {
+                    if is_discovery(&envelope) {
+                        discovery_snapshot.push(envelope.clone());
+                    }
+                    if remember_replay(&mut replay_seen, &envelope) {
+                        batch.push(envelope);
+                    }
+                }
+                let delivered = batch.len() as u64;
+                if delivered > 0 && !on_batch(batch, false) {
+                    return Err(anyhow!("history delivery rejected replay batch"));
+                }
+                replay_delivered = replay_delivered.saturating_add(delivered);
+                let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+                if page.has_more && next_after == after {
+                    return Err(anyhow!(
+                        "history fetch made no cursor progress at {}",
+                        after
+                    ));
+                }
+                after = next_after;
+                if !page.has_more {
+                    return Ok(HistoryBatchSync {
+                        cached_delivered,
+                        replay_delivered,
+                        cache: ReplayCache {
+                            store_id: page.store_id,
+                            cursor: high_watermark,
+                            snapshot: discovery_snapshot.into_vec(),
+                            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                        },
+                        scanned,
+                        total,
+                        server_total,
+                    });
+                }
+                page = transport
+                    .fetch_page(after, high_watermark.saturating_add(1), false)
+                    .await?;
+            }
+        }
+        log::info!("server store changed; rebuilding replay cache");
+    }
+
+    let mut after = 0;
+    let mut scanned = 0;
+    let mut store_id = String::new();
+    let mut high_watermark = 0;
+    let mut server_total = 0;
+    let mut discovery_snapshot = DiscoverySnapshot::default();
+    let mut replay_seen = HashSet::new();
+    let mut replay_delivered: u64 = 0;
+    loop {
+        let page = transport.fetch_page(after, 0, false).await?;
+        if store_id.is_empty() {
+            store_id = page.store_id.clone();
+            high_watermark = page.high_watermark;
+            server_total = page.message_count;
+        }
+        scanned += page.items.len();
+        on_progress(scanned, high_watermark);
+        let mut batch = Vec::new();
+        for envelope in history_replay(&page) {
+            if is_discovery(&envelope) {
+                discovery_snapshot.push(envelope.clone());
+            }
+            if remember_replay(&mut replay_seen, &envelope) {
+                batch.push(envelope);
+            }
+        }
+        let delivered = batch.len() as u64;
+        if delivered > 0 && !on_batch(batch, false) {
+            return Err(anyhow!("history delivery rejected replay batch"));
+        }
+        replay_delivered = replay_delivered.saturating_add(delivered);
+        let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
+        if page.has_more && next_after == after {
+            return Err(anyhow!(
+                "history fetch made no cursor progress at {}",
+                after
+            ));
+        }
+        after = next_after;
+        if !page.has_more {
+            return Ok(HistoryBatchSync {
+                cached_delivered: 0,
+                replay_delivered,
+                cache: ReplayCache {
+                    store_id,
+                    cursor: high_watermark,
+                    snapshot: discovery_snapshot.into_vec(),
+                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                },
+                scanned,
+                total: high_watermark,
+                server_total,
+            });
+        }
+    }
 }
 
 pub async fn fetch_history_page(
@@ -247,6 +393,13 @@ fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
                 _ => false,
             })
     })
+}
+
+fn remember_replay(seen: &mut HashSet<Vec<u8>>, envelope: &Envelope) -> bool {
+    if envelope.transport_uid.is_empty() {
+        return true;
+    }
+    seen.insert(envelope.transport_uid.clone())
 }
 
 fn is_discovery(envelope: &Envelope) -> bool {
@@ -495,6 +648,10 @@ fn get_bytes(value: &JsValue, key: &str) -> Result<Vec<u8>> {
 fn parse_fetch_page(value: &JsValue) -> Result<FetchPage> {
     let store_id = get_string(value, "storeId")?;
     let high_watermark = get_u64(value, "highWatermark")?;
+    let message_count = get(value, "messageCount")
+        .ok()
+        .and_then(|value| value.as_f64())
+        .map_or(0, |value| value as u64);
     let has_more = get_bool(value, "hasMore")?;
     let items_value = get(value, "items")?;
     let items_array: Array = items_value
@@ -512,6 +669,7 @@ fn parse_fetch_page(value: &JsValue) -> Result<FetchPage> {
     Ok(FetchPage {
         store_id,
         high_watermark,
+        message_count,
         items,
         has_more,
     })

@@ -7,6 +7,7 @@ use aes_gcm::{
     aead::{Aead, Payload},
 };
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use hmac::{Hmac, Mac};
 use prost::Message;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,10 @@ impl SharedGroupKey {
             nonce: nonce.to_vec(),
             ciphertext,
             signature: Vec::new(),
+            state_key: Vec::new(),
+            state_version: 0,
+            expires_at: 0,
+            state_tombstone: false,
         })
     }
 
@@ -73,11 +78,37 @@ impl SharedGroupKey {
         sequence: u64,
         plaintext: &[u8],
     ) -> anyhow::Result<StaticGroupPayload> {
+        self.encrypt_signed_with_state(identity, group_id, sequence, plaintext, None, 0, false)
+    }
+
+    pub fn encrypt_signed_with_state(
+        &self,
+        identity: &Identity,
+        group_id: GroupId,
+        sequence: u64,
+        plaintext: &[u8],
+        state_key: Option<Vec<u8>>,
+        expires_at: u64,
+        state_tombstone: bool,
+    ) -> anyhow::Result<StaticGroupPayload> {
         let mut payload = self.encrypt(group_id, identity.device_id(), sequence, plaintext)?;
+        payload.state_key = state_key.unwrap_or_default();
+        payload.state_version = u64::from(!payload.state_key.is_empty()) * sequence;
+        payload.expires_at = expires_at;
+        payload.state_tombstone = state_tombstone;
         payload.signature = identity
             .sign_bytes(&signing_bytes(group_id, &payload))
             .to_vec();
         Ok(payload)
+    }
+
+    pub fn state_key(&self, group_id: GroupId, label: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.as_bytes())
+            .map_err(|_| anyhow::anyhow!("invalid state-key HMAC key"))?;
+        mac.update(b"felrax-state-key-v1");
+        mac.update(&group_id.to_be_bytes());
+        mac.update(label);
+        Ok(mac.finalize().into_bytes().to_vec())
     }
 
     pub fn decrypt(
@@ -249,6 +280,10 @@ fn signing_bytes(group_id: GroupId, payload: &StaticGroupPayload) -> Vec<u8> {
     bytes.extend_from_slice(&group_id.to_be_bytes());
     let mut unsigned = payload.clone();
     unsigned.signature.clear();
+    unsigned.state_key.clear();
+    unsigned.state_version = 0;
+    unsigned.expires_at = 0;
+    unsigned.state_tombstone = false;
     bytes.extend_from_slice(&unsigned.encode_to_vec());
     bytes
 }

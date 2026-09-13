@@ -3,9 +3,14 @@ use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
 use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness};
-use crate::network::{monitor::NetworkIngressSource, protocol_worker::GroupMessageWorkerResult};
+use crate::network::{
+    bus::InboundEnvelope, monitor::NetworkIngressSource, protocol_worker::GroupMessageWorkerResult,
+};
 use crate::time::now_ts;
-use crate::{dispatcher::DispatcherEvent, platform::PlatformRuntime};
+use crate::{
+    dispatcher::DispatcherEvent,
+    platform::{DeferredGroupEnvelope, PlatformRuntime},
+};
 use galileo::SharedMap;
 use std::collections::{HashMap, HashSet};
 use web_time::Duration;
@@ -44,6 +49,8 @@ const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(100);
 const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
+const DEFERRED_GROUP_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFERRED_GROUP_CAPACITY: usize = 4096;
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
@@ -52,15 +59,34 @@ pub(crate) fn process_runtime_once(
 ) {
     platform.context.plugins.maintain();
     platform.protocol_worker.pump();
-    let network_remaining = drain_network_into_dispatcher(platform);
-    let group_results_remaining = drain_group_results_into_dispatcher(platform);
     platform.dispatcher.poll_local_restore();
+    for (group_id, sender_uid, timestamp) in platform.dispatcher.take_local_restore_watermarks() {
+        platform
+            .cache_transient_watermarks
+            .entry((0, group_id, sender_uid))
+            .and_modify(|cached| *cached = (*cached).max(timestamp))
+            .or_insert(timestamp);
+    }
+    let network_remaining = drain_network_into_dispatcher(platform);
+    let mut group_results_remaining = drain_group_results_into_dispatcher(platform);
+    if platform.context.network.has_pending_server_checkpoints()
+        && !platform.context.network.has_inbound()
+    {
+        platform.protocol_worker.barrier();
+        group_results_remaining |= drain_group_results_into_dispatcher(platform);
+    }
     platform.dispatcher.flush_local_store();
-    platform.context.network.finish_replay_if_idle(
-        !platform.context.network.has_inbound()
-            && !platform.protocol_worker.has_results()
-            && !platform.dispatcher.has_queued(),
-    );
+    let replay_idle = !platform.context.network.has_inbound()
+        && !platform.protocol_worker.has_results()
+        && !platform.dispatcher.has_queued();
+    platform.context.network.finish_replay_if_idle(replay_idle);
+    if replay_idle && !platform.context.network.replay_status().active {
+        let checkpoints = platform.context.network.take_pending_server_checkpoints();
+        if !checkpoints.is_empty() {
+            platform.dispatcher.persist_replay_checkpoints(checkpoints);
+            platform.dispatcher.flush_local_store();
+        }
+    }
 
     let pli_maintenance_due = {
         let last = *shared.last_pli_maintenance.read();
@@ -110,18 +136,37 @@ pub(crate) fn process_runtime_once(
         let mut result = ControllerResult::unchanged();
         if has_local_restore {
             let restore_before = platform.dispatcher.local_restore_remaining();
+            let restore_total = platform.dispatcher.local_restore_total();
+            if restore_before == restore_total && restore_total > 0 {
+                platform
+                    .context
+                    .network
+                    .monitor()
+                    .record_cache_restore(restore_total);
+            }
             result.merge(platform.dispatcher.restore_local_page(
                 &mut *map_guard,
                 LOCAL_RESTORE_BUDGET,
                 MAP_LOCK_WORK_BUDGET,
             )?);
+            let monitor = platform.context.network.monitor();
+            for item in platform.dispatcher.take_local_restore_events() {
+                if item.kind == "pli" {
+                    for group_id in &item.groups {
+                        platform
+                            .cache_transient_watermarks
+                            .entry((0, *group_id, item.sender_uid.clone()))
+                            .and_modify(|timestamp| *timestamp = (*timestamp).max(item.updated_at))
+                            .or_insert(item.updated_at);
+                    }
+                }
+                monitor.record_cache_restore_item(&item);
+            }
             let restored =
                 restore_before.saturating_sub(platform.dispatcher.local_restore_remaining());
-            platform
-                .context
-                .network
-                .monitor()
-                .record_cache_restore(restored);
+            if restored > 0 && platform.dispatcher.local_restore_remaining() == 0 {
+                monitor.complete_cache_restore(restore_total);
+            }
         }
         if has_queued {
             result.merge(platform.dispatcher.process_queued(
@@ -225,8 +270,26 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         .collect::<HashSet<_>>();
     drop(profile);
 
-    for _ in 0..NETWORK_DRAIN_BUDGET {
-        let Some(inbound) = platform.context.network.try_recv_inbound() else {
+    for iteration in 0..NETWORK_DRAIN_BUDGET {
+        let mut deferred = || {
+            platform
+                .deferred_groups
+                .pop_front()
+                .map(|deferred| (deferred.inbound, deferred.first_seen))
+        };
+        let network = || {
+            platform
+                .context
+                .network
+                .try_recv_inbound()
+                .map(|inbound| (inbound, web_time::Instant::now()))
+        };
+        let next = if iteration % 2 == 0 {
+            deferred().or_else(network)
+        } else {
+            network().or_else(deferred)
+        };
+        let Some((inbound, first_seen)) = next else {
             break;
         };
         let env = inbound.envelope;
@@ -236,14 +299,43 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             Some(Body::Mls(_)) | Some(Body::StaticGroup(_)) | Some(Body::Transport(_))
         ) && !should_accept_group_envelope(&env, &known_groups, &receive_groups)
         {
+            if first_seen.elapsed() < DEFERRED_GROUP_TIMEOUT {
+                if platform.deferred_groups.len() < DEFERRED_GROUP_CAPACITY {
+                    platform.deferred_groups.push_back(DeferredGroupEnvelope {
+                        inbound: InboundEnvelope {
+                            envelope: env,
+                            source,
+                        },
+                        first_seen,
+                    });
+                    continue;
+                }
+                platform
+                    .context
+                    .network
+                    .note_server_history_filtered(&env.transport_uid, "deferred-queue-full");
+                platform
+                    .context
+                    .network
+                    .monitor()
+                    .mark_discarded(&env.transport_uid, "deferred-queue-full");
+                continue;
+            }
+            platform
+                .context
+                .network
+                .note_server_history_filtered(&env.transport_uid, "unknown-or-disabled-group");
             platform
                 .context
                 .network
                 .monitor()
                 .mark_discarded(&env.transport_uid, "unknown-or-disabled-group");
-            log::trace!(
-                "Runtime dropped group message={} before dispatch reason=unknown-or-disabled-group",
-                short_binary_id(&env.transport_uid)
+            log::debug!(
+                "Runtime dropped group message={} group={} source={} reason=unknown-or-disabled-group timeout={}s",
+                short_binary_id(&env.transport_uid),
+                short_binary_id(&env.group_id),
+                source.wire_name(),
+                DEFERRED_GROUP_TIMEOUT.as_secs(),
             );
             continue;
         }
@@ -260,8 +352,17 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             if !platform
                 .protocol_worker
                 .handle()
-                .submit_inbound(env, source)
+                .submit_inbound(env.clone(), source.clone())
             {
+                if platform.deferred_groups.len() < DEFERRED_GROUP_CAPACITY {
+                    platform.deferred_groups.push_back(DeferredGroupEnvelope {
+                        inbound: InboundEnvelope {
+                            envelope: env,
+                            source,
+                        },
+                        first_seen,
+                    });
+                }
                 log::error!("Runtime failed to queue inbound group message");
             }
             continue;
@@ -304,23 +405,35 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         else {
             continue;
         };
-        if application.source == NetworkIngressSource::History
-            && application
-                .content
-                .command
-                .as_ref()
-                .and_then(|command| command.cmd.as_ref())
-                .is_some_and(|command| match command {
-                    Cmd::UpdatePli(update) => update.location.as_ref().is_none_or(|location| {
-                        PliFreshness::at(location.ts, now_ts().seconds.max(0) as u64)
-                            == PliFreshness::Expired
-                    }),
-                    _ => false,
-                })
-        {
-            results[index] = None;
-            coalesced += 1;
-            continue;
+        let expired_pli = application
+            .content
+            .command
+            .as_ref()
+            .and_then(|command| command.cmd.as_ref())
+            .is_some_and(|command| match command {
+                Cmd::UpdatePli(update) => update.location.as_ref().is_none_or(|location| {
+                    PliFreshness::at(location.ts, now_ts().seconds.max(0) as u64)
+                        == PliFreshness::Expired
+                }),
+                _ => false,
+            });
+        if expired_pli {
+            if application.source == NetworkIngressSource::History {
+                platform.context.network.note_server_history_filtered(
+                    &application.envelope.transport_uid,
+                    "expired-pli",
+                );
+            }
+            platform
+                .context
+                .network
+                .monitor()
+                .mark_discarded(&application.envelope.transport_uid, "expired-pli");
+            if application.source == NetworkIngressSource::History {
+                results[index] = None;
+                coalesced += 1;
+                continue;
+            }
         }
         let key = application
             .content
@@ -347,24 +460,68 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         let Some(key) = key else {
             continue;
         };
+        let result_timestamp = results[index]
+            .as_ref()
+            .map(transient_timestamp)
+            .unwrap_or_default();
+        if application.source == NetworkIngressSource::History
+            && key.0 == 0
+            && platform
+                .cache_transient_watermarks
+                .get(&key)
+                .is_some_and(|cached_timestamp| result_timestamp <= *cached_timestamp)
+        {
+            if let Some(dropped) = results[index].take() {
+                mark_superseded_history(platform, &dropped);
+            }
+            coalesced += 1;
+            continue;
+        }
         if history_active {
-            if let Some(result) = results[index].take()
-                && platform.history_transients.insert(key, result).is_some()
-            {
-                coalesced += 1;
+            if let Some(result) = results[index].take() {
+                let (was_coalesced, dropped) =
+                    retain_latest_transient(&mut platform.history_transients, key, result);
+                if let Some(dropped) = dropped {
+                    mark_superseded_history(platform, &dropped);
+                }
+                if was_coalesced {
+                    coalesced += 1;
+                }
             }
             continue;
         }
         if backlog {
-            if let Some(result) = results[index].take()
-                && platform.pending_transients.insert(key, result).is_some()
-            {
-                coalesced += 1;
+            if let Some(result) = results[index].take() {
+                let (was_coalesced, dropped) =
+                    retain_latest_transient(&mut platform.pending_transients, key, result);
+                if let Some(dropped) = dropped {
+                    mark_superseded_history(platform, &dropped);
+                }
+                if was_coalesced {
+                    coalesced += 1;
+                }
             }
             continue;
         }
-        if let Some(previous) = latest_transient.insert(key, index) {
-            results[previous] = None;
+        if let Some(previous) = latest_transient.insert(key.clone(), index) {
+            let previous_rank = results[previous]
+                .as_ref()
+                .map(transient_rank)
+                .unwrap_or_default();
+            let current_rank = results[index]
+                .as_ref()
+                .map(transient_rank)
+                .unwrap_or_default();
+            let dropped = if current_rank >= previous_rank {
+                results[previous].take()
+            } else {
+                let dropped = results[index].take();
+                latest_transient.insert(key.clone(), previous);
+                dropped
+            };
+            if let Some(dropped) = dropped {
+                mark_superseded_history(platform, &dropped);
+            }
             coalesced += 1;
         }
     }
@@ -376,18 +533,14 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         for key in latest_transient.keys() {
             platform.pending_transients.remove(key);
         }
-        results.extend(
-            platform
-                .history_transients
-                .drain()
-                .map(|(_, result)| Some(result)),
-        );
-        results.extend(
-            platform
-                .pending_transients
-                .drain()
-                .map(|(_, result)| Some(result)),
-        );
+        let mut deferred = platform
+            .history_transients
+            .drain()
+            .chain(platform.pending_transients.drain())
+            .map(|(_, result)| result)
+            .collect::<Vec<_>>();
+        deferred.sort_by_key(transient_timestamp);
+        results.extend(deferred.into_iter().map(Some));
     }
 
     for result in results.into_iter().flatten() {
@@ -408,6 +561,86 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         }
     }
     platform.protocol_worker.has_results()
+}
+
+fn transient_timestamp(result: &GroupMessageWorkerResult) -> u64 {
+    let GroupMessageWorkerResult::Application(application) = result else {
+        return 0;
+    };
+    application
+        .content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+        .and_then(|command| match command {
+            Cmd::UpdatePli(update) => update.location.as_ref().map(|location| location.ts),
+            _ => None,
+        })
+        .unwrap_or(application.content.sent_at)
+}
+
+fn transient_rank(result: &GroupMessageWorkerResult) -> (u64, u64, u64) {
+    let GroupMessageWorkerResult::Application(application) = result else {
+        return (0, 0, 0);
+    };
+    let fix_timestamp = transient_timestamp(result);
+    (
+        fix_timestamp,
+        application.content.sent_at,
+        application.content.sequence,
+    )
+}
+
+fn retain_latest_transient(
+    transients: &mut HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
+    key: (u8, GroupId, String),
+    result: GroupMessageWorkerResult,
+) -> (bool, Option<GroupMessageWorkerResult>) {
+    use std::collections::hash_map::Entry;
+
+    match transients.entry(key) {
+        Entry::Vacant(entry) => {
+            entry.insert(result);
+            (false, None)
+        }
+        Entry::Occupied(mut entry) => {
+            if transient_rank(&result) >= transient_rank(entry.get()) {
+                let previous = entry.insert(result);
+                (true, Some(previous))
+            } else {
+                (true, Some(result))
+            }
+        }
+    }
+}
+
+fn mark_superseded_history(platform: &PlatformRuntime, result: &GroupMessageWorkerResult) {
+    let GroupMessageWorkerResult::Application(application) = result else {
+        return;
+    };
+    if application.source != NetworkIngressSource::History {
+        return;
+    }
+    let reason = match application
+        .content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    {
+        Some(Cmd::UpdatePli(_)) => "superseded-pli",
+        Some(Cmd::UpdateFeature(_)) | Some(Cmd::MoveFeature(_)) => "superseded-feature",
+        Some(Cmd::UpdateStream(_)) => "superseded-stream",
+        _ => "superseded-transient",
+    };
+    platform
+        .context
+        .network
+        .note_server_history_filtered(&application.envelope.transport_uid, reason);
+    platform
+        .context
+        .network
+        .monitor()
+        .mark_discarded(&application.envelope.transport_uid, reason);
 }
 
 fn should_accept_group_envelope(

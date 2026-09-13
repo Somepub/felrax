@@ -38,7 +38,8 @@ android {
 }
 
 dependencies {
-    implementation("ee.felrax:felrax-android-plugin-api:1.0.0")
+    val felraxVersion = providers.environmentVariable("FELRAX_VERSION").orElse("0.1.0-beta1")
+    implementation("ee.felrax:felrax-android-plugin-api:${felraxVersion.get()}")
 
     implementation("com.google.protobuf:protobuf-javalite:4.33.4")
 }
