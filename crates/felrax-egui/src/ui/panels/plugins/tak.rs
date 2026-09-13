@@ -402,6 +402,7 @@ pub(super) fn plugins_servers_tabs(
     felrax_server_count: usize,
     server_count: usize,
     plugin_count: usize,
+    show_plugins: bool,
 ) {
     Frame::new()
         .fill(theme.secondary.gamma_multiply(0.55))
@@ -409,7 +410,8 @@ pub(super) fn plugins_servers_tabs(
         .corner_radius(R8)
         .inner_margin(Margin::same(4))
         .show(ui, |ui| {
-            let width = ((ui.available_width() - S8) / 3.0).max(1.0);
+            let columns = if show_plugins { 3.0 } else { 2.0 };
+            let width = ((ui.available_width() - S8) / columns).max(1.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = S4;
                 let (_, felrax_rect) = ui.allocate_space(vec2(width, 32.0));
@@ -446,22 +448,24 @@ pub(super) fn plugins_servers_tabs(
                 ) {
                     selected.set(PluginsPanelTab::TakServers);
                 }
-                let (_, plugins_rect) = ui.allocate_space(vec2(width, 32.0));
-                if ComponentButtons::button(
-                    ui,
-                    plugins_rect,
-                    theme,
-                    &format!("Plugins  {plugin_count}"),
-                    Id::new("plugins_servers_tab_plugins"),
-                    if selected.get() == PluginsPanelTab::Plugins {
-                        ButtonVariant::Accent
-                    } else {
-                        ButtonVariant::Ghost
-                    },
-                    ButtonContent::IconLeading(UiIcon::Puzzle),
-                    true,
-                ) {
-                    selected.set(PluginsPanelTab::Plugins);
+                if show_plugins {
+                    let (_, plugins_rect) = ui.allocate_space(vec2(width, 32.0));
+                    if ComponentButtons::button(
+                        ui,
+                        plugins_rect,
+                        theme,
+                        &format!("Plugins  {plugin_count}"),
+                        Id::new("plugins_servers_tab_plugins"),
+                        if selected.get() == PluginsPanelTab::Plugins {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonContent::IconLeading(UiIcon::Puzzle),
+                        true,
+                    ) {
+                        selected.set(PluginsPanelTab::Plugins);
+                    }
                 }
             });
         });

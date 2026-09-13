@@ -90,16 +90,6 @@ impl PluginsPanel {
                     "Optional bearer token",
                 );
                 ui.add_space(S10);
-                field_label(ui, theme, "Subscription token");
-                ComponentInputs::password_input(
-                    ui,
-                    input_theme,
-                    "felrax_server_subscription_token",
-                    &mut self.felrax_server_subscription_token,
-                    InputWidth::Fill,
-                    "Optional public-server group token",
-                );
-                ui.add_space(S10);
                 let valid = !self.felrax_server_name.trim().is_empty()
                     && valid_endpoint(&self.felrax_server_endpoint);
                 if full_width_button(
@@ -185,16 +175,6 @@ impl PluginsPanel {
                     &mut self.edit_felrax_server_token,
                     InputWidth::Fill,
                     "Optional bearer token",
-                );
-                ui.add_space(S10);
-                field_label(ui, theme, "Subscription token");
-                ComponentInputs::password_input(
-                    ui,
-                    input_theme,
-                    "felrax_edit_server_subscription_token",
-                    &mut self.edit_felrax_server_subscription_token,
-                    InputWidth::Fill,
-                    "Optional public-server group token",
                 );
                 ui.add_space(S10);
                 ui.horizontal(|ui| {

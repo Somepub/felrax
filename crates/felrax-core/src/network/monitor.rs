@@ -259,19 +259,30 @@ impl NetworkMonitor {
             return false;
         };
         let mut event = (*state.events[slot]).clone();
-        if matches!(&event.status, NetworkEventStatus::Discarded { .. }) {
-            return false;
-        }
+        let was_discarded = matches!(event.status, NetworkEventStatus::Discarded { .. });
         let reason = reason.into();
+        if let NetworkEventStatus::Discarded { reason: previous } = &event.status {
+            let can_refine = previous == "self-echo"
+                && (reason == "superseded-pli" || reason == "superseded-transient");
+            if !can_refine {
+                return false;
+            }
+        }
         event.status = NetworkEventStatus::Discarded {
             reason: reason.clone(),
         };
-        event.protobuf_detail = format!("{}\n\nDiscarded: {reason}", event.protobuf_detail);
-        state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
-        state.totals.discarded_bytes = state
-            .totals
-            .discarded_bytes
-            .saturating_add(event.envelope_bytes as u64);
+        if let Some((detail, _)) = event.protobuf_detail.split_once("\n\nDiscarded:") {
+            event.protobuf_detail = format!("{detail}\n\nDiscarded: {reason}");
+        } else {
+            event.protobuf_detail = format!("{}\n\nDiscarded: {reason}", event.protobuf_detail);
+        }
+        if !was_discarded {
+            state.totals.discarded_count = state.totals.discarded_count.saturating_add(1);
+            state.totals.discarded_bytes = state
+                .totals
+                .discarded_bytes
+                .saturating_add(event.envelope_bytes as u64);
+        }
         state.events[slot] = Arc::new(event);
         true
     }

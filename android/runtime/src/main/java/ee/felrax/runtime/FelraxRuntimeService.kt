@@ -321,10 +321,13 @@ class FelraxRuntimeService : Service() {
 
     private fun requestExit() {
         if (!exitRequested.compareAndSet(false, true)) return
+        Log.i(TAG, "Runtime shutdown queued pid=${android.os.Process.myPid()}")
         runtimeExecutor.execute {
+            Log.i(TAG, "Runtime shutdown starting pid=${android.os.Process.myPid()}")
             stopRuntime()
             runCatching { PluginDiscovery.shutdown(applicationContext) }
                 .onFailure { Log.w(TAG, "Unable to stop plugin discovery", it) }
+            Log.i(TAG, "Runtime shutdown complete pid=${android.os.Process.myPid()}")
             val terminateProcess = killProcessOnExit
             lifecycleHandler.post {
                 stopSelf()
