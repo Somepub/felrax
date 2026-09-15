@@ -8,7 +8,7 @@ plugins {
 
 android {
     namespace = "ee.felrax.android.camera"
-    compileSdk = 36
+    compileSdk = 35
 
     defaultConfig {
         minSdk = 24

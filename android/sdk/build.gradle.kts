@@ -13,7 +13,7 @@ val protoSrcDir = project.rootDir.resolve("../proto")
 
 android {
     namespace = "ee.felrax.sdk"
-    compileSdk = 34
+    compileSdk = 35
 
 
     defaultConfig {
