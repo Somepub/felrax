@@ -9,7 +9,7 @@ plugins {
 android {
     namespace = "ee.felrax.rust.ime.glue"
 
-    compileSdk = 36
+    compileSdk = 35
 
     defaultConfig {
         minSdk = 24
