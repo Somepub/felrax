@@ -119,7 +119,7 @@ impl Groups {
     pub fn active_send_groups(&self) -> Vec<GroupId> {
         self.entries
             .values()
-            .filter(|g| g.enabled && g.send)
+            .filter(|g| g.enabled)
             .map(|g| g.id)
             .collect()
     }
@@ -127,7 +127,7 @@ impl Groups {
     pub fn active_receive_groups(&self) -> Vec<GroupId> {
         self.entries
             .values()
-            .filter(|g| g.enabled && g.receive)
+            .filter(|g| g.enabled)
             .map(|g| g.id)
             .collect()
     }
@@ -135,13 +135,13 @@ impl Groups {
     pub fn auto_send_group(&self) -> Option<&Group> {
         self.entries
             .values()
-            .find(|group| group.enabled && group.send && group.auto_send)
+            .find(|group| group.enabled && group.auto_send)
     }
 
     pub fn active_location_groups(&self) -> Vec<&Group> {
         self.entries
             .values()
-            .filter(|group| group.enabled && group.send && group.location_send)
+            .filter(|group| group.enabled && group.location_send)
             .collect()
     }
 
@@ -160,13 +160,13 @@ impl Groups {
     pub fn send_group(&self, group_id: GroupId) -> Option<&Group> {
         self.entries
             .values()
-            .find(|group| group.id == group_id && group.enabled && group.send)
+            .find(|group| group.id == group_id && group.enabled)
     }
 
     pub fn receive_group(&self, group_id: GroupId) -> Option<&Group> {
         self.entries
             .values()
-            .find(|group| group.id == group_id && group.enabled && group.receive)
+            .find(|group| group.id == group_id && group.enabled)
     }
 }
 
@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn sending_requires_tx_and_an_enabled_group() {
+    fn sending_requires_an_enabled_group() {
         let mut groups = Groups::default();
         let mut identity = Identity::generate();
         let alpha = groups.add("Alpha", &mut identity).unwrap();
@@ -224,8 +224,6 @@ mod tests {
 
         assert!(groups.send_group(alpha).is_none());
         groups.entries.get_mut("Alpha").unwrap().enabled = true;
-        assert!(groups.send_group(alpha).is_none());
-        groups.entries.get_mut("Alpha").unwrap().send = true;
         assert_eq!(groups.send_group(alpha).map(|group| group.id), Some(alpha));
     }
 

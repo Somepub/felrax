@@ -72,9 +72,13 @@ impl GroupProtocol {
 
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Mls => "Ordered ratcheting group encryption",
-            Self::StaticGroupKey => "Per-packet AES-128-GCM with one shared group key",
-            Self::TransportOnly => "No Felrax group encryption; transport handles security",
+            Self::Mls => "Forward-secure encryption for reliable, ordered networks",
+            Self::StaticGroupKey => {
+                "Independent AES-GCM packets for unreliable or out-of-order networks"
+            }
+            Self::TransportOnly => {
+                "No Felrax encryption; use only when the transport already provides security"
+            }
         }
     }
 

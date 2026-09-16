@@ -25,12 +25,6 @@ impl SettingsPanel {
             UiIcon::Radio,
             "DEVICE",
             |ui| {
-                ui.label(
-                    RichText::new("Set a callsign that teammates can recognize. This device identity is generated locally and is used for group membership and signing.")
-                        .size(FS)
-                        .color(theme.text_muted),
-                );
-                ui.add_space(S8);
                 ui.label(RichText::new("Callsign").size(FS).color(theme.text_muted));
 
                 ui.add_space(S6);
@@ -430,17 +424,12 @@ impl SettingsPanel {
                     });
                 }
                 ui.add_space(S4);
-                let smart_response = ui.checkbox(
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Smart movement suppression",
+                    "Suppress unchanged positions until the maximum silence period",
                     &mut profile.settings.location_smart_movement,
-                    RichText::new("Smart movement suppression").size(FS),
-                );
-                if smart_response.changed() {
-                    changed = true;
-                }
-                ui.label(
-                    RichText::new("Suppress unchanged positions until the maximum silence period")
-                        .size(10.0)
-                        .color(theme.text_muted),
                 );
             },
         );
@@ -573,7 +562,42 @@ impl SettingsPanel {
                 }
 
                 ui.add_space(S4);
-                changed |= tile_cache_limit_card(ui, theme, &mut profile.settings.tile_cache_limit);
+                ui.label(
+                    RichText::new("Tile cache")
+                        .size(FS)
+                        .strong()
+                        .color(theme.text),
+                );
+                ui.add_space(S6);
+                let cache_width = ((ui.available_width() - S8) / 2.0).max(120.0);
+                for row in TileCacheLimit::ALL.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = S8;
+                        for limit in row {
+                            let description = match limit {
+                                TileCacheLimit::Unlimited => "No storage limit",
+                                TileCacheLimit::Mb256 => "Small device cache",
+                                TileCacheLimit::Mb500 => "Balanced offline cache",
+                                TileCacheLimit::Gb1 => "Large offline cache",
+                            };
+                            if location_option_card(
+                                ui,
+                                theme,
+                                cache_width,
+                                profile.settings.tile_cache_limit == *limit,
+                                true,
+                                limit.label(),
+                                description,
+                                "CACHE",
+                            ) && profile.settings.tile_cache_limit != *limit
+                            {
+                                profile.settings.tile_cache_limit = *limit;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.add_space(S8);
+                }
             },
         );
 
@@ -591,34 +615,32 @@ impl SettingsPanel {
                 |ui| {
                     let before = profile.settings.screen_orientation;
 
-                    ComponentInputs::select_row(ui, theme, "Orientation", |ui| {
-                        ComponentInputs::combo(
-                            ui,
-                            "settings.orientation",
-                            profile.settings.screen_orientation.label(),
-                            InputWidth::Exact(180.0),
-                            theme,
-                            |ui| {
-                                ui.selectable_value(
-                                    &mut profile.settings.screen_orientation,
-                                    ScreenOrientation::Auto,
-                                    ScreenOrientation::Auto.label(),
-                                );
-
-                                ui.selectable_value(
-                                    &mut profile.settings.screen_orientation,
-                                    ScreenOrientation::Landscape,
-                                    ScreenOrientation::Landscape.label(),
-                                );
-
-                                ui.selectable_value(
-                                    &mut profile.settings.screen_orientation,
-                                    ScreenOrientation::Portrait,
-                                    ScreenOrientation::Portrait.label(),
-                                );
-                            },
-                        );
-                    });
+                    let orientations = [
+                        (ScreenOrientation::Auto, "Follow device rotation", "AUTO"),
+                        (ScreenOrientation::Landscape, "Keep the map wide", "WIDE"),
+                        (ScreenOrientation::Portrait, "Keep the map upright", "TALL"),
+                    ];
+                    let width = ((ui.available_width() - S8) / 2.0).max(120.0);
+                    for row in orientations.chunks(2) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = S8;
+                            for (orientation, description, badge) in row {
+                                if location_option_card(
+                                    ui,
+                                    theme,
+                                    width,
+                                    profile.settings.screen_orientation == *orientation,
+                                    true,
+                                    orientation.label(),
+                                    description,
+                                    badge,
+                                ) {
+                                    profile.settings.screen_orientation = *orientation;
+                                }
+                            }
+                        });
+                        ui.add_space(S8);
+                    }
 
                     if profile.settings.screen_orientation != before {
                         changed = true;
@@ -638,22 +660,6 @@ impl SettingsPanel {
             UiIcon::Local,
             "LOCAL STORAGE",
             |ui| {
-                ui.label(
-                RichText::new(
-                    "Profile, identity secrets, group keys, and the materialized map snapshot are encrypted at rest. Server replay progress is stored separately. Device or OS keyring loss can make protected data unrecoverable.",
-                )
-                .size(FS)
-                .color(theme.text_muted),
-            );
-                ui.add_space(S12);
-
-                ui.label(
-                    RichText::new("Retention: monitor history and replay data are bounded. The map snapshot preserves the latest object state, including MLS updates whose one-time ratchet keys have already been consumed.")
-                        .size(FS)
-                        .color(theme.text_muted),
-                );
-                ui.add_space(S12);
-
                 if !self.profile_store.is_hosted_view() {
                     let mut cache_enabled = profile.settings.server_replay_cache_enabled;
                     if ComponentRows::toggle_card(
@@ -679,6 +685,50 @@ impl SettingsPanel {
                     Id::new("settings_clear_local_map_objects"),
                 ) {
                     *clear_local_objects_clicked = true;
+                }
+                ui.add_space(S8);
+                let (_, button_rect) = ui.allocate_space(vec2(ui.available_width(), BUTTON_H));
+                if ComponentButtons::danger_button(
+                    ui,
+                    button_rect,
+                    theme,
+                    "Delete chat history",
+                    Id::new("settings_clear_chat"),
+                ) {
+                    self.confirm_clear_chat_history = true;
+                }
+                ui.add_space(S8);
+                let (_, button_rect) = ui.allocate_space(vec2(ui.available_width(), BUTTON_H));
+                if ComponentButtons::danger_button(
+                    ui,
+                    button_rect,
+                    theme,
+                    "Delete downloaded tiles",
+                    Id::new("settings_clear_tiles"),
+                ) {
+                    self.confirm_clear_tile_cache = true;
+                }
+                ui.add_space(S8);
+                let (_, button_rect) = ui.allocate_space(vec2(ui.available_width(), BUTTON_H));
+                if ComponentButtons::danger_button(
+                    ui,
+                    button_rect,
+                    theme,
+                    "Delete local profile",
+                    Id::new("settings_reset_profile"),
+                ) {
+                    self.confirm_reset_profile = true;
+                }
+                ui.add_space(S12);
+                let (_, button_rect) = ui.allocate_space(vec2(ui.available_width(), BUTTON_H));
+                if ComponentButtons::danger_button(
+                    ui,
+                    button_rect,
+                    theme,
+                    "Delete all local data",
+                    Id::new("settings_delete_all_local_data"),
+                ) {
+                    self.confirm_delete_all_local_data = true;
                 }
             },
         );
@@ -713,46 +763,6 @@ impl SettingsPanel {
     }
 }
 
-fn tile_cache_limit_card(ui: &mut Ui, theme: UiTheme, value: &mut TileCacheLimit) -> bool {
-    let before = *value;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-    ui.painter().rect(
-        rect,
-        R8,
-        theme.card,
-        Stroke::new(SW, theme.primary_soft),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 11.0),
-        Align2::LEFT_TOP,
-        "Tile cache",
-        FontId::proportional(FM),
-        theme.text,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 35.0),
-        Align2::LEFT_TOP,
-        "Limit decoded map tile memory",
-        FontId::proportional(9.0),
-        theme.text_muted,
-    );
-    let combo_rect = Rect::from_min_size(
-        pos2(rect.right() - 132.0, rect.top() + 18.0),
-        vec2(120.0, 28.0),
-    );
-    let mut combo_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(combo_rect));
-    ComboBox::from_id_salt("settings_tile_cache_limit")
-        .selected_text(value.label())
-        .width(112.0)
-        .show_ui(&mut combo_ui, |ui| {
-            for limit in TileCacheLimit::ALL {
-                ui.selectable_value(value, *limit, limit.label());
-            }
-        });
-    *value != before
-}
-
 fn setting_toggle_card(
     ui: &mut Ui,
     theme: UiTheme,
@@ -771,7 +781,7 @@ fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool 
         "Allow this device to send position updates",
         enabled,
         54.0,
-        true,
+        false,
     )
 }
 

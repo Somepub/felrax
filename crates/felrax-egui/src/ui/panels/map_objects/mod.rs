@@ -272,6 +272,20 @@ impl MapObjectsPanel {
                             }
                         });
                         ui.add_space(8.0);
+                        match ComponentButtons::bulk_action_row(
+                            ui,
+                            theme,
+                            selected.len(),
+                            Id::new("map_objects_bulk"),
+                        ) {
+                            BulkAction::Cancel => {
+                                deleting.set(false);
+                                selected.clear();
+                            }
+                            BulkAction::Delete => request_delete.set(true),
+                            BulkAction::None => {}
+                        }
+                        ui.add_space(8.0);
                     }
 
                     top_layer(
@@ -348,24 +362,6 @@ impl MapObjectsPanel {
                             );
                         });
                     });
-                    if deleting.get() {
-                        ui.add_space(10.0);
-                        match ComponentButtons::bulk_action_row(
-                            ui,
-                            theme,
-                            selected.len(),
-                            Id::new("map_objects_bulk"),
-                        ) {
-                            BulkAction::Cancel => {
-                                deleting.set(false);
-                                selected.clear();
-                            }
-                            BulkAction::Delete => {
-                                request_delete.set(true);
-                            }
-                            BulkAction::None => {}
-                        }
-                    }
                 },
             );
 
