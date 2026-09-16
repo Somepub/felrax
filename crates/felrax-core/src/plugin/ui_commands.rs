@@ -101,28 +101,6 @@ impl PluginHost {
                 "callsign must contain 1 to 64 bytes",
             ));
         }
-        {
-            let current_callsign = self
-                .profile_store
-                .profile()
-                .read()
-                .identity
-                .callsign
-                .clone();
-            log::debug!(
-                "[felrax-debug] update_ui_profile: current={:?} incoming={:?} caps={:?}",
-                current_callsign,
-                callsign,
-                capabilities
-            );
-            if current_callsign != callsign {
-                log::debug!(
-                    "[felrax-debug] update_ui_profile: CALLSIGN CHANGE {:?} -> {:?}",
-                    current_callsign,
-                    callsign
-                );
-            }
-        }
         let location_source_changed = self.profile_store.edit(|profile| {
             let changed = profile.settings.location_mode != settings.location_mode;
             profile.identity.callsign = callsign.to_owned();

@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "ee.felrax.android"
-    compileSdk = 36
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "ee.felrax.android"
