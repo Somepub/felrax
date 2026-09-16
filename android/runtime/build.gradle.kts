@@ -12,8 +12,7 @@ plugins {
 
 android {
     namespace = "ee.felrax.runtime"
-    compileSdk = 36
-    ndkVersion = "30.0.14904198"
+    compileSdk = 35
 
     defaultConfig {
         minSdk = 24
@@ -78,14 +77,37 @@ fun findNdkDir(): File? {
     return bundle.takeIf(File::isDirectory)
 }
 
+val ndkHostTag = when {
+    OperatingSystem.current().isWindows -> "windows-x86_64"
+    OperatingSystem.current().isMacOsX -> "darwin-x86_64"
+    else -> "linux-x86_64"
+}
+
+fun Exec.useAndroidNdkToolchain() {
+    val ndkDir = findNdkDir()
+        ?: throw GradleException("Android NDK was not found: set ANDROID_NDK_HOME or sdk.dir in local.properties")
+    val bin = ndkDir.resolve("toolchains/llvm/prebuilt/$ndkHostTag/bin")
+    val scriptSuffix = if (OperatingSystem.current().isWindows) ".cmd" else ""
+    val clang = bin.resolve("${felraxRustTarget}24-clang$scriptSuffix")
+    val clangxx = bin.resolve("${felraxRustTarget}24-clang++$scriptSuffix")
+    check(clang.isFile) { "NDK clang was not found: $clang" }
+    val tripleEnv = felraxRustTarget.uppercase().replace('-', '_')
+    environment("CARGO_TARGET_${tripleEnv}_LINKER", clang.absolutePath)
+    environment("CC_$felraxRustTarget", clang.absolutePath)
+    environment("CXX_$felraxRustTarget", clangxx.absolutePath)
+    environment("AR_$felraxRustTarget", bin.resolve("llvm-ar").absolutePath)
+    environment("RANLIB_$felraxRustTarget", bin.resolve("llvm-ranlib").absolutePath)
+}
+
 fun registerRustTask(
     variant: String,
     profile: String,
     release: Boolean,
 ) = tasks.register<Exec>("buildRust${variant.replaceFirstChar(Char::uppercaseChar)}") {
     workingDir = rustProjectDir
+    useAndroidNdkToolchain()
     val args = mutableListOf(
-        "cargo", "ndk", "-t", felraxAndroidAbi, "build", "-p", "felrax-android",
+        "cargo", "build", "--target", felraxRustTarget, "-p", "felrax-android",
     )
     if (release) args += "--release" else args += listOf("--profile", profile)
     val rustFeatures = System.getenv("FELRAX_RUST_FEATURES")
@@ -118,14 +140,9 @@ fun registerRustTask(
         check(source.isFile) { "Rust build did not produce $source" }
         val destinationDir = file("src/main/jniLibs/$felraxAndroidAbi").apply { mkdirs() }
         source.copyTo(destinationDir.resolve("libfelrax_android.so"), overwrite = true)
-        val ndkDir = findNdkDir() ?: throw GradleException("Android NDK 30.0.14904198 was not found")
-        val hostTag = when {
-            OperatingSystem.current().isWindows -> "windows-x86_64"
-            OperatingSystem.current().isMacOsX -> "darwin-x86_64"
-            else -> "linux-x86_64"
-        }
+        val ndkDir = findNdkDir() ?: throw GradleException("Android NDK was not found")
         val cxx = ndkDir.resolve(
-            "toolchains/llvm/prebuilt/$hostTag/sysroot/usr/lib/$felraxRustTarget/libc++_shared.so",
+            "toolchains/llvm/prebuilt/$ndkHostTag/sysroot/usr/lib/$felraxRustTarget/libc++_shared.so",
         )
         check(cxx.isFile) { "NDK C++ runtime was not found: $cxx" }
         cxx.copyTo(destinationDir.resolve("libc++_shared.so"), overwrite = true)
@@ -138,8 +155,9 @@ val buildRustRelease = registerRustTask("release", "release", true)
 fun registerNetworkEngineBuild(variant: String, release: Boolean) =
     tasks.register<Exec>("buildEmbeddedNetworkEngine${variant.replaceFirstChar(Char::uppercaseChar)}") {
         workingDir = repositoryRoot
+        useAndroidNdkToolchain()
         val arguments = mutableListOf(
-            "cargo", "ndk", "-t", felraxAndroidAbi, "build",
+            "cargo", "build", "--target", felraxRustTarget,
             "-p", "felrax-android-network-engine",
         )
         if (release) arguments += "--release"
