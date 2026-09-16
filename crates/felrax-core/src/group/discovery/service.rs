@@ -436,10 +436,7 @@ impl DiscoveryService {
                     .filter_map(|group| {
                         let member = group.members.get(identity.device_id())?;
                         if member.status != MemberStatus::Active
-                            || (location_reporting_enabled
-                                && group.enabled
-                                && group.send
-                                && group.location_send)
+                            || (location_reporting_enabled && group.enabled && group.location_send)
                             || schedule.last_group_activity.get(&group.id).is_some_and(
                                 |observed_at| {
                                     now.saturating_sub(*observed_at)

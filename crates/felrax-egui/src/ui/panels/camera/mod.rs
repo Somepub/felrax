@@ -4,8 +4,8 @@ use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout,
-        ComponentPanelControls, ComponentSelection, InputWidth, PanelControlItem, PanelShell,
-        SectionHeader, Segment, UiIcon, UiTheme,
+        ComponentPanelControls, ComponentRows, ComponentSelection, InputWidth, PanelControlItem,
+        PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
     },
     state::UiStateHandle,
 };
@@ -281,7 +281,7 @@ impl CameraPanel {
                     if !streaming && !can_start {
                         ui.add_space(S4);
                         ui.label(
-                            RichText::new("Select at least one TX channel to start streaming.")
+                            RichText::new("Select at least one channel to start streaming.")
                                 .size(FS)
                                 .color(theme.text_muted),
                         );
@@ -473,8 +473,6 @@ impl CameraPanel {
             if !available {
                 response.on_hover_text(if !group.enabled {
                     "This channel is disabled"
-                } else if !group.send {
-                    "TX is disabled for this channel"
                 } else {
                     "This group has no encryption credentials"
                 });
@@ -545,14 +543,15 @@ impl CameraPanel {
     fn preview_section(&mut self, ui: &mut Ui, theme: UiTheme) {
         ui.add_space(S10);
 
-        let arrow = if self.preview_open { "▾" } else { "▸" };
-
-        if ui
-            .selectable_label(self.preview_open, format!("{arrow} Preview"))
-            .clicked()
-        {
-            self.preview_open = !self.preview_open;
-
+        if ComponentRows::toggle_card(
+            ui,
+            theme,
+            "Camera preview",
+            "Show the outgoing camera feed",
+            &mut self.preview_open,
+            54.0,
+            false,
+        ) {
             if self.preview_open {
                 self.start_preview_decoder();
             } else {
@@ -681,7 +680,7 @@ impl CameraPanel {
 }
 
 fn camera_group_available(group: &Group) -> bool {
-    group.enabled && group.send
+    group.enabled
 }
 
 fn stream_button(ui: &mut Ui, theme: UiTheme, label: &str, _color: Color32, enabled: bool) -> bool {

@@ -250,7 +250,7 @@ impl MapController {
                     (profile.identity.uid.clone(), groups)
                 };
                 if groups.is_empty() {
-                    log::warn!("Refusing to start camera stream without a TX-capable channel");
+                    log::warn!("Refusing to start camera stream without an enabled channel");
                     return Ok(ControllerResult::unchanged());
                 }
                 self.camera_stream_groups = groups;

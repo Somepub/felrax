@@ -126,8 +126,13 @@ where
         icon_size,
     );
 
+    let subtitle = if felrax_core::platform::ui_profile::compact_ui() {
+        ""
+    } else {
+        spec.subtitle
+    };
     let has_header_actions = add_header_actions.is_some();
-    let title_y = if spec.subtitle.is_empty() {
+    let title_y = if subtitle.is_empty() {
         rect.center().y
     } else {
         rect.center().y - 8.0
@@ -196,11 +201,11 @@ where
         }
     }
 
-    if !spec.subtitle.is_empty() {
+    if !subtitle.is_empty() {
         title_painter.text(
             pos2(icon_rect.right() + S10, rect.center().y + 10.0),
             Align2::LEFT_CENTER,
-            spec.subtitle,
+            subtitle,
             FontId::proportional(FS),
             theme.text_muted,
         );

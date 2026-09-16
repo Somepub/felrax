@@ -88,7 +88,7 @@ impl FelraxUi {
                 .groups
                 .entries
                 .values()
-                .filter(|group| group.enabled && group.send)
+                .filter(|group| group.enabled)
                 .map(|group| group.id)
                 .collect::<Vec<_>>()
         };

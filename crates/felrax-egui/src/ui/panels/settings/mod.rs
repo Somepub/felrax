@@ -13,8 +13,8 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    Align, Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
 use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
 use felrax_core::map::{MaintenanceInput, MapStateHandle};
@@ -52,6 +52,10 @@ pub struct SettingsPanel {
     gps_state: GpsStateHandle,
     map_state: MapStateHandle,
     confirm_clear_local_objects: bool,
+    confirm_clear_chat_history: bool,
+    confirm_clear_tile_cache: bool,
+    confirm_reset_profile: bool,
+    confirm_delete_all_local_data: bool,
     pending_server_replay_cache_enabled: Option<bool>,
     open_sections: u8,
     callsign_draft: Option<String>,
@@ -77,6 +81,10 @@ impl SettingsPanel {
             gps_state,
             map_state,
             confirm_clear_local_objects: false,
+            confirm_clear_chat_history: false,
+            confirm_clear_tile_cache: false,
+            confirm_reset_profile: false,
+            confirm_delete_all_local_data: false,
             pending_server_replay_cache_enabled: None,
             open_sections,
             callsign_draft: None,
@@ -94,7 +102,6 @@ impl SettingsPanel {
 
         let response = PanelShell::new("settings_panel")
             .title("Settings")
-            .subtitle("Device & reporting")
             .icon(UiIcon::Settings)
             .show(ui, |ui, theme| {
                 tile_cache_limit_changed = self.show_body(
@@ -120,7 +127,7 @@ impl SettingsPanel {
             match (Confirmation {
                 id: "clear_local_map_objects",
                 title: "Clear locally stored objects?",
-                message: "This removes locally materialized map objects from this device and the current map. Nothing is deleted from the network. Static-key and transport-only history can rebuild from the server; previously consumed MLS history may require a new encrypted snapshot.",
+                message: "This removes locally materialized map objects from this device and the current map. Nothing is deleted from the network. Static-key and transport-only history can rebuild from the server.",
                 confirm_label: "Clear objects",
                 destructive: true,
             })
@@ -142,6 +149,8 @@ impl SettingsPanel {
                 None => {}
             }
         }
+
+        self.show_file_cleanup_confirmations(ui);
 
         if let Some(enabled) = self.pending_server_replay_cache_enabled {
             let (title, message, confirm_label, destructive) = if enabled {
@@ -184,6 +193,165 @@ impl SettingsPanel {
         }
 
         tile_cache_limit_changed
+    }
+
+    fn show_file_cleanup_confirmations(&mut self, ui: &mut Ui) {
+        if self.confirm_clear_chat_history {
+            match (Confirmation {
+                id: "clear_chat_history",
+                title: "Delete local chat history?",
+                message: "This deletes this device's encrypted chat-history file. Network messages are not deleted.",
+                confirm_label: "Delete chat history",
+                destructive: true,
+            }).show(ui.ctx()) {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.remove_data_file("chat-history.enc");
+                    self.confirm_clear_chat_history = false;
+                }
+                Some(ConfirmationResult::Cancelled) => self.confirm_clear_chat_history = false,
+                None => {}
+            }
+        }
+        if self.confirm_clear_tile_cache {
+            match (Confirmation {
+                id: "clear_tile_cache",
+                title: "Delete cached tiles?",
+                message: "This clears only downloaded online map tiles. Local tile sources are kept.",
+                confirm_label: "Delete tile cache",
+                destructive: true,
+            }).show(ui.ctx()) {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.remove_tile_cache();
+                    self.confirm_clear_tile_cache = false;
+                }
+                Some(ConfirmationResult::Cancelled) => self.confirm_clear_tile_cache = false,
+                None => {}
+            }
+        }
+        if self.confirm_reset_profile {
+            match (Confirmation {
+                id: "reset_profile",
+                title: "Delete local profile?",
+                message: "This permanently deletes this device identity, group credentials, and settings. Felrax will close afterward.",
+                confirm_label: "Delete profile and close",
+                destructive: true,
+            }).show(ui.ctx()) {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.remove_data_file("profile.enc");
+                    crate::request_shutdown();
+                    self.confirm_reset_profile = false;
+                }
+                Some(ConfirmationResult::Cancelled) => self.confirm_reset_profile = false,
+                None => {}
+            }
+        }
+        if self.confirm_delete_all_local_data {
+            match (Confirmation {
+                id: "delete_all_local_data",
+                title: "Delete all local data?",
+                message: "This permanently deletes the profile, device identity, group credentials, map objects, chat history, replay state, location state, and downloaded tiles. Felrax will close afterward.",
+                confirm_label: "Delete everything and close",
+                destructive: true,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    crate::request_shutdown();
+                    self.remove_all_local_data();
+                    self.confirm_delete_all_local_data = false;
+                }
+                Some(ConfirmationResult::Cancelled) => {
+                    self.confirm_delete_all_local_data = false;
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn remove_data_file(&self, name: &str) {
+        let Some(directory) = self.profile_store.data_dir() else {
+            return;
+        };
+        let path = directory.join(name);
+        if let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log::error!("Unable to remove {}: {error}", path.display());
+        }
+    }
+
+    fn remove_tile_cache(&self) {
+        let Some(directory) = self.profile_store.data_dir() else {
+            return;
+        };
+        let path = directory.join("tile_cache");
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                log::error!("Refusing to clear symlinked tile cache {}", path.display());
+            }
+            Ok(_) => {
+                if let Err(error) = std::fs::remove_dir_all(&path) {
+                    log::error!("Unable to clear tile cache {}: {error}", path.display());
+                } else if let Err(error) = std::fs::create_dir_all(&path) {
+                    log::error!("Unable to recreate tile cache {}: {error}", path.display());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log::error!("Unable to inspect tile cache {}: {error}", path.display()),
+        }
+    }
+
+    fn remove_all_local_data(&self) {
+        let Some(directory) = self.profile_store.data_dir() else {
+            return;
+        };
+        let metadata = match std::fs::symlink_metadata(&directory) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                log::error!(
+                    "Unable to inspect local data {}: {error}",
+                    directory.display()
+                );
+                return;
+            }
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            log::error!(
+                "Refusing to clear invalid local data directory {}",
+                directory.display()
+            );
+            return;
+        }
+        let entries = match std::fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) => {
+                log::error!(
+                    "Unable to enumerate local data {}: {error}",
+                    directory.display()
+                );
+                return;
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let result = match entry.file_type() {
+                Ok(kind) if kind.is_dir() && !kind.is_symlink() => std::fs::remove_dir_all(&path),
+                Ok(_) => std::fs::remove_file(&path),
+                Err(error) => {
+                    log::error!(
+                        "Unable to inspect local data item {}: {error}",
+                        path.display()
+                    );
+                    continue;
+                }
+            };
+            if let Err(error) = result {
+                log::error!(
+                    "Unable to remove local data item {}: {error}",
+                    path.display()
+                );
+            }
+        }
     }
 
     fn apply_location_settings(&self, settings: &felrax_core::profile::Settings) {

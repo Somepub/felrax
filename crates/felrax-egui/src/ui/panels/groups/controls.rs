@@ -1,5 +1,5 @@
 use super::*;
-use felrax_core::group::{GroupId, GroupProtocol};
+use felrax_core::group::GroupId;
 
 pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
@@ -20,10 +20,9 @@ pub(super) fn group_row(
     theme: UiTheme,
     group_id: GroupId,
     name: &str,
-    protocol: GroupProtocol,
     _is_public: bool,
-    receive: bool,
-    send: bool,
+    online_members: usize,
+    total_members: usize,
     enabled: bool,
     auto_send: bool,
     location_send: bool,
@@ -55,7 +54,7 @@ pub(super) fn group_row(
     );
     let button_size = vec2(36.0, 36.0);
     let gap = S4;
-    let controls_width = button_size.x * 5.0 + gap * 4.0;
+    let controls_width = 44.0 + button_size.x * 2.0 + gap * 2.0;
     let controls_left = top.right() - controls_width;
     let name_rect = Rect::from_min_max(
         top.min,
@@ -82,55 +81,26 @@ pub(super) fn group_row(
     ui.painter().with_clip_rect(name_rect).text(
         pos2(name_rect.left(), name_rect.top() + 30.0),
         Align2::LEFT_CENTER,
-        protocol.compact_label(),
+        format!("{online_members}/{total_members} online"),
         FontId::proportional(FS),
         theme.text_muted,
     );
     name_response.on_hover_text(name);
 
     let mut x = controls_left;
-    let rx_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
-    x += button_size.x + gap;
-    let tx_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
-    x += button_size.x + gap;
-    let power_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
-    x += button_size.x + gap;
+    let power_rect = Rect::from_min_size(pos2(x, top.top() + 6.0), vec2(44.0, 24.0));
+    x += 44.0 + gap;
     let members_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
     x += button_size.x + gap;
     let delete_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
 
-    if rect_toggle_badge(
+    if ComponentButtons::toggle(
         ui,
-        theme,
-        ui.id().with(("group_rx", group_id)),
-        rx_rect,
-        "RX",
-        receive,
-        Color32::from_rgb(25, 82, 74),
-        Color32::from_rgb(103, 232, 199),
-    ) {
-        action = Some(GroupRowAction::SetReceive(!receive));
-    }
-    if rect_toggle_badge(
-        ui,
-        theme,
-        ui.id().with(("group_tx", group_id)),
-        tx_rect,
-        "TX",
-        send,
-        theme.toggle_tx_bg,
-        theme.toggle_tx_text,
-    ) {
-        action = Some(GroupRowAction::SetSend(!send));
-    }
-    if rect_icon_button(
-        ui,
-        theme,
-        ui.id().with(("group_power", group_id)),
         power_rect,
-        UiIcon::Power,
+        theme,
         enabled,
-        "Enable group",
+        ui.id().with(("group_enabled", group_id)),
+        true,
     ) {
         action = Some(GroupRowAction::SetEnabled(!enabled));
     }
@@ -205,45 +175,6 @@ pub(super) fn group_row(
     }
 
     action
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn rect_toggle_badge(
-    ui: &mut Ui,
-    theme: UiTheme,
-    id: Id,
-    rect: Rect,
-    label: &str,
-    active: bool,
-    active_fill: Color32,
-    active_text: Color32,
-) -> bool {
-    let response = ui.interact(rect, id, Sense::click());
-    let fill = if active {
-        active_fill
-    } else if response.hovered() {
-        theme.secondary_hover
-    } else {
-        theme.input
-    };
-
-    let text = if active {
-        active_text
-    } else {
-        theme.text_muted
-    };
-
-    ui.painter().rect_filled(rect, 5.0, fill);
-
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(F11),
-        text,
-    );
-
-    response.clicked()
 }
 
 pub(super) fn rect_icon_button(
