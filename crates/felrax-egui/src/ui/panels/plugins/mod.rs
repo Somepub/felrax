@@ -4,9 +4,9 @@ mod tak;
 use self::tak::plugins_servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::ui::{
-        components::{
-        ComponentButtons, ComponentDisplay, ComponentIcons,
-        EmptyStateContent, PanelShell, UiIcon, UiTheme,
+    components::{
+        ComponentButtons, ComponentDisplay, ComponentIcons, EmptyStateContent, PanelShell, UiIcon,
+        UiTheme,
     },
     state::{UiSessionState, UiStateHandle},
     toast::{Toast, Toasts},
@@ -231,192 +231,176 @@ impl PluginsPanel {
         } else {
             "servers_panel"
         })
-            .title(if plugins_only { "Plugins" } else { "Servers" })
-            .subtitle(if plugins_only {
-                format!("{active_count} plugins · {transport_label}")
+        .title(if plugins_only { "Plugins" } else { "Servers" })
+        .subtitle(if plugins_only {
+            format!("{active_count} plugins · {transport_label}")
+        } else {
+            subtitle
+        })
+        .icon(UiIcon::Puzzle)
+        .show(ui, |ui, theme| {
+            if !plugins_only {
+                plugins_servers_tabs(
+                    ui,
+                    theme,
+                    &selected_tab,
+                    felrax_servers.len(),
+                    tak_servers.len(),
+                    0,
+                    false,
+                );
+                ui.add_space(S14);
+            }
+            match selected_tab.get() {
+                PluginsPanelTab::FelraxServers => {
+                    self.show_felrax_servers(ui, theme, toasts);
+                    return;
+                }
+                PluginsPanelTab::TakServers => {
+                    self.show_tak_servers(ui, theme, toasts);
+                    return;
+                }
+                PluginsPanelTab::Plugins if servers_only => return,
+                PluginsPanelTab::Plugins => {}
+            }
+            let installed_empty = if hosted {
+                installed_managed.is_empty()
             } else {
-                subtitle
-            })
-            .icon(UiIcon::Puzzle)
-            .show(ui, |ui, theme| {
-                    if !plugins_only {
-                        plugins_servers_tabs(
-                            ui,
-                            theme,
-                            &selected_tab,
-                            felrax_servers.len(),
-                            tak_servers.len(),
-                            0,
-                            false,
-                        );
-                        ui.add_space(S14);
-                    }
-                    match selected_tab.get() {
-                        PluginsPanelTab::FelraxServers => {
-                            self.show_felrax_servers(ui, theme, toasts);
-                            return;
-                        }
-                        PluginsPanelTab::TakServers => {
-                            self.show_tak_servers(ui, theme, toasts);
-                            return;
-                        }
-                        PluginsPanelTab::Plugins if servers_only => return,
-                        PluginsPanelTab::Plugins => {}
-                    }
-                    let installed_empty = if hosted {
-                        installed_managed.is_empty()
-                    } else {
-                        self.plugins.is_empty()
-                    };
-                    let embedded_empty = if hosted {
-                        embedded_managed.is_empty()
-                    } else {
-                        web_plugins.is_empty()
-                    };
-                    if installed_empty && embedded_empty {
-                        ComponentDisplay::empty_state(
-                            ui,
-                            theme,
-                            EmptyStateContent {
-                                icon: UiIcon::Puzzle,
-                                title: "No plugins installed",
-                                body: "Install a plugin to enable extra Felrax features.",
-                            },
-                        );
+                self.plugins.is_empty()
+            };
+            let embedded_empty = if hosted {
+                embedded_managed.is_empty()
+            } else {
+                web_plugins.is_empty()
+            };
+            if installed_empty && embedded_empty {
+                ComponentDisplay::empty_state(
+                    ui,
+                    theme,
+                    EmptyStateContent {
+                        icon: UiIcon::Puzzle,
+                        title: "No plugins installed",
+                        body: "Install a plugin to enable extra Felrax features.",
+                    },
+                );
 
-                        return;
-                    }
+                return;
+            }
 
-                    if hosted && !installed_managed.is_empty() {
-                        plugin_section_label(ui, theme, "Installed");
-                        for plugin in &installed_managed {
-                            match managed_plugin_row(ui, plugin, theme, transport_active, true) {
-                                PluginRowAction::Toggle => {
-                                    if let Some(context) = try_get_platform_context() {
-                                        context.profile_store.forward_hosted_command(
-                                            PluginCommand::SetManagedPluginEnabled {
-                                                plugin_id: plugin.plugin_id.clone(),
-                                                enabled: !managed_plugin_enabled(
-                                                    plugin,
-                                                    transport_active,
-                                                ),
-                                            },
-                                        );
-                                    }
-                                }
-                                PluginRowAction::Uninstall => {
-                                    self.pending_managed_uninstall = Some(plugin.clone());
-                                }
-                                PluginRowAction::None => {}
+            if hosted && !installed_managed.is_empty() {
+                plugin_section_label(ui, theme, "Installed");
+                for plugin in &installed_managed {
+                    match managed_plugin_row(ui, plugin, theme, transport_active, true) {
+                        PluginRowAction::Toggle => {
+                            if let Some(context) = try_get_platform_context() {
+                                context.profile_store.forward_hosted_command(
+                                    PluginCommand::SetManagedPluginEnabled {
+                                        plugin_id: plugin.plugin_id.clone(),
+                                        enabled: !managed_plugin_enabled(plugin, transport_active),
+                                    },
+                                );
                             }
-                            ui.add_space(S8);
                         }
+                        PluginRowAction::Uninstall => {
+                            self.pending_managed_uninstall = Some(plugin.clone());
+                        }
+                        PluginRowAction::None => {}
                     }
+                    ui.add_space(S8);
+                }
+            }
 
-                    if !hosted && !self.plugins.is_empty() {
-                        plugin_section_label(ui, theme, "Installed");
-                        for plugin in &self.plugins {
-                            let enabled = storage.is_plugin_enabled(&plugin.id);
-                            let status = PluginManager::status(plugin);
+            if !hosted && !self.plugins.is_empty() {
+                plugin_section_label(ui, theme, "Installed");
+                for plugin in &self.plugins {
+                    let enabled = storage.is_plugin_enabled(&plugin.id);
+                    let status = PluginManager::status(plugin);
 
-                            match plugin_row(ui, plugin, enabled, &status, theme) {
-                                PluginRowAction::Toggle => {
-                                    if enabled {
-                                        match PluginManager::stop(plugin) {
-                                            Ok(()) => {
-                                                storage.disable_plugin(&plugin.id);
-                                                toasts.add(Toast::success(format!(
-                                                    "Stopped {}",
-                                                    plugin.name
-                                                )));
-                                            }
-                                            Err(error) => {
-                                                lifecycle_error(toasts, "stop", plugin, error)
-                                            }
-                                        }
-                                    } else {
-                                        let result = if plugin.development {
-                                            PluginManager::activate_development(plugin)
-                                        } else {
-                                            PluginManager::start(plugin)
-                                        };
-                                        match result {
-                                            Ok(()) => {
-                                                storage.enable_plugin(plugin.id.clone());
-                                                toasts.add(Toast::success(format!(
-                                                    "Started {}",
-                                                    plugin.name
-                                                )));
-                                            }
-                                            Err(error) => {
-                                                lifecycle_error(toasts, "start", plugin, error)
-                                            }
-                                        }
+                    match plugin_row(ui, plugin, enabled, &status, theme) {
+                        PluginRowAction::Toggle => {
+                            if enabled {
+                                match PluginManager::stop(plugin) {
+                                    Ok(()) => {
+                                        storage.disable_plugin(&plugin.id);
+                                        toasts.add(Toast::success(format!(
+                                            "Stopped {}",
+                                            plugin.name
+                                        )));
                                     }
+                                    Err(error) => lifecycle_error(toasts, "stop", plugin, error),
                                 }
-                                PluginRowAction::Uninstall => {
-                                    self.pending_uninstall = Some(plugin.clone());
-                                }
-                                PluginRowAction::None => {}
-                            }
-
-                            ui.add_space(S8);
-                        }
-                    }
-
-                    if hosted && !embedded_managed.is_empty() {
-                        plugin_section_label(ui, theme, "Embedded");
-                        for plugin in &embedded_managed {
-                            match managed_plugin_row(ui, plugin, theme, transport_active, false) {
-                                PluginRowAction::Toggle => {
-                                    if let Some(context) = try_get_platform_context() {
-                                        context.profile_store.forward_hosted_command(
-                                            PluginCommand::SetManagedPluginEnabled {
-                                                plugin_id: plugin.plugin_id.clone(),
-                                                enabled: !managed_plugin_enabled(
-                                                    plugin,
-                                                    transport_active,
-                                                ),
-                                            },
-                                        );
-                                    }
-                                }
-                                PluginRowAction::Uninstall => {}
-                                PluginRowAction::None => {}
-                            }
-                            ui.add_space(S8);
-                        }
-                    }
-
-                    if !hosted && !web_plugins.is_empty() {
-                        plugin_section_label(ui, theme, "Embedded");
-                        ui.add_space(S4);
-
-                        for plugin in &web_plugins {
-                            if web_plugin_row(ui, plugin, theme) {
-                                let next = !plugin.enabled;
-                                if let Some(context) = try_get_platform_context() {
-                                    context.plugins.set_plugin_enabled(&plugin.plugin_id, next);
-                                }
-                                if next {
-                                    storage.enable_plugin(plugin.plugin_id.clone());
-                                    toasts.add(Toast::success(format!(
-                                        "Enabled {}",
-                                        plugin.plugin_id
-                                    )));
+                            } else {
+                                let result = if plugin.development {
+                                    PluginManager::activate_development(plugin)
                                 } else {
-                                    storage.disable_plugin(&plugin.plugin_id);
-                                    toasts.add(Toast::success(format!(
-                                        "Disabled {}",
-                                        plugin.plugin_id
-                                    )));
+                                    PluginManager::start(plugin)
+                                };
+                                match result {
+                                    Ok(()) => {
+                                        storage.enable_plugin(plugin.id.clone());
+                                        toasts.add(Toast::success(format!(
+                                            "Started {}",
+                                            plugin.name
+                                        )));
+                                    }
+                                    Err(error) => lifecycle_error(toasts, "start", plugin, error),
                                 }
                             }
+                        }
+                        PluginRowAction::Uninstall => {
+                            self.pending_uninstall = Some(plugin.clone());
+                        }
+                        PluginRowAction::None => {}
+                    }
 
-                            ui.add_space(S8);
+                    ui.add_space(S8);
+                }
+            }
+
+            if hosted && !embedded_managed.is_empty() {
+                plugin_section_label(ui, theme, "Embedded");
+                for plugin in &embedded_managed {
+                    match managed_plugin_row(ui, plugin, theme, transport_active, false) {
+                        PluginRowAction::Toggle => {
+                            if let Some(context) = try_get_platform_context() {
+                                context.profile_store.forward_hosted_command(
+                                    PluginCommand::SetManagedPluginEnabled {
+                                        plugin_id: plugin.plugin_id.clone(),
+                                        enabled: !managed_plugin_enabled(plugin, transport_active),
+                                    },
+                                );
+                            }
+                        }
+                        PluginRowAction::Uninstall => {}
+                        PluginRowAction::None => {}
+                    }
+                    ui.add_space(S8);
+                }
+            }
+
+            if !hosted && !web_plugins.is_empty() {
+                plugin_section_label(ui, theme, "Embedded");
+                ui.add_space(S4);
+
+                for plugin in &web_plugins {
+                    if web_plugin_row(ui, plugin, theme) {
+                        let next = !plugin.enabled;
+                        if let Some(context) = try_get_platform_context() {
+                            context.plugins.set_plugin_enabled(&plugin.plugin_id, next);
+                        }
+                        if next {
+                            storage.enable_plugin(plugin.plugin_id.clone());
+                            toasts.add(Toast::success(format!("Enabled {}", plugin.plugin_id)));
+                        } else {
+                            storage.disable_plugin(&plugin.plugin_id);
+                            toasts.add(Toast::success(format!("Disabled {}", plugin.plugin_id)));
                         }
                     }
-            });
+
+                    ui.add_space(S8);
+                }
+            }
+        });
 
         self.tab = selected_tab.get();
         if response.close_clicked {

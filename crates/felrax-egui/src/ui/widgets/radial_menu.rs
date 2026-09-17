@@ -424,18 +424,6 @@ impl<'a> RadialMenu<'a> {
                 } else {
                     self.style.icon_size
                 };
-                if *icon == UiIcon::Chat && *enabled {
-                    ui.painter().circle_filled(
-                        icon_position,
-                        icon_size * 0.78,
-                        theme.radial.badge_bg,
-                    );
-                    ui.painter().circle_stroke(
-                        icon_position,
-                        icon_size * 0.78,
-                        Stroke::new(1.5, theme.radial.badge_border),
-                    );
-                }
                 ComponentIcons::paint(ui, icon_position, *icon, icon_color, icon_size);
             }
         }

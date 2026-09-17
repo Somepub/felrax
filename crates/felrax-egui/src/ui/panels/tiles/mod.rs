@@ -185,27 +185,23 @@ where
                 .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online)),
         );
         let overall_cache_label = self.cache_usage_label(ui, None);
+        let (selected_name, _) = active_tile_info(ui, current, current_local.as_deref());
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
+            .subtitle(selected_name.clone())
             .icon(UiIcon::Map)
-            .header_actions_width(150.0)
+            .header_actions_width(0.0)
             .show_with_header_actions(
                 ui,
-                |ui, theme| {
-                    let (selected_name, selected_icon) =
-                        active_tile_info(ui, current, current_local.as_deref());
-                    ComponentPanelControls::labeled_indicator(
-                        ui,
-                        theme,
-                        selected_icon,
-                        "",
-                        &selected_name,
-                        &format!("Selected map: {selected_name}"),
-                        146.0,
-                    );
-                },
+                |_ui, _theme| {},
                 |ui, theme| {
                     ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Selected: {selected_name}"))
+                                .size(F10)
+                                .color(theme.text),
+                        );
+                        ui.add_space(S8);
                         if let Some(label) = overall_cache_label.as_deref() {
                             ui.label(
                                 RichText::new(label)

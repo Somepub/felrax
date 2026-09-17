@@ -30,8 +30,6 @@ use std::{cell::Cell, collections::BTreeSet};
 enum GroupRowAction {
     Delete,
     SelectForDelete(bool),
-    SetReceive(bool),
-    SetSend(bool),
     SetEnabled(bool),
     SetAutoSend(bool),
     SetLocationSend(bool),
@@ -438,17 +436,8 @@ impl GroupsPanel {
                 .color(theme.text_muted),
             );
 
-            ui.add_space(S6);
-            ui.label(
-                RichText::new(
-                    "Felrax generates and stores the encryption credentials automatically.",
-                )
-                .size(11.0)
-                .color(theme.text_muted),
-            );
-
             ui.add_space(S10);
-            ComponentLayout::section_title(ui, theme, "ADD MEMBERS (OPTIONAL)");
+            ComponentLayout::section_title(ui, theme, "INVITE MEMBERS");
             ui.add_space(S8);
 
             let now = felrax_core::time::now_ts().seconds.max(0) as u64;
@@ -618,6 +607,22 @@ impl GroupsPanel {
                     }
                 });
                 ui.add_space(S8);
+                match ComponentButtons::bulk_action_row(
+                    ui,
+                    theme,
+                    self.selected_for_delete.len(),
+                    Id::new("groups_bulk"),
+                ) {
+                    BulkAction::Cancel => {
+                        self.delete_mode = false;
+                        self.selected_for_delete.clear();
+                    }
+                    BulkAction::Delete => {
+                        self.pending_delete = Some("\0bulk".to_owned());
+                    }
+                    BulkAction::None => {}
+                }
+                ui.add_space(S8);
             }
 
             for name in names {
@@ -632,10 +637,31 @@ impl GroupsPanel {
                     theme,
                     group.id,
                     &name,
-                    group.protocol,
                     is_public,
-                    group.receive,
-                    group.send,
+                    {
+                        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+                        let online = discovery::visible(now)
+                            .into_iter()
+                            .map(|device| device.device_id)
+                            .collect::<std::collections::BTreeSet<_>>();
+                        let mut online = online;
+                        online.insert(identity.device_id().to_owned());
+                        group
+                            .members
+                            .values()
+                            .filter(|member| {
+                                member.status == felrax_core::group::MemberStatus::Active
+                                    && online.contains(&member.device_id)
+                            })
+                            .count()
+                    },
+                    group
+                        .members
+                        .values()
+                        .filter(|member| {
+                            member.status == felrax_core::group::MemberStatus::Active
+                        })
+                        .count(),
                     group.enabled,
                     group.auto_send,
                     group.location_send,
@@ -654,21 +680,6 @@ impl GroupsPanel {
                                 self.selected_for_delete.insert(name.clone());
                             } else {
                                 self.selected_for_delete.remove(&name);
-                            }
-                        }
-                        GroupRowAction::SetReceive(value) => {
-                            if let Some(group) = groups.entries.get_mut(&name) {
-                                group.receive = value;
-                                changed = true;
-                            }
-                        }
-                        GroupRowAction::SetSend(value) => {
-                            if let Some(group) = groups.entries.get_mut(&name) {
-                                group.send = value;
-                                if !value && group_count > 1 {
-                                    group.auto_send = false;
-                                }
-                                changed = true;
                             }
                         }
                         GroupRowAction::SetEnabled(value) => {
@@ -700,24 +711,6 @@ impl GroupsPanel {
                 }
 
                 ui.add_space(S8);
-            }
-
-            if self.delete_mode {
-                match ComponentButtons::bulk_action_row(
-                    ui,
-                    theme,
-                    self.selected_for_delete.len(),
-                    Id::new("groups_bulk"),
-                ) {
-                    BulkAction::Cancel => {
-                        self.delete_mode = false;
-                        self.selected_for_delete.clear();
-                    }
-                    BulkAction::Delete => {
-                        self.pending_delete = Some("\0bulk".to_owned());
-                    }
-                    BulkAction::None => {}
-                }
             }
 
             if let Some(name) = self.pending_delete.clone() {
