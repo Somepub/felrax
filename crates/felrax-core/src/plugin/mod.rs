@@ -802,6 +802,9 @@ impl PluginHost {
             PluginCommand::SendChatMessage { to_uid, text } => {
                 self.send_chat_message(&capabilities, to_uid, text)?
             }
+            PluginCommand::SendGroupChatMessage { group_id, text } => {
+                self.send_group_chat_message(&capabilities, group_id, text)?
+            }
             PluginCommand::ClearLocalMapObjects => self.clear_local_map_objects(&capabilities)?,
             PluginCommand::ClearNetworkMonitor => self.clear_network_monitor(&capabilities)?,
             PluginCommand::RefreshManagedPlugins => {

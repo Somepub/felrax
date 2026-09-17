@@ -8,7 +8,7 @@ use crate::{
 use crate::{
     envelope,
     felrax_message::Feature,
-    group::GroupId,
+    group::{GroupId, display_group_id},
     map::{
         MapClickContext, MapError, MapObjectInfo,
         chat::ChatMessage,
@@ -161,6 +161,8 @@ impl MapController {
                     text: text.clone(),
                     ts: now_ts().seconds as u64,
                     from_self: true,
+                    sender_uid: self.profile.read().identity.uid.clone(),
+                    sender_name: self.profile.read().identity.callsign.clone(),
                 };
 
                 self.map_state
@@ -171,6 +173,40 @@ impl MapController {
                 self.persist_chat_history();
 
                 self.broadcast_chat_message(to_uid, text, msg.uid);
+
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
+
+            ChatInput::SendGroupMessage { group_id, text } => {
+                if self.profile_store.is_hosted_view() {
+                    self.profile_store
+                        .forward_hosted_command(PluginCommand::SendGroupChatMessage {
+                            group_id: display_group_id(group_id),
+                            text,
+                        });
+                    return Ok(ControllerResult::unchanged());
+                }
+
+                let msg = ChatMessage {
+                    uid: envelope::random_object_id(),
+                    text: text.clone(),
+                    ts: now_ts().seconds as u64,
+                    from_self: true,
+                    sender_uid: self.profile.read().identity.uid.clone(),
+                    sender_name: self.profile.read().identity.callsign.clone(),
+                };
+                let conversation_id = display_group_id(group_id);
+
+                self.map_state
+                    .read()
+                    .chat
+                    .write()
+                    .push_message(conversation_id, msg.clone());
+                self.persist_chat_history();
+                self.broadcast_group_chat_message(group_id, text, msg.uid);
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -217,6 +253,20 @@ impl MapController {
 
                 Ok(ControllerResult {
                     map_changed: render.map_changed,
+                    ui_changed: true,
+                })
+            }
+
+            ChatInput::MarkGroupRead { group_id } => {
+                self.map_state
+                    .read()
+                    .chat
+                    .write()
+                    .mark_read(&display_group_id(group_id));
+                self.persist_chat_history();
+
+                Ok(ControllerResult {
+                    map_changed: false,
                     ui_changed: true,
                 })
             }
