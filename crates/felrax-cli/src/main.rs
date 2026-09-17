@@ -1,6 +1,6 @@
 mod versioning;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{bail, Context as _, Result};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -139,7 +139,7 @@ fn run_test(workspace: &Path, options: &[String]) -> Result<()> {
     let mut command = Command::new(if cfg!(windows) { "python" } else { "python3" });
     command
         .current_dir(workspace)
-        .arg("tools/stress/harness.py");
+        .arg("scripts/stress/harness.py");
     if end_to_end {
         command.arg("--platform").arg("desktop").arg("--end-to-end");
     } else if android {
@@ -529,7 +529,7 @@ fn start_webview(workspace: &Path) -> Result<()> {
 }
 
 fn start_tauri_native(workspace: &Path) -> Result<()> {
-    let project = workspace.join("desktop/tauri-native-app");
+    let project = workspace.join("samples/tauri-app");
     if !project.is_dir() {
         bail!("native Tauri demo not found at {}", project.display());
     }
@@ -974,7 +974,7 @@ fn tauri_native_processes(workspace: &Path) -> Vec<Pid> {
         env::consts::EXE_SUFFIX
     ));
     let project_target = workspace
-        .join("desktop/tauri-native-app/src-tauri/target/debug")
+        .join("samples/tauri-app/src-tauri/target/debug")
         .join(format!(
             "felrax-tauri-native-egui-demo{}",
             env::consts::EXE_SUFFIX
@@ -1265,7 +1265,7 @@ fn plugin_dev(workspace: &Path, id: &str, webview: bool) -> Result<()> {
 
     stop_plugin_instances(workspace, webview)?;
 
-    let source = workspace.join("desktop/plugins/felrax-desktop-network-plugin");
+    let source = workspace.join("samples/felrax-desktop-network-plugin");
     let target = plugin_target_dir(workspace, webview);
     let debug = workspace.join("target/debug");
     fs::create_dir_all(&target)
@@ -1335,7 +1335,7 @@ fn plugin_android_dev(workspace: &Path, id: &str) -> Result<()> {
         bail!("unknown workspace Android plugin '{id}'");
     }
     publish_android_plugin_api(workspace)?;
-    let plugin = workspace.join("android/plugins/felrax-android-network-plugin");
+    let plugin = workspace.join("samples/felrax-android-network-plugin");
     let mut command = gradle(&plugin)?;
     command.arg(":app:installDebug");
     run_step(
