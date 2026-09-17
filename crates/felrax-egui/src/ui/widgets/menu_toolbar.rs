@@ -5,6 +5,11 @@ use crate::ui::{
     state::{Panel, UiStateHandle},
     widget_margin::MapWidget,
 };
+use felrax_core::{
+    group::display_group_id,
+    map::MapStateHandle,
+    profile::ProfileStoreHandle,
+};
 use eframe::egui::{
     self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Popup, Rect, RectAlign, Sense,
     Stroke, Ui, pos2, vec2,
@@ -81,6 +86,8 @@ const MORE_MENU: &[ToolbarItem] = &[
 
 pub struct MenuToolbar {
     ui_state: UiStateHandle,
+    map_state: MapStateHandle,
+    profile_store: ProfileStoreHandle,
     #[cfg(not(target_arch = "wasm32"))]
     active_streams: usize,
 }
@@ -124,10 +131,14 @@ impl ToolbarMetrics {
 impl MenuToolbar {
     pub fn new(
         ui_state: UiStateHandle,
+        map_state: MapStateHandle,
+        profile_store: ProfileStoreHandle,
         #[cfg(not(target_arch = "wasm32"))] active_streams: usize,
     ) -> Self {
         Self {
             ui_state,
+            map_state,
+            profile_store,
             #[cfg(not(target_arch = "wasm32"))]
             active_streams,
         }
@@ -137,6 +148,23 @@ impl MenuToolbar {
         let ctx = ui.ctx().clone();
         let active_panel = self.ui_state.read().active_panel();
         let pending_group_invites = felrax_core::group::discovery::pending_inbound_invites().len();
+        let unread_group_messages = {
+            let group_ids = self
+                .profile_store
+                .profile()
+                .read()
+                .groups
+                .entries
+                .values()
+                .map(|group| display_group_id(group.id))
+                .collect::<std::collections::BTreeSet<_>>();
+            let state = self.map_state.read();
+            let chat = state.chat.read();
+            group_ids
+                .iter()
+                .map(|id| chat.unread.get(id).copied().unwrap_or_default())
+                .sum::<usize>()
+        };
 
         let theme = UiTheme::tactical_dark();
         let metrics = ToolbarMetrics::current();
@@ -164,7 +192,7 @@ impl MenuToolbar {
                             for (index, item) in TOOLBAR.iter().enumerate() {
                                 let active = active_panel == Some(item.panel);
                                 let badge_count = if item.panel == Panel::Groups {
-                                    pending_group_invites
+                                    pending_group_invites.saturating_add(unread_group_messages)
                                 } else {
                                     #[cfg(not(target_arch = "wasm32"))]
                                     {

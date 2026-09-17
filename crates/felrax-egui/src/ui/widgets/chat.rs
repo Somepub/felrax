@@ -37,6 +37,19 @@ impl Chat {
 
     pub fn show(&mut self, ui: &mut Ui, map: &mut Map) {
         let theme = UiTheme::tactical_dark();
+        let horizontal_margin = if cfg!(target_os = "android") {
+            15.0
+        } else {
+            0.0
+        };
+        let viewport_rect = ui.ctx().viewport_rect();
+        let screen_width = viewport_rect.width();
+        let frame_padding = if cfg!(target_os = "android") {
+            30.0
+        } else {
+            0.0
+        };
+        let max_window_width = (screen_width - horizontal_margin * 2.0 - frame_padding).max(200.0);
         let (uid, window_pos, header_text, messages, is_unread) = {
             let map_state = self.map_state.read();
             let chat = map_state.chat.read();
@@ -58,7 +71,13 @@ impl Chat {
                 return;
             };
 
-            let window_pos = pos2(screen_pos.x() as f32 + 30.0, screen_pos.y() as f32 - 120.0);
+            let desired_x = screen_pos.x() as f32 + 30.0;
+            let window_x = if horizontal_margin > 0.0 {
+                horizontal_margin
+            } else {
+                desired_x
+            };
+            let window_pos = pos2(window_x, screen_pos.y() as f32 - 120.0);
 
             let (age_str, repaint_after) = format_device_last_report(record.received_at);
             ui.ctx().request_repaint_after(repaint_after);
@@ -76,20 +95,33 @@ impl Chat {
             Color32::TRANSPARENT
         };
 
-        let result = ComponentWindows::floating_window(
-            ui,
-            FloatingWindowSpec::new(
-                Id::new(("chat_window", uid.as_str())),
-                header_text,
-                window_pos,
-            )
-            .default_size(Vec2::new(420.0, 300.0))
-            .min_size(Vec2::new(200.0, 150.0))
-            .border_color(border_color),
-            |ui| {
-                self.show_window_body(ui, theme, &uid, &messages);
-            },
-        );
+        let mut window_spec = FloatingWindowSpec::new(
+            Id::new(("chat_window", uid.as_str())),
+            header_text,
+            window_pos,
+        )
+        .default_size(Vec2::new(max_window_width.min(420.0), 300.0))
+        .min_size(Vec2::new(200.0, 150.0))
+        .max_size(Vec2::new(max_window_width, f32::INFINITY))
+        .inner_margin(Margin::symmetric(15, 10))
+        .border_color(border_color);
+        if cfg!(target_os = "android") {
+            let bounds = eframe::egui::Rect::from_min_max(
+                pos2(
+                    viewport_rect.left() + horizontal_margin,
+                    viewport_rect.top(),
+                ),
+                pos2(
+                    viewport_rect.right() - horizontal_margin,
+                    viewport_rect.bottom(),
+                ),
+            );
+            window_spec = window_spec.constrain_to(bounds);
+        }
+
+        let result = ComponentWindows::floating_window(ui, window_spec, |ui| {
+            self.show_window_body(ui, theme, &uid, &messages);
+        });
 
         if result.close_clicked {
             self.dispatcher.dispatch_chat(ChatInput::Close);

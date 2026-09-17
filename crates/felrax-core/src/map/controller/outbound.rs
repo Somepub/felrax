@@ -361,6 +361,36 @@ impl MapController {
         });
     }
 
+    pub fn broadcast_group_chat_message(
+        &self,
+        group_id: GroupId,
+        text: String,
+        message_uid: String,
+    ) {
+        let enabled = self
+            .profile
+            .read()
+            .groups
+            .active_send_groups()
+            .contains(&group_id);
+        if !enabled {
+            return;
+        }
+
+        self.broadcast_to(&[group_id], |identity, group, sequence| {
+            EnvelopeBuilder::chat_message_command(
+                identity,
+                group,
+                sequence,
+                ChatMessage {
+                    uid: message_uid.clone(),
+                    recipient_uid: String::new(),
+                    message: text.clone(),
+                },
+            )
+        });
+    }
+
     pub fn broadcast_to<F>(&self, groups: &[GroupId], build: F) -> usize
     where
         F: FnMut(&Identity, GroupId, u64) -> ApplicationContent,
