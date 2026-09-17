@@ -7,10 +7,10 @@ const REGULAR: u8 = 2;
 static OVERRIDE: AtomicU8 = AtomicU8::new(UNSET);
 static EMBEDDED_HOST: AtomicU8 = AtomicU8::new(0);
 
-#[cfg(any(target_os = "android", feature = "android-preview"))]
+#[cfg(target_os = "android")]
 const PLATFORM_DEFAULT_COMPACT: bool = true;
 
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+#[cfg(not(target_os = "android"))]
 const PLATFORM_DEFAULT_COMPACT: bool = false;
 
 pub fn compact_ui() -> bool {

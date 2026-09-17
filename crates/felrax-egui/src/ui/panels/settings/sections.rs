@@ -1453,7 +1453,7 @@ fn radio_location_card(
         ui.painter().text(
             rect.left_top() + vec2(12.0, 35.0),
             Align2::LEFT_TOP,
-            "NMEA input from radio",
+            "NMEA input from udp",
             FontId::proportional(9.0),
             theme.text_muted,
         );
@@ -1706,7 +1706,7 @@ fn location_status_matches(mode: LocationMode, provider: LocationProviderKind) -
                 | LocationProviderKind::LinuxGpsd
         ),
         LocationMode::Serial => provider == LocationProviderKind::SerialGps,
-        LocationMode::Radio => provider == LocationProviderKind::RadioGnss,
+        LocationMode::Radio => provider == LocationProviderKind::Nmea,
         LocationMode::Network => matches!(
             provider,
             LocationProviderKind::AndroidNetwork | LocationProviderKind::NetworkLocation

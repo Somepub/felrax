@@ -6,10 +6,8 @@ pluginManagement {
         gradlePluginPortal()
     }
     plugins {
-        id("com.android.application") version "8.13.0"
-        id("com.android.library") version "8.13.0"
-        id("org.jetbrains.kotlin.android") version "2.3.0"
-        id("org.mozilla.rust-android-gradle.rust-android") version "0.9.6"
+        id("com.android.application") version "9.2.1"
+        id("com.android.library") version "9.2.1"
         id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
     }
 }
@@ -34,4 +32,4 @@ include(":ime-glue")
 include(":native-host")
 include(":runtime")
 include(":camera")
-include(":felrax-android")
+include(":native-sdk")

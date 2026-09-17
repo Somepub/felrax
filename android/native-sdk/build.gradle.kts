@@ -3,24 +3,22 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
     id("maven-publish")
 }
 
 android {
     namespace = "ee.felrax.android.sdk"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig { minSdk = 24 }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlin.compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_1_8)
-        freeCompilerArgs.add("-Xmetadata-version=1.9.0")
+        jvmTarget.set(JvmTarget.JVM_17)
     }
     publishing { singleVariant("release") { withSourcesJar() } }
 }

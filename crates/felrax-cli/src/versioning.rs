@@ -6,6 +6,7 @@ use toml_edit::{DocumentMut, value};
 const CARGO_MANIFEST: &str = "Cargo.toml";
 const NPM_MANIFEST: &str = "crates/felrax-wasm-sdk/package.json";
 const GRADLE_BUILD: &str = "android/build.gradle.kts";
+const ANDROID_SAMPLE_BUILD: &str = "samples/felrax-android-network-plugin/build.gradle.kts";
 
 pub fn run_version_command(workspace: &Path, options: &[String]) -> Result<()> {
     match options {
@@ -57,6 +58,7 @@ fn check_versions(workspace: &Path) -> Result<()> {
     let expected = workspace_version(workspace)?;
     let npm = npm_version(&read(workspace, NPM_MANIFEST)?)?;
     let gradle = gradle_version(&read(workspace, GRADLE_BUILD)?)?;
+    let android_sample = gradle_version(&read(workspace, ANDROID_SAMPLE_BUILD)?)?;
 
     let mut mismatches = Vec::new();
     if npm != expected {
@@ -64,6 +66,9 @@ fn check_versions(workspace: &Path) -> Result<()> {
     }
     if gradle != expected {
         mismatches.push(format!("{GRADLE_BUILD}: {gradle}"));
+    }
+    if android_sample != expected {
+        mismatches.push(format!("{ANDROID_SAMPLE_BUILD}: {android_sample}"));
     }
     if !mismatches.is_empty() {
         bail!(
@@ -79,7 +84,12 @@ fn check_versions(workspace: &Path) -> Result<()> {
 fn set_version(workspace: &Path, version: &str, dry_run: bool) -> Result<()> {
     validate_version(version)?;
 
-    let files = [CARGO_MANIFEST, NPM_MANIFEST, GRADLE_BUILD];
+    let files = [
+        CARGO_MANIFEST,
+        NPM_MANIFEST,
+        GRADLE_BUILD,
+        ANDROID_SAMPLE_BUILD,
+    ];
     let originals = files
         .iter()
         .map(|path| read(workspace, path).map(|content| (*path, content)))
@@ -88,6 +98,7 @@ fn set_version(workspace: &Path, version: &str, dry_run: bool) -> Result<()> {
         update_cargo_version(&originals[0].1, version)?,
         update_npm_version(&originals[1].1, version)?,
         update_gradle_version(&originals[2].1, version)?,
+        update_gradle_version(&originals[3].1, version)?,
     ];
     let changed = originals
         .iter()
@@ -190,9 +201,9 @@ fn npm_version(content: &str) -> Result<String> {
 }
 
 fn gradle_version(content: &str) -> Result<String> {
-    quoted_value_after(content, "orElse(")
+    quoted_value_after(content, "version =")
         .map(str::to_owned)
-        .context("android/build.gradle.kts is missing the FELRAX_VERSION fallback")
+        .context("Gradle build is missing the hardcoded version")
 }
 
 fn update_cargo_version(content: &str, version: &str) -> Result<String> {
@@ -215,8 +226,8 @@ fn update_npm_version(content: &str, version: &str) -> Result<String> {
 }
 
 fn update_gradle_version(content: &str, version: &str) -> Result<String> {
-    replace_quoted_value_after(content, "orElse(", version)
-        .context("android/build.gradle.kts is missing the FELRAX_VERSION fallback")
+    replace_quoted_value_after(content, "version =", version)
+        .context("Gradle build is missing the hardcoded version")
 }
 
 fn quoted_value_after<'a>(content: &'a str, marker: &str) -> Option<&'a str> {
@@ -246,7 +257,7 @@ mod tests {
     fn updates_each_manifest_without_reformatting_json_or_gradle() {
         let cargo = "[workspace.package]\nversion = \"0.1.0-beta1\"\nedition = \"2024\"\n";
         let npm = "{\n  \"name\": \"@felrax/sdk\",\n  \"version\": \"0.1.0-beta1\",\n  \"private\": false\n}\n";
-        let gradle = "version = providers.environmentVariable(\"FELRAX_VERSION\").orElse(\"0.1.0-beta1\").get()\n";
+        let gradle = "version = \"0.1.0-beta1\"\n";
 
         assert!(
             update_cargo_version(cargo, "0.1.0-rc1")

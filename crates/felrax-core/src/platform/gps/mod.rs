@@ -59,7 +59,7 @@ pub enum LocationProviderKind {
     LinuxLocationApi,
     NetworkLocation,
     SerialGps,
-    RadioGnss,
+    Nmea,
     Browser,
 }
 
@@ -74,7 +74,7 @@ impl LocationProviderKind {
             Self::LinuxLocationApi => "Linux location API",
             Self::NetworkLocation => "Network location",
             Self::SerialGps => "Serial GPS",
-            Self::RadioGnss => "Radio GNSS",
+            Self::Nmea => "NMEA UDP",
             Self::Browser => "WebView network",
         }
     }
@@ -291,7 +291,7 @@ pub fn searching_status_for(
         #[cfg(target_os = "windows")]
         LocationMode::Serial => LocationProviderKind::SerialGps,
         #[cfg(target_os = "windows")]
-        LocationMode::Radio => LocationProviderKind::RadioGnss,
+        LocationMode::Radio => LocationProviderKind::Nmea,
         #[cfg(target_os = "linux")]
         LocationMode::Auto | LocationMode::Native | LocationMode::Gnss => {
             LocationProviderKind::LinuxGpsd
@@ -301,7 +301,7 @@ pub fn searching_status_for(
         #[cfg(target_os = "linux")]
         LocationMode::Serial => LocationProviderKind::SerialGps,
         #[cfg(target_os = "linux")]
-        LocationMode::Radio => LocationProviderKind::RadioGnss,
+        LocationMode::Radio => LocationProviderKind::Nmea,
         #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
         LocationMode::Auto
         | LocationMode::Native

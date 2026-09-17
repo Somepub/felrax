@@ -1,4 +1,4 @@
-use super::{PluginsPanel, plugin_section_label};
+use crate::ui::panels::plugins::{PluginsPanel, plugin_section_label};
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons,
@@ -13,7 +13,7 @@ use felrax_core::{
 };
 
 impl PluginsPanel {
-    pub(super) fn show_felrax_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
+    pub(crate) fn show_felrax_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
         let Some(context) = try_get_platform_context() else {
             ui.label("Felrax servers require an initialized runtime.");
             return;

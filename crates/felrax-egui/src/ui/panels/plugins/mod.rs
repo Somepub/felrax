@@ -1,7 +1,4 @@
-mod servers;
-mod tak;
-
-use self::tak::plugins_servers_tabs;
+use super::servers::servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
@@ -24,41 +21,41 @@ use felrax_core::profile::TakServerProtocol;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PluginsPanelTab {
+pub(super) enum PluginsPanelTab {
     Plugins,
     FelraxServers,
     TakServers,
 }
 
 pub struct PluginsPanel {
-    plugins: Vec<InstalledPlugin>,
-    menu_state: UiStateHandle,
-    pending_uninstall: Option<InstalledPlugin>,
-    pending_managed_uninstall: Option<PluginManagedPlugin>,
-    known_plugin_ids: std::collections::BTreeSet<String>,
-    tab: PluginsPanelTab,
-    felrax_server_name: String,
-    felrax_server_endpoint: String,
-    felrax_server_token: String,
-    felrax_server_subscription_token: String,
-    editing_felrax_server_id: Option<String>,
-    edit_felrax_server_name: String,
-    edit_felrax_server_endpoint: String,
-    edit_felrax_server_token: String,
-    edit_felrax_server_subscription_token: String,
-    tak_server_name: String,
-    tak_server_host: String,
-    tak_server_port: String,
-    tak_server_protocol: TakServerProtocol,
-    tak_server_certificate_package: Option<Vec<u8>>,
-    tak_server_certificate_package_name: Option<String>,
-    editing_server_id: Option<String>,
-    edit_tak_server_name: String,
-    edit_tak_server_host: String,
-    edit_tak_server_port: String,
-    edit_tak_server_protocol: TakServerProtocol,
+    pub(super) plugins: Vec<InstalledPlugin>,
+    pub(super) menu_state: UiStateHandle,
+    pub(super) pending_uninstall: Option<InstalledPlugin>,
+    pub(super) pending_managed_uninstall: Option<PluginManagedPlugin>,
+    pub(super) known_plugin_ids: std::collections::BTreeSet<String>,
+    pub(super) tab: PluginsPanelTab,
+    pub(super) felrax_server_name: String,
+    pub(super) felrax_server_endpoint: String,
+    pub(super) felrax_server_token: String,
+    pub(super) felrax_server_subscription_token: String,
+    pub(super) editing_felrax_server_id: Option<String>,
+    pub(super) edit_felrax_server_name: String,
+    pub(super) edit_felrax_server_endpoint: String,
+    pub(super) edit_felrax_server_token: String,
+    pub(super) edit_felrax_server_subscription_token: String,
+    pub(super) tak_server_name: String,
+    pub(super) tak_server_host: String,
+    pub(super) tak_server_port: String,
+    pub(super) tak_server_protocol: TakServerProtocol,
+    pub(super) tak_server_certificate_package: Option<Vec<u8>>,
+    pub(super) tak_server_certificate_package_name: Option<String>,
+    pub(super) editing_server_id: Option<String>,
+    pub(super) edit_tak_server_name: String,
+    pub(super) edit_tak_server_host: String,
+    pub(super) edit_tak_server_port: String,
+    pub(super) edit_tak_server_protocol: TakServerProtocol,
     #[cfg(target_os = "android")]
-    tak_import_pending: bool,
+    pub(super) tak_import_pending: bool,
 }
 
 impl PluginsPanel {
@@ -240,7 +237,7 @@ impl PluginsPanel {
         .icon(UiIcon::Puzzle)
         .show(ui, |ui, theme| {
             if !plugins_only {
-                plugins_servers_tabs(
+                servers_tabs(
                     ui,
                     theme,
                     &selected_tab,
@@ -485,7 +482,7 @@ enum PluginRowAction {
     Uninstall,
 }
 
-fn plugin_section_label(ui: &mut Ui, theme: UiTheme, label: &str) {
+pub(super) fn plugin_section_label(ui: &mut Ui, theme: UiTheme, label: &str) {
     ui.add_space(S4);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), S18), Sense::hover());
     ui.painter().text(
