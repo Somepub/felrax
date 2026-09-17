@@ -70,7 +70,7 @@ fun registerNetworkEngineBuild(variant: String, release: Boolean): TaskProvider<
         inputs.dir(felraxRepositoryRoot.resolve("proto"))
         inputs.dir(felraxRepositoryRoot.resolve("crates/felrax-network-engine"))
         inputs.dir(felraxRepositoryRoot.resolve("crates/felrax-network-plugin"))
-        inputs.dir(felraxRepositoryRoot.resolve("android/plugins/felrax-android-network-plugin/rust"))
+        inputs.dir(felraxRepositoryRoot.resolve("samples/felrax-android-network-plugin/rust"))
 
         val profile = if (release) "release" else "debug"
         val source = felraxRepositoryRoot.resolve(

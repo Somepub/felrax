@@ -18,8 +18,8 @@ log = { workspace = true }
 base64 = "0.22"
 serde_json = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-felrax-network-engine = { path = "../../../crates/felrax-network-engine" }
-felrax-network-plugin = { path = "../../../crates/felrax-network-plugin" }
+felrax-network-engine = { path = "../../crates/felrax-network-engine" }
+felrax-network-plugin = { path = "../../crates/felrax-network-plugin" }
 
 [build-dependencies]
 bindgen = "0.72.1"
