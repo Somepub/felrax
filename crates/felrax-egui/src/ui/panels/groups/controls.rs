@@ -26,6 +26,7 @@ pub(super) fn group_row(
     enabled: bool,
     auto_send: bool,
     location_send: bool,
+    has_unread_chat: bool,
     group_count: usize,
     delete_mode: bool,
     selected_for_delete: bool,
@@ -54,7 +55,8 @@ pub(super) fn group_row(
     );
     let button_size = vec2(36.0, 36.0);
     let gap = S4;
-    let controls_width = 44.0 + button_size.x * 2.0 + gap * 2.0;
+    let chat_width = button_size.x;
+    let controls_width = 44.0 + chat_width + button_size.x * 2.0 + gap * 3.0;
     let controls_left = top.right() - controls_width;
     let name_rect = Rect::from_min_max(
         top.min,
@@ -90,6 +92,8 @@ pub(super) fn group_row(
     let mut x = controls_left;
     let power_rect = Rect::from_min_size(pos2(x, top.top() + 6.0), vec2(44.0, 24.0));
     x += 44.0 + gap;
+    let chat_rect = Rect::from_min_size(pos2(x, top.top()), vec2(chat_width, button_size.y));
+    x += chat_width + gap;
     let members_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
     x += button_size.x + gap;
     let delete_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
@@ -103,6 +107,28 @@ pub(super) fn group_row(
         true,
     ) {
         action = Some(GroupRowAction::SetEnabled(!enabled));
+    }
+    if ComponentButtons::button_response(
+        ui,
+        chat_rect,
+        theme,
+        "",
+        ui.id().with(("group_chat", group_id)),
+        ButtonVariant::Secondary,
+        ButtonContent::IconOnly(UiIcon::Chat),
+        true,
+    )
+    .on_hover_text("Group chat")
+    .clicked()
+    {
+        action = Some(GroupRowAction::ShowChat);
+    }
+    if has_unread_chat {
+        ui.painter().circle_filled(
+            chat_rect.right_top() + vec2(-3.0, 3.0),
+            5.0,
+            theme.toolbar_badge,
+        );
     }
     if rect_icon_button(
         ui,

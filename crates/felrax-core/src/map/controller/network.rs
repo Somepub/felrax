@@ -409,7 +409,7 @@ impl GroupApplicationReceiver for MapController {
             Some(Cmd::SendChatMessage(cmd)) => {
                 let message = cmd.message.ok_or(EnvelopeError::InvalidCommand)?;
 
-                self.receive_chat(map, message, &sender_uid, content_clone.sent_at)
+                self.receive_chat(map, message, &sender_uid, content_clone.sent_at, group_id)
             }
 
             Some(Cmd::SendPicture(_)) => {

@@ -349,7 +349,12 @@ impl FelraxUi {
             storage.settings_open_sections,
         );
 
-        let groups = GroupsPanel::new(menu_state.clone(), platform.profile_store.clone());
+        let groups = GroupsPanel::new(
+            menu_state.clone(),
+            platform.profile_store.clone(),
+            map_state_handle.clone(),
+            dispatcher.clone(),
+        );
         let object_info = ObjectInfoPanel::new(menu_state.clone());
         let map_objects = MapObjectsPanel::new(menu_state.clone());
         let network_monitor = NetworkMonitorPanel::new(
@@ -625,6 +630,8 @@ impl FelraxUi {
         if !self.embedded_host {
             MenuToolbar::new(
                 self.menu_state.clone(),
+                self.runtime.map_state(),
+                self.profile_store.clone(),
                 #[cfg(not(target_arch = "wasm32"))]
                 self.camera_feed.receive.streams.len(),
             )
