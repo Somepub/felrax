@@ -1,6 +1,7 @@
 use crate::ui::components::tokens::*;
 
 mod controls;
+mod chat;
 mod members;
 
 use crate::ui::{
@@ -14,6 +15,7 @@ use crate::ui::{
     widgets::{Confirmation, ConfirmationResult},
 };
 use controls::*;
+use chat::*;
 use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
@@ -21,6 +23,7 @@ use eframe::egui::{
 use felrax_core::group::{
     GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
 };
+use felrax_core::{dispatcher::DispatcherHandle, map::MapStateHandle};
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
 use members::*;
@@ -34,6 +37,7 @@ enum GroupRowAction {
     SetAutoSend(bool),
     SetLocationSend(bool),
     ShowMembers,
+    ShowChat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,7 +64,11 @@ impl GroupTab {
 pub struct GroupsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
+    map_state: MapStateHandle,
+    dispatcher: DispatcherHandle,
     member_group_id: Option<GroupId>,
+    chat_group_id: Option<GroupId>,
+    chat_input: String,
     join_error: Option<String>,
     pending_delete: Option<String>,
     delete_mode: bool,
@@ -70,11 +78,20 @@ pub struct GroupsPanel {
 }
 
 impl GroupsPanel {
-    pub fn new(menu_state: UiStateHandle, profile_store: ProfileStoreHandle) -> Self {
+    pub fn new(
+        menu_state: UiStateHandle,
+        profile_store: ProfileStoreHandle,
+        map_state: MapStateHandle,
+        dispatcher: DispatcherHandle,
+    ) -> Self {
         Self {
             menu_state,
             profile_store,
+            map_state,
+            dispatcher,
             member_group_id: None,
+            chat_group_id: None,
+            chat_input: String::new(),
             join_error: None,
             pending_delete: None,
             delete_mode: false,
@@ -101,7 +118,9 @@ impl GroupsPanel {
 
         let tab = Cell::new(self.tab);
         let delete_mode = Cell::new(self.delete_mode);
-        let delete_available = self.tab == GroupTab::List && self.member_group_id.is_none();
+        let delete_available = self.tab == GroupTab::List
+            && self.member_group_id.is_none()
+            && self.chat_group_id.is_none();
         let response = PanelShell::new("groups_panel")
             .title("Groups")
             .subtitle(subtitle)
@@ -143,6 +162,7 @@ impl GroupsPanel {
                     self.tab = tab.get();
                     if self.tab == GroupTab::Add {
                         self.member_group_id = None;
+                        self.chat_group_id = None;
                         self.delete_mode = false;
                         self.selected_for_delete.clear();
                     }
@@ -296,6 +316,27 @@ impl GroupsPanel {
                 return;
             }
             self.member_group_id = None;
+        }
+
+        if let Some(group_id) = self.chat_group_id {
+            if let Some(group) = groups.entries.values().find(|group| group.id == group_id) {
+                if show_group_chat(
+                    ui,
+                    theme,
+                    group,
+                    &self.map_state,
+                    &self.dispatcher,
+                    &mut self.chat_input,
+                ) {
+                    self.chat_group_id = None;
+                    self.chat_input.clear();
+                }
+            } else {
+                self.chat_group_id = None;
+                self.chat_input.clear();
+            }
+            drop(profile);
+            return;
         }
 
         let invites = discovery::pending_inbound_invites();
@@ -663,6 +704,11 @@ impl GroupsPanel {
                     group.enabled,
                     group.auto_send,
                     group.location_send,
+                    {
+                        let state = self.map_state.read();
+                        let chat = state.chat.read();
+                        chat.is_unread(&display_group_id(group.id))
+                    },
                     group_count,
                     self.delete_mode,
                     self.selected_for_delete.contains(&name),
@@ -704,6 +750,10 @@ impl GroupsPanel {
                         }
                         GroupRowAction::ShowMembers => {
                             self.member_group_id = groups.entries.get(&name).map(|group| group.id);
+                        }
+                        GroupRowAction::ShowChat => {
+                            self.chat_group_id = groups.entries.get(&name).map(|group| group.id);
+                            self.chat_input.clear();
                         }
                     }
                 }

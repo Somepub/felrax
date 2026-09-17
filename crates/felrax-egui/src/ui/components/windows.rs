@@ -1,5 +1,5 @@
 use super::tokens::*;
-use eframe::egui::{Color32, Frame, Id, Margin, Pos2, RichText, Stroke, Ui, Vec2, Window};
+use eframe::egui::{Color32, Frame, Id, Margin, Pos2, Rect, RichText, Stroke, Ui, Vec2, Window};
 
 #[derive(Clone, Debug)]
 pub struct FloatingWindowSpec {
@@ -8,6 +8,8 @@ pub struct FloatingWindowSpec {
     pub pos: Pos2,
     pub default_size: Vec2,
     pub min_size: Vec2,
+    pub max_size: Option<Vec2>,
+    pub constrain_to: Option<Rect>,
     pub fill: Color32,
     pub border_color: Color32,
     pub inner_margin: Margin,
@@ -23,6 +25,8 @@ impl FloatingWindowSpec {
             pos,
             default_size: Vec2::new(420.0, 300.0),
             min_size: Vec2::new(200.0, 150.0),
+            max_size: None,
+            constrain_to: None,
             fill: Color32::from_rgb(20, 20, 20),
             border_color: Color32::TRANSPARENT,
             inner_margin: Margin::same(10),
@@ -38,6 +42,16 @@ impl FloatingWindowSpec {
 
     pub fn min_size(mut self, size: Vec2) -> Self {
         self.min_size = size;
+        self
+    }
+
+    pub fn max_size(mut self, size: Vec2) -> Self {
+        self.max_size = Some(size);
+        self
+    }
+
+    pub fn constrain_to(mut self, rect: Rect) -> Self {
+        self.constrain_to = Some(rect);
         self
     }
 
@@ -83,7 +97,7 @@ impl ComponentWindows {
         add_contents: impl FnOnce(&mut Ui),
     ) -> FloatingWindowResult {
         let mut open = true;
-        let response = Window::new(RichText::new(spec.title).size(FM).strong())
+        let mut window = Window::new(RichText::new(spec.title).size(FM).strong())
             .id(spec.id)
             .open(&mut open)
             .collapsible(spec.collapsible)
@@ -96,8 +110,14 @@ impl ComponentWindows {
                     .fill(spec.fill)
                     .stroke(Stroke::new(2.0, spec.border_color))
                     .inner_margin(spec.inner_margin),
-            )
-            .show(ui.ctx(), add_contents);
+            );
+        if let Some(max_size) = spec.max_size {
+            window = window.max_size(max_size);
+        }
+        if let Some(constrain_to) = spec.constrain_to {
+            window = window.constrain_to(constrain_to);
+        }
+        let response = window.show(ui.ctx(), add_contents);
 
         let Some(response) = response else {
             return FloatingWindowResult {

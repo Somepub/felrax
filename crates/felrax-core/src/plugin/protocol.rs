@@ -134,6 +134,10 @@ pub enum PluginCommand {
         to_uid: String,
         text: String,
     },
+    SendGroupChatMessage {
+        group_id: String,
+        text: String,
+    },
     ClearLocalMapObjects,
     ClearNetworkMonitor,
     RefreshManagedPlugins,

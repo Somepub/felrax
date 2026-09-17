@@ -296,6 +296,29 @@ impl PluginHost {
         Ok(PluginResult::Accepted)
     }
 
+    pub(super) fn send_group_chat_message(
+        &self,
+        capabilities: &BTreeSet<String>,
+        group_id: String,
+        text: String,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let group_id = u128::from_str_radix(group_id.trim_start_matches("0x"), 16)
+            .map_err(|_| plugin_error("invalidGroupId", "group ID must be hexadecimal"))?;
+        let text = text.trim();
+        if text.is_empty() || text.len() > 4_096 {
+            return Err(plugin_error(
+                "invalidChatMessage",
+                "group chat message is required and may contain at most 4096 bytes",
+            ));
+        }
+        self.dispatcher.dispatch_chat(ChatInput::SendGroupMessage {
+            group_id,
+            text: text.to_owned(),
+        });
+        Ok(PluginResult::Accepted)
+    }
+
     pub(super) fn clear_local_map_objects(
         &self,
         capabilities: &BTreeSet<String>,

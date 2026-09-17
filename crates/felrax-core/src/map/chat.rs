@@ -18,6 +18,10 @@ pub struct ChatMessage {
     pub text: String,
     pub ts: u64,
     pub from_self: bool,
+    #[serde(default)]
+    pub sender_uid: String,
+    #[serde(default)]
+    pub sender_name: String,
 }
 
 #[derive(Clone, Default, Debug)]
