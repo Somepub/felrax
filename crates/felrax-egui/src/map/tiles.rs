@@ -1032,7 +1032,6 @@ fn wms_url(
     let (min_x, min_y, max_x, max_y) = if version == "1.3.0" && crs == "EPSG:4326" {
         let (west, south, east, north) = tile_bounds_lon_lat(z, x, y);
 
-        // WMS 1.3.0 with EPSG:4326 uses latitude,longitude axis order.
         (south, west, north, east)
     } else if crs == "EPSG:4326" {
         tile_bounds_lon_lat(z, x, y)

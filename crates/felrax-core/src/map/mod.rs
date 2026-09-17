@@ -50,18 +50,15 @@ pub enum MapError {
     Envelope(#[from] EnvelopeError),
 }
 
-/// EPSG:3857 ground resolution at zoom level 0 for a 256-pixel tile.
 pub const WEB_MERCATOR_ZOOM_0_RESOLUTION: f64 = 156_543.033_928_000_14;
 pub const MIN_MAP_ZOOM: f64 = 0.0;
 pub const MAX_MAP_ZOOM: f64 = 30.0;
 
-/// Converts a slippy-map zoom level to Galileo's DPI-scaled map resolution.
 pub fn web_mercator_resolution_for_zoom(zoom: f64, dpi_scale: f64) -> f64 {
     WEB_MERCATOR_ZOOM_0_RESOLUTION / 2.0_f64.powf(zoom.clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM))
         * dpi_scale.max(1.0)
 }
 
-/// Converts Galileo's DPI-scaled map resolution back to a slippy-map zoom level.
 pub fn web_mercator_zoom_for_resolution(resolution: f64, dpi_scale: f64) -> f64 {
     let logical_resolution = resolution / dpi_scale.max(1.0);
     (WEB_MERCATOR_ZOOM_0_RESOLUTION / logical_resolution.max(f64::EPSILON))

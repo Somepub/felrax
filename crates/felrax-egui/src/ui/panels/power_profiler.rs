@@ -1056,7 +1056,7 @@ fn calibration_estimate(snapshot: &ProfilerSnapshot) -> f32 {
         | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi
         | felrax_core::platform::gps::LocationProviderKind::NetworkLocation
         | felrax_core::platform::gps::LocationProviderKind::SerialGps => 0.55,
-        felrax_core::platform::gps::LocationProviderKind::RadioGnss => 0.55,
+        felrax_core::platform::gps::LocationProviderKind::Nmea => 0.55,
         felrax_core::platform::gps::LocationProviderKind::Browser => 0.4,
         _ => 0.3,
     };

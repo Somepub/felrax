@@ -7,6 +7,7 @@ mod object_info;
 mod plugins;
 mod power_profiler;
 mod settings;
+mod servers;
 mod tiles;
 
 #[cfg(not(target_arch = "wasm32"))]

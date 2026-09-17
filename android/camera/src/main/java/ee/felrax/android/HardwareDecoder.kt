@@ -178,8 +178,6 @@ object HardwareDecoder {
             quadVbo = createQuad()
         }
 
-        // rendering with half the rw and rh
-        // TODO:: change this
         val rw = (width + 1) / 2
         val rh = (height + 1) / 2
         GLES20.glViewport(0, 0, rw, rh)
@@ -213,7 +211,6 @@ object HardwareDecoder {
         return rgba
     }
 
-    // not 100% sure if I need shaders but at least it works
     private fun buildShader(): Int {
         val vert = """
             attribute vec4 aPos; attribute vec2 aTex;

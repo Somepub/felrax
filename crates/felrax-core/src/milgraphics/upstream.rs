@@ -5,8 +5,6 @@ use super::{
 use serde::Deserialize;
 use std::{collections::HashMap, sync::OnceLock};
 
-// Generated from zaes-code/tactical-graphics develop@6046ce4ae100475d6e2d6aea824a476f13011c5e.
-// See THIRD_PARTY_NOTICES.md for source and license details.
 const TEMPLATE_JSON: &str = include_str!("upstream_templates.json");
 const TEMPLATE_LINE_WIDTH: f64 = 4.0;
 const TEMPLATE_FONT_SIZE: f64 = 16.0;
@@ -262,9 +260,6 @@ fn instantiate_frontal_attack(
     let right_previous = right[right.len() - 2];
     let left_head_base = perpendicular_point(left_last, left_previous, radius)?;
     let right_head_base = perpendicular_point(right_last, right_previous, -radius)?;
-    // GeometryService.getExtendedPoint multiplies its argument by 1.5. The
-    // body was shortened by the same amount, so the tip lands on the user's
-    // final control point and every earlier bend remains untouched.
     let arrow_tip = extend_point(last, previous, radius * 1.5)?;
     let crossbar_top = perpendicular_point(arrow_tip, last, radius * 3.0)?;
     let crossbar_bottom = perpendicular_point(arrow_tip, last, -radius * 3.0)?;

@@ -7,9 +7,6 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::{io, thread};
 use web_time::Duration;
 
-// Plugin-side IPC. Connects to the host pipe and spawns two threads:
-// ipc-client-reader: blocks on pipe reads, sorts incoming frames into ACKs or events
-// ipc-client-writer: blocks on channel recv, writes outgoing command frames to pipe
 pub struct ClientImpl {
     write_tx: Sender<Vec<u8>>,
     queued_plugin_events: Arc<Mutex<VecDeque<Vec<u8>>>>,
@@ -111,7 +108,6 @@ impl ClientImpl {
     }
 }
 
-/// Plugin response and event frames are routed to independent queues.
 fn read_loop(
     mut reader: win_pipe::PipeReader,
     queued_plugin_events: Arc<Mutex<VecDeque<Vec<u8>>>>,

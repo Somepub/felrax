@@ -1,5 +1,3 @@
-//! Inbound static-group-key and transport-only application handling.
-
 use super::{
     DecodedGroupApplication, GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics,
     inbound::{InboundOutcome, InboundProtocol},

@@ -4,7 +4,6 @@ import org.gradle.api.publish.maven.MavenPublication
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
     id("com.google.protobuf")
     id("maven-publish")
 }
@@ -13,7 +12,7 @@ val protoSrcDir = project.rootDir.resolve("../proto")
 
 android {
     namespace = "ee.felrax.sdk"
-    compileSdk = 35
+    compileSdk = 37
 
 
     defaultConfig {
@@ -25,7 +24,7 @@ android {
     }
 
     sourceSets {
-        getByName("main") {
+        named("main") {
             aidl.srcDirs("src/main/aidl")
             proto {
                 srcDir(protoSrcDir)
@@ -34,14 +33,13 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlin {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_1_8)
-            freeCompilerArgs.add("-Xmetadata-version=1.9.0")
+            jvmTarget.set(JvmTarget.JVM_17)
         }
     }
     publishing { singleVariant("release") { withSourcesJar() } }
@@ -49,11 +47,11 @@ android {
 
 protobuf {
     protoc {
-        artifact = "com.google.protobuf:protoc:4.33.4"
+        artifact = "com.google.protobuf:protoc:${libs.versions.protobuf.get()}"
     }
     plugins {
         create("grpc") {
-            artifact = "io.grpc:protoc-gen-grpc-java:1.78.0"
+            artifact = "io.grpc:protoc-gen-grpc-java:${libs.versions.grpc.get()}"
         }
     }
     generateProtoTasks {
@@ -90,8 +88,8 @@ afterEvaluate {
 }
 
 dependencies {
-    implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-    implementation("io.grpc:grpc-protobuf-lite:1.78.0")
-    implementation("io.grpc:grpc-stub:1.78.0")
-    implementation("io.grpc:grpc-okhttp:1.78.0")
+    implementation(libs.protobuf.javalite)
+    implementation(libs.grpc.protobuf.lite)
+    implementation(libs.grpc.stub)
+    implementation(libs.grpc.okhttp)
 }

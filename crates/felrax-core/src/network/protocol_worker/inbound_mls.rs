@@ -1,5 +1,3 @@
-//! Inbound MLS commit and application handling.
-
 use super::{
     DecodedGroupApplication, GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics,
     inbound::InboundOutcome,

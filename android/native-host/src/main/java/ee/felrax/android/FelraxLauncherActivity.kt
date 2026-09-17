@@ -24,7 +24,7 @@ class FelraxLauncherActivity : Activity() {
             FelraxUiLifecycle.isFelraxProcess(this, pid)
         }
         val existingTask = manager.appTasks.firstOrNull { task ->
-            val info = task.taskInfo
+            val info = task.taskInfo ?: return@firstOrNull false
             info.baseActivity?.className == FelraxActivity::class.java.name ||
                     info.topActivity?.className == FelraxActivity::class.java.name
         }

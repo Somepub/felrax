@@ -192,8 +192,6 @@ pub fn with_context<R>(
     })
 }
 
-/// Loads an application class through the Activity's class loader. Unlike
-/// `JNIEnv::find_class`, this also works on Rust-created/background threads.
 pub fn find_app_class<'a>(env: &mut JNIEnv<'a>, dotted_name: &str) -> JniResult<JClass<'a>> {
     let state = JNI
         .get()

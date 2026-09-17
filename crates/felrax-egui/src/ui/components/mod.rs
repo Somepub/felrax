@@ -1,4 +1,3 @@
-// Allow unused and dead code because some might be a feature and not currently used
 #![allow(unused)]
 
 mod buttons;

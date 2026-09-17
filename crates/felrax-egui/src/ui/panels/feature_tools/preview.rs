@@ -510,9 +510,6 @@ fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
     };
     let rendered = RenderMilGraphic::new(sidc, points);
     let vector = rendered.as_vector()?;
-    // Derive the fit from the geometry being painted. Renderer metadata bounds can
-    // include control points, labels, or padding and made small previews visibly
-    // off-center (and zero-sized bounds made them disappear entirely).
     let mut min = (f64::INFINITY, f64::INFINITY);
     let mut max = (f64::NEG_INFINITY, f64::NEG_INFINITY);
     for point in vector
@@ -558,8 +555,6 @@ fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
                     })
                     .collect(),
                 closed: contour.closed,
-                // Egui only supports convex path fills. Treat hatch/concave paths
-                // as outlines instead of producing large triangular artifacts.
                 filled,
                 stroke_width_ratio: path.stroke_width_ratio as f32,
             });
