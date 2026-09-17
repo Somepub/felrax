@@ -46,7 +46,6 @@ impl AndroidImeEditable {
         }
     }
 
-    // Open keyboard and make sure its active per input key
     pub fn ensure_open_and_active(&mut self) -> anyhow::Result<()> {
         let mut state = self.state.write();
 
@@ -68,7 +67,6 @@ impl AndroidImeEditable {
         Ok(())
     }
 
-    // Hide keyboard
     pub fn detach(&mut self) -> anyhow::Result<()> {
         let mut state = self.state.write();
         let Some(conn) = state.connection.take() else {

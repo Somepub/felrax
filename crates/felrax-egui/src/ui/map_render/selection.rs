@@ -80,7 +80,6 @@ impl FelraxUi {
                         .map(|point| {
                             let rotated =
                                 vec2(point.x * cos - point.y * sin, point.x * sin + point.y * cos);
-                            // Galileo uses clip-space Y (up); egui uses screen-space Y (down).
                             center + vec2(rotated.x, -rotated.y)
                         });
                         paint_selected_marker_polygon(ui, &points, theme);

@@ -52,8 +52,6 @@ pub(super) fn coalesce_outbound(messages: Vec<OutboundGroupMessage>) -> Vec<Outb
     result.into_iter().flatten().collect()
 }
 
-/// Split ordered MLS work from stateless protocols. Static group-key and
-/// transport-only messages do not share MLS's ratchet or ordering state.
 fn partition_ordered_and_stateless(
     messages: Vec<OutboundGroupMessage>,
 ) -> (Vec<OutboundGroupMessage>, Vec<OutboundGroupMessage>) {

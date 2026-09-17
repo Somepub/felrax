@@ -89,7 +89,6 @@ impl DesktopCamera {
         let cam = cam_ref.as_mut()?;
         let buffer = cam.frame().ok()?;
         let img = buffer.decode_image::<RgbFormat>().ok()?;
-        // RgbFormat decoder outputs RGB, convert to RGBA
         let rgb = img.into_raw();
         let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
         for chunk in rgb.chunks_exact(3) {

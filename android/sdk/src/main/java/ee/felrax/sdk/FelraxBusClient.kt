@@ -118,7 +118,6 @@ class FelraxBusClient internal constructor(
     fun registerTrustedWebUi(pluginId: String): Boolean =
         bus.registerTrustedWebUi(busHandle, pluginId)
 
-    /** Sends one UTF-8 JSON request using Felrax Plugin API v1. */
     fun pluginRequest(json: String): String {
         val response = bus.sendPluginRequest(busHandle, json.toByteArray(Charsets.UTF_8))
         return response.toString(Charsets.UTF_8)

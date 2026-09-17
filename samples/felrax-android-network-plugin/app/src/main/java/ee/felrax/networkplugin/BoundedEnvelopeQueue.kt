@@ -4,7 +4,6 @@ import ee.felrax.networkplugin.NetworkIngressSource
 import felrax_message.FelraxMessage
 import java.util.ArrayDeque
 
-/** A byte-accounted queue that cannot retain an unbounded transport backlog. */
 internal class BoundedEnvelopeQueue(
     private val maxItems: Int,
     private val maxBytes: Long

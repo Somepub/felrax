@@ -12,7 +12,6 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** Typed convenience client for Felrax Plugin API v1. Payloads are regular JSON objects. */
 class FelraxPluginClient private constructor(
     private val bus: FelraxBusClient,
     val pluginId: String,

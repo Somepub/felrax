@@ -1,8 +1,3 @@
-//! Inbound protocol classification and worker dispatch.
-//!
-//! The actual protocol handlers live in `inbound_mls` and `inbound_non_mls` so
-//! this module makes the three protocol paths visible at the dispatch point.
-
 use super::{GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics};
 use crate::{
     diagnostics::short_binary_id,

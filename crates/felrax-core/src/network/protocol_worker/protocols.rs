@@ -1,10 +1,3 @@
-//! Stateless non-MLS group-protocol codecs.
-//!
-//! MLS is intentionally not implemented here: MLS commits and application
-//! messages need the ordered ratchet state in `group::protocol::mls`. The two
-//! protocols—static group key and transport-only—can encode/decode each
-//! envelope independently and therefore share this dispatch layer.
-
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{ApplicationContent, Envelope, TransportPayload, envelope::Body},

@@ -161,10 +161,6 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     platform_jni::init(&app)
         .map_err(|error| format!("Failed to initialize Android JNI: {error:?}"))?;
 
-    // winit only permits one Android event loop per process. A foreground
-    // service can keep the process alive after the NativeActivity task is
-    // removed, so recover through the isolated Kotlin relauncher instead of
-    // attempting a second event loop and panicking with RecreationAttempt.
     let already_started = android_state()
         .lock()
         .map(|mut state| {

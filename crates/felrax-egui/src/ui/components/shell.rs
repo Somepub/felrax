@@ -616,9 +616,6 @@ impl ResponsivePanel {
 
     pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, ResponsivePanelContext)) {
         let ctx = ui.ctx().clone();
-        // Areas are positioned against the context and do not inherit the
-        // CentralPanel frame margin. Apply platform safe-area insets here so
-        // every PanelShell stays clear of Android system bars.
         let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
         let portrait = screen.height() > screen.width();
         let theme = UiTheme::tactical_dark();

@@ -658,9 +658,7 @@ impl GroupsPanel {
                     group
                         .members
                         .values()
-                        .filter(|member| {
-                            member.status == felrax_core::group::MemberStatus::Active
-                        })
+                        .filter(|member| member.status == felrax_core::group::MemberStatus::Active)
                         .count(),
                     group.enabled,
                     group.auto_send,

@@ -24,7 +24,6 @@ pub fn check_ffmpeg_hw() -> Option<FfmpegInfo> {
                 .map(|d| d.join("ffmpeg"))
                 .filter(|p| p.exists())
                 .unwrap_or_else(|| {
-                    // Check common install locations before falling back to PATH
                     let candidates: &[&str] = if cfg!(target_os = "linux") {
                         &["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
                     } else if cfg!(target_os = "windows") {

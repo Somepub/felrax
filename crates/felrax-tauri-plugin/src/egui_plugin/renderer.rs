@@ -213,7 +213,6 @@ impl Renderer {
 
         encoder.insert_debug_marker("Render scene");
 
-        // need this block to preserve encoder ownership
         {
             let render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
@@ -256,11 +255,6 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    // TODO: what is this used for?
-    // pub fn aspect_ratio(&self) -> f32 {
-    //     self.surface_config.width as f32 / self.surface_config.height.max(1) as f32
-    // }
-
     pub fn resize(&mut self, width: u32, height: u32) {
         self.surface_config.width = width.max(1);
         self.surface_config.height = height.max(1);
@@ -303,7 +297,7 @@ impl Gpu {
             .iter()
             .copied()
             .find(|f| {
-                !f.is_srgb() // egui wants a non-srgb surface texture
+                !f.is_srgb()
                     && matches!(
                         f,
                         wgpu::TextureFormat::Rgba8Unorm
