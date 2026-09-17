@@ -342,7 +342,7 @@ fn group_row(
     };
     let name_rect = eframe::egui::Rect::from_min_max(
         rect.left_top() + vec2(40.0, 0.0),
-        rect.right_bottom() - vec2(72.0, 0.0),
+        rect.right_bottom() - vec2(12.0, 0.0),
     );
     let display_name = felrax_core::text::ellipsize(
         &group.name,
@@ -362,45 +362,6 @@ fn group_row(
         &group.name,
     );
 
-    let tx_rect = eframe::egui::Rect::from_center_size(
-        rect.right_center() - vec2(18.0, 0.0),
-        vec2(26.0, 19.0),
-    );
-    let badges_active = can_send && group.enabled;
-    paint_badge(
-        ui,
-        tx_rect,
-        "TX",
-        if group.send && badges_active {
-            theme.toggle_tx_bg
-        } else {
-            theme.toggle_none_bg.gamma_multiply(0.35)
-        },
-        if group.send && badges_active {
-            theme.toggle_tx_text
-        } else {
-            theme.text_muted.gamma_multiply(0.45)
-        },
-    );
-    if group.receive {
-        let rx_rect = tx_rect.translate(vec2(-32.0, 0.0));
-        paint_badge(
-            ui,
-            rx_rect,
-            "RX",
-            if badges_active {
-                theme.toggle_rx_bg
-            } else {
-                theme.toggle_none_bg.gamma_multiply(0.35)
-            },
-            if badges_active {
-                theme.toggle_rx_text
-            } else {
-                theme.text_muted.gamma_multiply(0.45)
-            },
-        );
-    }
-
     if can_send {
         response
     } else {
@@ -413,22 +374,9 @@ fn group_disabled_reason(group: &Group, already_sent: bool) -> Option<&'static s
         Some("Already sent to this group")
     } else if !group.enabled {
         Some("This group is disabled")
-    } else if !group.send {
-        Some("TX is disabled for this group")
     } else {
         None
     }
-}
-
-fn paint_badge(ui: &Ui, rect: eframe::egui::Rect, text: &str, fill: Color32, color: Color32) {
-    ui.painter().rect_filled(rect, R4, fill);
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        eframe::egui::FontId::proportional(F10),
-        color,
-    );
 }
 
 fn action_button(
