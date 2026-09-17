@@ -1,8 +1,0 @@
-.git
-.agents
-.tile_cache
-.zed
-target
-android/.gradle
-android/**/build
-desktop/**/target

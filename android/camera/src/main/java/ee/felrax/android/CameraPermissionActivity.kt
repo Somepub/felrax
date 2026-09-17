@@ -20,7 +20,6 @@ class CameraPermissionActivity : Activity() {
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.CAMERA)
             == PackageManager.PERMISSION_GRANTED
         ) {
-            // Already granted — nothing to do
             Log.d(TAG, "CAMERA already granted, finishing")
             finish()
             return

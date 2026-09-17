@@ -430,9 +430,6 @@ open class FelraxActivity : NativeActivity() {
 
     @Deprecated("Android's legacy back callback is required by NativeActivity")
     override fun onBackPressed() {
-        // Keep the single native winit event loop alive. Finishing a
-        // NativeActivity while the foreground service retains this process
-        // makes the next launch fail with WinitEventLoop(RecreationAttempt).
         moveTaskToBack(true)
     }
 

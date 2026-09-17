@@ -104,11 +104,6 @@ export class FelraxPlugin extends EventTarget {
     return result.operationId;
   }
 
-  // `source` must be one of "stream" | "history" | "cache" | "control"
-  // (felrax_core::network::monitor::NetworkIngressSource). Bytes handed in
-  // here from an external transport are always live/"stream" traffic --
-  // "history"/"cache"/"control" are internal classifications the network
-  // engine's own sync logic produces, not something a transport plugin picks.
   async sendNetworkEnvelope(bytes, source = "stream") {
     const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     let binary = "";

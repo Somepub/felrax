@@ -19,11 +19,8 @@ use tauri_runtime_wry::{EventLoopIterationContext, Message, Plugin, WebContextSt
 use crate::egui_plugin::renderer::Renderer;
 use crate::egui_plugin::{get_id_from_tao_id, get_label_from_tao_id};
 
-/// A map of EguiWindow instances, keyed by their Tauri window label.
 type EguiWindowMap = Arc<Mutex<HashMap<String, EguiWindow>>>;
 
-// The builder pattern is mandatorily needed for a Tauri `.wry_plugin()`
-// It sets up the tauri state + offers a hook into the event system
 pub struct Builder {
     app: AppHandle,
 }
@@ -46,7 +43,7 @@ impl<T: UserEvent> PluginBuilder<T> for Builder {
 
 pub struct EguiPlugin<T: UserEvent> {
     windows: EguiWindowMap,
-    _phantom: std::marker::PhantomData<T>, // this does nothing, just keeps compiler happy
+    _phantom: std::marker::PhantomData<T>,
 }
 
 impl<T: UserEvent> EguiPlugin<T> {
@@ -161,7 +158,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
 
                                 let win_id = get_id_from_tao_id(window_id, &context);
 
-                                // Request redraw after input events to process accumulated events
                                 if let Some(id) = win_id {
                                     proxy
                                         .send_event(Message::Window(
@@ -171,7 +167,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                                         .ok();
                                 }
 
-                                // Request a redraw after any input event
                                 return consumed;
                             }
                         }
@@ -226,18 +221,11 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                                 egui_win.repaint_callback_set = true;
                             }
                         }
-                        // Get the egui context from the EguiWindow
                         let raw_input = egui_win.take_egui_input();
 
                         let render_state = egui_win.renderer.render_state();
                         let egui_context = egui_win.context.clone();
 
-                        // Run `ui_fn` (which describes the UI)
-                        // This function comes from the tauri app itself and runs every frame.
-                        // The `ctx.run()` method processes the inputs and drawings and returns output:
-                        // 1. texture info to give to GPU
-                        // 2. platform_output to handl events like cursor, copy-paste etc.
-                        // 3. pixels_per_point which is the scale factor for rendering
                         let ui_started = Instant::now();
                         let egui::FullOutput {
                             textures_delta,
@@ -257,7 +245,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                             );
                         }
 
-                        // Handle platform output (clipboard, cursor, links)
                         if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
                             if let Err(e) =
                                 egui_win.handle_platform_output(&platform_output, win_id, &proxy)
@@ -266,7 +253,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                             }
                         }
 
-                        // Converts all the shapes into triangles meshes
                         let paint_jobs = egui_win.context.tessellate(shapes, pixels_per_point);
 
                         let width = egui_win.size.width;
@@ -277,7 +263,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                             pixels_per_point: pixels_per_point,
                         };
 
-                        // Finally we render textures, paint jobs, etc. using the GPU
                         let renderer_started = Instant::now();
                         let rendered = egui_win.renderer.render_frame(
                             screen_descriptor,
@@ -314,7 +299,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                             );
                         }
 
-                        // Check if egui wants us to repaint and request another redraw
                         if egui_win.context.has_requested_repaint() {
                             let win_id = get_id_from_tao_id(window_id, &context);
                             if let Some(id) = win_id {
@@ -329,12 +313,10 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
             &_ => {}
         }
 
-        // Return false to let other plugins/handlers process the event
         false
     }
 }
 
-/// A collection egui context, renderer and a UI function
 struct EguiWindow {
     context: egui::Context,
     renderer: Renderer,
@@ -537,7 +519,6 @@ impl EguiWindow {
         window_id: tauri_runtime::window::WindowId,
         proxy: &EventLoopProxy<Message<impl UserEvent>>,
     ) -> Result<(), Error> {
-        // Handle cursor changes
         let cursor_icon = platform_output.cursor_icon;
         let tauri_cursor = egui_cursor_to_tauri_cursor(cursor_icon);
 
@@ -548,7 +529,6 @@ impl EguiWindow {
             eprintln!("Failed to send cursor message: {}", e);
         }
 
-        // Handle commands (clipboard, URL opening, etc.)
         for command in &platform_output.commands {
             match command {
                 egui::output::OutputCommand::CopyText(text) => {
@@ -566,8 +546,6 @@ impl EguiWindow {
                     );
                 }
                 egui::output::OutputCommand::OpenUrl(url) => {
-                    // TODO: Open URL in default browser
-                    // For now, just print to console as a placeholder
                     println!(
                         "URL open requested: {} (target: {:?})",
                         url.url, url.new_tab
@@ -863,7 +841,7 @@ fn is_paste_command(modifiers: egui::Modifiers, key: egui::Key) -> bool {
 fn egui_cursor_to_tauri_cursor(egui_cursor: egui::CursorIcon) -> CursorIcon {
     match egui_cursor {
         egui::CursorIcon::Default => CursorIcon::Default,
-        egui::CursorIcon::None => CursorIcon::Default, // No equivalent, use default
+        egui::CursorIcon::None => CursorIcon::Default,
         egui::CursorIcon::ContextMenu => CursorIcon::ContextMenu,
         egui::CursorIcon::Help => CursorIcon::Help,
         egui::CursorIcon::PointingHand => CursorIcon::Hand,
@@ -887,7 +865,6 @@ fn egui_cursor_to_tauri_cursor(egui_cursor: egui::CursorIcon) -> CursorIcon {
         egui::CursorIcon::ResizeVertical => CursorIcon::NsResize,
         egui::CursorIcon::ZoomIn => CursorIcon::ZoomIn,
         egui::CursorIcon::ZoomOut => CursorIcon::ZoomOut,
-        // Fallback for any other variants
         _ => CursorIcon::Default,
     }
 }
@@ -917,12 +894,10 @@ impl AppHandleExt for AppHandle {
         #[cfg(target_os = "linux")]
         use gtk::prelude::WidgetExt;
 
-        // check if plugin is init'd
         let egui_windows = self
             .try_state::<EguiWindowMap>()
             .ok_or(Error::msg("TauriPluginEgui is not initialized"))?;
 
-        // check if window exists
         let window = self
             .get_window(label)
             .ok_or(Error::msg("No Window found with the provided label."))?;
@@ -949,12 +924,10 @@ impl AppHandleExt for AppHandle {
             window.show()?;
         }
 
-        // extract relevant window details
         let scale_factor = window.scale_factor().unwrap_or(1.0) as f32;
         let size = window.inner_size()?;
         let PhysicalSize { width, height } = size;
 
-        // create egui context + renderer
         let context = egui::Context::default();
         context.set_zoom_factor(scale_factor);
         context.add_plugin(egui::text_selection::LabelSelectionState::default());
@@ -983,7 +956,6 @@ impl AppHandleExt for AppHandle {
         }
         let initial_active = active.load(Ordering::Acquire);
 
-        // track in the plugin state
         let mut managed_windows = egui_windows
             .lock()
             .map_err(|_| Error::msg("Felrax egui window state is poisoned"))?;

@@ -237,10 +237,6 @@ pub(super) fn rect_wide_toggle(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Invitation card — v0 redesign
-// ---------------------------------------------------------------------------
-
 pub(super) fn invitation_card(
     ui: &mut Ui,
     theme: UiTheme,
@@ -261,11 +257,9 @@ pub(super) fn invitation_card(
         StrokeKind::Inside,
     );
 
-    // Avatar circle
     let avatar_center = pos2(rect.left() + 26.0, rect.center().y);
     draw_avatar_circle(ui.painter(), avatar_center, 18.0, group_name);
 
-    // Text
     let text_left = rect.left() + 52.0;
     let text_clip = Rect::from_min_max(
         pos2(text_left, rect.top() + 7.0),
@@ -289,7 +283,6 @@ pub(super) fn invitation_card(
     );
     name_response.on_hover_text(group_name);
 
-    // "Invited by" with envelope icon
     ComponentIcons::paint(
         ui,
         pos2(text_left, rect.top() + 43.0),
@@ -305,7 +298,6 @@ pub(super) fn invitation_card(
         theme.text_muted,
     );
 
-    // Decline button
     let decline_rect = Rect::from_min_size(
         pos2(rect.right() - 130.0, rect.center().y - 14.0),
         vec2(56.0, 28.0),
@@ -320,7 +312,6 @@ pub(super) fn invitation_card(
         ButtonContent::Text,
         true,
     );
-    // Join button
     let join_rect = Rect::from_min_size(
         pos2(rect.right() - 68.0, rect.center().y - 14.0),
         vec2(56.0, 28.0),
@@ -344,10 +335,6 @@ pub(super) fn invitation_card(
         None
     }
 }
-
-// ---------------------------------------------------------------------------
-// Avatar helper (shared with members.rs)
-// ---------------------------------------------------------------------------
 
 fn avatar_palette(seed: &str) -> (Color32, Color32, Color32) {
     let mut h: u32 = 0;

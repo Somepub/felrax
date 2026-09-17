@@ -153,13 +153,9 @@ public class ImeView extends View {
             setFocusableInTouchMode(true);
 
             if (hasFocus()) {
-                // View already has focus — restartInput is safe to call immediately.
-                // This is the normal path when switching between fields.
                 imm.restartInput(this);
                 imm.showSoftInput(this, 0);
             } else {
-                // View does not have focus yet — requestFocus() is async.
-                // restartInput will be called in onFocusChanged once focus is granted.
                 requestFocus();
             }
         });
@@ -181,7 +177,6 @@ public class ImeView extends View {
 
     public void deactivate(long id) {
         activity.runOnUiThread(() -> {
-            // Guard against null (connection may have already been cleared)
             if (
                 activeConnection == null || activeConnection.connectionId != id
             ) {
@@ -204,7 +199,6 @@ public class ImeView extends View {
         int compositionEnd
     ) {
         activity.runOnUiThread(() -> {
-            // Guard against null
             if (
                 activeConnection == null || activeConnection.connectionId != id
             ) {
@@ -228,8 +222,6 @@ public class ImeView extends View {
     ) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
         if (gainFocus) {
-            // Focus is now actually granted — safe to call restartInput.
-            // This fires the first time a field is tapped (when the view wasn't yet focused).
             imm.restartInput(this);
             post(() -> imm.showSoftInput(this, 0));
         }
@@ -274,7 +266,6 @@ public class ImeView extends View {
 
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
-            // Ignore ACTION_DOWN for not deleting 2 chars, maybe in future change this
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             return nativeSendKeyEvent(connectionId, event.getKeyCode());
         }

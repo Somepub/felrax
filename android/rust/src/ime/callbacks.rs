@@ -35,17 +35,14 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
             let content = &mut state.content;
 
             if content.selection.start != content.selection.end {
-                // delete selection
                 content.replace(content.selection.clone(), "");
             } else if key_code == KEYCODE_DEL {
-                // backspace: delete 1 char before cursor
                 delete_text_before_in_utf16_code_units(
                     &mut content.text,
                     &mut content.selection,
                     1,
                 );
             } else {
-                // forward delete: delete 1 char after cursor
                 delete_text_after_in_utf16_code_units(&mut content.text, &mut content.selection, 1);
             }
 
@@ -104,14 +101,14 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
             cursor = cursor
                 .saturating_add_signed(new_cursor_position)
                 .saturating_sub(1)
-                .min(content.text.len()); // clamp before boundary check to prevent crash
+                .min(content.text.len());
             cursor = content.text.ceil_char_boundary(cursor);
             content.selection = cursor..cursor;
         } else {
             let mut cursor = content.selection.start;
             cursor = cursor
                 .saturating_add_signed(new_cursor_position)
-                .min(content.text.len()); // clamp before boundary check to prevent crash
+                .min(content.text.len());
             cursor = content.text.floor_char_boundary(cursor);
             content.selection = cursor..cursor;
         }

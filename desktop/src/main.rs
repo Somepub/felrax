@@ -175,8 +175,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     #[cfg(feature = "android-preview")]
     {
-        // Eframe otherwise restores Felrax's last desktop window geometry before applying the
-        // viewport builder. Preview geometry must always start from the requested phone size.
         native_options.persist_window = false;
         native_options.centered = true;
     }

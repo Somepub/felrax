@@ -83,7 +83,6 @@ impl ImeManager {
             return self.get_or_create(key).ensure_open_and_active();
         }
 
-        // Detach the old active editable if it exists
         if let Some(old) = self.active.take() {
             if let Some(e) = self.editables.get_mut(old) {
                 let _ = e.detach();
