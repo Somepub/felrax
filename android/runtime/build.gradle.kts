@@ -6,30 +6,24 @@ import java.util.Properties
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
     id("maven-publish")
 }
 
 android {
     namespace = "ee.felrax.runtime"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 24
     }
 
-    sourceSets.getByName("main") {
-        jniLibs.srcDir("src/main/jniLibs")
-    }
-
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlin.compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_1_8)
-        freeCompilerArgs.add("-Xmetadata-version=1.9.0")
+        jvmTarget.set(JvmTarget.JVM_17)
     }
     publishing { singleVariant("release") { withSourcesJar() } }
 }
@@ -79,7 +73,6 @@ fun findNdkDir(): File? {
 
 val ndkHostTag = when {
     OperatingSystem.current().isWindows -> "windows-x86_64"
-    OperatingSystem.current().isMacOsX -> "darwin-x86_64"
     else -> "linux-x86_64"
 }
 
@@ -167,7 +160,7 @@ fun registerNetworkEngineBuild(variant: String, release: Boolean) =
         inputs.dir(repositoryRoot.resolve("proto"))
         inputs.dir(repositoryRoot.resolve("crates/felrax-network-engine"))
         inputs.dir(repositoryRoot.resolve("crates/felrax-network-plugin"))
-        inputs.dir(repositoryRoot.resolve("android/plugins/felrax-android-network-plugin/rust"))
+        inputs.dir(repositoryRoot.resolve("samples/felrax-android-network-plugin/rust"))
         val profile = if (release) "release" else "debug"
         val source = repositoryRoot.resolve(
             "target/$felraxRustTarget/$profile/libfelrax_android_network_engine.so"
@@ -196,7 +189,6 @@ tasks.configureEach {
 dependencies {
     api(project(":sdk"))
     api(project(":ime-glue"))
-    implementation("androidx.core:core-ktx:1.10.1")
-    implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-    implementation("com.squareup.okhttp3:okhttp:4.11.0")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.protobuf.javalite)
 }

@@ -7,7 +7,6 @@ edition.workspace = true
 default = []
 mls = ["felrax-core/mls", "felrax-egui/mls"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
-android-preview = ["felrax-egui/android-preview"]
 dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 hotreload = [

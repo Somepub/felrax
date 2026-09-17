@@ -2948,12 +2948,13 @@ name = "felrax"
 version = "0.1.0-beta1"
 dependencies = [
  "anyhow",
+ "clap",
+ "ctrlc",
  "felrax-core",
  "semver",
  "serde_json",
  "sysinfo",
  "toml_edit 0.22.27",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3129,19 +3130,6 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "uuid",
-]
-
-[[package]]
-name = "felrax-desktop-webview"
-version = "1.0.0"
-dependencies = [
- "env_logger",
- "felrax-core",
- "log",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
 ]
 
 [[package]]

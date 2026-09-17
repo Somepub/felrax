@@ -46,9 +46,6 @@ impl FelraxUi {
             return;
         }
 
-        // Web Mercator uses the same projected unit on both axes. One shared
-        // interval therefore produces square cells instead of degree-based
-        // latitude/longitude rectangles.
         let units_per_pixel =
             ((max_x - min_x) / size.width().max(1.0)).max((max_y - min_y) / size.height().max(1.0));
         let step = nice_grid_step(units_per_pixel * TARGET_CELL_SIZE_PX);

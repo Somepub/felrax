@@ -251,8 +251,6 @@ pub fn display_group_id(id: GroupId) -> String {
     format!("{id:032x}")
 }
 
-/// JSON representation for group IDs at plugin and browser boundaries.
-/// JavaScript numbers cannot exactly represent a 128-bit MLS group ID.
 pub mod group_id_serde {
     use serde::{Deserialize as _, Deserializer, Serializer, de::Error as _};
 

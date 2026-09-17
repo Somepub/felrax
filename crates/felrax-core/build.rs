@@ -4,7 +4,6 @@ use std::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // existing: protobuf build
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let proto_dir = manifest_dir.join("../../proto");
     let proto_file = proto_dir.join("felrax_message.proto");
@@ -26,7 +25,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed={}", group_proto_file.display());
     println!("cargo:rerun-if-changed={}", discovery_proto_file.display());
 
-    // new: milsymbol TSV → Rust tables
     build_milsymbol_tables(&manifest_dir)?;
     Ok(())
 }
@@ -38,7 +36,6 @@ fn build_milsymbol_tables(manifest_dir: &Path) -> anyhow::Result<()> {
     let app6d_dir = manifest_dir.join("src/milsymbol/data/APP-6D");
     let m2525d_dir = manifest_dir.join("src/milsymbol/data/2525-D");
 
-    // Re-run if any TSV changes
     rerun_if_tsv_changed(&app6d_dir)?;
     rerun_if_tsv_changed(&m2525d_dir)?;
 
@@ -82,10 +79,6 @@ fn build_standard_tables(
     dir: &Path,
     kind: StandardKind,
 ) -> anyhow::Result<String> {
-    // Mapping is taken from the JS object you pasted (tsv2json wiring).
-    // This is critical: it tells us which TSV is mainIcon vs modifier1 vs modifier2,
-    // and what symbolset code it belongs to.
-
     let symbolsets: &[(&str, &str, &str, Option<&str>, Option<&str>)] = match kind {
         StandardKind::App6D => &[
             (
@@ -325,7 +318,6 @@ fn parse_main_icon_tsv(
     let raw = fs::read_to_string(path)?;
     let mut lines = raw.lines();
 
-    // header
     let _ = lines.next();
 
     let mut out = Vec::new();
@@ -334,7 +326,6 @@ fn parse_main_icon_tsv(
             continue;
         }
         let cols: Vec<&str> = line.split('\t').collect();
-        // Entity, Entity Type, Entity Subtype, Code, Remarks
         let entity = cols.get(0).copied().unwrap_or("");
         let entity_type = cols.get(1).copied().unwrap_or("");
         let entity_subtype = cols.get(2).copied().unwrap_or("");
@@ -345,7 +336,6 @@ fn parse_main_icon_tsv(
             continue;
         }
 
-        // keep groups: empty fields indicate hierarchy; build a readable path
         let mut parts = Vec::new();
         if !entity.trim().is_empty() {
             parts.push(entity.trim());
@@ -357,9 +347,6 @@ fn parse_main_icon_tsv(
             parts.push(entity_subtype.trim());
         }
         let path_str = parts.join(" / ");
-
-        // Some rows like "\tFixed Wing\t\t110100" will make entity empty
-        // but entity_type is set. That would yield just "Fixed Wing". That’s ok.
 
         out.push((
             symbolset.to_string(),
@@ -391,8 +378,6 @@ fn parse_modifier_tsv(
         }
         let cols: Vec<&str> = line.split('\t').collect();
 
-        // with category: Label, Category, Code, Remarks
-        // without: Label, Code, Remarks
         let (label, category, code, remarks) = if has_category {
             (
                 cols.get(0).copied().unwrap_or("").trim(),

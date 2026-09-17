@@ -9,8 +9,7 @@ use crate::{
     ui::{
         components::{
             ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout,
-            ComponentPanelControls, InputWidth, PanelControlItem, PanelShell, TextInputSpec,
-            UiIcon, UiTheme, phosphor_icon,
+            InputWidth, PanelShell, TextInputSpec, UiIcon, UiTheme, phosphor_icon,
         },
         platform::tiles as platform_tiles,
         state::UiStateHandle,
@@ -32,21 +31,6 @@ enum TileSource {
 
 pub(crate) const LOCAL_TILES_ID: &str = "tiles_panel_local_tiles";
 pub(crate) const ACTIVE_LOCAL_TILE_ID: &str = "tiles_panel_active_local";
-
-impl TileSource {
-    const CONTROLS: [PanelControlItem<Self>; 2] = [
-        PanelControlItem {
-            value: Self::Online,
-            icon: UiIcon::NetworkWeb,
-            label: "Online",
-        },
-        PanelControlItem {
-            value: Self::Local,
-            icon: UiIcon::Local,
-            label: "Local",
-        },
-    ];
-}
 
 #[derive(Clone, Copy, Debug)]
 struct OnlineTile {
@@ -184,47 +168,42 @@ where
             ui.ctx()
                 .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online)),
         );
-        let overall_cache_label = self.cache_usage_label(ui, None);
         let (selected_name, _) = active_tile_info(ui, current, current_local.as_deref());
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
-            .subtitle(selected_name.clone())
             .icon(UiIcon::Map)
-            .header_actions_width(0.0)
+            .header_actions_width(260.0)
             .show_with_header_actions(
                 ui,
-                |_ui, _theme| {},
                 |ui, theme| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("Selected: {selected_name}"))
-                                .size(F10)
-                                .color(theme.text),
-                        );
-                        ui.add_space(S8);
-                        if let Some(label) = overall_cache_label.as_deref() {
+                    ui.with_layout(
+                        eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new(selected_name.as_str())
+                                    .size(F10)
+                                    .color(theme.text),
+                            );
+                        },
+                    );
+                },
+                |ui, theme| {
+                    let mut selected_source = source.get();
+                    if let Some(label) = self.cache_usage_label(ui, None) {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Cache").size(F10).color(theme.text_muted));
+                            ui.add_space(S8);
                             ui.label(
                                 RichText::new(label)
-                                    .size(F10)
+                                    .size(F9)
                                     .color(theme.text_muted)
                                     .monospace(),
                             );
-                        }
-                        ui.with_layout(
-                            eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                            |ui| {
-                                let mut selected_source = source.get();
-                                ComponentPanelControls::selection(
-                                    ui,
-                                    theme,
-                                    "tiles_panel_source",
-                                    &mut selected_source,
-                                    &TileSource::CONTROLS,
-                                );
-                                source.set(selected_source);
-                            },
-                        );
-                    });
+                        });
+                        ui.add_space(S8);
+                    }
+                    tile_source_tabs(ui, theme, &mut selected_source);
+                    source.set(selected_source);
                     ui.add_space(S10);
                     selected_online_tile = self.show_body(ui, theme, source.get());
                 },
@@ -438,6 +417,57 @@ where
 
         selected_source
     }
+}
+
+fn tile_source_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut TileSource) {
+    let tabs_width = tile_card_width(ui);
+    ui.allocate_ui(vec2(tabs_width, 40.0), |ui| {
+        Frame::new()
+            .fill(theme.secondary.gamma_multiply(0.55))
+            .stroke(Stroke::new(SW, theme.border))
+            .corner_radius(R8)
+            .inner_margin(Margin::same(4))
+            .show(ui, |ui| {
+                let width = ((ui.available_width() - S4) * 0.5).max(1.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = S4;
+                    let (_, public_rect) = ui.allocate_space(vec2(width, 32.0));
+                    if ComponentButtons::button(
+                        ui,
+                        public_rect,
+                        theme,
+                        "Public tiles",
+                        Id::new("tiles_panel_source_public"),
+                        if *selected == TileSource::Online {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonContent::IconLeading(UiIcon::NetworkWeb),
+                        true,
+                    ) {
+                        *selected = TileSource::Online;
+                    }
+                    let (_, local_rect) = ui.allocate_space(vec2(width, 32.0));
+                    if ComponentButtons::button(
+                        ui,
+                        local_rect,
+                        theme,
+                        "Local tiles",
+                        Id::new("tiles_panel_source_local"),
+                        if *selected == TileSource::Local {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        ButtonContent::IconLeading(UiIcon::Local),
+                        true,
+                    ) {
+                        *selected = TileSource::Local;
+                    }
+                });
+            });
+    });
 }
 
 fn tile_card_width(ui: &Ui) -> f32 {

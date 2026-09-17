@@ -35,7 +35,7 @@ impl FelraxServerManager {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let thread = thread::Builder::new()
-            .name("felrax-servers".to_owned())
+            .name("felrax-server-clients".to_owned())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_multi_thread()
                     .enable_all()
@@ -47,10 +47,10 @@ impl FelraxServerManager {
                         checkpoint_store,
                         worker_stop,
                     )),
-                    Err(error) => log::error!("Felrax server runtime failed: {error}"),
+                    Err(error) => log::error!("Felrax server client runtime failed: {error}"),
                 }
             })
-            .expect("failed to start Felrax server manager");
+            .expect("failed to start Felrax server client manager");
         Self {
             stop,
             thread: Mutex::new(Some(thread)),
@@ -127,7 +127,7 @@ async fn run_manager(
                 }
                 Err(error) => {
                     log::warn!(
-                        "Felrax server start failed id={} endpoint={} error={error:#}",
+                        "Felrax server client start failed id={} endpoint={} error={error:#}",
                         server.id,
                         server.normalized_endpoint()
                     );
@@ -190,14 +190,16 @@ async fn start_server(
     let thread_stop = outbound_stop.clone();
     let id = server.id.clone();
     let outbound_thread = thread::Builder::new()
-        .name(format!("felrax-server-out-{id}"))
+        .name(format!("felrax-server-client-out-{id}"))
         .spawn(move || {
             while !thread_stop.load(Ordering::SeqCst) {
                 match outbound.recv_timeout(Duration::from_millis(250)) {
                     Ok(bytes) => match TransportEnvelope::decode(bytes.as_slice()) {
                         Ok(envelope) => outbound_runtime.send(envelope),
                         Err(error) => {
-                            log::warn!("Felrax server outbound decode failed id={id}: {error}")
+                            log::warn!(
+                                "Felrax server client outbound decode failed id={id}: {error}"
+                            )
                         }
                     },
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -206,7 +208,7 @@ async fn start_server(
             }
         })?;
     log::info!(
-        "Felrax server enabled id={} endpoint={}",
+        "Felrax server client enabled id={} endpoint={}",
         server.id,
         server.normalized_endpoint()
     );
@@ -220,7 +222,7 @@ async fn start_server(
 }
 
 fn stop_server(server: ActiveServer, network: &NetworkBus) {
-    log::info!("Felrax server stopping id={}", server.config.id);
+    log::info!("Felrax server client stopping id={}", server.config.id);
     server.outbound_stop.store(true, Ordering::SeqCst);
     network.unregister_transport(server.transport_id);
     server.runtime.host_unavailable();
@@ -271,7 +273,7 @@ impl RuntimeSink for ServerSink {
         self.network
             .update_server_replay(self.id.clone(), diagnostics);
         log::info!(
-            "Felrax server history sync complete id={} scanned={} delivered={} cached={} filtered={} decrypt_failed={} cursor={} total={} server_total={}",
+            "Felrax server client history sync complete id={} scanned={} delivered={} cached={} filtered={} decrypt_failed={} cursor={} total={} server_total={}",
             self.id,
             stats.scanned,
             stats
@@ -288,14 +290,14 @@ impl RuntimeSink for ServerSink {
 
     fn stream_connected(&self, generation: u64) {
         log::info!(
-            "Felrax server connected id={} generation={generation}",
+            "Felrax server client connected id={} generation={generation}",
             self.id
         );
     }
 
     fn stream_disconnected(&self, generation: u64) {
         log::warn!(
-            "Felrax server disconnected id={} generation={generation}",
+            "Felrax server client disconnected id={} generation={generation}",
             self.id
         );
     }

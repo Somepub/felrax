@@ -227,7 +227,6 @@ impl ProfileStore {
         }
     }
 
-    /// Returns a user-facing recovery notice when a damaged profile was preserved.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn recovery_notice(&self) -> Option<String> {
         let directory = self.data_dir()?;
@@ -442,7 +441,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
             }
             return Err(error);
         }
-        // Retain the previous generation as a recoverable backup.
         Ok(())
     })();
 

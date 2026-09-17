@@ -425,7 +425,7 @@ impl NetworkBus {
         let diagnostics = replay.entry(server_id).or_default();
         diagnostics.filtered = diagnostics.filtered.saturating_add(1);
         log::debug!(
-            "Felrax server history envelope filtered reason={} envelope={}",
+            "Felrax server client history envelope filtered reason={} envelope={}",
             reason,
             short_binary_id(uid)
         );

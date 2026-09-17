@@ -4,10 +4,10 @@ impl FeatureToolsPanel {
     pub(super) fn subtitle(&self, tab: FeatureType) -> String {
         match tab {
             FeatureType::Symbols => match self.marker_meta.read().mode {
-                MarkerMode::Dot => "Symbols · Dot".to_owned(),
-                MarkerMode::Text => "Symbols · Text".to_owned(),
-                MarkerMode::MilSymbol => "Symbols · MilSymbol".to_owned(),
-                MarkerMode::PhosphorIcon => "Symbols · Icon".to_owned(),
+                MarkerMode::Dot => "Points · Dot".to_owned(),
+                MarkerMode::Text => "Points · Text".to_owned(),
+                MarkerMode::MilSymbol => "Points · MilSymbol".to_owned(),
+                MarkerMode::PhosphorIcon => "Points · Icon".to_owned(),
                 MarkerMode::None => "Choose a symbol".to_owned(),
             },
             FeatureType::Drawing => "Shapes and tactical graphics".to_owned(),

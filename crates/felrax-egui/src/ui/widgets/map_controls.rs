@@ -209,7 +209,6 @@ impl MapControls {
 }
 
 fn control_pill(theme: UiTheme, radius: u8) -> Frame {
-    // Deliberately mirrors MenuToolbar's translucent surface.
     Frame::new()
         .fill(theme.toolbar_bg)
         .stroke(Stroke::new(1.0, theme.toolbar_border))

@@ -221,7 +221,6 @@ object PluginDiscovery {
     @Synchronized
     fun status(pluginId: String): Int = states[pluginId] ?: STOPPED
 
-    /** Opens Android's system-owned uninstall confirmation screen. */
     @JvmStatic
     fun uninstall(ctx: Context, packageName: String): Boolean = try {
         val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
@@ -233,7 +232,6 @@ object PluginDiscovery {
         false
     }
 
-    /** Unbind every plugin during an explicit full application exit. */
     @JvmStatic
     @Synchronized
     fun shutdown(ctx: Context) {

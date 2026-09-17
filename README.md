@@ -1,11 +1,17 @@
-# Prerequisites
+# Felrax
 
-## NB! 
+## Prerequisites
+
+Initialize the submodules:
+
+```shell
 git submodule update --init
+```
 
 ## Windows
-- LLVM [https://github.com/llvm/llvm-project/releases] (or `winget install --id LLVM.LLVM -e `)
-- protobuf-compiler [https://github.com/protocolbuffers/protobuf/releases] (NB! add env Path)
+- LLVM ([releases](https://github.com/llvm/llvm-project/releases)) or:
+  `winget install --id LLVM.LLVM -e`
+- protobuf-compiler ([releases](https://github.com/protocolbuffers/protobuf/releases)); add it to `PATH`
 
 ## Debian
 ```shell
@@ -19,118 +25,109 @@ sudo apt install \
   libprotobuf-dev \
   clang \
   libclang-dev \
-  gpsd \
-  gpsd-clients
 ```
 
-# Develop
+## Develop
+
+Install the local CLI first:
+
+```shell
+cargo install --path crates/felrax-cli --locked --force
+```
 
 ```shell
 felrax start
-felrax start --android
 felrax start --webview
-felrax start --android --webview
+felrax start --android
+felrax server
+
 felrax build wasm --fast
-felrax plugin
-felrax plugin --android
+felrax build npm --fast
+felrax build android --debug --full
+felrax build android --debug --plugin
+felrax build android --debug --webview
+felrax build android --debug --all
+felrax build desktop --debug
+felrax build desktop --release
+felrax build desktop --release --webview
+felrax version show
+felrax version check
+felrax version set 1.0.0 --dry-run
+felrax release prepare 1.0.0 --dry-run
 ```
 
-This is a one-time install. After it, run `felrax ...` directly from anywhere
-inside the repository. Without installing, the root-workspace equivalent is
-`cargo run -- <command>`; no package or binary selector is required.
-
-`felrax start` opens the native desktop application. `felrax start --webview`
-opens the desktop Tauri/WebView host. `felrax start --android` builds, installs,
-and opens the native Android host, while `felrax start --android --webview`
-starts only the Android WebView host. The Android WebView owns a separate profile
-and native runtime in its application process; it does not start the native Android
-application. The desktop Tauri/WebView host likewise uses its own profile and IPC
-namespace, so it can run independently from native Felrax.
-
-Native Android and desktop use their host-provided transport. The supplied Android and
-Tauri WebView hosts inject the native REST transport. A third-party host injects
-its own `FelraxTransport`/`DesktopTransport`; hosted JavaScript controls the canvas
-through the Plugin API and never starts a second network transport.
-
-Start the desktop host in one terminal, then use `felrax plugin` in another
-terminal. The plugin command defaults to the `network` development plugin and
-builds, stages, and runs it in the foreground. Use `felrax plugin --android` for
-the Android network plugin, or pass an explicit plugin ID such as
-`felrax plugin network --desktop`. Development plugins are enabled automatically.
-
-Run the built-in encrypted-envelope relay with `felrax server`. Native Felrax clients can add it from Plugins & Servers under the Servers tab. TAK endpoints remain under TAK Servers, and executable extensions remain under Plugins. See [server/README.md](server/README.md) for deployment configuration.
-
-## Stress testing
-
-Run the deterministic headless checks with:
+Without the CLI:
 
 ```shell
-felrax test --headless
+cargo run --manifest-path desktop/Cargo.toml
+cd android
+.\gradlew.bat :app:installDebug
 ```
 
-Visual tests leave the target open with generated map objects so the workload
-can be inspected:
+Start the desktop WebView directly:
 
 ```shell
-felrax test --desktop --stream-burst --visual-objects=medium
-felrax test --android --history --visual-objects=medium
-felrax test --sandbox --android --stream-burst --visual-objects=medium
-felrax test --sandbox --end-to-end --stream-burst --visual-objects=low
+cd desktop/tauri-app
+yarn install
+yarn dev
 ```
 
-`--android` without `--sandbox` uses a connected physical device. With
-`--sandbox`, an Android Virtual Device is started or reused and selected before
-the APK is built or installed; physical devices are never used. `--sandbox`
-without a platform runs only the isolated desktop sandbox. Use `FELRAX_AVD` to
-select a specific AVD, `--screenshots` to capture frames, and `--close` to stop
-the desktop sandbox. See [the stress harness guide](tools/stress/README.md) for
-all modes and artifacts.
-
-`felrax build wasm` delegates to `crates/felrax-wasm-sdk/build-wasm.sh`, including
-its `wasm-bindgen` generation and output cleanup. Use `--fast` (or `--dev`) for the
-faster-to-compile `wasm-dev` profile; omit it for the optimized `wasm-release`
-profile.
-Add `--opt` to run `wasm-opt` when it is installed.
-
-`felrax build npm` builds the optimized WASM SDK and creates an installable npm
-tarball under `target/felrax-dist/npm`. `felrax build desktop --release --no-canvas
---target <triple>` creates a native SDK package under
-`target/felrax-dist/desktop/<triple>` without building either WebView frontend.
-
-## Third-party native UI demos
-
-The native Tauri example consumes only `felrax-tauri-plugin`. The unified desktop SDK provides the
-runtime, native egui UI and Galileo map without requiring the application developer to load a
-DLL/SO. The two Tauri examples demonstrate the host-owned choices:
-
-```text
-desktop/tauri-app          WebView navigation + Felrax WASM canvas
-desktop/tauri-native-app  WebView navigation + native egui/Galileo map
-```
-
-The generic egui renderer and Desktop SDK are private transitive dependencies of the Tauri plugin.
-The Android examples are also separate applications:
-
-```text
-android/app     native egui/Galileo Felrax demo
-android/webview WebView Felrax demo with a host navigation bar
-```
-
-Install the Android demos independently from `android/`:
+Build the WASM bundle directly:
 
 ```shell
-./gradlew installAndroidNativeDemo
-./gradlew installAndroidWebViewDemo
+bash crates/felrax-wasm-sdk/build-wasm.sh
 ```
 
-# Features
-- PLI
-- Markers, Drawings
-- Tiles
-- SDK (WASM, Android, Windows, Linux)
-- Plugins
-- Milsymbols
+## Server
+
+```shell
+cd server
+docker compose up --build
+```
+
+## Samples
+
+Desktop network plugin:
+
+```shell
+cargo run --manifest-path samples/felrax-desktop-network-plugin/Cargo.toml
+```
+
+Android network plugin:
+
+```shell
+cd samples/felrax-android-network-plugin
+.\gradlew.bat :app:installDebug
+```
+
+Tauri:
+
+```shell
+cd samples/tauri-app
+yarn install
+yarn dev
+```
+
+Python WebView sample:
+
+```shell
+cd samples/python-webview
+python -m http.server
+```
+
+## Features
+
+- Live position sharing (PLI)
+- Groups and member management
+- Encrypted messaging
+- Markers, drawings, and milsymbols
+- Map tiles with online and offline sources
 - Chat
-- Groups
-- Network monitoring
-- Video streams
+- Camera/video streaming
+- Network monitor and delivery status
+- Persistent map and chat history
+- GPS: Android GNSS/network, Windows Location, Linux GPSD, WebView location
+- Desktop and Android applications
+- WebView and native SDKs
+- Plugin support
+- Public/private Felrax server support

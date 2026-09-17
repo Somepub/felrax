@@ -3,27 +3,26 @@ import org.gradle.api.tasks.Exec
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
     id("maven-publish")
 }
 
 android {
     namespace = "ee.felrax.webview"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig { minSdk = 24 }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
-    sourceSets.getByName("main") {
+    sourceSets.named("main") {
         assets.srcDir(rootProject.projectDir.resolve("../web/felrax-web/dist"))
     }
 
     kotlin.compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 
     publishing { singleVariant("release") { withSourcesJar() } }
@@ -47,8 +46,8 @@ afterEvaluate {
 
 dependencies {
     api(project(":runtime"))
-    api("androidx.core:core-ktx:1.13.1")
-    api("androidx.webkit:webkit:1.13.0")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.webkit)
 }
 
 val repositoryDir = rootProject.projectDir.resolve("..")

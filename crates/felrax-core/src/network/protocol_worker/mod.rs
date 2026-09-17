@@ -1,10 +1,3 @@
-//! Protocol-aware group message worker.
-//!
-//! The worker owns the common queue, persistence, deduplication, and result
-//! plumbing for all three group protocols. MLS handling is isolated in
-//! `inbound_mls`; static-group-key and transport-only handling use the
-//! stateless path in `inbound_non_mls` and `protocols`.
-
 use crate::{
     felrax_message::{ApplicationContent, Envelope},
     group::{self, GroupId, GroupProtocol},

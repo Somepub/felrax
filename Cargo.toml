@@ -16,11 +16,10 @@ members = [
     "crates/felrax-wasm-sdk",
     "server",
     "desktop",
-    "desktop/plugins/felrax-desktop-network-plugin",
-    "desktop/tauri-app/src-tauri",
-    "desktop/tauri-native-app/src-tauri",
+    "samples/felrax-desktop-network-plugin",
+    "samples/tauri-app/src-tauri",
     "android/rust",
-    "android/plugins/felrax-android-network-plugin/rust",
+    "samples/felrax-android-network-plugin/rust",
 ]
 
 exclude = [

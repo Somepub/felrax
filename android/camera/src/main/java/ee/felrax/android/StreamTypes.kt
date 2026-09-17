@@ -4,10 +4,8 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraCaptureSession
 import android.media.MediaCodec
 
-/** Streaming mode. */
 enum class StreamMode { RTP_UDP, IROH }
 
-/** Immutable camera / encoder configuration loaded from Rust. */
 data class CameraConfig(
     val fps: Int,
     val bitrate: Int,
@@ -28,7 +26,6 @@ data class CameraConfig(
     }
 }
 
-/** Groups camera + session + codec for cleaner lifecycle management. */
 data class StreamingSession(
     val camera: CameraDevice,
     val captureSession: CameraCaptureSession,

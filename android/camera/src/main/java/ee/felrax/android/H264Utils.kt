@@ -1,17 +1,9 @@
 package ee.felrax.android
 
-/** Execute [block] and silently catch any exception. */
 inline fun safely(block: () -> Unit) = try { block() } catch (_: Exception) {}
 
-/**
- * Shared H.264 / Annex-B utilities used by both Iroh and RTP senders.
- */
 object H264Utils {
 
-    /**
-     * Split an Annex-B H.264 bitstream into individual NAL units.
-     * Handles both 3-byte (0x00 0x00 0x01) and 4-byte (0x00 0x00 0x00 0x01) start codes.
-     */
     fun splitAnnexB(data: ByteArray): List<ByteArray> {
         val out = mutableListOf<ByteArray>()
         var start = -1
@@ -41,10 +33,6 @@ object H264Utils {
         return out.filter { it.isNotEmpty() }
     }
 
-    /**
-     * Extract SPS (NAL type 7) and PPS (NAL type 8) from an Annex-B buffer.
-     * Typically called when the encoder outputs BUFFER_FLAG_CODEC_CONFIG.
-     */
     inline fun extractSpsPps(
         data: ByteArray,
         onSps: (ByteArray) -> Unit,

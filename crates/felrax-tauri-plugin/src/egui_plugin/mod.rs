@@ -1,4 +1,3 @@
-// https://github.com/clearlysid/tauri-plugin-egui
 mod plugin;
 mod renderer;
 
@@ -8,7 +7,6 @@ use tauri_runtime::window::WindowId;
 use tauri_runtime_wry::EventLoopIterationContext;
 use tauri_runtime_wry::tao::window::WindowId as TaoWindowId;
 
-/// Gets the WindowId from its TaoWindowId
 pub(crate) fn get_id_from_tao_id<T: UserEvent>(
     tao_id: &TaoWindowId,
     context: &EventLoopIterationContext<'_, T>,
@@ -16,7 +14,6 @@ pub(crate) fn get_id_from_tao_id<T: UserEvent>(
     context.window_id_map.get(tao_id)
 }
 
-/// Gets the label of a Tauri window from its TaoWindowId
 pub(crate) fn get_label_from_tao_id<T: UserEvent>(
     tao_id: &TaoWindowId,
     context: &EventLoopIterationContext<'_, T>,

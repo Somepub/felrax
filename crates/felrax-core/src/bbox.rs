@@ -55,7 +55,6 @@ impl BBox {
         if !x.is_finite() || !y.is_finite() {
             return;
         }
-        // A box containing one point has zero area, but it is initialized.
         if self.is_uninitialized() {
             *self = BBox::new(x, y, x, y);
             return;

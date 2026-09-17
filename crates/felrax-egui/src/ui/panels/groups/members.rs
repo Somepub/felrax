@@ -27,7 +27,6 @@ pub(super) fn show_members_view(
     }
     ui.add_space(S12);
 
-    // Header: avatar + group name + member count
     let header_width = ui.available_width();
     let header_h = 44.0;
     let (header_rect, _) = ui.allocate_exact_size(vec2(header_width, header_h), Sense::hover());
@@ -299,10 +298,6 @@ pub(super) fn show_members_view(
     MemberViewAction::None
 }
 
-// ---------------------------------------------------------------------------
-// Member row — v0 redesign
-// ---------------------------------------------------------------------------
-
 pub(super) enum MemberRowAction {
     None,
     Remove(String),
@@ -347,13 +342,11 @@ pub(super) fn member_row(
     ui.painter()
         .rect_stroke(rect, R10, Stroke::new(SW, theme.border), StrokeKind::Inside);
 
-    // Avatar
     let avatar_center = pos2(rect.left() + 26.0, rect.center().y);
     draw_avatar_circle(ui.painter(), avatar_center, 18.0, display_name);
 
     let text_left = rect.left() + 52.0;
 
-    // Role badge (inline pill)
     let role_label = match role {
         MemberRole::Owner => "Owner",
         MemberRole::Admin => "Admin",
@@ -440,7 +433,6 @@ pub(super) fn member_row(
         role_text_color,
     );
 
-    // Status line
     let (status_color, glow) = if status == MemberStatus::Pending {
         (Color32::from_rgb(235, 184, 100), false)
     } else if is_this_device || last_seen_label.starts_with("Live") {
@@ -527,10 +519,6 @@ pub(super) fn member_row(
 
     action
 }
-
-// ---------------------------------------------------------------------------
-// Discovered device row — v0 redesign
-// ---------------------------------------------------------------------------
 
 pub(super) fn discovered_device_row(
     ui: &mut Ui,

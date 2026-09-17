@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${FELRAX_VERSION:?FELRAX_VERSION must be set}"
-
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+package_id="$(cargo pkgid -p felrax --manifest-path "${repo_root}/Cargo.toml")"
+felrax_version="${package_id##*@}"
+if [[ -z "${felrax_version}" || "${felrax_version}" == "${package_id}" ]]; then
+    echo "Unable to read Felrax version from Cargo.toml" >&2
+    exit 1
+fi
 release_root="${repo_root}/target/felrax-release"
-release_dir="${release_root}/${FELRAX_VERSION}"
+release_dir="${release_root}/${felrax_version}"
 
 rm -rf "${release_dir}"
 mkdir -p "${release_dir}/maven" "${release_dir}/desktop"
@@ -21,7 +25,7 @@ cp -R "${repo_root}/target/felrax-dist/desktop/." "${release_dir}/desktop/"
 )
 
 tar -C "${release_root}" -czf \
-    "${release_root}/felrax-sdk-${FELRAX_VERSION}.tar.gz" \
-    "${FELRAX_VERSION}"
+    "${release_root}/felrax-sdk-${felrax_version}.tar.gz" \
+    "${felrax_version}"
 
-echo "Collected Felrax SDK ${FELRAX_VERSION} in ${release_dir}"
+echo "Collected Felrax SDK ${felrax_version} in ${release_dir}"

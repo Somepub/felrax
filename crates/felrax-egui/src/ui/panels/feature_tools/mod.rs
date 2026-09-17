@@ -8,8 +8,7 @@ use crate::{
     UiStateHandle,
     ui::components::{
         ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentLayout,
-        ComponentMedia, ComponentPanelControls, PANEL_CONTROL_GAP, PANEL_CONTROL_SIZE,
-        PanelControlItem, PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme, default_header_h,
+        ComponentMedia, PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme, default_header_h,
         paint_named_phosphor_icon, paint_portrait_handle, show_panel_header,
     },
     ui::widgets::{AddMapAction, AddMapDrawing},
@@ -46,19 +45,6 @@ enum FeatureType {
     Symbols,
     Drawing,
 }
-
-const PANEL_CONTROLS: [PanelControlItem<FeatureType>; 2] = [
-    PanelControlItem {
-        value: FeatureType::Symbols,
-        icon: UiIcon::Crosshair,
-        label: "Symbols",
-    },
-    PanelControlItem {
-        value: FeatureType::Drawing,
-        icon: UiIcon::Line,
-        label: "Drawing",
-    },
-];
 
 pub struct FeatureToolsPanel {
     menu_state: UiStateHandle,
@@ -454,8 +440,6 @@ impl FeatureToolsPanel {
         } else {
             self.subtitle(*tab)
         };
-        let controls_width = PANEL_CONTROLS.len() as f32 * PANEL_CONTROL_SIZE
-            + PANEL_CONTROLS.len().saturating_sub(1) as f32 * PANEL_CONTROL_GAP;
         let spec = PanelHeaderSpec {
             id: Id::new("feature_tools"),
             title,
@@ -464,36 +448,12 @@ impl FeatureToolsPanel {
             icon: UiIcon::MapPin,
             close_button: true,
             labeled_close_button: false,
-            actions_width: controls_width,
+            actions_width: 0.0,
         };
 
-        let close_clicked = if compact {
-            show_panel_header::<fn(&mut Ui, UiTheme)>(ui, rect, theme, spec, None)
-        } else {
-            let previous = *tab;
-            let clicked = show_panel_header(
-                ui,
-                rect,
-                theme,
-                spec,
-                Some(|controls_ui: &mut Ui, theme| {
-                    ComponentPanelControls::selection(
-                        controls_ui,
-                        theme,
-                        "feature_tools_tab",
-                        tab,
-                        &PANEL_CONTROLS,
-                    );
-                }),
-            );
-            if previous != *tab {
-                self.cancel_drawing();
-                self.marker_meta.write().cancel();
-                self.cancel_graphic();
-                self.set_tab_flags(*tab);
-            }
-            clicked
-        };
+        let close_clicked = show_panel_header::<fn(&mut Ui, UiTheme)>(
+            ui, rect, theme, spec, None,
+        );
 
         if close_clicked {
             if add_map_picker {
@@ -534,6 +494,18 @@ impl FeatureToolsPanel {
                 ui.set_min_width(body_width);
                 ui.set_max_width(body_width);
 
+                ui.add_space(5.0);
+                let tabs_width = (ui.available_width() - 34.0).max(1.0);
+                ui.allocate_ui(vec2(tabs_width, 40.0), |ui| {
+                    if feature_tabs(ui, theme, tab) {
+                        self.cancel_drawing();
+                        self.marker_meta.write().cancel();
+                        self.cancel_graphic();
+                        self.set_tab_flags(*tab);
+                    }
+                });
+                ui.add_space(S10);
+
                 ScrollArea::vertical()
                     .id_salt("feature_tools_scroll")
                     .auto_shrink([false, false])
@@ -550,23 +522,6 @@ impl FeatureToolsPanel {
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
 
-                                if compact
-                                    && ComponentPanelControls::selection(
-                                        ui,
-                                        theme,
-                                        "feature_tools_tab_compact",
-                                        tab,
-                                        &PANEL_CONTROLS,
-                                    )
-                                {
-                                    self.cancel_drawing();
-                                    self.marker_meta.write().cancel();
-                                    self.cancel_graphic();
-                                    self.set_tab_flags(*tab);
-                                }
-                                if compact {
-                                    ui.add_space(S10);
-                                }
                                 match *tab {
                                     FeatureType::Symbols => self.points_body(ui, theme),
                                     FeatureType::Drawing => self.lines_body(ui, theme),
@@ -635,4 +590,57 @@ impl FeatureToolsPanel {
                 });
             });
     }
+}
+
+fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool {
+    let previous = *selected;
+
+    Frame::new()
+        .fill(theme.secondary.gamma_multiply(0.55))
+        .stroke(Stroke::new(SW, theme.border))
+        .corner_radius(R8)
+        .inner_margin(Margin::same(4))
+        .show(ui, |ui| {
+            let width = ((ui.available_width() - S4) * 0.5).max(1.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = S4;
+                let (_, points_rect) = ui.allocate_space(vec2(width, 32.0));
+                if ComponentButtons::button(
+                    ui,
+                    points_rect,
+                    theme,
+                    "Points",
+                    Id::new("feature_tools_tab_points"),
+                    if *selected == FeatureType::Symbols {
+                        ButtonVariant::Accent
+                    } else {
+                        ButtonVariant::Ghost
+                    },
+                    ButtonContent::IconLeading(UiIcon::Crosshair),
+                    true,
+                ) {
+                    *selected = FeatureType::Symbols;
+                }
+
+                let (_, drawing_rect) = ui.allocate_space(vec2(width, 32.0));
+                if ComponentButtons::button(
+                    ui,
+                    drawing_rect,
+                    theme,
+                    "Drawing",
+                    Id::new("feature_tools_tab_drawing"),
+                    if *selected == FeatureType::Drawing {
+                        ButtonVariant::Accent
+                    } else {
+                        ButtonVariant::Ghost
+                    },
+                    ButtonContent::IconLeading(UiIcon::Line),
+                    true,
+                ) {
+                    *selected = FeatureType::Drawing;
+                }
+            });
+        });
+
+    previous != *selected
 }

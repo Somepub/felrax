@@ -74,23 +74,33 @@ fn run_manager(
     stop: Arc<AtomicBool>,
     outbound_rx: Receiver<String>,
 ) {
-    let mut active: HashMap<String, (TakServer, Arc<AtomicBool>, Sender<String>, JoinHandle<()>)> =
-        HashMap::new();
+    let mut active: HashMap<
+        String,
+        (
+            TakServer,
+            Arc<AtomicBool>,
+            Arc<AtomicBool>,
+            Sender<String>,
+            JoinHandle<()>,
+        ),
+    > = HashMap::new();
     while !stop.load(Ordering::SeqCst) {
         let configured = profile.read().settings.tak_servers.clone();
         for server in configured.iter().filter(|server| server.enabled) {
             let restart = active
                 .get(&server.id)
-                .is_none_or(|(current, _, _, _)| current != server);
+                .is_none_or(|(current, _, _, _, _)| current != server);
             if restart {
-                if let Some((_, worker_stop, _, worker)) = active.remove(&server.id) {
+                if let Some((_, worker_stop, _, _, worker)) = active.remove(&server.id) {
                     worker_stop.store(true, Ordering::SeqCst);
                     let _ = worker.join();
                 }
                 let worker_stop = Arc::new(AtomicBool::new(false));
+                let worker_connected = Arc::new(AtomicBool::new(false));
                 let worker_server = server.clone();
                 let worker_dispatcher = dispatcher.clone();
                 let worker_stop_clone = worker_stop.clone();
+                let worker_connected_clone = worker_connected.clone();
                 let (worker_tx, worker_rx) = crossbeam_channel::unbounded();
                 let id = server.id.clone();
                 match thread::Builder::new()
@@ -100,13 +110,20 @@ fn run_manager(
                             worker_server,
                             worker_dispatcher,
                             worker_stop_clone,
+                            worker_connected_clone,
                             worker_rx,
                         )
                     }) {
                     Ok(worker) => {
                         active.insert(
                             server.id.clone(),
-                            (server.clone(), worker_stop, worker_tx, worker),
+                            (
+                                server.clone(),
+                                worker_stop,
+                                worker_connected,
+                                worker_tx,
+                                worker,
+                            ),
                         );
                     }
                     Err(error) => {
@@ -120,16 +137,21 @@ fn run_manager(
         }
         while let Ok(cot) = outbound_rx.try_recv() {
             let mut delivered = 0;
-            for (server, _, worker_tx, _) in active.values() {
-                if server.send_to_tak && worker_tx.send(cot.clone()).is_ok() {
+            for (server, _, connected, worker_tx, _) in active.values() {
+                if server.send_to_tak
+                    && connected.load(Ordering::SeqCst)
+                    && worker_tx.send(cot.clone()).is_ok()
+                {
                     delivered += 1;
                 }
             }
-            log::debug!(
-                "TAK outbound CoT queued servers={} bytes={}",
-                delivered,
-                cot.len()
-            );
+            if delivered > 0 {
+                log::debug!(
+                    "TAK outbound CoT queued servers={} bytes={}",
+                    delivered,
+                    cot.len()
+                );
+            }
         }
         let configured_ids: std::collections::HashSet<&str> = configured
             .iter()
@@ -142,7 +164,7 @@ fn run_manager(
             .cloned()
             .collect();
         for id in stale_ids {
-            if let Some((_, worker_stop, _, worker)) = active.remove(&id) {
+            if let Some((_, worker_stop, _, _, worker)) = active.remove(&id) {
                 log::info!("TAK server stopping id={id}");
                 worker_stop.store(true, Ordering::SeqCst);
                 let _ = worker.join();
@@ -150,7 +172,7 @@ fn run_manager(
         }
         sleep_or_stop(&stop, Duration::from_millis(500));
     }
-    for (id, (_, worker_stop, _, worker)) in active {
+    for (id, (_, worker_stop, _, _, worker)) in active {
         log::info!("TAK server stopping id={id}");
         worker_stop.store(true, Ordering::SeqCst);
         let _ = worker.join();
@@ -161,6 +183,7 @@ fn run_server(
     server: TakServer,
     dispatcher: DispatcherHandle,
     stop: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
     outbound_rx: Receiver<String>,
 ) {
     let mut retry_delay = Duration::from_secs(1);
@@ -173,28 +196,44 @@ fn run_server(
         );
         let result = match server.protocol {
             TakServerProtocol::Tcp => connect_tcp(&server).and_then(|mut stream| {
-                send_event_subscription(&mut stream, &server)?;
-                read_cot_stream(
-                    stream,
-                    &server,
-                    &dispatcher,
-                    &stop,
-                    &outbound_rx,
-                    server.receive_from_tak,
-                )
+                connected.store(true, Ordering::SeqCst);
+                let result = (|| {
+                    send_event_subscription(&mut stream, &server)?;
+                    read_cot_stream(
+                        stream,
+                        &server,
+                        &dispatcher,
+                        &stop,
+                        &outbound_rx,
+                        server.receive_from_tak,
+                    )
+                })();
+                connected.store(false, Ordering::SeqCst);
+                result
             }),
             TakServerProtocol::Ssl => connect_tls(&server).and_then(|mut stream| {
-                send_event_subscription(&mut stream, &server)?;
-                read_cot_stream(
-                    stream,
-                    &server,
-                    &dispatcher,
-                    &stop,
-                    &outbound_rx,
-                    server.receive_from_tak,
-                )
+                connected.store(true, Ordering::SeqCst);
+                let result = (|| {
+                    send_event_subscription(&mut stream, &server)?;
+                    read_cot_stream(
+                        stream,
+                        &server,
+                        &dispatcher,
+                        &stop,
+                        &outbound_rx,
+                        server.receive_from_tak,
+                    )
+                })();
+                connected.store(false, Ordering::SeqCst);
+                result
             }),
-            TakServerProtocol::Quic => run_quic(&server, &dispatcher, &stop, &outbound_rx),
+            TakServerProtocol::Quic => run_quic(
+                &server,
+                &dispatcher,
+                &stop,
+                &connected,
+                &outbound_rx,
+            ),
         };
         if stop.load(Ordering::SeqCst) {
             break;
@@ -222,6 +261,7 @@ fn run_server(
         sleep_or_stop(&stop, retry_delay);
         retry_delay = (retry_delay * 2).min(Duration::from_secs(60));
     }
+    connected.store(false, Ordering::SeqCst);
     log::info!("TAK server worker stopped id={}", server.id);
 }
 
@@ -542,19 +582,29 @@ fn run_quic(
     server: &TakServer,
     dispatcher: &DispatcherHandle,
     stop: &Arc<AtomicBool>,
+    connected: &Arc<AtomicBool>,
     outbound_rx: &Receiver<String>,
 ) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| format!("create QUIC runtime failed: {error}"))?;
-    runtime.block_on(run_quic_async(server, dispatcher, stop, outbound_rx))
+    let result = runtime.block_on(run_quic_async(
+        server,
+        dispatcher,
+        stop,
+        connected,
+        outbound_rx,
+    ));
+    connected.store(false, Ordering::SeqCst);
+    result
 }
 
 async fn run_quic_async(
     server: &TakServer,
     dispatcher: &DispatcherHandle,
     stop: &Arc<AtomicBool>,
+    connected: &Arc<AtomicBool>,
     outbound_rx: &Receiver<String>,
 ) -> Result<(), String> {
     let address = resolve_address(server)?;
@@ -573,6 +623,7 @@ async fn run_quic_async(
         .map_err(|error| format!("QUIC connect setup failed: {error}"))?
         .await
         .map_err(|error| format!("QUIC connect failed: {error}"))?;
+    connected.store(true, Ordering::SeqCst);
     log::info!(
         "TAK server connected id={} address={} protocol=QUIC",
         server.id,

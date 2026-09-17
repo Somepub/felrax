@@ -30,7 +30,6 @@ int32_t felrax_envelope_group_id(
 
 void* felrax_client_connect();
 
-/* Versioned JSON plugin API. Requests and responses use UTF-8 JSON bytes. */
 int32_t felrax_plugin_request(
     void* client,
     const uint8_t* in_ptr,
@@ -104,7 +103,6 @@ FelraxRuntime* felrax_runtime_start_with_protocol(
     uint32_t protocol
 );
 
-/* Attach the SDK's built-in REST transport. */
 bool felrax_runtime_attach_rest_transport(
     FelraxRuntime* runtime,
     const char* endpoint
@@ -159,7 +157,6 @@ FelraxBuffer felrax_runtime_wait_event(
     uint64_t timeout_ms
 );
 
-/* Host power/resource snapshot as UTF-8 JSON. Free with felrax_buffer_free. */
 FelraxBuffer felrax_runtime_power_snapshot(FelraxRuntime* runtime);
 
 void felrax_buffer_free(FelraxBuffer buffer);
