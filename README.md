@@ -25,8 +25,6 @@ sudo apt install \
   libprotobuf-dev \
   clang \
   libclang-dev \
-  gpsd \
-  gpsd-clients
 ```
 
 ## Develop

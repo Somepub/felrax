@@ -1,4 +1,8 @@
-use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::PowerPreference};
+use eframe::{
+    egui::IconData,
+    egui_wgpu::WgpuSetup,
+    wgpu::{Backends, PowerPreference},
+};
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
@@ -16,19 +20,9 @@ use galileo::{
 };
 use std::{error::Error, path::PathBuf, sync::Arc};
 
-#[cfg(target_os = "windows")]
-#[unsafe(no_mangle)]
-pub static NvOptimusEnablement: u32 = 1;
-
-#[cfg(target_os = "windows")]
-#[unsafe(no_mangle)]
-pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
-
 fn load_icon() -> Result<IconData, Box<dyn Error>> {
     let icon_bytes = include_bytes!("../assets/felrax_logo.png");
-
     let image = image::load_from_memory(icon_bytes)?.to_rgba8();
-
     let (width, height) = image.dimensions();
 
     Ok(IconData {
@@ -116,7 +110,7 @@ fn felrax_data_dir() -> PathBuf {
 
 fn main() -> Result<(), Box<dyn Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
-        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,galileo=debug",
+        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,galileo=warn",
     ))
     .init();
 
@@ -162,22 +156,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     native_options.persist_window = false;
     native_options.persistence_path = None;
 
-    #[cfg(feature = "android-preview")]
-    let (window_size, min_window_size, window_title, app_name) = (
-        [412.0, 915.0],
-        [320.0, 568.0],
-        "Felrax — Android Preview",
-        "Felrax Android Preview",
-    );
-    #[cfg(not(feature = "android-preview"))]
-    let (window_size, min_window_size, window_title, app_name) =
-        ([1200.0, 800.0], [800.0, 600.0], "Felrax", "Felrax");
-
-    #[cfg(feature = "android-preview")]
-    {
-        native_options.persist_window = false;
-        native_options.centered = true;
-    }
+    let window_size = [1200.0, 800.0];
+    let min_window_size = [800.0, 600.0];
+    let window_title = "Felrax";
+    let app_name = "Felrax";
 
     native_options.viewport = native_options
         .viewport
@@ -186,75 +168,50 @@ fn main() -> Result<(), Box<dyn Error>> {
         .with_title(window_title)
         .with_icon(load_icon()?);
 
-    #[cfg(feature = "android-preview")]
-    log::info!(
-        "Android UI preview enabled: logical viewport={}x{}",
-        window_size[0],
-        window_size[1]
-    );
-
     if let WgpuSetup::CreateNew(create_new) = &mut native_options.wgpu_options.wgpu_setup {
         create_new.power_preference = PowerPreference::HighPerformance;
+        create_new.instance_descriptor.backends = Backends::VULKAN;
 
-        #[cfg(target_os = "windows")]
-        {
-            let backend = std::env::var("FELRAX_WGPU_BACKEND")
-                .ok()
-                .map(|value| value.to_ascii_lowercase())
-                .as_deref()
-                .map(|value| match value {
-                    "dx12" => eframe::wgpu::Backends::DX12,
-                    "vulkan" | "vk" => eframe::wgpu::Backends::VULKAN,
-                    "gl" | "gles" | "opengl" => eframe::wgpu::Backends::GL,
-                    _ => eframe::wgpu::Backends::DX12,
-                })
-                .unwrap_or(eframe::wgpu::Backends::DX12);
-
-            log::info!("Using wgpu backend preference={backend:?}");
-
-            create_new.instance_descriptor.backends = backend;
-
-            create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
-                for adapter in adapters {
-                    let info = adapter.get_info();
-
-                    log::info!(
-                        "Available GPU: name={} backend={:?} type={:?}",
-                        info.name,
-                        info.backend,
-                        info.device_type
-                    );
-                }
-
-                let adapter = adapters
-                    .iter()
-                    .filter(|adapter| {
-                        surface.map_or(true, |surface| {
-                            !surface.get_capabilities(adapter).formats.is_empty()
-                        })
-                    })
-                    .min_by_key(|adapter| match adapter.get_info().device_type {
-                        eframe::wgpu::DeviceType::DiscreteGpu => 0,
-                        eframe::wgpu::DeviceType::IntegratedGpu => 1,
-                        eframe::wgpu::DeviceType::VirtualGpu => 2,
-                        eframe::wgpu::DeviceType::Other => 3,
-                        eframe::wgpu::DeviceType::Cpu => 4,
-                    })
-                    .cloned()
-                    .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
-
+        create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+            for adapter in adapters {
                 let info = adapter.get_info();
 
                 log::info!(
-                    "SELECTED GPU: name={} backend={:?} type={:?}",
+                    "Available GPU: name={} backend={:?} type={:?}",
                     info.name,
                     info.backend,
                     info.device_type
                 );
+            }
 
-                Ok(adapter)
-            }));
-        }
+            let adapter = adapters
+                .iter()
+                .filter(|adapter| {
+                    surface.map_or(true, |surface| {
+                        !surface.get_capabilities(adapter).formats.is_empty()
+                    })
+                })
+                .min_by_key(|adapter| match adapter.get_info().device_type {
+                    eframe::wgpu::DeviceType::DiscreteGpu => 0,
+                    eframe::wgpu::DeviceType::IntegratedGpu => 1,
+                    eframe::wgpu::DeviceType::VirtualGpu => 2,
+                    eframe::wgpu::DeviceType::Other => 3,
+                    eframe::wgpu::DeviceType::Cpu => 4,
+                })
+                .cloned()
+                .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
+
+            let info = adapter.get_info();
+
+            log::info!(
+                "Selected GPU: name={} backend={:?} type={:?}",
+                info.name,
+                info.backend,
+                info.device_type
+            );
+
+            Ok(adapter)
+        }));
     }
 
     let shared_map = runtime.map();
@@ -269,12 +226,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         .with_handlers(handlers)
         .with_app_name(app_name)
         .with_app_builder(move |map_state, cc| {
-            #[cfg(feature = "android-preview")]
-            cc.egui_ctx
-                .send_viewport_cmd(eframe::egui::ViewportCommand::InnerSize(
-                    eframe::egui::vec2(window_size[0], window_size[1]),
-                ));
-
             Box::new(FelraxUi::new(
                 map_state,
                 UiRuntime::embedded(runtime_for_app.clone()),

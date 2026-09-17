@@ -14,9 +14,9 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
     let socket = match UdpSocket::bind(("0.0.0.0", port)) {
         Ok(socket) => socket,
         Err(error) => {
-            log::error!("Failed to bind radio GNSS UDP port {port}: {error}");
+            log::error!("Failed to bind NMEA UDP port {port}: {error}");
             dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                LocationProviderKind::RadioGnss,
+                LocationProviderKind::Nmea,
                 LocationFixState::Unavailable,
                 false,
             )));
@@ -26,9 +26,9 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
     if let Err(error) = socket.set_read_timeout(Some(Duration::from_secs(1))) {
         log::warn!("Unable to set radio GNSS UDP timeout: {error}");
     }
-    log::info!("Listening for radio GNSS NMEA on UDP port {port}");
+    log::info!("Listening for NMEA UDP on port {port}");
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-        LocationProviderKind::RadioGnss,
+        LocationProviderKind::Nmea,
         LocationFixState::Searching,
         true,
     )));
@@ -52,7 +52,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
                     if let Some(location) = super::nmea::parse_nmea(sentence, &mut nmea) {
                         dispatcher.dispatch(DispatcherEvent::Gps(location));
                         dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                            LocationProviderKind::RadioGnss,
+                            LocationProviderKind::Nmea,
                             LocationFixState::Fix,
                             true,
                         )));
@@ -75,7 +75,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
         if last_fix.elapsed() >= PACKET_TIMEOUT && !unavailable {
             unavailable = true;
             dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                LocationProviderKind::RadioGnss,
+                LocationProviderKind::Nmea,
                 LocationFixState::Unavailable,
                 false,
             )));
@@ -83,7 +83,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
     }
 
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-        LocationProviderKind::RadioGnss,
+        LocationProviderKind::Nmea,
         LocationFixState::Disabled,
         false,
     )));

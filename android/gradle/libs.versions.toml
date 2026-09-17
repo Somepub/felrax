@@ -1,5 +1,21 @@
 [versions]
-rustls-platform-verifier = "0.6.2"
+androidx-core = "1.19.0"
+androidx-annotation = "1.10.0"
+androidx-documentfile = "1.1.0"
+androidx-appcompat = "1.8.0"
+androidx-webkit = "1.17.0"
+play-services-code-scanner = "16.1.0"
+protobuf = "4.36.2"
+grpc = "1.84.0"
 
 [libraries]
-rustls-platform-verifier = { group = "rustls", name = "rustls-platform-verifier", version.ref = "rustls-platform-verifier" }
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidx-core" }
+androidx-annotation = { group = "androidx.annotation", name = "annotation", version.ref = "androidx-annotation" }
+androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "androidx-documentfile" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "androidx-appcompat" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "androidx-webkit" }
+play-services-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version.ref = "play-services-code-scanner" }
+protobuf-javalite = { group = "com.google.protobuf", name = "protobuf-javalite", version.ref = "protobuf" }
+grpc-okhttp = { group = "io.grpc", name = "grpc-okhttp", version.ref = "grpc" }
+grpc-protobuf-lite = { group = "io.grpc", name = "grpc-protobuf-lite", version.ref = "grpc" }
+grpc-stub = { group = "io.grpc", name = "grpc-stub", version.ref = "grpc" }

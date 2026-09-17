@@ -2,22 +2,19 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "ee.felrax.android"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "ee.felrax.android"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = project.version.toString()
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        vectorDrawables { useSupportLibrary = true }
     }
 
     buildTypes {
@@ -30,13 +27,13 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlin {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_11)
+            jvmTarget.set(JvmTarget.JVM_17)
         }
     }
 
@@ -45,17 +42,4 @@ android {
 
 dependencies {
     implementation(project(":native-host"))
-    implementation(project(":camera"))
-    implementation("androidx.core:core-ktx:1.10.1")
-    implementation("androidx.annotation:annotation:1.9.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
-    implementation("androidx.documentfile:documentfile:1.0.1")
-    implementation("io.grpc:grpc-okhttp:1.78.0")
-    implementation("io.grpc:grpc-protobuf-lite:1.78.0")
-    implementation("io.grpc:grpc-stub:1.78.0")
-    implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-
-    testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 }

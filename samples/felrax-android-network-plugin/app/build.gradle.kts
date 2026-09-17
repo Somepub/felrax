@@ -22,7 +22,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0"
+        versionName = project.version.toString()
     }
 
     compileOptions {
@@ -38,10 +38,10 @@ android {
 }
 
 dependencies {
-    val felraxVersion = providers.environmentVariable("FELRAX_VERSION").orElse("0.1.0-beta1")
+    val felraxVersion = project.version
     implementation("ee.felrax:felrax-android-plugin-api:${felraxVersion.get()}")
 
-    implementation("com.google.protobuf:protobuf-javalite:4.33.4")
+    implementation("com.google.protobuf:protobuf-javalite:4.36.2")
 }
 
 val felraxAndroidRoot = rootProject.rootDir.resolve("../..").canonicalFile

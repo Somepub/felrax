@@ -534,7 +534,7 @@ fn build_npm(workspace: &Path, options: &[String]) -> Result<()> {
             .with_context(|| format!("read npm manifest {}", manifest_path.display()))?,
     )
     .context("parse npm manifest")?;
-    let version = env::var("FELRAX_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
+    let version = versioning::workspace_version(workspace)?;
     manifest["version"] = serde_json::Value::String(version.clone());
     manifest["exports"]["./wasm"] = serde_json::Value::String("./felrax_wasm_sdk.js".into());
     manifest["files"] = serde_json::json!([
@@ -673,10 +673,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     copy_required(&header, &stage.join(header_name))?;
     fs::write(
         stage.join("VERSION"),
-        format!(
-            "{}\n",
-            env::var("FELRAX_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into())
-        ),
+        format!("{}\n", versioning::workspace_version(workspace)?),
     )?;
     for auxiliary in [
         format!("{library_stem}.dll.lib"),
@@ -763,8 +760,7 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
 
     publish_android_product(workspace, product)?;
 
-    let version =
-        env::var("FELRAX_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
+    let version = versioning::workspace_version(workspace)?;
     let artifact = product.artifact();
     let aar = android.join(format!(
         "build/repository/ee/felrax/{artifact}/{version}/{artifact}-{version}.aar"

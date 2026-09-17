@@ -1,4 +1,4 @@
-use super::{PluginsPanel, PluginsPanelTab, plugin_section_label};
+use crate::ui::panels::plugins::{PluginsPanel, PluginsPanelTab, plugin_section_label};
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons,
@@ -16,7 +16,7 @@ use felrax_core::{
 use std::cell::Cell;
 
 impl PluginsPanel {
-    pub(super) fn show_tak_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
+    pub(crate) fn show_tak_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
         let Some(context) = try_get_platform_context() else {
             ui.label("TAK servers require an initialized runtime.");
             return;
@@ -395,7 +395,7 @@ impl PluginsPanel {
     }
 }
 
-pub(super) fn plugins_servers_tabs(
+pub(crate) fn servers_tabs(
     ui: &mut Ui,
     theme: UiTheme,
     selected: &Cell<PluginsPanelTab>,
