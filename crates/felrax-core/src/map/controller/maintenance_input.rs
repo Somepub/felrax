@@ -43,6 +43,8 @@ impl MapController {
                         .remove(&info.object_id);
                 }
                 let state = self.map_state.read();
+                state.routes.write().clear();
+                state.route_history.queue();
                 state.selected_features.write().clear();
                 *state.selection_screen_position.write() = None;
                 *state.selection_coordinates.write() = None;

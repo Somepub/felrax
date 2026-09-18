@@ -73,6 +73,11 @@ const MORE_MENU: &[ToolbarItem] = &[
         label: "Network monitor",
     },
     ToolbarItem {
+        panel: Panel::Routes,
+        icon: UiIcon::Navigation,
+        label: "Routes",
+    },
+    ToolbarItem {
         panel: Panel::PowerProfiler,
         icon: UiIcon::Power,
         label: "Power profiler",

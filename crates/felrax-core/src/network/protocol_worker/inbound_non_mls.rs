@@ -107,14 +107,21 @@ impl GroupMessageProcessor {
                 return InboundOutcome::Complete(None);
             }
         };
-        if !self
+        let replayed = !self
             .replay_guard
-            .accept(group_id, sender_public_key, content.sequence)
-        {
+            .accept(group_id, sender_public_key, content.sequence);
+        if replayed && source != NetworkIngressSource::History {
             self.network
                 .monitor()
                 .mark_discarded(&envelope.transport_uid, "replayed-sequence");
             return InboundOutcome::Complete(None);
+        }
+        if replayed {
+            log::trace!(
+                "Accepting repeated history sequence for route reconstruction group={} sequence={}",
+                display_group_id(group_id),
+                content.sequence
+            );
         }
         self.network.monitor().annotate_inbound_application(
             &envelope.transport_uid,

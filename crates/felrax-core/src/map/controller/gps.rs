@@ -3,6 +3,7 @@ use crate::{
     map::{
         MapError, MapObjectInfo,
         controller::{ControllerResult, MapController},
+        pli::PliLocationUpdate,
         renderer::{RenderEvent, RenderReceiver},
     },
     platform::gps::{GpsLocation, GpsOrigin},
@@ -68,6 +69,15 @@ impl GpsReceiver for MapController {
         {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(gps.clone());
+            let profile = self.profile.read();
+            state.record_route(&PliLocationUpdate {
+                uid: profile.identity.uid.clone(),
+                callsign: profile.identity.callsign.clone(),
+                lat: gps.latitude,
+                lon: gps.longitude,
+                ts: gps.timestamp,
+                received_at: now_ts().seconds.max(0) as u64,
+            });
         }
         self.send_tak_pli_if_due(&gps);
 

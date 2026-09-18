@@ -2,9 +2,11 @@ use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
-use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness};
+use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness, PliLocationUpdate};
 use crate::network::{
-    bus::InboundEnvelope, monitor::NetworkIngressSource, protocol_worker::GroupMessageWorkerResult,
+    bus::InboundEnvelope,
+    monitor::NetworkIngressSource,
+    protocol_worker::{DecodedGroupApplication, GroupMessageWorkerResult},
 };
 use crate::time::now_ts;
 use crate::{
@@ -405,6 +407,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         else {
             continue;
         };
+        record_route_sample(platform, application);
         let expired_pli = application
             .content
             .command
@@ -561,6 +564,35 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         }
     }
     platform.protocol_worker.has_results()
+}
+
+fn record_route_sample(platform: &PlatformRuntime, application: &DecodedGroupApplication) {
+    let Some(Cmd::UpdatePli(update)) = application
+        .content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    else {
+        return;
+    };
+    let Some(location) = update.location.as_ref() else {
+        return;
+    };
+    let map_state = platform.dispatcher.map_state();
+    let source = match application.source {
+        NetworkIngressSource::History => crate::map::RoutePointSource::History,
+        NetworkIngressSource::Cache => crate::map::RoutePointSource::Cache,
+        _ if application.self_sender => crate::map::RoutePointSource::Local,
+        _ => crate::map::RoutePointSource::Live,
+    };
+    map_state.read().record_route_with_source(&PliLocationUpdate {
+        uid: application.sender_device_id.clone(),
+        callsign: location.callsign.clone(),
+        lat: location.latitude_e7 as f64 / 10_000_000.0,
+        lon: location.longitude_e7 as f64 / 10_000_000.0,
+        ts: location.ts,
+        received_at: now_ts().seconds.max(0) as u64,
+    }, source);
 }
 
 fn transient_timestamp(result: &GroupMessageWorkerResult) -> u64 {

@@ -264,6 +264,8 @@ impl MapRenderer {
             pli.upsert_location(&update)
         };
 
+        overlay.read().record_route(&update);
+
         let changed = self.pli.upsert_location(&update, &record);
 
         Ok(RenderResult {

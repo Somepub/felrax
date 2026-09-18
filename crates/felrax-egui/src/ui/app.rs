@@ -8,7 +8,7 @@ use crate::{
         panels::{
             ACTIVE_LOCAL_TILE_ID, AboutPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
             MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
-            PowerProfilerPanel, SettingsPanel, TileSwitch,
+            PowerProfilerPanel, RoutesPanel, SettingsPanel, TileSwitch,
         },
         state::{Panel, UiSessionState, UiState, UiStateHandle},
         toast::{Toast, ToastAction, Toasts},
@@ -109,6 +109,7 @@ pub struct FelraxUi {
     pub(super) map_objects: MapObjectsPanel,
     pub(super) network_monitor: NetworkMonitorPanel,
     pub(super) power_profiler: PowerProfilerPanel,
+    pub(super) routes: RoutesPanel,
     pub(super) about: AboutPanel,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
@@ -370,6 +371,12 @@ impl FelraxUi {
             platform.protocol_worker.clone(),
             map_state_handle.clone(),
         );
+        let routes = RoutesPanel::new(
+            menu_state.clone(),
+            map_state_handle.clone(),
+            runtime.renderer(),
+            profile_store.clone(),
+        );
         let about = AboutPanel::new(menu_state.clone());
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
@@ -417,6 +424,7 @@ impl FelraxUi {
             map_objects,
             network_monitor,
             power_profiler,
+            routes,
             about,
             favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
@@ -549,6 +557,7 @@ impl FelraxUi {
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }
+                self.routes.paint_overlay(ui, &self.map_state.map(), self.map_rect);
                 self.paint_internal_feature_markers(ui);
                 self.paint_point_overlays(ui);
                 self.paint_selection_highlights(ui);
@@ -922,6 +931,7 @@ impl FelraxUi {
         self.object_info.show(ui, &self.runtime);
         self.network_monitor.show(ui);
         self.power_profiler.show(ui);
+        self.routes.show(ui);
         self.about.show(ui);
 
         if self.chat.is_open() {
