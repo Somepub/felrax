@@ -38,6 +38,7 @@ impl Feature for PliRenderFeature {
 pub struct PliRenderer {
     layer: Option<PliLayer>,
     features: HashMap<String, FeatureId>,
+    playback_positions: HashMap<String, Geom<Point2>>,
 }
 
 impl PliRenderer {
@@ -45,6 +46,7 @@ impl PliRenderer {
         Self {
             layer: None,
             features: HashMap::new(),
+            playback_positions: HashMap::new(),
         }
     }
 
@@ -71,7 +73,11 @@ impl PliRenderer {
             return false;
         };
 
-        let geom = project_location(update.lat, update.lon);
+        let geom = self
+            .playback_positions
+            .get(&update.uid)
+            .cloned()
+            .unwrap_or_else(|| project_location(update.lat, update.lon));
         let callsign = display_callsign(&record.callsign, &record.uid);
 
         let mut layer = layer.write();
@@ -163,6 +169,50 @@ impl PliRenderer {
         true
     }
 
+    pub fn set_position(&mut self, uid: &str, lat: f64, lon: f64) -> bool {
+        let geom = project_location(lat, lon);
+        self.playback_positions.insert(uid.to_owned(), geom.clone());
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.features.get(uid).copied() else {
+            log::debug!("Route playback PLI not found uid={uid}");
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
+        log::debug!("Route playback PLI moved uid={uid} feature={id:?}");
+        true
+    }
+
+    pub fn clear_position_override(&mut self, uid: &str, lat: f64, lon: f64) -> bool {
+        self.playback_positions.remove(uid);
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.features.get(uid).copied() else {
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        let geom = project_location(lat, lon);
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
+        true
+    }
+
     pub fn set_stale(&mut self, uid: &str, stale: bool) -> bool {
         let Some(layer) = &self.layer else {
             return false;
@@ -196,6 +246,7 @@ impl PliRenderer {
         let Some(id) = self.features.remove(uid) else {
             return false;
         };
+        self.playback_positions.remove(uid);
 
         let mut layer = layer.write();
 

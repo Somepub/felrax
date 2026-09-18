@@ -183,6 +183,17 @@ impl MapController {
         let chat_history =
             ChatHistoryStore::open(profile_store.data_dir(), profile_store.is_persistent());
         let map_state = MapStateHandle::default();
+        let route_history = crate::map::route::RouteHistoryStore::open(
+            profile_store.data_dir(),
+            profile_store.is_persistent(),
+            map_state.read().routes.clone(),
+        );
+        {
+            let state = map_state.read();
+            let mut routes = state.routes.write();
+            route_history.restore(&mut routes);
+        }
+        map_state.write().attach_route_history(route_history);
         chat_history.restore(&mut map_state.read().chat.write());
         Self {
             map_state,

@@ -279,6 +279,14 @@ impl GroupApplicationReceiver for MapController {
                     );
                     return Ok(ControllerResult::unchanged());
                 }
+                self.map_state.read().record_route(&PliLocationUpdate {
+                    uid: location.uid.clone(),
+                    callsign: location.callsign.clone(),
+                    lat: pos.lat,
+                    lon: pos.lon,
+                    ts: location.ts,
+                    received_at: now,
+                });
                 if self.object_is_newer(&location.uid, location.ts) {
                     let group_added = self
                         .map_state

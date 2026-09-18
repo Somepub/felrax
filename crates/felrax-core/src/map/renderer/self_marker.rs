@@ -36,6 +36,7 @@ pub struct SelfMarkerRenderer {
     layer: Option<SelfMarkerLayer>,
     feature_id: Option<FeatureId>,
     heading_idx: Arc<AtomicU16>,
+    playback_position: Option<Geom<Point2>>,
 }
 
 impl SelfMarkerRenderer {
@@ -44,6 +45,7 @@ impl SelfMarkerRenderer {
             layer: None,
             feature_id: None,
             heading_idx: Arc::new(AtomicU16::new(0)),
+            playback_position: None,
         }
     }
 
@@ -70,7 +72,9 @@ impl SelfMarkerRenderer {
         self.heading_idx
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
-        let geom = Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon));
+        let geom = self.playback_position.clone().unwrap_or_else(|| {
+            Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
+        });
 
         let mut layer = layer.write();
 
@@ -105,6 +109,52 @@ impl SelfMarkerRenderer {
 
         layer.write().update_feature(id);
 
+        true
+    }
+
+    pub fn set_position_if_present(&mut self, lat: f64, lon: f64) -> bool {
+        let geom = Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon));
+        self.playback_position = Some(geom.clone());
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.feature_id else {
+            log::debug!("Route playback self marker not found");
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
+        log::debug!("Route playback self marker moved feature={id:?}");
+        true
+    }
+
+    pub fn clear_position_override(&mut self, lat: f64, lon: f64) -> bool {
+        self.playback_position = None;
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.feature_id else {
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        let geom = self.playback_position.clone().unwrap_or_else(|| {
+            Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
+        });
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
         true
     }
 
