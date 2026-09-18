@@ -296,12 +296,23 @@ impl GroupsPanel {
                             drop(profile);
                             return;
                         }
-                        felrax_core::group::discovery::begin_key_package_request(
-                            stored_identity,
-                            device.clone(),
-                            group.id,
-                            felrax_core::time::now_ts().seconds.max(0) as u64,
-                        );
+                        if group.protocol == GroupProtocol::Mls {
+                            felrax_core::group::discovery::begin_key_package_request(
+                                stored_identity,
+                                device.clone(),
+                                group.id,
+                                felrax_core::time::now_ts().seconds.max(0) as u64,
+                            );
+                        } else if let Err(error) =
+                            felrax_core::group::discovery::begin_static_invite(
+                                &self.profile_store,
+                                device.clone(),
+                                group.id,
+                                felrax_core::time::now_ts().seconds.max(0) as u64,
+                            )
+                        {
+                            self.join_error = Some(format!("Unable to invite member: {error}"));
+                        }
                         toasts.add(Toast::success(format!(
                             "Secure invite requested from {}",
                             device.display_name

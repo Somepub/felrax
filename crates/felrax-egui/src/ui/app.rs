@@ -623,19 +623,6 @@ impl FelraxUi {
         marker_meta: MarkerStateHandle,
         dispatcher: DispatcherHandle,
     ) {
-        if let Some(notice) = self.profile_store.recovery_notice() {
-            egui::Area::new(Id::new("profile_recovery_notice"))
-                .anchor(Align2::CENTER_TOP, [0.0, 12.0])
-                .order(egui::Order::Foreground)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::new()
-                        .fill(egui::Color32::from_rgb(92, 62, 20))
-                        .inner_margin(egui::Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new(notice).color(egui::Color32::WHITE));
-                        });
-                });
-        }
         if !self.embedded_host {
             MenuToolbar::new(
                 self.menu_state.clone(),
