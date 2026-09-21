@@ -223,6 +223,51 @@ pub enum ReportingRate {
     Manual,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum LocationPowerMode {
+    #[default]
+    Adaptive,
+    BatterySaver,
+    Continuous,
+}
+
+impl LocationPowerMode {
+    pub const ALL: &'static [Self] = &[Self::Adaptive, Self::BatterySaver, Self::Continuous];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Adaptive => "Adaptive",
+            Self::BatterySaver => "Battery saver",
+            Self::Continuous => "Continuous",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Adaptive => "Live while active, reduced in background",
+            Self::BatterySaver => "At least 30-second fixes with shorter GNSS wakeups",
+            Self::Continuous => "Highest responsiveness and battery use",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::Adaptive => "AUTO",
+            Self::BatterySaver => "SAVE",
+            Self::Continuous => "LIVE",
+        }
+    }
+
+    pub fn native_code(self) -> i32 {
+        match self {
+            Self::Adaptive => 0,
+            Self::BatterySaver => 1,
+            Self::Continuous => 2,
+        }
+    }
+}
+
 impl ReportingRate {
     pub const ALL: &'static [ReportingRate] = &[
         ReportingRate::Realtime,
@@ -375,6 +420,9 @@ pub struct Settings {
     pub reporting_rate: ReportingRate,
 
     #[serde(default)]
+    pub location_power_mode: LocationPowerMode,
+
+    #[serde(default)]
     pub location_smart_movement: bool,
 
     #[serde(default = "default_manual_interval")]
@@ -450,6 +498,7 @@ impl Default for Settings {
             radio_gnss_port: default_radio_gnss_port(),
             linux_location_api_url: default_location_api_url(),
             reporting_rate: ReportingRate::Default,
+            location_power_mode: LocationPowerMode::Adaptive,
             location_smart_movement: false,
             manual_interval_seconds: 30,
             manual_interval_unit: ManualIntervalUnit::Seconds,
@@ -613,6 +662,17 @@ mod tests {
         assert_eq!(settings.location_interval_seconds(), 2);
         settings.manual_interval_unit = ManualIntervalUnit::Minutes;
         assert_eq!(settings.location_interval_seconds(), 120);
+    }
+
+    #[test]
+    fn location_power_modes_have_stable_native_codes() {
+        assert_eq!(LocationPowerMode::Adaptive.native_code(), 0);
+        assert_eq!(LocationPowerMode::BatterySaver.native_code(), 1);
+        assert_eq!(LocationPowerMode::Continuous.native_code(), 2);
+        assert_eq!(
+            Settings::default().location_power_mode,
+            LocationPowerMode::Adaptive
+        );
     }
 
     #[test]

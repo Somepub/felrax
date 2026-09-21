@@ -72,9 +72,10 @@ impl SelfMarkerRenderer {
         self.heading_idx
             .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
 
-        let geom = self.playback_position.clone().unwrap_or_else(|| {
-            Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
-        });
+        let geom = self
+            .playback_position
+            .clone()
+            .unwrap_or_else(|| Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon)));
 
         let mut layer = layer.write();
 
@@ -119,7 +120,6 @@ impl SelfMarkerRenderer {
             return false;
         };
         let Some(id) = self.feature_id else {
-            log::debug!("Route playback self marker not found");
             return false;
         };
         let mut layer = layer.write();
@@ -131,7 +131,6 @@ impl SelfMarkerRenderer {
         }
         feature.geom = geom;
         layer.update_feature(id);
-        log::debug!("Route playback self marker moved feature={id:?}");
         true
     }
 
@@ -147,9 +146,10 @@ impl SelfMarkerRenderer {
         let Some(feature) = layer.features_mut().get_mut(id) else {
             return false;
         };
-        let geom = self.playback_position.clone().unwrap_or_else(|| {
-            Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
-        });
+        let geom = self
+            .playback_position
+            .clone()
+            .unwrap_or_else(|| Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon)));
         if feature.geom == geom {
             return false;
         }

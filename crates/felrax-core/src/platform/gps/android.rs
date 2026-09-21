@@ -18,6 +18,7 @@ pub struct AndroidGpsManager {
     coordinator: Arc<Mutex<LocationCoordinator>>,
     transition: Arc<Mutex<()>>,
     last_status: Mutex<Option<crate::platform::gps::LocationStatus>>,
+    last_location: Mutex<Option<GpsLocation>>,
     stop_tx: Mutex<Option<mpsc::Sender<()>>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
     radio_port: Arc<Mutex<u16>>,
@@ -34,6 +35,7 @@ impl AndroidGpsManager {
             coordinator,
             transition: Arc::new(Mutex::new(())),
             last_status: Mutex::new(None),
+            last_location: Mutex::new(None),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
             radio_port: Arc::new(Mutex::new(4349)),
@@ -76,6 +78,7 @@ impl AndroidGpsManager {
 
     pub fn stop_location_updates(&self) -> Result<(), String> {
         self.stop_radio_location_updates();
+        *self.last_location.lock() = None;
         if let Some(stop_tx) = self.stop_tx.lock().take() {
             let _ = stop_tx.send(());
         }
@@ -128,9 +131,12 @@ impl AndroidGpsManager {
                 coordinator.active()
             }
         };
-        if let Err(e) =
-            android_gps::configure(settings.enabled, settings.interval_ms as i64, selected)
-        {
+        if let Err(e) = android_gps::configure(
+            settings.enabled,
+            settings.interval_ms as i64,
+            selected,
+            settings.power_mode.native_code(),
+        ) {
             log::warn!("apply_settings failed: {e}");
         }
         self.dispatch_status(LocationStatus::now(
@@ -206,7 +212,15 @@ impl AndroidGpsManager {
     }
 
     fn dispatch_location(&self, location: GpsLocation) {
+        *self.last_location.lock() = Some(location.clone());
         self.dispatcher.dispatch(DispatcherEvent::Gps(location));
+    }
+
+    fn dispatch_heading(&self, heading_deg: f64) {
+        if self.last_location.lock().is_none() {
+            return;
+        }
+        self.dispatcher.dispatch(DispatcherEvent::Heading(heading_deg));
     }
 
     fn apply_provider_action(&self, action: ProviderAction) {
@@ -267,17 +281,19 @@ mod android_gps {
         enabled: bool,
         interval_ms: i64,
         selected: Option<ProviderChannel>,
+        power_mode: i32,
     ) -> Result<(), String> {
         platform::jni::with_env(|env| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
                 "configure",
-                "(ZJI)V",
+                "(ZJII)V",
                 &[
                     JValue::Bool(enabled as u8),
                     JValue::Long(interval_ms),
                     JValue::Int(provider_code(selected)),
+                    JValue::Int(power_mode),
                 ],
             )
             .map_err(|e| format!("LocationProvider.configure failed: {e:?}"))?;
@@ -320,6 +336,7 @@ mod android_gps {
         bearing: f64,
         provider: i32,
         timestamp: jlong,
+        elapsed_realtime_ns: jlong,
     ) {
         log::trace!("GPS {} {} acc={}", latitude, longitude, accuracy,);
 
@@ -342,6 +359,10 @@ mod android_gps {
             heading_deg,
             timestamp: observed_at,
             origin: GpsOrigin::Device,
+            provider: provider_kind(provider),
+            elapsed_realtime_ns: u64::try_from(elapsed_realtime_ns)
+                .ok()
+                .filter(|value| *value > 0),
         };
 
         if let Some(context) = platform::try_get_platform_context() {
@@ -356,6 +377,22 @@ mod android_gps {
                     provider_channel(provider),
                     web_time::Duration::from_secs(now.saturating_sub(observed_at)),
                 );
+            }
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnHeadingChanged(
+        _env: JNIEnv,
+        _class: JClass,
+        heading_deg: jdouble,
+    ) {
+        if !heading_deg.is_finite() {
+            return;
+        }
+        if let Some(context) = platform::try_get_platform_context() {
+            if let Some(manager) = context.gps.as_ref() {
+                manager.dispatch_heading(heading_deg);
             }
         }
     }

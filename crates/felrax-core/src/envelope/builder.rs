@@ -172,6 +172,11 @@ impl EnvelopeBuilder {
             longitude_e7: coordinate_e7(location.longitude),
             ts: location.timestamp,
             callsign: String::new(),
+            accuracy_m: (location.accuracy.is_finite() && location.accuracy > 0.0)
+                .then_some(location.accuracy),
+            speed_mps: location.speed,
+            provider: location.provider.label().to_owned(),
+            elapsed_realtime_ns: location.elapsed_realtime_ns.unwrap_or_default(),
         }
     }
 

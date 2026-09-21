@@ -14,6 +14,8 @@ use std::{
     time::Duration,
 };
 
+const LIVE_LOCATION_POLL_INTERVAL_MS: u64 = 1_000;
+
 pub struct LinuxGpsManager {
     dispatcher: DispatcherHandle,
     settings: Arc<Mutex<GpsSettings>>,
@@ -259,12 +261,12 @@ fn run_gpsd(
             break;
         }
 
-        let (enabled, interval_ms) = {
+        let enabled = {
             let settings = settings
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-            (settings.enabled, settings.interval_ms)
+            settings.enabled
         };
 
         if !enabled {
@@ -282,7 +284,7 @@ fn run_gpsd(
         };
 
         if data.latitude == 0.0 && data.longitude == 0.0 {
-            thread::sleep(Duration::from_millis(interval_ms));
+            thread::sleep(Duration::from_millis(LIVE_LOCATION_POLL_INTERVAL_MS));
             continue;
         }
 
@@ -295,6 +297,8 @@ fn run_gpsd(
             accuracy: data.accuracy,
             timestamp: data.timestamp,
             origin: GpsOrigin::Device,
+            provider: LocationProviderKind::LinuxGpsd,
+            elapsed_realtime_ns: None,
         };
 
         dispatcher.dispatch(DispatcherEvent::Gps(location));
@@ -304,7 +308,7 @@ fn run_gpsd(
         status.satellites_used = data.satellites_used;
         dispatcher.dispatch(DispatcherEvent::LocationStatus(status));
 
-        thread::sleep(Duration::from_millis(interval_ms));
+        thread::sleep(Duration::from_millis(LIVE_LOCATION_POLL_INTERVAL_MS));
     }
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
         LocationProviderKind::LinuxGpsd,

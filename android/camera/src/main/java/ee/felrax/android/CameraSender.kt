@@ -1,23 +1,26 @@
 ﻿package ee.felrax.android
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.camera2.*
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.content.pm.PackageManager
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import java.net.DatagramPacket
 import java.net.InetAddress
 import java.net.MulticastSocket
 import java.util.Random
+import java.util.concurrent.Executor
 
-@SuppressLint("MissingPermission")
 object CameraSender {
 
     enum class Mode { RTP_UDP, IROH }
@@ -30,6 +33,7 @@ object CameraSender {
     const val MULTICAST_GROUP = "239.1.1.100"
     const val RTP_PORT = 5004
     private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60 * 1000L
+    private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5L * 60 * 1000L
 
     private var thread: HandlerThread? = null
     private var session: StreamingSession? = null
@@ -38,6 +42,14 @@ object CameraSender {
     private var inputSurface: android.view.Surface? = null
     @Volatile var running = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeLockHandler = Handler(Looper.getMainLooper())
+    private val renewWakeLock = object : Runnable {
+        override fun run() {
+            if (!running) return
+            wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS)
+            wakeLockHandler.postDelayed(this, WAKE_LOCK_RENEW_INTERVAL_MS)
+        }
+    }
     private var cfg: CameraConfig? = null
     private var mode: Mode = Mode.IROH
     private var spsNal: ByteArray? = null
@@ -67,6 +79,10 @@ object CameraSender {
 
     fun start(context: Context, streamMode: Mode, uid: String = "") {
         if (running) return
+        if (context.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "Camera start skipped; CAMERA permission is not granted")
+            return
+        }
         mode = streamMode
         running = true
         cfg = CameraConfig.load()
@@ -86,6 +102,7 @@ object CameraSender {
     fun stop() {
         running = false
         spsNal = null; ppsNal = null
+        wakeLockHandler.removeCallbacks(renewWakeLock)
         safely { wakeLock?.release() }; wakeLock = null
         val s = session; val t = thread
         session = null; thread = null
@@ -136,9 +153,10 @@ object CameraSender {
     private fun acquireWakeLock(context: Context) {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val tag = if (mode == Mode.RTP_UDP) "felrax:rtp-camera" else "felrax:camera"
-        val timeout = if (mode == Mode.RTP_UDP) WAKE_LOCK_TIMEOUT_MS else -1L
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)
-        if (timeout > 0) wakeLock?.acquire(timeout) else wakeLock?.acquire()
+        wakeLock?.setReferenceCounted(false)
+        wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS)
+        wakeLockHandler.postDelayed(renewWakeLock, WAKE_LOCK_RENEW_INTERVAL_MS)
     }
 
     private fun setupEncoder(cfg: CameraConfig) {
@@ -179,29 +197,58 @@ object CameraSender {
         Log.i(TAG, "Using FPS range: $bestRange")
         setMaxFps(bestRange.upper)
 
+        if (context.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "Camera permission was revoked before opening camera $camId")
+            running = false
+            return
+        }
+
         safely {
             mgr.openCamera(camId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
-                    camera.createCaptureSession(listOf(surface),
-                        object : CameraCaptureSession.StateCallback() {
-                            override fun onConfigured(s: CameraCaptureSession) {
-                                session = StreamingSession(camera, s, cdc)
-                                val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                                    addTarget(surface)
-                                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
-                                }.build()
-                                s.setRepeatingRequest(req, null, handler)
-                                Log.i(TAG, "$mode stream started")
-                            }
-                            override fun onConfigureFailed(s: CameraCaptureSession) {
-                                Log.e(TAG, "configure failed"); running = false
-                            }
-                        }, handler)
+                    val stateCallback = object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(s: CameraCaptureSession) {
+                            session = StreamingSession(camera, s, cdc)
+                            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                                addTarget(surface)
+                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
+                            }.build()
+                            s.setRepeatingRequest(req, null, handler)
+                            Log.i(TAG, "$mode stream started")
+                        }
+
+                        override fun onConfigureFailed(s: CameraCaptureSession) {
+                            Log.e(TAG, "configure failed")
+                            running = false
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        camera.createCaptureSession(
+                            SessionConfiguration(
+                                SessionConfiguration.SESSION_REGULAR,
+                                listOf(OutputConfiguration(surface)),
+                                Executor { command -> handler.post(command) },
+                                stateCallback,
+                            ),
+                        )
+                    } else {
+                        createLegacyCaptureSession(camera, surface, stateCallback, handler)
+                    }
                 }
                 override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
                 override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
             }, handler)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun createLegacyCaptureSession(
+        camera: CameraDevice,
+        surface: android.view.Surface,
+        callback: CameraCaptureSession.StateCallback,
+        handler: Handler,
+    ) {
+        camera.createCaptureSession(listOf(surface), callback, handler)
     }
 
     private fun encodeLoop() {

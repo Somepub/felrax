@@ -35,7 +35,10 @@ pub(crate) use persistence::{LocalMapCheckpointStore, LocalMapStore};
 pub use persistence_metrics::LocalPersistenceSnapshot;
 pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness, PliLocationUpdate};
 pub use query::{FeatureHit, FeatureQuery};
-pub use route::{RouteHistoryStore, RoutePoint, RoutePointSource, RouteState, RouteStateHandle, RouteTrack};
+pub use route::{
+    RouteHistoryStore, RoutePoint, RoutePointSource, RouteState, RouteStateHandle, RouteTrack,
+    route_points_connect,
+};
 pub use renderer::{
     MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
     rasterize_symbol_svg,

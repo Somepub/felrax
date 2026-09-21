@@ -364,6 +364,7 @@ fn fixture_scenario(directory: &PathBuf, count: usize, seed: u64) -> StressScena
                 lon: 24.71,
             }),
             ts: 1_700_000_001,
+            ..Default::default()
         };
         bytes = bytes.saturating_add(96);
         store.upsert(MapObjectInfo::pli(
@@ -578,6 +579,7 @@ fn invariant_checks(seed: u64) -> Vec<StressCheckReport> {
             lon: 24.7,
         }),
         ts: 1_700_000_000,
+        ..Default::default()
     };
     objects.upsert(MapObjectInfo::self_marker(
         self_pli,
@@ -637,6 +639,7 @@ fn synthetic_envelope(sequence: u64, group: GroupId) -> (Envelope, Vec<u8>) {
                     longitude_e7,
                     ts: 1_700_000_000 + sequence,
                     callsign: String::new(),
+                    ..Default::default()
                 }),
             })),
         }),

@@ -301,6 +301,18 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             Some(Body::Mls(_)) | Some(Body::StaticGroup(_)) | Some(Body::Transport(_))
         ) && !should_accept_group_envelope(&env, &known_groups, &receive_groups)
         {
+            if source.is_route_history() {
+                platform
+                    .context
+                    .network
+                    .note_server_history_filtered(&env.transport_uid, "unknown-or-disabled-group");
+                platform
+                    .context
+                    .network
+                    .monitor()
+                    .mark_discarded(&env.transport_uid, "unknown-or-disabled-group");
+                continue;
+            }
             if first_seen.elapsed() < DEFERRED_GROUP_TIMEOUT {
                 if platform.deferred_groups.len() < DEFERRED_GROUP_CAPACITY {
                     platform.deferred_groups.push_back(DeferredGroupEnvelope {
@@ -408,6 +420,10 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             continue;
         };
         record_route_sample(platform, application);
+        if application.source.is_route_history() {
+            results[index] = None;
+            continue;
+        }
         let expired_pli = application
             .content
             .command
@@ -421,7 +437,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 _ => false,
             });
         if expired_pli {
-            if application.source == NetworkIngressSource::History {
+            if application.source.is_history() {
                 platform.context.network.note_server_history_filtered(
                     &application.envelope.transport_uid,
                     "expired-pli",
@@ -432,7 +448,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 .network
                 .monitor()
                 .mark_discarded(&application.envelope.transport_uid, "expired-pli");
-            if application.source == NetworkIngressSource::History {
+            if application.source.is_history() {
                 results[index] = None;
                 coalesced += 1;
                 continue;
@@ -467,7 +483,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             .as_ref()
             .map(transient_timestamp)
             .unwrap_or_default();
-        if application.source == NetworkIngressSource::History
+        if application.source.is_history()
             && key.0 == 0
             && platform
                 .cache_transient_watermarks
@@ -580,7 +596,9 @@ fn record_route_sample(platform: &PlatformRuntime, application: &DecodedGroupApp
     };
     let map_state = platform.dispatcher.map_state();
     let source = match application.source {
-        NetworkIngressSource::History => crate::map::RoutePointSource::History,
+        NetworkIngressSource::History | NetworkIngressSource::RouteHistory => {
+            crate::map::RoutePointSource::History
+        }
         NetworkIngressSource::Cache => crate::map::RoutePointSource::Cache,
         _ if application.self_sender => crate::map::RoutePointSource::Local,
         _ => crate::map::RoutePointSource::Live,
@@ -592,6 +610,11 @@ fn record_route_sample(platform: &PlatformRuntime, application: &DecodedGroupApp
         lon: location.longitude_e7 as f64 / 10_000_000.0,
         ts: location.ts,
         received_at: now_ts().seconds.max(0) as u64,
+        accuracy: location.accuracy_m,
+        speed_mps: location.speed_mps,
+        provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
+        elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+            .then_some(location.elapsed_realtime_ns),
     }, source);
 }
 
@@ -650,7 +673,7 @@ fn mark_superseded_history(platform: &PlatformRuntime, result: &GroupMessageWork
     let GroupMessageWorkerResult::Application(application) = result else {
         return;
     };
-    if application.source != NetworkIngressSource::History {
+    if !application.source.is_history() {
         return;
     }
     let reason = match application

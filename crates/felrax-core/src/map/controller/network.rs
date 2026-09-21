@@ -261,6 +261,10 @@ impl GroupApplicationReceiver for MapController {
                         lon: update.longitude_e7 as f64 / 10_000_000.0,
                     }),
                     ts: update.ts,
+                    accuracy_m: update.accuracy_m,
+                    speed_mps: update.speed_mps,
+                    provider: update.provider.clone(),
+                    elapsed_realtime_ns: update.elapsed_realtime_ns,
                 };
                 let Some(pos) = location.pos.as_ref() else {
                     log::warn!("Network PLI ignored: decoded location has no position");
@@ -286,6 +290,11 @@ impl GroupApplicationReceiver for MapController {
                     lon: pos.lon,
                     ts: location.ts,
                     received_at: now,
+                    accuracy: location.accuracy_m,
+                    speed_mps: location.speed_mps,
+                    provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
+                    elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+                        .then_some(location.elapsed_realtime_ns),
                 });
                 if self.object_is_newer(&location.uid, location.ts) {
                     let group_added = self
@@ -392,6 +401,11 @@ impl GroupApplicationReceiver for MapController {
                         lon: pos.lon,
                         ts: location.ts,
                         received_at: now,
+                        accuracy: location.accuracy_m,
+                        speed_mps: location.speed_mps,
+                        provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
+                        elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+                            .then_some(location.elapsed_realtime_ns),
                     }),
                 )?;
 

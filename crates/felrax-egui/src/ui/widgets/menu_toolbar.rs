@@ -75,7 +75,7 @@ const MORE_MENU: &[ToolbarItem] = &[
     ToolbarItem {
         panel: Panel::Routes,
         icon: UiIcon::Navigation,
-        label: "Routes",
+        label: "Track History",
     },
     ToolbarItem {
         panel: Panel::PowerProfiler,

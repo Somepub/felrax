@@ -84,7 +84,7 @@ impl GroupMessageProcessor {
         ) = match transaction {
             Ok(value) => value,
             Err(error) => {
-                if source == NetworkIngressSource::History {
+                if source.is_history() {
                     self.network
                         .note_server_history_decrypt_failure(&envelope.transport_uid);
                 }
@@ -110,7 +110,7 @@ impl GroupMessageProcessor {
         let replayed = !self
             .replay_guard
             .accept(group_id, sender_public_key, content.sequence);
-        if replayed && source != NetworkIngressSource::History {
+        if replayed && !source.is_history() {
             self.network
                 .monitor()
                 .mark_discarded(&envelope.transport_uid, "replayed-sequence");

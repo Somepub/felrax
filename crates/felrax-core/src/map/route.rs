@@ -1,4 +1,5 @@
 use super::pli::PliLocationUpdate;
+use crate::platform::gps::LocationProviderKind;
 use parking_lot::RwLock;
 use std::{
     collections::HashMap,
@@ -13,9 +14,21 @@ use crate::platform::secure_storage;
 use zeroize::Zeroizing;
 
 const MAX_POINTS_PER_TRACK: usize = 10_000;
+const MAX_RAW_POINTS_PER_TRACK: usize = 30_000;
 const MAX_TRACKS: usize = 256;
-const MAX_TOTAL_POINTS: usize = 200_000;
+const MAX_TOTAL_RAW_POINTS: usize = 400_000;
 const ROUTE_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+const ROUTE_MIN_DISTANCE_METERS: f64 = 3.0;
+const ROUTE_MIN_INTERVAL_SECONDS: u64 = 5;
+const ROUTE_MAX_ACCURACY_METERS: f64 = 150.0;
+const ROUTE_LOCAL_MAX_SPEED_MPS: f64 = 35.0;
+const ROUTE_REMOTE_MAX_SPEED_MPS: f64 = 25.0;
+const ROUTE_GAP_BREAK_SECONDS: u64 = 15 * 60;
+const ROUTE_SPIKE_RETURN_RADIUS_METERS: f64 = 150.0;
+const ROUTE_SPIKE_EXCURSION_METERS: f64 = 80.0;
+const ROUTE_SPIKE_MAX_DURATION_SECONDS: u64 = 10 * 60;
+const ROUTE_STATIONARY_RADIUS_METERS: f64 = 25.0;
+const ROUTE_STATIONARY_WINDOW_SECONDS: u64 = 15 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RoutePoint {
@@ -25,6 +38,14 @@ pub struct RoutePoint {
     pub received_at: u64,
     #[serde(default)]
     pub source: RoutePointSource,
+    #[serde(default)]
+    pub accuracy: Option<f64>,
+    #[serde(default)]
+    pub speed_mps: Option<f64>,
+    #[serde(default)]
+    pub provider: LocationProviderKind,
+    #[serde(default)]
+    pub elapsed_realtime_ns: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,11 +67,21 @@ pub struct RouteTrack {
     pub uid: String,
     pub callsign: String,
     points: Vec<RoutePoint>,
+    #[serde(default)]
+    raw_points: Vec<RoutePoint>,
 }
 
 impl RouteTrack {
     pub fn points(&self) -> &[RoutePoint] {
         &self.points
+    }
+
+    pub fn raw_points(&self) -> &[RoutePoint] {
+        &self.raw_points
+    }
+
+    pub fn observation_count(&self) -> usize {
+        self.raw_points.len()
     }
 
     pub fn start_time(&self) -> Option<u64> {
@@ -70,9 +101,30 @@ impl RouteTrack {
     pub fn distance_meters(&self) -> f64 {
         self.points
             .windows(2)
+            .filter(|pair| route_points_connect(pair[0], pair[1]))
             .map(|pair| distance_meters(pair[0], pair[1]))
             .sum()
     }
+
+    pub fn filtered_since(&self, cutoff: Option<u64>) -> Option<Self> {
+        let Some(cutoff) = cutoff else {
+            return Some(self.clone());
+        };
+        let first = self
+            .points
+            .iter()
+            .position(|point| point.timestamp >= cutoff)?;
+        Some(Self {
+            uid: self.uid.clone(),
+            callsign: self.callsign.clone(),
+            points: self.points[first..].to_vec(),
+            raw_points: self.raw_points[first_raw_index(&self.raw_points, cutoff)..].to_vec(),
+        })
+    }
+}
+
+fn first_raw_index(points: &[RoutePoint], cutoff: u64) -> usize {
+    points.partition_point(|point| point.timestamp < cutoff)
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -283,9 +335,16 @@ impl RouteState {
 
     fn enforce_limits(&mut self) {
         for track in self.tracks.values_mut() {
+            sanitize_track(track);
+        }
+        for track in self.tracks.values_mut() {
             if track.points.len() > MAX_POINTS_PER_TRACK {
                 let excess = track.points.len() - MAX_POINTS_PER_TRACK;
                 track.points.drain(..excess);
+            }
+            if track.raw_points.len() > MAX_RAW_POINTS_PER_TRACK {
+                let excess = track.raw_points.len() - MAX_RAW_POINTS_PER_TRACK;
+                track.raw_points.drain(..excess);
             }
         }
         if self.tracks.len() > MAX_TRACKS {
@@ -302,18 +361,18 @@ impl RouteState {
         let total_points = self
             .tracks
             .values()
-            .map(|track| track.points.len())
+            .map(|track| track.raw_points.len())
             .sum::<usize>();
-        if total_points <= MAX_TOTAL_POINTS {
+        if total_points <= MAX_TOTAL_RAW_POINTS {
             return;
         }
-        let mut excess = total_points - MAX_TOTAL_POINTS;
+        let mut excess = total_points - MAX_TOTAL_RAW_POINTS;
         while excess > 0 {
             let Some(oldest_uid) = self
                 .tracks
                 .iter()
-                .filter(|(_, track)| !track.points.is_empty())
-                .min_by_key(|(_, track)| track.start_time().unwrap_or_default())
+                .filter(|(_, track)| !track.raw_points.is_empty())
+                .min_by_key(|(_, track)| track.raw_points.first().map_or(0, |point| point.timestamp))
                 .map(|(uid, _)| uid.clone())
             else {
                 break;
@@ -321,11 +380,12 @@ impl RouteState {
             let Some(track) = self.tracks.get_mut(&oldest_uid) else {
                 break;
             };
-            let remove = excess.min(track.points.len());
-            track.points.drain(..remove);
+            let remove = excess.min(track.raw_points.len());
+            track.raw_points.drain(..remove);
+            track.points = build_display_points(&track.raw_points);
             excess -= remove;
         }
-        self.tracks.retain(|_, track| !track.points.is_empty());
+        self.tracks.retain(|_, track| !track.raw_points.is_empty());
     }
 
     pub fn record_with_source(&mut self, update: &PliLocationUpdate, source: RoutePointSource) {
@@ -345,6 +405,10 @@ impl RouteState {
             return;
         }
 
+        let accuracy = update.accuracy.and_then(|value| {
+            (value.is_finite() && value > 0.0 && value < 900.0).then_some(value)
+        });
+
         let track = self
             .tracks
             .entry(update.uid.clone())
@@ -352,6 +416,7 @@ impl RouteState {
                 uid: update.uid.clone(),
                 callsign: update.callsign.clone(),
                 points: Vec::new(),
+                raw_points: Vec::new(),
             });
         if !update.callsign.trim().is_empty() {
             track.callsign.clone_from(&update.callsign);
@@ -363,25 +428,21 @@ impl RouteState {
             timestamp: update.ts,
             received_at: update.received_at,
             source,
+            accuracy,
+            speed_mps: update.speed_mps,
+            provider: update
+                .provider
+                .as_deref()
+                .map(LocationProviderKind::from_label)
+                .unwrap_or_default(),
+            elapsed_realtime_ns: update.elapsed_realtime_ns,
         };
-        let index = track
-            .points
-            .binary_search_by_key(&point.timestamp, |existing| existing.timestamp)
-            .unwrap_or_else(|index| index);
-        if let Some(existing) = track.points.get(index)
-            && existing.timestamp == point.timestamp
-        {
-            if existing.latitude == point.latitude && existing.longitude == point.longitude {
-                return;
-            }
-            track.points[index] = point;
-            return;
+        insert_raw_point(track, point);
+        if track.raw_points.len() > MAX_RAW_POINTS_PER_TRACK {
+            let excess = track.raw_points.len() - MAX_RAW_POINTS_PER_TRACK;
+            track.raw_points.drain(..excess);
         }
-        track.points.insert(index, point);
-        if track.points.len() > MAX_POINTS_PER_TRACK {
-            let excess = track.points.len() - MAX_POINTS_PER_TRACK;
-            track.points.drain(..excess);
-        }
+        track.points = build_display_points(&track.raw_points);
 
         if self.tracks.len() > MAX_TRACKS {
             if let Some(oldest_uid) = self
@@ -396,6 +457,229 @@ impl RouteState {
         }
         self.enforce_limits();
     }
+}
+
+fn sanitize_track(track: &mut RouteTrack) {
+    if track.raw_points.is_empty() {
+        track.raw_points = track.points.clone();
+    }
+    track.raw_points.sort_by_key(|point| (point.timestamp, point.received_at));
+    track.points = build_display_points(&track.raw_points);
+}
+
+fn insert_raw_point(track: &mut RouteTrack, point: RoutePoint) {
+    let insertion = track
+        .raw_points
+        .binary_search_by_key(&point.timestamp, |existing| existing.timestamp)
+        .unwrap_or_else(|index| index);
+    let mut first = insertion;
+    while first > 0
+        && track
+            .raw_points
+            .get(first - 1)
+            .is_some_and(|existing| existing.timestamp == point.timestamp)
+    {
+        first -= 1;
+    }
+    let mut end = first;
+    while track
+        .raw_points
+        .get(end)
+        .is_some_and(|existing| existing.timestamp == point.timestamp)
+    {
+        if let Some(existing) = track.raw_points.get_mut(end)
+            && existing.latitude == point.latitude
+            && existing.longitude == point.longitude
+        {
+            if point_quality(point) < point_quality(*existing) {
+                *existing = point;
+            }
+            return;
+        }
+        end += 1;
+    }
+    track.raw_points.insert(end, point);
+}
+
+fn build_display_points(raw_points: &[RoutePoint]) -> Vec<RoutePoint> {
+    let candidates = deduplicate_observations(raw_points)
+        .into_iter()
+        .filter(|point| point.accuracy.is_none_or(|accuracy| accuracy <= ROUTE_MAX_ACCURACY_METERS))
+        .collect::<Vec<_>>();
+    if candidates.len() == 2 {
+        let first = candidates[0];
+        let second = candidates[1];
+        if should_suppress_stationary(first, second)
+            || !route_points_plausible(first, second)
+        {
+            return vec![first];
+        }
+        return candidates;
+    }
+    if candidates.len() < 2 {
+        return candidates;
+    }
+
+    let mut points = Vec::with_capacity(candidates.len());
+    for (index, point) in candidates.iter().copied().enumerate() {
+        if index > 0 && index + 1 < candidates.len() {
+            let previous = candidates[index - 1];
+            let next = candidates[index + 1];
+            let bypasses = route_points_plausible(previous, next);
+            let incoming = route_points_plausible(previous, point);
+            let outgoing = route_points_plausible(point, next);
+            if bypasses && (!incoming || !outgoing) {
+                continue;
+            }
+        }
+        if points.last().is_some_and(|previous| {
+            should_suppress_stationary(*previous, point)
+        }) {
+            continue;
+        }
+        points.push(point);
+    }
+
+    remove_short_return_excursions(&mut points);
+    collapse_stationary_clusters(&mut points);
+    points
+}
+
+fn deduplicate_observations(points: &[RoutePoint]) -> Vec<RoutePoint> {
+    let mut result: Vec<RoutePoint> = Vec::with_capacity(points.len());
+    for point in points.iter().copied() {
+        if let Some(existing) = result.last_mut()
+            && existing.timestamp == point.timestamp
+        {
+            if point_quality(point) < point_quality(*existing)
+                || (point_quality(point) == point_quality(*existing)
+                    && point.received_at >= existing.received_at)
+            {
+                *existing = point;
+            }
+            continue;
+        }
+        result.push(point);
+    }
+    result
+}
+
+fn remove_short_return_excursions(points: &mut Vec<RoutePoint>) {
+    loop {
+        let mut removed = false;
+        let mut index = 1;
+        while index + 1 < points.len() {
+            let before = points[index - 1];
+            let middle = points[index];
+            let after = points[index + 1];
+            let direct = distance_meters(before, after);
+            let to_middle = distance_meters(before, middle);
+            let from_middle = distance_meters(middle, after);
+            let duration = after.timestamp.saturating_sub(before.timestamp);
+            if duration <= ROUTE_SPIKE_MAX_DURATION_SECONDS
+                && direct <= ROUTE_SPIKE_RETURN_RADIUS_METERS
+                && to_middle >= ROUTE_SPIKE_EXCURSION_METERS
+                && from_middle >= ROUTE_SPIKE_EXCURSION_METERS
+                && to_middle + from_middle > direct.max(1.0) * 2.5
+            {
+                points.remove(index);
+                removed = true;
+                continue;
+            }
+            index += 1;
+        }
+        if !removed {
+            break;
+        }
+    }
+}
+
+fn collapse_stationary_clusters(points: &mut Vec<RoutePoint>) {
+    if points.len() < 3 {
+        return;
+    }
+    let mut result = Vec::with_capacity(points.len());
+    let mut cluster = Vec::new();
+    for point in points.iter().copied() {
+        let within_cluster = cluster.first().is_some_and(|first: &RoutePoint| {
+            point.timestamp.saturating_sub(first.timestamp) <= ROUTE_STATIONARY_WINDOW_SECONDS
+                && distance_meters(*first, point) <= ROUTE_STATIONARY_RADIUS_METERS
+        });
+        if within_cluster || cluster.is_empty() {
+            cluster.push(point);
+            continue;
+        }
+        flush_stationary_cluster(&mut result, &cluster);
+        cluster.clear();
+        cluster.push(point);
+    }
+    flush_stationary_cluster(&mut result, &cluster);
+    *points = result;
+}
+
+fn flush_stationary_cluster(result: &mut Vec<RoutePoint>, cluster: &[RoutePoint]) {
+    if cluster.len() < 3 {
+        result.extend_from_slice(cluster);
+        return;
+    }
+    let mut representative = cluster.to_vec();
+    representative.sort_by(|left, right| {
+        left.latitude
+            .partial_cmp(&right.latitude)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let latitude = representative[representative.len() / 2].latitude;
+    representative.sort_by(|left, right| {
+        left.longitude
+            .partial_cmp(&right.longitude)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let longitude = representative[representative.len() / 2].longitude;
+    let mut first = cluster[0];
+    first.latitude = latitude;
+    first.longitude = longitude;
+    let mut last = *cluster.last().unwrap_or(&first);
+    last.latitude = latitude;
+    last.longitude = longitude;
+    result.push(first);
+    if last.timestamp != first.timestamp {
+        result.push(last);
+    }
+}
+
+fn point_quality(point: RoutePoint) -> f64 {
+    point.accuracy.unwrap_or(f64::INFINITY)
+}
+
+fn should_suppress_stationary(previous: RoutePoint, point: RoutePoint) -> bool {
+    point.timestamp >= previous.timestamp
+        && point.timestamp.saturating_sub(previous.timestamp) < ROUTE_MIN_INTERVAL_SECONDS
+        && distance_meters(previous, point) < ROUTE_MIN_DISTANCE_METERS
+}
+
+fn max_speed_mps(left: RoutePoint, right: RoutePoint) -> f64 {
+    if left.source == RoutePointSource::Local || right.source == RoutePointSource::Local {
+        ROUTE_LOCAL_MAX_SPEED_MPS
+    } else {
+        ROUTE_REMOTE_MAX_SPEED_MPS
+    }
+}
+
+pub fn route_points_connect(left: RoutePoint, right: RoutePoint) -> bool {
+    let delta = right.timestamp.saturating_sub(left.timestamp);
+    if delta == 0 || delta > ROUTE_GAP_BREAK_SECONDS {
+        return false;
+    }
+    route_points_plausible(left, right)
+}
+
+fn route_points_plausible(left: RoutePoint, right: RoutePoint) -> bool {
+    let delta = right.timestamp.saturating_sub(left.timestamp);
+    if delta == 0 {
+        return false;
+    }
+    let max_distance = max_speed_mps(left, right) * delta as f64 + ROUTE_MIN_DISTANCE_METERS;
+    distance_meters(left, right) <= max_distance
 }
 
 fn distance_meters(a: RoutePoint, b: RoutePoint) -> f64 {
@@ -421,6 +705,10 @@ mod tests {
             lon,
             ts,
             received_at: ts,
+            accuracy: None,
+            speed_mps: None,
+            provider: None,
+            elapsed_realtime_ns: None,
         }
     }
 
@@ -428,7 +716,7 @@ mod tests {
     fn records_in_timestamp_order_and_deduplicates() {
         let mut state = RouteState::default();
         state.record(&update(3, 59.0, 24.0));
-        state.record(&update(1, 58.0, 23.0));
+        state.record(&update(1, 59.0001, 24.0001));
         state.record(&update(3, 59.0, 24.0));
 
         let points = state.get("device").expect("track should exist").points();
@@ -441,7 +729,9 @@ mod tests {
     fn replaces_same_timestamp_when_position_changes() {
         let mut state = RouteState::default();
         state.record(&update(10, 59.0, 24.0));
-        state.record(&update(10, 59.1, 24.1));
+        let mut improved = update(10, 59.1, 24.1);
+        improved.accuracy = Some(5.0);
+        state.record(&improved);
 
         let points = state.get("device").expect("track should exist").points();
         assert_eq!(points.len(), 1);
@@ -454,5 +744,36 @@ mod tests {
         state.record(&update(1, 91.0, 24.0));
         state.record(&update(2, 59.0, 181.0));
         assert!(state.get("device").is_none());
+    }
+
+    #[test]
+    fn suppresses_stationary_local_samples() {
+        let mut state = RouteState::default();
+        state.record_with_source(&update(100, 59.0, 24.0), RoutePointSource::Local);
+        state.record_with_source(&update(101, 59.0, 24.000001), RoutePointSource::Local);
+        assert_eq!(state.get("device").expect("track should exist").points().len(), 1);
+
+        state.record_with_source(&update(105, 59.0, 24.000001), RoutePointSource::Local);
+        assert_eq!(state.get("device").expect("track should exist").points().len(), 2);
+    }
+
+    #[test]
+    fn rejects_impossible_speed_points() {
+        let mut state = RouteState::default();
+        state.record(&update(100, 59.0, 24.0));
+        state.record(&update(101, 59.01, 24.01));
+        assert_eq!(state.get("device").expect("track should exist").points().len(), 1);
+    }
+
+    #[test]
+    fn removes_return_spikes() {
+        let mut state = RouteState::default();
+        state.record(&update(100, 59.0, 24.0));
+        state.record(&update(110, 59.002, 24.002));
+        state.record(&update(120, 59.00001, 24.00001));
+        let points = state.get("device").expect("track should exist").points();
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].timestamp, 100);
+        assert_eq!(points[1].timestamp, 120);
     }
 }

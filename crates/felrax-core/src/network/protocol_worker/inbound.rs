@@ -57,7 +57,7 @@ impl GroupMessageProcessor {
         group_id: GroupId,
         source: NetworkIngressSource,
     ) -> bool {
-        if source != NetworkIngressSource::History {
+        if !source.is_history() {
             return false;
         }
         let Ok(Some(message_epoch)) = mls::message_epoch(&payload.message) else {
@@ -74,7 +74,7 @@ impl GroupMessageProcessor {
         transport_uid: &[u8],
         source: NetworkIngressSource,
     ) -> bool {
-        if source != NetworkIngressSource::History {
+        if !source.is_history() {
             return false;
         }
         let Ok(Some(message_epoch)) = mls::message_epoch(&payload.message) else {
