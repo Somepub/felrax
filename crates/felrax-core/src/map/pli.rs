@@ -30,6 +30,10 @@ pub struct PliLocationUpdate {
     pub lon: f64,
     pub ts: u64,
     pub received_at: u64,
+    pub accuracy: Option<f64>,
+    pub speed_mps: Option<f64>,
+    pub provider: Option<String>,
+    pub elapsed_realtime_ns: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -224,6 +228,10 @@ mod tests {
             lon: 24.0,
             ts,
             received_at: ts,
+            accuracy: None,
+            speed_mps: None,
+            provider: None,
+            elapsed_realtime_ns: None,
         }
     }
 

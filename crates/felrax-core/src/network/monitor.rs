@@ -23,6 +23,8 @@ const OUTBOUND_ID_CAPACITY: usize = 4_096;
 pub enum NetworkIngressSource {
     Stream,
     History,
+    #[serde(rename = "route-history", alias = "routeHistory")]
+    RouteHistory,
     Cache,
     Control,
 }
@@ -32,9 +34,18 @@ impl NetworkIngressSource {
         match self {
             Self::Stream => "stream",
             Self::History => "history",
+            Self::RouteHistory => "route-history",
             Self::Cache => "cache",
             Self::Control => "control",
         }
+    }
+
+    pub const fn is_history(self) -> bool {
+        matches!(self, Self::History | Self::RouteHistory)
+    }
+
+    pub const fn is_route_history(self) -> bool {
+        matches!(self, Self::RouteHistory)
     }
 }
 
@@ -1015,6 +1026,7 @@ fn supersede_previous_discovery(state: &mut MonitorState) {
                 previous.source,
                 NetworkIngressSource::Cache
                     | NetworkIngressSource::History
+                    | NetworkIngressSource::RouteHistory
                     | NetworkIngressSource::Stream
             )
             || previous.discovery_key.as_deref() != Some(key.as_str())

@@ -41,6 +41,7 @@ impl RuntimeSink for WasmNetworkSink {
         let ingress_source = match source {
             DeliverySource::Stream => NetworkIngressSource::Stream,
             DeliverySource::History => NetworkIngressSource::History,
+            DeliverySource::RouteHistory => NetworkIngressSource::RouteHistory,
             DeliverySource::Cache => NetworkIngressSource::Cache,
             DeliverySource::Control => NetworkIngressSource::Control,
         };

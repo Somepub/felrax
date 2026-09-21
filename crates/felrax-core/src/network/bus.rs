@@ -17,7 +17,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -48,6 +48,15 @@ pub struct ServerReplayDiagnostics {
     pub replay_delivered: u64,
     pub filtered: u64,
     pub decrypt_failed: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RouteHistoryStatus {
+    pub requested: bool,
+    pub active: bool,
+    pub completed: bool,
+    pub scanned: u64,
+    pub total: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +126,9 @@ struct Inner {
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
     replay_draining: AtomicBool,
+    route_history_requested: AtomicBool,
+    route_history_workers: AtomicUsize,
+    route_history_status: RwLock<RouteHistoryStatus>,
     monitor: NetworkMonitor,
     inbound_ids: Mutex<InboundIds>,
     server_replay: Mutex<HashMap<String, ServerReplayDiagnostics>>,
@@ -179,6 +191,9 @@ impl NetworkBus {
                 on_wake: RwLock::new(None),
                 replay_status: RwLock::new(ReplayStatus::default()),
                 replay_draining: AtomicBool::new(false),
+                route_history_requested: AtomicBool::new(false),
+                route_history_workers: AtomicUsize::new(0),
+                route_history_status: RwLock::new(RouteHistoryStatus::default()),
                 monitor: NetworkMonitor::default(),
                 inbound_ids: Mutex::new(InboundIds::default()),
                 server_replay: Mutex::new(HashMap::new()),
@@ -258,12 +273,17 @@ impl NetworkBus {
             }
         }
 
-        self.inner
-            .monitor
-            .record_inbound(&env, bytes.len(), source.clone());
+        if !source.is_route_history() {
+            self.inner
+                .monitor
+                .record_inbound(&env, bytes.len(), source.clone());
+        }
 
         let inbound_id_reserved = !env.transport_uid.is_empty();
-        if inbound_id_reserved && !self.accept_inbound_id(&env.transport_uid) {
+        if source != NetworkIngressSource::RouteHistory
+            && inbound_id_reserved
+            && !self.accept_inbound_id(&env.transport_uid)
+        {
             if source == NetworkIngressSource::History {
                 self.inner
                     .server_envelopes
@@ -468,6 +488,70 @@ impl NetworkBus {
 
     pub fn replay_status(&self) -> ReplayStatus {
         self.inner.replay_status.read().clone()
+    }
+
+    pub fn request_route_history(&self) {
+        let first_request = !self
+            .inner
+            .route_history_requested
+            .swap(true, Ordering::AcqRel);
+        if !first_request {
+            return;
+        }
+        log::info!("Felrax route history requested by Track History panel");
+        let mut status = self.inner.route_history_status.write();
+        status.requested = true;
+        status.completed = false;
+        status.scanned = 0;
+        status.total = 0;
+        drop(status);
+        self.wake();
+    }
+
+    pub fn route_history_status(&self) -> RouteHistoryStatus {
+        *self.inner.route_history_status.read()
+    }
+
+    pub(crate) fn route_history_requested(&self) -> bool {
+        self.inner.route_history_requested.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn route_history_worker_started(&self) {
+        self.inner.route_history_workers.fetch_add(1, Ordering::AcqRel);
+        let mut status = self.inner.route_history_status.write();
+        status.active = true;
+        status.completed = false;
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn report_route_history_progress(&self, scanned: usize, total: u64) {
+        let mut status = self.inner.route_history_status.write();
+        status.active = true;
+        status.scanned = scanned as u64;
+        status.total = total;
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn route_history_worker_finished(&self) {
+        let remaining = match self
+            .inner
+            .route_history_workers
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                Some(count.saturating_sub(1))
+            })
+        {
+            Ok(previous) => previous.saturating_sub(1),
+            Err(current) => current,
+        };
+        let mut status = self.inner.route_history_status.write();
+        status.active = remaining > 1;
+        if remaining <= 1 && status.requested {
+            status.completed = true;
+        }
+        drop(status);
+        self.wake();
     }
 
     pub fn finish_replay_if_idle(&self, idle: bool) {

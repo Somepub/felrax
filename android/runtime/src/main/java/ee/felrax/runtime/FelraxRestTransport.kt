@@ -23,6 +23,7 @@ class FelraxRestTransport(
     private val cacheFile: File? = null,
 ) : FelraxTransport {
     private val endpoint = serverUrl.trim().trimEnd('/')
+    private val routeHistoryFile = cacheFile?.let { File(it.parentFile, "route-replay.json") }
     private val active = AtomicBoolean(false)
     private val outboundIds = LinkedHashSet<String>()
     private val outboundOrder = ArrayDeque<String>()
@@ -31,6 +32,7 @@ class FelraxRestTransport(
     private val connectionGeneration = AtomicLong(0L)
     @Volatile private var session: FelraxTransportSession? = null
     @Volatile private var receiveThread: Thread? = null
+    @Volatile private var routeHistoryThread: Thread? = null
     @Volatile private var activeConnection: HttpURLConnection? = null
 
     init {
@@ -47,6 +49,12 @@ class FelraxRestTransport(
         receiveThread = Thread({ receiveLoop(generation) }, "felrax-rest-rx").apply {
             isDaemon = true
             start()
+        }
+        if (routeHistoryFile != null) {
+            routeHistoryThread = Thread({ routeHistoryLoop(generation) }, "felrax-route-history").apply {
+                isDaemon = true
+                start()
+            }
         }
         Log.i(TAG, "REST transport starting endpoint=$endpoint")
     }
@@ -78,6 +86,8 @@ class FelraxRestTransport(
         activeConnection = null
         receiveThread?.interrupt()
         receiveThread = null
+        routeHistoryThread?.interrupt()
+        routeHistoryThread = null
         session?.disconnected("stopped")
         session = null
         synchronized(outboundIds) {
@@ -188,10 +198,63 @@ class FelraxRestTransport(
         }
     }
 
+    private fun routeHistoryLoop(generation: Long) {
+        val file = routeHistoryFile ?: return
+        val checkpoint = loadRouteHistoryCheckpoint(file)
+        var cursor = checkpoint.first
+        var storeId = checkpoint.second
+        var retryAttempt = 0
+        Log.i(TAG, "REST route history backfill starting cursor=$cursor")
+        while (isCurrent(generation)) {
+            try {
+                val query = query(
+                    "afterCursor" to cursor.toString(),
+                    "limit" to FETCH_LIMIT.toString(),
+                    "maxBytes" to MAX_BYTES.toString(),
+                    "waitMs" to "0",
+                )
+                val page = JSONObject(
+                    request("GET", "$endpoint/v1/envelopes?$query").toString(Charsets.UTF_8),
+                )
+                val nextStoreId = page.getString("storeId")
+                if (storeId.isNotEmpty() && nextStoreId != storeId) {
+                    Log.i(TAG, "REST route history store changed; restarting backfill")
+                    cursor = 0L
+                }
+                storeId = nextStoreId
+                val items = page.getJSONArray("items")
+                val cursorBeforePage = cursor
+                for (index in 0 until items.length()) {
+                    val item = items.getJSONObject(index)
+                    cursor = maxOf(cursor, item.getLong("cursor"))
+                    val bytes = Base64.decode(item.getString("bytes"), Base64.DEFAULT)
+                    if (!isDiscovery(bytes)) {
+                        deliverInbound(bytes, FelraxIngressSource.ROUTE_HISTORY)
+                    }
+                }
+                saveRouteHistoryCheckpoint(file, cursor, storeId)
+                if (page.getBoolean("hasMore") && cursor == cursorBeforePage) {
+                    Log.w(TAG, "REST route history page made no cursor progress at $cursor")
+                    retryAttempt = sleepRetry(retryAttempt)
+                    continue
+                }
+                if (!page.getBoolean("hasMore") || cursor >= page.getLong("highWatermark")) {
+                    Log.i(TAG, "REST route history backfill complete cursor=$cursor")
+                    return
+                }
+                retryAttempt = 0
+            } catch (error: Throwable) {
+                if (!isCurrent(generation)) return
+                Log.w(TAG, "REST route history backfill unavailable; retrying", error)
+                retryAttempt = sleepRetry(retryAttempt)
+            }
+        }
+    }
+
     private fun deliverInbound(bytes: ByteArray, source: FelraxIngressSource) {
         val messageId = envelopeId(bytes)
-        if (messageId != null && consumeOutbound(messageId)) return
-        if (messageId != null && !rememberInbound(messageId)) {
+        if (source != FelraxIngressSource.ROUTE_HISTORY && messageId != null && consumeOutbound(messageId)) return
+        if (source != FelraxIngressSource.ROUTE_HISTORY && messageId != null && !rememberInbound(messageId)) {
             Log.d(TAG, "REST RX duplicate id=${messageId.take(8)} skipped")
             return
         }
@@ -311,6 +374,33 @@ class FelraxRestTransport(
                 }
         }
         ?.takeIf { it.discoverySchemaVersion == DISCOVERY_CACHE_SCHEMA_VERSION }
+
+    private fun loadRouteHistoryCheckpoint(file: File): Pair<Long, String> {
+        val candidate = sequenceOf(file, File(file.parentFile, "${file.name}.bak"))
+            .firstOrNull { it.isFile }
+            ?: return 0L to ""
+        return runCatching {
+            val value = JSONObject(candidate.readText())
+            value.optLong("cursor", 0L) to value.optString("storeId", "")
+        }.getOrDefault(0L to "")
+    }
+
+    private fun saveRouteHistoryCheckpoint(file: File, cursor: Long, storeId: String) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val temporary = File(file.parentFile, "${file.name}.tmp")
+            temporary.writeText(JSONObject().put("cursor", cursor).put("storeId", storeId).toString())
+            val backup = File(file.parentFile, "${file.name}.bak")
+            if (file.exists()) {
+                if (backup.exists()) check(backup.delete()) { "unable to replace route checkpoint backup" }
+                check(file.renameTo(backup)) { "unable to backup route checkpoint" }
+            }
+            if (!temporary.renameTo(file)) {
+                if (backup.exists()) backup.renameTo(file)
+                error("unable to install route checkpoint")
+            }
+        }.onFailure { Log.w(TAG, "Unable to save route history checkpoint", it) }
+    }
 
     private fun saveReplayCache(cache: FelraxMessage.ReplayCache) {
         val file = cacheFile ?: return

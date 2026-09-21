@@ -14,7 +14,6 @@ import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.util.Log
 import org.json.JSONObject
 import androidx.core.app.NotificationCompat
@@ -27,7 +26,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 class FelraxRuntimeService : Service() {
     @Volatile private var runtime: FelraxRuntimeHandle? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var killProcessOnExit = false
     @Volatile private var lastEndpoint: String? = null
     @Volatile private var lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
@@ -62,9 +60,11 @@ class FelraxRuntimeService : Service() {
             lifecycleHandler.removeCallbacks(backgroundFallback)
             uiLeases.remove(token)?.let { runCatching { token.unlinkToDeath(it, 0) } }
             visibleUiLeases[token] = true
+            updateLocationVisibility()
             val lease = IBinder.DeathRecipient {
                 uiLeases.remove(token)
                 visibleUiLeases.remove(token)
+                updateLocationVisibility()
                 Log.i(TAG, "Native UI lease ended")
                 scheduleBackgroundFallback()
             }
@@ -81,6 +81,7 @@ class FelraxRuntimeService : Service() {
             if (!callerHasHostSignature()) return
             uiLeases.remove(token)?.let { runCatching { token.unlinkToDeath(it, 0) } }
             visibleUiLeases.remove(token)
+            updateLocationVisibility()
             Log.d(TAG, "Native UI lease detached")
             if (uiLeases.isEmpty()) scheduleBackgroundFallback()
         }
@@ -94,6 +95,7 @@ class FelraxRuntimeService : Service() {
                 visibleUiLeases.remove(token)
                 if (visibleUiLeases.isEmpty()) scheduleBackgroundFallback()
             }
+            updateLocationVisibility()
         }
 
         override fun registerTrustedWebUi(pluginId: String): Boolean {
@@ -137,7 +139,6 @@ class FelraxRuntimeService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
-        acquireWakeLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -190,6 +191,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onDestroy() {
         serviceDestroyed.set(true)
+        LocationProvider.setForegroundActive(false)
         lifecycleHandler.removeCallbacks(backgroundFallback)
         uiLeases.forEach { (token, recipient) ->
             runCatching { token.unlinkToDeath(recipient, 0) }
@@ -200,7 +202,6 @@ class FelraxRuntimeService : Service() {
         subscriptions.clear()
         stopRuntime()
         runtimeExecutor.shutdownNow()
-        releaseWakeLock()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
@@ -208,6 +209,10 @@ class FelraxRuntimeService : Service() {
     private fun callerHasHostSignature(): Boolean =
         packageManager.checkSignatures(applicationInfo.uid, Binder.getCallingUid()) ==
             PackageManager.SIGNATURE_MATCH
+
+    private fun updateLocationVisibility() {
+        LocationProvider.setForegroundActive(visibleUiLeases.isNotEmpty())
+    }
 
     private fun scheduleBackgroundFallback() {
         lifecycleHandler.removeCallbacks(backgroundFallback)
@@ -381,24 +386,6 @@ class FelraxRuntimeService : Service() {
             .setOngoing(true)
             .addAction(0, "Exit", exitIntent)
             .build()
-    }
-
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        wakeLock = runCatching {
-            (getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:felrax-runtime")
-                .apply {
-                    setReferenceCounted(false)
-                    acquire()
-                }
-        }.onFailure { Log.w(TAG, "Unable to acquire runtime wake lock", it) }.getOrNull()
-    }
-
-    private fun releaseWakeLock() {
-        runCatching { wakeLock?.takeIf(PowerManager.WakeLock::isHeld)?.release() }
-            .onFailure { Log.w(TAG, "Unable to release runtime wake lock", it) }
-        wakeLock = null
     }
 
     private fun ensureNotificationChannel() {

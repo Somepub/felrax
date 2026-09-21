@@ -176,7 +176,6 @@ impl PliRenderer {
             return false;
         };
         let Some(id) = self.features.get(uid).copied() else {
-            log::debug!("Route playback PLI not found uid={uid}");
             return false;
         };
         let mut layer = layer.write();
@@ -188,7 +187,6 @@ impl PliRenderer {
         }
         feature.geom = geom;
         layer.update_feature(id);
-        log::debug!("Route playback PLI moved uid={uid} feature={id:?}");
         true
     }
 

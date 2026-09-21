@@ -129,7 +129,8 @@ impl RuntimeHost {
         let felrax_servers = Arc::new(crate::servers::FelraxServerManager::start(
             profile.clone(),
             context.network.clone(),
-            replay_cache_enabled.then(|| context.map_checkpoints.clone()),
+            Some(context.map_checkpoints.clone()),
+            replay_cache_enabled,
         ));
         platform
             .dispatcher

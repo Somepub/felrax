@@ -14,6 +14,7 @@ use std::{
 
 const STARTUP_WARMUP: Duration = Duration::from_secs(30);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const LIVE_LOCATION_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct WindowsGpsManager {
     dispatcher: DispatcherHandle,
@@ -252,19 +253,19 @@ fn run_windows_location(
     let last_sent_cb = last_sent.clone();
 
     let handler = match api.on_location_changed(move |windows_coord| {
-        let (enabled, interval_ms) = {
+        let enabled = {
             let settings = settings_cb
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-            (settings.enabled, settings.interval_ms)
+            settings.enabled
         };
 
         if !enabled {
             return;
         }
 
-        dispatch_windows_location(&dispatcher_cb, &windows_coord, &last_sent_cb, interval_ms);
+        dispatch_windows_location(&dispatcher_cb, &windows_coord, &last_sent_cb, 0);
     }) {
         Ok(handler) => handler,
 
@@ -302,11 +303,11 @@ fn run_windows_location(
             break;
         }
 
-        let (enabled, interval_ms) = {
+        let enabled = {
             let settings = settings
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (settings.enabled, settings.interval_ms.max(100))
+            settings.enabled
         };
         let now = Instant::now();
         if enabled && now >= next_poll {
@@ -314,12 +315,12 @@ fn run_windows_location(
             next_poll = if startup_active {
                 now + STARTUP_POLL_INTERVAL
             } else {
-                now + Duration::from_millis(interval_ms)
+                now + LIVE_LOCATION_POLL_INTERVAL
             };
             match api.get_location() {
                 Ok(coord) => {
                     let fixed =
-                        dispatch_windows_location(&dispatcher, &coord, &last_sent, interval_ms);
+                        dispatch_windows_location(&dispatcher, &coord, &last_sent, 0);
                     startup_fix |= fixed;
                 }
                 Err(error) => {
@@ -453,5 +454,7 @@ fn windows_coord_to_location(windows_coord: &WindowsCoordinate) -> Option<GpsLoc
         heading_deg,
         timestamp,
         origin: GpsOrigin::Device,
+        provider: LocationProviderKind::WindowsLocation,
+        elapsed_realtime_ns: None,
     })
 }

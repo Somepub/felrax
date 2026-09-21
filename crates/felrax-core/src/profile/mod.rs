@@ -9,7 +9,7 @@ pub(crate) use identity::uid_for_public_key;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{
-    CoordinateFormat, FelraxServer, LocationMode, ManualIntervalUnit, MapTilePreference,
+    CoordinateFormat, FelraxServer, LocationMode, LocationPowerMode, ManualIntervalUnit, MapTilePreference,
     NativeLocationPlatform, ReportingRate, ScreenOrientation, Settings, TakServer,
     TakServerProtocol, TileCacheLimit,
 };

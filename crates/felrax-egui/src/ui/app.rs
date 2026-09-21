@@ -8,7 +8,7 @@ use crate::{
         panels::{
             ACTIVE_LOCAL_TILE_ID, AboutPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
             MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
-            PowerProfilerPanel, RoutesPanel, SettingsPanel, TileSwitch,
+            PowerProfilerPanel, SettingsPanel, TileSwitch, TrackHistoryPanel,
         },
         state::{Panel, UiSessionState, UiState, UiStateHandle},
         toast::{Toast, ToastAction, Toasts},
@@ -109,7 +109,7 @@ pub struct FelraxUi {
     pub(super) map_objects: MapObjectsPanel,
     pub(super) network_monitor: NetworkMonitorPanel,
     pub(super) power_profiler: PowerProfilerPanel,
-    pub(super) routes: RoutesPanel,
+    pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
@@ -371,11 +371,12 @@ impl FelraxUi {
             platform.protocol_worker.clone(),
             map_state_handle.clone(),
         );
-        let routes = RoutesPanel::new(
+        let routes = TrackHistoryPanel::new(
             menu_state.clone(),
             map_state_handle.clone(),
             runtime.renderer(),
             profile_store.clone(),
+            platform.network.clone(),
         );
         let about = AboutPanel::new(menu_state.clone());
 
@@ -740,7 +741,8 @@ impl FelraxUi {
 
         let replay = self.runtime.context().network.replay_status();
         let runtime_snapshot = self.runtime.snapshot();
-        let (loading_text, loading_progress) = if replay.active {
+        let replay_scanning = replay.active && (replay.total == 0 || replay.scanned < replay.total);
+        let (loading_text, loading_progress) = if replay_scanning {
             let text = if replay.scanned == 0 {
                 "Syncing map history…".to_owned()
             } else {

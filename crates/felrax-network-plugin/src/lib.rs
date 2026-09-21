@@ -94,6 +94,7 @@ pub enum DeliverySource {
     History = 1,
     Cache = 2,
     Control = 3,
+    RouteHistory = 4,
 }
 
 impl DeliverySource {
@@ -103,6 +104,7 @@ impl DeliverySource {
             Self::History => "history",
             Self::Cache => "cache",
             Self::Control => "control",
+            Self::RouteHistory => "route-history",
         }
     }
 }

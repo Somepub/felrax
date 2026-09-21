@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::ui::components::InputWidth;
+
 impl SettingsPanel {
     pub(super) fn show_body(
         &mut self,
@@ -431,6 +434,39 @@ impl SettingsPanel {
                     "Suppress unchanged positions until the maximum silence period",
                     &mut profile.settings.location_smart_movement,
                 );
+                if profile.settings.native_location_platform == NativeLocationPlatform::Android {
+                    ui.add_space(S12);
+                    ui.label(
+                        RichText::new("Location power")
+                            .size(FS)
+                            .strong()
+                            .color(theme.text_muted),
+                    );
+                    ui.add_space(S6);
+                    let power_width = ((ui.available_width() - S8) / 2.0).max(120.0);
+                    for row in LocationPowerMode::ALL.chunks(2) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = S8;
+                            for mode in row {
+                                if location_option_card(
+                                    ui,
+                                    theme,
+                                    power_width,
+                                    profile.settings.location_power_mode == *mode,
+                                    profile.settings.location_enabled,
+                                    location_power_title(*mode),
+                                    mode.description(),
+                                    mode.badge(),
+                                ) && profile.settings.location_power_mode != *mode
+                                {
+                                    profile.settings.location_power_mode = *mode;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        ui.add_space(S8);
+                    }
+                }
             },
         );
 
@@ -1693,6 +1729,10 @@ fn reporting_rate_badge(rate: ReportingRate, settings: &felrax_core::profile::Se
             }
         ),
     }
+}
+
+fn location_power_title(mode: LocationPowerMode) -> &'static str {
+    mode.label()
 }
 
 fn location_status_matches(mode: LocationMode, provider: LocationProviderKind) -> bool {
