@@ -170,9 +170,8 @@ async fn start_server(
     let initial_cache = replay_cache_enabled
         .then(|| {
             checkpoint_store.as_ref().and_then(|store| {
-                store
-                    .load(&server.id)
-                    .and_then(|bytes| match ReplayCache::decode(bytes.as_slice()) {
+                store.load(&server.id).and_then(|bytes| {
+                    match ReplayCache::decode(bytes.as_slice()) {
                         Ok(cache) => Some(cache),
                         Err(error) => {
                             log::warn!(
@@ -181,7 +180,8 @@ async fn start_server(
                             );
                             None
                         }
-                    })
+                    }
+                })
             })
         })
         .flatten();
@@ -214,7 +214,9 @@ async fn start_server(
         })
         .flatten();
     let route_sink = sink.clone();
-    let route_checkpoint_store = replay_cache_enabled.then(|| checkpoint_store.clone()).flatten();
+    let route_checkpoint_store = replay_cache_enabled
+        .then(|| checkpoint_store.clone())
+        .flatten();
     let route_server_id = server.id.clone();
     let route_network = network.clone();
     let route_history_task = tokio::spawn(async move {

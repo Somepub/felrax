@@ -2,7 +2,9 @@ use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
-use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness, PliLocationUpdate};
+use crate::map::{
+    ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness, PliLocationUpdate,
+};
 use crate::network::{
     bus::InboundEnvelope,
     monitor::NetworkIngressSource,
@@ -603,19 +605,22 @@ fn record_route_sample(platform: &PlatformRuntime, application: &DecodedGroupApp
         _ if application.self_sender => crate::map::RoutePointSource::Local,
         _ => crate::map::RoutePointSource::Live,
     };
-    map_state.read().record_route_with_source(&PliLocationUpdate {
-        uid: application.sender_device_id.clone(),
-        callsign: location.callsign.clone(),
-        lat: location.latitude_e7 as f64 / 10_000_000.0,
-        lon: location.longitude_e7 as f64 / 10_000_000.0,
-        ts: location.ts,
-        received_at: now_ts().seconds.max(0) as u64,
-        accuracy: location.accuracy_m,
-        speed_mps: location.speed_mps,
-        provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
-        elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
-            .then_some(location.elapsed_realtime_ns),
-    }, source);
+    map_state.read().record_route_with_source(
+        &PliLocationUpdate {
+            uid: application.sender_device_id.clone(),
+            callsign: location.callsign.clone(),
+            lat: location.latitude_e7 as f64 / 10_000_000.0,
+            lon: location.longitude_e7 as f64 / 10_000_000.0,
+            ts: location.ts,
+            received_at: now_ts().seconds.max(0) as u64,
+            accuracy: location.accuracy_m,
+            speed_mps: location.speed_mps,
+            provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
+            elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+                .then_some(location.elapsed_realtime_ns),
+        },
+        source,
+    );
 }
 
 fn transient_timestamp(result: &GroupMessageWorkerResult) -> u64 {

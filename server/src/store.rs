@@ -1,9 +1,10 @@
+use crate::subscriptions::SubscriptionAccess;
 use felrax_network_engine::proto::{
     discovery::{DiscoveryPacket, discovery_packet},
     message::{Envelope, FetchPage, FetchRequest, StoredEnvelope, envelope},
 };
 use prost::Message as _;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::path::Path;
 
 pub struct MessageStore {
@@ -28,7 +29,22 @@ impl MessageStore {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(path)?;
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS envelopes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, uid BLOB NOT NULL UNIQUE, received_at INTEGER NOT NULL, data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS envelopes_received_at ON envelopes(received_at); CREATE TABLE IF NOT EXISTS state_slots (group_id BLOB NOT NULL, state_key BLOB NOT NULL, cursor INTEGER NOT NULL UNIQUE, version INTEGER NOT NULL, expires_at INTEGER NOT NULL, tombstone INTEGER NOT NULL, PRIMARY KEY(group_id,state_key)); CREATE INDEX IF NOT EXISTS state_slots_expires_at ON state_slots(expires_at);")?;
+        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS envelopes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, uid BLOB NOT NULL UNIQUE, received_at INTEGER NOT NULL, group_id BLOB NOT NULL DEFAULT X'', data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS envelopes_received_at ON envelopes(received_at); CREATE TABLE IF NOT EXISTS state_slots (group_id BLOB NOT NULL, state_key BLOB NOT NULL, cursor INTEGER NOT NULL UNIQUE, version INTEGER NOT NULL, expires_at INTEGER NOT NULL, tombstone INTEGER NOT NULL, PRIMARY KEY(group_id,state_key)); CREATE INDEX IF NOT EXISTS state_slots_expires_at ON state_slots(expires_at);")?;
+        let has_group_id = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('envelopes') WHERE name='group_id'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_group_id {
+            connection.execute(
+                "ALTER TABLE envelopes ADD COLUMN group_id BLOB NOT NULL DEFAULT X''",
+                [],
+            )?;
+        }
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS envelopes_group_id ON envelopes(group_id)",
+            [],
+        )?;
         let store_id = connection
             .query_row(
                 "SELECT value FROM metadata WHERE key='store_id'",
@@ -45,6 +61,7 @@ impl MessageStore {
             connection,
             store_id,
         };
+        store.rebuild_group_ids()?;
         store.rebuild_state_slots()?;
         Ok(store)
     }
@@ -69,10 +86,11 @@ impl MessageStore {
             return Ok(false);
         }
         let inserted = transaction.execute(
-            "INSERT OR IGNORE INTO envelopes(uid,received_at,data) VALUES(?1,?2,?3)",
+            "INSERT OR IGNORE INTO envelopes(uid,received_at,group_id,data) VALUES(?1,?2,?3,?4)",
             params![
                 &envelope.transport_uid,
                 received_at as i64,
+                &envelope.group_id,
                 envelope.encode_to_vec()
             ],
         )? == 1;
@@ -172,6 +190,89 @@ impl MessageStore {
         })
     }
 
+    pub fn fetch_authorized(
+        &mut self,
+        request: FetchRequest,
+        access: &SubscriptionAccess,
+    ) -> anyhow::Result<FetchPage> {
+        self.purge_expired_state(current_timestamp())?;
+        let limit = request.limit.clamp(1, 5000) as usize;
+        let max_bytes = request.max_bytes.clamp(1, 4 * 1024 * 1024) as usize;
+        let high_watermark = self.connection.query_row(
+            "SELECT COALESCE(MAX(cursor),0) FROM envelopes",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? as u64;
+        let candidates = self.authorized_rows(access)?;
+        let message_count = candidates
+            .iter()
+            .filter(|(_, envelope)| access.allows(envelope))
+            .count() as u64;
+        let before = if request.before_cursor == 0 {
+            high_watermark.saturating_add(1)
+        } else {
+            request.before_cursor.min(high_watermark.saturating_add(1))
+        };
+        let mut rows = candidates
+            .into_iter()
+            .filter(|(cursor, envelope)| {
+                *cursor > request.after_cursor && *cursor < before && access.allows(envelope)
+            })
+            .collect::<Vec<_>>();
+        if request.newest_first {
+            rows.reverse();
+        }
+        let mut items = Vec::new();
+        let mut bytes = 0usize;
+        let mut has_more = false;
+        for (cursor, envelope) in rows {
+            let encoded_len = envelope.encoded_len();
+            if items.len() == limit
+                || (!items.is_empty() && bytes.saturating_add(encoded_len) > max_bytes)
+            {
+                has_more = true;
+                break;
+            }
+            bytes = bytes.saturating_add(encoded_len);
+            items.push(StoredEnvelope {
+                cursor,
+                envelope: Some(envelope),
+            });
+        }
+        Ok(FetchPage {
+            store_id: self.store_id.clone(),
+            high_watermark,
+            message_count,
+            items,
+            has_more,
+        })
+    }
+
+    fn authorized_rows(&self, access: &SubscriptionAccess) -> anyhow::Result<Vec<(u64, Envelope)>> {
+        let mut clauses = vec!["(group_id = ?1 OR length(group_id)=0)".to_owned()];
+        let mut values = vec![rusqlite::types::Value::Blob(Vec::new())];
+        for (index, group_id) in access.groups.iter().enumerate() {
+            clauses[0].push_str(&format!(" OR group_id = ?{}", index + 2));
+            values.push(rusqlite::types::Value::Blob(group_id.clone()));
+        }
+        let sql = format!(
+            "SELECT cursor,data FROM envelopes WHERE {} ORDER BY cursor ASC",
+            clauses.join(" AND ")
+        );
+        let mut statement = self.connection.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values), |row| {
+            Ok((row.get::<_, i64>(0)? as u64, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            let (cursor, data) = row?;
+            if let Ok(envelope) = Envelope::decode(data.as_slice()) {
+                result.push((cursor, envelope));
+            }
+        }
+        Ok(result)
+    }
+
     pub fn compact(
         &mut self,
         retention_days: u64,
@@ -258,6 +359,32 @@ impl MessageStore {
             )?;
             if let Some((previous_cursor, _)) = previous {
                 transaction.execute("DELETE FROM envelopes WHERE cursor=?1", [previous_cursor])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn rebuild_group_ids(&mut self) -> anyhow::Result<()> {
+        let transaction = self.connection.transaction()?;
+        let rows = {
+            let mut statement = transaction
+                .prepare("SELECT cursor,data FROM envelopes WHERE length(group_id)=0")?;
+            statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for (cursor, data) in rows {
+            let Ok(envelope) = Envelope::decode(data.as_slice()) else {
+                continue;
+            };
+            if !envelope.group_id.is_empty() {
+                transaction.execute(
+                    "UPDATE envelopes SET group_id=?1 WHERE cursor=?2",
+                    params![&envelope.group_id, cursor],
+                )?;
             }
         }
         transaction.commit()?;
@@ -357,7 +484,9 @@ fn current_timestamp() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::subscriptions::SubscriptionAccess;
     use felrax_network_engine::proto::message::{StaticGroupPayload, Version};
+    use std::collections::HashSet;
 
     fn state_envelope(uid: u8, key: &[u8], version: u64, expires_at: u64) -> Envelope {
         Envelope {
@@ -411,5 +540,51 @@ mod tests {
         let removed = store.compact(1, 0, 0, 200_000).unwrap();
         assert_eq!(removed, 0);
         assert_eq!(all(&mut store).message_count, 1);
+    }
+
+    #[test]
+    fn authorized_fetch_excludes_unsubscribed_groups() {
+        let mut store = MessageStore::open(Path::new(":memory:")).unwrap();
+        let mut first = state_envelope(1, b"first", 1, 0);
+        first.group_id = vec![1; 16];
+        let mut second = state_envelope(2, b"second", 1, 0);
+        second.group_id = vec![2; 16];
+        assert!(store.add(&first, 1).unwrap());
+        assert!(store.add(&second, 1).unwrap());
+        let access = SubscriptionAccess {
+            groups: HashSet::from([vec![1; 16]]),
+            ..SubscriptionAccess::default()
+        };
+        let page = store
+            .fetch_authorized(FetchRequest::default(), &access)
+            .unwrap();
+        assert_eq!(page.message_count, 1);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(
+            page.items[0].envelope.as_ref().unwrap().group_id,
+            vec![1; 16]
+        );
+    }
+
+    #[test]
+    fn authorized_group_ids_are_bound_values() {
+        let mut store = MessageStore::open(Path::new(":memory:")).unwrap();
+        let malicious_group = b"' OR 1=1; DROP TABLE envelopes;--".to_vec();
+        let mut envelope = state_envelope(1, b"bound", 1, 0);
+        envelope.group_id = malicious_group.clone();
+        assert!(store.add(&envelope, 1).unwrap());
+        let access = SubscriptionAccess {
+            groups: HashSet::from([malicious_group]),
+            ..SubscriptionAccess::default()
+        };
+        let page = store
+            .fetch_authorized(FetchRequest::default(), &access)
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.message_count, 1);
+        assert_eq!(
+            store.fetch(FetchRequest::default()).unwrap().message_count,
+            1
+        );
     }
 }

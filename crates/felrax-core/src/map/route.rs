@@ -154,11 +154,7 @@ pub struct RouteHistoryStore {
 }
 
 impl RouteHistoryStore {
-    pub fn open(
-        data_dir: Option<PathBuf>,
-        persistent: bool,
-        state: RouteStateHandle,
-    ) -> Self {
+    pub fn open(data_dir: Option<PathBuf>, persistent: bool, state: RouteStateHandle) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = persistent
@@ -167,17 +163,25 @@ impl RouteHistoryStore {
                 .map(|dir| dir.join("pli-routes.encfx"));
             let pending = Arc::new((StdMutex::new(false), Condvar::new()));
             let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let worker = path.as_ref().map(|path| {
-                let pending = Arc::clone(&pending);
-                let shutdown = Arc::clone(&shutdown);
-                let state = Arc::clone(&state);
-                let path = path.clone();
-                std::thread::Builder::new()
-                    .name("felrax-route-persistence".to_owned())
-                    .spawn(move || route_writer_loop(path, state, pending, shutdown))
-                    .ok()
-            }).flatten();
-            return Self { path, pending, shutdown, worker };
+            let worker = path
+                .as_ref()
+                .map(|path| {
+                    let pending = Arc::clone(&pending);
+                    let shutdown = Arc::clone(&shutdown);
+                    let state = Arc::clone(&state);
+                    let path = path.clone();
+                    std::thread::Builder::new()
+                        .name("felrax-route-persistence".to_owned())
+                        .spawn(move || route_writer_loop(path, state, pending, shutdown))
+                        .ok()
+                })
+                .flatten();
+            return Self {
+                path,
+                pending,
+                shutdown,
+                worker,
+            };
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -189,7 +193,9 @@ impl RouteHistoryStore {
 
     pub fn restore(&self, state: &mut RouteState) {
         #[cfg(not(target_arch = "wasm32"))]
-        let Some(path) = &self.path else { return; };
+        let Some(path) = &self.path else {
+            return;
+        };
 
         #[cfg(not(target_arch = "wasm32"))]
         match load_route_history(path) {
@@ -199,7 +205,11 @@ impl RouteHistoryStore {
                 log::debug!(
                     "Restored route history tracks={} points={}",
                     state.tracks.len(),
-                    state.tracks.values().map(|track| track.points.len()).sum::<usize>()
+                    state
+                        .tracks
+                        .values()
+                        .map(|track| track.points.len())
+                        .sum::<usize>()
                 );
             }
             Ok(persisted) => log::warn!(
@@ -216,7 +226,8 @@ impl RouteHistoryStore {
                     }
                     Err(backup_error) if !backup_error.contains("not found") => log::warn!(
                         "Unable to restore route history (primary: {}; backup: {})",
-                        error, backup_error
+                        error,
+                        backup_error
                     ),
                     _ => log::warn!("Unable to restore route history: {error}"),
                 }
@@ -240,7 +251,8 @@ impl RouteHistoryStore {
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for RouteHistoryStore {
     fn drop(&mut self) {
-        self.shutdown.store(true, std::sync::atomic::Ordering::Release);
+        self.shutdown
+            .store(true, std::sync::atomic::Ordering::Release);
         self.pending.1.notify_one();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -268,22 +280,37 @@ fn route_writer_loop(
     loop {
         let dirty = {
             let (lock, wake) = &*pending;
-            let mut dirty = match lock.lock() { Ok(value) => value, Err(_) => return };
+            let mut dirty = match lock.lock() {
+                Ok(value) => value,
+                Err(_) => return,
+            };
             while !*dirty && !shutdown.load(std::sync::atomic::Ordering::Acquire) {
-                dirty = match wake.wait(dirty) { Ok(value) => value, Err(_) => return };
+                dirty = match wake.wait(dirty) {
+                    Ok(value) => value,
+                    Err(_) => return,
+                };
             }
-            if !*dirty && shutdown.load(std::sync::atomic::Ordering::Acquire) { break; }
+            if !*dirty && shutdown.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
             *dirty = false;
             true
         };
-        if !dirty { continue; }
+        if !dirty {
+            continue;
+        }
         std::thread::sleep(ROUTE_FLUSH_INTERVAL);
         let snapshot = {
             let (lock, _) = &*pending;
             if let Ok(mut dirty) = lock.lock() {
-                if *dirty { *dirty = false; }
+                if *dirty {
+                    *dirty = false;
+                }
             }
-            PersistedRouteHistory { schema_version: ROUTE_HISTORY_SCHEMA_VERSION, state: state.read().clone() }
+            PersistedRouteHistory {
+                schema_version: ROUTE_HISTORY_SCHEMA_VERSION,
+                state: state.read().clone(),
+            }
         };
         if let Err(error) = write_route_history(&path, &snapshot) {
             log::error!("Unable to save route history {}: {error}", path.display());
@@ -295,16 +322,26 @@ fn route_writer_loop(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_route_history(path: &std::path::Path, snapshot: &PersistedRouteHistory) -> Result<(), String> {
+fn write_route_history(
+    path: &std::path::Path,
+    snapshot: &PersistedRouteHistory,
+) -> Result<(), String> {
     let json = serde_json::to_vec(snapshot).map_err(|error| format!("serialize: {error}"))?;
     let protected = secure_storage::protect(&json).map_err(|error| format!("encrypt: {error}"))?;
-    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).map_err(|error| format!("create directory: {error}"))?; }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| format!("create directory: {error}"))?;
+    }
     let temporary = path.with_extension("encfx.tmp");
     let backup = path.with_extension("encfx.bak");
     std::fs::write(&temporary, protected).map_err(|error| format!("write temp: {error}"))?;
-    if path.exists() { let _ = std::fs::remove_file(&backup); std::fs::rename(path, &backup).map_err(|error| format!("backup old file: {error}"))?; }
+    if path.exists() {
+        let _ = std::fs::remove_file(&backup);
+        std::fs::rename(path, &backup).map_err(|error| format!("backup old file: {error}"))?;
+    }
     if let Err(error) = std::fs::rename(&temporary, path) {
-        if backup.exists() { let _ = std::fs::rename(&backup, path); }
+        if backup.exists() {
+            let _ = std::fs::rename(&backup, path);
+        }
         let _ = std::fs::remove_file(&temporary);
         return Err(format!("install snapshot: {error}"));
     }
@@ -314,9 +351,18 @@ fn write_route_history(path: &std::path::Path, snapshot: &PersistedRouteHistory)
 impl Default for RouteHistoryStore {
     fn default() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        { Self { path: None, pending: Arc::new((StdMutex::new(false), Condvar::new())), shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)), worker: None } }
+        {
+            Self {
+                path: None,
+                pending: Arc::new((StdMutex::new(false), Condvar::new())),
+                shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                worker: None,
+            }
+        }
         #[cfg(target_arch = "wasm32")]
-        { Self {} }
+        {
+            Self {}
+        }
     }
 }
 
@@ -372,7 +418,9 @@ impl RouteState {
                 .tracks
                 .iter()
                 .filter(|(_, track)| !track.raw_points.is_empty())
-                .min_by_key(|(_, track)| track.raw_points.first().map_or(0, |point| point.timestamp))
+                .min_by_key(|(_, track)| {
+                    track.raw_points.first().map_or(0, |point| point.timestamp)
+                })
                 .map(|(uid, _)| uid.clone())
             else {
                 break;
@@ -405,9 +453,9 @@ impl RouteState {
             return;
         }
 
-        let accuracy = update.accuracy.and_then(|value| {
-            (value.is_finite() && value > 0.0 && value < 900.0).then_some(value)
-        });
+        let accuracy = update
+            .accuracy
+            .and_then(|value| (value.is_finite() && value > 0.0 && value < 900.0).then_some(value));
 
         let track = self
             .tracks
@@ -463,7 +511,9 @@ fn sanitize_track(track: &mut RouteTrack) {
     if track.raw_points.is_empty() {
         track.raw_points = track.points.clone();
     }
-    track.raw_points.sort_by_key(|point| (point.timestamp, point.received_at));
+    track
+        .raw_points
+        .sort_by_key(|point| (point.timestamp, point.received_at));
     track.points = build_display_points(&track.raw_points);
 }
 
@@ -504,14 +554,16 @@ fn insert_raw_point(track: &mut RouteTrack, point: RoutePoint) {
 fn build_display_points(raw_points: &[RoutePoint]) -> Vec<RoutePoint> {
     let candidates = deduplicate_observations(raw_points)
         .into_iter()
-        .filter(|point| point.accuracy.is_none_or(|accuracy| accuracy <= ROUTE_MAX_ACCURACY_METERS))
+        .filter(|point| {
+            point
+                .accuracy
+                .is_none_or(|accuracy| accuracy <= ROUTE_MAX_ACCURACY_METERS)
+        })
         .collect::<Vec<_>>();
     if candidates.len() == 2 {
         let first = candidates[0];
         let second = candidates[1];
-        if should_suppress_stationary(first, second)
-            || !route_points_plausible(first, second)
-        {
+        if should_suppress_stationary(first, second) || !route_points_plausible(first, second) {
             return vec![first];
         }
         return candidates;
@@ -532,9 +584,10 @@ fn build_display_points(raw_points: &[RoutePoint]) -> Vec<RoutePoint> {
                 continue;
             }
         }
-        if points.last().is_some_and(|previous| {
-            should_suppress_stationary(*previous, point)
-        }) {
+        if points
+            .last()
+            .is_some_and(|previous| should_suppress_stationary(*previous, point))
+        {
             continue;
         }
         points.push(point);
@@ -688,8 +741,8 @@ fn distance_meters(a: RoutePoint, b: RoutePoint) -> f64 {
     let lat2 = b.latitude.to_radians();
     let dlat = (b.latitude - a.latitude).to_radians();
     let dlon = (b.longitude - a.longitude).to_radians();
-    let haversine = (dlat * 0.5).sin().powi(2)
-        + lat1.cos() * lat2.cos() * (dlon * 0.5).sin().powi(2);
+    let haversine =
+        (dlat * 0.5).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon * 0.5).sin().powi(2);
     earth_radius * (2.0 * haversine.sqrt().asin())
 }
 
@@ -751,10 +804,24 @@ mod tests {
         let mut state = RouteState::default();
         state.record_with_source(&update(100, 59.0, 24.0), RoutePointSource::Local);
         state.record_with_source(&update(101, 59.0, 24.000001), RoutePointSource::Local);
-        assert_eq!(state.get("device").expect("track should exist").points().len(), 1);
+        assert_eq!(
+            state
+                .get("device")
+                .expect("track should exist")
+                .points()
+                .len(),
+            1
+        );
 
         state.record_with_source(&update(105, 59.0, 24.000001), RoutePointSource::Local);
-        assert_eq!(state.get("device").expect("track should exist").points().len(), 2);
+        assert_eq!(
+            state
+                .get("device")
+                .expect("track should exist")
+                .points()
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -762,7 +829,14 @@ mod tests {
         let mut state = RouteState::default();
         state.record(&update(100, 59.0, 24.0));
         state.record(&update(101, 59.01, 24.01));
-        assert_eq!(state.get("device").expect("track should exist").points().len(), 1);
+        assert_eq!(
+            state
+                .get("device")
+                .expect("track should exist")
+                .points()
+                .len(),
+            1
+        );
     }
 
     #[test]

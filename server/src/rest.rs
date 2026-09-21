@@ -145,81 +145,21 @@ async fn page(
     let Some(access) = access else {
         return page_unfiltered(state, query).await;
     };
-    let mut after_cursor = query.after_cursor;
-    let mut before_cursor = query.before_cursor;
-    let mut output = Page {
-        store_id: String::new(),
-        high_watermark: 0,
-        message_count: 0,
-        items: Vec::new(),
-        has_more: false,
-    };
-    let mut completed = false;
-    for _ in 0..32 {
-        let value = state
-            .relay
-            .fetch(FetchRequest {
-                after_cursor,
-                before_cursor,
-                limit: 5000,
+    let page = state
+        .relay
+        .fetch_authorized(
+            FetchRequest {
+                after_cursor: query.after_cursor,
+                before_cursor: query.before_cursor,
+                limit: query.limit,
                 newest_first: query.newest_first,
                 max_bytes: query.max_bytes,
-            })
-            .await
-            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
-        output.store_id = value.store_id.clone();
-        output.high_watermark = value.high_watermark;
-        output.message_count = value.message_count;
-        let mut last_cursor = None;
-        for item in &value.items {
-            last_cursor = Some(item.cursor);
-            if output.items.len() >= query.limit as usize {
-                output.has_more = true;
-                break;
-            }
-            let Some(envelope) = item.envelope.as_ref() else {
-                continue;
-            };
-            if !access.allows(envelope) {
-                continue;
-            }
-            let bytes = envelope.encode_to_vec();
-            let used = output
-                .items
-                .iter()
-                .map(|item: &Item| BASE64.decode(&item.bytes).map_or(0, |value| value.len()))
-                .sum::<usize>();
-            if !output.items.is_empty()
-                && used.saturating_add(bytes.len()) > query.max_bytes as usize
-            {
-                output.has_more = true;
-                break;
-            }
-            output.items.push(Item {
-                cursor: item.cursor,
-                bytes: BASE64.encode(bytes),
-            });
-        }
-        if output.items.len() >= query.limit as usize || !value.has_more || last_cursor.is_none() {
-            output.has_more |=
-                value.has_more && last_cursor.is_some_and(|cursor| cursor != query.after_cursor);
-            completed = true;
-            break;
-        }
-        if query.newest_first {
-            if let Some(last_cursor) = last_cursor {
-                before_cursor = last_cursor;
-            }
-        } else {
-            if let Some(last_cursor) = last_cursor {
-                after_cursor = last_cursor;
-            }
-        }
-    }
-    if !completed {
-        output.has_more = true;
-    }
-    Ok(output)
+            },
+            Some(access),
+        )
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    Ok(from_page(page))
 }
 
 async fn page_unfiltered(

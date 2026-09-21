@@ -331,12 +331,7 @@ impl Dispatcher {
             .try_recv()
             .ok()
             .map(|event| (event, true))
-            .or_else(|| {
-                self.network_rx
-                    .try_recv()
-                    .ok()
-                    .map(|event| (event, false))
-            })
+            .or_else(|| self.network_rx.try_recv().ok().map(|event| (event, false)))
     }
 
     fn coalesce_location(&mut self, event: DispatcherEvent) -> DispatcherEvent {

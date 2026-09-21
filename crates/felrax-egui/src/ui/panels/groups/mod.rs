@@ -1,7 +1,7 @@
 use crate::ui::components::tokens::*;
 
-mod controls;
 mod chat;
+mod controls;
 mod members;
 
 use crate::ui::{
@@ -14,8 +14,8 @@ use crate::ui::{
     toast::{Toast, Toasts},
     widgets::{Confirmation, ConfirmationResult},
 };
-use controls::*;
 use chat::*;
+use controls::*;
 use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
@@ -23,9 +23,9 @@ use eframe::egui::{
 use felrax_core::group::{
     GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
 };
-use felrax_core::{dispatcher::DispatcherHandle, map::MapStateHandle};
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
+use felrax_core::{dispatcher::DispatcherHandle, map::MapStateHandle};
 use members::*;
 use std::{cell::Cell, collections::BTreeSet};
 

@@ -403,7 +403,8 @@ impl GroupApplicationReceiver for MapController {
                         received_at: now,
                         accuracy: location.accuracy_m,
                         speed_mps: location.speed_mps,
-                        provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
+                        provider: (!location.provider.is_empty())
+                            .then(|| location.provider.clone()),
                         elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
                             .then_some(location.elapsed_realtime_ns),
                     }),

@@ -47,8 +47,7 @@ impl MapController {
                 lon: gps.longitude,
             }),
             ts: gps.timestamp,
-            accuracy_m: (gps.accuracy.is_finite() && gps.accuracy > 0.0)
-                .then_some(gps.accuracy),
+            accuracy_m: (gps.accuracy.is_finite() && gps.accuracy > 0.0).then_some(gps.accuracy),
             speed_mps: gps.speed,
             provider: gps.provider.label().to_owned(),
             elapsed_realtime_ns: gps.elapsed_realtime_ns.unwrap_or_default(),

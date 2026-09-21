@@ -220,7 +220,8 @@ impl AndroidGpsManager {
         if self.last_location.lock().is_none() {
             return;
         }
-        self.dispatcher.dispatch(DispatcherEvent::Heading(heading_deg));
+        self.dispatcher
+            .dispatch(DispatcherEvent::Heading(heading_deg));
     }
 
     fn apply_provider_action(&self, action: ProviderAction) {
