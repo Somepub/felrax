@@ -6,8 +6,8 @@ use crate::{
         handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
         object_info::MapObjectInfoStore,
         pli::PliStateHandle,
-        route::RouteStateHandle,
         route::RouteHistoryStore,
+        route::RouteStateHandle,
     },
     platform::gps::{
         GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,

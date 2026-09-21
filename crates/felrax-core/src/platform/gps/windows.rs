@@ -319,8 +319,7 @@ fn run_windows_location(
             };
             match api.get_location() {
                 Ok(coord) => {
-                    let fixed =
-                        dispatch_windows_location(&dispatcher, &coord, &last_sent, 0);
+                    let fixed = dispatch_windows_location(&dispatcher, &coord, &last_sent, 0);
                     startup_fix |= fixed;
                 }
                 Err(error) => {

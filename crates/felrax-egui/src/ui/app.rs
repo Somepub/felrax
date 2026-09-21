@@ -558,7 +558,8 @@ impl FelraxUi {
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }
-                self.routes.paint_overlay(ui, &self.map_state.map(), self.map_rect);
+                self.routes
+                    .paint_overlay(ui, &self.map_state.map(), self.map_rect);
                 self.paint_internal_feature_markers(ui);
                 self.paint_point_overlays(ui);
                 self.paint_selection_highlights(ui);

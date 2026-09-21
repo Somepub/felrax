@@ -517,7 +517,9 @@ impl NetworkBus {
     }
 
     pub(crate) fn route_history_worker_started(&self) {
-        self.inner.route_history_workers.fetch_add(1, Ordering::AcqRel);
+        self.inner
+            .route_history_workers
+            .fetch_add(1, Ordering::AcqRel);
         let mut status = self.inner.route_history_status.write();
         status.active = true;
         status.completed = false;
@@ -535,13 +537,11 @@ impl NetworkBus {
     }
 
     pub(crate) fn route_history_worker_finished(&self) {
-        let remaining = match self
-            .inner
-            .route_history_workers
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                Some(count.saturating_sub(1))
-            })
-        {
+        let remaining = match self.inner.route_history_workers.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |count| Some(count.saturating_sub(1)),
+        ) {
             Ok(previous) => previous.saturating_sub(1),
             Err(current) => current,
         };
