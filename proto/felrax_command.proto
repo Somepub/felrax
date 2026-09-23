@@ -26,6 +26,7 @@ message Command {
     UpdateStream update_stream = 8;
     PublishWebRtcSignal publish_webrtc_signal = 9;
     SetGroupMemberRole set_group_member_role = 10;
+    TrackHistoryBatch track_history_batch = 11;
   }
 }
 
@@ -111,6 +112,8 @@ message Circle { double radius_m = 1; }
 message Text { string value = 1; uint32 size = 2; }
 
 message UpdatePli { PliUpdate location = 1; }
+
+message TrackHistoryBatch { repeated PliUpdate locations = 1; }
 
 message PliUpdate {
   sint32 latitude_e7 = 2;

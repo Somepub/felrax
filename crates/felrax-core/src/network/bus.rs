@@ -24,7 +24,7 @@ use std::{
 const INBOUND_CAPACITY: usize = 4_096;
 const TRANSPORT_CAPACITY: usize = 4_096;
 const OUTBOX_CAPACITY: usize = 4_096;
-const INBOUND_DEDUP_CAPACITY: usize = 16_384;
+const INBOUND_DEDUP_CAPACITY: usize = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransportStatus {
@@ -50,13 +50,16 @@ pub struct ServerReplayDiagnostics {
     pub decrypt_failed: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct RouteHistoryStatus {
     pub requested: bool,
     pub active: bool,
     pub completed: bool,
+    pub failed: bool,
+    pub attempts: u32,
     pub scanned: u64,
     pub total: u64,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,11 +295,10 @@ impl NetworkBus {
         }
 
         let inbound_id_reserved = !env.transport_uid.is_empty();
-        if source != NetworkIngressSource::RouteHistory
-            && inbound_id_reserved
+        if inbound_id_reserved
             && !self.accept_inbound_id(&env.transport_uid)
         {
-            if source == NetworkIngressSource::History {
+            if source.is_history() {
                 self.inner
                     .server_envelopes
                     .lock()
@@ -377,6 +379,37 @@ impl NetworkBus {
             _ => {
                 log::error!("Invalid envelope body: {:?}", env.body);
                 return self.encode_ack(&env.transport_uid, false);
+            }
+        }
+        if source.is_route_history() {
+            let inbound = InboundEnvelope {
+                envelope: env.clone(),
+                source: source.clone(),
+            };
+            match self
+                .inner
+                .tx_inbound
+                .send_timeout(inbound, std::time::Duration::from_secs(5))
+            {
+                Ok(()) => {
+                    self.wake();
+                    return self.encode_ack(&env.transport_uid, true);
+                }
+                Err(error) => {
+                    self.inner
+                        .monitor
+                        .mark_discarded(&env.transport_uid, "route-history-queue-timeout");
+                    self.forget_inbound_id(&env.transport_uid);
+                    log::warn!(
+                        "Failed to queue route history message={} reason={}",
+                        short_binary_id(&env.transport_uid),
+                        match error {
+                            crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
+                            crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
+                        }
+                    );
+                    return self.encode_ack(&env.transport_uid, false);
+                }
             }
         }
         if let Err(error) = self.inner.tx_inbound.try_send(InboundEnvelope {
@@ -514,6 +547,9 @@ impl NetworkBus {
         let mut status = self.inner.route_history_status.write();
         status.requested = true;
         status.completed = false;
+        status.failed = false;
+        status.attempts = 0;
+        status.last_error = None;
         status.scanned = 0;
         status.total = 0;
         drop(status);
@@ -521,7 +557,7 @@ impl NetworkBus {
     }
 
     pub fn route_history_status(&self) -> RouteHistoryStatus {
-        *self.inner.route_history_status.read()
+        self.inner.route_history_status.read().clone()
     }
 
     pub(crate) fn route_history_requested(&self) -> bool {
@@ -535,6 +571,27 @@ impl NetworkBus {
         let mut status = self.inner.route_history_status.write();
         status.active = true;
         status.completed = false;
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn route_history_attempt_started(&self) {
+        let mut status = self.inner.route_history_status.write();
+        status.active = true;
+        status.completed = false;
+        status.failed = false;
+        status.attempts = status.attempts.saturating_add(1);
+        status.last_error = None;
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn route_history_attempt_failed(&self, error: impl Into<String>) {
+        let mut status = self.inner.route_history_status.write();
+        status.active = false;
+        status.completed = false;
+        status.failed = true;
+        status.last_error = Some(error.into());
         drop(status);
         self.wake();
     }
@@ -558,7 +615,7 @@ impl NetworkBus {
             Err(current) => current,
         };
         let mut status = self.inner.route_history_status.write();
-        status.active = remaining > 1;
+        status.active = remaining > 0;
         if remaining <= 1 && status.requested {
             status.completed = true;
         }

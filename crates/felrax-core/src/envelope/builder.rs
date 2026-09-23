@@ -4,8 +4,9 @@ use crate::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
         CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
         MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
-        StaticGroupPayload, StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli,
-        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
+        StaticGroupPayload, StreamAnnounce, Style, TrackHistoryBatch, TransportPayload,
+        UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal, command::Cmd,
+        compact_feature, envelope::Body,
         feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
@@ -180,6 +181,15 @@ impl EnvelopeBuilder {
         }
     }
 
+    pub(crate) fn pli_location_for_history(
+        identity: &Identity,
+        location: &GpsLocation,
+    ) -> PliUpdate {
+        let mut update = Self::pli_location(location);
+        update.callsign = identity.callsign.clone();
+        update
+    }
+
     pub fn pli_command(
         identity: &Identity,
         group: GroupId,
@@ -195,6 +205,20 @@ impl EnvelopeBuilder {
             Cmd::UpdatePli(UpdatePli {
                 location: Some(location),
             }),
+        )
+    }
+
+    pub fn track_history_batch_command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        locations: Vec<PliUpdate>,
+    ) -> ApplicationContent {
+        Self::command_cmd(
+            identity,
+            group,
+            sequence,
+            Cmd::TrackHistoryBatch(TrackHistoryBatch { locations }),
         )
     }
 
@@ -369,7 +393,7 @@ fn expand_point(point: CompactPoint) -> Point {
     }
 }
 
-fn coordinate_e7(value: f64) -> i32 {
+pub(crate) fn coordinate_e7(value: f64) -> i32 {
     (value * 10_000_000.0)
         .round()
         .clamp(i32::MIN as f64, i32::MAX as f64) as i32

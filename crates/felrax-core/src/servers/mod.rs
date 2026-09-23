@@ -216,65 +216,78 @@ async fn start_server(
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         log::info!("Felrax route history backfill started id={route_server_id}");
-        let progress_network = route_network.clone();
-        let progress_server_id = route_server_id.clone();
-        let result = felrax_network_engine::transport::sync_history_streaming_with_config(
-            &route_config,
-            None,
-            move |scanned, total| {
-                progress_network.report_route_history_progress(scanned, total);
-                log::debug!(
-                    "Felrax route history backfill progress id={} scanned={} total={}",
-                    progress_server_id,
-                    scanned,
-                    total
-                );
-            },
-            |batch, _cached| {
-                for envelope in batch {
-                    if matches!(
-                        envelope.body.as_ref(),
-                        Some(felrax_network_engine::proto::message::envelope::Body::Discovery(_))
-                    ) {
-                        continue;
+        let mut retry_delay = Duration::from_secs(1);
+        loop {
+            route_network.route_history_attempt_started();
+            let progress_network = route_network.clone();
+            let progress_server_id = route_server_id.clone();
+            let result = felrax_network_engine::transport::sync_history_streaming_with_config(
+                &route_config,
+                None,
+                move |scanned, total| {
+                    progress_network.report_route_history_progress(scanned, total);
+                    log::debug!(
+                        "Felrax route history backfill progress id={} scanned={} total={}",
+                        progress_server_id,
+                        scanned,
+                        total
+                    );
+                },
+                |batch, _cached| {
+                    for envelope in batch {
+                        if matches!(
+                            envelope.body.as_ref(),
+                            Some(felrax_network_engine::proto::message::envelope::Body::Discovery(_))
+                        ) {
+                            continue;
+                        }
+                        if !route_sink.deliver(envelope, DeliverySource::RouteHistory) {
+                            return false;
+                        }
                     }
-                    if !route_sink.deliver(envelope, DeliverySource::RouteHistory) {
-                        return false;
-                    }
+                    true
+                },
+            )
+            .await;
+            match result {
+                Ok(sync) => {
+                    route_network.update_server_replay(
+                        route_server_id.clone(),
+                        crate::network::bus::ServerReplayDiagnostics {
+                            scanned: sync.scanned as u64,
+                            total: sync.total,
+                            server_total: sync.server_total,
+                            cursor: sync.cache.cursor,
+                            cached_delivered: sync.cached_delivered,
+                            replay_delivered: sync.replay_delivered,
+                            filtered: 0,
+                            decrypt_failed: 0,
+                        },
+                    );
+                    log::info!(
+                        "Felrax route history backfill complete id={} scanned={} cursor={} server_total={}",
+                        route_server_id,
+                        sync.scanned,
+                        sync.cache.cursor,
+                        sync.server_total,
+                    );
+                    break;
                 }
-                true
-            },
-        )
-        .await;
-        route_network.route_history_worker_finished();
-        match result {
-            Ok(sync) => {
-                route_network.update_server_replay(
-                    route_server_id.clone(),
-                    crate::network::bus::ServerReplayDiagnostics {
-                        scanned: sync.scanned as u64,
-                        total: sync.total,
-                        server_total: sync.server_total,
-                        cursor: sync.cache.cursor,
-                        cached_delivered: sync.cached_delivered,
-                        replay_delivered: sync.replay_delivered,
-                        filtered: 0,
-                        decrypt_failed: 0,
-                    },
-                );
-                log::info!(
-                    "Felrax route history backfill complete id={} scanned={} cursor={} server_total={}",
-                    route_server_id,
-                    sync.scanned,
-                    sync.cache.cursor,
-                    sync.server_total,
-                );
+                Err(error) => {
+                    let error_text = format!("{error:#}");
+                    route_network.route_history_attempt_failed(error_text.clone());
+                    log::warn!(
+                        "Felrax route history backfill failed id={} retry_in={:?} error={}",
+                        route_server_id,
+                        retry_delay,
+                        error_text
+                    );
+                    tokio::time::sleep(retry_delay).await;
+                    retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+                }
             }
-            Err(error) => log::warn!(
-                "Felrax route history backfill failed id={} error={error:#}",
-                route_server_id
-            ),
         }
+        route_network.route_history_worker_finished();
     });
     let outbound_runtime = runtime.clone();
     let outbound_stop = Arc::new(AtomicBool::new(false));

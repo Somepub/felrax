@@ -265,6 +265,90 @@ impl MapController {
         }
     }
 
+    pub(crate) fn queue_route_history_sample(&mut self, gps: &GpsLocation) {
+        if self.profile_store.is_hosted_view() {
+            return;
+        }
+        let sample = EnvelopeBuilder::pli_location_for_history(
+            &self.profile.read().identity,
+            gps,
+        );
+        if self.pending_route_history.back().is_some_and(|previous| {
+            previous.ts == sample.ts
+                && previous.latitude_e7 == sample.latitude_e7
+                && previous.longitude_e7 == sample.longitude_e7
+        }) {
+            return;
+        }
+        if self.pending_route_history.len() >= ROUTE_HISTORY_PENDING_LIMIT {
+            self.pending_route_history.pop_front();
+        }
+        self.pending_route_history.push_back(sample);
+    }
+
+    pub(crate) fn flush_pending_route_history(&mut self) -> usize {
+        if self.pending_route_history.is_empty() {
+            return 0;
+        }
+        let now = now_ts().seconds.max(0) as u64;
+        let interval_elapsed = self
+            .last_route_history_batch_at
+            .is_none_or(|last| now.saturating_sub(last) >= ROUTE_HISTORY_BATCH_INTERVAL_SECS);
+        if self.pending_route_history.len() < ROUTE_HISTORY_BATCH_SIZE && !interval_elapsed {
+            return 0;
+        }
+        let groups = self
+            .profile
+            .read()
+            .groups
+            .active_location_groups()
+            .into_iter()
+            .map(|group| group.id)
+            .collect::<Vec<_>>();
+        if groups.is_empty() {
+            return 0;
+        }
+        let count = self.pending_route_history.len().min(ROUTE_HISTORY_BATCH_SIZE);
+        let samples = self
+            .pending_route_history
+            .iter()
+            .take(count)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (_, queued) = self.broadcast_to_tracked_status_kind(
+            &groups,
+            None,
+            false,
+            move |identity, group, sequence| {
+                let mut samples = samples.clone();
+                for sample in &mut samples {
+                    if sample.callsign.is_empty() {
+                        sample.callsign.clone_from(&identity.callsign);
+                    }
+                }
+                EnvelopeBuilder::track_history_batch_command(
+                    identity,
+                    group,
+                    sequence,
+                    samples,
+                )
+            },
+        );
+        if !queued {
+            return 0;
+        }
+        for _ in 0..count {
+            self.pending_route_history.pop_front();
+        }
+        self.last_route_history_batch_at = Some(now);
+        log::debug!(
+            "Queued route history batch samples={} groups={}",
+            count,
+            groups.len()
+        );
+        count
+    }
+
     pub fn pli_send_due(&self) -> bool {
         !self.pending_pli.is_empty()
             && self
