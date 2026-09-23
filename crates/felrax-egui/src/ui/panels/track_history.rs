@@ -312,8 +312,15 @@ impl TrackHistoryPanel {
         if history.requested && !history.completed {
             ui.add_space(S8);
             ui.horizontal(|ui| {
-                ui.add(Spinner::new().size(FS));
-                let text = if history.total > 0 {
+                if history.active {
+                    ui.add(Spinner::new().size(FS));
+                }
+                let text = if history.failed {
+                    format!(
+                        "History fetch retrying · attempt {}",
+                        history.attempts.max(1)
+                    )
+                } else if history.total > 0 {
                     format!("Loading track history · {} scanned", history.scanned)
                 } else if history.active {
                     "Loading track history…".to_owned()
@@ -322,6 +329,13 @@ impl TrackHistoryPanel {
                 };
                 ui.label(RichText::new(text).color(theme.text_muted));
             });
+            if let Some(error) = history.last_error.as_deref() {
+                ui.label(
+                    RichText::new(format!("Last attempt: {error}"))
+                        .size(FS)
+                        .color(theme.text_muted),
+                );
+            }
             if history.total > 0 {
                 let fraction = (history.scanned as f32 / history.total as f32).clamp(0.0, 1.0);
                 ui.add(

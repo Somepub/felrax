@@ -217,6 +217,7 @@ pub(crate) fn process_runtime_once(
     if pli_send_due {
         platform.dispatcher.flush_pending_pli();
     }
+    platform.dispatcher.flush_pending_route_history();
     if map_work >= SLOW_PASS_THRESHOLD {
         log::warn!(
             "Runtime slow map work wait={}ms work={}ms queued={}",
@@ -585,15 +586,12 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 }
 
 fn record_route_sample(platform: &PlatformRuntime, application: &DecodedGroupApplication) {
-    let Some(Cmd::UpdatePli(update)) = application
+    let Some(command) = application
         .content
         .command
         .as_ref()
         .and_then(|command| command.cmd.as_ref())
     else {
-        return;
-    };
-    let Some(location) = update.location.as_ref() else {
         return;
     };
     let map_state = platform.dispatcher.map_state();
@@ -605,22 +603,38 @@ fn record_route_sample(platform: &PlatformRuntime, application: &DecodedGroupApp
         _ if application.self_sender => crate::map::RoutePointSource::Local,
         _ => crate::map::RoutePointSource::Live,
     };
-    map_state.read().record_route_with_source(
-        &PliLocationUpdate {
-            uid: application.sender_device_id.clone(),
-            callsign: location.callsign.clone(),
-            lat: location.latitude_e7 as f64 / 10_000_000.0,
-            lon: location.longitude_e7 as f64 / 10_000_000.0,
-            ts: location.ts,
-            received_at: now_ts().seconds.max(0) as u64,
-            accuracy: location.accuracy_m,
-            speed_mps: location.speed_mps,
-            provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
-            elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
-                .then_some(location.elapsed_realtime_ns),
-        },
-        source,
-    );
+    let received_at = now_ts().seconds.max(0) as u64;
+    let record = |location: &crate::felrax_message::PliUpdate| {
+        map_state.read().record_route_with_source(
+            &PliLocationUpdate {
+                uid: application.sender_device_id.clone(),
+                callsign: location.callsign.clone(),
+                lat: location.latitude_e7 as f64 / 10_000_000.0,
+                lon: location.longitude_e7 as f64 / 10_000_000.0,
+                ts: location.ts,
+                received_at,
+                accuracy: location.accuracy_m,
+                speed_mps: location.speed_mps,
+                provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
+                elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+                    .then_some(location.elapsed_realtime_ns),
+            },
+            source,
+        );
+    };
+    match command {
+        Cmd::UpdatePli(update) => {
+            if let Some(location) = update.location.as_ref() {
+                record(location);
+            }
+        }
+        Cmd::TrackHistoryBatch(batch) => {
+            for location in &batch.locations {
+                record(location);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn transient_timestamp(result: &GroupMessageWorkerResult) -> u64 {

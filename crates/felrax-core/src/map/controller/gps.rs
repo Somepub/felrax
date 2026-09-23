@@ -99,6 +99,7 @@ impl GpsReceiver for MapController {
                 RoutePointSource::Local,
             );
         }
+        self.queue_route_history_sample(&gps);
         self.send_tak_pli_if_due(&gps);
 
         let envelope_size = if self.pli_report_due(&gps) {

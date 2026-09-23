@@ -21,8 +21,7 @@ const ROUTE_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 const ROUTE_MIN_DISTANCE_METERS: f64 = 3.0;
 const ROUTE_MIN_INTERVAL_SECONDS: u64 = 5;
 const ROUTE_MAX_ACCURACY_METERS: f64 = 150.0;
-const ROUTE_LOCAL_MAX_SPEED_MPS: f64 = 35.0;
-const ROUTE_REMOTE_MAX_SPEED_MPS: f64 = 25.0;
+const ROUTE_MAX_SPEED_MPS: f64 = 35.0;
 const ROUTE_GAP_BREAK_SECONDS: u64 = 15 * 60;
 const ROUTE_SPIKE_RETURN_RADIUS_METERS: f64 = 150.0;
 const ROUTE_SPIKE_EXCURSION_METERS: f64 = 80.0;
@@ -711,11 +710,8 @@ fn should_suppress_stationary(previous: RoutePoint, point: RoutePoint) -> bool {
 }
 
 fn max_speed_mps(left: RoutePoint, right: RoutePoint) -> f64 {
-    if left.source == RoutePointSource::Local || right.source == RoutePointSource::Local {
-        ROUTE_LOCAL_MAX_SPEED_MPS
-    } else {
-        ROUTE_REMOTE_MAX_SPEED_MPS
-    }
+    let _ = (left, right);
+    ROUTE_MAX_SPEED_MPS
 }
 
 pub fn route_points_connect(left: RoutePoint, right: RoutePoint) -> bool {

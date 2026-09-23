@@ -903,6 +903,12 @@ fn application_protobuf_detail(content: &ApplicationContent) -> String {
                 lines.push(format!("Image: {}", compact_bytes(&picture.avif_data)));
             }
         }
+        Cmd::TrackHistoryBatch(batch) => {
+            lines.push(format!(
+                "Command: track history ({} samples)",
+                batch.locations.len()
+            ));
+        }
         _ => lines.push(format!("Command: {}", application_message_type(content))),
     }
     lines.join("\n")
@@ -937,6 +943,7 @@ fn application_message_type(content: &ApplicationContent) -> String {
         Some(Cmd::MoveFeature(_)) => "app/feature/move".to_owned(),
         Some(Cmd::RemoveFeatures(_)) => "app/feature/remove".to_owned(),
         Some(Cmd::UpdatePli(_)) => "app/pli/update".to_owned(),
+        Some(Cmd::TrackHistoryBatch(_)) => "app/track-history/batch".to_owned(),
         Some(Cmd::SendChatMessage(_)) => "app/chat/send".to_owned(),
         Some(Cmd::SendPicture(_)) => "app/picture/send".to_owned(),
         Some(Cmd::UpdateStream(_)) => "app/stream/update".to_owned(),
