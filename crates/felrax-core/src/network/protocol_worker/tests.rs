@@ -19,6 +19,7 @@ fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
         content: ApplicationContent::default(),
         policy: PublishPolicy {
             coalesce_key: key.map(|key| (vec![7], key.to_vec())),
+            persist_state: true,
             expires_at: 0,
             state_tombstone: false,
         },
@@ -43,6 +44,41 @@ fn coalescing_keeps_the_latest_transient_message_and_all_durable_messages() {
             .collect::<Vec<_>>(),
         vec!["2", "3", "4"]
     );
+}
+
+#[test]
+fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
+    let identity = crate::profile::Identity::generate();
+    let group = crate::group::Group::new_with_protocol(
+        7,
+        "shared",
+        &identity,
+        GroupProtocol::StaticGroupKey,
+    );
+    let content = ApplicationContent {
+        sent_at: 1,
+        sequence: 1,
+        command: None,
+    };
+    let envelope = super::protocols::encode_stateless_group_envelope(
+        &identity,
+        group.id,
+        GroupProtocol::StaticGroupKey,
+        group.shared_key(),
+        content.sequence,
+        &content,
+        &PublishPolicy {
+            coalesce_key: Some((vec![7], b"pli".to_vec())),
+            persist_state: false,
+            ..PublishPolicy::default()
+        },
+    )
+    .unwrap();
+    let Some(Body::StaticGroup(payload)) = envelope.body else {
+        panic!("expected static-group envelope");
+    };
+    assert!(payload.state_key.is_empty());
+    assert_eq!(payload.state_version, 0);
 }
 
 #[test]

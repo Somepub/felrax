@@ -141,6 +141,7 @@ open class FelraxActivity : NativeActivity() {
 
     private external fun nativeRequestRedraw()
     private external fun nativeSetRenderingActive(active: Boolean)
+    private external fun nativeResetUiState()
 
     protected open fun onNativeUiReady() = Unit
 
@@ -431,12 +432,21 @@ open class FelraxActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
-        FelraxUiLifecycle.markStopping(this)
+        val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
+        if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
+            FelraxUiLifecycle.markDetached(this)
+        } else {
+            FelraxUiLifecycle.markStopping(this)
+        }
         Log.i(TAG, "Native UI teardown starting pid=${Process.myPid()}")
         setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
-        val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
+        if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
+            NATIVE_ACTIVITY_STARTED.set(false)
+            runCatching { nativeResetUiState() }
+                .onFailure { Log.w(TAG, "Unable to reset native UI state", it) }
+        }
         if (::runtimeHost.isInitialized) {
             if (shouldRetireUiProcess && !keepRuntimeOnFinish()) {
                 Log.i(TAG, "Requesting runtime shutdown pid=${Process.myPid()}")
@@ -446,12 +456,7 @@ open class FelraxActivity : NativeActivity() {
             runtimeHost.close()
         }
         if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
-            embeddedRuntime?.close()
             embeddedRuntime = null
-            FelraxRuntime.stop()
-            if (terminateUiProcessOnFinish()) {
-                redrawHandler.postDelayed({ Process.killProcess(Process.myPid()) }, 150L)
-            }
         }
         if (shouldRetireUiProcess) {
             Log.i(TAG, "Retiring native UI process after activity removal")
@@ -578,9 +583,7 @@ open class FelraxActivity : NativeActivity() {
     protected open fun createTransport(serverUrl: String): FelraxTransport =
         FelraxRestTransport(serverUrl)
 
-    protected open fun keepRuntimeOnFinish(): Boolean = false
-
-    protected open fun terminateUiProcessOnFinish(): Boolean = false
+    protected open fun keepRuntimeOnFinish(): Boolean = true
 
     private fun attachRuntimeLease() {
         runtimeHost.bind(

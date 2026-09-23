@@ -97,6 +97,14 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingA
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeResetUiState(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+) {
+    reset_android_state(false);
+}
+
 pub struct EguiImeHandler {
     egui_ctx: eframe::egui::Context,
 }

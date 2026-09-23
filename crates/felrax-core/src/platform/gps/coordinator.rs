@@ -192,10 +192,9 @@ impl LocationCoordinator {
         }
         match self.active {
             Some(ProviderChannel::Satellite) => {
-                if !self.satellite_signal
-                    && now.duration_since(self.satellite_signal_since) >= self.satellite_timeout
-                    && self.network_available
-                {
+                let fix_reference = self.last_fix.unwrap_or(self.active_since);
+                let fix_stale = now.duration_since(fix_reference) >= self.satellite_timeout;
+                if fix_stale && self.network_available {
                     self.retry_satellite_at = now + SATELLITE_RETRY_INTERVAL;
                     return self.select_at(Some(ProviderChannel::Network), now);
                 }

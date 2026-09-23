@@ -229,7 +229,8 @@ impl GroupApplicationReceiver for MapController {
             }
 
             Some(Cmd::UpdatePli(update)) => {
-                if self_sender {
+                let own_uid = self.profile.read().identity.uid.clone();
+                if self_sender || sender_uid == own_uid {
                     log::trace!(
                         "Ignoring self-originated PLI message={}",
                         short_binary_id(&env.transport_uid)
@@ -410,7 +411,6 @@ impl GroupApplicationReceiver for MapController {
                     }),
                 )?;
 
-                let own_uid = self.profile.read().identity.uid.clone();
                 let pli_uid = location.uid.clone();
                 let info = MapObjectInfo::pli(
                     location,

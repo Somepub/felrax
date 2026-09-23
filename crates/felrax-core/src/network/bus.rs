@@ -173,11 +173,23 @@ struct QueuedEnvelope {
     tracking: Option<(PublishObserver, GroupId)>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PublishPolicy {
     pub coalesce_key: Option<(Vec<u8>, Vec<u8>)>,
+    pub persist_state: bool,
     pub expires_at: u64,
     pub state_tombstone: bool,
+}
+
+impl Default for PublishPolicy {
+    fn default() -> Self {
+        Self {
+            coalesce_key: None,
+            persist_state: true,
+            expires_at: 0,
+            state_tombstone: false,
+        }
+    }
 }
 
 impl NetworkBus {
@@ -267,7 +279,7 @@ impl NetworkBus {
             }
         };
 
-        if source == NetworkIngressSource::History {
+        if source.is_history() {
             if let Some(server_id) = server_id {
                 self.remember_server_envelope(&env.transport_uid, server_id);
             }
@@ -1056,6 +1068,7 @@ mod tests {
         let bus = NetworkBus::new();
         let policy = PublishPolicy {
             coalesce_key: Some((encode_group_id(42), b"pli".to_vec())),
+            persist_state: true,
             expires_at: now_ts().seconds.max(0) as u64 + 60,
             state_tombstone: false,
         };
@@ -1071,6 +1084,7 @@ mod tests {
 
         let expired = PublishPolicy {
             coalesce_key: None,
+            persist_state: true,
             expires_at: 1,
             state_tombstone: false,
         };
@@ -1088,6 +1102,7 @@ mod tests {
         let observer = PublishObserver::new("operation-2", "object-2", updates_tx);
         let expired = PublishPolicy {
             coalesce_key: None,
+            persist_state: true,
             expires_at: 1,
             state_tombstone: false,
         };

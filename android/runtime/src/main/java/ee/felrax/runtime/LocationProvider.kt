@@ -43,13 +43,17 @@ object LocationProvider : LocationListenerCompat {
     private var dutyCycled = false
     private var activeProviderCode = 0
     private var lastFixElapsedMs = 0L
+    private var lastAcceptedLocation: Location? = null
     private var nextSingleFixAtElapsedMs = 0L
     private var requestStartElapsedNs = 0L
     private var sensorManager: SensorManager? = null
     private var orientationListener: SensorEventListener? = null
+    private var orientationReliable = true
+    private var orientationDisplayRotation = Surface.ROTATION_0
     private var lastHeadingDeg = Double.NaN
     private var lastHeadingSentDeg = Double.NaN
     private var lastHeadingEmitElapsedMs = 0L
+    private var lastHeadingUpdateElapsedMs = 0L
 
     private var appContext: Context? = null
 
@@ -75,9 +79,9 @@ object LocationProvider : LocationListenerCompat {
     private const val DUTY_CYCLE_THRESHOLD_MS = 30_000L
     private const val SINGLE_FIX_TIMEOUT_MS = 30_000L
     private const val MAX_LAST_KNOWN_AGE_MS = 30_000L
-    private const val STARTUP_WARMUP_MS = 30_000L
+    private const val STARTUP_WARMUP_MS = 60_000L
     private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
-    private const val STARTUP_RETRY_INTERVAL_MS = 5_000L
+    private const val STARTUP_RETRY_INTERVAL_MS = 15_000L
     private const val CONTINUOUS_WATCHDOG_MIN_MS = 15_000L
     private const val CONTINUOUS_WATCHDOG_MAX_MS = 120_000L
     private const val FOREGROUND_LOCATION_INTERVAL_MS = 1_000L
@@ -92,6 +96,8 @@ object LocationProvider : LocationListenerCompat {
     private const val POWER_MODE_CONTINUOUS = 2
     private const val HEADING_EMIT_INTERVAL_MS = 100L
     private const val HEADING_EMIT_DELTA_DEG = 0.75
+    private const val HEADING_FILTER_ALPHA = 0.35
+    private const val HEADING_MAX_RATE_DEG_PER_SECOND = 900.0
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @JvmStatic
@@ -302,7 +308,7 @@ object LocationProvider : LocationListenerCompat {
                 }
                 nativeOnGnssStatus(
                     1,
-                    if (hasGpsFix || used > 0) 2 else 1,
+                    if (hasGpsFix) 2 else 1,
                     used,
                     status.satelliteCount,
                     locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
@@ -461,6 +467,7 @@ object LocationProvider : LocationListenerCompat {
         providerWatchdog = null
         startupWarmup = false
         lastFixElapsedMs = 0L
+        lastAcceptedLocation = null
         nextSingleFixAtElapsedMs = 0L
         requestStartElapsedNs = 0L
         resetAdaptiveCadence()
@@ -631,7 +638,7 @@ object LocationProvider : LocationListenerCompat {
         requestTimeout = timeout
         locationHandler.postDelayed(
             timeout,
-            if (startupWarmup) STARTUP_RETRY_INTERVAL_MS else SINGLE_FIX_TIMEOUT_MS,
+            SINGLE_FIX_TIMEOUT_MS,
         )
         try {
             LocationManagerCompat.getCurrentLocation(
@@ -673,12 +680,36 @@ object LocationProvider : LocationListenerCompat {
         handler?.postDelayed(request, delay)
     }
 
+    private fun isUsableLocation(location: Location): Boolean {
+        if (!location.latitude.isFinite() || !location.longitude.isFinite()) return false
+        if (!location.accuracy.isFinite() || location.accuracy < 0f) return false
+        if (location.time > 0L) {
+            val ageMs = kotlin.math.abs(System.currentTimeMillis() - location.time)
+            if (ageMs > 120_000L) return false
+        }
+        val maximumAccuracy =
+            if (location.provider == LocationManager.NETWORK_PROVIDER) 5_000f else 1_000f
+        if (location.accuracy > maximumAccuracy) return false
+        val previous = lastAcceptedLocation ?: return true
+        if (
+            location.elapsedRealtimeNanos <= 0L ||
+            previous.elapsedRealtimeNanos <= 0L ||
+            location.elapsedRealtimeNanos < previous.elapsedRealtimeNanos
+        ) return true
+        val elapsedSeconds =
+            (location.elapsedRealtimeNanos - previous.elapsedRealtimeNanos) / 1_000_000_000.0
+        if (elapsedSeconds >= 120.0) return true
+        val distance = previous.distanceTo(location).toDouble()
+        val uncertainty = maxOf(previous.accuracy, location.accuracy, 5f).toDouble() * 3.0
+        val movementBudget = 250.0 + elapsedSeconds * 100.0 + uncertainty
+        return distance <= movementBudget
+    }
+
     private fun scheduleProviderWatchdog(provider: String, generation: Long) {
         if (dutyCycled || !enabled || generation != requestGeneration) return
         providerWatchdog?.let { handler?.removeCallbacks(it) }
-        val watchdogDelay = intervalMs * 2L
-            .coerceAtLeast(CONTINUOUS_WATCHDOG_MIN_MS)
-            .coerceAtMost(CONTINUOUS_WATCHDOG_MAX_MS)
+        val watchdogDelay = (acquisitionIntervalMs() * 2L)
+            .coerceIn(CONTINUOUS_WATCHDOG_MIN_MS, CONTINUOUS_WATCHDOG_MAX_MS)
         val watchdog = Runnable {
             if (
                 generation != requestGeneration ||
@@ -752,17 +783,22 @@ object LocationProvider : LocationListenerCompat {
                 updateHeading(event)
             }
 
-            override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+            override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {
+                orientationReliable = accuracy != SensorManager.SENSOR_STATUS_UNRELIABLE
+            }
         }
-        if (!manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI, handler)) {
+        if (!manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME, handler)) {
             Log.w("ee.felrax.android", "Unable to register orientation sensor")
             return
         }
         sensorManager = manager
         orientationListener = listener
+        orientationReliable = true
+        orientationDisplayRotation = displayRotation()
         lastHeadingDeg = Double.NaN
         lastHeadingSentDeg = Double.NaN
         lastHeadingEmitElapsedMs = 0L
+        lastHeadingUpdateElapsedMs = 0L
         Log.d("ee.felrax.android", "Orientation sensor started type=${sensor.type}")
     }
 
@@ -771,18 +807,20 @@ object LocationProvider : LocationListenerCompat {
         sensorManager?.unregisterListener(listener)
         orientationListener = null
         sensorManager = null
+        orientationReliable = true
         lastHeadingDeg = Double.NaN
         lastHeadingSentDeg = Double.NaN
         lastHeadingEmitElapsedMs = 0L
+        lastHeadingUpdateElapsedMs = 0L
         Log.d("ee.felrax.android", "Orientation sensor stopped")
     }
 
     private fun updateHeading(event: SensorEvent) {
+        if (!orientationReliable || event.values.size < 3) return
         val rotation = FloatArray(9)
         SensorManager.getRotationMatrixFromVector(rotation, event.values)
         val adjusted = FloatArray(9)
-        val displayRotation = displayRotation()
-        val remapped = when (displayRotation) {
+        val remapped = when (orientationDisplayRotation) {
             Surface.ROTATION_90 ->
                 SensorManager.remapCoordinateSystem(
                     rotation,
@@ -813,13 +851,18 @@ object LocationProvider : LocationListenerCompat {
         val orientation = FloatArray(3)
         SensorManager.getOrientation(adjusted, orientation)
         val rawHeading = normalizeHeading(Math.toDegrees(orientation[0].toDouble()))
+        if (!rawHeading.isFinite()) return
+        val now = SystemClock.elapsedRealtime()
         val smoothedHeading = if (lastHeadingDeg.isNaN()) {
             rawHeading
         } else {
             val delta = ((rawHeading - lastHeadingDeg + 540.0) % 360.0) - 180.0
-            normalizeHeading(lastHeadingDeg + delta * 0.2)
+            val elapsedMs = (now - lastHeadingUpdateElapsedMs).coerceIn(1L, 250L)
+            val maxStep = (HEADING_MAX_RATE_DEG_PER_SECOND * elapsedMs / 1000.0)
+                .coerceIn(8.0, 45.0)
+            normalizeHeading(lastHeadingDeg + delta.coerceIn(-maxStep, maxStep) * HEADING_FILTER_ALPHA)
         }
-        val now = SystemClock.elapsedRealtime()
+        lastHeadingUpdateElapsedMs = now
         val delta = if (lastHeadingSentDeg.isNaN()) {
             Double.MAX_VALUE
         } else {
@@ -888,6 +931,7 @@ object LocationProvider : LocationListenerCompat {
         handleLocation(location, allowBeforeRequest = false)
     }
 
+    @Synchronized
     private fun handleLocation(location: Location, allowBeforeRequest: Boolean) {
         val provider = location.provider ?: return
         val gpsFix = provider == LocationManager.GPS_PROVIDER
@@ -909,6 +953,26 @@ object LocationProvider : LocationListenerCompat {
                 return
             }
         }
+        if (!isUsableLocation(location)) {
+            Log.w(
+                "ee.felrax.android",
+                "Ignoring poor or implausible $provider location accuracy=${location.accuracy}"
+            )
+            if (dutyCycled) {
+                requestTimeout?.let { handler?.removeCallbacks(it) }
+                requestTimeout = null
+                scheduleNextSingleFix(provider, requestGeneration)
+            }
+            nativeOnGnssStatus(
+                providerCode(provider),
+                1,
+                0,
+                0,
+                locationManager?.isProviderEnabled(provider) == true,
+            )
+            return
+        }
+        lastAcceptedLocation = Location(location)
         if (dutyCycled) {
             requestTimeout?.let { handler?.removeCallbacks(it) }
             requestTimeout = null
@@ -936,9 +1000,13 @@ object LocationProvider : LocationListenerCompat {
             location.latitude,
             location.longitude,
             location.accuracy.toDouble(),
-            location.altitude,
-            location.speed.toDouble(),
-            if (location.hasBearing()) location.bearing.toDouble() else -1.0,
+            if (location.hasAltitude()) location.altitude else Double.NaN,
+            if (location.hasSpeed()) location.speed.toDouble() else -1.0,
+            if (orientationListener == null && location.hasBearing()) {
+                location.bearing.toDouble()
+            } else {
+                -1.0
+            },
             if (gpsFix) 1 else 2,
             location.time / 1000L,
             location.elapsedRealtimeNanos
