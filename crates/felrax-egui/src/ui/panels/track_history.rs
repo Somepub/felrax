@@ -5,8 +5,8 @@ use crate::ui::{
     state::{Panel, UiStateHandle},
 };
 use eframe::egui::{
-    Align, Color32, Layout, ProgressBar, RichText, ScrollArea, Sense, Spinner, Stroke, Ui, pos2,
-    vec2,
+    Align, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, Order, ProgressBar, RichText,
+    ScrollArea, Sense, Spinner, Stroke, Ui, pos2, vec2,
 };
 use felrax_core::{
     map::{
@@ -236,6 +236,14 @@ impl TrackHistoryPanel {
             );
         }
         paint_segment_endpoints(&painter, &simplified_points);
+        paint_map_time_legend(
+            ui,
+            map_rect,
+            self.time_filter,
+            color_start,
+            color_end,
+            cursor,
+        );
     }
 
     fn apply_playback_marker(&mut self, uid: &str, point: RoutePoint) -> bool {
@@ -437,7 +445,7 @@ impl TrackHistoryPanel {
                         );
                     });
                 });
-                show_time_legend(ui, theme);
+                show_time_legend(ui, theme, start, end, Some(cursor));
             });
     }
 
@@ -732,20 +740,120 @@ fn paint_segment_endpoints(
     }
 }
 
-fn show_time_legend(ui: &mut Ui, theme: UiTheme) {
+fn show_time_legend(ui: &mut Ui, theme: UiTheme, start: u64, end: u64, cursor: Option<u64>) {
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Route age")
+                    .size(FS)
+                    .strong()
+                    .color(theme.text),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "{} window",
+                    format_duration(end.saturating_sub(start))
+                ))
+                .size(FS)
+                .color(theme.text_muted),
+            );
+        });
+        show_time_band_row(ui, theme, start, end, cursor, true);
+    });
+}
+
+fn paint_map_time_legend(
+    ui: &mut Ui,
+    map_rect: eframe::egui::Rect,
+    filter: RouteTimeFilter,
+    start: u64,
+    end: u64,
+    cursor: Option<u64>,
+) {
+    let theme = UiTheme::tactical_dark();
+    let width = 196.0;
+    let height = 67.0;
+    let x = (map_rect.right() - width - 12.0).max(map_rect.left() + 8.0);
+    let y = (map_rect.top() + 70.0).min(map_rect.bottom() - height - 8.0);
+    Area::new(Id::new("route_map_time_legend"))
+        .order(Order::Foreground)
+        .fixed_pos(pos2(x, y))
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            Frame::new()
+                .fill(theme.info_overlay_bg)
+                .stroke(Stroke::new(1.0, theme.toolbar_border))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(9, 7))
+                .show(ui, |ui| {
+                    ui.set_min_width(width - 18.0);
+                    ui.set_max_width(width - 18.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Route time")
+                                .size(FS)
+                                .strong()
+                                .color(theme.text),
+                        );
+                        ui.label(
+                            RichText::new(filter.label())
+                                .size(FS)
+                                .color(theme.text_muted),
+                        );
+                    });
+                    show_time_band_row(ui, theme, start, end, cursor, false);
+                });
+        });
+}
+
+fn show_time_band_row(
+    ui: &mut Ui,
+    theme: UiTheme,
+    start: u64,
+    end: u64,
+    cursor: Option<u64>,
+    compact: bool,
+) {
+    let height = if compact { 16.0 } else { 15.0 };
     ui.horizontal(|ui| {
         ui.label(RichText::new("Older").size(FS).color(theme.text_muted));
-        for index in 0..5 {
-            ui.colored_label(
-                with_alpha(
-                    time_band_color(index as u64, 0, 4, RouteTimeFilter::All),
-                    220,
-                ),
-                "━",
-            );
-        }
-        ui.label(RichText::new("Newer").size(FS).color(theme.text_muted));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new("Newer").size(FS).color(theme.text_muted));
+        });
     });
+    let width = ui.available_width().max(48.0);
+    let swatch_width = width / 5.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter();
+    for index in 0..5 {
+        let left = rect.left() + swatch_width * index as f32;
+        let right = if index == 4 {
+            rect.right()
+        } else {
+            left + swatch_width
+        };
+        let color_start = start + (end.saturating_sub(start) * index as u64 / 5);
+        painter.rect_filled(
+            eframe::egui::Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom())),
+            if compact { 2.0 } else { 3.0 },
+            with_alpha(
+                time_band_color(color_start, start, end, RouteTimeFilter::All),
+                220,
+            ),
+        );
+    }
+    if let Some(cursor) = cursor {
+        let fraction =
+            cursor.saturating_sub(start) as f32 / end.saturating_sub(start).max(1) as f32;
+        let marker_x = rect.left() + rect.width() * fraction.clamp(0.0, 1.0);
+        painter.line_segment(
+            [
+                pos2(marker_x, rect.top() - 2.0),
+                pos2(marker_x, rect.bottom() + 2.0),
+            ],
+            Stroke::new(1.5, theme.text),
+        );
+    }
 }
 
 fn decimate(points: &[RoutePoint], max_points: usize) -> Vec<RoutePoint> {

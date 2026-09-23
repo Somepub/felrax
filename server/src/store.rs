@@ -587,4 +587,17 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn unregistered_access_does_not_receive_groupless_application_data() {
+        let mut store = MessageStore::open(Path::new(":memory:")).unwrap();
+        let mut envelope = state_envelope(1, b"groupless", 0, 0);
+        envelope.group_id.clear();
+        assert!(store.add(&envelope, 1).unwrap());
+        let page = store
+            .fetch_authorized(FetchRequest::default(), &SubscriptionAccess::default())
+            .unwrap();
+        assert_eq!(page.message_count, 0);
+        assert!(page.items.is_empty());
+    }
 }

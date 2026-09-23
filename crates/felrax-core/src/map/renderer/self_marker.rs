@@ -64,13 +64,23 @@ impl SelfMarkerRenderer {
         true
     }
 
-    pub fn update_position(&mut self, lat: f64, lon: f64, heading_rad: f64) -> bool {
+    pub fn update_position(
+        &mut self,
+        _map: &GalileoMap,
+        lat: f64,
+        lon: f64,
+        heading_rad: Option<f64>,
+    ) -> bool {
         let Some(layer) = &self.layer else {
             return false;
         };
 
-        self.heading_idx
-            .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
+        let heading_changed = heading_rad
+            .filter(|value| value.is_finite())
+            .map(heading_rad_to_idx)
+            .is_some_and(|heading_idx| {
+                self.heading_idx.swap(heading_idx, Ordering::Relaxed) != heading_idx
+            });
 
         let geom = self
             .playback_position
@@ -81,11 +91,20 @@ impl SelfMarkerRenderer {
 
         match self.feature_id {
             Some(id) => {
-                if let Some(feature) = layer.features_mut().get_mut(id) {
-                    feature.geom = geom;
+                let position_changed = {
+                    let Some(feature) = layer.features_mut().get_mut(id) else {
+                        return false;
+                    };
+                    let changed = feature.geom != geom;
+                    feature.geom = geom.clone();
+                    changed
+                };
+
+                if position_changed || heading_changed {
+                    layer.update_feature(id);
                 }
 
-                layer.update_feature(id);
+                position_changed || heading_changed
             }
 
             None => {
@@ -93,10 +112,9 @@ impl SelfMarkerRenderer {
 
                 layer.update_feature(id);
                 self.feature_id = Some(id);
+                true
             }
         }
-
-        true
     }
 
     pub fn invalidate(&mut self) -> bool {

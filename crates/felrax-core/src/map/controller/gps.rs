@@ -50,6 +50,18 @@ impl GpsReceiver for MapController {
             self.map_state.read().set_manual_location_mode(false);
         }
 
+        let mut gps = gps;
+        if gps.origin == GpsOrigin::Device && gps.heading_deg.is_none() {
+            gps.heading_deg = self
+                .map_state
+                .read()
+                .current_gps
+                .read()
+                .as_ref()
+                .filter(|current| current.origin == GpsOrigin::Device)
+                .and_then(|current| current.heading_deg);
+        }
+
         self.map_state.read().set_current_gps_cached(false);
         self.last_known_location.record(&gps);
         self.map_state.read().location_report.write().last_fix_at = Some(gps.timestamp);

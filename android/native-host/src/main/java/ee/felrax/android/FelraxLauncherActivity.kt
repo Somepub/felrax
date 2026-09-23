@@ -52,6 +52,28 @@ class FelraxLauncherActivity : Activity() {
             return
         }
 
+        if (
+            uiProcessPid != null &&
+            lifecycle?.pid == uiProcessPid &&
+            lifecycle.phase == FelraxUiLifecycle.Phase.DETACHED
+        ) {
+            Log.i(TAG, "Reattaching Felrax UI to the retained runtime process")
+            try {
+                startActivity(
+                    Intent(this, FelraxActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
+                )
+            } catch (error: Throwable) {
+                Log.e(TAG, "Unable to reattach Felrax UI", error)
+            } finally {
+                finish()
+            }
+            return
+        }
+
         if (!FelraxUiLifecycle.beginRelaunch()) {
             Log.i(TAG, "Native UI launch is already in progress")
             finish()

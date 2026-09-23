@@ -130,8 +130,8 @@ where
             let mut scanned = 0;
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
-            let total = high_watermark.saturating_sub(cache.cursor);
             let server_total = first.message_count;
+            let total = server_total;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -184,6 +184,7 @@ where
     let mut scanned = 0;
     let mut store_id = String::new();
     let mut high_watermark = 0;
+    let mut server_total = 0;
     let mut discovery_snapshot = DiscoverySnapshot::default();
     let mut history_discovery = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
@@ -192,9 +193,10 @@ where
         if store_id.is_empty() {
             store_id = page.store_id.clone();
             high_watermark = page.high_watermark;
+            server_total = page.message_count;
         }
         scanned += page.items.len();
-        on_progress(scanned, high_watermark);
+        on_progress(scanned, server_total);
         for envelope in history_replay(&page) {
             if is_discovery(&envelope) {
                 discovery_snapshot.push(envelope.clone());
@@ -228,7 +230,8 @@ where
             discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
         },
         scanned,
-        total: high_watermark,
+        total: server_total,
+        server_total,
     })
 }
 
@@ -256,8 +259,8 @@ where
             let mut scanned = 0;
             let mut after = cache.cursor;
             let high_watermark = first.high_watermark;
-            let total = high_watermark.saturating_sub(cache.cursor);
             let server_total = first.message_count;
+            let total = server_total;
             let mut page = first;
             loop {
                 scanned += page.items.len();
@@ -323,7 +326,7 @@ where
             server_total = page.message_count;
         }
         scanned += page.items.len();
-        on_progress(scanned, high_watermark);
+        on_progress(scanned, server_total);
         let mut batch = Vec::new();
         for envelope in history_replay(&page) {
             if is_discovery(&envelope) {
@@ -357,7 +360,7 @@ where
                     discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
                 },
                 scanned,
-                total: high_watermark,
+                total: server_total,
                 server_total,
             });
         }

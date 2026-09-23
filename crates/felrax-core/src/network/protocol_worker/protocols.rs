@@ -46,8 +46,9 @@ impl StatelessProtocolHandler for SharedKeyHandler {
     ) -> anyhow::Result<Envelope> {
         let key = shared_key.ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
         let state_key = policy
-            .coalesce_key
-            .as_ref()
+            .persist_state
+            .then(|| policy.coalesce_key.as_ref())
+            .flatten()
             .map(|(_, label)| key.state_key(group_id, label))
             .transpose()?;
         let payload = key.encrypt_signed_with_state(
@@ -102,13 +103,17 @@ impl StatelessProtocolHandler for TransportHandler {
         content: &ApplicationContent,
         policy: &PublishPolicy,
     ) -> anyhow::Result<Envelope> {
-        let state_key = policy.coalesce_key.as_ref().map(|(_, label)| {
-            let mut hash = Sha256::new();
-            hash.update(b"felrax-transport-state-key-v1");
-            hash.update(group_id.to_be_bytes());
-            hash.update(label);
-            hash.finalize().to_vec()
-        });
+        let state_key = policy
+            .persist_state
+            .then(|| policy.coalesce_key.as_ref())
+            .flatten()
+            .map(|(_, label)| {
+                let mut hash = Sha256::new();
+                hash.update(b"felrax-transport-state-key-v1");
+                hash.update(group_id.to_be_bytes());
+                hash.update(label);
+                hash.finalize().to_vec()
+            });
         Ok(EnvelopeBuilder::transport(
             group_id,
             TransportPayload {

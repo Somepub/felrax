@@ -204,19 +204,7 @@ async fn start_server(
         }
     };
     runtime.host_available();
-    let route_checkpoint_key = format!("{}:route-history", server.id);
-    let route_cache = replay_cache_enabled
-        .then(|| {
-            checkpoint_store
-                .as_ref()
-                .and_then(|store| store.load(&route_checkpoint_key))
-                .and_then(|bytes| ReplayCache::decode(bytes.as_slice()).ok())
-        })
-        .flatten();
     let route_sink = sink.clone();
-    let route_checkpoint_store = replay_cache_enabled
-        .then(|| checkpoint_store.clone())
-        .flatten();
     let route_server_id = server.id.clone();
     let route_network = network.clone();
     let route_history_task = tokio::spawn(async move {
@@ -232,7 +220,7 @@ async fn start_server(
         let progress_server_id = route_server_id.clone();
         let result = felrax_network_engine::transport::sync_history_streaming_with_config(
             &route_config,
-            route_cache,
+            None,
             move |scanned, total| {
                 progress_network.report_route_history_progress(scanned, total);
                 log::debug!(
@@ -261,14 +249,25 @@ async fn start_server(
         route_network.route_history_worker_finished();
         match result {
             Ok(sync) => {
-                if let Some(store) = route_checkpoint_store {
-                    store.save(route_checkpoint_key, sync.cache.encode_to_vec());
-                }
+                route_network.update_server_replay(
+                    route_server_id.clone(),
+                    crate::network::bus::ServerReplayDiagnostics {
+                        scanned: sync.scanned as u64,
+                        total: sync.total,
+                        server_total: sync.server_total,
+                        cursor: sync.cache.cursor,
+                        cached_delivered: sync.cached_delivered,
+                        replay_delivered: sync.replay_delivered,
+                        filtered: 0,
+                        decrypt_failed: 0,
+                    },
+                );
                 log::info!(
-                    "Felrax route history backfill complete id={} scanned={} cursor={}",
+                    "Felrax route history backfill complete id={} scanned={} cursor={} server_total={}",
                     route_server_id,
                     sync.scanned,
-                    sync.cache.cursor
+                    sync.cache.cursor,
+                    sync.server_total,
                 );
             }
             Err(error) => log::warn!(
