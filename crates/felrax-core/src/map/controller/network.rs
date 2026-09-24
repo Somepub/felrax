@@ -7,7 +7,7 @@ use crate::{
     },
     group::GroupId,
         map::{
-        MapError, MapObjectInfo, MapObjectPayload, RoutePointSource,
+        MapError, MapObjectInfo, MapObjectPayload,
         controller::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,
             FeatureReceiver as _, MapController,
@@ -284,19 +284,6 @@ impl GroupApplicationReceiver for MapController {
                     );
                     return Ok(ControllerResult::unchanged());
                 }
-                self.map_state.read().record_route(&PliLocationUpdate {
-                    uid: location.uid.clone(),
-                    callsign: location.callsign.clone(),
-                    lat: pos.lat,
-                    lon: pos.lon,
-                    ts: location.ts,
-                    received_at: now,
-                    accuracy: location.accuracy_m,
-                    speed_mps: location.speed_mps,
-                    provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
-                    elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
-                        .then_some(location.elapsed_realtime_ns),
-                });
                 if self.object_is_newer(&location.uid, location.ts) {
                     let group_added = self
                         .map_state
@@ -429,69 +416,7 @@ impl GroupApplicationReceiver for MapController {
                 })
             }
 
-            Some(Cmd::TrackHistoryBatch(batch)) => {
-                let own_uid = self.profile.read().identity.uid.clone();
-                if self_sender || sender_uid == own_uid {
-                    return Ok(ControllerResult::unchanged());
-                }
-                let source = match application.source {
-                    crate::network::monitor::NetworkIngressSource::History
-                    | crate::network::monitor::NetworkIngressSource::RouteHistory => {
-                        RoutePointSource::History
-                    }
-                    crate::network::monitor::NetworkIngressSource::Cache => {
-                        RoutePointSource::Cache
-                    }
-                    _ => RoutePointSource::Live,
-                };
-                let received_at = now_ts().seconds.max(0) as u64;
-                let mut accepted = 0;
-                for location in batch.locations {
-                    let lat = location.latitude_e7 as f64 / 10_000_000.0;
-                    let lon = location.longitude_e7 as f64 / 10_000_000.0;
-                    if !lat.is_finite()
-                        || !lon.is_finite()
-                        || !(-90.0..=90.0).contains(&lat)
-                        || !(-180.0..=180.0).contains(&lon)
-                        || location.ts == 0
-                    {
-                        continue;
-                    }
-                    self.map_state.read().record_route_with_source(
-                        &PliLocationUpdate {
-                            uid: sender_uid.clone(),
-                            callsign: if location.callsign.is_empty() {
-                                sender_uid.chars().take(10).collect()
-                            } else {
-                                location.callsign
-                            },
-                            lat,
-                            lon,
-                            ts: location.ts,
-                            received_at,
-                            accuracy: location.accuracy_m,
-                            speed_mps: location.speed_mps,
-                            provider: (!location.provider.is_empty())
-                                .then_some(location.provider),
-                            elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
-                                .then_some(location.elapsed_realtime_ns),
-                        },
-                        source,
-                    );
-                    accepted += 1;
-                }
-                log::debug!(
-                    "Network route history batch accepted source={} sender={} samples={} group=\"{}\"",
-                    application.source.wire_name(),
-                    short_id(&sender_uid),
-                    accepted,
-                    group_name
-                );
-                Ok(ControllerResult {
-                    map_changed: false,
-                    ui_changed: accepted > 0,
-                })
-            }
+            Some(Cmd::TrackHistoryBatch(_)) => Ok(ControllerResult::unchanged()),
 
             Some(Cmd::SendChatMessage(cmd)) => {
                 let message = cmd.message.ok_or(EnvelopeError::InvalidCommand)?;

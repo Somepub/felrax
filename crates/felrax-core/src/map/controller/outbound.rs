@@ -1,6 +1,21 @@
 use super::*;
 
 impl MapController {
+    pub(crate) fn route_history_upload_due(&self) -> bool {
+        if self.profile_store.is_hosted_view() {
+            return false;
+        }
+        let now = web_time::Instant::now();
+        let interval_elapsed = self
+            .last_route_history_batch_at
+            .is_none_or(|last| now.duration_since(last) >= ROUTE_HISTORY_BATCH_INTERVAL);
+        interval_elapsed
+            && (self.route_history_upload_dirty
+                || self
+                    .last_route_history_probe_at
+                    .is_none_or(|last| now.duration_since(last) >= ROUTE_HISTORY_PROBE_INTERVAL))
+    }
+
     pub(crate) fn send_tak(&self, cot: Option<String>) {
         let Some(cot) = cot else {
             return;
@@ -269,32 +284,23 @@ impl MapController {
         if self.profile_store.is_hosted_view() {
             return;
         }
-        let sample = EnvelopeBuilder::pli_location_for_history(
-            &self.profile.read().identity,
-            gps,
-        );
-        if self.pending_route_history.back().is_some_and(|previous| {
-            previous.ts == sample.ts
-                && previous.latitude_e7 == sample.latitude_e7
-                && previous.longitude_e7 == sample.longitude_e7
-        }) {
-            return;
-        }
-        if self.pending_route_history.len() >= ROUTE_HISTORY_PENDING_LIMIT {
-            self.pending_route_history.pop_front();
-        }
-        self.pending_route_history.push_back(sample);
+        let _ = gps;
+        self.route_history_upload_dirty = true;
     }
 
     pub(crate) fn flush_pending_route_history(&mut self) -> usize {
-        if self.pending_route_history.is_empty() {
+        if self.profile_store.is_hosted_view() {
             return 0;
         }
-        let now = now_ts().seconds.max(0) as u64;
-        let interval_elapsed = self
-            .last_route_history_batch_at
-            .is_none_or(|last| now.saturating_sub(last) >= ROUTE_HISTORY_BATCH_INTERVAL_SECS);
-        if self.pending_route_history.len() < ROUTE_HISTORY_BATCH_SIZE && !interval_elapsed {
+        let now = web_time::Instant::now();
+        if !self.route_history_upload_due() {
+            return 0;
+        }
+        if !self.route_history_upload_dirty
+            && self
+                .last_route_history_probe_at
+                .is_some_and(|last| now.duration_since(last) < ROUTE_HISTORY_PROBE_INTERVAL)
+        {
             return 0;
         }
         let groups = self
@@ -306,21 +312,61 @@ impl MapController {
             .map(|group| group.id)
             .collect::<Vec<_>>();
         if groups.is_empty() {
+            self.route_history_upload_dirty = false;
+            self.last_route_history_probe_at = Some(now);
             return 0;
         }
-        let count = self.pending_route_history.len().min(ROUTE_HISTORY_BATCH_SIZE);
-        let samples = self
-            .pending_route_history
-            .iter()
-            .take(count)
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut samples_by_group = BTreeMap::new();
+        {
+            let state = self.map_state.read();
+            let routes = state.routes.read();
+            for group in &groups {
+                let watermark = routes.upload_watermark(*group);
+                let mut samples = routes
+                    .tracks()
+                    .flat_map(|track| {
+                        track
+                            .raw_points()
+                            .iter()
+                            .filter(|point| {
+                                point.source == crate::map::RoutePointSource::Local
+                                    && point.timestamp > watermark
+                            })
+                            .map(|point| PliUpdate {
+                                latitude_e7: builder::coordinate_e7(point.latitude),
+                                longitude_e7: builder::coordinate_e7(point.longitude),
+                                ts: point.timestamp,
+                                callsign: track.callsign.clone(),
+                                accuracy_m: point.accuracy,
+                                speed_mps: point.speed_mps,
+                                provider: point.provider.label().to_owned(),
+                                elapsed_realtime_ns: point.elapsed_realtime_ns.unwrap_or_default(),
+                            })
+                    })
+                    .collect::<Vec<_>>();
+                samples.sort_by_key(|sample| sample.ts);
+                samples.truncate(ROUTE_HISTORY_BATCH_SIZE);
+                if !samples.is_empty() {
+                    samples_by_group.insert(*group, samples);
+                }
+            }
+        }
+        if samples_by_group.is_empty() {
+            self.route_history_upload_dirty = false;
+            self.last_route_history_probe_at = Some(now);
+            return 0;
+        }
+        let destination_groups = samples_by_group.keys().copied().collect::<Vec<_>>();
+        let samples_for_send = samples_by_group.clone();
         let (_, queued) = self.broadcast_to_tracked_status_kind(
-            &groups,
+            &destination_groups,
             None,
             false,
             move |identity, group, sequence| {
-                let mut samples = samples.clone();
+                let mut samples = samples_for_send
+                    .get(&group)
+                    .cloned()
+                    .unwrap_or_default();
                 for sample in &mut samples {
                     if sample.callsign.is_empty() {
                         sample.callsign.clone_from(&identity.callsign);
@@ -337,16 +383,26 @@ impl MapController {
         if !queued {
             return 0;
         }
-        for _ in 0..count {
-            self.pending_route_history.pop_front();
+        let mut sent = 0;
+        {
+            let state = self.map_state.read();
+            let mut routes = state.routes.write();
+            for (group, samples) in &samples_by_group {
+                if let Some(last) = samples.last() {
+                    routes.set_upload_watermark(*group, last.ts);
+                    sent += samples.len();
+                }
+            }
         }
+        self.map_state.read().route_history.queue();
+        self.route_history_upload_dirty = true;
         self.last_route_history_batch_at = Some(now);
         log::debug!(
             "Queued route history batch samples={} groups={}",
-            count,
-            groups.len()
+            sent,
+            samples_by_group.len()
         );
-        count
+        sent
     }
 
     pub fn pli_send_due(&self) -> bool {

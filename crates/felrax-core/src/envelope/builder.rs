@@ -181,15 +181,6 @@ impl EnvelopeBuilder {
         }
     }
 
-    pub(crate) fn pli_location_for_history(
-        identity: &Identity,
-        location: &GpsLocation,
-    ) -> PliUpdate {
-        let mut update = Self::pli_location(location);
-        update.callsign = identity.callsign.clone();
-        update
-    }
-
     pub fn pli_command(
         identity: &Identity,
         group: GroupId,

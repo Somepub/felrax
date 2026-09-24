@@ -22,6 +22,7 @@ use std::{
 };
 
 const INBOUND_CAPACITY: usize = 4_096;
+const CONTROL_INBOUND_CAPACITY: usize = 512;
 const TRANSPORT_CAPACITY: usize = 4_096;
 const OUTBOX_CAPACITY: usize = 4_096;
 const INBOUND_DEDUP_CAPACITY: usize = 65_536;
@@ -123,12 +124,13 @@ pub struct NetworkBus {
 }
 
 struct Inner {
+    tx_control_inbound: Sender<InboundEnvelope>,
+    rx_control_inbound: Receiver<InboundEnvelope>,
     tx_inbound: Sender<InboundEnvelope>,
     rx_inbound: Receiver<InboundEnvelope>,
     transports: Mutex<TransportState>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
-    replay_draining: AtomicBool,
     route_history_requested: AtomicBool,
     route_history_workers: AtomicUsize,
     route_history_status: RwLock<RouteHistoryStatus>,
@@ -197,15 +199,18 @@ impl Default for PublishPolicy {
 
 impl NetworkBus {
     pub fn new() -> Self {
+        let (tx_control_inbound, rx_control_inbound) =
+            bounded::<InboundEnvelope>(CONTROL_INBOUND_CAPACITY);
         let (tx_inbound, rx_inbound) = bounded::<InboundEnvelope>(INBOUND_CAPACITY);
         Self {
             inner: Arc::new(Inner {
+                tx_control_inbound,
+                rx_control_inbound,
                 tx_inbound,
                 rx_inbound,
                 transports: Mutex::new(TransportState::default()),
                 on_wake: RwLock::new(None),
                 replay_status: RwLock::new(ReplayStatus::default()),
-                replay_draining: AtomicBool::new(false),
                 route_history_requested: AtomicBool::new(false),
                 route_history_workers: AtomicUsize::new(0),
                 route_history_status: RwLock::new(RouteHistoryStatus::default()),
@@ -250,6 +255,47 @@ impl NetworkBus {
             })),
         })
         .unwrap_or_default()
+    }
+
+    fn queue_control_inbound(&self, env: Envelope, source: NetworkIngressSource) -> bool {
+        let message_id = short_binary_id(&env.transport_uid);
+        let transport_uid = env.transport_uid.clone();
+        let inbound = InboundEnvelope { envelope: env, source };
+        let queued = if matches!(inbound.source, NetworkIngressSource::History) {
+            self.inner
+                .tx_control_inbound
+                .send_timeout(inbound, std::time::Duration::from_secs(30))
+                .map_err(|error| match error {
+                    crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
+                    crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
+                })
+        } else {
+            self.inner
+                .tx_control_inbound
+                .try_send(inbound)
+                .map_err(|error| match error {
+                    TrySendError::Full(_) => "full",
+                    TrySendError::Disconnected(_) => "disconnected",
+                })
+        };
+        match queued {
+            Ok(()) => {
+                self.wake();
+                true
+            }
+            Err(error) => {
+                self.inner
+                    .monitor
+                    .mark_discarded(&transport_uid, "control-queue-full");
+                log::warn!(
+                    "Unable to queue control message={} reason={}",
+                    message_id,
+                    error
+                );
+                self.forget_inbound_id(&transport_uid);
+                false
+            }
+        }
     }
 
     pub fn receive_bytes(&self, bytes: &[u8], source: NetworkIngressSource) -> Vec<u8> {
@@ -342,6 +388,8 @@ impl NetworkBus {
             }
             Some(envelope::Body::ReplayStatus(status)) => {
                 self.apply_replay_status(status);
+                let queued = self.queue_control_inbound(env.clone(), source);
+                return self.encode_ack(&env.transport_uid, queued);
             }
             Some(envelope::Body::Discovery(payload)) => {
                 if let Err(error) = receive_discovery_packet(&payload.packet) {
@@ -357,24 +405,8 @@ impl NetworkBus {
                     return self.encode_ack(&env.transport_uid, false);
                 }
 
-                if let Err(error) = self.inner.tx_inbound.try_send(InboundEnvelope {
-                    envelope: env.clone(),
-                    source,
-                }) {
-                    self.inner
-                        .monitor
-                        .mark_discarded(&env.transport_uid, "inbound-queue-full");
-                    log::warn!(
-                        "Unable to queue inbound discovery message={} reason={}",
-                        short_binary_id(&env.transport_uid),
-                        queue_error_name(&error)
-                    );
-                    self.forget_inbound_id(&env.transport_uid);
-                    return self.encode_ack(&env.transport_uid, false);
-                }
-
-                self.wake();
-                return self.encode_ack(&env.transport_uid, true);
+                let queued = self.queue_control_inbound(env.clone(), source);
+                return self.encode_ack(&env.transport_uid, queued);
             }
             _ => {
                 log::error!("Invalid envelope body: {:?}", env.body);
@@ -389,7 +421,7 @@ impl NetworkBus {
             match self
                 .inner
                 .tx_inbound
-                .send_timeout(inbound, std::time::Duration::from_secs(5))
+                .send_timeout(inbound, std::time::Duration::from_secs(30))
             {
                 Ok(()) => {
                     self.wake();
@@ -402,6 +434,37 @@ impl NetworkBus {
                     self.forget_inbound_id(&env.transport_uid);
                     log::warn!(
                         "Failed to queue route history message={} reason={}",
+                        short_binary_id(&env.transport_uid),
+                        match error {
+                            crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
+                            crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
+                        }
+                    );
+                    return self.encode_ack(&env.transport_uid, false);
+                }
+            }
+        }
+        if matches!(source, NetworkIngressSource::History) {
+            let inbound = InboundEnvelope {
+                envelope: env.clone(),
+                source,
+            };
+            match self
+                .inner
+                .tx_inbound
+                .send_timeout(inbound, std::time::Duration::from_secs(30))
+            {
+                Ok(()) => {
+                    self.wake();
+                    return self.encode_ack(&env.transport_uid, true);
+                }
+                Err(error) => {
+                    self.inner
+                        .monitor
+                        .mark_discarded(&env.transport_uid, "history-queue-timeout");
+                    self.forget_inbound_id(&env.transport_uid);
+                    log::warn!(
+                        "Failed to queue history message={} reason={}",
                         short_binary_id(&env.transport_uid),
                         match error {
                             crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
@@ -524,11 +587,15 @@ impl NetworkBus {
     }
 
     pub fn try_recv_inbound(&self) -> Option<InboundEnvelope> {
-        self.inner.rx_inbound.try_recv().ok()
+        self.inner
+            .rx_control_inbound
+            .try_recv()
+            .ok()
+            .or_else(|| self.inner.rx_inbound.try_recv().ok())
     }
 
     pub fn has_inbound(&self) -> bool {
-        !self.inner.rx_inbound.is_empty()
+        !self.inner.rx_control_inbound.is_empty() || !self.inner.rx_inbound.is_empty()
     }
 
     pub fn replay_status(&self) -> ReplayStatus {
@@ -623,12 +690,6 @@ impl NetworkBus {
         self.wake();
     }
 
-    pub fn finish_replay_if_idle(&self, idle: bool) {
-        if idle && self.inner.replay_draining.swap(false, Ordering::AcqRel) {
-            self.inner.replay_status.write().active = false;
-        }
-    }
-
     pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
         self.report_replay_status_with_server_total(active, scanned, total, 0);
     }
@@ -650,15 +711,7 @@ impl NetworkBus {
     }
 
     fn apply_replay_status(&self, status: &ReplayStatus) {
-        if !status.active && status.total > 0 {
-            self.inner.replay_draining.store(true, Ordering::Release);
-            let mut draining = status.clone();
-            draining.active = true;
-            *self.inner.replay_status.write() = draining;
-        } else {
-            self.inner.replay_draining.store(false, Ordering::Release);
-            *self.inner.replay_status.write() = status.clone();
-        }
+        *self.inner.replay_status.write() = status.clone();
     }
 
     pub fn monitor(&self) -> NetworkMonitor {

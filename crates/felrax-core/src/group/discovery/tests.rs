@@ -197,6 +197,7 @@ fn presence_batches_are_sorted_deduplicated_and_radio_bounded() {
 }
 
 #[test]
+#[cfg(feature = "mls")]
 fn targeted_key_package_exchange_has_bounded_packets() {
     let discovery = DiscoveryService::new(Arc::new(NetworkBus::new()));
     let requester = Identity::generate();

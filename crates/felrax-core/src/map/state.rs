@@ -128,6 +128,18 @@ impl MapState {
         self.route_history.queue();
     }
 
+    pub fn record_routes_with_source(
+        &self,
+        updates: &[crate::map::pli::PliLocationUpdate],
+        source: crate::map::route::RoutePointSource,
+    ) {
+        if updates.is_empty() {
+            return;
+        }
+        self.routes.write().record_many_with_source(updates, source);
+        self.route_history.queue();
+    }
+
     pub fn mark_empty_map_clicked(&self, context: MapClickContext) {
         *self.empty_map_click.write() = Some(context);
     }

@@ -272,15 +272,26 @@ impl RestTransport {
                 history = false;
                 let snapshot = discovery_snapshot.clone().into_vec();
                 for envelope in &snapshot {
-                    self.deliver_inbound(
+                    if !self.deliver_history_until_accepted(
                         &session,
                         &envelope.encode_to_vec(),
                         NetworkIngressSource::History,
-                    );
+                        generation,
+                    ) {
+                        return;
+                    }
                 }
-                for bytes in history_app_bytes.drain(..) {
-                    self.deliver_inbound(&session, &bytes, NetworkIngressSource::History);
+                for bytes in &history_app_bytes {
+                    if !self.deliver_history_until_accepted(
+                        &session,
+                        bytes,
+                        NetworkIngressSource::History,
+                        generation,
+                    ) {
+                        return;
+                    }
                 }
+                history_app_bytes.clear();
                 if let Some(path) = self.replay_cache_path.as_deref() {
                     save_replay_cache(
                         path,
@@ -360,7 +371,14 @@ impl RestTransport {
                 if is_discovery(&envelope) {
                     continue;
                 }
-                self.deliver_inbound(&session, &bytes, NetworkIngressSource::RouteHistory);
+                if !self.deliver_history_until_accepted(
+                    &session,
+                    &bytes,
+                    NetworkIngressSource::RouteHistory,
+                    generation,
+                ) {
+                    return;
+                }
             }
             if let Err(error) = save_route_history_checkpoint(
                 path,
@@ -388,12 +406,12 @@ impl RestTransport {
         session: &DesktopTransportSession,
         bytes: &[u8],
         source: NetworkIngressSource,
-    ) {
+    ) -> bool {
         let Ok(envelope) = Envelope::decode(bytes) else {
-            return;
+            return true;
         };
         if !source.is_route_history() && self.outbound_ids.lock().remove(&envelope.transport_uid) {
-            return;
+            return true;
         }
         if !source.is_route_history()
             && !self
@@ -405,7 +423,7 @@ impl RestTransport {
                 "Felrax REST duplicate inbound message={} skipped",
                 short_id(&envelope.transport_uid)
             );
-            return;
+            return true;
         }
         log::debug!(
             "REST RX message={} group={} type={} env={}B source={}",
@@ -415,7 +433,27 @@ impl RestTransport {
             bytes.len(),
             source_name(&source),
         );
-        session.receive(bytes, source);
+        let accepted = session.receive(bytes, source);
+        if !accepted {
+            self.inbound_ids.lock().remove(&envelope.transport_uid);
+        }
+        accepted
+    }
+
+    fn deliver_history_until_accepted(
+        &self,
+        session: &DesktopTransportSession,
+        bytes: &[u8],
+        source: NetworkIngressSource,
+        generation: u64,
+    ) -> bool {
+        while self.is_current(generation) {
+            if self.deliver_inbound(session, bytes, source) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 
     fn is_current(&self, generation: u64) -> bool {
