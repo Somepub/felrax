@@ -742,17 +742,19 @@ impl FelraxUi {
 
         let replay = self.runtime.context().network.replay_status();
         let runtime_snapshot = self.runtime.snapshot();
-        let replay_scanning = replay.active && (replay.total == 0 || replay.scanned < replay.total);
+        let replay_scanning = replay.active;
         let (loading_text, loading_progress) = if replay_scanning {
             let text = if replay.scanned == 0 {
                 "Syncing map history…".to_owned()
+            } else if replay.server_total > 0 {
+                format!(
+                    "Syncing map history · {} scanned · server total {}",
+                    replay.scanned, replay.server_total
+                )
             } else {
                 format!("Syncing map history · {} scanned", replay.scanned)
             };
-            (
-                Some(text),
-                (replay.total > 0).then_some((replay.scanned, replay.total)),
-            )
+            (Some(text), None)
         } else if runtime_snapshot.local_restore_remaining > 0 {
             (
                 Some(format!(

@@ -60,9 +60,9 @@ use std::sync::Arc;
 
 const REMOVE_BATCH_MAX_IDS: usize = 1;
 const PLI_GROUP_SPACING: web_time::Duration = web_time::Duration::from_millis(300);
-const ROUTE_HISTORY_BATCH_SIZE: usize = 32;
-const ROUTE_HISTORY_BATCH_INTERVAL_SECS: u64 = 15;
-const ROUTE_HISTORY_PENDING_LIMIT: usize = 30_000;
+const ROUTE_HISTORY_BATCH_SIZE: usize = 64;
+const ROUTE_HISTORY_BATCH_INTERVAL: web_time::Duration = web_time::Duration::from_millis(250);
+const ROUTE_HISTORY_PROBE_INTERVAL: web_time::Duration = web_time::Duration::from_secs(5);
 const EARTH_RADIUS_METERS: f64 = 6_371_000.0;
 
 fn distance_meters(a: &GpsLocation, b: &GpsLocation) -> f64 {
@@ -124,8 +124,9 @@ pub struct MapController {
     last_pli_origin: Option<GpsOrigin>,
     last_pli_location: Option<GpsLocation>,
     pending_pli: BTreeMap<GroupId, GpsLocation>,
-    pending_route_history: VecDeque<PliUpdate>,
-    last_route_history_batch_at: Option<u64>,
+    route_history_upload_dirty: bool,
+    last_route_history_batch_at: Option<web_time::Instant>,
+    last_route_history_probe_at: Option<web_time::Instant>,
     pli_in_flight: BTreeMap<GroupId, GpsLocation>,
     next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
@@ -200,33 +201,6 @@ impl MapController {
         }
         map_state.write().attach_route_history(route_history);
         chat_history.restore(&mut map_state.read().chat.write());
-        let pending_route_history = {
-            let state = map_state.read();
-            let mut samples = state
-                .routes
-                .read()
-                .tracks()
-                .flat_map(|track| {
-                    track
-                        .raw_points()
-                        .iter()
-                        .filter(|point| point.source == crate::map::RoutePointSource::Local)
-                        .map(|point| PliUpdate {
-                            latitude_e7: builder::coordinate_e7(point.latitude),
-                            longitude_e7: builder::coordinate_e7(point.longitude),
-                            ts: point.timestamp,
-                            callsign: track.callsign.clone(),
-                            accuracy_m: point.accuracy,
-                            speed_mps: point.speed_mps,
-                            provider: point.provider.label().to_owned(),
-                            elapsed_realtime_ns: point.elapsed_realtime_ns.unwrap_or_default(),
-                        })
-                })
-                .collect::<Vec<_>>();
-            samples.sort_by_key(|point| point.ts);
-            samples.truncate(ROUTE_HISTORY_PENDING_LIMIT);
-            samples.into()
-        };
         Self {
             map_state,
             renderer: RendererHandle::default(),
@@ -238,8 +212,9 @@ impl MapController {
             last_pli_origin: None,
             last_pli_location: None,
             pending_pli: BTreeMap::new(),
-            pending_route_history,
+            route_history_upload_dirty: true,
             last_route_history_batch_at: None,
+            last_route_history_probe_at: None,
             pli_in_flight: BTreeMap::new(),
             next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),

@@ -1127,14 +1127,14 @@ fn show_load_summary(ui: &mut Ui, theme: UiTheme, events: &[Arc<NetworkEvent>]) 
         }
     }
     let replay = replay_progress(events);
-    let replay_text = replay.map_or_else(String::new, |(active, scanned, total, server_total)| {
+    let replay_text = replay.map_or_else(String::new, |(active, scanned, _total, server_total)| {
         let server_text = (server_total > 0)
-            .then(|| format!(" server {server_total}"))
+            .then(|| format!(" · server total {server_total}"))
             .unwrap_or_default();
         if active {
-            format!(" · replay {scanned}/{total}{server_text}")
+            format!(" · replay scanning {scanned}{server_text}")
         } else {
-            format!(" · replay complete {scanned}/{total}{server_text}")
+            format!(" · replay complete {scanned} scanned{server_text}")
         }
     });
     let text = format!(

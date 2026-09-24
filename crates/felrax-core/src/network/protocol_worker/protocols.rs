@@ -256,6 +256,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "transport-only")]
     fn transport_messages_are_order_independent_and_protocol_checked() {
         let identity = Identity::generate();
         let group =

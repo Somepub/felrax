@@ -337,11 +337,11 @@ impl TrackHistoryPanel {
                 );
             }
             if history.total > 0 {
-                let fraction = (history.scanned as f32 / history.total as f32).clamp(0.0, 1.0);
                 ui.add(
-                    ProgressBar::new(fraction)
+                    ProgressBar::new(0.0)
+                        .animate(true)
                         .desired_width(ui.available_width())
-                        .text(format!("{}/{}", history.scanned, history.total)),
+                        .text(format!("{} scanned", history.scanned)),
                 );
             }
         }

@@ -1,4 +1,8 @@
-use felrax_core::network::{bus::NetworkBus, monitor::NetworkIngressSource};
+use felrax_core::{
+    felrax_message::{Envelope, envelope::Body},
+    network::{bus::NetworkBus, monitor::NetworkIngressSource},
+};
+use prost::Message as _;
 use parking_lot::Mutex;
 use std::{
     sync::{
@@ -18,8 +22,12 @@ pub struct DesktopTransportSession {
 }
 
 impl DesktopTransportSession {
-    pub fn receive(&self, envelope: &[u8], source: NetworkIngressSource) {
-        self.network.receive_bytes(envelope, source);
+    pub fn receive(&self, envelope: &[u8], source: NetworkIngressSource) -> bool {
+        let ack = self.network.receive_bytes(envelope, source);
+        Envelope::decode(ack.as_slice())
+            .ok()
+            .and_then(|envelope| envelope.body)
+            .is_some_and(|body| matches!(body, Body::Ack(ack) if ack.ok))
     }
 
     pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
@@ -234,7 +242,6 @@ mod tests {
         group::encode_group_id,
     };
     use parking_lot::Mutex;
-    use prost::Message as _;
     use std::time::{Duration, Instant};
 
     #[derive(Default)]

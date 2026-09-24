@@ -2,7 +2,7 @@ use super::pli::PliLocationUpdate;
 use crate::platform::gps::LocationProviderKind;
 use parking_lot::RwLock;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex as StdMutex},
 };
@@ -129,6 +129,8 @@ fn first_raw_index(points: &[RoutePoint], cutoff: u64) -> usize {
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RouteState {
     tracks: HashMap<String, RouteTrack>,
+    #[serde(default)]
+    upload_watermarks: BTreeMap<u128, u64>,
 }
 
 pub type RouteStateHandle = Arc<RwLock<RouteState>>;
@@ -200,7 +202,7 @@ impl RouteHistoryStore {
         match load_route_history(path) {
             Ok(persisted) if persisted.schema_version == ROUTE_HISTORY_SCHEMA_VERSION => {
                 *state = persisted.state;
-                state.enforce_limits();
+                state.normalize();
                 log::debug!(
                     "Restored route history tracks={} points={}",
                     state.tracks.len(),
@@ -220,7 +222,7 @@ impl RouteHistoryStore {
                 match load_route_history(&backup) {
                     Ok(persisted) if persisted.schema_version == ROUTE_HISTORY_SCHEMA_VERSION => {
                         *state = persisted.state;
-                        state.enforce_limits();
+                        state.normalize();
                         log::warn!("Recovered route history from {}", backup.display());
                     }
                     Err(backup_error) if !backup_error.contains("not found") => log::warn!(
@@ -376,12 +378,31 @@ impl RouteState {
 
     pub fn clear(&mut self) {
         self.tracks.clear();
+        self.upload_watermarks.clear();
     }
 
-    fn enforce_limits(&mut self) {
+    pub fn upload_watermark(&self, group_id: u128) -> u64 {
+        self.upload_watermarks
+            .get(&group_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn set_upload_watermark(&mut self, group_id: u128, timestamp: u64) {
+        self.upload_watermarks
+            .entry(group_id)
+            .and_modify(|current| *current = (*current).max(timestamp))
+            .or_insert(timestamp);
+    }
+
+    fn normalize(&mut self) {
         for track in self.tracks.values_mut() {
             sanitize_track(track);
         }
+        self.enforce_limits();
+    }
+
+    fn enforce_limits(&mut self) {
         for track in self.tracks.values_mut() {
             if track.points.len() > MAX_POINTS_PER_TRACK {
                 let excess = track.points.len() - MAX_POINTS_PER_TRACK;
@@ -436,20 +457,44 @@ impl RouteState {
     }
 
     pub fn record_with_source(&mut self, update: &PliLocationUpdate, source: RoutePointSource) {
-        self.record_internal(update, source);
+        if self.record_internal(update, source) {
+            self.enforce_limits();
+            if let Some(track) = self.tracks.get_mut(&update.uid) {
+                track.points = build_display_points(&track.raw_points);
+            }
+        }
+    }
+
+    pub fn record_many_with_source(
+        &mut self,
+        updates: &[PliLocationUpdate],
+        source: RoutePointSource,
+    ) {
+        let mut touched = HashSet::new();
+        for update in updates {
+            if self.record_internal(update, source) {
+                touched.insert(update.uid.clone());
+            }
+        }
+        self.enforce_limits();
+        for uid in touched {
+            if let Some(track) = self.tracks.get_mut(&uid) {
+                track.points = build_display_points(&track.raw_points);
+            }
+        }
     }
 
     pub fn record(&mut self, update: &PliLocationUpdate) {
-        self.record_internal(update, RoutePointSource::Live);
+        self.record_with_source(update, RoutePointSource::Live);
     }
 
-    fn record_internal(&mut self, update: &PliLocationUpdate, source: RoutePointSource) {
+    fn record_internal(&mut self, update: &PliLocationUpdate, source: RoutePointSource) -> bool {
         if !update.lat.is_finite()
             || !update.lon.is_finite()
             || !(-90.0..=90.0).contains(&update.lat)
             || !(-180.0..=180.0).contains(&update.lon)
         {
-            return;
+            return false;
         }
 
         let accuracy = update
@@ -489,8 +534,6 @@ impl RouteState {
             let excess = track.raw_points.len() - MAX_RAW_POINTS_PER_TRACK;
             track.raw_points.drain(..excess);
         }
-        track.points = build_display_points(&track.raw_points);
-
         if self.tracks.len() > MAX_TRACKS {
             if let Some(oldest_uid) = self
                 .tracks
@@ -502,7 +545,7 @@ impl RouteState {
                 self.tracks.remove(&oldest_uid);
             }
         }
-        self.enforce_limits();
+        true
     }
 }
 

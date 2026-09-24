@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    felrax_message::{ApplicationContent, Envelope, MlsMessageKind, envelope::Body},
+    felrax_message::{ApplicationContent, Envelope, envelope::Body},
     group::GroupProtocol,
     network::bus::PublishPolicy,
     profile::load_profile_store,
@@ -101,7 +101,7 @@ fn barrier_waits_until_prior_jobs_finish() {
 }
 
 #[test]
-fn worker_encrypts_persists_and_publishes_a_valid_group_message() {
+fn worker_encrypts_persists_and_publishes_a_valid_shared_key_message() {
     let directory =
         std::env::temp_dir().join(format!("felrax-mls-worker-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(directory);
@@ -124,19 +124,16 @@ fn worker_encrypts_persists_and_publishes_a_valid_group_message() {
     let mut outbound = message(1, None);
     outbound.group_id = group_id;
     outbound.group_name = "worker-test".to_owned();
+    outbound.protocol = GroupProtocol::StaticGroupKey;
     outbound.epoch = epoch;
     assert!(worker.handle().submit_group_messages(vec![outbound]));
     worker.barrier();
 
     let bytes = transport.recv_timeout(Duration::from_secs(5)).unwrap();
     let envelope = Envelope::decode(bytes.as_slice()).unwrap();
-    let Some(Body::Mls(payload)) = envelope.body else {
-        panic!("worker did not publish an MLS envelope");
+    let Some(Body::StaticGroup(payload)) = envelope.body else {
+        panic!("worker did not publish a shared-key envelope");
     };
-    assert_eq!(
-        MlsMessageKind::try_from(payload.kind).ok(),
-        Some(MlsMessageKind::MlsApplication)
-    );
-    assert!(!payload.message.is_empty());
+    assert!(!payload.ciphertext.is_empty());
     worker.shutdown();
 }
