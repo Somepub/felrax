@@ -427,12 +427,14 @@ impl SettingsPanel {
                     });
                 }
                 ui.add_space(S4);
-                changed |= setting_toggle_card(
+                changed |= ComponentRows::toggle_card(
                     ui,
                     theme,
                     "Smart movement suppression",
-                    "Suppress unchanged positions until the maximum silence period",
+                    "",
                     &mut profile.settings.location_smart_movement,
+                    42.0,
+                    false,
                 );
                 if profile.settings.native_location_platform == NativeLocationPlatform::Android {
                     ui.add_space(S12);
@@ -455,8 +457,8 @@ impl SettingsPanel {
                                     profile.settings.location_power_mode == *mode,
                                     profile.settings.location_enabled,
                                     location_power_title(*mode),
-                                    mode.description(),
-                                    mode.badge(),
+                                    "",
+                                    "",
                                 ) && profile.settings.location_power_mode != *mode
                                 {
                                     profile.settings.location_power_mode = *mode;
@@ -1532,8 +1534,9 @@ fn location_option_card(
     subtitle: &str,
     badge: &str,
 ) -> bool {
+    let header_only = subtitle.is_empty() && badge.is_empty();
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width, 64.0),
+        vec2(width, if header_only { 42.0 } else { 64.0 }),
         if enabled {
             Sense::click()
         } else {
@@ -1567,7 +1570,7 @@ fn location_option_card(
         theme.text_muted
     };
     ui.painter().text(
-        rect.left_top() + vec2(12.0, 11.0),
+        rect.left_top() + vec2(12.0, if header_only { 13.0 } else { 11.0 }),
         Align2::LEFT_TOP,
         title,
         FontId::proportional(
@@ -1581,17 +1584,19 @@ fn location_option_card(
         ),
         text_color,
     );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 35.0),
-        Align2::LEFT_TOP,
-        subtitle,
-        FontId::proportional(9.0),
-        if enabled {
-            theme.text_muted
-        } else {
-            theme.text_muted.gamma_multiply(0.65)
-        },
-    );
+    if !subtitle.is_empty() {
+        ui.painter().text(
+            rect.left_top() + vec2(12.0, 35.0),
+            Align2::LEFT_TOP,
+            subtitle,
+            FontId::proportional(9.0),
+            if enabled {
+                theme.text_muted
+            } else {
+                theme.text_muted.gamma_multiply(0.65)
+            },
+        );
+    }
     if !badge.is_empty() {
         let badge_rect = Rect::from_min_size(
             pos2(rect.right() - 42.0, rect.top() + 10.0),
