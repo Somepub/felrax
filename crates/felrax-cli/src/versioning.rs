@@ -76,7 +76,10 @@ fn check_versions(workspace: &Path) -> Result<()> {
     if android_sample != expected {
         mismatches.push(format!("{ANDROID_SAMPLE_BUILD}: {android_sample}"));
     }
-    for path in INTERNAL_CARGO_MANIFESTS {
+    let internal_manifests = [CARGO_MANIFEST]
+        .into_iter()
+        .chain(INTERNAL_CARGO_MANIFESTS.iter().copied());
+    for path in internal_manifests {
         let content = read(workspace, path)?;
         let versions = internal_dependency_versions(&content);
         if versions.iter().any(|found| *found != expected) {
