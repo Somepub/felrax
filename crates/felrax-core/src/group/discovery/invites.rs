@@ -151,6 +151,48 @@ pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
         })
 }
 
+#[derive(Default)]
+pub struct InviteWorkflowSnapshot {
+    pending_discovery_ids: std::collections::HashSet<String>,
+    retry_at: std::collections::HashMap<String, u64>,
+}
+
+impl InviteWorkflowSnapshot {
+    pub fn is_pending(&self, discovery_id: &str) -> bool {
+        self.pending_discovery_ids.contains(discovery_id)
+    }
+
+    pub fn retry_at(&self, invite_id: &str) -> Option<u64> {
+        self.retry_at.get(invite_id).copied()
+    }
+}
+
+pub fn invite_workflow_snapshot(group_id: GroupId, now: u64) -> InviteWorkflowSnapshot {
+    let Some(service) = active_service() else {
+        return InviteWorkflowSnapshot::default();
+    };
+    let state = service.state.lock();
+    let mut pending_discovery_ids = std::collections::HashSet::new();
+    for request in state.pending_key_packages.values() {
+        if request.request.expires_at >= now && request.group_id == group_id {
+            pending_discovery_ids.insert(request.device.discovery_id.clone());
+        }
+    }
+    let mut retry_at = std::collections::HashMap::new();
+    for (invite_id, invite) in &state.outbound_invites {
+        if invite.manual_retry_at > now && invite.request.group_id == group_id {
+            pending_discovery_ids.insert(invite.request.discovery_id.clone());
+        }
+        if invite.expires_at >= now {
+            retry_at.insert(invite_id.clone(), invite.manual_retry_at);
+        }
+    }
+    InviteWorkflowSnapshot {
+        pending_discovery_ids,
+        retry_at,
+    }
+}
+
 pub fn register_local_discovery_id(discovery_id: String) {
     if let Some(service) = active_service() {
         service.register_local_discovery_id(discovery_id);

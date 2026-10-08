@@ -112,7 +112,7 @@ impl SurfaceRenderer {
             trace: wgpu::Trace::default(),
             memory_hints: wgpu::MemoryHints::default(),
             required_features: wgpu::Features::default(),
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            required_limits: adapter.limits(),
         }))
         .map_err(|error| format!("failed to create Android map GPU device: {error}"))?;
         device.on_uncaptured_error(Arc::new(|error| {
@@ -477,8 +477,11 @@ fn run_view(
     let mut events = Vec::new();
     let mut primary_touch_id = None;
     let mut size = [1, 1];
+    let mut next_repaint: Option<Instant> = Some(Instant::now());
     loop {
+        let mut received_input = false;
         while let Ok(command) = receiver.try_recv() {
+            received_input = true;
             if apply_command(
                 command,
                 &runtime,
@@ -494,14 +497,34 @@ fn run_view(
                 return;
             }
         }
-        if let (Some(renderer), Some(ui)) = (renderer.as_mut(), ui.as_mut()) {
-            if renderer.has_surface() {
+
+        let due = received_input || next_repaint.map_or(true, |at| Instant::now() >= at);
+        let rendered = match (renderer.as_mut(), ui.as_mut()) {
+            (Some(renderer), Some(ui)) if due && renderer.has_surface() => {
                 renderer.synchronize();
                 let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
                 renderer.render(&ui.context, &output);
+                let delay = output
+                    .viewport_output
+                    .values()
+                    .map(|viewport| viewport.repaint_delay)
+                    .min()
+                    .unwrap_or(Duration::ZERO);
+                next_repaint = if delay == Duration::MAX {
+                    None
+                } else {
+                    Some(Instant::now() + delay)
+                };
+                true
             }
-        } else {
-            match receiver.recv_timeout(Duration::from_millis(100)) {
+            _ => false,
+        };
+        if !rendered {
+            let wait = next_repaint
+                .map(|at| at.saturating_duration_since(Instant::now()))
+                .unwrap_or(Duration::from_millis(100))
+                .clamp(Duration::from_millis(1), Duration::from_millis(100));
+            match receiver.recv_timeout(wait) {
                 Ok(command) => {
                     if apply_command(
                         command,
@@ -522,7 +545,6 @@ fn run_view(
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
-        thread::sleep(Duration::from_millis(16));
     }
 }
 

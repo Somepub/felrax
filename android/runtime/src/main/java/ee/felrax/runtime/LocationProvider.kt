@@ -1,6 +1,8 @@
 package ee.felrax.runtime
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
@@ -12,6 +14,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Bundle
 import android.os.Looper
 import android.os.CancellationSignal
 import android.os.SystemClock
@@ -37,6 +40,8 @@ object LocationProvider : LocationListenerCompat {
     private var singleFixCancellation: CancellationSignal? = null
     private var startupWarmupTimeout: Runnable? = null
     private var providerWatchdog: Runnable? = null
+    private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
+    private var startedActivities = 0
     private var permissionRetry: Runnable? = null
     private var permissionRetryCount = 0
     private var requestGeneration = 0L
@@ -84,6 +89,7 @@ object LocationProvider : LocationListenerCompat {
     private const val STARTUP_RETRY_INTERVAL_MS = 15_000L
     private const val CONTINUOUS_WATCHDOG_MIN_MS = 15_000L
     private const val CONTINUOUS_WATCHDOG_MAX_MS = 120_000L
+    private const val COLD_ACQUISITION_GRACE_MS = 180_000L
     private const val FOREGROUND_LOCATION_INTERVAL_MS = 1_000L
     private const val BATTERY_SAVER_MIN_INTERVAL_MS = 30_000L
     private const val ADAPTIVE_SETTLED_INTERVAL_MS = 5_000L
@@ -221,6 +227,7 @@ object LocationProvider : LocationListenerCompat {
         handler = null
         locationManager = null
         activeProviderCode = 0
+        releaseForegroundObserver()
         nativeOnGnssStatus(if (stoppedProvider == 0) selectedProvider else stoppedProvider, 3, 0, 0, false)
     }
 
@@ -283,6 +290,7 @@ object LocationProvider : LocationListenerCompat {
         }
 
         Log.i("ee.felrax.android", "Start location internal")
+        observeForegroundState(ctx)
         locationManager = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         handlerThread = HandlerThread("LocationThread")
         handlerThread!!.start()
@@ -450,6 +458,56 @@ object LocationProvider : LocationListenerCompat {
             Log.e("ee.felrax.android", "Network location provider unavailable", e)
             nativeOnGnssStatus(2, 0, 0, 0, false)
         }
+    }
+
+    private fun observeForegroundState(ctx: Context) {
+        if (lifecycleCallbacks != null) return
+        val application = ctx.applicationContext as? Application ?: return
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                startedActivities++
+                if (startedActivities == 1) setForegroundActive(true)
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                startedActivities--
+                if (startedActivities <= 0) {
+                    startedActivities = 0
+                    setForegroundActive(false)
+                }
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+            override fun onActivityResumed(activity: Activity) = Unit
+
+            override fun onActivityPaused(activity: Activity) = Unit
+
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        application.registerActivityLifecycleCallbacks(callbacks)
+        lifecycleCallbacks = callbacks
+        seedForegroundState()
+    }
+
+    private fun seedForegroundState() {
+        if (foregroundActive) return
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        if (info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
+            startedActivities = 1
+            setForegroundActive(true)
+        }
+    }
+
+    private fun releaseForegroundObserver() {
+        val callbacks = lifecycleCallbacks ?: return
+        lifecycleCallbacks = null
+        startedActivities = 0
+        val application = appContext as? Application ?: return
+        application.unregisterActivityLifecycleCallbacks(callbacks)
     }
 
     private fun stopUpdates() {
@@ -722,14 +780,23 @@ object LocationProvider : LocationListenerCompat {
             } else {
                 (SystemClock.elapsedRealtime() - lastFixElapsedMs).coerceAtLeast(0L)
             }
-            if (age >= watchdogDelay) {
+
+            val acquiring = lastAcceptedLocation == null
+            val threshold = if (acquiring) COLD_ACQUISITION_GRACE_MS else watchdogDelay
+            if (age >= threshold) {
                 Log.w(
                     "ee.felrax.android",
-                    "Location callback watchdog expired provider=$provider ageMs=$age; re-registering"
+                    "Location callback watchdog expired provider=$provider ageMs=$age acquiring=$acquiring; re-registering"
                 )
                 nativeOnGnssStatus(providerCode(provider), 1, 0, 0, true)
                 reRegisterContinuousProvider(provider, generation)
             } else {
+                if (acquiring) {
+                    Log.d(
+                        "ee.felrax.android",
+                        "Location watchdog holding provider=$provider ageMs=$age; still acquiring the first fix"
+                    )
+                }
                 scheduleProviderWatchdog(provider, generation)
             }
         }
