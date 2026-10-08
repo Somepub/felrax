@@ -82,6 +82,7 @@ impl TakCotParser {
                 callsign,
                 pos: Some(point),
                 ts: timestamp,
+                ..Default::default()
             };
             return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
                 pli,

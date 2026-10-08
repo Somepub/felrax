@@ -8,7 +8,7 @@ use crate::{
         panels::{
             ACTIVE_LOCAL_TILE_ID, AboutPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
             MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
-            PowerProfilerPanel, SettingsPanel, TileSwitch,
+            PowerProfilerPanel, SettingsPanel, TileSwitch, TrackHistoryPanel,
         },
         state::{Panel, UiSessionState, UiState, UiStateHandle},
         toast::{Toast, ToastAction, Toasts},
@@ -109,6 +109,7 @@ pub struct FelraxUi {
     pub(super) map_objects: MapObjectsPanel,
     pub(super) network_monitor: NetworkMonitorPanel,
     pub(super) power_profiler: PowerProfilerPanel,
+    pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
@@ -370,6 +371,13 @@ impl FelraxUi {
             platform.protocol_worker.clone(),
             map_state_handle.clone(),
         );
+        let routes = TrackHistoryPanel::new(
+            menu_state.clone(),
+            map_state_handle.clone(),
+            runtime.renderer(),
+            profile_store.clone(),
+            platform.network.clone(),
+        );
         let about = AboutPanel::new(menu_state.clone());
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
@@ -417,6 +425,7 @@ impl FelraxUi {
             map_objects,
             network_monitor,
             power_profiler,
+            routes,
             about,
             favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
@@ -549,6 +558,8 @@ impl FelraxUi {
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }
+                self.routes
+                    .paint_overlay(ui, &self.map_state.map(), self.map_rect);
                 self.paint_internal_feature_markers(ui);
                 self.paint_point_overlays(ui);
                 self.paint_selection_highlights(ui);
@@ -614,19 +625,6 @@ impl FelraxUi {
         marker_meta: MarkerStateHandle,
         dispatcher: DispatcherHandle,
     ) {
-        if let Some(notice) = self.profile_store.recovery_notice() {
-            egui::Area::new(Id::new("profile_recovery_notice"))
-                .anchor(Align2::CENTER_TOP, [0.0, 12.0])
-                .order(egui::Order::Foreground)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::new()
-                        .fill(egui::Color32::from_rgb(92, 62, 20))
-                        .inner_margin(egui::Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new(notice).color(egui::Color32::WHITE));
-                        });
-                });
-        }
         if !self.embedded_host {
             MenuToolbar::new(
                 self.menu_state.clone(),
@@ -744,16 +742,14 @@ impl FelraxUi {
 
         let replay = self.runtime.context().network.replay_status();
         let runtime_snapshot = self.runtime.snapshot();
-        let (loading_text, loading_progress) = if replay.active {
+        let replay_scanning = replay.active;
+        let (loading_text, loading_progress) = if replay_scanning {
             let text = if replay.scanned == 0 {
-                "Syncing map history…".to_owned()
+                "Updating map…".to_owned()
             } else {
-                format!("Syncing map history · {} scanned", replay.scanned)
+                format!("Updating map · {} items checked", replay.scanned)
             };
-            (
-                Some(text),
-                (replay.total > 0).then_some((replay.scanned, replay.total)),
-            )
+            (Some(text), None)
         } else if runtime_snapshot.local_restore_remaining > 0 {
             (
                 Some(format!(
@@ -779,7 +775,8 @@ impl FelraxUi {
             ScaleBar::show(ui, &*map, panel_open);
         }
 
-        if settings.show_map_controls {
+        let routes_open = self.menu_state.read().is_open(Panel::Routes);
+        if settings.show_map_controls && !routes_open {
             let gps = current_gps.read().clone();
             let mut map = self.map_state.map_mut();
             MapControls::show(ui, &mut map, gps.as_ref(), panel_open);
@@ -910,6 +907,9 @@ impl FelraxUi {
             self.apply_tile_cache_limit(limit);
         }
         self.groups.show(ui, &mut self.toasts);
+        if self.groups.is_chat_open() || self.chat.is_open() {
+            self.runtime.context().network.request_chat_history();
+        }
         let bulk_deleted = self
             .map_objects
             .show(ui, &self.runtime, &mut self.map_state);
@@ -922,6 +922,7 @@ impl FelraxUi {
         self.object_info.show(ui, &self.runtime);
         self.network_monitor.show(ui);
         self.power_profiler.show(ui);
+        self.routes.show(ui);
         self.about.show(ui);
 
         if self.chat.is_open() {

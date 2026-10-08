@@ -15,7 +15,7 @@ use crate::{
 use crossbeam_channel::{Receiver, Sender};
 use galileo::Map;
 use parking_lot::RwLock;
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
 
@@ -27,6 +27,7 @@ pub enum DispatcherEvent {
     OutboundCompleted(Vec<OutboundObjectUpdate>),
     PliCompleted { group_id: GroupId, success: bool },
     Gps(GpsLocation),
+    Heading(f64),
     LocationStatus(LocationStatus),
     Input(InputEvent),
 }
@@ -75,6 +76,7 @@ impl DispatcherHandle {
             | DispatcherEvent::OutboundCompleted(_)
             | DispatcherEvent::PliCompleted { .. } => &self.network_tx,
             DispatcherEvent::Gps(_)
+            | DispatcherEvent::Heading(_)
             | DispatcherEvent::LocationStatus(_)
             | DispatcherEvent::Input(_) => &self.interactive_tx,
         };
@@ -87,6 +89,13 @@ impl DispatcherHandle {
 
     pub fn dispatch_gps(&self, gps: GpsLocation) -> bool {
         self.dispatch(DispatcherEvent::Gps(gps))
+    }
+
+    pub fn dispatch_heading(&self, heading_deg: f64) -> bool {
+        if !heading_deg.is_finite() {
+            return false;
+        }
+        self.dispatch(DispatcherEvent::Heading(heading_deg.rem_euclid(360.0)))
     }
 
     pub fn dispatch_feature(&self, feature_input: FeatureInput) -> bool {
@@ -149,6 +158,7 @@ pub struct Dispatcher {
     handle: DispatcherHandle,
     network_rx: Receiver<DispatcherEvent>,
     interactive_rx: Receiver<DispatcherEvent>,
+    pending: VecDeque<DispatcherEvent>,
     controller: MapController,
 }
 
@@ -168,6 +178,7 @@ impl Dispatcher {
             },
             network_rx,
             interactive_rx,
+            pending: VecDeque::new(),
             controller,
         }
     }
@@ -213,11 +224,11 @@ impl Dispatcher {
     }
 
     pub fn has_queued(&self) -> bool {
-        !self.interactive_rx.is_empty() || !self.network_rx.is_empty()
+        !self.pending.is_empty() || !self.interactive_rx.is_empty() || !self.network_rx.is_empty()
     }
 
     pub fn queued_len(&self) -> usize {
-        self.interactive_rx.len() + self.network_rx.len()
+        self.pending.len() + self.interactive_rx.len() + self.network_rx.len()
     }
 
     pub fn has_local_restore(&self) -> bool {
@@ -275,6 +286,14 @@ impl Dispatcher {
         self.controller.flush_pending_pli()
     }
 
+    pub fn flush_pending_route_history(&mut self) -> usize {
+        self.controller.flush_pending_route_history()
+    }
+
+    pub fn route_history_upload_due(&self) -> bool {
+        self.controller.route_history_upload_due()
+    }
+
     pub fn restore_local_page(
         &mut self,
         map: &mut Map,
@@ -294,12 +313,13 @@ impl Dispatcher {
         let started = web_time::Instant::now();
 
         for _ in 0..limit {
-            let event = self
-                .interactive_rx
-                .try_recv()
-                .or_else(|_| self.network_rx.try_recv());
-            let Ok(event) = event else {
+            let Some((event, coalescable)) = self.next_event() else {
                 break;
+            };
+            let event = if coalescable {
+                self.coalesce_location(event)
+            } else {
+                event
             };
             let current = self.process(map, event)?;
             result.merge(current);
@@ -309,6 +329,47 @@ impl Dispatcher {
         }
 
         Ok(result)
+    }
+
+    fn next_event(&mut self) -> Option<(DispatcherEvent, bool)> {
+        if let Some(event) = self.pending.pop_front() {
+            return Some((event, false));
+        }
+        self.interactive_rx
+            .try_recv()
+            .ok()
+            .map(|event| (event, true))
+            .or_else(|| self.network_rx.try_recv().ok().map(|event| (event, false)))
+    }
+
+    fn coalesce_location(&mut self, event: DispatcherEvent) -> DispatcherEvent {
+        match event {
+            DispatcherEvent::Gps(mut latest) => {
+                while let Ok(next) = self.interactive_rx.try_recv() {
+                    match next {
+                        DispatcherEvent::Gps(gps) => latest = gps,
+                        other => {
+                            self.pending.push_front(other);
+                            break;
+                        }
+                    }
+                }
+                DispatcherEvent::Gps(latest)
+            }
+            DispatcherEvent::Heading(mut latest) => {
+                while let Ok(next) = self.interactive_rx.try_recv() {
+                    match next {
+                        DispatcherEvent::Heading(heading) => latest = heading,
+                        other => {
+                            self.pending.push_front(other);
+                            break;
+                        }
+                    }
+                }
+                DispatcherEvent::Heading(latest)
+            }
+            other => other,
+        }
     }
 
     pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
@@ -326,6 +387,9 @@ impl Dispatcher {
     ) -> Result<ControllerResult, MapError> {
         match event {
             DispatcherEvent::Gps(gps) => self.controller.receive_gps(map, gps),
+            DispatcherEvent::Heading(heading_deg) => {
+                self.controller.receive_heading(map, heading_deg)
+            }
             DispatcherEvent::LocationStatus(status) => {
                 *self.controller.map_state.read().location_status.write() = status;
                 Ok(ControllerResult {

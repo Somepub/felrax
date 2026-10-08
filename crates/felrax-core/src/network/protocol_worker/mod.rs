@@ -15,12 +15,12 @@ use std::sync::{
 use web_time::Instant;
 
 mod inbound;
+mod inbound_independent;
 #[cfg(feature = "mls")]
 mod inbound_mls;
-mod inbound_non_mls;
+mod independent;
 mod outbound;
 mod processor;
-mod protocols;
 
 const JOB_CAPACITY: usize = 8_192;
 const RESULT_CAPACITY: usize = JOB_CAPACITY * 2;
@@ -132,7 +132,14 @@ pub struct GroupMessageWorkerHandle {
 
 impl GroupMessageWorkerHandle {
     pub fn submit_inbound(&self, envelope: Envelope, source: NetworkIngressSource) -> bool {
-        self.try_submit(GroupWorkerJob::Inbound { envelope, source }, "inbound")
+        let kind = if source.is_route_history() {
+            "route-history inbound"
+        } else if source.is_history() {
+            "history inbound"
+        } else {
+            "inbound"
+        };
+        self.try_submit(GroupWorkerJob::Inbound { envelope, source }, kind)
     }
 
     pub fn submit_group_messages(&self, messages: Vec<OutboundGroupMessage>) -> bool {
@@ -161,8 +168,15 @@ impl GroupMessageWorkerHandle {
                 true
             }
             Err(TrySendError::Full(_)) => {
-                self.metrics.failed.fetch_add(1, Ordering::Relaxed);
-                log::error!("Group-message worker queue is full; rejected {kind} job");
+                let inbound = kind.contains("inbound");
+                if !inbound {
+                    self.metrics.failed.fetch_add(1, Ordering::Relaxed);
+                    log::error!("Group-message worker queue is full; rejected {kind} job");
+                } else {
+                    log::trace!(
+                        "Group-message worker queue is full; applying backpressure for {kind} job"
+                    );
+                }
                 false
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -177,6 +191,7 @@ impl GroupMessageWorkerHandle {
 pub struct GroupMessageWorker {
     handle: GroupMessageWorkerHandle,
     results: Receiver<GroupMessageWorkerResult>,
+    pending_barrier: Option<Receiver<()>>,
     #[cfg(not(target_arch = "wasm32"))]
     thread: Option<std::thread::JoinHandle<()>>,
     #[cfg(target_arch = "wasm32")]
@@ -236,6 +251,7 @@ impl GroupMessageWorker {
             Ok(Self {
                 handle,
                 results,
+                pending_barrier: None,
                 thread: Some(thread),
             })
         }
@@ -245,6 +261,7 @@ impl GroupMessageWorker {
             Ok(Self {
                 handle,
                 results,
+                pending_barrier: None,
                 jobs,
                 result_tx,
                 processor: GroupMessageProcessor::new_with_discovery(
@@ -283,12 +300,40 @@ impl GroupMessageWorker {
                 break;
             }
         }
+        self.processor
+            .persistence
+            .flush(&self.processor.profile_store, false);
     }
 
     pub fn barrier(&mut self) {
         let (tx, rx) = crossbeam_channel::bounded(1);
         if self.handle.tx.send(GroupWorkerJob::Barrier(tx)).is_ok() {
             self.wait_for_control(rx);
+        }
+    }
+
+    pub fn poll_barrier(&mut self) -> bool {
+        if self.pending_barrier.is_none() {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            if self
+                .handle
+                .tx
+                .try_send(GroupWorkerJob::Barrier(tx))
+                .is_err()
+            {
+                return false;
+            }
+            self.pending_barrier = Some(rx);
+        }
+        if self
+            .pending_barrier
+            .as_ref()
+            .is_some_and(|rx| rx.try_recv().is_ok())
+        {
+            self.pending_barrier = None;
+            true
+        } else {
+            false
         }
     }
 
@@ -387,9 +432,21 @@ fn run_worker(
         let was_pending = pending.is_some();
         let job = match pending.take() {
             Some(job) => job,
-            None => match jobs.recv() {
+            None => match if processor.persistence.is_dirty() {
+                jobs.recv_timeout(std::time::Duration::from_millis(250))
+            } else {
+                jobs.recv()
+                    .map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected)
+            } {
                 Ok(job) => job,
-                Err(_) => break,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    processor.persistence.flush(&processor.profile_store, false);
+                    continue;
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    processor.persistence.flush(&processor.profile_store, true);
+                    break;
+                }
             },
         };
         if !was_pending

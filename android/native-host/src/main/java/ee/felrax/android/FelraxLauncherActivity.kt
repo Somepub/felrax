@@ -42,12 +42,13 @@ class FelraxLauncherActivity : Activity() {
         }
 
         if (
+            existingTask != null &&
             uiProcessPid != null &&
             lifecycle?.pid == uiProcessPid &&
             lifecycle.phase == FelraxUiLifecycle.Phase.STARTING
         ) {
             Log.i(TAG, "Felrax native UI is already starting pid=$uiProcessPid")
-            existingTask?.moveToFront()
+            existingTask.moveToFront()
             finish()
             return
         }

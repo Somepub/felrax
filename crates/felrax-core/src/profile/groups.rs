@@ -85,7 +85,6 @@ impl Groups {
         identity: &Identity,
         protocol: GroupProtocol,
     ) -> GroupId {
-        let had_one_group = self.entries.len() == 1;
         let name = name.into();
         let name = name.trim();
         let name = if name.is_empty() {
@@ -94,6 +93,9 @@ impl Groups {
             name
         };
         let name: String = name.chars().take(GROUP_NAME_MAX_CHARS).collect();
+        self.entries
+            .retain(|_, group| !group.name.eq_ignore_ascii_case(&name));
+        let had_one_group = self.entries.len() == 1;
         let mut group = Group::new_with_protocol(id, &name, identity, protocol);
         group.auto_send = self.entries.is_empty();
         let id = group.id;

@@ -1,4 +1,4 @@
-use super::{GpsLocation, GpsOrigin};
+use super::{GpsLocation, GpsOrigin, LocationProviderKind};
 use std::time::Duration;
 
 pub fn fetch_location_api(url: &str) -> Result<GpsLocation, String> {
@@ -57,5 +57,7 @@ pub fn fetch_location_api(url: &str) -> Result<GpsLocation, String> {
             .map(|value| value.as_secs())
             .unwrap_or_default(),
         origin: GpsOrigin::Device,
+        provider: LocationProviderKind::NetworkLocation,
+        elapsed_realtime_ns: None,
     })
 }

@@ -63,6 +63,12 @@ class FelraxMapView @JvmOverloads constructor(
                 nativeTouch(handle, action, event.getPointerId(index), event.getX(index), event.getY(index))
             }
         }
+        if (action == MotionEvent.ACTION_UP) performClick()
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
         return true
     }
 

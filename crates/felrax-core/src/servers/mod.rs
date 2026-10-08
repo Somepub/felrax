@@ -31,6 +31,7 @@ impl FelraxServerManager {
         profile: ProfileHandle,
         network: Arc<NetworkBus>,
         checkpoint_store: Option<LocalMapCheckpointStore>,
+        replay_cache_enabled: bool,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
@@ -45,6 +46,7 @@ impl FelraxServerManager {
                         profile,
                         network,
                         checkpoint_store,
+                        replay_cache_enabled,
                         worker_stop,
                     )),
                     Err(error) => log::error!("Felrax server client runtime failed: {error}"),
@@ -77,12 +79,15 @@ struct ActiveServer {
     transport_id: u64,
     outbound_stop: Arc<AtomicBool>,
     outbound_thread: JoinHandle<()>,
+    route_history_task: tokio::task::JoinHandle<()>,
+    archive_task: tokio::task::JoinHandle<()>,
 }
 
 async fn run_manager(
     profile: ProfileHandle,
     network: Arc<NetworkBus>,
     checkpoint_store: Option<LocalMapCheckpointStore>,
+    replay_cache_enabled: bool,
     stop: Arc<AtomicBool>,
 ) {
     let mut active = HashMap::<String, ActiveServer>::new();
@@ -121,7 +126,14 @@ async fn run_manager(
             if active.contains_key(&server.id) {
                 continue;
             }
-            match start_server(server.clone(), network.clone(), checkpoint_store.clone()).await {
+            match start_server(
+                server.clone(),
+                network.clone(),
+                checkpoint_store.clone(),
+                replay_cache_enabled,
+            )
+            .await
+            {
                 Ok(worker) => {
                     active.insert(server.id.clone(), worker);
                 }
@@ -146,6 +158,7 @@ async fn start_server(
     server: FelraxServer,
     network: Arc<NetworkBus>,
     checkpoint_store: Option<LocalMapCheckpointStore>,
+    replay_cache_enabled: bool,
 ) -> anyhow::Result<ActiveServer> {
     let transport_id = transport_id(&server.id);
     network.register_server_replay(server.id.clone());
@@ -153,28 +166,64 @@ async fn start_server(
     let sink = Arc::new(ServerSink {
         id: server.id.clone(),
         network: network.clone(),
+        replay_cache_enabled,
     });
-    let initial_cache = checkpoint_store
-        .as_ref()
-        .and_then(|store| store.load(&server.id))
-        .and_then(|bytes| match ReplayCache::decode(bytes.as_slice()) {
-            Ok(cache) => Some(cache),
-            Err(error) => {
-                log::warn!(
-                    "Ignoring invalid map-bound replay checkpoint id={} error={error}",
-                    server.id
-                );
-                None
-            }
-        });
+    let initial_cache = replay_cache_enabled
+        .then(|| {
+            checkpoint_store.as_ref().and_then(|store| {
+                store.load(&server.id).and_then(|bytes| {
+                    match ReplayCache::decode(bytes.as_slice()) {
+                        Ok(cache) => Some(cache),
+                        Err(error) => {
+                            log::warn!(
+                                "Ignoring invalid map-bound replay checkpoint id={} error={error}",
+                                server.id
+                            );
+                            None
+                        }
+                    }
+                })
+            })
+        })
+        .flatten();
+    let route_checkpoint_key = format!("{}::route-history", server.id);
+    let archive_checkpoint_key = format!("{}::chat-archive", server.id);
+    let archive_initial_cache = replay_cache_enabled
+        .then(|| {
+            checkpoint_store.as_ref().and_then(|store| {
+                store
+                    .load(&archive_checkpoint_key)
+                    .and_then(|bytes| ReplayCache::decode(bytes.as_slice()).ok())
+            })
+        })
+        .flatten();
+    let route_initial_cache = replay_cache_enabled
+        .then(|| {
+            checkpoint_store.as_ref().and_then(|store| {
+                store.load(&route_checkpoint_key).and_then(|bytes| {
+                    match ReplayCache::decode(bytes.as_slice()) {
+                        Ok(cache) => Some(cache),
+                        Err(error) => {
+                            log::warn!(
+                                "Ignoring invalid route-history checkpoint id={} error={error}",
+                                server.id
+                            );
+                            None
+                        }
+                    }
+                })
+            })
+        })
+        .flatten();
     let config = TransportConfig::new(server.normalized_endpoint())
         .with_access_token(server.access_token.clone())
         .with_subscription_token(server.subscription_token.clone());
+    let route_config = config.clone();
     let runtime = match NetworkRuntime::start_with_config_and_cache(
         config,
         None,
         initial_cache,
-        sink,
+        sink.clone(),
     )
     .await
     {
@@ -185,11 +234,181 @@ async fn start_server(
         }
     };
     runtime.host_available();
+    let archive_sink = sink.clone();
+    let archive_config = route_config.clone();
+    let archive_network = network.clone();
+    let archive_server_id = server.id.clone();
+    let archive_task = tokio::spawn(async move {
+        while !archive_network.chat_history_requested() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        while archive_network.replay_status().active {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let mut retry_delay = Duration::from_secs(1);
+        loop {
+            let result =
+                felrax_network_engine::transport::sync_history_streaming_with_config(
+                    &archive_config,
+                    archive_initial_cache.clone(),
+                    |_scanned, _total| {},
+                    |batch, _cached| {
+                        for envelope in batch {
+                            if matches!(envelope.body.as_ref(), Some(
+                            felrax_network_engine::proto::message::envelope::Body::Discovery(_)
+                        )) {
+                                continue;
+                            }
+                            if !archive_sink.deliver(envelope, DeliverySource::Archive) {
+                                return false;
+                            }
+                        }
+                        true
+                    },
+                )
+                .await;
+            match result {
+                Ok(sync) => {
+                    archive_network.stage_server_checkpoint(
+                        archive_checkpoint_key.clone(),
+                        sync.cache.encode_to_vec(),
+                    );
+                    log::info!(
+                        "Felrax chat archive catch-up complete id={} scanned={} cursor={}",
+                        archive_server_id,
+                        sync.scanned,
+                        sync.cache.cursor
+                    );
+                    break;
+                }
+                Err(error) => {
+                    log::warn!(
+                        "Felrax chat archive catch-up failed id={} retry_in={:?} error={error:#}",
+                        archive_server_id,
+                        retry_delay
+                    );
+                    tokio::time::sleep(retry_delay).await;
+                    retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+                }
+            }
+        }
+    });
+    let route_sink = sink.clone();
+    let route_server_id = server.id.clone();
+    let route_network = network.clone();
+    let route_history_task = tokio::spawn(async move {
+        route_network.route_history_worker_started();
+        log::debug!(
+            "Felrax route history backfill deferred until Track History is opened id={route_server_id}"
+        );
+        while !route_network.route_history_requested() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        while route_network.replay_status().active {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let route_start_cursor = route_initial_cache
+            .as_ref()
+            .map(|cache| cache.cursor)
+            .unwrap_or_default();
+        log::info!(
+            "Felrax route history backfill started id={} cursor={route_start_cursor}",
+            route_server_id
+        );
+        let mut retry_delay = Duration::from_secs(1);
+        loop {
+            route_network.route_history_attempt_started();
+            let progress_network = route_network.clone();
+            let progress_server_id = route_server_id.clone();
+            let mut last_progress_at = std::time::Instant::now();
+            let mut last_progress_scanned = 0usize;
+            let result = felrax_network_engine::transport::sync_history_streaming_with_config(
+                &route_config,
+                route_initial_cache.clone(),
+                move |scanned, total| {
+                    if scanned.saturating_sub(last_progress_scanned) < 5_000
+                        && last_progress_at.elapsed() < Duration::from_secs(1)
+                    {
+                        return;
+                    }
+                    last_progress_scanned = scanned;
+                    last_progress_at = std::time::Instant::now();
+                    progress_network.report_route_history_progress(scanned, total);
+                    log::debug!(
+                        "Felrax route history backfill progress id={} scanned={} total={}",
+                        progress_server_id,
+                        scanned,
+                        total
+                    );
+                },
+                |batch, _cached| {
+                    for envelope in batch {
+                        if matches!(
+                            envelope.body.as_ref(),
+                            Some(
+                                felrax_network_engine::proto::message::envelope::Body::Discovery(_)
+                            )
+                        ) {
+                            continue;
+                        }
+                        if !route_sink.deliver(envelope, DeliverySource::RouteHistory) {
+                            return false;
+                        }
+                    }
+                    true
+                },
+            )
+            .await;
+            match result {
+                Ok(sync) => {
+                    route_network.update_server_replay(
+                        route_server_id.clone(),
+                        crate::network::bus::ServerReplayDiagnostics {
+                            scanned: sync.scanned as u64,
+                            total: sync.total,
+                            server_total: sync.server_total,
+                            cursor: sync.cache.cursor,
+                            cached_delivered: sync.cached_delivered,
+                            replay_delivered: sync.replay_delivered,
+                            filtered: 0,
+                            decrypt_failed: 0,
+                        },
+                    );
+                    route_network.stage_server_checkpoint(
+                        route_checkpoint_key.clone(),
+                        sync.cache.encode_to_vec(),
+                    );
+                    log::info!(
+                        "Felrax route history backfill complete id={} scanned={} cursor={} server_total={}",
+                        route_server_id,
+                        sync.scanned,
+                        sync.cache.cursor,
+                        sync.server_total,
+                    );
+                    break;
+                }
+                Err(error) => {
+                    let error_text = format!("{error:#}");
+                    route_network.route_history_attempt_failed(error_text.clone());
+                    log::warn!(
+                        "Felrax route history backfill failed id={} retry_in={:?} error={}",
+                        route_server_id,
+                        retry_delay,
+                        error_text
+                    );
+                    tokio::time::sleep(retry_delay).await;
+                    retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+                }
+            }
+        }
+        route_network.route_history_worker_finished();
+    });
     let outbound_runtime = runtime.clone();
     let outbound_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = outbound_stop.clone();
     let id = server.id.clone();
-    let outbound_thread = thread::Builder::new()
+    let outbound_thread = match thread::Builder::new()
         .name(format!("felrax-server-client-out-{id}"))
         .spawn(move || {
             while !thread_stop.load(Ordering::SeqCst) {
@@ -206,7 +425,18 @@ async fn start_server(
                     Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
                 }
             }
-        })?;
+        }) {
+        Ok(thread) => thread,
+        Err(error) => {
+            network.route_history_worker_finished();
+            route_history_task.abort();
+            archive_task.abort();
+            network.unregister_transport(transport_id);
+            runtime.host_unavailable();
+            runtime.stop();
+            return Err(error.into());
+        }
+    };
     log::info!(
         "Felrax server client enabled id={} endpoint={}",
         server.id,
@@ -218,6 +448,8 @@ async fn start_server(
         transport_id,
         outbound_stop,
         outbound_thread,
+        route_history_task,
+        archive_task,
     })
 }
 
@@ -227,12 +459,16 @@ fn stop_server(server: ActiveServer, network: &NetworkBus) {
     network.unregister_transport(server.transport_id);
     server.runtime.host_unavailable();
     server.runtime.stop();
+    network.route_history_worker_finished();
+    server.route_history_task.abort();
+    server.archive_task.abort();
     let _ = server.outbound_thread.join();
 }
 
 struct ServerSink {
     id: String,
     network: Arc<NetworkBus>,
+    replay_cache_enabled: bool,
 }
 
 impl RuntimeSink for ServerSink {
@@ -245,6 +481,9 @@ impl RuntimeSink for ServerSink {
                 DeliverySource::History => NetworkIngressSource::History,
                 DeliverySource::Cache => NetworkIngressSource::Cache,
                 DeliverySource::Control => NetworkIngressSource::Control,
+                DeliverySource::RouteHistory => NetworkIngressSource::RouteHistory,
+                DeliverySource::Snapshot => NetworkIngressSource::Snapshot,
+                DeliverySource::Archive => NetworkIngressSource::Archive,
             },
         );
         TransportEnvelope::decode(response.as_slice())
@@ -254,8 +493,10 @@ impl RuntimeSink for ServerSink {
     }
 
     fn history_sync_complete(&self, stats: HistorySyncStats, cache: ReplayCache) {
-        self.network
-            .stage_server_checkpoint(self.id.clone(), cache.encode_to_vec());
+        if self.replay_cache_enabled {
+            self.network
+                .stage_server_checkpoint(self.id.clone(), cache.encode_to_vec());
+        }
         let diagnostics = crate::network::bus::ServerReplayDiagnostics {
             scanned: stats.scanned,
             total: stats.total,

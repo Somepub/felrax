@@ -5,10 +5,8 @@ use super::persistence_codec::{decode_object, encode_object, valid_integrity, wi
 #[cfg(target_arch = "wasm32")]
 use super::persistence_codec::{encode_object, with_integrity};
 use super::persistence_metrics::{CacheMetrics, LocalPersistenceSnapshot};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::felrax_message::LocalMapObject;
 use crate::{
-    felrax_message::{LocalMapBatch, LocalReplayCheckpoint},
+    felrax_message::{LocalMapBatch, LocalMapObject, LocalReplayCheckpoint},
     map::{MapObjectInfo, MapObjectPayload},
 };
 use parking_lot::RwLock;

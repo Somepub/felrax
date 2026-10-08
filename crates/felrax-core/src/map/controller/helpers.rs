@@ -16,6 +16,8 @@ pub(super) fn command_publish_policy(
     match cmd {
         Cmd::UpdatePli(update) => PublishPolicy {
             coalesce_key: Some((group, format!("pli:{own_uid}").into_bytes())),
+            persist_state: true,
+            retain_state_history: true,
             expires_at: update
                 .location
                 .as_ref()
@@ -28,6 +30,8 @@ pub(super) fn command_publish_policy(
                 .feature
                 .as_ref()
                 .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
@@ -36,16 +40,22 @@ pub(super) fn command_publish_policy(
                 .feature
                 .as_ref()
                 .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
         Cmd::MoveFeature(moved) => PublishPolicy {
             coalesce_key: Some((group, format!("feature:{}", moved.uid).into_bytes())),
+            persist_state: false,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
         Cmd::RemoveFeatures(removed) if removed.uids.len() == 1 => PublishPolicy {
             coalesce_key: Some((group, format!("feature:{}", removed.uids[0]).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: true,
         },
@@ -56,6 +66,8 @@ pub(super) fn command_publish_policy(
                     format!("webrtc:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
                 )
             }),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: content.sent_at.saturating_add(60),
             state_tombstone: false,
         },
@@ -64,6 +76,8 @@ pub(super) fn command_publish_policy(
                 .stream
                 .as_ref()
                 .map(|stream| (group, format!("stream:{}", stream.stream_uid).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
@@ -104,6 +118,12 @@ pub(super) fn command_log_summary(content: &ApplicationContent) -> String {
             || "action=update kind=pli location=missing".to_owned(),
             |_| "action=update kind=pli".to_owned(),
         ),
+        Some(Cmd::TrackHistoryBatch(batch)) => {
+            format!(
+                "action=update kind=track-history samples={}",
+                batch.locations.len()
+            )
+        }
         Some(Cmd::SendChatMessage(_)) => "action=send kind=chat".to_owned(),
         Some(Cmd::SendPicture(_)) => "action=send kind=picture".to_owned(),
         Some(Cmd::UpdateStream(_)) => "action=update kind=camera-stream".to_owned(),
@@ -128,6 +148,7 @@ pub(super) fn command_object_id(content: &ApplicationContent, own_uid: &str) -> 
         }
         Some(Cmd::MoveFeature(moved)) => Some(moved.uid.clone()),
         Some(Cmd::UpdatePli(_)) => Some(own_uid.to_owned()),
+        Some(Cmd::TrackHistoryBatch(_)) => None,
         Some(Cmd::RemoveFeatures(remove)) if remove.uids.len() == 1 => remove.uids.first().cloned(),
         _ => None,
     }

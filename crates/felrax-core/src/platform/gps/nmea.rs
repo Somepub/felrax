@@ -95,5 +95,7 @@ fn location_from_state(state: &NmeaState) -> Option<GpsLocation> {
             .unwrap_or_default()
             .as_secs(),
         origin: GpsOrigin::Device,
+        provider: super::LocationProviderKind::Nmea,
+        elapsed_realtime_ns: None,
     })
 }

@@ -227,13 +227,9 @@ fn run_server(
                 connected.store(false, Ordering::SeqCst);
                 result
             }),
-            TakServerProtocol::Quic => run_quic(
-                &server,
-                &dispatcher,
-                &stop,
-                &connected,
-                &outbound_rx,
-            ),
+            TakServerProtocol::Quic => {
+                run_quic(&server, &dispatcher, &stop, &connected, &outbound_rx)
+            }
         };
         if stop.load(Ordering::SeqCst) {
             break;

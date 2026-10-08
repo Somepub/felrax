@@ -94,6 +94,9 @@ pub enum DeliverySource {
     History = 1,
     Cache = 2,
     Control = 3,
+    RouteHistory = 4,
+    Snapshot = 5,
+    Archive = 6,
 }
 
 impl DeliverySource {
@@ -103,6 +106,9 @@ impl DeliverySource {
             Self::History => "history",
             Self::Cache => "cache",
             Self::Control => "control",
+            Self::RouteHistory => "route-history",
+            Self::Snapshot => "snapshot",
+            Self::Archive => "archive",
         }
     }
 }
@@ -474,7 +480,7 @@ mod native_runtime {
         let batch_sink = sink.clone();
         spawn_task(async move {
             let progress_commands = commands.clone();
-            let result = transport::sync_history_streaming_with_config(
+            let result = transport::sync_map_state_streaming_with_config(
                 &config,
                 cached,
                 move |scanned, total| {
@@ -485,11 +491,13 @@ mod native_runtime {
                         total,
                     });
                 },
-                move |envelopes, cached| {
+                move |envelopes, cached, snapshot| {
                     batch_sink.deliver_batch(
                         envelopes,
                         if cached {
                             DeliverySource::Cache
+                        } else if snapshot {
+                            DeliverySource::Snapshot
                         } else {
                             DeliverySource::History
                         },
@@ -885,7 +893,7 @@ mod wasm_runtime {
         let batch_sink = sink.clone();
         spawn_task(async move {
             let progress_commands = commands.clone();
-            let result = transport::sync_history_streaming(
+            let result = transport::sync_map_state_streaming(
                 &transport,
                 cached,
                 move |scanned, total| {
@@ -896,11 +904,13 @@ mod wasm_runtime {
                         total,
                     });
                 },
-                move |envelopes, cached| {
+                move |envelopes, cached, snapshot| {
                     batch_sink.deliver_batch(
                         envelopes,
                         if cached {
                             DeliverySource::Cache
+                        } else if snapshot {
+                            DeliverySource::Snapshot
                         } else {
                             DeliverySource::History
                         },

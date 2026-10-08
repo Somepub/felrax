@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 class FelraxRuntimeService : Service() {
     @Volatile private var runtime: FelraxRuntimeHandle? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var killProcessOnExit = false
     @Volatile private var lastEndpoint: String? = null
     @Volatile private var lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
@@ -39,6 +38,17 @@ class FelraxRuntimeService : Service() {
     private val serviceDestroyed = AtomicBoolean(false)
     private val exitRequested = AtomicBoolean(false)
     private val lifecycleHandler = Handler(Looper.getMainLooper())
+    private var runtimeWakeLock: PowerManager.WakeLock? = null
+    private val wakeLockRenewal = object : Runnable {
+        override fun run() {
+            val wakeLock = runtimeWakeLock
+            if (wakeLock != null) {
+                runCatching { wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS) }
+                    .onFailure { Log.w(TAG, "Unable to renew runtime wake lock", it) }
+                lifecycleHandler.postDelayed(this, WAKE_LOCK_RENEW_INTERVAL_MS)
+            }
+        }
+    }
     private val backgroundFallback = Runnable {
         if (visibleUiLeases.isEmpty()) {
             if (FelraxNative.isReady()) startNotificationPump()
@@ -62,9 +72,11 @@ class FelraxRuntimeService : Service() {
             lifecycleHandler.removeCallbacks(backgroundFallback)
             uiLeases.remove(token)?.let { runCatching { token.unlinkToDeath(it, 0) } }
             visibleUiLeases[token] = true
+            updateLocationVisibility()
             val lease = IBinder.DeathRecipient {
                 uiLeases.remove(token)
                 visibleUiLeases.remove(token)
+                updateLocationVisibility()
                 Log.i(TAG, "Native UI lease ended")
                 scheduleBackgroundFallback()
             }
@@ -81,6 +93,7 @@ class FelraxRuntimeService : Service() {
             if (!callerHasHostSignature()) return
             uiLeases.remove(token)?.let { runCatching { token.unlinkToDeath(it, 0) } }
             visibleUiLeases.remove(token)
+            updateLocationVisibility()
             Log.d(TAG, "Native UI lease detached")
             if (uiLeases.isEmpty()) scheduleBackgroundFallback()
         }
@@ -94,6 +107,7 @@ class FelraxRuntimeService : Service() {
                 visibleUiLeases.remove(token)
                 if (visibleUiLeases.isEmpty()) scheduleBackgroundFallback()
             }
+            updateLocationVisibility()
         }
 
         override fun registerTrustedWebUi(pluginId: String): Boolean {
@@ -137,7 +151,7 @@ class FelraxRuntimeService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
-        acquireWakeLock()
+        acquireRuntimeWakeLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -190,6 +204,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onDestroy() {
         serviceDestroyed.set(true)
+        LocationProvider.setForegroundActive(false)
         lifecycleHandler.removeCallbacks(backgroundFallback)
         uiLeases.forEach { (token, recipient) ->
             runCatching { token.unlinkToDeath(recipient, 0) }
@@ -200,7 +215,7 @@ class FelraxRuntimeService : Service() {
         subscriptions.clear()
         stopRuntime()
         runtimeExecutor.shutdownNow()
-        releaseWakeLock()
+        releaseRuntimeWakeLock()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
@@ -208,6 +223,10 @@ class FelraxRuntimeService : Service() {
     private fun callerHasHostSignature(): Boolean =
         packageManager.checkSignatures(applicationInfo.uid, Binder.getCallingUid()) ==
             PackageManager.SIGNATURE_MATCH
+
+    private fun updateLocationVisibility() {
+        LocationProvider.setForegroundActive(visibleUiLeases.isNotEmpty())
+    }
 
     private fun scheduleBackgroundFallback() {
         lifecycleHandler.removeCallbacks(backgroundFallback)
@@ -372,7 +391,7 @@ class FelraxRuntimeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_notification)
+            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_icon)
             .setContentTitle("Felrax")
             .setContentText("Runtime active")
             .setContentIntent(contentIntent)
@@ -381,24 +400,6 @@ class FelraxRuntimeService : Service() {
             .setOngoing(true)
             .addAction(0, "Exit", exitIntent)
             .build()
-    }
-
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        wakeLock = runCatching {
-            (getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:felrax-runtime")
-                .apply {
-                    setReferenceCounted(false)
-                    acquire()
-                }
-        }.onFailure { Log.w(TAG, "Unable to acquire runtime wake lock", it) }.getOrNull()
-    }
-
-    private fun releaseWakeLock() {
-        runCatching { wakeLock?.takeIf(PowerManager.WakeLock::isHeld)?.release() }
-            .onFailure { Log.w(TAG, "Unable to release runtime wake lock", it) }
-        wakeLock = null
     }
 
     private fun ensureNotificationChannel() {
@@ -451,6 +452,30 @@ class FelraxRuntimeService : Service() {
         notificationThread = null
     }
 
+    private fun acquireRuntimeWakeLock() {
+        if (runtimeWakeLock?.isHeld == true) return
+        runtimeWakeLock = runCatching {
+            (getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:felrax-runtime")
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire(WAKE_LOCK_TIMEOUT_MS)
+                }
+        }.onFailure { Log.w(TAG, "Unable to acquire runtime wake lock", it) }.getOrNull()
+        if (runtimeWakeLock != null) {
+            Log.i(TAG, "Runtime partial wake lock active")
+            lifecycleHandler.removeCallbacks(wakeLockRenewal)
+            lifecycleHandler.postDelayed(wakeLockRenewal, WAKE_LOCK_RENEW_INTERVAL_MS)
+        }
+    }
+
+    private fun releaseRuntimeWakeLock() {
+        lifecycleHandler.removeCallbacks(wakeLockRenewal)
+        runCatching { runtimeWakeLock?.takeIf(PowerManager.WakeLock::isHeld)?.release() }
+            .onFailure { Log.w(TAG, "Unable to release runtime wake lock", it) }
+        runtimeWakeLock = null
+    }
+
     private fun postEventNotification(event: JSONObject) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -469,7 +494,7 @@ class FelraxRuntimeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, EVENT_CHANNEL_ID)
-            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_notification)
+            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_icon)
             .setContentTitle(event.optString("title", "Felrax"))
             .setContentText(event.optString("body"))
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.optString("body")))
@@ -511,5 +536,7 @@ class FelraxRuntimeService : Service() {
         private const val CHANNEL_ID = "felrax_runtime"
         private const val EVENT_CHANNEL_ID = "felrax_events"
         private const val NOTIFICATION_ID = 20_001
+        private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5L * 60L * 1000L
     }
 }

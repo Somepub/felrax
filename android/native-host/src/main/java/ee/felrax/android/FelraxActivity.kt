@@ -7,20 +7,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.content.res.Configuration
-import android.net.Uri
 import android.os.Build
 import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.os.Process
-import android.provider.Settings
 import android.util.Log
 import android.view.WindowInsets
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import ee.felrax.runtime.FelraxConfig
 import ee.felrax.runtime.FelraxGroupProtocol
 import ee.felrax.runtime.FelraxRestTransport
@@ -62,7 +60,6 @@ open class FelraxActivity : NativeActivity() {
     private var embeddedRuntime: FelraxRuntimeHandle? = null
 
     private var notificationPermissionRequested = false
-    private var batteryExemptionRequested = false
     @Volatile private var qrScanResult: String? = null
     @Volatile private var encfxImportResult: String? = null
     @Volatile private var encfxExportResult: String? = null
@@ -144,6 +141,7 @@ open class FelraxActivity : NativeActivity() {
 
     private external fun nativeRequestRedraw()
     private external fun nativeSetRenderingActive(active: Boolean)
+    private external fun nativeResetUiState()
 
     protected open fun onNativeUiReady() = Unit
 
@@ -309,7 +307,7 @@ open class FelraxActivity : NativeActivity() {
         localTileSelectionResult.also { localTileSelectionResult = null }
 
     fun readXyzTile(treeUri: String, z: Int, x: Int, y: Int): ByteArray? {
-        val root = DocumentFile.fromTreeUri(this, Uri.parse(treeUri)) ?: return null
+        val root = DocumentFile.fromTreeUri(this, treeUri.toUri()) ?: return null
         val zDir = root.findFile(z.toString())?.takeIf { it.isDirectory } ?: return null
         val xDir = zDir.findFile(x.toString())?.takeIf { it.isDirectory } ?: return null
         for (extension in arrayOf("png", "jpg", "jpeg", "webp")) {
@@ -434,12 +432,21 @@ open class FelraxActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
-        FelraxUiLifecycle.markStopping(this)
+        val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
+        if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
+            FelraxUiLifecycle.markDetached(this)
+        } else {
+            FelraxUiLifecycle.markStopping(this)
+        }
         Log.i(TAG, "Native UI teardown starting pid=${Process.myPid()}")
         setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
-        val shouldRetireUiProcess = isFinishing && !isChangingConfigurations
+        if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
+            NATIVE_ACTIVITY_STARTED.set(false)
+            runCatching { nativeResetUiState() }
+                .onFailure { Log.w(TAG, "Unable to reset native UI state", it) }
+        }
         if (::runtimeHost.isInitialized) {
             if (shouldRetireUiProcess && !keepRuntimeOnFinish()) {
                 Log.i(TAG, "Requesting runtime shutdown pid=${Process.myPid()}")
@@ -449,12 +456,7 @@ open class FelraxActivity : NativeActivity() {
             runtimeHost.close()
         }
         if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
-            embeddedRuntime?.close()
             embeddedRuntime = null
-            FelraxRuntime.stop()
-            if (terminateUiProcessOnFinish()) {
-                redrawHandler.postDelayed({ Process.killProcess(Process.myPid()) }, 150L)
-            }
         }
         if (shouldRetireUiProcess) {
             Log.i(TAG, "Retiring native UI process after activity removal")
@@ -570,7 +572,6 @@ open class FelraxActivity : NativeActivity() {
                 attachUi = true,
                 killProcessOnExit = !keepRuntimeOnFinish(),
             )
-            requestBatteryExemptionOnce()
         } catch (t: Throwable) {
             locationServiceStartRequested = false
             Log.e("FelraxActivity", "Unable to start location service", t)
@@ -582,9 +583,7 @@ open class FelraxActivity : NativeActivity() {
     protected open fun createTransport(serverUrl: String): FelraxTransport =
         FelraxRestTransport(serverUrl)
 
-    protected open fun keepRuntimeOnFinish(): Boolean = false
-
-    protected open fun terminateUiProcessOnFinish(): Boolean = false
+    protected open fun keepRuntimeOnFinish(): Boolean = true
 
     private fun attachRuntimeLease() {
         runtimeHost.bind(
@@ -599,24 +598,4 @@ open class FelraxActivity : NativeActivity() {
         )
     }
 
-    private fun requestBatteryExemptionOnce() {
-        if (batteryExemptionRequested) {
-            return
-        }
-        batteryExemptionRequested = true
-
-        try {
-            val powerManager = getSystemService(POWER_SERVICE) as PowerManager
-            if (!powerManager.isIgnoringBatteryOptimizations(packageName)) {
-                startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:$packageName")
-                    },
-                )
-                Log.i("FelraxActivity", "Requesting battery optimization exemption")
-            }
-        } catch (t: Throwable) {
-            Log.w("FelraxActivity", "Battery exemption request failed: ${t.message}")
-        }
-    }
 }

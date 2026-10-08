@@ -229,7 +229,8 @@ impl GroupApplicationReceiver for MapController {
             }
 
             Some(Cmd::UpdatePli(update)) => {
-                if self_sender {
+                let own_uid = self.profile.read().identity.uid.clone();
+                if self_sender || sender_uid == own_uid {
                     log::trace!(
                         "Ignoring self-originated PLI message={}",
                         short_binary_id(&env.transport_uid)
@@ -261,6 +262,10 @@ impl GroupApplicationReceiver for MapController {
                         lon: update.longitude_e7 as f64 / 10_000_000.0,
                     }),
                     ts: update.ts,
+                    accuracy_m: update.accuracy_m,
+                    speed_mps: update.speed_mps,
+                    provider: update.provider.clone(),
+                    elapsed_realtime_ns: update.elapsed_realtime_ns,
                 };
                 let Some(pos) = location.pos.as_ref() else {
                     log::warn!("Network PLI ignored: decoded location has no position");
@@ -384,10 +389,15 @@ impl GroupApplicationReceiver for MapController {
                         lon: pos.lon,
                         ts: location.ts,
                         received_at: now,
+                        accuracy: location.accuracy_m,
+                        speed_mps: location.speed_mps,
+                        provider: (!location.provider.is_empty())
+                            .then(|| location.provider.clone()),
+                        elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+                            .then_some(location.elapsed_realtime_ns),
                     }),
                 )?;
 
-                let own_uid = self.profile.read().identity.uid.clone();
                 let pli_uid = location.uid.clone();
                 let info = MapObjectInfo::pli(
                     location,
@@ -405,6 +415,8 @@ impl GroupApplicationReceiver for MapController {
                     ui_changed: render.map_changed,
                 })
             }
+
+            Some(Cmd::TrackHistoryBatch(_)) => Ok(ControllerResult::unchanged()),
 
             Some(Cmd::SendChatMessage(cmd)) => {
                 let message = cmd.message.ok_or(EnvelopeError::InvalidCommand)?;

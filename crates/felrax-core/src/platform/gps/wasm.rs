@@ -99,6 +99,8 @@ pub fn felrax_push_gps(
         heading_deg: finite_optional(heading_deg),
         timestamp,
         origin: GpsOrigin::Device,
+        provider: super::LocationProviderKind::Browser,
+        elapsed_realtime_ns: None,
     });
 }
 
@@ -157,6 +159,8 @@ fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
                 heading_deg: coords.heading(),
                 timestamp: (position.timestamp() / 1000.0) as u64,
                 origin: GpsOrigin::Device,
+                provider: super::LocationProviderKind::Browser,
+                elapsed_realtime_ns: None,
             });
             dispatch_status(LocationFixState::Fix, true);
 

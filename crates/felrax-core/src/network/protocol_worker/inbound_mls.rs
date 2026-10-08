@@ -95,7 +95,7 @@ impl GroupMessageProcessor {
                 Some(GroupMessageWorkerResult::ProfileChanged)
             }
             Err(error) => {
-                if source == NetworkIngressSource::History {
+                if source.is_history() {
                     self.network
                         .note_server_history_decrypt_failure(transport_uid);
                 }
@@ -202,7 +202,7 @@ impl GroupMessageProcessor {
                         self.network
                             .monitor()
                             .mark_self_sent(&envelope.transport_uid);
-                        if source == NetworkIngressSource::History {
+                        if source.is_history() {
                             self.network
                                 .note_server_history_filtered(&envelope.transport_uid, "self-echo");
                         }
@@ -215,7 +215,7 @@ impl GroupMessageProcessor {
                         )
                     }
                     Some(mls_rs::error::MlsError::KeyMissing(generation)) => {
-                        if source == NetworkIngressSource::History {
+                        if source.is_history() {
                             self.network.note_server_history_filtered(
                                 &envelope.transport_uid,
                                 "history-already-processed",
@@ -241,7 +241,7 @@ impl GroupMessageProcessor {
                     }
                     Some(mls_rs::error::MlsError::InvalidFutureGeneration(_))
                     | Some(mls_rs::error::MlsError::InvalidEpoch) => {
-                        if source == NetworkIngressSource::History
+                        if source.is_history()
                             && message_epoch.zip(current_epoch).is_some_and(
                                 |(message_epoch, current_epoch)| message_epoch < current_epoch,
                             )
@@ -270,7 +270,7 @@ impl GroupMessageProcessor {
                         return InboundOutcome::Pending;
                     }
                     Some(mls_rs::error::MlsError::EpochNotFound)
-                        if source == NetworkIngressSource::History
+                        if source.is_history()
                             && message_epoch.zip(current_epoch).is_some_and(
                                 |(message_epoch, current_epoch)| message_epoch < current_epoch,
                             ) =>
@@ -291,7 +291,7 @@ impl GroupMessageProcessor {
                         );
                     }
                     _ => {
-                        if source == NetworkIngressSource::History {
+                        if source.is_history() {
                             self.network
                                 .note_server_history_decrypt_failure(&envelope.transport_uid);
                         }
@@ -318,16 +318,23 @@ impl GroupMessageProcessor {
             .replay_guard
             .accept(group_id, application.sender_public_key, content.sequence)
         {
-            self.network
-                .monitor()
-                .mark_discarded(&envelope.transport_uid, "replayed-sequence");
-            log::warn!(
-                "Dropping replayed MLS application message={} group=\"{}\" sequence={}",
-                short_binary_id(&envelope.transport_uid),
-                group_name,
+            if !source.is_history() {
+                self.network
+                    .monitor()
+                    .mark_discarded(&envelope.transport_uid, "replayed-sequence");
+                log::warn!(
+                    "Dropping replayed MLS application message={} group=\"{}\" sequence={}",
+                    short_binary_id(&envelope.transport_uid),
+                    group_name,
+                    content.sequence
+                );
+                return InboundOutcome::Complete(None);
+            }
+            log::trace!(
+                "Accepting repeated MLS history sequence for route reconstruction group={} sequence={}",
+                display_group_id(group_id),
                 content.sequence
             );
-            return InboundOutcome::Complete(None);
         }
         self.network
             .monitor()

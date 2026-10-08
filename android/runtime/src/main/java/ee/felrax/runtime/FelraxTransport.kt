@@ -3,6 +3,7 @@ package ee.felrax.runtime
 enum class FelraxIngressSource(val wireName: String) {
     STREAM("stream"),
     HISTORY("history"),
+    ROUTE_HISTORY("route-history"),
     CACHE("cache"),
     CONTROL("control"),
 }

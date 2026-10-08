@@ -17,14 +17,15 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
 const INBOUND_CAPACITY: usize = 4_096;
+const CONTROL_INBOUND_CAPACITY: usize = 512;
 const TRANSPORT_CAPACITY: usize = 4_096;
 const OUTBOX_CAPACITY: usize = 4_096;
-const INBOUND_DEDUP_CAPACITY: usize = 16_384;
+const INBOUND_DEDUP_CAPACITY: usize = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransportStatus {
@@ -48,6 +49,18 @@ pub struct ServerReplayDiagnostics {
     pub replay_delivered: u64,
     pub filtered: u64,
     pub decrypt_failed: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RouteHistoryStatus {
+    pub requested: bool,
+    pub active: bool,
+    pub completed: bool,
+    pub failed: bool,
+    pub attempts: u32,
+    pub scanned: u64,
+    pub total: u64,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,12 +124,17 @@ pub struct NetworkBus {
 }
 
 struct Inner {
+    tx_control_inbound: Sender<InboundEnvelope>,
+    rx_control_inbound: Receiver<InboundEnvelope>,
     tx_inbound: Sender<InboundEnvelope>,
     rx_inbound: Receiver<InboundEnvelope>,
     transports: Mutex<TransportState>,
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
-    replay_draining: AtomicBool,
+    route_history_requested: AtomicBool,
+    chat_history_requested: AtomicBool,
+    route_history_workers: AtomicUsize,
+    route_history_status: RwLock<RouteHistoryStatus>,
     monitor: NetworkMonitor,
     inbound_ids: Mutex<InboundIds>,
     server_replay: Mutex<HashMap<String, ServerReplayDiagnostics>>,
@@ -161,24 +179,45 @@ struct QueuedEnvelope {
     tracking: Option<(PublishObserver, GroupId)>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PublishPolicy {
     pub coalesce_key: Option<(Vec<u8>, Vec<u8>)>,
+    pub persist_state: bool,
+    pub retain_state_history: bool,
     pub expires_at: u64,
     pub state_tombstone: bool,
 }
 
+impl Default for PublishPolicy {
+    fn default() -> Self {
+        Self {
+            coalesce_key: None,
+            persist_state: true,
+            retain_state_history: false,
+            expires_at: 0,
+            state_tombstone: false,
+        }
+    }
+}
+
 impl NetworkBus {
     pub fn new() -> Self {
+        let (tx_control_inbound, rx_control_inbound) =
+            bounded::<InboundEnvelope>(CONTROL_INBOUND_CAPACITY);
         let (tx_inbound, rx_inbound) = bounded::<InboundEnvelope>(INBOUND_CAPACITY);
         Self {
             inner: Arc::new(Inner {
+                tx_control_inbound,
+                rx_control_inbound,
                 tx_inbound,
                 rx_inbound,
                 transports: Mutex::new(TransportState::default()),
                 on_wake: RwLock::new(None),
                 replay_status: RwLock::new(ReplayStatus::default()),
-                replay_draining: AtomicBool::new(false),
+                route_history_requested: AtomicBool::new(false),
+                chat_history_requested: AtomicBool::new(false),
+                route_history_workers: AtomicUsize::new(0),
+                route_history_status: RwLock::new(RouteHistoryStatus::default()),
                 monitor: NetworkMonitor::default(),
                 inbound_ids: Mutex::new(InboundIds::default()),
                 server_replay: Mutex::new(HashMap::new()),
@@ -222,6 +261,55 @@ impl NetworkBus {
         .unwrap_or_default()
     }
 
+    fn queue_control_inbound(&self, env: Envelope, source: NetworkIngressSource) -> bool {
+        let message_id = short_binary_id(&env.transport_uid);
+        let transport_uid = env.transport_uid.clone();
+        let inbound = InboundEnvelope {
+            envelope: env,
+            source,
+        };
+        let queued = if matches!(
+            inbound.source,
+            NetworkIngressSource::History
+                | NetworkIngressSource::Snapshot
+                | NetworkIngressSource::Archive
+        ) {
+            self.inner
+                .tx_control_inbound
+                .send_timeout(inbound, std::time::Duration::from_secs(30))
+                .map_err(|error| match error {
+                    crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
+                    crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
+                })
+        } else {
+            self.inner
+                .tx_control_inbound
+                .try_send(inbound)
+                .map_err(|error| match error {
+                    TrySendError::Full(_) => "full",
+                    TrySendError::Disconnected(_) => "disconnected",
+                })
+        };
+        match queued {
+            Ok(()) => {
+                self.wake();
+                true
+            }
+            Err(error) => {
+                self.inner
+                    .monitor
+                    .mark_discarded(&transport_uid, "control-queue-full");
+                log::warn!(
+                    "Unable to queue control message={} reason={}",
+                    message_id,
+                    error
+                );
+                self.forget_inbound_id(&transport_uid);
+                false
+            }
+        }
+    }
+
     pub fn receive_bytes(&self, bytes: &[u8], source: NetworkIngressSource) -> Vec<u8> {
         self.receive_bytes_from_server(None, bytes, source)
     }
@@ -252,19 +340,21 @@ impl NetworkBus {
             }
         };
 
-        if source == NetworkIngressSource::History {
+        if source.is_history() {
             if let Some(server_id) = server_id {
                 self.remember_server_envelope(&env.transport_uid, server_id);
             }
         }
 
-        self.inner
-            .monitor
-            .record_inbound(&env, bytes.len(), source.clone());
+        if !source.is_route_history() {
+            self.inner
+                .monitor
+                .record_inbound(&env, bytes.len(), source.clone());
+        }
 
         let inbound_id_reserved = !env.transport_uid.is_empty();
         if inbound_id_reserved && !self.accept_inbound_id(&env.transport_uid) {
-            if source == NetworkIngressSource::History {
+            if source.is_history() {
                 self.inner
                     .server_envelopes
                     .lock()
@@ -308,6 +398,8 @@ impl NetworkBus {
             }
             Some(envelope::Body::ReplayStatus(status)) => {
                 self.apply_replay_status(status);
+                let queued = self.queue_control_inbound(env.clone(), source);
+                return self.encode_ack(&env.transport_uid, queued);
             }
             Some(envelope::Body::Discovery(payload)) => {
                 if let Err(error) = receive_discovery_packet(&payload.packet) {
@@ -323,28 +415,79 @@ impl NetworkBus {
                     return self.encode_ack(&env.transport_uid, false);
                 }
 
-                if let Err(error) = self.inner.tx_inbound.try_send(InboundEnvelope {
-                    envelope: env.clone(),
-                    source,
-                }) {
-                    self.inner
-                        .monitor
-                        .mark_discarded(&env.transport_uid, "inbound-queue-full");
-                    log::warn!(
-                        "Unable to queue inbound discovery message={} reason={}",
-                        short_binary_id(&env.transport_uid),
-                        queue_error_name(&error)
-                    );
-                    self.forget_inbound_id(&env.transport_uid);
-                    return self.encode_ack(&env.transport_uid, false);
-                }
-
-                self.wake();
-                return self.encode_ack(&env.transport_uid, true);
+                let queued = self.queue_control_inbound(env.clone(), source);
+                return self.encode_ack(&env.transport_uid, queued);
             }
             _ => {
                 log::error!("Invalid envelope body: {:?}", env.body);
                 return self.encode_ack(&env.transport_uid, false);
+            }
+        }
+        if source.is_route_history() {
+            let inbound = InboundEnvelope {
+                envelope: env.clone(),
+                source: source.clone(),
+            };
+            match self
+                .inner
+                .tx_inbound
+                .send_timeout(inbound, std::time::Duration::from_secs(30))
+            {
+                Ok(()) => {
+                    self.wake();
+                    return self.encode_ack(&env.transport_uid, true);
+                }
+                Err(error) => {
+                    self.inner
+                        .monitor
+                        .mark_discarded(&env.transport_uid, "route-history-queue-timeout");
+                    self.forget_inbound_id(&env.transport_uid);
+                    log::warn!(
+                        "Failed to queue route history message={} reason={}",
+                        short_binary_id(&env.transport_uid),
+                        match error {
+                            crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
+                            crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
+                        }
+                    );
+                    return self.encode_ack(&env.transport_uid, false);
+                }
+            }
+        }
+        if matches!(
+            source,
+            NetworkIngressSource::History
+                | NetworkIngressSource::Snapshot
+                | NetworkIngressSource::Archive
+        ) {
+            let inbound = InboundEnvelope {
+                envelope: env.clone(),
+                source,
+            };
+            match self
+                .inner
+                .tx_inbound
+                .send_timeout(inbound, std::time::Duration::from_secs(30))
+            {
+                Ok(()) => {
+                    self.wake();
+                    return self.encode_ack(&env.transport_uid, true);
+                }
+                Err(error) => {
+                    self.inner
+                        .monitor
+                        .mark_discarded(&env.transport_uid, "history-queue-timeout");
+                    self.forget_inbound_id(&env.transport_uid);
+                    log::warn!(
+                        "Failed to queue history message={} reason={}",
+                        short_binary_id(&env.transport_uid),
+                        match error {
+                            crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
+                            crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
+                        }
+                    );
+                    return self.encode_ack(&env.transport_uid, false);
+                }
             }
         }
         if let Err(error) = self.inner.tx_inbound.try_send(InboundEnvelope {
@@ -459,21 +602,122 @@ impl NetworkBus {
     }
 
     pub fn try_recv_inbound(&self) -> Option<InboundEnvelope> {
-        self.inner.rx_inbound.try_recv().ok()
+        self.inner
+            .rx_control_inbound
+            .try_recv()
+            .ok()
+            .or_else(|| self.inner.rx_inbound.try_recv().ok())
     }
 
     pub fn has_inbound(&self) -> bool {
-        !self.inner.rx_inbound.is_empty()
+        !self.inner.rx_control_inbound.is_empty() || !self.inner.rx_inbound.is_empty()
     }
 
     pub fn replay_status(&self) -> ReplayStatus {
         self.inner.replay_status.read().clone()
     }
 
-    pub fn finish_replay_if_idle(&self, idle: bool) {
-        if idle && self.inner.replay_draining.swap(false, Ordering::AcqRel) {
-            self.inner.replay_status.write().active = false;
+    pub fn request_chat_history(&self) {
+        if !self
+            .inner
+            .chat_history_requested
+            .swap(true, Ordering::AcqRel)
+        {
+            log::info!("Felrax chat archive requested");
+            self.wake();
         }
+    }
+
+    pub(crate) fn chat_history_requested(&self) -> bool {
+        self.inner.chat_history_requested.load(Ordering::Acquire)
+    }
+
+    pub fn request_route_history(&self) {
+        let first_request = !self
+            .inner
+            .route_history_requested
+            .swap(true, Ordering::AcqRel);
+        if !first_request {
+            return;
+        }
+        log::info!("Felrax route history requested by Track History panel");
+        let mut status = self.inner.route_history_status.write();
+        status.requested = true;
+        status.completed = false;
+        status.failed = false;
+        status.attempts = 0;
+        status.last_error = None;
+        status.scanned = 0;
+        status.total = 0;
+        drop(status);
+        self.wake();
+    }
+
+    pub fn route_history_status(&self) -> RouteHistoryStatus {
+        self.inner.route_history_status.read().clone()
+    }
+
+    pub(crate) fn route_history_requested(&self) -> bool {
+        self.inner.route_history_requested.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn route_history_worker_started(&self) {
+        self.inner
+            .route_history_workers
+            .fetch_add(1, Ordering::AcqRel);
+        let mut status = self.inner.route_history_status.write();
+        status.active = true;
+        status.completed = false;
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn route_history_attempt_started(&self) {
+        let mut status = self.inner.route_history_status.write();
+        status.active = true;
+        status.completed = false;
+        status.failed = false;
+        status.attempts = status.attempts.saturating_add(1);
+        status.last_error = None;
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn route_history_attempt_failed(&self, error: impl Into<String>) {
+        let mut status = self.inner.route_history_status.write();
+        status.active = false;
+        status.completed = false;
+        status.failed = true;
+        status.last_error = Some(error.into());
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn report_route_history_progress(&self, scanned: usize, total: u64) {
+        let mut status = self.inner.route_history_status.write();
+        status.active = true;
+        status.scanned = scanned as u64;
+        status.total = total;
+        drop(status);
+        self.wake();
+    }
+
+    pub(crate) fn route_history_worker_finished(&self) {
+        let remaining = match self.inner.route_history_workers.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |count| Some(count.saturating_sub(1)),
+        ) {
+            Ok(previous) => previous.saturating_sub(1),
+            Err(current) => current,
+        };
+        let mut status = self.inner.route_history_status.write();
+        status.active = remaining > 0;
+        if remaining <= 1 && status.requested {
+            status.completed = true;
+        }
+        drop(status);
+        self.wake();
     }
 
     pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
@@ -497,15 +741,7 @@ impl NetworkBus {
     }
 
     fn apply_replay_status(&self, status: &ReplayStatus) {
-        if !status.active && status.total > 0 {
-            self.inner.replay_draining.store(true, Ordering::Release);
-            let mut draining = status.clone();
-            draining.active = true;
-            *self.inner.replay_status.write() = draining;
-        } else {
-            self.inner.replay_draining.store(false, Ordering::Release);
-            *self.inner.replay_status.write() = status.clone();
-        }
+        *self.inner.replay_status.write() = status.clone();
     }
 
     pub fn monitor(&self) -> NetworkMonitor {
@@ -972,6 +1208,8 @@ mod tests {
         let bus = NetworkBus::new();
         let policy = PublishPolicy {
             coalesce_key: Some((encode_group_id(42), b"pli".to_vec())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: now_ts().seconds.max(0) as u64 + 60,
             state_tombstone: false,
         };
@@ -987,6 +1225,8 @@ mod tests {
 
         let expired = PublishPolicy {
             coalesce_key: None,
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 1,
             state_tombstone: false,
         };
@@ -1004,6 +1244,8 @@ mod tests {
         let observer = PublishObserver::new("operation-2", "object-2", updates_tx);
         let expired = PublishPolicy {
             coalesce_key: None,
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 1,
             state_tombstone: false,
         };

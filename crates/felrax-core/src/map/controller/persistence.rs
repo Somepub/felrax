@@ -184,6 +184,11 @@ impl MapController {
                         lon: position.lon,
                         ts: pli.ts,
                         received_at: info.last_report_at(),
+                        accuracy: pli.accuracy_m,
+                        speed_mps: pli.speed_mps,
+                        provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
+                        elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
+                            .then_some(pli.elapsed_realtime_ns),
                     }),
                 )?;
             }
@@ -246,6 +251,11 @@ impl MapController {
                         lon: position.lon,
                         ts: pli.ts,
                         received_at: info.last_report_at(),
+                        accuracy: pli.accuracy_m,
+                        speed_mps: pli.speed_mps,
+                        provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
+                        elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
+                            .then_some(pli.elapsed_realtime_ns),
                     }),
                 )?
             }

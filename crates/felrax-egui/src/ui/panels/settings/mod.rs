@@ -6,7 +6,7 @@ mod sections;
 use crate::ui::{
     components::{
         ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, ComponentRows,
-        InputWidth, PanelShell, TextInputSpec, UiIcon, UiTheme,
+        PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
@@ -24,8 +24,8 @@ use felrax_core::platform::gps::{
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
-    CoordinateFormat, LocationMode, ManualIntervalUnit, ProfileStoreHandle, ReportingRate,
-    TileCacheLimit,
+    CoordinateFormat, LocationMode, LocationPowerMode, ManualIntervalUnit, NativeLocationPlatform,
+    ProfileStoreHandle, ReportingRate, TileCacheLimit,
 };
 use felrax_core::time::format_device_last_report;
 use std::sync::Arc;
