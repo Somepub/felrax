@@ -7,6 +7,12 @@ const CARGO_MANIFEST: &str = "Cargo.toml";
 const NPM_MANIFEST: &str = "crates/felrax-wasm-sdk/package.json";
 const GRADLE_BUILD: &str = "android/build.gradle.kts";
 const ANDROID_SAMPLE_BUILD: &str = "samples/felrax-android-network-plugin/build.gradle.kts";
+const INTERNAL_CARGO_MANIFESTS: &[&str] = &[
+    "crates/felrax-core/Cargo.toml",
+    "crates/felrax-network-plugin/Cargo.toml",
+    "crates/felrax-tauri-plugin/Cargo.toml",
+    "crates/felrax-wasm-sdk/Cargo.toml",
+];
 
 pub fn run_version_command(workspace: &Path, options: &[String]) -> Result<()> {
     match options {
@@ -70,6 +76,19 @@ fn check_versions(workspace: &Path) -> Result<()> {
     if android_sample != expected {
         mismatches.push(format!("{ANDROID_SAMPLE_BUILD}: {android_sample}"));
     }
+    for path in INTERNAL_CARGO_MANIFESTS {
+        let content = read(workspace, path)?;
+        let versions = internal_dependency_versions(&content);
+        if versions.iter().any(|found| *found != expected) {
+            let found = versions
+                .iter()
+                .map(|version| (*version).to_owned())
+                .collect::<Vec<_>>();
+            mismatches.push(format!(
+                "{path}: internal dependency versions use {found:?}"
+            ));
+        }
+    }
     if !mismatches.is_empty() {
         bail!(
             "Felrax versions do not match {CARGO_MANIFEST} ({expected}):\n  {}\nRun `felrax version set {expected}` to synchronize them.",
@@ -89,17 +108,26 @@ fn set_version(workspace: &Path, version: &str, dry_run: bool) -> Result<()> {
         NPM_MANIFEST,
         GRADLE_BUILD,
         ANDROID_SAMPLE_BUILD,
-    ];
+    ]
+    .into_iter()
+    .chain(INTERNAL_CARGO_MANIFESTS.iter().copied())
+    .collect::<Vec<_>>();
     let originals = files
         .iter()
         .map(|path| read(workspace, path).map(|content| (*path, content)))
         .collect::<Result<Vec<_>>>()?;
-    let updated = [
-        update_cargo_version(&originals[0].1, version)?,
-        update_npm_version(&originals[1].1, version)?,
-        update_gradle_version(&originals[2].1, version)?,
-        update_gradle_version(&originals[3].1, version)?,
-    ];
+    let updated = originals
+        .iter()
+        .map(|(path, content)| match *path {
+            CARGO_MANIFEST => {
+                let content = update_cargo_version(content, version)?;
+                update_internal_dependency_versions(&content, version)
+            }
+            NPM_MANIFEST => update_npm_version(content, version),
+            GRADLE_BUILD | ANDROID_SAMPLE_BUILD => update_gradle_version(content, version),
+            _ => update_internal_dependency_versions(content, version),
+        })
+        .collect::<Result<Vec<_>>>()?;
     let changed = originals
         .iter()
         .zip(&updated)
@@ -223,6 +251,66 @@ fn update_cargo_version(content: &str, version: &str) -> Result<String> {
 fn update_npm_version(content: &str, version: &str) -> Result<String> {
     replace_quoted_value_after(content, "\"version\":", version)
         .context("npm package.json is missing version")
+}
+
+const INTERNAL_CRATES: &[&str] = &[
+    "felrax-core",
+    "felrax-egui",
+    "felrax-network-engine",
+    "felrax-network-plugin",
+    "felrax-desktop-sdk",
+];
+
+fn update_internal_dependency_versions(content: &str, version: &str) -> Result<String> {
+    let mut updated = String::with_capacity(content.len());
+    for line in content.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let is_internal_path_dependency = INTERNAL_CRATES
+            .iter()
+            .any(|name| trimmed.starts_with(&format!("{name} =")) && trimmed.contains("path ="));
+
+        if !is_internal_path_dependency {
+            updated.push_str(line);
+            continue;
+        }
+
+        let Some(version_start) = line.find("version = \"") else {
+            bail!(
+                "internal path dependency is missing a version: {}",
+                line.trim()
+            );
+        };
+        let value_start = version_start + "version = \"".len();
+        let value_end = value_start
+            + line[value_start..]
+                .find('"')
+                .context("unterminated internal dependency version")?;
+        updated.push_str(&line[..value_start]);
+        updated.push_str(version);
+        updated.push_str(&line[value_end..]);
+    }
+    if !content.ends_with('\n') && updated.ends_with('\n') {
+        updated.pop();
+    }
+    Ok(updated)
+}
+
+fn internal_dependency_versions<'a>(content: &'a str) -> Vec<&'a str> {
+    content
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim_start();
+            let is_internal_path_dependency = INTERNAL_CRATES.iter().any(|name| {
+                trimmed.starts_with(&format!("{name} =")) && trimmed.contains("path =")
+            });
+            if !is_internal_path_dependency {
+                return None;
+            }
+            let start = line.find("version = \"")? + "version = \"".len();
+            let end = start + line[start..].find('"')?;
+            Some(&line[start..end])
+        })
+        .collect()
 }
 
 fn update_gradle_version(content: &str, version: &str) -> Result<String> {
