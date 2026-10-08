@@ -4,6 +4,8 @@ enum class FelraxIngressSource(val wireName: String) {
     STREAM("stream"),
     HISTORY("history"),
     ROUTE_HISTORY("route-history"),
+    SNAPSHOT("snapshot"),
+    ARCHIVE("archive"),
     CACHE("cache"),
     CONTROL("control"),
 }

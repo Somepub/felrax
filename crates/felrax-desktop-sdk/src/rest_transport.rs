@@ -562,6 +562,8 @@ fn source_name(source: &NetworkIngressSource) -> &'static str {
         NetworkIngressSource::Stream => "stream",
         NetworkIngressSource::History => "history",
         NetworkIngressSource::RouteHistory => "route-history",
+        NetworkIngressSource::Snapshot => "snapshot",
+        NetworkIngressSource::Archive => "archive",
         NetworkIngressSource::Cache => "cache",
         NetworkIngressSource::Control => "control",
     }
