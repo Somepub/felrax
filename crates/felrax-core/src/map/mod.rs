@@ -40,8 +40,8 @@ pub use renderer::{
     rasterize_symbol_svg,
 };
 pub use route::{
-    RouteHistoryStore, RoutePoint, RoutePointSource, RouteState, RouteStateHandle, RouteTrack,
-    route_points_connect,
+    RouteHistoryStore, RoutePoint, RoutePointSource, RoutePointStatus, RouteState,
+    RouteStateHandle, RouteTrack, route_points_connect, route_points_uncertain,
 };
 pub use state::{MapClickContext, MapStateHandle};
 pub use symbol_size::MapSymbolSize;

@@ -179,22 +179,18 @@ where
         log::info!("server store changed; rebuilding replay cache");
     }
 
+    let first = transport.fetch_page(0, 0, false).await?;
     let mut after = 0;
     let mut replay = Vec::new();
     let mut scanned = 0;
-    let mut store_id = String::new();
-    let mut high_watermark = 0;
-    let mut server_total = 0;
+    let store_id = first.store_id.clone();
+    let high_watermark = first.high_watermark;
+    let server_total = first.message_count;
+    let mut page = first;
     let mut discovery_snapshot = DiscoverySnapshot::default();
     let mut history_discovery = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     loop {
-        let page = transport.fetch_page(after, 0, false).await?;
-        if store_id.is_empty() {
-            store_id = page.store_id.clone();
-            high_watermark = page.high_watermark;
-            server_total = page.message_count;
-        }
         scanned += page.items.len();
         on_progress(scanned, server_total);
         for envelope in history_replay(&page) {
@@ -216,6 +212,9 @@ where
         if !page.has_more {
             break;
         }
+        page = transport
+            .fetch_page(after, high_watermark.saturating_add(1), false)
+            .await?;
     }
     let snapshot = discovery_snapshot.into_vec();
     let mut ordered_replay = history_discovery.into_vec();
@@ -310,21 +309,17 @@ where
         log::info!("server store changed; rebuilding replay cache");
     }
 
+    let first = transport.fetch_page(0, 0, false).await?;
     let mut after = 0;
     let mut scanned = 0;
-    let mut store_id = String::new();
-    let mut high_watermark = 0;
-    let mut server_total = 0;
+    let store_id = first.store_id.clone();
+    let high_watermark = first.high_watermark;
+    let server_total = first.message_count;
+    let mut page = first;
     let mut discovery_snapshot = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     let mut replay_delivered: u64 = 0;
     loop {
-        let page = transport.fetch_page(after, 0, false).await?;
-        if store_id.is_empty() {
-            store_id = page.store_id.clone();
-            high_watermark = page.high_watermark;
-            server_total = page.message_count;
-        }
         scanned += page.items.len();
         on_progress(scanned, server_total);
         let mut batch = Vec::new();
@@ -364,6 +359,9 @@ where
                 server_total,
             });
         }
+        page = transport
+            .fetch_page(after, high_watermark.saturating_add(1), false)
+            .await?;
     }
 }
 

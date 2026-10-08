@@ -1,19 +1,31 @@
 use super::*;
 
 impl MapController {
+    fn route_history_batch_interval(&self) -> web_time::Duration {
+        let seconds = self
+            .profile
+            .read()
+            .settings
+            .location_interval_seconds()
+            .max(ROUTE_HISTORY_MIN_INTERVAL_SECONDS as u32)
+            as u64;
+        web_time::Duration::from_secs(seconds)
+    }
+
     pub(crate) fn route_history_upload_due(&self) -> bool {
         if self.profile_store.is_hosted_view() {
             return false;
         }
         let now = web_time::Instant::now();
+        let interval = self.route_history_batch_interval();
         let interval_elapsed = self
             .last_route_history_batch_at
-            .is_none_or(|last| now.duration_since(last) >= ROUTE_HISTORY_BATCH_INTERVAL);
+            .is_none_or(|last| now.duration_since(last) >= interval);
         interval_elapsed
             && (self.route_history_upload_dirty
                 || self
                     .last_route_history_probe_at
-                    .is_none_or(|last| now.duration_since(last) >= ROUTE_HISTORY_PROBE_INTERVAL))
+                    .is_none_or(|last| now.duration_since(last) >= interval))
     }
 
     pub(crate) fn send_tak(&self, cot: Option<String>) {
@@ -293,13 +305,14 @@ impl MapController {
             return 0;
         }
         let now = web_time::Instant::now();
+        let interval = self.route_history_batch_interval();
         if !self.route_history_upload_due() {
             return 0;
         }
         if !self.route_history_upload_dirty
             && self
                 .last_route_history_probe_at
-                .is_some_and(|last| now.duration_since(last) < ROUTE_HISTORY_PROBE_INTERVAL)
+                .is_some_and(|last| now.duration_since(last) < interval)
         {
             return 0;
         }
@@ -363,21 +376,13 @@ impl MapController {
             None,
             false,
             move |identity, group, sequence| {
-                let mut samples = samples_for_send
-                    .get(&group)
-                    .cloned()
-                    .unwrap_or_default();
+                let mut samples = samples_for_send.get(&group).cloned().unwrap_or_default();
                 for sample in &mut samples {
                     if sample.callsign.is_empty() {
                         sample.callsign.clone_from(&identity.callsign);
                     }
                 }
-                EnvelopeBuilder::track_history_batch_command(
-                    identity,
-                    group,
-                    sequence,
-                    samples,
-                )
+                EnvelopeBuilder::track_history_batch_command(identity, group, sequence, samples)
             },
         );
         if !queued {
@@ -398,9 +403,10 @@ impl MapController {
         self.route_history_upload_dirty = true;
         self.last_route_history_batch_at = Some(now);
         log::debug!(
-            "Queued route history batch samples={} groups={}",
+            "Queued route history batch samples={} groups={} interval={}s",
             sent,
-            samples_by_group.len()
+            samples_by_group.len(),
+            interval.as_secs()
         );
         sent
     }

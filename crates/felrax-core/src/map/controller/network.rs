@@ -6,7 +6,7 @@ use crate::{
         command::Cmd, envelope::Body,
     },
     group::GroupId,
-        map::{
+    map::{
         MapError, MapObjectInfo, MapObjectPayload,
         controller::{
             CameraEvent, CameraReceiver as _, ChatReceiver as _, ControllerResult,

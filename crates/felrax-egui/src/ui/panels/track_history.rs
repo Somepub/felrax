@@ -3,6 +3,7 @@ use crate::ui::{
         ButtonContent, ButtonVariant, ComponentButtons, PanelShell, UiIcon, UiTheme, tokens::*,
     },
     state::{Panel, UiStateHandle},
+    widgets::{Confirmation, ConfirmationResult},
 };
 use eframe::egui::{
     Align, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, Order, ProgressBar, RichText,
@@ -10,8 +11,8 @@ use eframe::egui::{
 };
 use felrax_core::{
     map::{
-        MapStateHandle, RendererHandle, RoutePoint, RouteTrack, lat_lon_to_web_mercator,
-        route_points_connect,
+        MapStateHandle, RendererHandle, RoutePoint, RoutePointSource, RoutePointStatus, RouteTrack,
+        lat_lon_to_web_mercator, route_points_connect, route_points_uncertain,
     },
     network::bus::NetworkBus,
     profile::ProfileStoreHandle,
@@ -19,7 +20,9 @@ use felrax_core::{
 };
 use galileo::Map;
 use galileo_types::cartesian::CartesianPoint2d as _;
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+
+const MAX_ROUTE_HISTORY_ITEMS: usize = 10_000;
 
 pub struct TrackHistoryPanel {
     menu_state: UiStateHandle,
@@ -30,37 +33,46 @@ pub struct TrackHistoryPanel {
     selected_uid: Option<String>,
     cursor_at: Option<u64>,
     playback_marker_uid: Option<String>,
+    selected_point: Option<(u64, u64)>,
     time_filter: RouteTimeFilter,
+    confirm_all_history: bool,
+    all_history_confirmed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RouteTimeFilter {
     All,
     Month,
+    Week,
     Day,
     TwelveHours,
     FourHours,
     OneHour,
+    ThirtyMinutes,
 }
 
 impl RouteTimeFilter {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 8] = [
         Self::All,
         Self::Month,
+        Self::Week,
         Self::Day,
         Self::TwelveHours,
         Self::FourHours,
         Self::OneHour,
+        Self::ThirtyMinutes,
     ];
 
     const fn label(self) -> &'static str {
         match self {
             Self::All => "All",
             Self::Month => "Month",
+            Self::Week => "Week",
             Self::Day => "Day",
             Self::TwelveHours => "12h",
             Self::FourHours => "4h",
             Self::OneHour => "1h",
+            Self::ThirtyMinutes => "30m",
         }
     }
 
@@ -68,10 +80,12 @@ impl RouteTimeFilter {
         match self {
             Self::All => None,
             Self::Month => Some(30 * 24 * 60 * 60),
+            Self::Week => Some(7 * 24 * 60 * 60),
             Self::Day => Some(24 * 60 * 60),
             Self::TwelveHours => Some(12 * 60 * 60),
             Self::FourHours => Some(4 * 60 * 60),
             Self::OneHour => Some(60 * 60),
+            Self::ThirtyMinutes => Some(30 * 60),
         }
     }
 
@@ -98,7 +112,10 @@ impl TrackHistoryPanel {
             selected_uid: None,
             cursor_at: None,
             playback_marker_uid: None,
-            time_filter: RouteTimeFilter::All,
+            selected_point: None,
+            time_filter: RouteTimeFilter::OneHour,
+            confirm_all_history: false,
+            all_history_confirmed: false,
         }
     }
 
@@ -117,6 +134,7 @@ impl TrackHistoryPanel {
         {
             self.selected_uid = tracks.first().map(|track| track.uid.clone());
             self.cursor_at = None;
+            self.selected_point = None;
         }
 
         let subtitle = if tracks.is_empty() {
@@ -136,6 +154,33 @@ impl TrackHistoryPanel {
 
         if response.close_clicked {
             self.menu_state.write().close_panel(Panel::Routes);
+        }
+
+        if self.confirm_all_history {
+            match (Confirmation {
+                id: "track_history_all_confirmation",
+                title: "Load all track history?",
+                message: "This can load up to 10,000 fixes and may take time and memory.",
+                confirm_label: "Load all",
+                destructive: false,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    self.confirm_all_history = false;
+                    self.all_history_confirmed = true;
+                    self.time_filter = RouteTimeFilter::All;
+                    self.cursor_at = None;
+                    self.selected_point = None;
+                    if self.clear_playback_marker() {
+                        ui.ctx().request_repaint();
+                    }
+                }
+                Some(ConfirmationResult::Cancelled) => {
+                    self.confirm_all_history = false;
+                }
+                None => {}
+            }
         }
     }
 
@@ -183,7 +228,7 @@ impl TrackHistoryPanel {
                 ui.ctx().request_repaint();
             }
         }
-        let (color_start, color_end) = route_color_window(&track, self.time_filter);
+        let (color_start, color_end) = route_color_window(&track);
         let mut screen_points = Vec::with_capacity(points.len());
         for point in &points {
             let Some(screen) = map
@@ -204,6 +249,7 @@ impl TrackHistoryPanel {
                 if !route_points_connect(segment[0].0, segment[1].0) {
                     continue;
                 }
+                let uncertain = route_points_uncertain(segment[0].0, segment[1].0);
                 let timestamp = segment[0].0.timestamp.saturating_add(
                     segment[1]
                         .0
@@ -214,26 +260,82 @@ impl TrackHistoryPanel {
                 painter.line_segment(
                     [segment[0].1, segment[1].1],
                     Stroke::new(
-                        2.0,
+                        5.0,
+                        with_alpha(Color32::BLACK, if uncertain { 70 } else { 105 }),
+                    ),
+                );
+                painter.line_segment(
+                    [segment[0].1, segment[1].1],
+                    Stroke::new(
+                        3.0,
                         with_alpha(
                             time_band_color(timestamp, color_start, color_end, self.time_filter),
-                            125,
+                            if uncertain { 95 } else { 215 },
                         ),
                     ),
                 );
             }
         }
-        let markers = marker_points(&simplified_points, 9.0);
+        let marker_spacing = if map_rect.width() < 620.0 { 18.0 } else { 14.0 };
+        let markers = marker_points(&simplified_points, marker_spacing);
         let painter = ui.painter().with_clip_rect(map_rect);
+        let mut hit_cells = HashSet::with_capacity(markers.len());
         for (point, position) in markers {
-            painter.circle_filled(
+            let status = track.point_status(point);
+            let selected = self.selected_point == Some((point.timestamp, point.received_at));
+            let radius: f32 = if selected {
+                if map_rect.width() < 620.0 { 7.0 } else { 6.0 }
+            } else if map_rect.width() < 620.0 {
+                4.5
+            } else {
+                4.0
+            };
+            let hit_radius = (radius + 10.0).max(14.0);
+            let hit_rect = eframe::egui::Rect::from_center_size(
                 position,
-                2.5,
-                with_alpha(
-                    time_band_color(point.timestamp, color_start, color_end, self.time_filter),
-                    190,
-                ),
+                vec2(hit_radius * 2.0, hit_radius * 2.0),
+            )
+            .intersect(map_rect);
+            let point_id = (
+                (position.x / 8.0).floor() as i32,
+                (position.y / 8.0).floor() as i32,
             );
+            let response = hit_cells
+                .insert(point_id)
+                .then(|| ui.interact(
+                    hit_rect,
+                    Id::new(("track_history_route_point", point_id)),
+                    Sense::click(),
+                ));
+            if response.as_ref().is_some_and(|response| response.clicked()) {
+                self.selected_point = Some((point.timestamp, point.received_at));
+                self.cursor_at = Some(point.timestamp);
+                ui.ctx().request_repaint();
+            }
+            let color = route_point_color(
+                status,
+                point.timestamp,
+                color_start,
+                color_end,
+                self.time_filter,
+            );
+            if response
+                .as_ref()
+                .is_some_and(|response| response.hovered())
+                || selected
+            {
+                painter.circle_stroke(
+                    position,
+                    radius + 4.0,
+                    Stroke::new(1.5, with_alpha(Color32::WHITE, 220)),
+                );
+            }
+            painter.circle_stroke(
+                position,
+                radius + 1.5,
+                Stroke::new(1.25, with_alpha(Color32::BLACK, 220)),
+            );
+            painter.circle_filled(position, radius, with_alpha(color, 230));
         }
         paint_segment_endpoints(&painter, &simplified_points);
         paint_map_time_legend(
@@ -303,7 +405,18 @@ impl TrackHistoryPanel {
                 .cmp(&right.callsign.to_lowercase())
                 .then_with(|| left.uid.cmp(&right.uid))
         });
+        let mut remaining = MAX_ROUTE_HISTORY_ITEMS;
         tracks
+            .into_iter()
+            .filter_map(|track| {
+                if remaining == 0 {
+                    return None;
+                }
+                let keep = track.points().len().min(remaining);
+                remaining = remaining.saturating_sub(keep);
+                Some(track.limited_to_latest_points(keep))
+            })
+            .collect()
     }
 
     fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, tracks: &[RouteTrack]) {
@@ -321,7 +434,10 @@ impl TrackHistoryPanel {
                         history.attempts.max(1)
                     )
                 } else if history.total > 0 {
-                    format!("Loading track history · {} scanned", history.scanned)
+                    format!(
+                        "Loading track history · {} / {} scanned",
+                        history.scanned, history.total
+                    )
                 } else if history.active {
                     "Loading track history…".to_owned()
                 } else {
@@ -337,11 +453,14 @@ impl TrackHistoryPanel {
                 );
             }
             if history.total > 0 {
+                let progress = (history.scanned.min(history.total) as f32
+                    / history.total.max(1) as f32)
+                    .clamp(0.0, 1.0);
                 ui.add(
-                    ProgressBar::new(0.0)
-                        .animate(true)
+                    ProgressBar::new(progress)
+                        .animate(history.scanned < history.total)
                         .desired_width(ui.available_width())
-                        .text(format!("{} scanned", history.scanned)),
+                        .text(format!("{} / {} scanned", history.scanned, history.total)),
                 );
             }
         }
@@ -375,8 +494,9 @@ impl TrackHistoryPanel {
                         track.callsign.clone()
                     };
                     let detail = format!(
-                        "{} points · {} · {:.1} km",
+                        "{} shown · {} fixes · {} · {:.1} km",
                         track.points().len(),
+                        track.observation_count(),
                         format_duration(track.duration_seconds()),
                         track.distance_meters() / 1000.0
                     );
@@ -398,6 +518,7 @@ impl TrackHistoryPanel {
                     ) {
                         self.selected_uid = Some(track.uid.clone());
                         self.cursor_at = None;
+                        self.selected_point = None;
                     }
                     ui.add_space(S6);
                 }
@@ -435,15 +556,27 @@ impl TrackHistoryPanel {
                         ) {
                             cursor = end;
                             go_live = true;
+                            self.selected_point = selected
+                                .points()
+                                .last()
+                                .map(|point| (point.timestamp, point.received_at));
                         }
                     });
                 });
                 if go_live {
                     self.cursor_at = None;
-                } else if start < end
-                    && timeline_slider(ui, &mut cursor, start, end, theme, self.time_filter)
-                {
-                    self.cursor_at = Some(cursor);
+                } else if start < end {
+                    let changed =
+                        timeline_slider(ui, &mut cursor, start, end, theme, self.time_filter);
+                    if changed {
+                        self.cursor_at = Some(cursor);
+                        self.selected_point = selected
+                            .points()
+                            .iter()
+                            .rev()
+                            .find(|point| point.timestamp <= cursor)
+                            .map(|point| (point.timestamp, point.received_at));
+                    }
                 }
                 ui.horizontal(|ui| {
                     ui.label(
@@ -460,6 +593,10 @@ impl TrackHistoryPanel {
                     });
                 });
                 show_time_legend(ui, theme, start, end, Some(cursor));
+                if let Some(point) = self.selected_point_for(selected) {
+                    self.show_point_details(ui, theme, selected, point);
+                }
+                show_point_quality_legend(ui, theme);
             });
     }
 
@@ -484,15 +621,92 @@ impl TrackHistoryPanel {
                     true,
                 ) {
                     if self.time_filter != filter {
-                        self.time_filter = filter;
-                        self.cursor_at = None;
-                        if self.clear_playback_marker() {
-                            ui.ctx().request_repaint();
+                        if filter == RouteTimeFilter::All && !self.all_history_confirmed {
+                            self.confirm_all_history = true;
+                        } else {
+                            self.time_filter = filter;
+                            self.cursor_at = None;
+                            self.selected_point = None;
+                            if self.clear_playback_marker() {
+                                ui.ctx().request_repaint();
+                            }
                         }
                     }
                 }
             }
         });
+    }
+
+    fn selected_point_for(&self, track: &RouteTrack) -> Option<RoutePoint> {
+        let (timestamp, received_at) = self.selected_point?;
+        track
+            .points()
+            .iter()
+            .copied()
+            .find(|point| point.timestamp == timestamp && point.received_at == received_at)
+    }
+
+    fn show_point_details(
+        &self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        track: &RouteTrack,
+        point: RoutePoint,
+    ) {
+        ui.add_space(S8);
+        Frame::new()
+            .fill(theme.secondary)
+            .stroke(Stroke::new(1.0, theme.border_active))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Selected fix").strong().color(theme.text));
+                    ui.label(
+                        RichText::new(track.point_status(point).label())
+                            .size(FS)
+                            .color(route_point_status_color(track.point_status(point))),
+                    );
+                });
+                ui.label(
+                    RichText::new(format_timestamp_local(point.timestamp))
+                        .size(FS)
+                        .color(theme.text_muted),
+                );
+                ui.label(
+                    RichText::new(format!("{:.6}, {:.6}", point.latitude, point.longitude))
+                        .size(FS)
+                        .color(theme.text),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let accuracy = point
+                        .accuracy
+                        .map_or_else(|| "n/a".to_owned(), |value| format!("{value:.0} m"));
+                    let speed = point
+                        .speed_mps
+                        .map_or_else(|| "n/a".to_owned(), |value| format!("{value:.1} m/s"));
+                    ui.label(
+                        RichText::new(format!("Accuracy {accuracy}"))
+                            .size(FS)
+                            .color(theme.text_muted),
+                    );
+                    ui.label(
+                        RichText::new(format!("Speed {speed}"))
+                            .size(FS)
+                            .color(theme.text_muted),
+                    );
+                    ui.label(
+                        RichText::new(point.provider.label())
+                            .size(FS)
+                            .color(theme.text_muted),
+                    );
+                    ui.label(
+                        RichText::new(format!("Source {}", route_source_label(point.source)))
+                            .size(FS)
+                            .color(theme.text_muted),
+                    );
+                });
+            });
     }
 }
 
@@ -575,18 +789,47 @@ fn time_band_color(timestamp: u64, start: u64, end: u64, _filter: RouteTimeFilte
     palette[bucket]
 }
 
-fn route_color_window(track: &RouteTrack, filter: RouteTimeFilter) -> (u64, u64) {
-    let now = now_ts().seconds.max(0) as u64;
-    match filter.seconds() {
-        Some(seconds) => (now.saturating_sub(seconds), now),
-        None => {
-            let start = track.start_time().unwrap_or(now);
-            let end = track
-                .end_time()
-                .unwrap_or(start)
-                .max(start.saturating_add(1));
-            (start, end)
-        }
+fn route_color_window(track: &RouteTrack) -> (u64, u64) {
+    let start = track
+        .start_time()
+        .unwrap_or_else(|| now_ts().seconds.max(0) as u64);
+    let end = track
+        .end_time()
+        .unwrap_or(start)
+        .max(start.saturating_add(1));
+    (start, end)
+}
+
+fn route_point_color(
+    status: RoutePointStatus,
+    timestamp: u64,
+    start: u64,
+    end: u64,
+    filter: RouteTimeFilter,
+) -> Color32 {
+    match status {
+        RoutePointStatus::UncertainAccuracy => Color32::from_rgb(245, 176, 65),
+        RoutePointStatus::IsolatedJump => Color32::from_rgb(244, 105, 105),
+        RoutePointStatus::GapBoundary => Color32::from_rgb(225, 225, 230),
+        RoutePointStatus::Normal => time_band_color(timestamp, start, end, filter),
+    }
+}
+
+fn route_point_status_color(status: RoutePointStatus) -> Color32 {
+    match status {
+        RoutePointStatus::Normal => Color32::from_rgb(100, 220, 145),
+        RoutePointStatus::UncertainAccuracy => Color32::from_rgb(245, 176, 65),
+        RoutePointStatus::IsolatedJump => Color32::from_rgb(244, 105, 105),
+        RoutePointStatus::GapBoundary => Color32::from_rgb(190, 190, 200),
+    }
+}
+
+fn route_source_label(source: RoutePointSource) -> &'static str {
+    match source {
+        RoutePointSource::Local => "local",
+        RoutePointSource::Live => "live",
+        RoutePointSource::History => "history",
+        RoutePointSource::Cache => "cache",
     }
 }
 
@@ -739,14 +982,14 @@ fn paint_segment_endpoints(
             let last = points[index - 1];
             painter.circle_stroke(
                 first.1,
-                4.0,
-                Stroke::new(1.25, with_alpha(Color32::WHITE, 180)),
+                5.0,
+                Stroke::new(1.5, with_alpha(Color32::WHITE, 205)),
             );
             if last.1 != first.1 {
                 painter.circle_stroke(
                     last.1,
-                    4.0,
-                    Stroke::new(1.25, with_alpha(Color32::WHITE, 180)),
+                    5.0,
+                    Stroke::new(1.5, with_alpha(Color32::WHITE, 205)),
                 );
             }
         }
@@ -773,6 +1016,25 @@ fn show_time_legend(ui: &mut Ui, theme: UiTheme, start: u64, end: u64, cursor: O
             );
         });
         show_time_band_row(ui, theme, start, end, cursor, true);
+    });
+}
+
+fn show_point_quality_legend(ui: &mut Ui, theme: UiTheme) {
+    ui.add_space(S6);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new("Point quality")
+                .size(FS)
+                .strong()
+                .color(theme.text),
+        );
+        for (label, color) in [
+            ("low accuracy", Color32::from_rgb(245, 176, 65)),
+            ("possible outlier", Color32::from_rgb(244, 105, 105)),
+            ("segment boundary", Color32::from_rgb(225, 225, 230)),
+        ] {
+            ui.label(RichText::new(format!("● {label}")).size(FS).color(color));
+        }
     });
 }
 
