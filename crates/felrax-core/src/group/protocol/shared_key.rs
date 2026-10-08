@@ -68,6 +68,8 @@ impl SharedGroupKey {
             state_version: 0,
             expires_at: 0,
             state_tombstone: false,
+            retain_state_history: false,
+            state_metadata_signed: false,
         })
     }
 
@@ -78,7 +80,9 @@ impl SharedGroupKey {
         sequence: u64,
         plaintext: &[u8],
     ) -> anyhow::Result<StaticGroupPayload> {
-        self.encrypt_signed_with_state(identity, group_id, sequence, plaintext, None, 0, false)
+        self.encrypt_signed_with_state(
+            identity, group_id, sequence, plaintext, None, 0, false, false,
+        )
     }
 
     pub fn encrypt_signed_with_state(
@@ -90,12 +94,15 @@ impl SharedGroupKey {
         state_key: Option<Vec<u8>>,
         expires_at: u64,
         state_tombstone: bool,
+        retain_state_history: bool,
     ) -> anyhow::Result<StaticGroupPayload> {
         let mut payload = self.encrypt(group_id, identity.device_id(), sequence, plaintext)?;
         payload.state_key = state_key.unwrap_or_default();
         payload.state_version = u64::from(!payload.state_key.is_empty()) * sequence;
         payload.expires_at = expires_at;
         payload.state_tombstone = state_tombstone;
+        payload.retain_state_history = retain_state_history;
+        payload.state_metadata_signed = true;
         payload.signature = identity
             .sign_bytes(&signing_bytes(group_id, &payload))
             .to_vec();
@@ -280,10 +287,13 @@ fn signing_bytes(group_id: GroupId, payload: &StaticGroupPayload) -> Vec<u8> {
     bytes.extend_from_slice(&group_id.to_be_bytes());
     let mut unsigned = payload.clone();
     unsigned.signature.clear();
-    unsigned.state_key.clear();
-    unsigned.state_version = 0;
-    unsigned.expires_at = 0;
-    unsigned.state_tombstone = false;
+    if !unsigned.state_metadata_signed {
+        unsigned.state_key.clear();
+        unsigned.state_version = 0;
+        unsigned.expires_at = 0;
+        unsigned.state_tombstone = false;
+        unsigned.retain_state_history = false;
+    }
     bytes.extend_from_slice(&unsigned.encode_to_vec());
     bytes
 }
@@ -332,5 +342,42 @@ mod tests {
             &identity.signing_public_key()
         ));
         assert!(StaticGroupPayload::decode(first.encode_to_vec().as_slice()).is_ok());
+    }
+
+    #[test]
+    fn current_state_metadata_is_signature_protected() {
+        let identity = Identity::generate();
+        let key = SharedGroupKey::generate();
+        let payload = key
+            .encrypt_signed_with_state(
+                &identity,
+                7,
+                1,
+                b"pli",
+                Some(vec![1; 32]),
+                1_000,
+                false,
+                true,
+            )
+            .unwrap();
+        assert!(SharedGroupKey::verify_signature(
+            7,
+            &payload,
+            &identity.signing_public_key()
+        ));
+        let mut tampered = payload.clone();
+        tampered.state_key[0] ^= 1;
+        assert!(!SharedGroupKey::verify_signature(
+            7,
+            &tampered,
+            &identity.signing_public_key()
+        ));
+        tampered = payload;
+        tampered.retain_state_history = false;
+        assert!(!SharedGroupKey::verify_signature(
+            7,
+            &tampered,
+            &identity.signing_public_key()
+        ));
     }
 }

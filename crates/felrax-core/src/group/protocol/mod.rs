@@ -46,10 +46,6 @@ impl GroupProtocol {
         matches!(self, Self::Mls)
     }
 
-    pub const fn is_stateless(self) -> bool {
-        matches!(self, Self::StaticGroupKey | Self::TransportOnly)
-    }
-
     pub const fn requires_group_key(self) -> bool {
         matches!(self, Self::StaticGroupKey)
     }
@@ -59,12 +55,12 @@ impl GroupProtocol {
     }
 
     pub const fn accepts_out_of_order(self) -> bool {
-        self.is_stateless()
+        matches!(self, Self::StaticGroupKey | Self::TransportOnly)
     }
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Mls => "MLS",
+            Self::Mls => "MLS (experimental)",
             Self::StaticGroupKey => "Shared key (AES-128-GCM)",
             Self::TransportOnly => "Transport passthrough",
         }
@@ -72,7 +68,9 @@ impl GroupProtocol {
 
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Mls => "Forward-secure encryption for reliable, ordered networks",
+            Self::Mls => {
+                "Experimental forward-secure group encryption; requires ordered epoch changes"
+            }
             Self::StaticGroupKey => {
                 "Independent AES-GCM packets for unreliable or out-of-order networks"
             }

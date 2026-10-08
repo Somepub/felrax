@@ -78,6 +78,10 @@ pub struct GroupsPanel {
 }
 
 impl GroupsPanel {
+    pub fn is_chat_open(&self) -> bool {
+        self.chat_group_id.is_some()
+    }
+
     pub fn new(
         menu_state: UiStateHandle,
         profile_store: ProfileStoreHandle,

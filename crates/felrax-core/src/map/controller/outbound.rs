@@ -7,8 +7,7 @@ impl MapController {
             .read()
             .settings
             .location_interval_seconds()
-            .max(ROUTE_HISTORY_MIN_INTERVAL_SECONDS as u32)
-            as u64;
+            .max(ROUTE_HISTORY_MIN_INTERVAL_SECONDS as u32) as u64;
         web_time::Duration::from_secs(seconds)
     }
 
@@ -170,14 +169,13 @@ impl MapController {
         let group_count = pending.len();
         let mut envelopes = 0;
         for (group, uids) in pending {
-            let uids = uids.into_iter().collect::<Vec<_>>();
-            for chunk in uids.chunks(REMOVE_BATCH_MAX_IDS) {
+            for uid in uids {
                 let sent = self.broadcast_to(&[group], |identity, group, sequence| {
                     EnvelopeBuilder::remove_features_command(
                         identity,
                         group,
                         sequence,
-                        chunk.to_vec(),
+                        vec![uid.clone()],
                     )
                 });
                 envelopes += usize::from(sent > 0);

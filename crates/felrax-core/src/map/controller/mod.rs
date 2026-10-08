@@ -58,7 +58,6 @@ use prost::Message as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-const REMOVE_BATCH_MAX_IDS: usize = 1;
 const PLI_GROUP_SPACING: web_time::Duration = web_time::Duration::from_millis(300);
 const ROUTE_HISTORY_BATCH_SIZE: usize = 256;
 const ROUTE_HISTORY_MIN_INTERVAL_SECONDS: u64 = 5;

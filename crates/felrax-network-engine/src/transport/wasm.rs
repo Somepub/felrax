@@ -104,6 +104,20 @@ impl TransportClient {
             FETCH_PAGE_SIZE,
             FETCH_MAX_BYTES,
             newest_first,
+            false,
+        )
+        .await
+    }
+
+    async fn fetch_state_page(&self, before_cursor: u64) -> Result<FetchPage> {
+        call_fetch(
+            &self.fetch_fn,
+            0,
+            before_cursor,
+            FETCH_PAGE_SIZE,
+            FETCH_MAX_BYTES,
+            true,
+            true,
         )
         .await
     }
@@ -365,10 +379,125 @@ where
     }
 }
 
+pub async fn sync_map_state_streaming<F, P>(
+    transport: &TransportClient,
+    cached: Option<ReplayCache>,
+    mut on_progress: P,
+    mut on_batch: F,
+) -> Result<HistoryBatchSync>
+where
+    F: FnMut(Vec<Envelope>, bool, bool) -> bool,
+    P: FnMut(usize, u64),
+{
+    if cached.is_some() {
+        return sync_history_streaming(transport, cached, on_progress, |batch, cache| {
+            on_batch(batch, cache, false)
+        })
+        .await;
+    }
+    let first = transport.fetch_state_page(0).await?;
+    if !first.current_state_only {
+        return sync_history_streaming(transport, None, on_progress, |batch, cache| {
+            on_batch(batch, cache, false)
+        })
+        .await;
+    }
+    let store_id = first.store_id.clone();
+    let snapshot_watermark = first.high_watermark;
+    let server_total = first.message_count;
+    let mut before = snapshot_watermark.saturating_add(1);
+    let mut page = first;
+    let mut scanned = 0usize;
+    let mut delivered = 0u64;
+    let mut discovery = DiscoverySnapshot::default();
+    loop {
+        anyhow::ensure!(
+            page.store_id == store_id && page.current_state_only,
+            "map snapshot changed during fetch"
+        );
+        scanned += page.items.len();
+        on_progress(scanned, server_total);
+        let mut batch = Vec::new();
+        for envelope in history_replay(&page) {
+            if is_discovery(&envelope) {
+                discovery.push(envelope.clone());
+            }
+            batch.push(envelope);
+        }
+        delivered += batch.len() as u64;
+        if !batch.is_empty() && !on_batch(batch, false, true) {
+            return Err(anyhow!("map snapshot delivery rejected"));
+        }
+        let next_before = page.items.last().map(|item| item.cursor).unwrap_or(before);
+        if !page.has_more {
+            break;
+        }
+        anyhow::ensure!(next_before < before, "map snapshot made no cursor progress");
+        before = next_before;
+        page = transport.fetch_state_page(before).await?;
+    }
+    let mut after = snapshot_watermark;
+    let mut delta = transport.fetch_page(after, 0, false).await?;
+    let delta_watermark = delta.high_watermark;
+    loop {
+        anyhow::ensure!(
+            delta.store_id == store_id,
+            "server store changed during map catch-up"
+        );
+        scanned += delta.items.len();
+        on_progress(scanned, server_total);
+        let mut batch = Vec::new();
+        for envelope in history_replay(&delta) {
+            if is_discovery(&envelope) {
+                discovery.push(envelope.clone());
+            }
+            batch.push(envelope);
+        }
+        delivered += batch.len() as u64;
+        if !batch.is_empty() && !on_batch(batch, false, false) {
+            return Err(anyhow!("map catch-up delivery rejected"));
+        }
+        let next_after = delta.items.last().map(|item| item.cursor).unwrap_or(after);
+        if !delta.has_more {
+            break;
+        }
+        anyhow::ensure!(next_after > after, "map catch-up made no cursor progress");
+        after = next_after;
+        delta = transport
+            .fetch_page(after, delta_watermark.saturating_add(1), false)
+            .await?;
+    }
+    Ok(HistoryBatchSync {
+        cached_delivered: 0,
+        replay_delivered: delivered,
+        cache: ReplayCache {
+            store_id,
+            cursor: delta_watermark,
+            snapshot: discovery.into_vec(),
+            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+        },
+        scanned,
+        total: server_total,
+        server_total,
+    })
+}
+
 pub async fn fetch_history_page(
     transport: &TransportClient,
     request: FetchRequest,
 ) -> Result<FetchPage> {
+    if request.current_state_only {
+        return call_fetch(
+            &transport.fetch_fn,
+            request.after_cursor,
+            request.before_cursor,
+            request.limit,
+            request.max_bytes,
+            request.newest_first,
+            true,
+        )
+        .await;
+    }
     transport
         .fetch_page(
             request.after_cursor,
@@ -587,6 +716,7 @@ async fn call_fetch(
     limit: u32,
     max_bytes: u32,
     newest_first: bool,
+    current_state_only: bool,
 ) -> Result<FetchPage> {
     let request = Object::new();
     set(
@@ -602,6 +732,11 @@ async fn call_fetch(
     set(&request, "limit", JsValue::from_f64(limit as f64))?;
     set(&request, "maxBytes", JsValue::from_f64(max_bytes as f64))?;
     set(&request, "newestFirst", JsValue::from_bool(newest_first))?;
+    set(
+        &request,
+        "currentStateOnly",
+        JsValue::from_bool(current_state_only),
+    )?;
 
     let result = fetch_fn
         .call1(&JsValue::NULL, &request)
@@ -673,5 +808,9 @@ fn parse_fetch_page(value: &JsValue) -> Result<FetchPage> {
         message_count,
         items,
         has_more,
+        current_state_only: get(value, "currentStateOnly")
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false),
     })
 }

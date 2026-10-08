@@ -34,6 +34,8 @@ struct FetchQuery {
     limit: u32,
     #[serde(default)]
     newest_first: bool,
+    #[serde(default)]
+    current_state_only: bool,
     #[serde(default = "default_bytes")]
     max_bytes: u32,
     #[serde(default = "default_wait")]
@@ -48,6 +50,7 @@ struct Page {
     message_count: u64,
     items: Vec<Item>,
     has_more: bool,
+    current_state_only: bool,
 }
 
 #[derive(Serialize)]
@@ -153,6 +156,7 @@ async fn page(
                 before_cursor: query.before_cursor,
                 limit: query.limit,
                 newest_first: query.newest_first,
+                current_state_only: query.current_state_only,
                 max_bytes: query.max_bytes,
             },
             Some(access),
@@ -173,6 +177,7 @@ async fn page_unfiltered(
             before_cursor: query.before_cursor,
             limit: query.limit,
             newest_first: query.newest_first,
+            current_state_only: query.current_state_only,
             max_bytes: query.max_bytes,
         })
         .await
@@ -263,6 +268,7 @@ fn from_page(page: FetchPage) -> Page {
         high_watermark: page.high_watermark,
         message_count: page.message_count,
         has_more: page.has_more,
+        current_state_only: page.current_state_only,
         items: page
             .items
             .into_iter()

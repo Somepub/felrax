@@ -25,6 +25,8 @@ pub enum NetworkIngressSource {
     History,
     #[serde(rename = "route-history", alias = "routeHistory")]
     RouteHistory,
+    Snapshot,
+    Archive,
     Cache,
     Control,
 }
@@ -35,17 +37,30 @@ impl NetworkIngressSource {
             Self::Stream => "stream",
             Self::History => "history",
             Self::RouteHistory => "route-history",
+            Self::Snapshot => "snapshot",
+            Self::Archive => "archive",
             Self::Cache => "cache",
             Self::Control => "control",
         }
     }
 
     pub const fn is_history(self) -> bool {
-        matches!(self, Self::History | Self::RouteHistory)
+        matches!(
+            self,
+            Self::History | Self::RouteHistory | Self::Snapshot | Self::Archive
+        )
     }
 
     pub const fn is_route_history(self) -> bool {
         matches!(self, Self::RouteHistory)
+    }
+
+    pub const fn is_snapshot(self) -> bool {
+        matches!(self, Self::Snapshot)
+    }
+
+    pub const fn is_archive(self) -> bool {
+        matches!(self, Self::Archive)
     }
 }
 
@@ -1033,6 +1048,8 @@ fn supersede_previous_discovery(state: &mut MonitorState) {
                 previous.source,
                 NetworkIngressSource::Cache
                     | NetworkIngressSource::History
+                    | NetworkIngressSource::Snapshot
+                    | NetworkIngressSource::Archive
                     | NetworkIngressSource::RouteHistory
                     | NetworkIngressSource::Stream
             )

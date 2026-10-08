@@ -25,6 +25,7 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
       beforeCursor: request.beforeCursor,
       limit: request.limit,
       newestFirst: request.newestFirst,
+      currentStateOnly: request.currentStateOnly,
       maxBytes: options.maxBytes,
     })}`, { signal: abort.signal });
     if (!response.ok) throw new Error(`Felrax history failed: HTTP ${response.status}`);

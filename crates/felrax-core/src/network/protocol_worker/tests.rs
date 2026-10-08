@@ -13,13 +13,14 @@ fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
     OutboundGroupMessage {
         group_id: 7,
         group_name: "test".to_owned(),
-        protocol: GroupProtocol::Mls,
+        protocol: GroupProtocol::StaticGroupKey,
         epoch: 0,
         summary: sequence.to_string(),
         content: ApplicationContent::default(),
         policy: PublishPolicy {
             coalesce_key: key.map(|key| (vec![7], key.to_vec())),
             persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
@@ -60,7 +61,7 @@ fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
         sequence: 1,
         command: None,
     };
-    let envelope = super::protocols::encode_stateless_group_envelope(
+    let envelope = super::independent::encode_group_envelope(
         &identity,
         group.id,
         GroupProtocol::StaticGroupKey,
@@ -84,7 +85,7 @@ fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
 #[test]
 fn barrier_waits_until_prior_jobs_finish() {
     let directory =
-        std::env::temp_dir().join(format!("felrax-mls-worker-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("felrax-protocol-worker-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(directory);
     let mut worker = GroupMessageWorker::start(profile_store, Arc::new(NetworkBus::new())).unwrap();
     assert!(
@@ -101,9 +102,48 @@ fn barrier_waits_until_prior_jobs_finish() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn replay_barrier_is_polled_while_results_are_drained() {
+    let (tx, jobs) = crossbeam_channel::bounded(1);
+    let (results_tx, results) = crossbeam_channel::bounded(1);
+    let mut worker = GroupMessageWorker {
+        handle: GroupMessageWorkerHandle {
+            tx,
+            metrics: Arc::new(GroupWorkerMetrics::default()),
+            runtime_waker: Arc::new(RwLock::new(None)),
+            accepting: Arc::new(AtomicBool::new(true)),
+        },
+        results,
+        pending_barrier: None,
+        thread: None,
+    };
+    worker
+        .handle
+        .tx
+        .try_send(GroupWorkerJob::Outbound(Vec::new()))
+        .unwrap();
+    results_tx
+        .try_send(GroupMessageWorkerResult::ProfileChanged)
+        .unwrap();
+    assert!(!worker.poll_barrier());
+    assert!(worker.pending_barrier.is_none());
+    assert!(jobs.try_recv().is_ok());
+    assert!(!worker.poll_barrier());
+    assert!(!worker.poll_barrier());
+    assert_eq!(jobs.len(), 1);
+    assert!(worker.results.try_recv().is_ok());
+    let GroupWorkerJob::Barrier(done) = jobs.try_recv().unwrap() else {
+        panic!("expected a replay barrier");
+    };
+    done.send(()).unwrap();
+    assert!(worker.poll_barrier());
+    assert!(worker.pending_barrier.is_none());
+}
+
+#[test]
 fn worker_encrypts_persists_and_publishes_a_valid_shared_key_message() {
     let directory =
-        std::env::temp_dir().join(format!("felrax-mls-worker-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("felrax-protocol-worker-{}", uuid::Uuid::new_v4()));
     let profile_store = load_profile_store(directory);
     let group_id = profile_store.edit(|profile| {
         profile

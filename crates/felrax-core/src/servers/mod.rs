@@ -80,6 +80,7 @@ struct ActiveServer {
     outbound_stop: Arc<AtomicBool>,
     outbound_thread: JoinHandle<()>,
     route_history_task: tokio::task::JoinHandle<()>,
+    archive_task: tokio::task::JoinHandle<()>,
 }
 
 async fn run_manager(
@@ -186,6 +187,16 @@ async fn start_server(
         })
         .flatten();
     let route_checkpoint_key = format!("{}::route-history", server.id);
+    let archive_checkpoint_key = format!("{}::chat-archive", server.id);
+    let archive_initial_cache = replay_cache_enabled
+        .then(|| {
+            checkpoint_store.as_ref().and_then(|store| {
+                store
+                    .load(&archive_checkpoint_key)
+                    .and_then(|bytes| ReplayCache::decode(bytes.as_slice()).ok())
+            })
+        })
+        .flatten();
     let route_initial_cache = replay_cache_enabled
         .then(|| {
             checkpoint_store.as_ref().and_then(|store| {
@@ -203,8 +214,7 @@ async fn start_server(
                 })
             })
         })
-        .flatten()
-        .or_else(|| initial_cache.clone());
+        .flatten();
     let config = TransportConfig::new(server.normalized_endpoint())
         .with_access_token(server.access_token.clone())
         .with_subscription_token(server.subscription_token.clone());
@@ -224,10 +234,68 @@ async fn start_server(
         }
     };
     runtime.host_available();
+    let archive_sink = sink.clone();
+    let archive_config = route_config.clone();
+    let archive_network = network.clone();
+    let archive_server_id = server.id.clone();
+    let archive_task = tokio::spawn(async move {
+        while !archive_network.chat_history_requested() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        while archive_network.replay_status().active {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let mut retry_delay = Duration::from_secs(1);
+        loop {
+            let result =
+                felrax_network_engine::transport::sync_history_streaming_with_config(
+                    &archive_config,
+                    archive_initial_cache.clone(),
+                    |_scanned, _total| {},
+                    |batch, _cached| {
+                        for envelope in batch {
+                            if matches!(envelope.body.as_ref(), Some(
+                            felrax_network_engine::proto::message::envelope::Body::Discovery(_)
+                        )) {
+                                continue;
+                            }
+                            if !archive_sink.deliver(envelope, DeliverySource::Archive) {
+                                return false;
+                            }
+                        }
+                        true
+                    },
+                )
+                .await;
+            match result {
+                Ok(sync) => {
+                    archive_network.stage_server_checkpoint(
+                        archive_checkpoint_key.clone(),
+                        sync.cache.encode_to_vec(),
+                    );
+                    log::info!(
+                        "Felrax chat archive catch-up complete id={} scanned={} cursor={}",
+                        archive_server_id,
+                        sync.scanned,
+                        sync.cache.cursor
+                    );
+                    break;
+                }
+                Err(error) => {
+                    log::warn!(
+                        "Felrax chat archive catch-up failed id={} retry_in={:?} error={error:#}",
+                        archive_server_id,
+                        retry_delay
+                    );
+                    tokio::time::sleep(retry_delay).await;
+                    retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+                }
+            }
+        }
+    });
     let route_sink = sink.clone();
     let route_server_id = server.id.clone();
     let route_network = network.clone();
-    let route_checkpoint_store = checkpoint_store.clone();
     let route_history_task = tokio::spawn(async move {
         route_network.route_history_worker_started();
         log::debug!(
@@ -307,9 +375,10 @@ async fn start_server(
                             decrypt_failed: 0,
                         },
                     );
-                    if let Some(store) = &route_checkpoint_store {
-                        store.save(route_checkpoint_key.clone(), sync.cache.encode_to_vec());
-                    }
+                    route_network.stage_server_checkpoint(
+                        route_checkpoint_key.clone(),
+                        sync.cache.encode_to_vec(),
+                    );
                     log::info!(
                         "Felrax route history backfill complete id={} scanned={} cursor={} server_total={}",
                         route_server_id,
@@ -361,6 +430,7 @@ async fn start_server(
         Err(error) => {
             network.route_history_worker_finished();
             route_history_task.abort();
+            archive_task.abort();
             network.unregister_transport(transport_id);
             runtime.host_unavailable();
             runtime.stop();
@@ -379,6 +449,7 @@ async fn start_server(
         outbound_stop,
         outbound_thread,
         route_history_task,
+        archive_task,
     })
 }
 
@@ -390,6 +461,7 @@ fn stop_server(server: ActiveServer, network: &NetworkBus) {
     server.runtime.stop();
     network.route_history_worker_finished();
     server.route_history_task.abort();
+    server.archive_task.abort();
     let _ = server.outbound_thread.join();
 }
 
@@ -410,6 +482,8 @@ impl RuntimeSink for ServerSink {
                 DeliverySource::Cache => NetworkIngressSource::Cache,
                 DeliverySource::Control => NetworkIngressSource::Control,
                 DeliverySource::RouteHistory => NetworkIngressSource::RouteHistory,
+                DeliverySource::Snapshot => NetworkIngressSource::Snapshot,
+                DeliverySource::Archive => NetworkIngressSource::Archive,
             },
         );
         TransportEnvelope::decode(response.as_slice())

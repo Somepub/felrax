@@ -1,7 +1,7 @@
 use super::{
     DecodedGroupApplication, GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics,
     inbound::{InboundOutcome, InboundProtocol},
-    protocols::decode_stateless_group_application,
+    independent::decode_group_application,
 };
 use crate::{
     diagnostics::short_binary_id,
@@ -14,7 +14,7 @@ use prost::Message as _;
 use std::sync::atomic::Ordering;
 
 impl GroupMessageProcessor {
-    pub(super) fn process_stateless_group_application(
+    pub(super) fn process_independent_group_application(
         &mut self,
         envelope: Envelope,
         group_id: GroupId,
@@ -32,7 +32,7 @@ impl GroupMessageProcessor {
             let sender_device_id = match envelope.body.as_ref() {
                 Some(Body::StaticGroup(payload)) => payload.sender_device_id.clone(),
                 Some(Body::Transport(payload)) => payload.sender_device_id.clone(),
-                _ => anyhow::bail!("not a stateless group payload"),
+                _ => anyhow::bail!("expected a shared-key or transport-only payload"),
             };
             let member = group
                 .members
@@ -41,8 +41,7 @@ impl GroupMessageProcessor {
             if member.status == MemberStatus::Revoked {
                 anyhow::bail!("sender is revoked");
             }
-            let plaintext =
-                decode_stateless_group_application(group_id, group, member, &envelope, protocol)?;
+            let plaintext = decode_group_application(group_id, group, member, &envelope, protocol)?;
             let content = ApplicationContent::decode(plaintext.as_slice())?;
             let sender_public_key = member.signing_public_key;
             let seen_at = now_ts().seconds.max(0) as u64;
@@ -94,7 +93,7 @@ impl GroupMessageProcessor {
                     match protocol {
                         InboundProtocol::StaticGroupKey => "static-group-key-processing-failed",
                         InboundProtocol::TransportOnly => "transport-only-processing-failed",
-                        InboundProtocol::Mls(_) => "invalid-stateless-protocol",
+                        InboundProtocol::Mls(_) => "invalid-independent-protocol",
                     },
                 );
                 log::debug!(
@@ -123,15 +122,14 @@ impl GroupMessageProcessor {
                 content.sequence
             );
         }
-        self.network.monitor().annotate_inbound_application(
-            &envelope.transport_uid,
-            &content,
-            Some(group_id),
-        );
-        self.network
-            .monitor()
-            .annotate_application(&envelope.transport_uid, group_id, &content);
-        if self_sender {
+        if !source.is_route_history() {
+            self.network.monitor().annotate_application(
+                &envelope.transport_uid,
+                group_id,
+                &content,
+            );
+        }
+        if self_sender && !source.is_route_history() {
             self.network
                 .monitor()
                 .mark_self_sent(&envelope.transport_uid);
