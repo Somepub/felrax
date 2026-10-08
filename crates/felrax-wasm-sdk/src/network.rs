@@ -44,6 +44,8 @@ impl RuntimeSink for WasmNetworkSink {
             DeliverySource::RouteHistory => NetworkIngressSource::RouteHistory,
             DeliverySource::Cache => NetworkIngressSource::Cache,
             DeliverySource::Control => NetworkIngressSource::Control,
+            DeliverySource::Snapshot => NetworkIngressSource::Snapshot,
+            DeliverySource::Archive => NetworkIngressSource::Archive,
         };
         let data_base64 = BASE64.encode(envelope.encode_to_vec());
         let request = PluginRequestEnvelope {

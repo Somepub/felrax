@@ -475,6 +475,137 @@ where
     }
 }
 
+pub async fn sync_map_state_streaming_with_config<F, P>(
+    config: &TransportConfig,
+    cached: Option<ReplayCache>,
+    mut on_progress: P,
+    mut on_batch: F,
+) -> Result<HistoryBatchSync>
+where
+    F: FnMut(Vec<Envelope>, bool, bool) -> bool + Send,
+    P: FnMut(usize, u64) + Send,
+{
+    if cached.is_some() {
+        return sync_history_streaming_with_config(config, cached, on_progress, |batch, cache| {
+            on_batch(batch, cache, false)
+        })
+        .await;
+    }
+    let started = std::time::Instant::now();
+    let channel = configured_endpoint(config.endpoint.clone())?
+        .connect()
+        .await
+        .context("failed to connect for map snapshot")?;
+    let mut client = FelraxBusClient::new(channel);
+    let first = fetch_page_with_mode(&mut client, config, 0, 0, true, true).await?;
+    if !first.current_state_only {
+        return sync_history_streaming_with_config(config, None, on_progress, |batch, cache| {
+            on_batch(batch, cache, false)
+        })
+        .await;
+    }
+    let store_id = first.store_id.clone();
+    let snapshot_watermark = first.high_watermark;
+    let server_total = first.message_count;
+    let mut snapshot_before = snapshot_watermark.saturating_add(1);
+    let mut page = first;
+    let mut scanned = 0usize;
+    let mut delivered = 0u64;
+    let mut discovery = DiscoverySnapshot::default();
+    loop {
+        anyhow::ensure!(
+            page.store_id == store_id && page.current_state_only,
+            "map snapshot changed during fetch"
+        );
+        scanned += page.items.len();
+        on_progress(scanned, server_total);
+        let mut batch = Vec::new();
+        for envelope in history_replay(&page) {
+            if is_discovery(&envelope) {
+                discovery.push(envelope.clone());
+            }
+            batch.push(envelope);
+        }
+        delivered += batch.len() as u64;
+        if !batch.is_empty() && !on_batch(batch, false, true) {
+            anyhow::bail!("map snapshot delivery rejected");
+        }
+        let next_before = page
+            .items
+            .last()
+            .map(|item| item.cursor)
+            .unwrap_or(snapshot_before);
+        if !page.has_more {
+            break;
+        }
+        anyhow::ensure!(
+            next_before < snapshot_before,
+            "map snapshot made no cursor progress"
+        );
+        snapshot_before = next_before;
+        page = fetch_page_with_mode(&mut client, config, 0, snapshot_before, true, true).await?;
+    }
+    let state_scanned = scanned;
+    let snapshot_ms = started.elapsed().as_millis();
+    let mut after = snapshot_watermark;
+    let mut delta = fetch_page(&mut client, config, after, 0, false).await?;
+    let delta_watermark = delta.high_watermark;
+    loop {
+        anyhow::ensure!(
+            delta.store_id == store_id,
+            "server store changed during map catch-up"
+        );
+        scanned += delta.items.len();
+        on_progress(scanned, server_total);
+        let mut batch = Vec::new();
+        for envelope in history_replay(&delta) {
+            if is_discovery(&envelope) {
+                discovery.push(envelope.clone());
+            }
+            batch.push(envelope);
+        }
+        delivered += batch.len() as u64;
+        if !batch.is_empty() && !on_batch(batch, false, false) {
+            anyhow::bail!("map catch-up delivery rejected");
+        }
+        let next_after = delta.items.last().map(|item| item.cursor).unwrap_or(after);
+        if !delta.has_more {
+            break;
+        }
+        anyhow::ensure!(next_after > after, "map catch-up made no cursor progress");
+        after = next_after;
+        delta = fetch_page(
+            &mut client,
+            config,
+            after,
+            delta_watermark.saturating_add(1),
+            false,
+        )
+        .await?;
+    }
+    log::info!(
+        "Map snapshot ready state_items={} catch_up_items={} snapshot_ms={} total_ms={} cursor={}",
+        state_scanned,
+        scanned.saturating_sub(state_scanned),
+        snapshot_ms,
+        started.elapsed().as_millis(),
+        delta_watermark
+    );
+    Ok(HistoryBatchSync {
+        cached_delivered: 0,
+        replay_delivered: delivered,
+        cache: ReplayCache {
+            store_id,
+            cursor: delta_watermark,
+            snapshot: discovery.into_vec(),
+            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+        },
+        scanned,
+        total: server_total,
+        server_total,
+    })
+}
+
 fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
     page.items.iter().filter_map(|item| {
         item.envelope
@@ -659,19 +790,50 @@ async fn fetch_page(
     before_cursor: u64,
     newest_first: bool,
 ) -> Result<FetchPage> {
-    Ok(client
-        .fetch(authenticated_request(
-            FetchRequest {
-                after_cursor,
-                before_cursor,
-                limit: FETCH_PAGE_SIZE,
-                newest_first,
-                max_bytes: FETCH_MAX_BYTES,
-            },
-            config,
-        )?)
-        .await?
-        .into_inner())
+    fetch_page_with_mode(
+        client,
+        config,
+        after_cursor,
+        before_cursor,
+        newest_first,
+        false,
+    )
+    .await
+}
+
+async fn fetch_page_with_mode(
+    client: &mut FelraxBusClient<Channel>,
+    config: &TransportConfig,
+    after_cursor: u64,
+    before_cursor: u64,
+    newest_first: bool,
+    current_state_only: bool,
+) -> Result<FetchPage> {
+    let started = std::time::Instant::now();
+    let mut request = authenticated_request(
+        FetchRequest {
+            after_cursor,
+            before_cursor,
+            limit: FETCH_PAGE_SIZE,
+            newest_first,
+            max_bytes: FETCH_MAX_BYTES,
+            current_state_only,
+        },
+        config,
+    )?;
+    request.set_timeout(Duration::from_secs(30));
+    let page = tokio::time::timeout(Duration::from_secs(30), client.fetch(request))
+        .await
+        .context("history page fetch timed out")??
+        .into_inner();
+    log::debug!(
+        "History page fetched after={} items={} has_more={} fetch_ms={}",
+        after_cursor,
+        page.items.len(),
+        page.has_more,
+        started.elapsed().as_millis(),
+    );
+    Ok(page)
 }
 
 pub async fn fetch_history_page(addr: &str, request: FetchRequest) -> Result<FetchPage> {
@@ -1054,7 +1216,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_cache_store_keeps_cursor_but_resets_an_incompatible_discovery_snapshot() {
+    fn replay_cache_store_rejects_incompatible_discovery_schema() {
         let path = std::env::temp_dir().join(format!(
             "felrax-replay-cache-{}-{}.pb",
             std::process::id(),
@@ -1076,6 +1238,13 @@ mod tests {
         )
         .unwrap();
 
+        assert!(store.load().is_none());
+        store.save(&ReplayCache {
+            store_id: "store".to_owned(),
+            cursor: 1,
+            snapshot: Vec::new(),
+            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+        });
         let cache = store.load().unwrap();
         assert_eq!(cache.store_id, "store");
         assert_eq!(cache.cursor, 1);
@@ -1084,6 +1253,7 @@ mod tests {
             cache.discovery_schema_version,
             DISCOVERY_CACHE_SCHEMA_VERSION
         );
+        std::fs::remove_file(path.with_extension("pb.bak")).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 }

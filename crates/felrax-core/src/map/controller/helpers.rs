@@ -16,7 +16,8 @@ pub(super) fn command_publish_policy(
     match cmd {
         Cmd::UpdatePli(update) => PublishPolicy {
             coalesce_key: Some((group, format!("pli:{own_uid}").into_bytes())),
-            persist_state: false,
+            persist_state: true,
+            retain_state_history: true,
             expires_at: update
                 .location
                 .as_ref()
@@ -30,6 +31,7 @@ pub(super) fn command_publish_policy(
                 .as_ref()
                 .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
             persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
@@ -39,18 +41,21 @@ pub(super) fn command_publish_policy(
                 .as_ref()
                 .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
             persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
         Cmd::MoveFeature(moved) => PublishPolicy {
             coalesce_key: Some((group, format!("feature:{}", moved.uid).into_bytes())),
-            persist_state: true,
+            persist_state: false,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
         Cmd::RemoveFeatures(removed) if removed.uids.len() == 1 => PublishPolicy {
             coalesce_key: Some((group, format!("feature:{}", removed.uids[0]).into_bytes())),
             persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: true,
         },
@@ -62,6 +67,7 @@ pub(super) fn command_publish_policy(
                 )
             }),
             persist_state: true,
+            retain_state_history: false,
             expires_at: content.sent_at.saturating_add(60),
             state_tombstone: false,
         },
@@ -71,6 +77,7 @@ pub(super) fn command_publish_policy(
                 .as_ref()
                 .map(|stream| (group, format!("stream:{}", stream.stream_uid).into_bytes())),
             persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },

@@ -152,7 +152,7 @@ impl GroupMessageProcessor {
             let Some(group_id) = decode_group_id(&envelope.group_id) else {
                 return InboundOutcome::Complete(None);
             };
-            return self.process_stateless_group_application(
+            return self.process_independent_group_application(
                 envelope,
                 group_id,
                 protocol,

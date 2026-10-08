@@ -73,17 +73,23 @@ pub(crate) fn process_runtime_once(
     }
     let network_remaining = drain_network_into_dispatcher(platform);
     let mut group_results_remaining = drain_group_results_into_dispatcher(platform);
-    if platform.context.network.has_pending_server_checkpoints()
+    let checkpoint_ready = if platform.context.network.has_pending_server_checkpoints()
         && !platform.context.network.has_inbound()
+        && platform.deferred_groups.is_empty()
+        && !platform.context.network.replay_status().active
     {
-        platform.protocol_worker.barrier();
+        let ready = platform.protocol_worker.poll_barrier();
         group_results_remaining |= drain_group_results_into_dispatcher(platform);
-    }
+        ready
+    } else {
+        false
+    };
     platform.dispatcher.flush_local_store();
     let replay_idle = !platform.context.network.has_inbound()
+        && platform.deferred_groups.is_empty()
         && !platform.protocol_worker.has_results()
         && !platform.dispatcher.has_queued();
-    if replay_idle && !platform.context.network.replay_status().active {
+    if replay_idle && checkpoint_ready {
         let checkpoints = platform.context.network.take_pending_server_checkpoints();
         if !checkpoints.is_empty() {
             platform.dispatcher.persist_replay_checkpoints(checkpoints);
@@ -430,7 +436,20 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         else {
             continue;
         };
-        collect_route_samples(application, &mut route_samples);
+        if application.source.is_archive() {
+            let is_chat = application
+                .content
+                .command
+                .as_ref()
+                .and_then(|command| command.cmd.as_ref())
+                .is_some_and(|command| matches!(command, Cmd::SendChatMessage(_)));
+            if !is_chat {
+                results[index] = None;
+                continue;
+            }
+        } else {
+            collect_route_samples(application, &mut route_samples);
+        }
         if application.source.is_route_history() {
             results[index] = None;
             continue;
@@ -507,7 +526,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             coalesced += 1;
             continue;
         }
-        if history_active {
+        if history_active && !application.source.is_snapshot() {
             if let Some(result) = results[index].take() {
                 let (was_coalesced, dropped) =
                     retain_latest_transient(&mut platform.history_transients, key, result);
@@ -607,9 +626,10 @@ fn collect_route_samples(
         return;
     };
     let source = match application.source {
-        NetworkIngressSource::History | NetworkIngressSource::RouteHistory => {
-            crate::map::RoutePointSource::History
-        }
+        NetworkIngressSource::History
+        | NetworkIngressSource::RouteHistory
+        | NetworkIngressSource::Snapshot
+        | NetworkIngressSource::Archive => crate::map::RoutePointSource::History,
         NetworkIngressSource::Cache => crate::map::RoutePointSource::Cache,
         _ if application.self_sender => crate::map::RoutePointSource::Local,
         _ => crate::map::RoutePointSource::Live,

@@ -132,6 +132,7 @@ struct Inner {
     on_wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     replay_status: RwLock<ReplayStatus>,
     route_history_requested: AtomicBool,
+    chat_history_requested: AtomicBool,
     route_history_workers: AtomicUsize,
     route_history_status: RwLock<RouteHistoryStatus>,
     monitor: NetworkMonitor,
@@ -182,6 +183,7 @@ struct QueuedEnvelope {
 pub struct PublishPolicy {
     pub coalesce_key: Option<(Vec<u8>, Vec<u8>)>,
     pub persist_state: bool,
+    pub retain_state_history: bool,
     pub expires_at: u64,
     pub state_tombstone: bool,
 }
@@ -191,6 +193,7 @@ impl Default for PublishPolicy {
         Self {
             coalesce_key: None,
             persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         }
@@ -212,6 +215,7 @@ impl NetworkBus {
                 on_wake: RwLock::new(None),
                 replay_status: RwLock::new(ReplayStatus::default()),
                 route_history_requested: AtomicBool::new(false),
+                chat_history_requested: AtomicBool::new(false),
                 route_history_workers: AtomicUsize::new(0),
                 route_history_status: RwLock::new(RouteHistoryStatus::default()),
                 monitor: NetworkMonitor::default(),
@@ -260,8 +264,16 @@ impl NetworkBus {
     fn queue_control_inbound(&self, env: Envelope, source: NetworkIngressSource) -> bool {
         let message_id = short_binary_id(&env.transport_uid);
         let transport_uid = env.transport_uid.clone();
-        let inbound = InboundEnvelope { envelope: env, source };
-        let queued = if matches!(inbound.source, NetworkIngressSource::History) {
+        let inbound = InboundEnvelope {
+            envelope: env,
+            source,
+        };
+        let queued = if matches!(
+            inbound.source,
+            NetworkIngressSource::History
+                | NetworkIngressSource::Snapshot
+                | NetworkIngressSource::Archive
+        ) {
             self.inner
                 .tx_control_inbound
                 .send_timeout(inbound, std::time::Duration::from_secs(30))
@@ -341,9 +353,7 @@ impl NetworkBus {
         }
 
         let inbound_id_reserved = !env.transport_uid.is_empty();
-        if inbound_id_reserved
-            && !self.accept_inbound_id(&env.transport_uid)
-        {
+        if inbound_id_reserved && !self.accept_inbound_id(&env.transport_uid) {
             if source.is_history() {
                 self.inner
                     .server_envelopes
@@ -444,7 +454,12 @@ impl NetworkBus {
                 }
             }
         }
-        if matches!(source, NetworkIngressSource::History) {
+        if matches!(
+            source,
+            NetworkIngressSource::History
+                | NetworkIngressSource::Snapshot
+                | NetworkIngressSource::Archive
+        ) {
             let inbound = InboundEnvelope {
                 envelope: env.clone(),
                 source,
@@ -600,6 +615,21 @@ impl NetworkBus {
 
     pub fn replay_status(&self) -> ReplayStatus {
         self.inner.replay_status.read().clone()
+    }
+
+    pub fn request_chat_history(&self) {
+        if !self
+            .inner
+            .chat_history_requested
+            .swap(true, Ordering::AcqRel)
+        {
+            log::info!("Felrax chat archive requested");
+            self.wake();
+        }
+    }
+
+    pub(crate) fn chat_history_requested(&self) -> bool {
+        self.inner.chat_history_requested.load(Ordering::Acquire)
     }
 
     pub fn request_route_history(&self) {
@@ -1179,6 +1209,7 @@ mod tests {
         let policy = PublishPolicy {
             coalesce_key: Some((encode_group_id(42), b"pli".to_vec())),
             persist_state: true,
+            retain_state_history: false,
             expires_at: now_ts().seconds.max(0) as u64 + 60,
             state_tombstone: false,
         };
@@ -1195,6 +1226,7 @@ mod tests {
         let expired = PublishPolicy {
             coalesce_key: None,
             persist_state: true,
+            retain_state_history: false,
             expires_at: 1,
             state_tombstone: false,
         };
@@ -1213,6 +1245,7 @@ mod tests {
         let expired = PublishPolicy {
             coalesce_key: None,
             persist_state: true,
+            retain_state_history: false,
             expires_at: 1,
             state_tombstone: false,
         };

@@ -31,3 +31,23 @@ test("REST transport decodes history and preserves its first high watermark", as
   assert.match(calls[1], /afterCursor=4/);
   assert.deepEqual(delivered, [[3, 4]]);
 });
+
+test("REST transport requests current map state explicitly", async () => {
+  let requestedUrl;
+  const transport = createFelraxRestTransport("https://example.test", {
+    fetch: async url => {
+      requestedUrl = new URL(String(url));
+      return { ok: true, json: async () => ({
+        storeId: "test", highWatermark: 42, items: [], hasMore: false,
+        currentStateOnly: true,
+      }) };
+    },
+  });
+  const page = await transport.fetch({
+    afterCursor: 0, beforeCursor: 0, limit: 100,
+    newestFirst: true, currentStateOnly: true,
+  });
+  assert.equal(requestedUrl.searchParams.get("currentStateOnly"), "true");
+  assert.equal(requestedUrl.searchParams.get("newestFirst"), "true");
+  assert.equal(page.currentStateOnly, true);
+});

@@ -1,7 +1,6 @@
 use super::{
     GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics, OutboundGroupMessage,
-    OutboundObjectUpdate, RuntimeWaker, processor::wake,
-    protocols::encode_stateless_group_envelope,
+    OutboundObjectUpdate, RuntimeWaker, independent::encode_group_envelope, processor::wake,
 };
 use crate::{
     diagnostics::short_binary_id,
@@ -52,7 +51,7 @@ pub(super) fn coalesce_outbound(messages: Vec<OutboundGroupMessage>) -> Vec<Outb
     result.into_iter().flatten().collect()
 }
 
-fn partition_ordered_and_stateless(
+fn partition_mls_and_independent(
     messages: Vec<OutboundGroupMessage>,
 ) -> (Vec<OutboundGroupMessage>, Vec<OutboundGroupMessage>) {
     messages
@@ -97,14 +96,14 @@ impl GroupMessageProcessor {
         for message in &mut messages {
             message.content.sequence = self.profile_store.next_sequence();
         }
-        let (messages, stateless_messages) = partition_ordered_and_stateless(messages);
-        for message in stateless_messages {
+        let (mls_messages, independent_messages) = partition_mls_and_independent(messages);
+        for message in independent_messages {
             let result = self.profile_store.edit_without_save(|profile| {
                 let group = profile
                     .groups
                     .send_group(message.group_id)
                     .ok_or_else(|| anyhow::anyhow!("unknown or disabled group"))?;
-                encode_stateless_group_envelope(
+                encode_group_envelope(
                     &profile.identity,
                     group.id,
                     message.protocol,
@@ -186,7 +185,7 @@ impl GroupMessageProcessor {
                 }
             }
         }
-        let encryption_inputs = messages
+        let encryption_inputs = mls_messages
             .iter()
             .map(|message| (message.group_id, message.content.encode_to_vec()))
             .collect::<Vec<_>>();
@@ -195,12 +194,12 @@ impl GroupMessageProcessor {
         });
         let encrypted = match encrypted {
             Ok(encrypted) => encrypted,
-            Err(error) => messages
+            Err(error) => mls_messages
                 .iter()
                 .map(|_| Err(anyhow::anyhow!("MLS encryption batch failed: {error}")))
                 .collect(),
         };
-        for (message, encrypted) in messages.into_iter().zip(encrypted) {
+        for (message, encrypted) in mls_messages.into_iter().zip(encrypted) {
             match encrypted {
                 Ok(ciphertext) => {
                     let envelope = EnvelopeBuilder::mls(

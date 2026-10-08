@@ -745,14 +745,9 @@ impl FelraxUi {
         let replay_scanning = replay.active;
         let (loading_text, loading_progress) = if replay_scanning {
             let text = if replay.scanned == 0 {
-                "Syncing map history…".to_owned()
-            } else if replay.server_total > 0 {
-                format!(
-                    "Syncing map history · {} scanned · server total {}",
-                    replay.scanned, replay.server_total
-                )
+                "Updating map…".to_owned()
             } else {
-                format!("Syncing map history · {} scanned", replay.scanned)
+                format!("Updating map · {} items checked", replay.scanned)
             };
             (Some(text), None)
         } else if runtime_snapshot.local_restore_remaining > 0 {
@@ -912,6 +907,9 @@ impl FelraxUi {
             self.apply_tile_cache_limit(limit);
         }
         self.groups.show(ui, &mut self.toasts);
+        if self.groups.is_chat_open() || self.chat.is_open() {
+            self.runtime.context().network.request_chat_history();
+        }
         let bulk_deleted = self
             .map_objects
             .show(ui, &self.runtime, &mut self.map_state);

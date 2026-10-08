@@ -5,9 +5,13 @@ use super::{
 #[cfg(test)]
 use crate::group::discovery::DiscoveryService;
 use crate::{
-    diagnostics::short_binary_id, envelope::ReplayGuard, felrax_message::Envelope,
-    group::discovery::DiscoveryServiceHandle, network::bus::NetworkBus,
-    network::monitor::NetworkIngressSource, profile::ProfileStoreHandle,
+    diagnostics::short_binary_id,
+    envelope::ReplayGuard,
+    felrax_message::{Envelope, envelope::Body},
+    group::discovery::DiscoveryServiceHandle,
+    network::bus::NetworkBus,
+    network::monitor::NetworkIngressSource,
+    profile::ProfileStoreHandle,
 };
 use crossbeam_channel::Sender;
 use std::{
@@ -39,7 +43,12 @@ impl ProfilePersistence {
         self.dirty = true;
     }
 
-    fn flush(&mut self, profile_store: &ProfileStoreHandle, force: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub(super) fn flush(&mut self, profile_store: &ProfileStoreHandle, force: bool) {
         if self.dirty && (force || self.last_save.elapsed() >= PERSIST_INTERVAL) {
             profile_store.save();
             self.last_save = Instant::now();
@@ -105,6 +114,13 @@ impl GroupMessageProcessor {
             &job,
             GroupWorkerJob::Inbound { .. } | GroupWorkerJob::Outbound(_)
         );
+        let force_persist = match &job {
+            GroupWorkerJob::Inbound { envelope, source } => {
+                !source.is_history() || matches!(envelope.body, Some(Body::Mls(_)))
+            }
+            GroupWorkerJob::Outbound(_) => true,
+            _ => false,
+        };
         if persist_after {
             self.persistence.mark_dirty();
         }
@@ -130,13 +146,14 @@ impl GroupMessageProcessor {
             GroupWorkerJob::Barrier(done) => {
                 self.persistence.flush(&self.profile_store, true);
                 let _ = done.send(());
+                wake(runtime_waker);
             }
             GroupWorkerJob::Stop(done) => {
                 self.persistence.flush(&self.profile_store, true);
                 let _ = done.send(());
             }
         }
-        self.persistence.flush(&self.profile_store, persist_after);
+        self.persistence.flush(&self.profile_store, force_persist);
     }
 
     fn enqueue_mls_gap(
@@ -234,13 +251,86 @@ pub(super) fn wake(runtime_waker: &RuntimeWaker) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::independent::encode_group_envelope;
     use super::*;
-    use crate::profile::load_profile_store;
+    use crate::{
+        felrax_message::ApplicationContent, group::GroupProtocol, network::bus::PublishPolicy,
+        profile::load_profile_store,
+    };
+
+    #[test]
+    fn shared_key_history_batches_profile_saves_and_barrier_flushes_tail() {
+        let directory = std::env::temp_dir().join(format!(
+            "felrax-history-persistence-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let profile_store = load_profile_store(directory);
+        let envelopes = profile_store.edit(|profile| {
+            let group_id = profile
+                .groups
+                .add("history", &mut profile.identity)
+                .unwrap();
+            let group = profile.groups.receive_group(group_id).unwrap();
+            (1..=32)
+                .map(|sequence| {
+                    let content = ApplicationContent {
+                        sent_at: 1,
+                        sequence,
+                        command: None,
+                    };
+                    encode_group_envelope(
+                        &profile.identity,
+                        group_id,
+                        GroupProtocol::StaticGroupKey,
+                        group.shared_key(),
+                        sequence,
+                        &content,
+                        &PublishPolicy::default(),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut processor = GroupMessageProcessor::new(profile_store, Arc::new(NetworkBus::new()));
+        let (results, received) = crossbeam_channel::bounded(64);
+        let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
+        let waker = Arc::new(parking_lot::RwLock::new(Some(wake_tx)));
+        let metrics = GroupWorkerMetrics::default();
+        let last_save = Instant::now() + Duration::from_secs(60);
+        processor.persistence.last_save = last_save;
+        for envelope in envelopes {
+            processor.process(
+                GroupWorkerJob::Inbound {
+                    envelope,
+                    source: NetworkIngressSource::History,
+                },
+                &results,
+                &waker,
+                &metrics,
+            );
+        }
+        assert_eq!(received.len(), 32);
+        assert_eq!(metrics.failed.load(Ordering::Relaxed), 0);
+        assert!(processor.persistence.dirty);
+        assert_eq!(processor.persistence.last_save, last_save);
+        processor.persistence.flush(&processor.profile_store, false);
+        assert!(processor.persistence.dirty);
+        while wake_rx.try_recv().is_ok() {}
+        let (done_tx, done_rx) = crossbeam_channel::bounded(1);
+        processor.process(GroupWorkerJob::Barrier(done_tx), &results, &waker, &metrics);
+        assert!(done_rx.try_recv().is_ok());
+        assert!(wake_rx.try_recv().is_ok());
+        assert!(!processor.persistence.dirty);
+        processor.persistence.mark_dirty();
+        processor.persistence.last_save = Instant::now() - PERSIST_INTERVAL;
+        processor.persistence.flush(&processor.profile_store, false);
+        assert!(!processor.persistence.dirty);
+    }
 
     #[test]
     fn inbound_envelope_uid_is_accepted_once() {
         let directory =
-            std::env::temp_dir().join(format!("felrax-mls-dedup-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("felrax-protocol-dedup-{}", uuid::Uuid::new_v4()));
         let profile_store = load_profile_store(directory);
         let mut processor = GroupMessageProcessor::new(profile_store, Arc::new(NetworkBus::new()));
 

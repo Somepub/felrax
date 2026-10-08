@@ -1117,7 +1117,9 @@ fn show_load_summary(ui: &mut Ui, theme: UiTheme, events: &[Arc<NetworkEvent>]) 
         }
         match event.source {
             NetworkIngressSource::Cache => cache = cache.saturating_add(1),
-            NetworkIngressSource::History => history = history.saturating_add(1),
+            NetworkIngressSource::History
+            | NetworkIngressSource::Snapshot
+            | NetworkIngressSource::Archive => history = history.saturating_add(1),
             NetworkIngressSource::RouteHistory => {}
             NetworkIngressSource::Stream => stream = stream.saturating_add(1),
             NetworkIngressSource::Control => {}
@@ -1479,6 +1481,8 @@ fn event_icon(event: &NetworkEvent) -> UiIcon {
         NetworkDirection::Inbound => match event.source {
             NetworkIngressSource::Stream => UiIcon::Download,
             NetworkIngressSource::History => UiIcon::Clock,
+            NetworkIngressSource::Snapshot => UiIcon::Local,
+            NetworkIngressSource::Archive => UiIcon::Clock,
             NetworkIngressSource::RouteHistory => UiIcon::Navigation,
             NetworkIngressSource::Cache => UiIcon::Local,
             NetworkIngressSource::Control => UiIcon::Settings,
@@ -1512,6 +1516,8 @@ fn source_label(event: &NetworkEvent) -> &'static str {
         NetworkDirection::Inbound => match event.source {
             NetworkIngressSource::Stream => "stream",
             NetworkIngressSource::History => "history",
+            NetworkIngressSource::Snapshot => "current state",
+            NetworkIngressSource::Archive => "chat archive",
             NetworkIngressSource::RouteHistory => "route history",
             NetworkIngressSource::Cache => "cache",
             NetworkIngressSource::Control => "control",

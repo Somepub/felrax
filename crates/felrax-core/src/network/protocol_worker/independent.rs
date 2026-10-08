@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::inbound::InboundProtocol;
 
-trait StatelessProtocolHandler {
+trait IndependentGroupCodec {
     fn encode(
         &self,
         identity: &Identity,
@@ -30,11 +30,11 @@ trait StatelessProtocolHandler {
     ) -> anyhow::Result<Vec<u8>>;
 }
 
-struct SharedKeyHandler;
+struct SharedKeyCodec;
 
-struct TransportHandler;
+struct TransportOnlyCodec;
 
-impl StatelessProtocolHandler for SharedKeyHandler {
+impl IndependentGroupCodec for SharedKeyCodec {
     fn encode(
         &self,
         identity: &Identity,
@@ -59,6 +59,7 @@ impl StatelessProtocolHandler for SharedKeyHandler {
             state_key,
             policy.expires_at,
             policy.state_tombstone,
+            policy.retain_state_history,
         )?;
         Ok(EnvelopeBuilder::static_group(group_id, payload))
     }
@@ -93,7 +94,7 @@ impl StatelessProtocolHandler for SharedKeyHandler {
     }
 }
 
-impl StatelessProtocolHandler for TransportHandler {
+impl IndependentGroupCodec for TransportOnlyCodec {
     fn encode(
         &self,
         identity: &Identity,
@@ -125,6 +126,7 @@ impl StatelessProtocolHandler for TransportHandler {
                 state_version: u64::from(state_key.is_some()) * sequence,
                 expires_at: policy.expires_at,
                 state_tombstone: policy.state_tombstone,
+                retain_state_history: policy.retain_state_history,
             },
         ))
     }
@@ -151,7 +153,7 @@ impl StatelessProtocolHandler for TransportHandler {
     }
 }
 
-pub(super) fn encode_stateless_group_envelope(
+pub(super) fn encode_group_envelope(
     identity: &Identity,
     group_id: GroupId,
     protocol: GroupProtocol,
@@ -163,16 +165,16 @@ pub(super) fn encode_stateless_group_envelope(
     anyhow::ensure!(protocol.is_available(), "group protocol is not compiled in");
     match protocol {
         GroupProtocol::StaticGroupKey => {
-            SharedKeyHandler.encode(identity, group_id, shared_key, sequence, content, policy)
+            SharedKeyCodec.encode(identity, group_id, shared_key, sequence, content, policy)
         }
         GroupProtocol::TransportOnly => {
-            TransportHandler.encode(identity, group_id, shared_key, sequence, content, policy)
+            TransportOnlyCodec.encode(identity, group_id, shared_key, sequence, content, policy)
         }
         GroupProtocol::Mls => anyhow::bail!("MLS messages must use the MLS encryption path"),
     }
 }
 
-pub(super) fn decode_stateless_group_application(
+pub(super) fn decode_group_application(
     group_id: GroupId,
     group: &Group,
     member: &GroupMember,
@@ -180,13 +182,11 @@ pub(super) fn decode_stateless_group_application(
     protocol: InboundProtocol,
 ) -> anyhow::Result<Vec<u8>> {
     match protocol {
-        InboundProtocol::StaticGroupKey => {
-            SharedKeyHandler.decode(group_id, group, member, envelope)
-        }
+        InboundProtocol::StaticGroupKey => SharedKeyCodec.decode(group_id, group, member, envelope),
         InboundProtocol::TransportOnly => {
-            TransportHandler.decode(group_id, group, member, envelope)
+            TransportOnlyCodec.decode(group_id, group, member, envelope)
         }
-        InboundProtocol::Mls(_) => anyhow::bail!("MLS payload sent to stateless decoder"),
+        InboundProtocol::Mls(_) => anyhow::bail!("expected a shared-key or transport-only payload"),
     }
 }
 
@@ -211,7 +211,7 @@ mod tests {
             sequence: 2,
             command: None,
         };
-        let first_envelope = encode_stateless_group_envelope(
+        let first_envelope = encode_group_envelope(
             &identity,
             group.id,
             GroupProtocol::StaticGroupKey,
@@ -221,7 +221,7 @@ mod tests {
             &PublishPolicy::default(),
         )
         .unwrap();
-        let second_envelope = encode_stateless_group_envelope(
+        let second_envelope = encode_group_envelope(
             &identity,
             group.id,
             GroupProtocol::StaticGroupKey,
@@ -232,7 +232,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            decode_stateless_group_application(
+            decode_group_application(
                 group.id,
                 &group,
                 member,
@@ -243,7 +243,7 @@ mod tests {
             second.encode_to_vec()
         );
         assert_eq!(
-            decode_stateless_group_application(
+            decode_group_application(
                 group.id,
                 &group,
                 member,
@@ -268,7 +268,7 @@ mod tests {
             sequence: 9,
             command: None,
         };
-        let envelope = encode_stateless_group_envelope(
+        let envelope = encode_group_envelope(
             &identity,
             group.id,
             GroupProtocol::TransportOnly,
@@ -279,7 +279,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            decode_stateless_group_application(
+            decode_group_application(
                 group.id,
                 &group,
                 member,
@@ -292,7 +292,7 @@ mod tests {
         let shared_group =
             Group::new_with_protocol(9, "shared", &identity, GroupProtocol::StaticGroupKey);
         assert!(
-            decode_stateless_group_application(
+            decode_group_application(
                 shared_group.id,
                 &shared_group,
                 member,

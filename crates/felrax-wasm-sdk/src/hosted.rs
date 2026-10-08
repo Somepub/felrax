@@ -560,6 +560,7 @@ fn map_object_info(object: PluginMapObject, own_uid: &str) -> Result<MapObjectIn
                     lon: position.lon,
                 }),
                 ts: object.updated_at,
+                ..Pli::default()
             };
             if self_marker {
                 MapObjectInfo::self_marker(pli, object.created_at, object.sender_uid, groups, 0)
