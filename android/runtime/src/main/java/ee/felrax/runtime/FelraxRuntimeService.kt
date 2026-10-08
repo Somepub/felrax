@@ -391,7 +391,7 @@ class FelraxRuntimeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_notification)
+            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_icon)
             .setContentTitle("Felrax")
             .setContentText("Runtime active")
             .setContentIntent(contentIntent)
@@ -494,7 +494,7 @@ class FelraxRuntimeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, EVENT_CHANNEL_ID)
-            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_notification)
+            .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_icon)
             .setContentTitle(event.optString("title", "Felrax"))
             .setContentText(event.optString("body"))
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.optString("body")))
