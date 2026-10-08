@@ -185,6 +185,26 @@ async fn start_server(
             })
         })
         .flatten();
+    let route_checkpoint_key = format!("{}::route-history", server.id);
+    let route_initial_cache = replay_cache_enabled
+        .then(|| {
+            checkpoint_store.as_ref().and_then(|store| {
+                store.load(&route_checkpoint_key).and_then(|bytes| {
+                    match ReplayCache::decode(bytes.as_slice()) {
+                        Ok(cache) => Some(cache),
+                        Err(error) => {
+                            log::warn!(
+                                "Ignoring invalid route-history checkpoint id={} error={error}",
+                                server.id
+                            );
+                            None
+                        }
+                    }
+                })
+            })
+        })
+        .flatten()
+        .or_else(|| initial_cache.clone());
     let config = TransportConfig::new(server.normalized_endpoint())
         .with_access_token(server.access_token.clone())
         .with_subscription_token(server.subscription_token.clone());
@@ -207,6 +227,7 @@ async fn start_server(
     let route_sink = sink.clone();
     let route_server_id = server.id.clone();
     let route_network = network.clone();
+    let route_checkpoint_store = checkpoint_store.clone();
     let route_history_task = tokio::spawn(async move {
         route_network.route_history_worker_started();
         log::debug!(
@@ -215,16 +236,36 @@ async fn start_server(
         while !route_network.route_history_requested() {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        log::info!("Felrax route history backfill started id={route_server_id}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        while route_network.replay_status().active {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let route_start_cursor = route_initial_cache
+            .as_ref()
+            .map(|cache| cache.cursor)
+            .unwrap_or_default();
+        log::info!(
+            "Felrax route history backfill started id={} cursor={route_start_cursor}",
+            route_server_id
+        );
         let mut retry_delay = Duration::from_secs(1);
         loop {
             route_network.route_history_attempt_started();
             let progress_network = route_network.clone();
             let progress_server_id = route_server_id.clone();
+            let mut last_progress_at = std::time::Instant::now();
+            let mut last_progress_scanned = 0usize;
             let result = felrax_network_engine::transport::sync_history_streaming_with_config(
                 &route_config,
-                None,
+                route_initial_cache.clone(),
                 move |scanned, total| {
+                    if scanned.saturating_sub(last_progress_scanned) < 5_000
+                        && last_progress_at.elapsed() < Duration::from_secs(1)
+                    {
+                        return;
+                    }
+                    last_progress_scanned = scanned;
+                    last_progress_at = std::time::Instant::now();
                     progress_network.report_route_history_progress(scanned, total);
                     log::debug!(
                         "Felrax route history backfill progress id={} scanned={} total={}",
@@ -237,7 +278,9 @@ async fn start_server(
                     for envelope in batch {
                         if matches!(
                             envelope.body.as_ref(),
-                            Some(felrax_network_engine::proto::message::envelope::Body::Discovery(_))
+                            Some(
+                                felrax_network_engine::proto::message::envelope::Body::Discovery(_)
+                            )
                         ) {
                             continue;
                         }
@@ -264,6 +307,9 @@ async fn start_server(
                             decrypt_failed: 0,
                         },
                     );
+                    if let Some(store) = &route_checkpoint_store {
+                        store.save(route_checkpoint_key.clone(), sync.cache.encode_to_vec());
+                    }
                     log::info!(
                         "Felrax route history backfill complete id={} scanned={} cursor={} server_total={}",
                         route_server_id,

@@ -19,8 +19,8 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, GroupProtocol, MlsMessageKind, Pli, StreamAnnounce, StreamTransport,
-        PliUpdate, WebRtcSignal, command::Cmd,
+        GroupMemberStatus, GroupProtocol, MlsMessageKind, Pli, PliUpdate, StreamAnnounce,
+        StreamTransport, WebRtcSignal, command::Cmd,
     },
     group::{
         self, GroupId, MemberStatus, discovery, display_group_id, mls,
@@ -60,9 +60,8 @@ use std::sync::Arc;
 
 const REMOVE_BATCH_MAX_IDS: usize = 1;
 const PLI_GROUP_SPACING: web_time::Duration = web_time::Duration::from_millis(300);
-const ROUTE_HISTORY_BATCH_SIZE: usize = 64;
-const ROUTE_HISTORY_BATCH_INTERVAL: web_time::Duration = web_time::Duration::from_millis(250);
-const ROUTE_HISTORY_PROBE_INTERVAL: web_time::Duration = web_time::Duration::from_secs(5);
+const ROUTE_HISTORY_BATCH_SIZE: usize = 256;
+const ROUTE_HISTORY_MIN_INTERVAL_SECONDS: u64 = 5;
 const EARTH_RADIUS_METERS: f64 = 6_371_000.0;
 
 fn distance_meters(a: &GpsLocation, b: &GpsLocation) -> f64 {

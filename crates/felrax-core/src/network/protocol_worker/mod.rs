@@ -132,7 +132,14 @@ pub struct GroupMessageWorkerHandle {
 
 impl GroupMessageWorkerHandle {
     pub fn submit_inbound(&self, envelope: Envelope, source: NetworkIngressSource) -> bool {
-        self.try_submit(GroupWorkerJob::Inbound { envelope, source }, "inbound")
+        let kind = if source.is_route_history() {
+            "route-history inbound"
+        } else if source.is_history() {
+            "history inbound"
+        } else {
+            "inbound"
+        };
+        self.try_submit(GroupWorkerJob::Inbound { envelope, source }, kind)
     }
 
     pub fn submit_group_messages(&self, messages: Vec<OutboundGroupMessage>) -> bool {
@@ -161,8 +168,15 @@ impl GroupMessageWorkerHandle {
                 true
             }
             Err(TrySendError::Full(_)) => {
-                self.metrics.failed.fetch_add(1, Ordering::Relaxed);
-                log::error!("Group-message worker queue is full; rejected {kind} job");
+                let inbound = kind.contains("inbound");
+                if !inbound {
+                    self.metrics.failed.fetch_add(1, Ordering::Relaxed);
+                    log::error!("Group-message worker queue is full; rejected {kind} job");
+                } else {
+                    log::trace!(
+                        "Group-message worker queue is full; applying backpressure for {kind} job"
+                    );
+                }
                 false
             }
             Err(TrySendError::Disconnected(_)) => {

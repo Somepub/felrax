@@ -8,20 +8,20 @@ use felrax_core::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
-    platform::{PlatformConfig, init_platform},
+    platform::{init_platform, PlatformConfig},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
-    Map, MapBuilder,
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
+    Map, MapBuilder,
 };
 use std::{error::Error, path::PathBuf, sync::Arc};
 
 fn load_icon() -> Result<IconData, Box<dyn Error>> {
-    let icon_bytes = include_bytes!("../assets/felrax_logo.png");
+    let icon_bytes = include_bytes!("../assets/felrax-logo.png");
     let image = image::load_from_memory(icon_bytes)?.to_rgba8();
     let (width, height) = image.dimensions();
 

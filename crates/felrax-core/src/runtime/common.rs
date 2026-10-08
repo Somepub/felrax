@@ -129,6 +129,11 @@ pub(crate) fn process_runtime_once(
         && !pli_send_due
         && !route_history_upload_due
     {
+        if network_remaining || group_results_remaining || platform.protocol_worker.has_results() {
+            let _ = shared.wake_tx.try_send(());
+            #[cfg(not(target_arch = "wasm32"))]
+            std::thread::yield_now();
+        }
         return;
     }
 
@@ -374,16 +379,15 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 .handle()
                 .submit_inbound(env.clone(), source.clone())
             {
-                if platform.deferred_groups.len() < DEFERRED_GROUP_CAPACITY {
-                    platform.deferred_groups.push_back(DeferredGroupEnvelope {
-                        inbound: InboundEnvelope {
-                            envelope: env,
-                            source,
-                        },
-                        first_seen,
-                    });
-                }
-                log::error!("Runtime failed to queue inbound group message");
+                platform.deferred_groups.push_front(DeferredGroupEnvelope {
+                    inbound: InboundEnvelope {
+                        envelope: env,
+                        source,
+                    },
+                    first_seen,
+                });
+                log::trace!("Runtime deferred inbound group message while worker queue is full");
+                break;
             }
             continue;
         }
@@ -403,7 +407,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 
         dispatcher.dispatch(DispatcherEvent::NetworkControl(env));
     }
-    platform.context.network.has_inbound()
+    platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
 }
 
 fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {

@@ -112,7 +112,10 @@ pub(super) fn command_log_summary(content: &ApplicationContent) -> String {
             |_| "action=update kind=pli".to_owned(),
         ),
         Some(Cmd::TrackHistoryBatch(batch)) => {
-            format!("action=update kind=track-history samples={}", batch.locations.len())
+            format!(
+                "action=update kind=track-history samples={}",
+                batch.locations.len()
+            )
         }
         Some(Cmd::SendChatMessage(_)) => "action=send kind=chat".to_owned(),
         Some(Cmd::SendPicture(_)) => "action=send kind=picture".to_owned(),

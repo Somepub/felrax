@@ -23,11 +23,33 @@ const ROUTE_MIN_INTERVAL_SECONDS: u64 = 5;
 const ROUTE_MAX_ACCURACY_METERS: f64 = 150.0;
 const ROUTE_MAX_SPEED_MPS: f64 = 35.0;
 const ROUTE_GAP_BREAK_SECONDS: u64 = 15 * 60;
-const ROUTE_SPIKE_RETURN_RADIUS_METERS: f64 = 150.0;
-const ROUTE_SPIKE_EXCURSION_METERS: f64 = 80.0;
-const ROUTE_SPIKE_MAX_DURATION_SECONDS: u64 = 10 * 60;
-const ROUTE_STATIONARY_RADIUS_METERS: f64 = 25.0;
+const ROUTE_SPIKE_RETURN_RADIUS_METERS: f64 = 250.0;
+const ROUTE_SPIKE_EXCURSION_METERS: f64 = 100.0;
+const ROUTE_SPIKE_MAX_DURATION_SECONDS: u64 = 30 * 60;
+const ROUTE_STATIONARY_RADIUS_METERS: f64 = 60.0;
 const ROUTE_STATIONARY_WINDOW_SECONDS: u64 = 15 * 60;
+const ROUTE_DETOUR_MAX_INTERIOR_POINTS: usize = 8;
+const ROUTE_DETOUR_DIRECT_RADIUS_METERS: f64 = 180.0;
+const ROUTE_DETOUR_MIN_PATH_METERS: f64 = 180.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutePointStatus {
+    Normal,
+    UncertainAccuracy,
+    IsolatedJump,
+    GapBoundary,
+}
+
+impl RoutePointStatus {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal fix",
+            Self::UncertainAccuracy => "Low accuracy",
+            Self::IsolatedJump => "Possible outlier",
+            Self::GapBoundary => "Segment boundary",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RoutePoint {
@@ -79,6 +101,42 @@ impl RouteTrack {
         &self.raw_points
     }
 
+    pub fn point_status(&self, point: RoutePoint) -> RoutePointStatus {
+        let Some(index) = self.points.iter().position(|candidate| {
+            candidate.timestamp == point.timestamp
+                && candidate.received_at == point.received_at
+                && candidate.latitude == point.latitude
+                && candidate.longitude == point.longitude
+        }) else {
+            return RoutePointStatus::Normal;
+        };
+        if point.accuracy.is_some_and(|accuracy| accuracy > 75.0) {
+            return RoutePointStatus::UncertainAccuracy;
+        }
+        let previous = index
+            .checked_sub(1)
+            .and_then(|index| self.points.get(index));
+        let next = self.points.get(index + 1);
+        if previous.is_some_and(|previous| !route_points_connect(*previous, point))
+            || next.is_some_and(|next| !route_points_connect(point, *next))
+        {
+            return RoutePointStatus::GapBoundary;
+        }
+        if previous.is_some_and(|previous| route_points_uncertain(*previous, point))
+            || next.is_some_and(|next| route_points_uncertain(point, *next))
+        {
+            return RoutePointStatus::UncertainAccuracy;
+        }
+        if let (Some(previous), Some(next)) = (previous, next) {
+            let direct = distance_meters(*previous, *next);
+            let detour = distance_meters(*previous, point) + distance_meters(point, *next);
+            if direct <= 300.0 && detour > direct.max(1.0) * 2.0 {
+                return RoutePointStatus::IsolatedJump;
+            }
+        }
+        RoutePointStatus::Normal
+    }
+
     pub fn observation_count(&self) -> usize {
         self.raw_points.len()
     }
@@ -119,6 +177,18 @@ impl RouteTrack {
             points: self.points[first..].to_vec(),
             raw_points: self.raw_points[first_raw_index(&self.raw_points, cutoff)..].to_vec(),
         })
+    }
+
+    pub fn limited_to_latest_points(mut self, max_points: usize) -> Self {
+        if self.points.len() <= max_points {
+            return self;
+        }
+        let point_start = self.points.len().saturating_sub(max_points);
+        let cutoff = self.points[point_start].timestamp;
+        self.points.drain(..point_start);
+        let raw_start = first_raw_index(&self.raw_points, cutoff);
+        self.raw_points.drain(..raw_start);
+        self
     }
 }
 
@@ -636,6 +706,7 @@ fn build_display_points(raw_points: &[RoutePoint]) -> Vec<RoutePoint> {
     }
 
     remove_short_return_excursions(&mut points);
+    remove_short_detours(&mut points);
     collapse_stationary_clusters(&mut points);
     points
 }
@@ -671,11 +742,14 @@ fn remove_short_return_excursions(points: &mut Vec<RoutePoint>) {
             let to_middle = distance_meters(before, middle);
             let from_middle = distance_meters(middle, after);
             let duration = after.timestamp.saturating_sub(before.timestamp);
+            let low_confidence = middle.accuracy.is_none_or(|accuracy| accuracy >= 40.0)
+                && middle.speed_mps.is_none_or(|speed| speed >= 12.0);
             if duration <= ROUTE_SPIKE_MAX_DURATION_SECONDS
                 && direct <= ROUTE_SPIKE_RETURN_RADIUS_METERS
                 && to_middle >= ROUTE_SPIKE_EXCURSION_METERS
                 && from_middle >= ROUTE_SPIKE_EXCURSION_METERS
                 && to_middle + from_middle > direct.max(1.0) * 2.5
+                && low_confidence
             {
                 points.remove(index);
                 removed = true;
@@ -685,6 +759,45 @@ fn remove_short_return_excursions(points: &mut Vec<RoutePoint>) {
         }
         if !removed {
             break;
+        }
+    }
+}
+
+fn remove_short_detours(points: &mut Vec<RoutePoint>) {
+    let mut start = 0;
+    while start + 2 < points.len() {
+        let max_end =
+            (start + ROUTE_DETOUR_MAX_INTERIOR_POINTS + 1).min(points.len().saturating_sub(1));
+        let mut removed = false;
+        for end in (start + 2)..=max_end {
+            let before = points[start];
+            let after = points[end];
+            let direct = distance_meters(before, after);
+            let duration = after.timestamp.saturating_sub(before.timestamp);
+            if direct > ROUTE_DETOUR_DIRECT_RADIUS_METERS
+                || duration > ROUTE_SPIKE_MAX_DURATION_SECONDS
+            {
+                continue;
+            }
+            let path = points[start..=end]
+                .windows(2)
+                .map(|pair| distance_meters(pair[0], pair[1]))
+                .sum::<f64>();
+            if path < ROUTE_DETOUR_MIN_PATH_METERS
+                || path <= direct.max(1.0) * 2.5
+                || !points[start + 1..end].iter().all(|point| {
+                    point.accuracy.is_none_or(|accuracy| accuracy >= 40.0)
+                        && point.speed_mps.is_none_or(|speed| speed >= 12.0)
+                })
+            {
+                continue;
+            }
+            points.drain((start + 1)..end);
+            removed = true;
+            break;
+        }
+        if !removed {
+            start += 1;
         }
     }
 }
@@ -763,6 +876,24 @@ pub fn route_points_connect(left: RoutePoint, right: RoutePoint) -> bool {
         return false;
     }
     route_points_plausible(left, right)
+}
+
+pub fn route_points_uncertain(left: RoutePoint, right: RoutePoint) -> bool {
+    let delta = right.timestamp.saturating_sub(left.timestamp);
+    if delta == 0 {
+        return false;
+    }
+    if left.accuracy.is_some_and(|accuracy| accuracy > 50.0)
+        || right.accuracy.is_some_and(|accuracy| accuracy > 50.0)
+    {
+        return true;
+    }
+    let observed_speed = distance_meters(left, right) / delta as f64;
+    left.accuracy.is_none()
+        && right.accuracy.is_none()
+        && observed_speed > 18.0
+        && left.speed_mps.is_none()
+        && right.speed_mps.is_none()
 }
 
 fn route_points_plausible(left: RoutePoint, right: RoutePoint) -> bool {
@@ -888,5 +1019,40 @@ mod tests {
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].timestamp, 100);
         assert_eq!(points[1].timestamp, 120);
+    }
+
+    #[test]
+    fn removes_multi_point_detours() {
+        let mut state = RouteState::default();
+        state.record(&update(100, 59.0, 24.0));
+        state.record(&update(110, 59.001, 24.001));
+        state.record(&update(120, 59.002, 24.002));
+        state.record(&update(130, 59.001, 24.001));
+        state.record(&update(140, 59.00001, 24.00001));
+        let points = state.get("device").expect("track should exist").points();
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].timestamp, 100);
+        assert_eq!(points[1].timestamp, 140);
+    }
+
+    #[test]
+    fn keeps_a_well_confident_short_return() {
+        let mut state = RouteState::default();
+        for (timestamp, latitude, longitude) in [
+            (100, 59.0, 24.0),
+            (110, 59.001, 24.001),
+            (120, 59.002, 24.002),
+            (130, 59.001, 24.001),
+            (140, 59.00001, 24.00001),
+        ] {
+            let mut point = update(timestamp, latitude, longitude);
+            point.accuracy = Some(5.0);
+            state.record(&point);
+        }
+        assert!(
+            state
+                .get("device")
+                .is_some_and(|track| track.points().len() > 2)
+        );
     }
 }

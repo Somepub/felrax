@@ -780,7 +780,8 @@ impl FelraxUi {
             ScaleBar::show(ui, &*map, panel_open);
         }
 
-        if settings.show_map_controls {
+        let routes_open = self.menu_state.read().is_open(Panel::Routes);
+        if settings.show_map_controls && !routes_open {
             let gps = current_gps.read().clone();
             let mut map = self.map_state.map_mut();
             MapControls::show(ui, &mut map, gps.as_ref(), panel_open);
