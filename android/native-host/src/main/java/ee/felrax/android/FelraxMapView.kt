@@ -19,9 +19,17 @@ class FelraxMapView @JvmOverloads constructor(
 ) : SurfaceView(context, attrs), SurfaceHolder.Callback {
     private var nativeHandle = 0L
     private var destroyed = false
+    private var surfaceAttached = false
+    private var frameRateRequested = false
     private var attachAttempts = 0
     private val retryHandler = Handler(Looper.getMainLooper())
     private val retryRunnable = Runnable { attachSurface() }
+    private val pendingMoves = LinkedHashMap<Int, PendingMove>()
+    private var moveScheduled = false
+    private val moveRunnable = Runnable {
+        moveScheduled = false
+        flushMoves()
+    }
 
     init {
         holder.addCallback(this)
@@ -31,7 +39,10 @@ class FelraxMapView @JvmOverloads constructor(
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         destroyed = false
+        surfaceAttached = false
+        frameRateRequested = false
         attachAttempts = 0
+        attachSurface()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -42,20 +53,21 @@ class FelraxMapView @JvmOverloads constructor(
 
 
     private fun requestDisplayFrameRate(holder: SurfaceHolder) {
+        if (frameRateRequested) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val surface = holder.surface?.takeIf { it.isValid } ?: return
-        val target = display?.supportedModes?.maxOfOrNull { mode -> mode.refreshRate } ?: return
-        if (target <= 0f) return
+        val target = 60f
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 surface.setFrameRate(
                     target,
                     Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-                    Surface.CHANGE_FRAME_RATE_ALWAYS,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
                 )
             } else {
                 surface.setFrameRate(target, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
             }
+            frameRateRequested = true
             Log.i(TAG, "Requested map surface frame rate ${target}Hz")
         } catch (error: Throwable) {
             Log.w(TAG, "Unable to request the map surface frame rate", error)
@@ -64,8 +76,15 @@ class FelraxMapView @JvmOverloads constructor(
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         destroyed = true
+        frameRateRequested = false
         retryHandler.removeCallbacks(retryRunnable)
-        nativeHandle.takeIf { it != 0L }?.let { nativeSurfaceDestroyed(it) }
+        removeCallbacks(moveRunnable)
+        pendingMoves.clear()
+        moveScheduled = false
+        if (surfaceAttached) {
+            nativeHandle.takeIf { it != 0L }?.let { nativeSurfaceDestroyed(it) }
+            surfaceAttached = false
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -75,10 +94,24 @@ class FelraxMapView @JvmOverloads constructor(
         when (action) {
             MotionEvent.ACTION_MOVE -> {
                 for (index in 0 until event.pointerCount) {
+                    pendingMoves[event.getPointerId(index)] = PendingMove(
+                        event.getX(index),
+                        event.getY(index),
+                    )
+                }
+                if (!moveScheduled) {
+                    moveScheduled = true
+                    postOnAnimation(moveRunnable)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                flushMoves()
+                for (index in 0 until event.pointerCount) {
                     nativeTouch(handle, action, event.getPointerId(index), event.getX(index), event.getY(index))
                 }
             }
             else -> {
+                flushMoves()
                 val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
                 nativeTouch(handle, action, event.getPointerId(index), event.getX(index), event.getY(index))
             }
@@ -94,10 +127,14 @@ class FelraxMapView @JvmOverloads constructor(
 
     fun close() {
         retryHandler.removeCallbacks(retryRunnable)
+        removeCallbacks(moveRunnable)
+        pendingMoves.clear()
+        moveScheduled = false
         val handle = nativeHandle
         nativeHandle = 0L
         if (handle != 0L) {
-            nativeSurfaceDestroyed(handle)
+            if (surfaceAttached) nativeSurfaceDestroyed(handle)
+            surfaceAttached = false
             nativeDestroy(handle)
         }
     }
@@ -127,11 +164,30 @@ class FelraxMapView @JvmOverloads constructor(
                 )
                 return
             }
+            retryHandler.removeCallbacks(retryRunnable)
             retryHandler.postDelayed(retryRunnable, ATTACH_RETRY_MS)
             return
         }
-        nativeSurfaceCreated(nativeHandle, surface)
+        retryHandler.removeCallbacks(retryRunnable)
+        if (!surfaceAttached) {
+            nativeSurfaceCreated(nativeHandle, surface)
+            surfaceAttached = true
+        }
         nativeSurfaceChanged(nativeHandle, width.coerceAtLeast(1), height.coerceAtLeast(1))
+    }
+
+    private fun flushMoves() {
+        if (pendingMoves.isEmpty()) return
+        val handle = nativeHandle
+        if (handle == 0L || destroyed) {
+            pendingMoves.clear()
+            return
+        }
+        val moves = pendingMoves.toMap()
+        pendingMoves.clear()
+        moves.forEach { (id, move) ->
+            nativeTouch(handle, MotionEvent.ACTION_MOVE, id, move.x, move.y)
+        }
     }
 
     private external fun nativeCreate(dataDir: String, pixelsPerPoint: Float, activity: Activity): Long
@@ -150,6 +206,8 @@ class FelraxMapView @JvmOverloads constructor(
             System.loadLibrary("felrax_android")
         }
     }
+
+    private data class PendingMove(val x: Float, val y: Float)
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

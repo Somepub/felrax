@@ -1,20 +1,21 @@
 use super::{android_state, create_handlers};
 use eframe::egui;
-use egui_wgpu::{wgpu, RenderState, RendererOptions, ScreenDescriptor};
+use egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, wgpu};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
+    JNIEnv,
     objects::{GlobalRef, JObject, JString},
     sys::jint,
-    JNIEnv,
 };
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
+    collections::HashMap,
     ffi::c_void,
     path::PathBuf,
     ptr::NonNull,
-    sync::{mpsc, Arc},
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -28,8 +29,66 @@ enum Command {
         id: i32,
         x: f32,
         y: f32,
+        queued_at: Instant,
     },
+    Repaint(Instant),
     Stop,
+}
+
+const MAX_COMMANDS_PER_FRAME: usize = 256;
+
+#[derive(Default)]
+struct FrameDiagnostics {
+    window_started: Option<Instant>,
+    frames: u64,
+    commands: u64,
+    touch_moves: u64,
+    coalesced_moves: u64,
+    surface_changes: u64,
+    max_input_age: Duration,
+    ui_time: Duration,
+    max_ui_time: Duration,
+    render_time: Duration,
+    max_render_time: Duration,
+}
+
+impl FrameDiagnostics {
+    fn record_frame(&mut self, ui_time: Duration, render_time: Duration) {
+        self.frames += 1;
+        self.ui_time += ui_time;
+        self.max_ui_time = self.max_ui_time.max(ui_time);
+        self.render_time += render_time;
+        self.max_render_time = self.max_render_time.max(render_time);
+    }
+
+    fn log_if_due(&mut self) {
+        let started = self.window_started.get_or_insert_with(Instant::now);
+        if started.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        if self.frames == 0 && self.commands == 0 && self.surface_changes == 0 {
+            self.window_started = Some(Instant::now());
+            return;
+        }
+        let divisor = self.frames.max(1) as u32;
+        log::debug!(
+            "Embedded Felrax performance frames={} commands={} moves={} coalesced={} input_max_ms={:.1} ui_avg_ms={:.1} ui_max_ms={:.1} render_avg_ms={:.1} render_max_ms={:.1} surface_changes={}",
+            self.frames,
+            self.commands,
+            self.touch_moves,
+            self.coalesced_moves,
+            self.max_input_age.as_secs_f64() * 1000.0,
+            self.ui_time.div_f64(divisor as f64).as_secs_f64() * 1000.0,
+            self.max_ui_time.as_secs_f64() * 1000.0,
+            self.render_time.div_f64(divisor as f64).as_secs_f64() * 1000.0,
+            self.max_render_time.as_secs_f64() * 1000.0,
+            self.surface_changes,
+        );
+        *self = Self {
+            window_started: Some(Instant::now()),
+            ..Default::default()
+        };
+    }
 }
 
 pub struct NativeMapViewHandle {
@@ -272,7 +331,6 @@ impl SurfaceRenderer {
     }
 
     fn render(&mut self, context: &egui::Context, output: &egui::FullOutput) {
-        self.synchronize();
         let Some(surface) = &self.surface else { return };
         let paint_jobs = context.tessellate(output.shapes.clone(), output.pixels_per_point);
         for (id, delta) in &output.textures_delta.set {
@@ -350,7 +408,6 @@ impl SurfaceRenderer {
         }
         self.queue.submit(std::iter::once(encoder.finish()));
         texture.present();
-        self.synchronize();
         if self.presented_frames == 0 {
             log::info!(
                 "Embedded Felrax map presented first frame: size={}x{} paint_jobs={} textures={}",
@@ -380,6 +437,7 @@ struct NativeMapUi {
     ui: FelraxUi,
     started: Instant,
     pixels_per_point: f32,
+    last_frame: Instant,
 }
 
 impl NativeMapUi {
@@ -388,16 +446,24 @@ impl NativeMapUi {
         renderer: &SurfaceRenderer,
         data_dir: PathBuf,
         pixels_per_point: f32,
+        repaint_sender: mpsc::Sender<Command>,
     ) -> Self {
         let context = egui::Context::default();
         context.set_pixels_per_point(pixels_per_point);
         context.add_plugin(egui::text_selection::LabelSelectionState::default());
+        context.set_request_repaint_callback(move |info| {
+            if info.delay != Duration::MAX {
+                let _ = repaint_sender.send(Command::Repaint(Instant::now() + info.delay));
+            }
+        });
         let map_state = EguiMapState::new_shared(
             runtime.map(),
             context.clone(),
             renderer.render_state.clone(),
             create_handlers(&runtime),
-            EguiMapOptions::default(),
+            EguiMapOptions::default()
+                .with_render_scale(0.8)
+                .with_antialiasing(false),
         );
         let ui = FelraxUi::new_hosted(
             map_state,
@@ -411,6 +477,7 @@ impl NativeMapUi {
             ui,
             started: Instant::now(),
             pixels_per_point,
+            last_frame: Instant::now(),
         }
     }
 
@@ -454,10 +521,16 @@ impl NativeMapUi {
                 event => event,
             })
             .collect();
+        let now = Instant::now();
+        let predicted_dt = now
+            .duration_since(self.last_frame)
+            .as_secs_f32()
+            .clamp(1.0 / 240.0, 1.0 / 15.0);
+        self.last_frame = now;
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             time: Some(self.started.elapsed().as_secs_f64()),
-            predicted_dt: 1.0 / 60.0,
+            predicted_dt,
             events,
             ..Default::default()
         };
@@ -467,6 +540,7 @@ impl NativeMapUi {
 
 fn run_view(
     receiver: mpsc::Receiver<Command>,
+    repaint_sender: mpsc::Sender<Command>,
     runtime: RuntimeHandle,
     data_dir: PathBuf,
     pixels_per_point: f32,
@@ -478,32 +552,82 @@ fn run_view(
     let mut primary_touch_id = None;
     let mut size = [1, 1];
     let mut next_repaint: Option<Instant> = Some(Instant::now());
+    let mut dirty = true;
+    let mut diagnostics = FrameDiagnostics::default();
     loop {
-        let mut received_input = false;
-        while let Ok(command) = receiver.try_recv() {
-            received_input = true;
-            if apply_command(
-                command,
-                &runtime,
-                &data_dir,
-                &mut renderer,
-                &mut ui,
-                &mut events,
-                &mut primary_touch_id,
-                &mut size,
-                pixels_per_point,
-                activity.as_ref(),
-            ) {
-                return;
+        let mut commands = Vec::new();
+        if !dirty {
+            let wait = next_repaint
+                .map(|at| at.saturating_duration_since(Instant::now()))
+                .unwrap_or(Duration::from_millis(100))
+                .clamp(Duration::from_millis(1), Duration::from_millis(100));
+            match receiver.recv_timeout(wait) {
+                Ok(command) => commands.push(command),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        while commands.len() < MAX_COMMANDS_PER_FRAME {
+            let Ok(command) = receiver.try_recv() else {
+                break;
+            };
+            commands.push(command);
+        }
+
+        if !commands.is_empty() {
+            let commands = coalesce_commands(commands, &mut diagnostics);
+            diagnostics.commands += commands.len() as u64;
+            for command in commands {
+                if let Command::Repaint(at) = &command {
+                    next_repaint = Some(next_repaint.map_or(*at, |current| current.min(*at)));
+                    dirty |= *at <= Instant::now();
+                    continue;
+                }
+                dirty = true;
+                if matches!(
+                    &command,
+                    Command::SurfaceCreated(_) | Command::SurfaceChanged(_, _)
+                ) {
+                    diagnostics.surface_changes += 1;
+                }
+                if let Command::Touch {
+                    action, queued_at, ..
+                } = &command
+                {
+                    diagnostics.max_input_age = diagnostics.max_input_age.max(queued_at.elapsed());
+                    if *action == 2 {
+                        diagnostics.touch_moves += 1;
+                    }
+                }
+                let ui_repaint_sender = repaint_sender.clone();
+                if apply_command(
+                    command,
+                    &runtime,
+                    &data_dir,
+                    &mut renderer,
+                    &mut ui,
+                    &mut events,
+                    &mut primary_touch_id,
+                    &mut size,
+                    pixels_per_point,
+                    activity.as_ref(),
+                    ui_repaint_sender,
+                ) {
+                    return;
+                }
             }
         }
 
-        let due = received_input || next_repaint.map_or(true, |at| Instant::now() >= at);
-        let rendered = match (renderer.as_mut(), ui.as_mut()) {
+        let due = dirty || next_repaint.is_some_and(|at| Instant::now() >= at);
+        match (renderer.as_mut(), ui.as_mut()) {
             (Some(renderer), Some(ui)) if due && renderer.has_surface() => {
-                renderer.synchronize();
+                let ui_started = Instant::now();
                 let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
+                let ui_time = ui_started.elapsed();
+                let render_started = Instant::now();
                 renderer.render(&ui.context, &output);
+                let render_time = render_started.elapsed();
+                diagnostics.record_frame(ui_time, render_time);
                 let delay = output
                     .viewport_output
                     .values()
@@ -515,37 +639,39 @@ fn run_view(
                 } else {
                     Some(Instant::now() + delay)
                 };
-                true
             }
-            _ => false,
-        };
-        if !rendered {
-            let wait = next_repaint
-                .map(|at| at.saturating_duration_since(Instant::now()))
-                .unwrap_or(Duration::from_millis(100))
-                .clamp(Duration::from_millis(1), Duration::from_millis(100));
-            match receiver.recv_timeout(wait) {
-                Ok(command) => {
-                    if apply_command(
-                        command,
-                        &runtime,
-                        &data_dir,
-                        &mut renderer,
-                        &mut ui,
-                        &mut events,
-                        &mut primary_touch_id,
-                        &mut size,
-                        pixels_per_point,
-                        activity.as_ref(),
-                    ) {
-                        return;
-                    }
+            _ => {}
+        }
+        dirty = false;
+        diagnostics.log_if_due();
+    }
+}
+
+fn coalesce_commands(commands: Vec<Command>, diagnostics: &mut FrameDiagnostics) -> Vec<Command> {
+    let mut output = Vec::with_capacity(commands.len());
+    let mut pending = HashMap::new();
+    let mut repaint = None;
+    for command in commands {
+        match &command {
+            Command::Touch { action: 2, id, .. } => {
+                if pending.insert(*id, command).is_some() {
+                    diagnostics.coalesced_moves += 1;
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            Command::Repaint(at) => {
+                repaint = Some(repaint.map_or(*at, |current: Instant| current.min(*at)));
+            }
+            _ => {
+                output.extend(pending.drain().map(|(_, command)| command));
+                output.push(command);
             }
         }
     }
+    output.extend(pending.into_values());
+    if let Some(at) = repaint {
+        output.push(Command::Repaint(at));
+    }
+    output
 }
 
 fn apply_command(
@@ -559,6 +685,7 @@ fn apply_command(
     size: &mut [u32; 2],
     pixels_per_point: f32,
     activity: Option<&GlobalRef>,
+    repaint_sender: mpsc::Sender<Command>,
 ) -> bool {
     match command {
         Command::SurfaceCreated(window) => {
@@ -578,6 +705,7 @@ fn apply_command(
                             &value,
                             data_dir.clone(),
                             pixels_per_point,
+                            repaint_sender,
                         );
                         if let Some(activity) = activity {
                             if let Err(error) = crate::init_ime_for_embedded_activity(
@@ -605,7 +733,9 @@ fn apply_command(
                 renderer.detach_surface();
             }
         }
-        Command::Touch { action, id, x, y } => {
+        Command::Touch {
+            action, id, x, y, ..
+        } => {
             let position = egui::Pos2::new(x, y);
             let phase = match action {
                 0 => Some(egui::TouchPhase::Start),
@@ -656,6 +786,7 @@ fn apply_command(
                 }
             }
         }
+        Command::Repaint(_) => {}
         Command::Stop => return true,
     }
     false
@@ -674,6 +805,7 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
         }
     };
     let (sender, receiver) = mpsc::channel();
+    let repaint_sender = sender.clone();
     let thread = thread::Builder::new()
         .name("felrax-android-map".to_owned())
         .spawn(move || {
@@ -684,7 +816,14 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
                     .build()
                     .expect("failed to create Felrax Android map runtime");
                 runtime_context.block_on(async move {
-                    run_view(receiver, runtime, data_dir, pixels_per_point, activity)
+                    run_view(
+                        receiver,
+                        repaint_sender,
+                        runtime,
+                        data_dir,
+                        pixels_per_point,
+                        activity,
+                    )
                 });
             }));
             if let Err(payload) = result {
@@ -728,7 +867,13 @@ pub fn surface_destroyed(value: usize) {
 
 pub fn touch(value: usize, action: i32, id: i32, x: f32, y: f32) {
     if let Some(handle) = unsafe { handle(value) } {
-        let _ = handle.sender.send(Command::Touch { action, id, x, y });
+        let _ = handle.sender.send(Command::Touch {
+            action,
+            id,
+            x,
+            y,
+            queued_at: Instant::now(),
+        });
     }
 }
 
