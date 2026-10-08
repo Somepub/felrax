@@ -10,6 +10,7 @@ mod persistence_metrics;
 mod pli;
 mod query;
 mod renderer;
+mod route;
 mod state;
 mod symbol_size;
 
@@ -32,11 +33,15 @@ pub use handler::{
 pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
 pub(crate) use persistence::{LocalMapCheckpointStore, LocalMapStore};
 pub use persistence_metrics::LocalPersistenceSnapshot;
-pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness};
+pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness, PliLocationUpdate};
 pub use query::{FeatureHit, FeatureQuery};
 pub use renderer::{
     MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
     rasterize_symbol_svg,
+};
+pub use route::{
+    RouteHistoryStore, RoutePoint, RoutePointSource, RoutePointStatus, RouteState,
+    RouteStateHandle, RouteTrack, route_points_connect, route_points_uncertain,
 };
 pub use state::{MapClickContext, MapStateHandle};
 pub use symbol_size::MapSymbolSize;

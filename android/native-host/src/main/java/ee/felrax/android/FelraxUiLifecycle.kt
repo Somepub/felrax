@@ -12,6 +12,7 @@ internal object FelraxUiLifecycle {
     enum class Phase {
         STARTING,
         RUNNING,
+        DETACHED,
         STOPPING,
     }
 
@@ -37,6 +38,8 @@ internal object FelraxUiLifecycle {
     fun markRunning(context: Context) = write(context, Process.myPid(), Phase.RUNNING)
 
     fun markStopping(context: Context) = write(context, Process.myPid(), Phase.STOPPING)
+
+    fun markDetached(context: Context) = write(context, Process.myPid(), Phase.DETACHED)
 
     fun read(context: Context): State? = runCatching {
         val fields = stateFile(context).readText().trim().split(':', limit = 2)

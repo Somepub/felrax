@@ -57,6 +57,7 @@ pub enum Panel {
     MapObjects,
     NetworkMonitor,
     PowerProfiler,
+    Routes,
     About,
 }
 
@@ -74,6 +75,7 @@ pub struct UiState {
     pub show_map_objects: bool,
     pub show_network_monitor: bool,
     pub show_power_profiler: bool,
+    pub show_routes: bool,
     pub show_about: bool,
 }
 
@@ -100,6 +102,7 @@ impl UiState {
             show_map_objects: false,
             show_network_monitor: false,
             show_power_profiler: false,
+            show_routes: false,
             show_about: false,
         }
     }
@@ -127,6 +130,8 @@ impl UiState {
             Some(Panel::NetworkMonitor)
         } else if self.show_power_profiler {
             Some(Panel::PowerProfiler)
+        } else if self.show_routes {
+            Some(Panel::Routes)
         } else if self.show_about {
             Some(Panel::About)
         } else {
@@ -183,6 +188,9 @@ impl UiState {
             Panel::PowerProfiler => {
                 self.show_power_profiler = true;
             }
+            Panel::Routes => {
+                self.show_routes = true;
+            }
             Panel::About => self.show_about = true,
         }
     }
@@ -223,6 +231,9 @@ impl UiState {
             Panel::PowerProfiler => {
                 self.show_power_profiler = false;
             }
+            Panel::Routes => {
+                self.show_routes = false;
+            }
             Panel::About => self.show_about = false,
         }
     }
@@ -240,6 +251,7 @@ impl UiState {
         self.show_map_objects = false;
         self.show_network_monitor = false;
         self.show_power_profiler = false;
+        self.show_routes = false;
         self.show_about = false;
     }
 }

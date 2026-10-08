@@ -84,6 +84,13 @@ object CameraCapture {
             onResult("error:No camera is available on this device.")
             return
         }
+        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w(TAG, "QR scan skipped; CAMERA permission is not granted")
+            onResult("error:Camera permission is not granted.")
+            return
+        }
         val options = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
             .enableAutoZoom()

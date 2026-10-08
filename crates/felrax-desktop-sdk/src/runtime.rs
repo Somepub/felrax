@@ -468,6 +468,7 @@ pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
             1 => NetworkIngressSource::History,
             2 => NetworkIngressSource::Cache,
             3 => NetworkIngressSource::Control,
+            4 => NetworkIngressSource::RouteHistory,
             _ => return Err("invalid transport source".to_owned()),
         };
         runtime.receive_transport_envelope(

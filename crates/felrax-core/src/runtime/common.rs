@@ -2,9 +2,13 @@ use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id, mls};
-use crate::map::{ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness};
+use crate::map::{
+    ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness, PliLocationUpdate,
+};
 use crate::network::{
-    bus::InboundEnvelope, monitor::NetworkIngressSource, protocol_worker::GroupMessageWorkerResult,
+    bus::InboundEnvelope,
+    monitor::NetworkIngressSource,
+    protocol_worker::{DecodedGroupApplication, GroupMessageWorkerResult},
 };
 use crate::time::now_ts;
 use crate::{
@@ -69,18 +73,23 @@ pub(crate) fn process_runtime_once(
     }
     let network_remaining = drain_network_into_dispatcher(platform);
     let mut group_results_remaining = drain_group_results_into_dispatcher(platform);
-    if platform.context.network.has_pending_server_checkpoints()
+    let checkpoint_ready = if platform.context.network.has_pending_server_checkpoints()
         && !platform.context.network.has_inbound()
+        && platform.deferred_groups.is_empty()
+        && !platform.context.network.replay_status().active
     {
-        platform.protocol_worker.barrier();
+        let ready = platform.protocol_worker.poll_barrier();
         group_results_remaining |= drain_group_results_into_dispatcher(platform);
-    }
+        ready
+    } else {
+        false
+    };
     platform.dispatcher.flush_local_store();
     let replay_idle = !platform.context.network.has_inbound()
+        && platform.deferred_groups.is_empty()
         && !platform.protocol_worker.has_results()
         && !platform.dispatcher.has_queued();
-    platform.context.network.finish_replay_if_idle(replay_idle);
-    if replay_idle && !platform.context.network.replay_status().active {
+    if replay_idle && checkpoint_ready {
         let checkpoints = platform.context.network.take_pending_server_checkpoints();
         if !checkpoints.is_empty() {
             platform.dispatcher.persist_replay_checkpoints(checkpoints);
@@ -116,6 +125,7 @@ pub(crate) fn process_runtime_once(
         }
     };
     let pli_send_due = platform.dispatcher.pli_send_due();
+    let route_history_upload_due = platform.dispatcher.route_history_upload_due();
     let has_queued = platform.dispatcher.has_queued();
     let has_local_restore = platform.dispatcher.has_local_restore();
     if !has_queued
@@ -123,7 +133,13 @@ pub(crate) fn process_runtime_once(
         && !pli_maintenance_due
         && !location_maintenance_due
         && !pli_send_due
+        && !route_history_upload_due
     {
+        if network_remaining || group_results_remaining || platform.protocol_worker.has_results() {
+            let _ = shared.wake_tx.try_send(());
+            #[cfg(not(target_arch = "wasm32"))]
+            std::thread::yield_now();
+        }
         return;
     }
 
@@ -213,6 +229,7 @@ pub(crate) fn process_runtime_once(
     if pli_send_due {
         platform.dispatcher.flush_pending_pli();
     }
+    let route_history_sent = platform.dispatcher.flush_pending_route_history();
     if map_work >= SLOW_PASS_THRESHOLD {
         log::warn!(
             "Runtime slow map work wait={}ms work={}ms queued={}",
@@ -246,6 +263,8 @@ pub(crate) fn process_runtime_once(
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
         || platform.dispatcher.pli_send_due()
+        || route_history_sent > 0
+        || platform.dispatcher.route_history_upload_due()
     {
         let _ = shared.wake_tx.try_send(());
         #[cfg(not(target_arch = "wasm32"))]
@@ -299,6 +318,18 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             Some(Body::Mls(_)) | Some(Body::StaticGroup(_)) | Some(Body::Transport(_))
         ) && !should_accept_group_envelope(&env, &known_groups, &receive_groups)
         {
+            if source.is_route_history() {
+                platform
+                    .context
+                    .network
+                    .note_server_history_filtered(&env.transport_uid, "unknown-or-disabled-group");
+                platform
+                    .context
+                    .network
+                    .monitor()
+                    .mark_discarded(&env.transport_uid, "unknown-or-disabled-group");
+                continue;
+            }
             if first_seen.elapsed() < DEFERRED_GROUP_TIMEOUT {
                 if platform.deferred_groups.len() < DEFERRED_GROUP_CAPACITY {
                     platform.deferred_groups.push_back(DeferredGroupEnvelope {
@@ -354,16 +385,15 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 .handle()
                 .submit_inbound(env.clone(), source.clone())
             {
-                if platform.deferred_groups.len() < DEFERRED_GROUP_CAPACITY {
-                    platform.deferred_groups.push_back(DeferredGroupEnvelope {
-                        inbound: InboundEnvelope {
-                            envelope: env,
-                            source,
-                        },
-                        first_seen,
-                    });
-                }
-                log::error!("Runtime failed to queue inbound group message");
+                platform.deferred_groups.push_front(DeferredGroupEnvelope {
+                    inbound: InboundEnvelope {
+                        envelope: env,
+                        source,
+                    },
+                    first_seen,
+                });
+                log::trace!("Runtime deferred inbound group message while worker queue is full");
+                break;
             }
             continue;
         }
@@ -383,7 +413,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 
         dispatcher.dispatch(DispatcherEvent::NetworkControl(env));
     }
-    platform.context.network.has_inbound()
+    platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
 }
 
 fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
@@ -400,11 +430,30 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 
     let mut latest_transient = HashMap::new();
     let mut coalesced = 0;
+    let mut route_samples = Vec::new();
     for index in 0..results.len() {
         let Some(GroupMessageWorkerResult::Application(application)) = results[index].as_ref()
         else {
             continue;
         };
+        if application.source.is_archive() {
+            let is_chat = application
+                .content
+                .command
+                .as_ref()
+                .and_then(|command| command.cmd.as_ref())
+                .is_some_and(|command| matches!(command, Cmd::SendChatMessage(_)));
+            if !is_chat {
+                results[index] = None;
+                continue;
+            }
+        } else {
+            collect_route_samples(application, &mut route_samples);
+        }
+        if application.source.is_route_history() {
+            results[index] = None;
+            continue;
+        }
         let expired_pli = application
             .content
             .command
@@ -418,7 +467,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 _ => false,
             });
         if expired_pli {
-            if application.source == NetworkIngressSource::History {
+            if application.source.is_history() {
                 platform.context.network.note_server_history_filtered(
                     &application.envelope.transport_uid,
                     "expired-pli",
@@ -429,7 +478,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
                 .network
                 .monitor()
                 .mark_discarded(&application.envelope.transport_uid, "expired-pli");
-            if application.source == NetworkIngressSource::History {
+            if application.source.is_history() {
                 results[index] = None;
                 coalesced += 1;
                 continue;
@@ -464,7 +513,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             .as_ref()
             .map(transient_timestamp)
             .unwrap_or_default();
-        if application.source == NetworkIngressSource::History
+        if application.source.is_history()
             && key.0 == 0
             && platform
                 .cache_transient_watermarks
@@ -477,7 +526,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             coalesced += 1;
             continue;
         }
-        if history_active {
+        if history_active && !application.source.is_snapshot() {
             if let Some(result) = results[index].take() {
                 let (was_coalesced, dropped) =
                     retain_latest_transient(&mut platform.history_transients, key, result);
@@ -525,6 +574,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             coalesced += 1;
         }
     }
+    record_route_samples(platform, route_samples);
     if coalesced > 0 {
         log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
     }
@@ -561,6 +611,111 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         }
     }
     platform.protocol_worker.has_results()
+}
+
+fn collect_route_samples(
+    application: &DecodedGroupApplication,
+    samples: &mut Vec<(PliLocationUpdate, crate::map::RoutePointSource)>,
+) {
+    let Some(command) = application
+        .content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    else {
+        return;
+    };
+    let source = match application.source {
+        NetworkIngressSource::History
+        | NetworkIngressSource::RouteHistory
+        | NetworkIngressSource::Snapshot
+        | NetworkIngressSource::Archive => crate::map::RoutePointSource::History,
+        NetworkIngressSource::Cache => crate::map::RoutePointSource::Cache,
+        _ if application.self_sender => crate::map::RoutePointSource::Local,
+        _ => crate::map::RoutePointSource::Live,
+    };
+    let received_at = now_ts().seconds.max(0) as u64;
+    match command {
+        Cmd::UpdatePli(update) => {
+            let Some(location) = update.location.as_ref() else {
+                return;
+            };
+            samples.push((
+                PliLocationUpdate {
+                    uid: application.sender_device_id.clone(),
+                    callsign: location.callsign.clone(),
+                    lat: location.latitude_e7 as f64 / 10_000_000.0,
+                    lon: location.longitude_e7 as f64 / 10_000_000.0,
+                    ts: location.ts,
+                    received_at,
+                    accuracy: location.accuracy_m,
+                    speed_mps: location.speed_mps,
+                    provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
+                    elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+                        .then_some(location.elapsed_realtime_ns),
+                },
+                source,
+            ));
+        }
+        Cmd::TrackHistoryBatch(batch) => {
+            let updates = batch
+                .locations
+                .iter()
+                .filter_map(|location| {
+                    let lat = location.latitude_e7 as f64 / 10_000_000.0;
+                    let lon = location.longitude_e7 as f64 / 10_000_000.0;
+                    (lat.is_finite()
+                        && lon.is_finite()
+                        && (-90.0..=90.0).contains(&lat)
+                        && (-180.0..=180.0).contains(&lon)
+                        && location.ts > 0)
+                        .then(|| PliLocationUpdate {
+                            uid: application.sender_device_id.clone(),
+                            callsign: if location.callsign.is_empty() {
+                                application.sender_device_id.chars().take(10).collect()
+                            } else {
+                                location.callsign.clone()
+                            },
+                            lat,
+                            lon,
+                            ts: location.ts,
+                            received_at,
+                            accuracy: location.accuracy_m,
+                            speed_mps: location.speed_mps,
+                            provider: (!location.provider.is_empty())
+                                .then(|| location.provider.clone()),
+                            elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
+                                .then_some(location.elapsed_realtime_ns),
+                        })
+                })
+                .collect::<Vec<_>>();
+            samples.extend(updates.into_iter().map(|update| (update, source)));
+        }
+        _ => {}
+    }
+}
+
+fn record_route_samples(
+    platform: &PlatformRuntime,
+    samples: Vec<(PliLocationUpdate, crate::map::RoutePointSource)>,
+) {
+    if samples.is_empty() {
+        return;
+    }
+    let map_state = platform.dispatcher.map_state();
+    for source in [
+        crate::map::RoutePointSource::Local,
+        crate::map::RoutePointSource::Live,
+        crate::map::RoutePointSource::History,
+        crate::map::RoutePointSource::Cache,
+    ] {
+        let updates = samples
+            .iter()
+            .filter(|(_, sample_source)| *sample_source == source)
+            .map(|(update, _)| update.clone())
+            .collect::<Vec<_>>();
+        map_state.read().record_routes_with_source(&updates, source);
+    }
 }
 
 fn transient_timestamp(result: &GroupMessageWorkerResult) -> u64 {
@@ -618,7 +773,7 @@ fn mark_superseded_history(platform: &PlatformRuntime, result: &GroupMessageWork
     let GroupMessageWorkerResult::Application(application) = result else {
         return;
     };
-    if application.source != NetworkIngressSource::History {
+    if !application.source.is_history() {
         return;
     }
     let reason = match application
@@ -698,9 +853,12 @@ fn update_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{envelope::EnvelopeBuilder, profile::Identity};
+    use crate::envelope::EnvelopeBuilder;
+    #[cfg(feature = "mls")]
+    use crate::profile::Identity;
 
     #[test]
+    #[cfg(feature = "mls")]
     fn application_is_filtered_before_dispatch_by_receive_group() {
         let group_id = 42;
         let mut identity = Identity::generate();

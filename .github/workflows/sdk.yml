@@ -2,14 +2,20 @@ name: Felrax SDK CI
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_crates:
+        description: Publish the Rust SDK crates to crates.io after the build
+        required: true
+        default: false
+        type: boolean
   pull_request:
   push:
     branches:
       - main
       - master
-      - ci
       - "beta/**"
       - "rc/**"
+      - "release/**"
     tags:
       - "*.*.*-beta*"
       - "*.*.*-rc*"
@@ -27,8 +33,48 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  pr-check:
+    name: Pull request Rust checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Install protobuf compiler
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends protobuf-compiler libprotobuf-dev
+
+      - name: Install Rust 1.96
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+
+      - name: Test network crates
+        run: cargo test --locked --package felrax-network-engine --package felrax-network-plugin
+
   build-sdk:
     name: Build Android, Linux and Windows plugin/full SDKs
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
 
@@ -315,3 +361,95 @@ jobs:
           path: target/felrax-release/
           if-no-files-found: error
           retention-days: 30
+
+  publish-crates:
+    name: Publish Rust SDK crates
+    needs: build-sdk
+    if: >-
+      github.ref_type == 'tag' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_crates == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+
+      - name: Verify release version
+        shell: bash
+        run: |
+          workspace_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\([^"]*\)"/\1/p;}' Cargo.toml | head -n 1)"
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+            tag_version="${workspace_version}"
+          fi
+          if [[ "${workspace_version}" != "${tag_version}" ]]; then
+            echo "Tag ${tag_version} does not match workspace version ${workspace_version}" >&2
+            exit 1
+          fi
+          echo "FELRAX_VERSION=${workspace_version}" >> "${GITHUB_ENV}"
+
+      - name: Publish crates in dependency order
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
+            echo "CARGO_REGISTRY_TOKEN is required for crate publishing" >&2
+            exit 1
+          fi
+
+          wait_for_index() {
+            local package="$1"
+            for attempt in $(seq 1 30); do
+              if cargo info --registry crates-io "${package}@${FELRAX_VERSION}" >/dev/null 2>&1; then
+                return 0
+              fi
+              echo "Waiting for ${package} ${FELRAX_VERSION} to appear on crates.io (${attempt}/30)"
+              sleep 10
+            done
+            echo "${package} ${FELRAX_VERSION} did not appear on crates.io" >&2
+            return 1
+          }
+
+          publish_once() {
+            local package="$1"
+            if cargo info --registry crates-io "${package}@${FELRAX_VERSION}" >/dev/null 2>&1; then
+              echo "${package} ${FELRAX_VERSION} is already published; skipping"
+              return 0
+            fi
+            cargo publish --locked --package "${package}"
+            wait_for_index "${package}"
+          }
+
+          # Each package below is a registry dependency of the next package.
+          publish_once felrax-network-engine
+          publish_once felrax-network-plugin
+          publish_once felrax-core
+          publish_once felrax-egui
+          publish_once felrax-desktop-sdk
+          publish_once felrax-tauri-plugin

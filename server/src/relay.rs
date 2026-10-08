@@ -146,50 +146,11 @@ impl Relay {
             return self.fetch(request).await;
         }
         let access = access.ok_or_else(|| "subscription access missing".to_owned())?;
-        let mut cursor = request.after_cursor;
-        let mut before = request.before_cursor;
-        let mut output = FetchPage::default();
-        let mut completed = false;
-        for _ in 0..32 {
-            let page = self
-                .fetch(FetchRequest {
-                    after_cursor: cursor,
-                    before_cursor: before,
-                    limit: request.limit.clamp(1, 5000),
-                    newest_first: request.newest_first,
-                    max_bytes: request.max_bytes,
-                })
-                .await?;
-            output.store_id = page.store_id.clone();
-            output.high_watermark = page.high_watermark;
-            output.message_count = page.message_count;
-            let last = page.items.last().map(|item| item.cursor);
-            let page_has_more = page.has_more;
-            output.items.extend(page.items.into_iter().filter(|item| {
-                item.envelope
-                    .as_ref()
-                    .is_some_and(|envelope| access.allows(envelope))
-            }));
-            if output.items.len() >= request.limit as usize || !page_has_more || last.is_none() {
-                output.items.truncate(request.limit.clamp(1, 5000) as usize);
-                output.has_more = page_has_more;
-                completed = true;
-                break;
-            }
-            if request.newest_first {
-                if let Some(last) = last {
-                    before = last;
-                }
-            } else {
-                if let Some(last) = last {
-                    cursor = last;
-                }
-            }
-        }
-        if !completed {
-            output.has_more = true;
-        }
-        Ok(output)
+        self.store
+            .lock()
+            .await
+            .fetch_authorized(request, access)
+            .map_err(|error| error.to_string())
     }
 
     pub fn subscription_access(&self, token: &str) -> Result<Option<SubscriptionAccess>, String> {

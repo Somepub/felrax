@@ -6,6 +6,8 @@ use crate::{
         handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
         object_info::MapObjectInfoStore,
         pli::PliStateHandle,
+        route::RouteHistoryStore,
+        route::RouteStateHandle,
     },
     platform::gps::{
         GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,
@@ -54,6 +56,8 @@ pub struct MapClickContext {
 
 pub struct MapState {
     pub pli: PliStateHandle,
+    pub routes: RouteStateHandle,
+    pub route_history: RouteHistoryStore,
     pub chat: ChatHandle,
     pub draw_meta: DrawingStateHandle,
     pub marker_meta: MarkerStateHandle,
@@ -80,6 +84,8 @@ impl MapState {
     pub fn new() -> Self {
         Self {
             pli: PliStateHandle::default(),
+            routes: RouteStateHandle::default(),
+            route_history: RouteHistoryStore::default(),
             chat: ChatHandle::default(),
             draw_meta: DrawingStateHandle::default(),
             marker_meta: MarkerStateHandle::default(),
@@ -105,6 +111,35 @@ impl MapState {
 }
 
 impl MapState {
+    pub fn attach_route_history(&mut self, history: RouteHistoryStore) {
+        self.route_history = history;
+    }
+
+    pub fn record_route(&self, update: &crate::map::pli::PliLocationUpdate) {
+        self.record_route_with_source(update, crate::map::route::RoutePointSource::Live);
+    }
+
+    pub fn record_route_with_source(
+        &self,
+        update: &crate::map::pli::PliLocationUpdate,
+        source: crate::map::route::RoutePointSource,
+    ) {
+        self.routes.write().record_with_source(update, source);
+        self.route_history.queue();
+    }
+
+    pub fn record_routes_with_source(
+        &self,
+        updates: &[crate::map::pli::PliLocationUpdate],
+        source: crate::map::route::RoutePointSource,
+    ) {
+        if updates.is_empty() {
+            return;
+        }
+        self.routes.write().record_many_with_source(updates, source);
+        self.route_history.queue();
+    }
+
     pub fn mark_empty_map_clicked(&self, context: MapClickContext) {
         *self.empty_map_click.write() = Some(context);
     }

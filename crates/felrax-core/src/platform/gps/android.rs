@@ -18,6 +18,7 @@ pub struct AndroidGpsManager {
     coordinator: Arc<Mutex<LocationCoordinator>>,
     transition: Arc<Mutex<()>>,
     last_status: Mutex<Option<crate::platform::gps::LocationStatus>>,
+    last_location: Mutex<Option<GpsLocation>>,
     stop_tx: Mutex<Option<mpsc::Sender<()>>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
     radio_port: Arc<Mutex<u16>>,
@@ -34,6 +35,7 @@ impl AndroidGpsManager {
             coordinator,
             transition: Arc::new(Mutex::new(())),
             last_status: Mutex::new(None),
+            last_location: Mutex::new(None),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
             radio_port: Arc::new(Mutex::new(4349)),
@@ -46,7 +48,6 @@ impl AndroidGpsManager {
         if self.runtime_settings.lock().preference == ProviderPreference::Radio {
             return self.start_radio_location_updates();
         }
-        let _transition = self.transition.lock();
         android_gps::start_location_updates()?;
         if self.thread_handle.lock().is_some() {
             return Ok(());
@@ -76,6 +77,7 @@ impl AndroidGpsManager {
 
     pub fn stop_location_updates(&self) -> Result<(), String> {
         self.stop_radio_location_updates();
+        *self.last_location.lock() = None;
         if let Some(stop_tx) = self.stop_tx.lock().take() {
             let _ = stop_tx.send(());
         }
@@ -83,54 +85,48 @@ impl AndroidGpsManager {
             let _ = handle.join();
         }
         self.coordinator.lock().stop();
-        let _transition = self.transition.lock();
         android_gps::stop_location_updates()
     }
 
     pub fn apply_settings(&self, settings: GpsSettings) {
-        let preference_changed = {
-            let mut current = self.runtime_settings.lock();
-            let changed = current.preference != settings.preference;
-            *current = settings;
-            changed
-        };
-        let location_updates_running =
-            self.thread_handle.lock().is_some() || self.radio_thread_handle.lock().is_some();
-        if preference_changed && location_updates_running {
-            let _ = self.stop_location_updates();
-            let _ = self.start_location_updates();
-            return;
+        let previous = *self.runtime_settings.lock();
+        *self.runtime_settings.lock() = settings;
+        if previous.preference != settings.preference {
+            *self.last_location.lock() = None;
+        }
+        if previous.preference == ProviderPreference::Radio
+            && settings.preference != ProviderPreference::Radio
+        {
+            self.stop_radio_location_updates();
         }
         if settings.preference == ProviderPreference::Radio {
-            let _transition = self.transition.lock();
-            self.coordinator.lock().stop();
-            if let Err(error) = android_gps::stop_location_updates() {
+            if let Err(error) = self.stop_location_updates() {
                 log::debug!("Android location provider already stopped: {error}");
             }
             return;
         }
-        let _transition = self.transition.lock();
-        {
+        let selected = {
+            let _transition = self.transition.lock();
             let mut coordinator = self.coordinator.lock();
-            coordinator.configure(
+            let action = coordinator.configure(
                 settings.enabled,
                 web_time::Duration::from_millis(settings.interval_ms),
                 settings.preference,
             );
-        }
-        let selected = match settings.preference {
-            ProviderPreference::SatelliteOnly => Some(ProviderChannel::Satellite),
-            ProviderPreference::Serial => Some(ProviderChannel::Satellite),
-            ProviderPreference::Radio => None,
-            ProviderPreference::NetworkOnly => Some(ProviderChannel::Network),
-            ProviderPreference::Auto => {
-                let coordinator = self.coordinator.lock();
-                coordinator.active()
-            }
+            let selected = action
+                .and_then(|action| match action {
+                    ProviderAction::Select(provider) => Some(provider),
+                    ProviderAction::Stop => None,
+                })
+                .or_else(|| coordinator.active());
+            selected
         };
-        if let Err(e) =
-            android_gps::configure(settings.enabled, settings.interval_ms as i64, selected)
-        {
+        if let Err(e) = android_gps::configure(
+            settings.enabled,
+            settings.interval_ms as i64,
+            selected,
+            settings.power_mode.native_code(),
+        ) {
             log::warn!("apply_settings failed: {e}");
         }
         self.dispatch_status(LocationStatus::now(
@@ -205,13 +201,54 @@ impl AndroidGpsManager {
         }
     }
 
-    fn dispatch_location(&self, location: GpsLocation) {
-        self.dispatcher.dispatch(DispatcherEvent::Gps(location));
+    fn dispatch_location(&self, location: GpsLocation) -> bool {
+        let Some(location) = location.sanitized() else {
+            log::warn!("Discarding Android location with invalid coordinates or values");
+            return false;
+        };
+        let max_accuracy = if location.provider == LocationProviderKind::AndroidNetwork {
+            5_000.0
+        } else {
+            1_000.0
+        };
+        if location.accuracy > max_accuracy {
+            log::debug!(
+                "Discarding Android location with poor accuracy provider={} accuracy={}m",
+                location.provider.label(),
+                location.accuracy
+            );
+            return false;
+        }
+        if let Some(previous) = self.last_location.lock().as_ref() {
+            if !plausible_successor(previous, &location) {
+                log::warn!(
+                    "Discarding implausible Android location jump provider={} accuracy={}m",
+                    location.provider.label(),
+                    location.accuracy
+                );
+                return false;
+            }
+        }
+        let accepted = self.dispatcher.dispatch(DispatcherEvent::Gps(location.clone()));
+        if accepted {
+            *self.last_location.lock() = Some(location);
+        }
+        accepted
+    }
+
+    fn dispatch_heading(&self, heading_deg: f64) {
+        if self.last_location.lock().is_none() {
+            return;
+        }
+        self.dispatcher
+            .dispatch(DispatcherEvent::Heading(heading_deg));
     }
 
     fn apply_provider_action(&self, action: ProviderAction) {
-        let _transition = self.transition.lock();
-        let is_current = self.coordinator.lock().action_is_current(action);
+        let is_current = {
+            let _transition = self.transition.lock();
+            self.coordinator.lock().action_is_current(action)
+        };
         if !is_current {
             log::debug!(
                 "Ignoring stale Android location provider transition: {:?}",
@@ -227,6 +264,39 @@ impl AndroidGpsManager {
             log::warn!("Unable to apply Android location provider: {error}");
         }
     }
+}
+
+fn plausible_successor(previous: &GpsLocation, current: &GpsLocation) -> bool {
+    let elapsed_seconds = match (previous.elapsed_realtime_ns, current.elapsed_realtime_ns) {
+        (Some(previous), Some(current)) if current >= previous => {
+            (current - previous) as f64 / 1_000_000_000.0
+        }
+        _ if current.timestamp >= previous.timestamp =>
+            (current.timestamp - previous.timestamp) as f64,
+        _ => return true,
+    };
+    if elapsed_seconds >= 120.0 {
+        return true;
+    }
+    let distance = distance_meters(
+        previous.latitude,
+        previous.longitude,
+        current.latitude,
+        current.longitude,
+    );
+    let accuracy_budget = previous.accuracy.max(current.accuracy).max(5.0) * 3.0;
+    let movement_budget = 250.0 + elapsed_seconds.max(0.0) * 100.0 + accuracy_budget;
+    distance <= movement_budget
+}
+
+fn distance_meters(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
+    let lat1 = a_lat.to_radians();
+    let lat2 = b_lat.to_radians();
+    let dlat = lat2 - lat1;
+    let dlon = (b_lon - a_lon).to_radians();
+    let h = (dlat / 2.0).sin().powi(2)
+        + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
+    6_371_000.0 * (2.0 * h.sqrt().atan2((1.0 - h).sqrt()))
 }
 
 mod android_gps {
@@ -267,17 +337,19 @@ mod android_gps {
         enabled: bool,
         interval_ms: i64,
         selected: Option<ProviderChannel>,
+        power_mode: i32,
     ) -> Result<(), String> {
         platform::jni::with_env(|env| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
                 "configure",
-                "(ZJI)V",
+                "(ZJII)V",
                 &[
                     JValue::Bool(enabled as u8),
                     JValue::Long(interval_ms),
                     JValue::Int(provider_code(selected)),
+                    JValue::Int(power_mode),
                 ],
             )
             .map_err(|e| format!("LocationProvider.configure failed: {e:?}"))?;
@@ -320,6 +392,7 @@ mod android_gps {
         bearing: f64,
         provider: i32,
         timestamp: jlong,
+        elapsed_realtime_ns: jlong,
     ) {
         log::trace!("GPS {} {} acc={}", latitude, longitude, accuracy,);
 
@@ -337,25 +410,46 @@ mod android_gps {
             latitude,
             longitude,
             accuracy,
-            altitude: Some(altitude),
-            speed: Some(speed),
+            altitude: altitude.is_finite().then_some(altitude),
+            speed: (speed.is_finite() && speed >= 0.0).then_some(speed),
             heading_deg,
             timestamp: observed_at,
             origin: GpsOrigin::Device,
+            provider: provider_kind(provider),
+            elapsed_realtime_ns: u64::try_from(elapsed_realtime_ns)
+                .ok()
+                .filter(|value| *value > 0),
         };
 
         if let Some(context) = platform::try_get_platform_context() {
             if let Some(manager) = context.gps.as_ref() {
-                manager.dispatch_location(location);
-                manager.dispatch_status(LocationStatus::now(
-                    provider_kind(provider),
-                    LocationFixState::Fix,
-                    true,
-                ));
-                manager.coordinator.lock().observe_fix_age(
-                    provider_channel(provider),
-                    web_time::Duration::from_secs(now.saturating_sub(observed_at)),
-                );
+                if manager.dispatch_location(location) {
+                    manager.dispatch_status(LocationStatus::now(
+                        provider_kind(provider),
+                        LocationFixState::Fix,
+                        true,
+                    ));
+                    manager.coordinator.lock().observe_fix_age(
+                        provider_channel(provider),
+                        web_time::Duration::from_secs(now.saturating_sub(observed_at)),
+                    );
+                }
+            }
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnHeadingChanged(
+        _env: JNIEnv,
+        _class: JClass,
+        heading_deg: jdouble,
+    ) {
+        if !heading_deg.is_finite() {
+            return;
+        }
+        if let Some(context) = platform::try_get_platform_context() {
+            if let Some(manager) = context.gps.as_ref() {
+                manager.dispatch_heading(heading_deg);
             }
         }
     }

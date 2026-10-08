@@ -63,11 +63,15 @@ pub fn envelope(envelope: &Envelope, encoded_len: usize, max_bytes: usize) -> Re
             &payload.state_key,
             payload.state_version,
             payload.state_tombstone,
+            payload.retain_state_history,
+            payload.state_metadata_signed,
         )?,
         Some(envelope::Body::Transport(payload)) => validate_state_metadata(
             &payload.state_key,
             payload.state_version,
             payload.state_tombstone,
+            payload.retain_state_history,
+            true,
         )?,
         _ => {}
     }
@@ -78,6 +82,8 @@ fn validate_state_metadata(
     state_key: &[u8],
     state_version: u64,
     state_tombstone: bool,
+    retain_history: bool,
+    metadata_signed: bool,
 ) -> Result<(), String> {
     if state_key.len() > 64 {
         return Err("state key is too large".to_owned());
@@ -87,6 +93,9 @@ fn validate_state_metadata(
     }
     if !state_key.is_empty() && state_version == 0 {
         return Err("state version is missing".to_owned());
+    }
+    if retain_history && (state_key.is_empty() || !metadata_signed) {
+        return Err("retained state requires signed metadata and a state key".to_owned());
     }
     Ok(())
 }

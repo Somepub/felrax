@@ -5,11 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import androidx.core.net.toUri
 
 data class DiscoveredPlugin(
     val packageName: String,
@@ -223,7 +223,7 @@ object PluginDiscovery {
 
     @JvmStatic
     fun uninstall(ctx: Context, packageName: String): Boolean = try {
-        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+        val intent = Intent(Intent.ACTION_DELETE, "package:$packageName".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.applicationContext.startActivity(intent)
         true

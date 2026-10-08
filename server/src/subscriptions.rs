@@ -42,7 +42,7 @@ impl SubscriptionAccess {
             return self.groups.contains(&envelope.group_id);
         }
         let Some(envelope::Body::Discovery(payload)) = envelope.body.as_ref() else {
-            return true;
+            return false;
         };
         let Ok(packet) = DiscoveryPacket::decode(payload.packet.as_slice()) else {
             return false;

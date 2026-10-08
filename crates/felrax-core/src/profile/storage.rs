@@ -89,9 +89,6 @@ impl ProfileStore {
                         primary_error,
                         backup_path.display()
                     );
-                    if protected_path.exists() {
-                        recover_damaged_profile(&protected_path);
-                    }
                     if let Err(error) = fs::copy(&backup_path, &protected_path) {
                         log::error!(
                             "Unable to restore profile backup {}: {error}",
@@ -104,9 +101,6 @@ impl ProfileStore {
                     log::error!(
                         "Unable to load profile or backup (primary: {primary_error}; backup: {backup_error}); starting fresh"
                     );
-                    if protected_path.exists() {
-                        recover_damaged_profile(&protected_path);
-                    }
                     (LocalProfile::default(), true)
                 }
             },
@@ -225,26 +219,6 @@ impl ProfileStore {
             #[cfg(target_arch = "wasm32")]
             ProfileStoreBackend::Memory => None,
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn recovery_notice(&self) -> Option<String> {
-        let directory = self.data_dir()?;
-        let found = std::fs::read_dir(&directory).ok()?.flatten().any(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("profile.recovery.")
-        });
-        found.then(|| {
-            "A damaged profile was preserved as a recovery copy. Review it before deleting it."
-                .to_owned()
-        })
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn recovery_notice(&self) -> Option<String> {
-        None
     }
 
     pub fn next_sequence(&self) -> u64 {
@@ -448,28 +422,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
         let _ = fs::remove_file(&temporary);
     }
     result
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn recover_damaged_profile(path: &Path) {
-    if !path.exists() {
-        return;
-    }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default();
-    let recovery = path.with_extension(format!("recovery.{stamp}"));
-    match fs::rename(path, &recovery) {
-        Ok(()) => log::warn!(
-            "Moved damaged profile to {} and created fresh state",
-            recovery.display()
-        ),
-        Err(error) => log::error!(
-            "Unable to preserve damaged profile {}: {error}",
-            path.display()
-        ),
-    }
 }
 
 fn migrate_profile(profile: &mut LocalProfile) {

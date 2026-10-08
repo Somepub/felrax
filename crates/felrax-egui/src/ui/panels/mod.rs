@@ -6,9 +6,10 @@ mod network_monitor;
 mod object_info;
 mod plugins;
 mod power_profiler;
-mod settings;
 mod servers;
+mod settings;
 mod tiles;
+mod track_history;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod camera;
@@ -29,3 +30,4 @@ pub use power_profiler::PowerProfilerPanel;
 pub use settings::SettingsPanel;
 pub use tiles::TileSwitch;
 pub(crate) use tiles::{ACTIVE_LOCAL_TILE_ID, LOCAL_TILES_ID};
+pub use track_history::TrackHistoryPanel;

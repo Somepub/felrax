@@ -1117,7 +1117,10 @@ fn show_load_summary(ui: &mut Ui, theme: UiTheme, events: &[Arc<NetworkEvent>]) 
         }
         match event.source {
             NetworkIngressSource::Cache => cache = cache.saturating_add(1),
-            NetworkIngressSource::History => history = history.saturating_add(1),
+            NetworkIngressSource::History
+            | NetworkIngressSource::Snapshot
+            | NetworkIngressSource::Archive => history = history.saturating_add(1),
+            NetworkIngressSource::RouteHistory => {}
             NetworkIngressSource::Stream => stream = stream.saturating_add(1),
             NetworkIngressSource::Control => {}
         }
@@ -1126,14 +1129,14 @@ fn show_load_summary(ui: &mut Ui, theme: UiTheme, events: &[Arc<NetworkEvent>]) 
         }
     }
     let replay = replay_progress(events);
-    let replay_text = replay.map_or_else(String::new, |(active, scanned, total, server_total)| {
+    let replay_text = replay.map_or_else(String::new, |(active, scanned, _total, server_total)| {
         let server_text = (server_total > 0)
-            .then(|| format!(" server {server_total}"))
+            .then(|| format!(" · server total {server_total}"))
             .unwrap_or_default();
         if active {
-            format!(" · replay {scanned}/{total}{server_text}")
+            format!(" · replay scanning {scanned}{server_text}")
         } else {
-            format!(" · replay complete {scanned}/{total}{server_text}")
+            format!(" · replay complete {scanned} scanned{server_text}")
         }
     });
     let text = format!(
@@ -1478,6 +1481,9 @@ fn event_icon(event: &NetworkEvent) -> UiIcon {
         NetworkDirection::Inbound => match event.source {
             NetworkIngressSource::Stream => UiIcon::Download,
             NetworkIngressSource::History => UiIcon::Clock,
+            NetworkIngressSource::Snapshot => UiIcon::Local,
+            NetworkIngressSource::Archive => UiIcon::Clock,
+            NetworkIngressSource::RouteHistory => UiIcon::Navigation,
             NetworkIngressSource::Cache => UiIcon::Local,
             NetworkIngressSource::Control => UiIcon::Settings,
         },
@@ -1510,6 +1516,9 @@ fn source_label(event: &NetworkEvent) -> &'static str {
         NetworkDirection::Inbound => match event.source {
             NetworkIngressSource::Stream => "stream",
             NetworkIngressSource::History => "history",
+            NetworkIngressSource::Snapshot => "current state",
+            NetworkIngressSource::Archive => "chat archive",
+            NetworkIngressSource::RouteHistory => "route history",
             NetworkIngressSource::Cache => "cache",
             NetworkIngressSource::Control => "control",
         },

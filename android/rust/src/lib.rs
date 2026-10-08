@@ -97,6 +97,14 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingA
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeResetUiState(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+) {
+    reset_android_state(false);
+}
+
 pub struct EguiImeHandler {
     egui_ctx: eframe::egui::Context,
 }
@@ -263,7 +271,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let shared_map = runtime.map();
     let runtime_for_app = runtime.clone();
     let tile_cache_dir_for_app = tile_cache_dir.clone();
-    InitBuilder::new_shared_map(shared_map)
+    let result = InitBuilder::new_shared_map(shared_map)
         .with_native_options(native_options)
         .with_logging(false)
         .with_handlers(handlers)
@@ -298,8 +306,26 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
             );
             Box::new(ui)
         })
-        .init()
-        .map_err(|error| format!("Couldn't create Android window: {error:?}"))?;
+        .init();
+    if matches!(
+        result,
+        Err(eframe::Error::WinitEventLoop(
+            winit::error::EventLoopError::RecreationAttempt
+        ))
+    ) {
+        log::warn!("Android native event loop cannot be reused; requesting a fresh UI process");
+        if let Err(error) = platform_jni::with_activity(|env, activity| {
+            env.call_method(activity, "recoverNativeRecreation", "()V", &[])
+                .map_err(|error| {
+                    format!("FelraxActivity.recoverNativeRecreation failed: {error:?}")
+                })?;
+            Ok(())
+        }) {
+            log::error!("Unable to request Android native UI recovery: {error}");
+        }
+        return Ok(());
+    }
+    result.map_err(|error| format!("Couldn't create Android window: {error:?}"))?;
 
     Ok(())
 }

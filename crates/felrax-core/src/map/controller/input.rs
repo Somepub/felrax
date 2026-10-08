@@ -182,11 +182,12 @@ impl MapController {
 
             ChatInput::SendGroupMessage { group_id, text } => {
                 if self.profile_store.is_hosted_view() {
-                    self.profile_store
-                        .forward_hosted_command(PluginCommand::SendGroupChatMessage {
+                    self.profile_store.forward_hosted_command(
+                        PluginCommand::SendGroupChatMessage {
                             group_id: display_group_id(group_id),
                             text,
-                        });
+                        },
+                    );
                     return Ok(ControllerResult::unchanged());
                 }
 

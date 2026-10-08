@@ -4,8 +4,9 @@ use crate::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
         CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
         MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
-        StaticGroupPayload, StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli,
-        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
+        StaticGroupPayload, StreamAnnounce, Style, TrackHistoryBatch, TransportPayload,
+        UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal, command::Cmd,
+        compact_feature, envelope::Body,
         feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
@@ -172,6 +173,11 @@ impl EnvelopeBuilder {
             longitude_e7: coordinate_e7(location.longitude),
             ts: location.timestamp,
             callsign: String::new(),
+            accuracy_m: (location.accuracy.is_finite() && location.accuracy > 0.0)
+                .then_some(location.accuracy),
+            speed_mps: location.speed,
+            provider: location.provider.label().to_owned(),
+            elapsed_realtime_ns: location.elapsed_realtime_ns.unwrap_or_default(),
         }
     }
 
@@ -190,6 +196,20 @@ impl EnvelopeBuilder {
             Cmd::UpdatePli(UpdatePli {
                 location: Some(location),
             }),
+        )
+    }
+
+    pub fn track_history_batch_command(
+        identity: &Identity,
+        group: GroupId,
+        sequence: u64,
+        locations: Vec<PliUpdate>,
+    ) -> ApplicationContent {
+        Self::command_cmd(
+            identity,
+            group,
+            sequence,
+            Cmd::TrackHistoryBatch(TrackHistoryBatch { locations }),
         )
     }
 
@@ -364,7 +384,7 @@ fn expand_point(point: CompactPoint) -> Point {
     }
 }
 
-fn coordinate_e7(value: f64) -> i32 {
+pub(crate) fn coordinate_e7(value: f64) -> i32 {
     (value * 10_000_000.0)
         .round()
         .clamp(i32::MIN as f64, i32::MAX as f64) as i32

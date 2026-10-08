@@ -51,6 +51,10 @@ class FelraxRuntimeHandle internal constructor(
         LocationProvider.stop()
     }
 
+    fun setUiVisible(visible: Boolean) {
+        LocationProvider.setForegroundActive(visible)
+    }
+
     fun stop() {
         transports.values.toList().forEach(FelraxTransportBinding::close)
         transports.clear()

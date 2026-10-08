@@ -26,6 +26,7 @@ message Command {
     UpdateStream update_stream = 8;
     PublishWebRtcSignal publish_webrtc_signal = 9;
     SetGroupMemberRole set_group_member_role = 10;
+    TrackHistoryBatch track_history_batch = 11;
   }
 }
 
@@ -112,11 +113,17 @@ message Text { string value = 1; uint32 size = 2; }
 
 message UpdatePli { PliUpdate location = 1; }
 
+message TrackHistoryBatch { repeated PliUpdate locations = 1; }
+
 message PliUpdate {
   sint32 latitude_e7 = 2;
   sint32 longitude_e7 = 3;
   uint64 ts = 4;
   string callsign = 5;
+  optional double accuracy_m = 6;
+  optional double speed_mps = 7;
+  string provider = 8;
+  uint64 elapsed_realtime_ns = 9;
 }
 
 message Pli {
@@ -124,6 +131,10 @@ message Pli {
   string callsign = 2;
   Point pos = 3;
   uint64 ts = 4;
+  optional double accuracy_m = 5;
+  optional double speed_mps = 6;
+  string provider = 7;
+  uint64 elapsed_realtime_ns = 8;
 }
 
 message MilSymbol {

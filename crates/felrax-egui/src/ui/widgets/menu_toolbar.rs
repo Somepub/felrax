@@ -5,15 +5,11 @@ use crate::ui::{
     state::{Panel, UiStateHandle},
     widget_margin::MapWidget,
 };
-use felrax_core::{
-    group::display_group_id,
-    map::MapStateHandle,
-    profile::ProfileStoreHandle,
-};
 use eframe::egui::{
     self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Popup, Rect, RectAlign, Sense,
     Stroke, Ui, pos2, vec2,
 };
+use felrax_core::{group::display_group_id, map::MapStateHandle, profile::ProfileStoreHandle};
 
 #[derive(Clone, Copy, Debug)]
 struct ToolbarItem {
@@ -71,6 +67,11 @@ const MORE_MENU: &[ToolbarItem] = &[
         panel: Panel::NetworkMonitor,
         icon: UiIcon::Pulse,
         label: "Network monitor",
+    },
+    ToolbarItem {
+        panel: Panel::Routes,
+        icon: UiIcon::Navigation,
+        label: "Track History",
     },
     ToolbarItem {
         panel: Panel::PowerProfiler,

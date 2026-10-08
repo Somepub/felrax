@@ -206,7 +206,11 @@ impl MapRenderer {
         })
     }
 
-    fn render_self_location(&mut self, gps: GpsLocation) -> Result<RenderResult, MapError> {
+    fn render_self_location(
+        &mut self,
+        map: &Map,
+        gps: GpsLocation,
+    ) -> Result<RenderResult, MapError> {
         log::trace!(
             "render_self_location: lat={} lon={}",
             gps.latitude,
@@ -214,9 +218,10 @@ impl MapRenderer {
         );
 
         let changed = self.self_marker.update_position(
+            map,
             gps.latitude,
             gps.longitude,
-            gps.heading_deg.unwrap_or(0.0).to_radians(),
+            gps.heading_deg.map(f64::to_radians),
         );
 
         Ok(RenderResult {
@@ -254,6 +259,7 @@ impl MapRenderer {
 
     fn render_pli_location(
         &mut self,
+        map: &Map,
         overlay: &MapStateHandle,
         update: PliLocationUpdate,
     ) -> Result<RenderResult, MapError> {
@@ -264,7 +270,9 @@ impl MapRenderer {
             pli.upsert_location(&update)
         };
 
-        let changed = self.pli.upsert_location(&update, &record);
+        overlay.read().record_route(&update);
+
+        let changed = self.pli.upsert_location(map, &update, &record);
 
         Ok(RenderResult {
             map_changed: changed,
@@ -592,7 +600,7 @@ impl RenderReceiver for MapRenderer {
 
             RenderEvent::RefreshDisplayScale => self.refresh_display_scale(map, map_state),
 
-            RenderEvent::SelfLocation(gps) => self.render_self_location(gps),
+            RenderEvent::SelfLocation(gps) => self.render_self_location(map, gps),
 
             RenderEvent::AddFeature { feature, source } => {
                 self.render_feature(map, feature, source)
@@ -602,7 +610,7 @@ impl RenderReceiver for MapRenderer {
 
             RenderEvent::RemovePli { uid } => self.remove_pli(map_state, uid),
 
-            RenderEvent::PliLocation(update) => self.render_pli_location(map_state, update),
+            RenderEvent::PliLocation(update) => self.render_pli_location(map, map_state, update),
 
             RenderEvent::SetPliUnread { uid, unread } => {
                 self.set_pli_unread(map_state, uid, unread)

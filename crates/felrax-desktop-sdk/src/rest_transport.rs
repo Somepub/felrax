@@ -7,7 +7,7 @@ use felrax_core::{
 };
 use parking_lot::Mutex;
 use prost::Message as _;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -33,6 +33,7 @@ pub struct RestTransport {
     inbound_ids: Mutex<OutboundIds>,
     generation: AtomicU64,
     replay_cache_path: Option<PathBuf>,
+    route_history_path: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -95,6 +96,13 @@ struct StoredEnvelope {
     bytes: String,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RouteHistoryCheckpoint {
+    store_id: String,
+    cursor: u64,
+}
+
 impl RestTransport {
     pub fn new(server_url: impl Into<String>) -> Result<Self, String> {
         Self::build(server_url.into(), None)
@@ -117,6 +125,9 @@ impl RestTransport {
             .timeout(Duration::from_secs(35))
             .build()
             .map_err(|error| format!("failed to create REST client: {error}"))?;
+        let route_history_path = replay_cache_path
+            .as_ref()
+            .map(|path| path.with_file_name("route-replay.json"));
         Ok(Self {
             server_url,
             client,
@@ -127,6 +138,7 @@ impl RestTransport {
             inbound_ids: Mutex::new(OutboundIds::default()),
             generation: AtomicU64::new(0),
             replay_cache_path,
+            route_history_path,
         })
     }
 
@@ -260,15 +272,26 @@ impl RestTransport {
                 history = false;
                 let snapshot = discovery_snapshot.clone().into_vec();
                 for envelope in &snapshot {
-                    self.deliver_inbound(
+                    if !self.deliver_history_until_accepted(
                         &session,
                         &envelope.encode_to_vec(),
                         NetworkIngressSource::History,
-                    );
+                        generation,
+                    ) {
+                        return;
+                    }
                 }
-                for bytes in history_app_bytes.drain(..) {
-                    self.deliver_inbound(&session, &bytes, NetworkIngressSource::History);
+                for bytes in &history_app_bytes {
+                    if !self.deliver_history_until_accepted(
+                        &session,
+                        bytes,
+                        NetworkIngressSource::History,
+                        generation,
+                    ) {
+                        return;
+                    }
                 }
+                history_app_bytes.clear();
                 if let Some(path) = self.replay_cache_path.as_deref() {
                     save_replay_cache(
                         path,
@@ -291,28 +314,116 @@ impl RestTransport {
         }
     }
 
+    fn route_history_loop(self: Arc<Self>, session: DesktopTransportSession, generation: u64) {
+        let Some(path) = self.route_history_path.as_deref() else {
+            return;
+        };
+        let checkpoint = load_route_history_checkpoint(path).unwrap_or_default();
+        let mut cursor = checkpoint.cursor;
+        let mut store_id = checkpoint.store_id;
+        let mut retry_attempt = 0_u32;
+        log::info!("REST route history backfill starting cursor={cursor}");
+        while self.is_current(generation) {
+            let mut request = self
+                .client
+                .get(format!("{}/v1/envelopes", self.server_url))
+                .query(&[
+                    ("afterCursor", cursor.to_string()),
+                    ("limit", "1000".to_owned()),
+                    ("maxBytes", (256 * 1024).to_string()),
+                    ("waitMs", "0".to_owned()),
+                ]);
+            if !self.subscription_token.is_empty() {
+                request = request.header("x-felrax-subscription", &self.subscription_token);
+            }
+            if !self.access_token.is_empty() {
+                request = request.header("authorization", format!("Bearer {}", self.access_token));
+            }
+            let page = match request
+                .send()
+                .and_then(reqwest::blocking::Response::error_for_status)
+                .and_then(reqwest::blocking::Response::json::<FetchPage>)
+            {
+                Ok(page) => {
+                    retry_attempt = 0;
+                    page
+                }
+                Err(error) => {
+                    log::debug!("REST route history backfill unavailable: {error}");
+                    retry_attempt = sleep_retry(&self.active, retry_attempt);
+                    continue;
+                }
+            };
+            if !store_id.is_empty() && store_id != page.store_id {
+                log::info!("REST route history store changed; restarting backfill");
+                cursor = 0;
+            }
+            store_id = page.store_id.clone();
+            let cursor_before_page = cursor;
+            for item in page.items {
+                cursor = cursor.max(item.cursor);
+                let Ok(bytes) = BASE64.decode(item.bytes) else {
+                    continue;
+                };
+                let Ok(envelope) = Envelope::decode(bytes.as_slice()) else {
+                    continue;
+                };
+                if is_discovery(&envelope) {
+                    continue;
+                }
+                if !self.deliver_history_until_accepted(
+                    &session,
+                    &bytes,
+                    NetworkIngressSource::RouteHistory,
+                    generation,
+                ) {
+                    return;
+                }
+            }
+            if let Err(error) = save_route_history_checkpoint(
+                path,
+                &RouteHistoryCheckpoint {
+                    store_id: store_id.clone(),
+                    cursor,
+                },
+            ) {
+                log::warn!("Unable to save route history checkpoint: {error}");
+            }
+            if page.has_more && cursor == cursor_before_page {
+                log::warn!("REST route history page made no cursor progress at {cursor}");
+                sleep_interruptibly(&self.active, Duration::from_secs(1));
+                continue;
+            }
+            if !page.has_more || cursor >= page.high_watermark {
+                log::info!("REST route history backfill complete cursor={cursor}");
+                return;
+            }
+        }
+    }
+
     fn deliver_inbound(
         &self,
         session: &DesktopTransportSession,
         bytes: &[u8],
         source: NetworkIngressSource,
-    ) {
+    ) -> bool {
         let Ok(envelope) = Envelope::decode(bytes) else {
-            return;
+            return true;
         };
-        if self.outbound_ids.lock().remove(&envelope.transport_uid) {
-            return;
+        if !source.is_route_history() && self.outbound_ids.lock().remove(&envelope.transport_uid) {
+            return true;
         }
-        if !self
-            .inbound_ids
-            .lock()
-            .insert_bounded(envelope.transport_uid.clone(), INBOUND_ID_CAPACITY)
+        if !source.is_route_history()
+            && !self
+                .inbound_ids
+                .lock()
+                .insert_bounded(envelope.transport_uid.clone(), INBOUND_ID_CAPACITY)
         {
             log::debug!(
                 "Felrax REST duplicate inbound message={} skipped",
                 short_id(&envelope.transport_uid)
             );
-            return;
+            return true;
         }
         log::debug!(
             "REST RX message={} group={} type={} env={}B source={}",
@@ -322,7 +433,27 @@ impl RestTransport {
             bytes.len(),
             source_name(&source),
         );
-        session.receive(bytes, source);
+        let accepted = session.receive(bytes, source);
+        if !accepted {
+            self.inbound_ids.lock().remove(&envelope.transport_uid);
+        }
+        accepted
+    }
+
+    fn deliver_history_until_accepted(
+        &self,
+        session: &DesktopTransportSession,
+        bytes: &[u8],
+        source: NetworkIngressSource,
+        generation: u64,
+    ) -> bool {
+        while self.is_current(generation) {
+            if self.deliver_inbound(session, bytes, source) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 
     fn is_current(&self, generation: u64) -> bool {
@@ -344,6 +475,7 @@ impl DesktopTransport for RestTransport {
             self.server_url
         );
         let receiver = self.clone();
+        let backfill_session = session.clone();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if let Err(error) = thread::Builder::new()
             .name("felrax-rest-rx".to_owned())
@@ -351,6 +483,15 @@ impl DesktopTransport for RestTransport {
         {
             self.active.store(false, Ordering::SeqCst);
             return Err(format!("failed to start Felrax REST receiver: {error}"));
+        }
+        if self.route_history_path.is_some() {
+            let backfill = self.clone();
+            if let Err(error) = thread::Builder::new()
+                .name("felrax-route-history".to_owned())
+                .spawn(move || backfill.route_history_loop(backfill_session, generation))
+            {
+                log::warn!("failed to start route history backfill: {error}");
+            }
         }
         Ok(())
     }
@@ -420,6 +561,7 @@ fn source_name(source: &NetworkIngressSource) -> &'static str {
     match source {
         NetworkIngressSource::Stream => "stream",
         NetworkIngressSource::History => "history",
+        NetworkIngressSource::RouteHistory => "route-history",
         NetworkIngressSource::Cache => "cache",
         NetworkIngressSource::Control => "control",
     }
@@ -562,6 +704,29 @@ fn save_replay_cache(path: &Path, cache: &ReplayCache) {
         let _ = std::fs::remove_file(&temporary);
         log::warn!("failed to install REST replay cache: {error}");
     }
+}
+
+fn load_route_history_checkpoint(path: &Path) -> Option<RouteHistoryCheckpoint> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn save_route_history_checkpoint(
+    path: &Path,
+    checkpoint: &RouteHistoryCheckpoint,
+) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Err("route history checkpoint has no parent directory".to_owned());
+    };
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(checkpoint).map_err(|error| error.to_string())?;
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, bytes).map_err(|error| error.to_string())?;
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 fn short_id(bytes: &[u8]) -> String {

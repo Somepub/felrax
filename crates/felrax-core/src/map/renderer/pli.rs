@@ -38,13 +38,17 @@ impl Feature for PliRenderFeature {
 pub struct PliRenderer {
     layer: Option<PliLayer>,
     features: HashMap<String, FeatureId>,
+    playback_positions: HashMap<String, Geom<Point2>>,
 }
+
+const MIN_VISIBLE_MOVEMENT_PX: f64 = 0.5;
 
 impl PliRenderer {
     pub fn new() -> Self {
         Self {
             layer: None,
             features: HashMap::new(),
+            playback_positions: HashMap::new(),
         }
     }
 
@@ -66,12 +70,21 @@ impl PliRenderer {
         true
     }
 
-    pub fn upsert_location(&mut self, update: &PliLocationUpdate, record: &PliRecord) -> bool {
+    pub fn upsert_location(
+        &mut self,
+        map: &GalileoMap,
+        update: &PliLocationUpdate,
+        record: &PliRecord,
+    ) -> bool {
         let Some(layer) = &self.layer else {
             return false;
         };
 
-        let geom = project_location(update.lat, update.lon);
+        let geom = self
+            .playback_positions
+            .get(&update.uid)
+            .cloned()
+            .unwrap_or_else(|| project_location(update.lat, update.lon));
         let callsign = display_callsign(&record.callsign, &record.uid);
 
         let mut layer = layer.write();
@@ -79,11 +92,15 @@ impl PliRenderer {
         match self.features.get(&update.uid).copied() {
             Some(id) => {
                 if let Some(feature) = layer.features_mut().get_mut(id) {
-                    let visual_changed = feature.geom != geom
+                    let position_changed =
+                        feature.geom != geom && visible_movement(map, &feature.geom, &geom);
+                    let visual_changed = position_changed
                         || feature.callsign != callsign
                         || feature.stale != record.stale
                         || feature.has_unread != record.unread;
-                    feature.geom = geom;
+                    if position_changed {
+                        feature.geom = geom;
+                    }
                     feature.callsign.clone_from(&callsign);
                     feature.stale = record.stale;
                     feature.ts = record.ts;
@@ -163,6 +180,48 @@ impl PliRenderer {
         true
     }
 
+    pub fn set_position(&mut self, uid: &str, lat: f64, lon: f64) -> bool {
+        let geom = project_location(lat, lon);
+        self.playback_positions.insert(uid.to_owned(), geom.clone());
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.features.get(uid).copied() else {
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
+        true
+    }
+
+    pub fn clear_position_override(&mut self, uid: &str, lat: f64, lon: f64) -> bool {
+        self.playback_positions.remove(uid);
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.features.get(uid).copied() else {
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        let geom = project_location(lat, lon);
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
+        true
+    }
+
     pub fn set_stale(&mut self, uid: &str, stale: bool) -> bool {
         let Some(layer) = &self.layer else {
             return false;
@@ -196,6 +255,7 @@ impl PliRenderer {
         let Some(id) = self.features.remove(uid) else {
             return false;
         };
+        self.playback_positions.remove(uid);
 
         let mut layer = layer.write();
 
@@ -330,4 +390,19 @@ fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64)
 
 fn project_location(lat: f64, lon: f64) -> Geom<Point2> {
     Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
+}
+
+fn visible_movement(map: &GalileoMap, old: &Geom<Point2>, new: &Geom<Point2>) -> bool {
+    let (Geom::Point(old), Geom::Point(new)) = (old, new) else {
+        return true;
+    };
+    let Some(old) = map.view().map_to_screen(*old) else {
+        return true;
+    };
+    let Some(new) = map.view().map_to_screen(*new) else {
+        return true;
+    };
+    let dx = old.x() - new.x();
+    let dy = old.y() - new.y();
+    (dx * dx + dy * dy).sqrt() >= MIN_VISIBLE_MOVEMENT_PX
 }

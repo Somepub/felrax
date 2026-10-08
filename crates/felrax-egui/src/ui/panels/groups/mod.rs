@@ -1,7 +1,7 @@
 use crate::ui::components::tokens::*;
 
-mod controls;
 mod chat;
+mod controls;
 mod members;
 
 use crate::ui::{
@@ -14,8 +14,8 @@ use crate::ui::{
     toast::{Toast, Toasts},
     widgets::{Confirmation, ConfirmationResult},
 };
-use controls::*;
 use chat::*;
+use controls::*;
 use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
@@ -23,9 +23,9 @@ use eframe::egui::{
 use felrax_core::group::{
     GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
 };
-use felrax_core::{dispatcher::DispatcherHandle, map::MapStateHandle};
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
+use felrax_core::{dispatcher::DispatcherHandle, map::MapStateHandle};
 use members::*;
 use std::{cell::Cell, collections::BTreeSet};
 
@@ -78,6 +78,10 @@ pub struct GroupsPanel {
 }
 
 impl GroupsPanel {
+    pub fn is_chat_open(&self) -> bool {
+        self.chat_group_id.is_some()
+    }
+
     pub fn new(
         menu_state: UiStateHandle,
         profile_store: ProfileStoreHandle,
@@ -296,12 +300,23 @@ impl GroupsPanel {
                             drop(profile);
                             return;
                         }
-                        felrax_core::group::discovery::begin_key_package_request(
-                            stored_identity,
-                            device.clone(),
-                            group.id,
-                            felrax_core::time::now_ts().seconds.max(0) as u64,
-                        );
+                        if group.protocol == GroupProtocol::Mls {
+                            felrax_core::group::discovery::begin_key_package_request(
+                                stored_identity,
+                                device.clone(),
+                                group.id,
+                                felrax_core::time::now_ts().seconds.max(0) as u64,
+                            );
+                        } else if let Err(error) =
+                            felrax_core::group::discovery::begin_static_invite(
+                                &self.profile_store,
+                                device.clone(),
+                                group.id,
+                                felrax_core::time::now_ts().seconds.max(0) as u64,
+                            )
+                        {
+                            self.join_error = Some(format!("Unable to invite member: {error}"));
+                        }
                         toasts.add(Toast::success(format!(
                             "Secure invite requested from {}",
                             device.display_name

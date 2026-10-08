@@ -451,9 +451,7 @@ impl FeatureToolsPanel {
             actions_width: 0.0,
         };
 
-        let close_clicked = show_panel_header::<fn(&mut Ui, UiTheme)>(
-            ui, rect, theme, spec, None,
-        );
+        let close_clicked = show_panel_header::<fn(&mut Ui, UiTheme)>(ui, rect, theme, spec, None);
 
         if close_clicked {
             if add_map_picker {

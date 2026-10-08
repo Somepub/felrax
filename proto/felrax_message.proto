@@ -49,6 +49,8 @@ message StaticGroupPayload {
   uint64 state_version = 8;
   uint64 expires_at = 9;
   bool state_tombstone = 10;
+  bool retain_state_history = 11;
+  bool state_metadata_signed = 12;
 }
 
 message TransportPayload {
@@ -60,6 +62,7 @@ message TransportPayload {
   uint64 state_version = 6;
   uint64 expires_at = 7;
   bool state_tombstone = 8;
+  bool retain_state_history = 9;
 }
 
 enum MlsMessageKind {
@@ -86,6 +89,7 @@ message FetchRequest {
   uint32 limit = 3;
   bool newest_first = 4;
   uint32 max_bytes = 5;
+  bool current_state_only = 6;
 }
 
 message StoredEnvelope {
@@ -99,6 +103,7 @@ message FetchPage {
   repeated StoredEnvelope items = 3;
   bool has_more = 4;
   uint64 message_count = 5;
+  bool current_state_only = 6;
 }
 
 message ReplayCache {
