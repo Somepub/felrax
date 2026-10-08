@@ -165,13 +165,15 @@ pub(super) fn show_members_view(
         .collect::<Vec<_>>();
     if !pending_members.is_empty() {
         let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+        let workflow = felrax_core::group::discovery::invite_workflow_snapshot(group.id, now);
         ui.add_space(S16);
         ComponentLayout::section_title(ui, theme, "PENDING INVITES");
         ui.add_space(S8);
         for member in pending_members {
-            let retry_at = member.invite_id.as_deref().and_then(|invite_id| {
-                felrax_core::group::discovery::outbound_invite_retry_at(invite_id, now)
-            });
+            let retry_at = member
+                .invite_id
+                .as_deref()
+                .and_then(|invite_id| workflow.retry_at(invite_id));
             if retry_at.is_some_and(|retry_at| retry_at > now) {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs(1));
@@ -245,12 +247,10 @@ pub(super) fn show_members_view(
         );
     } else {
         let mut invite = None;
+        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+        let workflow = felrax_core::group::discovery::invite_workflow_snapshot(group.id, now);
         for device in &discovered {
-            let pending = felrax_core::group::discovery::invite_workflow_pending(
-                &device.discovery_id,
-                group.id,
-            );
-            if pending {
+            if workflow.is_pending(&device.discovery_id) {
                 let width = ui.available_width();
                 let (rect, _) = ui.allocate_exact_size(vec2(width, 58.0), Sense::hover());
                 ui.painter().rect_filled(rect, R10, theme.card);

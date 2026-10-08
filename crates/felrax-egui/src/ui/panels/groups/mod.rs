@@ -201,6 +201,7 @@ impl GroupsPanel {
                 let local_device_id = identity.device_id().to_owned();
                 let action = show_members_view(ui, theme, group, &local_device_id);
                 let mut profile_changed = false;
+                let mut pending_invite = None;
                 match action {
                     MemberViewAction::Back => self.member_group_id = None,
                     MemberViewAction::Remove(device_id) => {
@@ -300,31 +301,32 @@ impl GroupsPanel {
                             drop(profile);
                             return;
                         }
-                        if group.protocol == GroupProtocol::Mls {
-                            felrax_core::group::discovery::begin_key_package_request(
-                                stored_identity,
-                                device.clone(),
-                                group.id,
-                                felrax_core::time::now_ts().seconds.max(0) as u64,
-                            );
-                        } else if let Err(error) =
-                            felrax_core::group::discovery::begin_static_invite(
-                                &self.profile_store,
-                                device.clone(),
-                                group.id,
-                                felrax_core::time::now_ts().seconds.max(0) as u64,
-                            )
-                        {
-                            self.join_error = Some(format!("Unable to invite member: {error}"));
-                        }
-                        toasts.add(Toast::success(format!(
-                            "Secure invite requested from {}",
-                            device.display_name
-                        )));
+                        pending_invite = Some((device, group.id, group.protocol));
                     }
                     MemberViewAction::None => {}
                 }
                 drop(profile);
+                if let Some((device, invite_group_id, invite_protocol)) = pending_invite {
+                    if invite_protocol == GroupProtocol::Mls {
+                        felrax_core::group::discovery::begin_key_package_request(
+                            &identity,
+                            device.clone(),
+                            invite_group_id,
+                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                        );
+                    } else if let Err(error) = felrax_core::group::discovery::begin_static_invite(
+                        &self.profile_store,
+                        device.clone(),
+                        invite_group_id,
+                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                    ) {
+                        self.join_error = Some(format!("Unable to invite member: {error}"));
+                    }
+                    toasts.add(Toast::success(format!(
+                        "Secure invite requested from {}",
+                        device.display_name
+                    )));
+                }
                 if profile_changed {
                     finish_group_changes(&self.profile_store, hosted_groups_before);
                 }
