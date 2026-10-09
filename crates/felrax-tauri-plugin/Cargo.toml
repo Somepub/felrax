@@ -4,21 +4,21 @@ version.workspace = true
 edition.workspace = true
 repository.workspace = true
 description = "Tauri plugin for the Felrax desktop SDK"
+readme = "README.md"
 links = "felrax-tauri-plugin"
 
 [features]
-default = ["bundled-sdk"]
-bundled-sdk = []
-mls = ["felrax-desktop-sdk/mls"]
-transport-only = ["felrax-desktop-sdk/transport-only"]
+default = []
+mls = []
+transport-only = []
 
 [dependencies]
 anyhow = { workspace = true }
 arboard = { version = "3.6.1", default-features = false }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
-felrax-desktop-sdk = { path = "../felrax-desktop-sdk", version = "0.1.0-beta1" }
 log = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tauri = { version = "2.11.5", features = ["unstable"] }
 tauri-runtime = "2.11.3"
@@ -26,3 +26,7 @@ tauri-runtime-wry = "2.11.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
+
+[build-dependencies]
+reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "rustls-tls"] }
+zip = { version = "4.6.1", default-features = false, features = ["deflate"] }

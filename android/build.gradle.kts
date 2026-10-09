@@ -131,7 +131,7 @@ subprojects {
 
 allprojects {
     group = "io.github.somepub"
-    version = "0.1.0-beta1"
+    version = "0.1.0-beta2"
 }
 
 tasks.register("publishAndroidPluginSdk") {

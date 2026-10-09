@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_crates:
-        description: Publish the Rust SDK crates to crates.io from a release tag after the build
+        description: Publish the Tauri plugin crate to crates.io from a release tag after the build
         required: true
         default: false
         type: boolean
@@ -334,7 +334,7 @@ jobs:
 
       - name: Build Linux desktop full SDK
         run: >-
-          target/release/felrax build desktop --release --full
+          target/release/felrax build desktop --release
           --target x86_64-unknown-linux-gnu
 
       - name: Reclaim Linux build outputs
@@ -347,7 +347,7 @@ jobs:
         env:
           CFLAGS: -DHAVE_BUILTIN_CTZL=1
         run: >-
-          target/release/felrax build desktop --release --full
+          target/release/felrax build desktop --release
           --target x86_64-pc-windows-msvc
 
       - name: Save cargo-xwin cache
@@ -434,9 +434,63 @@ jobs:
           git -C artifact-repo commit -m "Publish Felrax Android SDK ${version}"
           git -C artifact-repo push origin HEAD:main
 
-  publish-crates:
-    name: Publish Rust SDK crates
+  publish-desktop-binaries:
+    name: Publish desktop SDK binaries publicly
     needs: build-sdk
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'tag' &&
+      inputs.publish_crates == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out Felrax release
+        uses: actions/checkout@v7
+
+      - name: Check publication credential
+        env:
+          ARTIFACTS_TOKEN: ${{ secrets.FELRAX_ARTIFACTS_TOKEN }}
+        run: |
+          if [[ -z "${ARTIFACTS_TOKEN}" ]]; then
+            echo "FELRAX_ARTIFACTS_TOKEN must have Contents read/write access to Somepub/felrax-desktop-sdk-binaries" >&2
+            exit 1
+          fi
+
+      - name: Download SDK build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-sdk-${{ needs.build-sdk.outputs.version }}
+          path: downloaded-sdk
+
+      - name: Package desktop SDK binaries
+        shell: bash
+        run: |
+          version="${{ needs.build-sdk.outputs.version }}"
+          mkdir -p extracted-sdk
+          tar -xzf "downloaded-sdk/felrax-sdk-${version}.tar.gz" -C extracted-sdk
+          python3 scripts/ci/package-desktop-binaries.py \
+            --desktop-root "extracted-sdk/${version}/desktop" \
+            --version "${version}" \
+            --output release-assets
+
+      - name: Publish public GitHub release assets
+        env:
+          GH_TOKEN: ${{ secrets.FELRAX_ARTIFACTS_TOKEN }}
+        shell: bash
+        run: |
+          version="${{ needs.build-sdk.outputs.version }}"
+          gh release create "v${version}" release-assets/*.zip \
+            --repo Somepub/felrax-desktop-sdk-binaries \
+            --title "Felrax Desktop SDK ${version}" \
+            --notes "Prebuilt Felrax Desktop SDK binaries for the Tauri plugin. These archives contain native binaries and the C ABI header; source remains in the private Felrax repository." \
+            --prerelease
+
+  publish-crates:
+    name: Publish Tauri plugin crate
+    needs: [build-sdk, publish-desktop-binaries]
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref_type == 'tag' &&
@@ -451,20 +505,6 @@ jobs:
     steps:
       - name: Check out Felrax
         uses: actions/checkout@v7
-
-      - name: Read pinned Galileo revision
-        id: galileo-revision
-        shell: bash
-        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
-
-      - name: Check out Galileo
-        uses: actions/checkout@v7
-        with:
-          repository: Somepub/galileo
-          ref: ${{ steps.galileo-revision.outputs.sha }}
-          path: galileo
-          submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Install Rust
         shell: bash
@@ -495,6 +535,7 @@ jobs:
             echo "CARGO_REGISTRY_TOKEN is required for crate publishing" >&2
             exit 1
           fi
+          cargo test --locked --package felrax-tauri-plugin --no-run
 
           wait_for_index() {
             local package="$1"
@@ -519,10 +560,5 @@ jobs:
             wait_for_index "${package}"
           }
 
-          # Each package below is a registry dependency of the next package.
-          publish_once felrax-network-engine
-          publish_once felrax-network-plugin
-          publish_once felrax-core
-          publish_once felrax-egui
-          publish_once felrax-desktop-sdk
+          # The Tauri plugin links against the separately distributed native SDK.
           publish_once felrax-tauri-plugin

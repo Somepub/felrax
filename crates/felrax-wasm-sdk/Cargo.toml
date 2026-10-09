@@ -19,8 +19,8 @@ eframe = { workspace = true }
 
 felrax-core = { workspace = true }
 felrax-egui = { workspace = true }
-felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta1" }
-felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-beta1" }
+felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta2" }
+felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-beta2" }
 
 log = { workspace = true }
 prost = { workspace = true }
