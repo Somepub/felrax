@@ -2,8 +2,6 @@ mod egui_plugin;
 mod ffi;
 mod transport;
 
-extern crate felrax_desktop_sdk;
-
 use crate::egui_plugin::{AppHandleExt as EguiAppHandleExt, Builder as EguiBuilder};
 use anyhow::{Result, anyhow, bail};
 use std::{
@@ -24,7 +22,32 @@ pub use transport::{IngressSource, Transport, TransportContext, TransportError, 
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;
-pub use felrax_desktop_sdk::GroupProtocol;
+/// Group-protocol selector passed across the native SDK ABI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupProtocol {
+    Mls,
+    StaticGroupKey,
+    TransportOnly,
+}
+
+impl GroupProtocol {
+    const fn code(self) -> u32 {
+        match self {
+            Self::Mls => 0,
+            Self::StaticGroupKey => 1,
+            Self::TransportOnly => 2,
+        }
+    }
+
+    pub const fn is_available(self) -> bool {
+        match self {
+            Self::Mls => cfg!(feature = "mls"),
+            Self::StaticGroupKey => true,
+            Self::TransportOnly => cfg!(feature = "transport-only"),
+        }
+    }
+}
 
 enum TransportSelection {
     Rest(String),
