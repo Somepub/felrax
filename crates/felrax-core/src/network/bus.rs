@@ -389,9 +389,7 @@ impl NetworkBus {
         }
 
         match env.body.as_ref() {
-            Some(envelope::Body::Mls(_))
-            | Some(envelope::Body::StaticGroup(_))
-            | Some(envelope::Body::Transport(_)) => {}
+            Some(envelope::Body::StaticGroup(_)) | Some(envelope::Body::Transport(_)) => {}
             Some(envelope::Body::Ack(ack)) => {
                 self.inner.monitor.mark_acknowledged(&ack.uid, ack.ok);
                 return self.encode_ack(&env.transport_uid, true);
@@ -1066,7 +1064,6 @@ fn notify_failed(tracking: Option<(PublishObserver, GroupId)>, reason: String) {
 fn body_kind(env: &Envelope) -> &'static str {
     match env.body.as_ref() {
         Some(envelope::Body::Ack(_)) => "ack",
-        Some(envelope::Body::Mls(_)) => "mls",
         Some(envelope::Body::ReplayStatus(_)) => "replay_status",
         Some(envelope::Body::Discovery(_)) => "discovery",
         Some(envelope::Body::StaticGroup(_)) => "static_group",
@@ -1086,20 +1083,19 @@ fn queue_error_name<T>(error: &TrySendError<T>) -> &'static str {
 mod tests {
     use super::*;
     use crate::{
-        felrax_discovery::{DiscoveryPacket, KeyPackageRequest, discovery_packet},
-        felrax_message::{DiscoveryPayload, MlsMessageKind, MlsPayload, Version},
+        felrax_discovery::{DiscoveryPacket, GroupPresence, discovery_packet},
+        felrax_message::{DiscoveryPayload, StaticGroupPayload, Version},
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn mls(uid: &str, marker: u8) -> Envelope {
+    fn group_message(uid: &str, marker: u8) -> Envelope {
         Envelope {
             version: Version::Version1 as i32,
             transport_uid: uid.as_bytes().to_vec(),
             group_id: encode_group_id(42),
-            body: Some(envelope::Body::Mls(MlsPayload {
-                kind: MlsMessageKind::MlsApplication as i32,
-                epoch: 1,
-                message: vec![marker],
+            body: Some(envelope::Body::StaticGroup(StaticGroupPayload {
+                ciphertext: vec![marker],
+                ..Default::default()
             })),
         }
     }
@@ -1107,9 +1103,7 @@ mod tests {
     fn discovery(uid: &str) -> Envelope {
         let packet = DiscoveryPacket {
             version: 1,
-            body: Some(discovery_packet::Body::KeyPackageRequest(
-                KeyPackageRequest::default(),
-            )),
+            body: Some(discovery_packet::Body::Presence(GroupPresence::default())),
         };
         Envelope {
             version: Version::Version1 as i32,
@@ -1122,9 +1116,9 @@ mod tests {
     }
 
     #[test]
-    fn mls_plugin_envelope_reaches_inbound_queue() {
+    fn group_envelope_reaches_inbound_queue() {
         let bus = NetworkBus::new();
-        let envelope = mls("mls-test", 3);
+        let envelope = group_message("group-test", 3);
         let ack = Envelope::decode(
             bus.receive_bytes(&envelope.encode_to_vec(), NetworkIngressSource::Stream)
                 .as_slice(),
@@ -1146,7 +1140,7 @@ mod tests {
             wake_counter.fetch_add(1, Ordering::Relaxed);
         });
 
-        let historical = mls("history", 1);
+        let historical = group_message("history", 1);
         let control = discovery("discovery");
         bus.receive_bytes(&historical.encode_to_vec(), NetworkIngressSource::History);
         let wakes_before_discovery = wakes.load(Ordering::Relaxed);
@@ -1168,7 +1162,10 @@ mod tests {
     #[test]
     fn publish_waits_for_transport_and_drains_on_registration() {
         let bus = NetworkBus::new();
-        assert_eq!(bus.send_envelope(mls("one", 1)), PublishDisposition::Queued);
+        assert_eq!(
+            bus.send_envelope(group_message("one", 1)),
+            PublishDisposition::Queued
+        );
         assert_eq!(bus.transport_status().pending_envelopes, 1);
         let transport = bus.register_transport(7);
         assert!(transport.try_recv().is_ok());
@@ -1187,7 +1184,7 @@ mod tests {
         let (updates_tx, updates_rx) = crossbeam_channel::unbounded();
         let observer = PublishObserver::new("operation-1", "object-1", updates_tx);
         assert_eq!(
-            bus.send_envelope_tracked(mls("one", 1), Some((observer, 42))),
+            bus.send_envelope_tracked(group_message("one", 1), Some((observer, 42))),
             PublishDisposition::Queued
         );
         assert_eq!(
@@ -1214,11 +1211,11 @@ mod tests {
             state_tombstone: false,
         };
         assert_eq!(
-            bus.send_envelope_with_policy(mls("one", 1), None, policy.clone()),
+            bus.send_envelope_with_policy(group_message("one", 1), None, policy.clone()),
             PublishDisposition::Queued
         );
         assert_eq!(
-            bus.send_envelope_with_policy(mls("two", 2), None, policy),
+            bus.send_envelope_with_policy(group_message("two", 2), None, policy),
             PublishDisposition::Coalesced
         );
         assert_eq!(bus.transport_status().pending_envelopes, 1);
@@ -1231,7 +1228,7 @@ mod tests {
             state_tombstone: false,
         };
         assert_eq!(
-            bus.send_envelope_with_policy(mls("old", 3), None, expired),
+            bus.send_envelope_with_policy(group_message("old", 3), None, expired),
             PublishDisposition::Failed
         );
         assert_eq!(bus.transport_status().pending_envelopes, 1);
@@ -1250,7 +1247,11 @@ mod tests {
             state_tombstone: false,
         };
         assert_eq!(
-            bus.send_envelope_with_policy(mls("expired", 1), Some((observer, 42)), expired,),
+            bus.send_envelope_with_policy(
+                group_message("expired", 1),
+                Some((observer, 42)),
+                expired,
+            ),
             PublishDisposition::Failed
         );
         assert_eq!(
@@ -1268,12 +1269,12 @@ mod tests {
         let transport = bus.register_transport(12);
         for marker in 0..TRANSPORT_CAPACITY {
             assert!(matches!(
-                bus.send_envelope(mls(&format!("fill-{marker}"), marker as u8)),
+                bus.send_envelope(group_message(&format!("fill-{marker}"), marker as u8)),
                 PublishDisposition::Delivered { .. }
             ));
         }
         assert_eq!(
-            bus.send_envelope_tracked(mls("retry", 255), Some((observer, 42))),
+            bus.send_envelope_tracked(group_message("retry", 255), Some((observer, 42))),
             PublishDisposition::Queued
         );
         assert!(matches!(

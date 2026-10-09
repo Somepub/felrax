@@ -22,7 +22,7 @@ enum GroupMemberStatus {
 
 enum GroupProtocol {
   GROUP_PROTOCOL_UNSPECIFIED = 0;
-  GROUP_PROTOCOL_MLS = 1;
+  reserved 1;
   GROUP_PROTOCOL_STATIC_GROUP_KEY = 2;
   GROUP_PROTOCOL_TRANSPORT_ONLY = 3;
 }

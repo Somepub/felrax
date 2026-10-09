@@ -1,8 +1,8 @@
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{
-        ApplicationContent, Command, Dot, Envelope, MlsMessageKind, Pli, PliUpdate, Point,
-        StoredEnvelope, UpdatePli, command::Cmd, envelope::Body, feature,
+        ApplicationContent, Command, Dot, Envelope, Pli, PliUpdate, Point, StoredEnvelope,
+        TransportPayload, UpdatePli, command::Cmd, envelope::Body, feature,
     },
     group::GroupId,
     map::{LocalMapStore, MapObjectInfo, MapObjectInfoStore, MapObjectPayload},
@@ -149,11 +149,9 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                     };
                     dispatcher.dispatch(DispatcherEvent::GroupApplication(
                         DecodedGroupApplication {
-                            envelope: EnvelopeBuilder::mls(
+                            envelope: EnvelopeBuilder::transport(
                                 group_id,
-                                MlsMessageKind::MlsApplication,
-                                0,
-                                Vec::new(),
+                                TransportPayload::default(),
                             ),
                             group_id,
                             group_name: "Stress test".to_owned(),
@@ -413,10 +411,10 @@ fn history_scenario(count: usize, seed: u64) -> StressScenarioReport {
             continue;
         };
         if let Some(Envelope {
-            body: Some(Body::Mls(payload)),
+            body: Some(Body::Transport(payload)),
             ..
         }) = decoded_item.envelope
-            && let Ok(content) = ApplicationContent::decode(payload.message.as_slice())
+            && let Ok(content) = ApplicationContent::decode(payload.payload.as_slice())
         {
             decoded += 1;
             transient.insert((group, "pli:self".to_owned()), content.encode_to_vec());
@@ -599,7 +597,7 @@ fn invariant_checks(seed: u64) -> Vec<StressCheckReport> {
     let remove_ok = objects.remove(&feature_id).is_some() && objects.get(&feature_id).is_none();
     let (envelope, _) = synthetic_envelope(7, 1);
     let pli_ok = match envelope.body {
-        Some(Body::Mls(payload)) => ApplicationContent::decode(payload.message.as_slice())
+        Some(Body::Transport(payload)) => ApplicationContent::decode(payload.payload.as_slice())
             .ok()
             .and_then(|content| content.command)
             .and_then(|command| command.cmd)
@@ -644,11 +642,12 @@ fn synthetic_envelope(sequence: u64, group: GroupId) -> (Envelope, Vec<u8>) {
             })),
         }),
     };
-    let envelope = EnvelopeBuilder::mls(
+    let envelope = EnvelopeBuilder::transport(
         group,
-        MlsMessageKind::MlsApplication,
-        1,
-        content.encode_to_vec(),
+        TransportPayload {
+            payload: content.encode_to_vec(),
+            ..Default::default()
+        },
     );
     let encoded = envelope.encode_to_vec();
     (envelope, encoded)

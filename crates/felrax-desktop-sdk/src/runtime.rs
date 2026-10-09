@@ -28,16 +28,14 @@ static POWER_SYSTEM: std::sync::OnceLock<Mutex<System>> = std::sync::OnceLock::n
 
 fn protocol_from_code(code: u32) -> Result<GroupProtocol, String> {
     match code {
-        0 => Ok(GroupProtocol::Mls),
-        1 => Ok(GroupProtocol::StaticGroupKey),
-        2 => Ok(GroupProtocol::TransportOnly),
+        2 => Ok(GroupProtocol::StaticGroupKey),
+        3 => Ok(GroupProtocol::TransportOnly),
         _ => Err(format!("unsupported group protocol code {code}")),
     }
 }
 
 fn protocol_storage_namespace(protocol: GroupProtocol) -> &'static str {
     match protocol {
-        GroupProtocol::Mls => "mls",
         GroupProtocol::StaticGroupKey => "static-group-key",
         GroupProtocol::TransportOnly => "transport-only",
     }
@@ -73,13 +71,10 @@ impl DesktopRuntime {
         if !config.default_protocol.is_available() {
             return Err("selected Felrax group protocol is not compiled in".to_owned());
         }
-        let data_dir = match config.default_protocol {
-            protocol if protocol != GroupProtocol::Mls => config
-                .data_dir
-                .join("protocols")
-                .join(protocol_storage_namespace(protocol)),
-            _ => config.data_dir.clone(),
-        };
+        let data_dir = config
+            .data_dir
+            .join("protocols")
+            .join(protocol_storage_namespace(config.default_protocol));
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         PluginManager::init()?;
         let platform = init_platform(

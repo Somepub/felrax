@@ -3,8 +3,8 @@ use crate::{
     envelope::random_message_id,
     felrax_discovery::{
         DeviceAnnouncement, DiscoveryPacket, GroupInvite, GroupMemberSnapshot,
-        GroupPresence as WireGroupPresence, InviteDecision, KeyPackageRequest, KeyPackageResponse,
-        StaticGroupKeyPackage, discovery_packet,
+        GroupPresence as WireGroupPresence, InviteDecision, StaticGroupKeyPackage,
+        discovery_packet,
     },
     felrax_message::{
         DiscoveryPayload, Envelope, GroupMemberRole, GroupMemberStatus,
@@ -28,13 +28,11 @@ use std::{
 };
 
 mod invites;
-mod key_package;
 mod models;
 mod presence;
 mod registry;
 mod service;
 pub use invites::*;
-pub use key_package::*;
 pub use presence::*;
 pub use service::{DiscoveryService, DiscoveryServiceHandle};
 use service::{ResolvedInvite, active_service};
@@ -42,8 +40,6 @@ use service::{ResolvedInvite, active_service};
 #[cfg(test)]
 mod tests;
 
-const KEY_PACKAGE_REQUEST_TTL_SECONDS: u64 = 60;
-const KEY_PACKAGE_RETRY_DELAYS_SECONDS: [u64; 5] = [1, 3, 7, 15, 30];
 const INVITE_DECISION_TTL_SECONDS: u64 = 60;
 const OUTBOUND_INVITE_TTL_SECONDS: u64 = 600;
 const INVITE_CLOCK_SKEW_SECONDS: u64 = 300;

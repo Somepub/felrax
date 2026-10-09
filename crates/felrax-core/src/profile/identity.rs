@@ -1,4 +1,3 @@
-use crate::group::mls::MlsStorageData;
 use ed25519_dalek::{Signer as _, SigningKey};
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
@@ -14,9 +13,6 @@ pub struct Identity {
     pub(crate) encryption_secret: [u8; 32],
     #[serde(default = "initial_sequence_reservation")]
     pub(crate) sequence_reservation: u64,
-    #[serde(default)]
-    #[zeroize(skip)]
-    pub(crate) mls_storage: MlsStorageData,
 }
 
 impl Identity {
@@ -34,7 +30,6 @@ impl Identity {
             signing_secret,
             encryption_secret: generate_encryption_secret(),
             sequence_reservation: initial_sequence_reservation(),
-            mls_storage: Default::default(),
         }
     }
 
@@ -56,21 +51,8 @@ impl Identity {
         true
     }
 
-    #[cfg(feature = "mls")]
-    pub(crate) fn owns_public_key(&self, public_key: &[u8; 32]) -> bool {
-        self.signing_key().verifying_key().to_bytes() == *public_key
-    }
-
     pub fn device_id(&self) -> &str {
         &self.uid
-    }
-
-    pub fn mls_storage_group_count(&self) -> usize {
-        self.mls_storage.group_state_count()
-    }
-
-    pub fn mls_storage_epoch_count(&self) -> usize {
-        self.mls_storage.epoch_blob_count()
     }
 
     pub fn signing_public_key(&self) -> [u8; 32] {

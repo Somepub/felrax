@@ -577,18 +577,6 @@ fn discovery_state_metadata(packet: &DiscoveryPacket) -> Option<StateMetadata> {
             value.observed_at,
             value.expires_at,
         ),
-        discovery_packet::Body::KeyPackageRequest(value) => (
-            b"key-package-request".as_slice(),
-            value.request_id.as_slice(),
-            value.expires_at,
-            value.expires_at,
-        ),
-        discovery_packet::Body::KeyPackageResponse(value) => (
-            b"key-package-response".as_slice(),
-            value.request_id.as_slice(),
-            value.expires_at,
-            value.expires_at,
-        ),
         discovery_packet::Body::Invite(value) => (
             b"invite".as_slice(),
             value.invite_id.as_slice(),

@@ -313,19 +313,13 @@ impl ProfileStore {
 
     pub fn save(&self) {
         let _save_guard = self.save_lock.lock();
-        let (json, group_count, epoch_count) = {
+        let json = {
             let profile = self.profile.read();
             let Ok(json) = serde_json::to_string(&*profile) else {
                 return;
             };
-            (
-                json,
-                profile.identity.mls_storage_group_count(),
-                profile.identity.mls_storage_epoch_count(),
-            )
+            json
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = (group_count, epoch_count);
         #[cfg(not(target_arch = "wasm32"))]
         let json = Zeroizing::new(json);
 

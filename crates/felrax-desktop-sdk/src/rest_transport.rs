@@ -547,7 +547,6 @@ impl DesktopTransport for RestTransport {
 
 fn envelope_kind(envelope: &Envelope) -> &'static str {
     match envelope.body.as_ref() {
-        Some(Body::Mls(_)) => "mls",
         Some(Body::Discovery(_)) => "discovery",
         Some(Body::ReplayStatus(_)) => "replay-status",
         Some(Body::Ack(_)) => "ack",
@@ -583,8 +582,6 @@ fn is_live_history_envelope(envelope: &Envelope) -> bool {
     let expires_at = match packet.body {
         Some(discovery_packet::Body::Announcement(value)) => value.expires_at,
         Some(discovery_packet::Body::Presence(value)) => value.expires_at,
-        Some(discovery_packet::Body::KeyPackageRequest(value)) => value.expires_at,
-        Some(discovery_packet::Body::KeyPackageResponse(value)) => value.expires_at,
         Some(discovery_packet::Body::Invite(value)) => value.expires_at,
         Some(discovery_packet::Body::InviteDecision(value)) => value.expires_at,
         None => return false,
@@ -639,15 +636,6 @@ fn discovery_snapshot_keys(envelope: &Envelope) -> Vec<String> {
             .iter()
             .map(|group_id| format!("presence:{}:{}", hex_id(group_id), hex_id(&value.member_id)))
             .collect(),
-        Some(discovery_packet::Body::KeyPackageRequest(value)) => {
-            vec![format!("key-package-request:{}", hex_id(&value.request_id))]
-        }
-        Some(discovery_packet::Body::KeyPackageResponse(value)) => {
-            vec![format!(
-                "key-package-response:{}",
-                hex_id(&value.request_id)
-            )]
-        }
         Some(discovery_packet::Body::Invite(value)) => {
             vec![format!("invite:{}", hex_id(&value.invite_id))]
         }

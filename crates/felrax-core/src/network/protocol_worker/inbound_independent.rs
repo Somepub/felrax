@@ -29,6 +29,13 @@ impl GroupMessageProcessor {
                 .receive_group(group_id)
                 .ok_or_else(|| anyhow::anyhow!("unknown or disabled group"))?;
             let group_name = group.name.clone();
+            anyhow::ensure!(
+                group
+                    .members
+                    .get(profile.identity.device_id())
+                    .is_some_and(|member| member.status == MemberStatus::Active),
+                "local device is not an active group member"
+            );
             let sender_device_id = match envelope.body.as_ref() {
                 Some(Body::StaticGroup(payload)) => payload.sender_device_id.clone(),
                 Some(Body::Transport(payload)) => payload.sender_device_id.clone(),
@@ -93,7 +100,6 @@ impl GroupMessageProcessor {
                     match protocol {
                         InboundProtocol::StaticGroupKey => "static-group-key-processing-failed",
                         InboundProtocol::TransportOnly => "transport-only-processing-failed",
-                        InboundProtocol::Mls(_) => "invalid-independent-protocol",
                     },
                 );
                 log::debug!(

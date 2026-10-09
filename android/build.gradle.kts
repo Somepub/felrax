@@ -156,7 +156,7 @@ subprojects {
 
 allprojects {
     group = "ee.felrax"
-    version = "0.1.0-beta2"
+    version = "0.1.0-beta4"
 }
 
 tasks.register("publishAndroidPluginSdk") {

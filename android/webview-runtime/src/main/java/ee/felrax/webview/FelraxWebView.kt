@@ -264,13 +264,9 @@ class FelraxWebView @JvmOverloads constructor(
     }
 
     private fun replayCacheFile(protocol: FelraxGroupProtocol): java.io.File =
-        if (protocol == FelraxGroupProtocol.MLS) {
-            context.filesDir.resolve("rest-replay.pb")
-        } else {
-            context.filesDir.resolve("protocols")
-                .resolve(protocol.storageNamespace)
-                .resolve("rest-replay.pb")
-        }
+        context.filesDir.resolve("protocols")
+            .resolve(protocol.storageNamespace)
+            .resolve("rest-replay.pb")
 
     fun pause() {
         webView.onPause()

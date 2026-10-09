@@ -347,10 +347,6 @@ class FelraxRestTransport(
             FelraxDiscovery.DiscoveryPacket.BodyCase.PRESENCE -> packet.presence.groupIdsList.map {
                 "presence:${hexId(it.toByteArray())}:${hexId(packet.presence.memberId.toByteArray())}"
             }
-            FelraxDiscovery.DiscoveryPacket.BodyCase.KEY_PACKAGE_REQUEST ->
-                listOf("key-package-request:${hexId(packet.keyPackageRequest.requestId.toByteArray())}")
-            FelraxDiscovery.DiscoveryPacket.BodyCase.KEY_PACKAGE_RESPONSE ->
-                listOf("key-package-response:${hexId(packet.keyPackageResponse.requestId.toByteArray())}")
             FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE ->
                 listOf("invite:${hexId(packet.invite.inviteId.toByteArray())}")
             FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE_DECISION -> listOf(
@@ -444,10 +440,6 @@ class FelraxRestTransport(
         val expiresAt = when (packet.bodyCase) {
             FelraxDiscovery.DiscoveryPacket.BodyCase.ANNOUNCEMENT -> packet.announcement.expiresAt
             FelraxDiscovery.DiscoveryPacket.BodyCase.PRESENCE -> packet.presence.expiresAt
-            FelraxDiscovery.DiscoveryPacket.BodyCase.KEY_PACKAGE_REQUEST ->
-                packet.keyPackageRequest.expiresAt
-            FelraxDiscovery.DiscoveryPacket.BodyCase.KEY_PACKAGE_RESPONSE ->
-                packet.keyPackageResponse.expiresAt
             FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE -> packet.invite.expiresAt
             FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE_DECISION ->
                 packet.inviteDecision.expiresAt

@@ -25,7 +25,10 @@ use felrax_core::group::{
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
-use felrax_core::{dispatcher::DispatcherHandle, map::MapStateHandle};
+use felrax_core::{
+    dispatcher::{DispatcherEvent, DispatcherHandle},
+    map::MapStateHandle,
+};
 use members::*;
 use std::{cell::Cell, collections::BTreeSet};
 
@@ -215,35 +218,24 @@ impl GroupsPanel {
                             drop(profile);
                             return;
                         }
-                        match felrax_core::group::mls::prepare_remove_member(
-                            stored_identity,
-                            group.id,
-                            &device_id,
-                        ) {
-                            Ok(bundle) => {
-                                match felrax_core::group::mls::apply_pending_commit(
-                                    stored_identity,
-                                    group.id,
-                                ) {
-                                    Ok(state) => {
-                                        group.key_epoch = state.epoch;
-                                        let _ = group.remove_member(&local_device_id, &device_id);
-                                        profile_changed = true;
-                                        felrax_core::network::publish(
-                                            felrax_core::envelope::EnvelopeBuilder::mls(
-                                                group.id,
-                                                felrax_core::felrax_message::MlsMessageKind::MlsCommit,
-                                                bundle.epoch,
-                                                bundle.commit,
-                                            ),
-                                        );
-                                    }
-                                    Err(error) => log::warn!(
-                                        "Unable to apply local MLS member removal: {error}"
-                                    ),
-                                }
+                        let pending_invite = group
+                            .members
+                            .get(&device_id)
+                            .filter(|member| {
+                                member.status == felrax_core::group::MemberStatus::Pending
+                            })
+                            .and_then(|member| member.invite_id.clone());
+                        if pending_invite.is_some() {
+                            group.members.remove(&device_id);
+                            if let Some(invite_id) = pending_invite {
+                                felrax_core::group::discovery::complete_outbound_invite(&invite_id);
                             }
-                            Err(error) => log::warn!("Unable to remove MLS group member: {error}"),
+                            profile_changed = true;
+                        } else {
+                            match group.remove_member(&local_device_id, &device_id) {
+                                Ok(()) => profile_changed = true,
+                                Err(error) => self.join_error = Some(error.to_string()),
+                            }
                         }
                     }
                     MemberViewAction::RetryInvite(device_id) => {
@@ -283,6 +275,9 @@ impl GroupsPanel {
                                         "Invite expired; remove the pending member before inviting again",
                                     ));
                                 }
+                                felrax_core::group::discovery::OutboundInviteRetry::Failed => {
+                                    toasts.add(Toast::error("Invite could not be sent; try again"));
+                                }
                             }
                         }
                     }
@@ -305,16 +300,10 @@ impl GroupsPanel {
                     }
                     MemberViewAction::None => {}
                 }
+                let changed_group_id = group.id;
                 drop(profile);
-                if let Some((device, invite_group_id, invite_protocol)) = pending_invite {
-                    if invite_protocol == GroupProtocol::Mls {
-                        felrax_core::group::discovery::begin_key_package_request(
-                            &identity,
-                            device.clone(),
-                            invite_group_id,
-                            felrax_core::time::now_ts().seconds.max(0) as u64,
-                        );
-                    } else if let Err(error) = felrax_core::group::discovery::begin_static_invite(
+                if let Some((device, invite_group_id, _invite_protocol)) = pending_invite {
+                    if let Err(error) = felrax_core::group::discovery::begin_static_invite(
                         &self.profile_store,
                         device.clone(),
                         invite_group_id,
@@ -328,7 +317,15 @@ impl GroupsPanel {
                     )));
                 }
                 if profile_changed {
+                    if let Err(error) = felrax_core::group::discovery::publish_group_roster(
+                        &self.profile_store,
+                        changed_group_id,
+                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                    ) {
+                        log::warn!("Unable to publish group roster after member change: {error}");
+                    }
                     finish_group_changes(&self.profile_store, hosted_groups_before);
+                    self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
                 }
                 return;
             }
@@ -395,8 +392,7 @@ impl GroupsPanel {
                                 self.tab = GroupTab::List;
                             }
                             Err(error) => {
-                                self.join_error =
-                                    Some(format!("Unable to join MLS group: {error}"));
+                                self.join_error = Some(format!("Unable to join group: {error}"));
                             }
                         }
                         return;
@@ -572,50 +568,32 @@ impl GroupsPanel {
                     }
                 };
 
-                if protocol == GroupProtocol::Mls {
-                    for device in selected_devices {
-                        felrax_core::group::discovery::begin_key_package_request(
-                            stored_identity,
-                            device,
-                            group_id,
-                            felrax_core::time::now_ts().seconds.max(0) as u64,
-                        );
+                drop(profile);
+                for device in selected_devices {
+                    if let Err(error) = felrax_core::group::discovery::begin_static_invite(
+                        &self.profile_store,
+                        device,
+                        group_id,
+                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                    ) {
+                        self.join_error = Some(format!("Unable to invite member: {error}"));
                     }
-                } else {
-                    drop(profile);
-                    for device in selected_devices {
-                        if let Err(error) = felrax_core::group::discovery::begin_static_invite(
-                            &self.profile_store,
-                            device,
-                            group_id,
-                            felrax_core::time::now_ts().seconds.max(0) as u64,
-                        ) {
-                            self.join_error = Some(format!("Unable to invite member: {error}"));
-                        }
-                    }
-                    new_name.clear();
-                    self.new_group_member_ids.clear();
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(new_name_id, new_name));
-                    self.tab = GroupTab::List;
-                    self.member_group_id = Some(group_id);
-                    finish_group_changes(&self.profile_store, hosted_groups_before);
-                    return;
                 }
-
                 new_name.clear();
                 self.new_group_member_ids.clear();
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(new_name_id, new_name));
-
                 self.tab = GroupTab::List;
                 self.member_group_id = Some(group_id);
-                changed = true;
+                finish_group_changes(&self.profile_store, hosted_groups_before);
+                self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
+                return;
             }
 
             if changed {
                 drop(profile);
                 finish_group_changes(&self.profile_store, hosted_groups_before);
+                self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
             }
             return;
         }

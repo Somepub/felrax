@@ -2,11 +2,10 @@ use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
-        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
-        MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
-        StaticGroupPayload, StreamAnnounce, Style, TrackHistoryBatch, TransportPayload,
-        UpdateFeature, UpdatePli, UpdateStream, Version, WebRtcSignal, command::Cmd,
-        compact_feature, envelope::Body,
+        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MoveFeature, PliUpdate,
+        Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage, StaticGroupPayload,
+        StreamAnnounce, Style, TrackHistoryBatch, TransportPayload, UpdateFeature, UpdatePli,
+        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
         feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
@@ -19,19 +18,6 @@ use crate::{
 pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
-    pub fn mls(group: GroupId, kind: MlsMessageKind, epoch: u64, message: Vec<u8>) -> Envelope {
-        Envelope {
-            version: Version::Version1.into(),
-            transport_uid: random_message_id(),
-            group_id: encode_group_id(group),
-            body: Some(Body::Mls(MlsPayload {
-                kind: kind.into(),
-                epoch,
-                message,
-            })),
-        }
-    }
-
     pub fn static_group(group: GroupId, payload: StaticGroupPayload) -> Envelope {
         Envelope {
             version: Version::Version1.into(),
@@ -397,8 +383,13 @@ mod tests {
     #[test]
     fn application_envelope_keeps_its_group_routing_id() {
         let group_id = 0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00;
-        let envelope =
-            EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 3, vec![1, 2, 3]);
+        let envelope = EnvelopeBuilder::static_group(
+            group_id,
+            StaticGroupPayload {
+                ciphertext: vec![1, 2, 3],
+                ..Default::default()
+            },
+        );
 
         assert_eq!(envelope.group_id, encode_group_id(group_id));
     }

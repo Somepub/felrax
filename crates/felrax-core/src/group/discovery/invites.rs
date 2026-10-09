@@ -95,7 +95,7 @@ pub fn outbound_invite_retry_at(invite_id: &str, now: u64) -> Option<u64> {
 }
 
 pub fn retry_outbound_invite(invite_id: &str, now: u64) -> OutboundInviteRetry {
-    let (packet, retry_at) = {
+    let packet = {
         let Some(service) = active_service() else {
             return OutboundInviteRetry::Missing;
         };
@@ -116,19 +116,24 @@ pub fn retry_outbound_invite(invite_id: &str, now: u64) -> OutboundInviteRetry {
         let Some(packet) = invite.request.to_proto() else {
             return OutboundInviteRetry::Missing;
         };
-        invite.manual_retry_at = now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS);
-        (packet, invite.manual_retry_at)
+        packet
     };
 
     if publish_packet(discovery_packet::Body::Invite(packet)) {
+        let retry_at = now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS);
+        if let Some(service) = active_service() {
+            if let Some(invite) = service.state.lock().outbound_invites.get_mut(invite_id) {
+                invite.manual_retry_at = retry_at;
+            }
+        }
         log::info!(
-            "Resent MLS invite invite={} retry_after={}s",
+            "Resent invite invite={} retry_after={}s",
             short_binary_id(invite_id.as_bytes()),
             retry_at.saturating_sub(now)
         );
         OutboundInviteRetry::Sent
     } else {
-        OutboundInviteRetry::Waiting { retry_at }
+        OutboundInviteRetry::Failed
     }
 }
 
@@ -138,17 +143,11 @@ pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
     };
     let now = time::now_ts().seconds.max(0) as u64;
     let state = service.state.lock();
-    let awaiting_key_package = state.pending_key_packages.values().any(|request| {
-        request.request.expires_at >= now
-            && request.group_id == group_id
-            && request.device.discovery_id == discovery_id
-    });
-    awaiting_key_package
-        || state.outbound_invites.values().any(|invite| {
-            invite.manual_retry_at > now
-                && invite.request.group_id == group_id
-                && invite.request.discovery_id == discovery_id
-        })
+    state.outbound_invites.values().any(|invite| {
+        invite.manual_retry_at > now
+            && invite.request.group_id == group_id
+            && invite.request.discovery_id == discovery_id
+    })
 }
 
 #[derive(Default)]
@@ -173,11 +172,6 @@ pub fn invite_workflow_snapshot(group_id: GroupId, now: u64) -> InviteWorkflowSn
     };
     let state = service.state.lock();
     let mut pending_discovery_ids = std::collections::HashSet::new();
-    for request in state.pending_key_packages.values() {
-        if request.request.expires_at >= now && request.group_id == group_id {
-            pending_discovery_ids.insert(request.device.discovery_id.clone());
-        }
-    }
     let mut retry_at = std::collections::HashMap::new();
     for (invite_id, invite) in &state.outbound_invites {
         if invite.manual_retry_at > now && invite.request.group_id == group_id {
@@ -251,6 +245,151 @@ pub fn start_outbound_invite(request: NearbyInviteRequest) {
             group::display_group_id(request.group_id)
         );
     }
+}
+
+pub fn begin_static_invite(
+    profile_store: &ProfileStoreHandle,
+    device: NearbyDevice,
+    group_id: GroupId,
+    now: u64,
+) -> anyhow::Result<()> {
+    let request = profile_store.edit(|profile| {
+        let identity = profile.identity.clone();
+        let group = profile
+            .groups
+            .entries
+            .values_mut()
+            .find(|group| group.id == group_id)
+            .ok_or_else(|| anyhow::anyhow!("group not found"))?;
+        anyhow::ensure!(
+            group
+                .members
+                .get(identity.device_id())
+                .is_some_and(|member| {
+                    member.role.can_manage_members() && member.status == MemberStatus::Active
+                }),
+            "not authorized to invite"
+        );
+        let invite_id = uuid::Uuid::new_v4().to_string();
+        let member = GroupMember {
+            device_id: device.device_id.clone(),
+            display_name: device.display_name.clone(),
+            signing_public_key: device.signing_public_key,
+            encryption_public_key: device.encryption_public_key,
+            role: MemberRole::Member,
+            status: MemberStatus::Pending,
+            joined_at: now,
+            invite_id: Some(invite_id.clone()),
+            revoked_at: None,
+            last_seen: None,
+        };
+        let package = if group.protocol.requires_group_key() {
+            let key = group
+                .shared_key()
+                .ok_or_else(|| anyhow::anyhow!("static key missing"))?;
+            Some(key.wrap_for(
+                &identity,
+                group_id,
+                device.device_id.as_bytes().to_vec(),
+                &device.encryption_public_key,
+            )?)
+        } else {
+            None
+        };
+        group.add_or_update_member(member);
+        let mut request = NearbyInviteRequest {
+            request_id: invite_id.clone(),
+            invite_id,
+            discovery_id: device.discovery_id,
+            group_id,
+            welcome: Vec::new(),
+            group_name: group.name.clone(),
+            owner_device_id: group.owner_device_id.clone(),
+            members: group.members.clone(),
+            sender_device_id: String::new(),
+            sender_signing_public_key: [0; 32],
+            target_signing_public_key: device.signing_public_key,
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+            protocol: group.protocol,
+            static_key_packages: package.into_iter().map(Into::into).collect(),
+            roster_sync: false,
+            signature: Vec::new(),
+        };
+        request.sign(&identity);
+        anyhow::Ok(request)
+    })?;
+    start_outbound_invite(request);
+    if let Err(error) = publish_group_roster(profile_store, group_id, now) {
+        log::warn!(
+            "Unable to publish group roster after inviting a member group={}: {error}",
+            group::display_group_id(group_id)
+        );
+    }
+    Ok(())
+}
+
+pub fn publish_group_roster(
+    profile_store: &ProfileStoreHandle,
+    group_id: GroupId,
+    now: u64,
+) -> anyhow::Result<()> {
+    let profile = profile_store.profile();
+    let profile = profile.read();
+    let identity = profile.identity.clone();
+    let group = profile
+        .groups
+        .entries
+        .values()
+        .find(|group| group.id == group_id)
+        .ok_or_else(|| anyhow::anyhow!("group not found"))?;
+
+    let targets = group
+        .members
+        .values()
+        .filter(|member| {
+            member.status != MemberStatus::Pending && member.device_id != identity.device_id()
+        })
+        .map(|member| member.signing_public_key)
+        .collect::<Vec<_>>();
+    let snapshot = group.members.clone();
+    let group_name = group.name.clone();
+    let owner_device_id = group.owner_device_id.clone();
+    let protocol = group.protocol;
+    drop(profile);
+
+    for target_signing_public_key in targets {
+        let invite_id = uuid::Uuid::new_v4().to_string();
+        let mut request = NearbyInviteRequest {
+            request_id: invite_id.clone(),
+            invite_id,
+            discovery_id: String::new(),
+            group_id,
+            welcome: Vec::new(),
+            group_name: group_name.clone(),
+            owner_device_id: owner_device_id.clone(),
+            members: snapshot.clone(),
+            sender_device_id: String::new(),
+            sender_signing_public_key: [0; 32],
+            target_signing_public_key,
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+            protocol,
+            static_key_packages: Vec::new(),
+            roster_sync: true,
+            signature: Vec::new(),
+        };
+        request.sign(&identity);
+        let Some(packet) = request.to_proto() else {
+            anyhow::bail!("unable to encode group roster")
+        };
+        if !publish_packet(discovery_packet::Body::Invite(packet)) {
+            log::warn!(
+                "Unable to publish group roster target={} group={}",
+                short_binary_id(&target_signing_public_key),
+                group::display_group_id(group_id)
+            );
+        }
+    }
+    Ok(())
 }
 
 pub fn stage_inbound_invite(request: NearbyInviteRequest) {
@@ -356,13 +495,7 @@ pub fn accept_invite(
     );
 
     let result = profile_store.edit(|profile| -> anyhow::Result<(u64, Identity)> {
-        let state = if request.protocol.is_mls() {
-            let state = group::mls::join_group(&mut profile.identity, &request.welcome)?;
-            anyhow::ensure!(state.group_id == group_id, "MLS Welcome group ID mismatch");
-            state.epoch
-        } else {
-            1
-        };
+        let state = 1;
         let identity = profile.identity.clone();
         let local_group_id = profile.groups.add_with_id_and_protocol(
             group_id,
@@ -418,7 +551,7 @@ pub fn accept_invite(
     match result {
         Ok((epoch, identity)) => {
             log::trace!(
-                "Accepted inbound MLS invite group={} epoch={}",
+                "Accepted inbound group invite group={} epoch={}",
                 group::display_group_id(group_id),
                 epoch
             );
@@ -436,7 +569,7 @@ pub fn accept_invite(
 
         Err(error) => {
             log::warn!(
-                "Failed to accept inbound MLS invite group={}: {}",
+                "Failed to accept inbound group invite group={}: {}",
                 group::display_group_id(group_id),
                 error
             );

@@ -19,11 +19,11 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, GroupProtocol, MlsMessageKind, Pli, PliUpdate, StreamAnnounce,
-        StreamTransport, WebRtcSignal, command::Cmd,
+        GroupMemberStatus, GroupProtocol, Pli, PliUpdate, StreamAnnounce, StreamTransport,
+        WebRtcSignal, command::Cmd,
     },
     group::{
-        self, GroupId, MemberStatus, discovery, display_group_id, mls,
+        self, GroupId, MemberStatus, discovery, display_group_id,
         presence::DEFAULT_PRESENCE_TTL_SECS,
     },
     map::{
@@ -37,7 +37,6 @@ use crate::{
     network::{
         bus::{NetworkBus, PublishObserver, PublishPolicy, PublishUpdateKind},
         protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage, OutboundObjectUpdate},
-        publish,
     },
     platform::gps::{GpsLocation, GpsOrigin, LastKnownLocationStore},
     profile::{Identity, ProfileHandle, ProfileStoreHandle, uid_for_public_key},

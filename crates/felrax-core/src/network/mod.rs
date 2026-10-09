@@ -1,7 +1,7 @@
 use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Command, Envelope},
-    group::GroupId,
+    group::{GroupId, MemberStatus},
     network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
     platform::try_get_platform_context,
     profile::ProfileStoreHandle,
@@ -58,6 +58,13 @@ pub fn publish_group_command(
             .groups
             .send_group(group_id)
             .ok_or_else(|| anyhow::anyhow!("group is not enabled for sending"))?;
+        anyhow::ensure!(
+            group
+                .members
+                .get(profile.identity.device_id())
+                .is_some_and(|member| member.status == MemberStatus::Active),
+            "local device is not an active group member"
+        );
         (profile.identity.clone(), group.key_epoch, group.protocol)
     };
     let content = EnvelopeBuilder::command(&identity, group_id, 0, command);

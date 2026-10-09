@@ -78,7 +78,6 @@ enum KindFilter {
     Media,
     Group,
     Discovery,
-    Mls,
     Direct,
     Control,
 }
@@ -101,7 +100,6 @@ enum EventKind {
     Media,
     Group,
     Discovery,
-    Mls,
     Direct,
     Control,
     History,
@@ -185,7 +183,7 @@ impl NetworkMonitorPanel {
         let filtered_totals =
             visible_totals(&snapshot.events, direction, kind, source, &query, &groups);
         let subtitle = format!(
-            "{} · {} events · MLS q{} · {} ms · {} errors",
+            "{} · {} events · q{} · {} ms · {} errors",
             if paused { "PAUSED" } else { "LIVE" },
             snapshot.events.len(),
             worker.queued,
@@ -407,10 +405,6 @@ impl NetworkMonitorPanel {
                 });
                 kind_button(ui, theme, "DISC", *kind == KindFilter::Discovery, || {
                     *kind = KindFilter::Discovery;
-                    *self.page.lock() = 0;
-                });
-                kind_button(ui, theme, "MLS", *kind == KindFilter::Mls, || {
-                    *kind = KindFilter::Mls;
                     *self.page.lock() = 0;
                 });
                 kind_button(ui, theme, "DIRECT", *kind == KindFilter::Direct, || {
@@ -1205,7 +1199,6 @@ fn event_visible(
         KindFilter::Media => event_kind(event) == EventKind::Media,
         KindFilter::Group => event_kind(event) == EventKind::Group,
         KindFilter::Discovery => event_kind(event) == EventKind::Discovery,
-        KindFilter::Mls => event_kind(event) == EventKind::Mls,
         KindFilter::Direct => event_kind(event) == EventKind::Direct,
         KindFilter::Control => event_kind(event) == EventKind::Control,
     };
@@ -1264,8 +1257,6 @@ fn event_kind(event: &NetworkEvent) -> EventKind {
         EventKind::Map
     } else if message_type.starts_with("discovery/") {
         EventKind::Discovery
-    } else if message_type.starts_with("mls/") {
-        EventKind::Mls
     } else if message_type.starts_with("static/") || message_type.starts_with("transport/") {
         EventKind::Direct
     } else {
@@ -1299,7 +1290,6 @@ fn event_kind_label(kind: EventKind) -> &'static str {
         EventKind::Media => "MEDIA",
         EventKind::Group => "GROUP",
         EventKind::Discovery => "DISC",
-        EventKind::Mls => "MLS",
         EventKind::Direct => "DIRECT",
         EventKind::Control => "CTRL",
         EventKind::History => "HISTORY",
@@ -1314,7 +1304,6 @@ fn kind_color(theme: UiTheme, kind: EventKind) -> Color32 {
         EventKind::Media => theme.section,
         EventKind::Group => theme.toggle_tx_text,
         EventKind::Discovery => Color32::from_rgb(34, 211, 238),
-        EventKind::Mls => Color32::from_rgb(250, 204, 21),
         EventKind::Direct => theme.accent_green,
         EventKind::Control => theme.danger,
         EventKind::History => theme.section,

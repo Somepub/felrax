@@ -170,7 +170,6 @@ pub(super) fn encode_group_envelope(
         GroupProtocol::TransportOnly => {
             TransportOnlyCodec.encode(identity, group_id, shared_key, sequence, content, policy)
         }
-        GroupProtocol::Mls => anyhow::bail!("MLS messages must use the MLS encryption path"),
     }
 }
 
@@ -186,7 +185,6 @@ pub(super) fn decode_group_application(
         InboundProtocol::TransportOnly => {
             TransportOnlyCodec.decode(group_id, group, member, envelope)
         }
-        InboundProtocol::Mls(_) => anyhow::bail!("expected a shared-key or transport-only payload"),
     }
 }
 

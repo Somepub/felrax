@@ -506,18 +506,13 @@ class FelraxRuntimeService : Service() {
     }
 
     private fun replayCacheFile(protocol: FelraxGroupProtocol): java.io.File =
-        if (protocol == FelraxGroupProtocol.MLS) {
-            applicationContext.filesDir.resolve("rest-replay.pb")
-        } else {
-            applicationContext.filesDir.resolve("protocols")
-                .resolve(protocol.storageNamespace)
-                .resolve("rest-replay.pb")
-        }
+        applicationContext.filesDir.resolve("protocols")
+            .resolve(protocol.storageNamespace)
+            .resolve("rest-replay.pb")
 
     private fun parseGroupProtocol(value: String): FelraxGroupProtocol? = when (
         value.trim().lowercase()
     ) {
-        "mls" -> FelraxGroupProtocol.MLS
         "static", "static-group-key", "staticgroupkey" ->
             FelraxGroupProtocol.STATIC_GROUP_KEY
         "transport", "transport-only", "transportonly" ->

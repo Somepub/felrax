@@ -52,15 +52,7 @@ impl SubscriptionAccess {
                 invite.target_signing_public_key.is_empty()
                     || invite.target_signing_public_key == self.device_signing_public_key
             }
-            Some(discovery_packet::Body::KeyPackageRequest(request)) => {
-                request.target_discovery_id.is_empty()
-                    || request.target_discovery_id == self.device_signing_public_key
-                    || request.target_discovery_id == self.device_id.as_bytes()
-                    || decode_hex(&self.device_id)
-                        .is_some_and(|id| request.target_discovery_id == id)
-            }
-            Some(discovery_packet::Body::KeyPackageResponse(_))
-            | Some(discovery_packet::Body::Announcement(_))
+            Some(discovery_packet::Body::Announcement(_))
             | Some(discovery_packet::Body::Presence(_))
             | Some(discovery_packet::Body::InviteDecision(_))
             | None => true,

@@ -165,8 +165,7 @@ class NetworkPluginService : Service() {
         envelope: FelraxMessage.Envelope,
         source: NetworkIngressSource
     ) {
-        if (!(envelope.hasMls()
-                    || envelope.hasStaticGroup()
+        if (!(envelope.hasStaticGroup()
                     || envelope.hasTransport()
                     || envelope.hasReplayStatus()
                     || envelope.hasDiscovery())) return

@@ -20,6 +20,7 @@ class FelraxMapView @JvmOverloads constructor(
     private var nativeHandle = 0L
     private var destroyed = false
     private var surfaceAttached = false
+    private var surfaceReadyChecks = 0
     private var frameRateRequested = false
     private var attachAttempts = 0
     private val retryHandler = Handler(Looper.getMainLooper())
@@ -40,6 +41,7 @@ class FelraxMapView @JvmOverloads constructor(
     override fun surfaceCreated(holder: SurfaceHolder) {
         destroyed = false
         surfaceAttached = false
+        surfaceReadyChecks = 0
         frameRateRequested = false
         attachAttempts = 0
         attachSurface()
@@ -172,6 +174,23 @@ class FelraxMapView @JvmOverloads constructor(
         if (!surfaceAttached) {
             nativeSurfaceCreated(nativeHandle, surface)
             surfaceAttached = true
+            surfaceReadyChecks = 0
+            retryHandler.postDelayed(retryRunnable, ATTACH_RETRY_MS)
+            return
+        }
+        if (!nativeSurfaceReady(nativeHandle)) {
+            surfaceReadyChecks++
+            if (surfaceReadyChecks >= MAX_ATTACH_ATTEMPTS) {
+                Log.e(TAG, "Embedded Felrax map renderer did not become ready; recreating it")
+                val failedHandle = nativeHandle
+                nativeHandle = 0L
+                surfaceAttached = false
+                nativeDestroy(failedHandle)
+                attachSurface(width, height)
+            } else {
+                retryHandler.postDelayed(retryRunnable, ATTACH_RETRY_MS)
+            }
+            return
         }
         nativeSurfaceChanged(nativeHandle, width.coerceAtLeast(1), height.coerceAtLeast(1))
     }
@@ -194,6 +213,7 @@ class FelraxMapView @JvmOverloads constructor(
     private external fun nativeSurfaceCreated(handle: Long, surface: android.view.Surface)
     private external fun nativeSurfaceChanged(handle: Long, width: Int, height: Int)
     private external fun nativeSurfaceDestroyed(handle: Long)
+    private external fun nativeSurfaceReady(handle: Long): Boolean
     private external fun nativeTouch(handle: Long, action: Int, id: Int, x: Float, y: Float)
     private external fun nativeDestroy(handle: Long)
 

@@ -1,14 +1,5 @@
 use super::*;
 
-#[derive(Debug, Clone)]
-pub struct PendingKeyPackageRequest {
-    pub device: NearbyDevice,
-    pub group_id: GroupId,
-    pub(crate) request: KeyPackageRequest,
-    pub(crate) attempts: usize,
-    pub(crate) next_retry_at: u64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NearbyDevice {
@@ -145,6 +136,12 @@ pub struct NearbyInviteRequest {
     #[serde(default)]
     pub static_key_packages: Vec<StaticKeyPackageData>,
 
+    /// A signed roster refresh for an already joined group. It is deliberately
+    /// distinct from an invitation: no member is pending and no key package is
+    /// transferred.
+    #[serde(default)]
+    pub roster_sync: bool,
+
     #[serde(default)]
     pub signature: Vec<u8>,
 }
@@ -182,10 +179,17 @@ impl NearbyInviteRequest {
         if !sender.role.can_manage_members()
             || sender.status != MemberStatus::Active
             || sender.signing_public_key != self.sender_signing_public_key
-            || !self.members.values().any(|member| {
-                member.signing_public_key == self.target_signing_public_key
-                    && member.status == MemberStatus::Pending
-            })
+            || if self.roster_sync {
+                !self.members.values().any(|member| {
+                    member.signing_public_key == self.target_signing_public_key
+                        && member.status != MemberStatus::Pending
+                })
+            } else {
+                !self.members.values().any(|member| {
+                    member.signing_public_key == self.target_signing_public_key
+                        && member.status == MemberStatus::Pending
+                })
+            }
             || !self.valid_members()
         {
             return false;
@@ -257,6 +261,7 @@ impl NearbyInviteRequest {
                     }
                     .into(),
                     joined_at: member.joined_at,
+                    invite_id: member.invite_id.clone().unwrap_or_default(),
                     status: match member.status {
                         MemberStatus::Pending => GroupMemberStatus::GroupPending,
                         MemberStatus::Active => GroupMemberStatus::GroupActive,
@@ -271,7 +276,6 @@ impl NearbyInviteRequest {
             expires_at: self.expires_at,
             target_signing_public_key: self.target_signing_public_key.to_vec(),
             protocol: match self.protocol {
-                group::GroupProtocol::Mls => WireGroupProtocol::Mls.into(),
                 group::GroupProtocol::StaticGroupKey => WireGroupProtocol::StaticGroupKey.into(),
                 group::GroupProtocol::TransportOnly => WireGroupProtocol::TransportOnly.into(),
             },
@@ -281,6 +285,7 @@ impl NearbyInviteRequest {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
+            roster_sync: self.roster_sync,
         })
     }
 }
@@ -306,4 +311,5 @@ pub enum OutboundInviteRetry {
     Waiting { retry_at: u64 },
     Expired,
     Missing,
+    Failed,
 }

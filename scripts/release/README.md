@@ -54,10 +54,10 @@ Maven repository and stage both desktop platform SDKs under
 python3 scripts/release/package-sdk-zip.py
 ```
 
-This creates `target/felrax-sdk-<version>-final.zip` with:
+This creates `target/felrax-desktop-sdk-<version>-final.zip` with:
 
 ```text
-felrax-sdk-<version>/
+felrax-desktop-sdk-<version>/
 ├── maven/ee/felrax/...
 ├── cargo/felrax-tauri-plugin-<version>.crate
 ├── cargo/felrax-tauri-plugin/

@@ -17,7 +17,6 @@ internal fun ByteString.shortLogId(): String {
 
 internal fun FelraxMessage.Envelope.compactLog(): String {
     val bodyBytes = when (bodyCase) {
-        FelraxMessage.Envelope.BodyCase.MLS -> mls.serializedSize
         FelraxMessage.Envelope.BodyCase.STATIC_GROUP -> staticGroup.serializedSize
         FelraxMessage.Envelope.BodyCase.TRANSPORT -> transport.serializedSize
         FelraxMessage.Envelope.BodyCase.DISCOVERY -> discovery.serializedSize
