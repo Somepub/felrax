@@ -3270,6 +3270,7 @@ dependencies = [
  "tauri",
  "tauri-runtime",
  "tauri-runtime-wry",
+ "wgpu",
  "zip",
 ]
 

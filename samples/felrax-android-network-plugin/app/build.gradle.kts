@@ -8,7 +8,7 @@ plugins {
 
 android {
     namespace = "com.felrax.networkplugin"
-    compileSdk = 34
+    compileSdk = 37
     ndkVersion = "30.0.14904198"
 
     sourceSets {
@@ -22,7 +22,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 1
-        versionName = project.version.toString()
+        versionName = rootProject.version.toString()
     }
 
     compileOptions {
@@ -38,14 +38,13 @@ android {
 }
 
 dependencies {
-    val felraxVersion = project.version
-    implementation("io.github.somepub:felrax-android-plugin-api:${felraxVersion.get()}")
+    val felraxVersion = rootProject.version.toString()
+    implementation("ee.felrax:felrax-android-plugin-api:$felraxVersion")
 
     implementation("com.google.protobuf:protobuf-javalite:4.36.2")
 }
 
-val felraxAndroidRoot = rootProject.rootDir.resolve("../..").canonicalFile
-val felraxRepositoryRoot = felraxAndroidRoot.parentFile
+val felraxRepositoryRoot = rootProject.rootDir.resolve("../..").canonicalFile
 
 fun registerNetworkEngineBuild(variant: String, release: Boolean): TaskProvider<Exec> {
     val taskVariant = variant.replaceFirstChar(Char::uppercaseChar)

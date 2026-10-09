@@ -11,7 +11,7 @@ $manifest = Get-Content -LiteralPath (Join-Path $workspaceRoot 'Cargo.toml') -Ra
 $versionMatch = [regex]::Match($manifest, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
 if (-not $versionMatch.Success) { throw 'Could not find the Felrax workspace version.' }
 $releaseVersion = $versionMatch.Groups[1].Value
-$groupPath = 'io\github\somepub'
+$groupPath = 'ee\wayren\felrax'
 $repositoryRoot = Join-Path $androidRoot 'build\repository'
 $moduleNames = @(
     'felrax-android-plugin-api',
@@ -54,7 +54,7 @@ foreach ($moduleName in $moduleNames) {
     $ns = [System.Xml.XmlNamespaceManager]::new($pom.NameTable)
     $ns.AddNamespace('m', 'http://maven.apache.org/POM/4.0.0')
     $required = @(
-        @('groupId', 'io.github.somepub'),
+        @('groupId', 'ee.felrax'),
         @('version', $releaseVersion),
         @('name', $null),
         @('description', $null),

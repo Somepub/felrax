@@ -29,5 +29,5 @@ android {
 }
 
 dependencies {
-    implementation("io.github.somepub:felrax-android-sdk:${rootProject.version}")
+    implementation("ee.felrax:felrax-android-sdk:${rootProject.version}")
 }
