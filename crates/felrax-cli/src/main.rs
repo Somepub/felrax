@@ -763,7 +763,7 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
     let version = versioning::workspace_version(workspace)?;
     let artifact = product.artifact();
     let aar = android.join(format!(
-        "build/repository/io/github/somepub/{artifact}/{version}/{artifact}-{version}.aar"
+        "build/repository/ee/wayren/felrax/{artifact}/{version}/{artifact}-{version}.aar"
     ));
     if !aar.is_file() {
         bail!(

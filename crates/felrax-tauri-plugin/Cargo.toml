@@ -11,12 +11,14 @@ links = "felrax-tauri-plugin"
 default = []
 mls = []
 transport-only = []
+nexus-sdk = []
 
 [dependencies]
 anyhow = { workspace = true }
 arboard = { version = "3.6.1", default-features = false }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
+wgpu = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

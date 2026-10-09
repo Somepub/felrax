@@ -23,7 +23,7 @@ def update_metadata(module_dir: Path, version: str) -> None:
     metadata = module_dir / "maven-metadata.xml"
     versions = sorted(path.name for path in module_dir.iterdir() if path.is_dir())
     root = ET.Element("metadata")
-    ET.SubElement(root, "groupId").text = "io.github.somepub"
+    ET.SubElement(root, "groupId").text = "ee.felrax"
     ET.SubElement(root, "artifactId").text = module_dir.name
     versioning = ET.SubElement(root, "versioning")
     ET.SubElement(versioning, "latest").text = version
@@ -51,8 +51,8 @@ def main() -> None:
     parser.add_argument("--license", type=Path, required=True)
     args = parser.parse_args()
 
-    source_group = args.artifact_root / "maven/io/github/somepub"
-    target_group = args.repository / "io/github/somepub"
+    source_group = args.artifact_root / "maven/ee/wayren/felrax"
+    target_group = args.repository / "ee/wayren/felrax"
     notice = args.artifact_root / "THIRD_PARTY_LICENSES.html"
     if not notice.is_file() or not args.license.is_file():
         parser.error("license or third-party notice file is missing")

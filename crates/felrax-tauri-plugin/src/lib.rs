@@ -408,33 +408,35 @@ impl FelraxSurface {
         let session_for_init = session.clone();
         let session_for_render = session.clone();
         let renderer_active = Arc::new(AtomicBool::new(true));
-        app.start_controlled_egui_for_window_with_render_state_and_init(
-            label,
-            renderer_active,
-            ui_top_inset,
-            Some(Box::new(move |egui_context, render_state| {
-                session_for_init
-                    .borrow_mut()
-                    .initialize(egui_context, render_state);
-            })),
-            Box::new(move |egui_ui, render_state| {
-                if let Ok(mut slot) = context.lock() {
-                    *slot = Some(egui_ui.ctx().clone());
-                }
-                if visibility.load(Ordering::Acquire) {
-                    session_for_render
+        if std::env::var_os("FELRAX_DISABLE_NATIVE_UI").is_none() {
+            app.start_controlled_egui_for_window_with_render_state_and_init(
+                label,
+                renderer_active,
+                ui_top_inset,
+                Some(Box::new(move |egui_context, render_state| {
+                    session_for_init
                         .borrow_mut()
-                        .render(egui_ui, render_state);
-                } else {
-                    let clip_rect = egui_ui.clip_rect();
-                    egui_ui.set_clip_rect(egui::Rect::NOTHING);
-                    session_for_render
-                        .borrow_mut()
-                        .render(egui_ui, render_state);
-                    egui_ui.set_clip_rect(clip_rect);
-                }
-            }),
-        )?;
+                        .initialize(egui_context, render_state);
+                })),
+                Box::new(move |egui_ui, render_state| {
+                    if let Ok(mut slot) = context.lock() {
+                        *slot = Some(egui_ui.ctx().clone());
+                    }
+                    if visibility.load(Ordering::Acquire) {
+                        session_for_render
+                            .borrow_mut()
+                            .render(egui_ui, render_state);
+                    } else {
+                        let clip_rect = egui_ui.clip_rect();
+                        egui_ui.set_clip_rect(egui::Rect::NOTHING);
+                        session_for_render
+                            .borrow_mut()
+                            .render(egui_ui, render_state);
+                        egui_ui.set_clip_rect(clip_rect);
+                    }
+                }),
+            )?;
+        }
         if let Some(overlay) = overlay_window {
             if visible {
                 overlay.show()?;

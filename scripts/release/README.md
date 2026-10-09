@@ -1,10 +1,10 @@
 # Felrax release notes
 
-The Android SDK is distributed from the public binary-only repository
-<https://github.com/Somepub/felrax-maven>. The Felrax source repository stays
-private. Consumers use the anonymous Maven URL
-`https://somepub.github.io/felrax-maven/` and the coordinate
-`io.github.somepub:felrax-android-sdk:0.1.0-beta1` for the first release.
+The Android SDK is distributed from the Nexus hosted repository
+<https://nexus.wayren.ee/>. The Felrax source repository stays private.
+Consumers use the Maven URL
+`https://nexus.wayren.ee/repository/felrax/` and the coordinate
+`ee.felrax:felrax-android-sdk:0.1.0-beta2` for the current release.
 The six `-sources.jar` files contain the license and release notes, not source.
 
 The public repository includes third-party license
@@ -43,3 +43,41 @@ commercial SDK to Maven Central currently requires Publisher Pro, so do not
 submit the ZIP under a noncommercial classification merely to bypass that
 requirement. The Central Portal token previously pasted into chat should be
 revoked and replaced before any future Central upload.
+
+## Local Nexus bundle and Maven publishing
+
+To assemble the combined SDK ZIP without uploading it, first build the Android
+Maven repository and stage both desktop platform SDKs under
+`target/<version>/desktop/x86_64-*/full/`. Then run:
+
+```sh
+python3 scripts/release/package-sdk-zip.py
+```
+
+This creates `target/felrax-sdk-<version>-final.zip` with:
+
+```text
+felrax-sdk-<version>/
+├── maven/ee/felrax/...
+├── cargo/felrax-tauri-plugin-<version>.crate
+├── cargo/felrax-tauri-plugin/
+└── desktop/x86_64-*/full/...
+```
+
+The script only creates the archive; it does not upload anything.
+
+The Android build also has an explicit Nexus publishing task. Configure
+credentials through environment variables or Gradle properties:
+
+```sh
+export FELRAX_NEXUS_USERNAME='your-user'
+export FELRAX_NEXUS_PASSWORD='your-token-or-password'
+cd android
+./gradlew publishAndroidFullSdkToNexus
+```
+
+The default URL is
+`https://nexus.wayren.ee/repository/felrax/`. Override it with
+`FELRAX_NEXUS_URL` or the `felraxNexusUrl` Gradle property. The other available
+tasks are `publishAndroidPluginSdkToNexus` and
+`publishAndroidWebViewSdkToNexus`.
