@@ -13,6 +13,10 @@ on:
         required: true
         default: false
         type: boolean
+      reuse_build_run_id:
+        description: Reuse the felrax-sdk artifact from a successful run of this workflow (for publish retries)
+        required: false
+        type: string
   pull_request:
   push:
     branches:
@@ -79,7 +83,7 @@ jobs:
 
   build-sdk:
     name: Build Android, Linux and Windows plugin/full SDKs
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && inputs.reuse_build_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -387,10 +391,13 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref_type == 'tag' &&
-      inputs.publish_maven_pages == true
+      inputs.publish_maven_pages == true &&
+      !failure() && !cancelled() &&
+      (needs.build-sdk.result == 'success' || needs.build-sdk.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
 
     steps:
@@ -406,11 +413,27 @@ jobs:
             exit 1
           fi
 
-      - name: Download built SDK artifacts
+      - name: Determine SDK artifact version
+        id: release-version
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download SDK artifact from this run
+        if: inputs.reuse_build_run_id == ''
         uses: actions/download-artifact@v7
         with:
-          name: felrax-sdk-${{ needs.build-sdk.outputs.version }}
+          name: felrax-sdk-${{ steps.release-version.outputs.version }}
           path: downloaded-sdk
+
+      - name: Download SDK artifact from previous run
+        if: inputs.reuse_build_run_id != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-sdk-${{ steps.release-version.outputs.version }}
+          path: downloaded-sdk
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.reuse_build_run_id }}
 
       - name: Check out public Maven repository
         uses: actions/checkout@v7
@@ -422,7 +445,7 @@ jobs:
       - name: Stage and publish Maven release
         shell: bash
         run: |
-          version="${{ needs.build-sdk.outputs.version }}"
+          version="${{ steps.release-version.outputs.version }}"
           python3 scripts/ci/publish-maven-pages.py \
             --artifact-root "downloaded-sdk/${version}" \
             --repository artifact-repo \
@@ -440,10 +463,13 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref_type == 'tag' &&
-      inputs.publish_crates == true
+      inputs.publish_crates == true &&
+      !failure() && !cancelled() &&
+      (needs.build-sdk.result == 'success' || needs.build-sdk.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
 
     steps:
@@ -459,16 +485,32 @@ jobs:
             exit 1
           fi
 
-      - name: Download SDK build artifacts
+      - name: Determine SDK artifact version
+        id: release-version
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download SDK artifact from this run
+        if: inputs.reuse_build_run_id == ''
         uses: actions/download-artifact@v7
         with:
-          name: felrax-sdk-${{ needs.build-sdk.outputs.version }}
+          name: felrax-sdk-${{ steps.release-version.outputs.version }}
           path: downloaded-sdk
+
+      - name: Download SDK artifact from previous run
+        if: inputs.reuse_build_run_id != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-sdk-${{ steps.release-version.outputs.version }}
+          path: downloaded-sdk
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.reuse_build_run_id }}
 
       - name: Package desktop SDK binaries
         shell: bash
         run: |
-          version="${{ needs.build-sdk.outputs.version }}"
+          version="${{ steps.release-version.outputs.version }}"
           mkdir -p extracted-sdk
           tar -xzf "downloaded-sdk/felrax-sdk-${version}.tar.gz" -C extracted-sdk
           python3 scripts/ci/package-desktop-binaries.py \
@@ -481,12 +523,18 @@ jobs:
           GH_TOKEN: ${{ secrets.FELRAX_ARTIFACTS_TOKEN }}
         shell: bash
         run: |
-          version="${{ needs.build-sdk.outputs.version }}"
-          gh release create "v${version}" release-assets/*.zip \
-            --repo Somepub/felrax-desktop-sdk-binaries \
-            --title "Felrax Desktop SDK ${version}" \
-            --notes "Prebuilt Felrax Desktop SDK binaries for the Tauri plugin. These archives contain native binaries and the C ABI header; source remains in the private Felrax repository." \
-            --prerelease
+          version="${{ steps.release-version.outputs.version }}"
+          if gh release view "v${version}" --repo Somepub/felrax-desktop-sdk-binaries >/dev/null 2>&1; then
+            gh release upload "v${version}" release-assets/*.zip \
+              --repo Somepub/felrax-desktop-sdk-binaries \
+              --clobber
+          else
+            gh release create "v${version}" release-assets/*.zip \
+              --repo Somepub/felrax-desktop-sdk-binaries \
+              --title "Felrax Desktop SDK ${version}" \
+              --notes "Prebuilt Felrax Desktop SDK binaries for the Tauri plugin. These archives contain native binaries and the C ABI header; source remains in the private Felrax repository." \
+              --prerelease
+          fi
 
   publish-crates:
     name: Publish Tauri plugin crate
@@ -494,7 +542,9 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref_type == 'tag' &&
-      inputs.publish_crates == true
+      inputs.publish_crates == true &&
+      !failure() && !cancelled() &&
+      (needs.build-sdk.result == 'success' || needs.build-sdk.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
