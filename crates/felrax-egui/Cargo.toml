@@ -7,7 +7,6 @@ description = "egui integration for the Felrax SDK"
 
 [features]
 default = []
-mls = ["felrax-core/mls"]
 transport-only = ["felrax-core/transport-only"]
 dev-group = ["felrax-core/dev-group"]
 hotreload = ["dep:dioxus-devtools", "dep:subsecond"]

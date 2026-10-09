@@ -512,11 +512,7 @@ fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
         item.envelope
             .clone()
             .filter(|envelope| match envelope.body.as_ref() {
-                Some(
-                    envelope::Body::Mls(_)
-                    | envelope::Body::StaticGroup(_)
-                    | envelope::Body::Transport(_),
-                ) => true,
+                Some(envelope::Body::StaticGroup(_) | envelope::Body::Transport(_)) => true,
                 Some(envelope::Body::Discovery(_)) => {
                     !discovery_snapshot_keys(envelope, unix_seconds()).is_empty()
                 }
@@ -649,18 +645,6 @@ fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
             if value.invite_id.len() == 16 && value.expires_at >= now =>
         {
             vec![format!("invite:{}", binary_id(&value.invite_id))]
-        }
-        Some(discovery_packet::Body::KeyPackageRequest(value)) if value.expires_at >= now => {
-            vec![format!(
-                "key-package-request:{}",
-                binary_id(&value.request_id)
-            )]
-        }
-        Some(discovery_packet::Body::KeyPackageResponse(value)) if value.expires_at >= now => {
-            vec![format!(
-                "key-package-response:{}",
-                binary_id(&value.request_id)
-            )]
         }
         Some(discovery_packet::Body::InviteDecision(value)) if value.expires_at >= now => {
             vec![format!(

@@ -12,7 +12,6 @@ mod ui_commands;
 use crate::platform::gps::GpsOrigin;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    felrax_discovery::discovery_packet::Body,
     group::{GroupId, GroupProtocol, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
@@ -494,28 +493,26 @@ impl PluginHost {
         self.refresh_publications();
         self.refresh_inbound_invites();
         self.refresh_nearby_devices();
-        let now = time::now_ts().seconds.max(0) as u64;
         #[cfg(not(test))]
-        if self.local_discovery.load(Ordering::Acquire) {
-            let profile = self.profile_store.profile();
-            let profile = profile.read();
-            let manual_location = self
-                .map_state
-                .read()
-                .current_gps
-                .read()
-                .as_ref()
-                .is_some_and(|gps| gps.origin == GpsOrigin::Manual);
-            self.discovery.maintain_local(
-                &profile.identity,
-                &profile.groups,
-                profile.settings.location_enabled || manual_location,
-                now,
-            );
-        }
-        for request in self.discovery.retry_key_package_requests(now) {
-            self.discovery
-                .publish_packet(Body::KeyPackageRequest(request));
+        {
+            let now = time::now_ts().seconds.max(0) as u64;
+            if self.local_discovery.load(Ordering::Acquire) {
+                let profile = self.profile_store.profile();
+                let profile = profile.read();
+                let manual_location = self
+                    .map_state
+                    .read()
+                    .current_gps
+                    .read()
+                    .as_ref()
+                    .is_some_and(|gps| gps.origin == GpsOrigin::Manual);
+                self.discovery.maintain_local(
+                    &profile.identity,
+                    &profile.groups,
+                    profile.settings.location_enabled || manual_location,
+                    now,
+                );
+            }
         }
     }
 
@@ -846,9 +843,6 @@ impl PluginHost {
             )?,
             PluginCommand::RemoveGroup { id } => {
                 self.remove_group(&plugin_id, request_id, &capabilities, id)?
-            }
-            PluginCommand::UpdateGroupEpoch { id } => {
-                self.update_group_epoch(&plugin_id, request_id, &capabilities, id)?
             }
             PluginCommand::ListGroupMembers { id } => self.list_group_members(&capabilities, id)?,
             PluginCommand::RemoveGroupMember { id, device_id } => {

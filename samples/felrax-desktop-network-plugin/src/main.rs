@@ -32,8 +32,7 @@ struct InboundDelivery {
 fn process_envelope(envelope: Envelope, source: DeliverySource, to_sdk: &SdkIngress) -> bool {
     match envelope.body.as_ref() {
         Some(
-            envelope::Body::Mls(_)
-            | envelope::Body::StaticGroup(_)
+            envelope::Body::StaticGroup(_)
             | envelope::Body::Transport(_)
             | envelope::Body::ReplayStatus(_)
             | envelope::Body::Discovery(_),
@@ -79,7 +78,6 @@ fn short_message_id(bytes: &[u8]) -> String {
 
 fn envelope_summary(env: &Envelope) -> String {
     let (kind, payload_bytes) = match env.body.as_ref() {
-        Some(envelope::Body::Mls(value)) => ("mls", value.encoded_len()),
         Some(envelope::Body::Discovery(value)) => ("discovery", value.encoded_len()),
         Some(envelope::Body::ReplayStatus(value)) => ("replay-status", value.encoded_len()),
         Some(envelope::Body::Ack(value)) => ("ack", value.encoded_len()),

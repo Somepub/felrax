@@ -2,8 +2,8 @@ use felrax_core::{
     felrax_message::{Envelope, envelope::Body},
     network::{bus::NetworkBus, monitor::NetworkIngressSource},
 };
-use prost::Message as _;
 use parking_lot::Mutex;
+use prost::Message as _;
 use std::{
     sync::{
         Arc,
@@ -238,7 +238,7 @@ impl Drop for DesktopTransportBinding {
 mod tests {
     use super::*;
     use felrax_core::{
-        felrax_message::{Envelope, MlsMessageKind, MlsPayload, Version, envelope},
+        felrax_message::{Envelope, StaticGroupPayload, Version, envelope},
         group::encode_group_id,
     };
     use parking_lot::Mutex;
@@ -277,10 +277,9 @@ mod tests {
             version: Version::Version1 as i32,
             transport_uid: uid.to_vec(),
             group_id: encode_group_id(7),
-            body: Some(envelope::Body::Mls(MlsPayload {
-                kind: MlsMessageKind::MlsApplication as i32,
-                epoch: 1,
-                message: vec![1, 2, 3],
+            body: Some(envelope::Body::StaticGroup(StaticGroupPayload {
+                ciphertext: vec![1, 2, 3],
+                ..Default::default()
             })),
         }
     }

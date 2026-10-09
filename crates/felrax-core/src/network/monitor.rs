@@ -1,7 +1,7 @@
 use crate::{
     diagnostics::short_binary_id,
     felrax_discovery::{DiscoveryPacket, discovery_packet},
-    felrax_message::{ApplicationContent, Envelope, MlsMessageKind, command::Cmd, envelope},
+    felrax_message::{ApplicationContent, Envelope, command::Cmd, envelope},
     group::{GroupId, UNSET, decode_group_id, display_group_id},
     map::RestoredMapObject,
     time::format_timestamp_local,
@@ -657,11 +657,6 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
     let mut group_ids = group_id.into_iter().collect::<Vec<_>>();
     let mut decoded_detail = None;
     let message_type = match envelope.body.as_ref() {
-        Some(envelope::Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
-            Some(MlsMessageKind::MlsApplication) => "mls/application".to_owned(),
-            Some(MlsMessageKind::MlsCommit) => "mls/commit".to_owned(),
-            _ => "mls/unknown".to_owned(),
-        },
         Some(envelope::Body::Discovery(payload)) => {
             DiscoveryPacket::decode(payload.packet.as_slice())
                 .ok()
@@ -686,14 +681,6 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                                     .collect();
                                 group_id = group_ids.first().copied();
                                 "discovery/presence"
-                            }
-                            Some(discovery_packet::Body::KeyPackageRequest(request)) => {
-                                group_id = decode_group_id(&request.group_id);
-                                group_ids = group_id.into_iter().collect();
-                                "discovery/key-request"
-                            }
-                            Some(discovery_packet::Body::KeyPackageResponse(_)) => {
-                                "discovery/key-response"
                             }
                             Some(discovery_packet::Body::InviteDecision(decision)) => {
                                 group_id = decode_group_id(&decision.group_id);
@@ -731,15 +718,6 @@ fn envelope_protobuf_detail(envelope: &Envelope) -> String {
         format!("Group ID: {}", compact_bytes(&envelope.group_id)),
     ];
     match envelope.body.as_ref() {
-        Some(envelope::Body::Mls(payload)) => {
-            lines.push("Body: MLS".to_owned());
-            lines.push(format!(
-                "Kind: {:?}",
-                MlsMessageKind::try_from(payload.kind).ok()
-            ));
-            lines.push(format!("Epoch: {}", payload.epoch));
-            lines.push(format!("Ciphertext: {}", compact_bytes(&payload.message)));
-        }
         Some(envelope::Body::Discovery(payload)) => {
             lines.push("Body: discovery".to_owned());
             lines.push(format!("Packet: {}", compact_bytes(&payload.packet)));
@@ -805,37 +783,6 @@ fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
             lines.push(format!(
                 "Expires at: {}",
                 format_timestamp_local(presence.expires_at)
-            ));
-        }
-        Some(discovery_packet::Body::KeyPackageRequest(request)) => {
-            lines.push("Type: key-package request".to_owned());
-            lines.push(format!(
-                "Request ID: {}",
-                compact_bytes(&request.request_id)
-            ));
-            lines.push(format!(
-                "Target: {}",
-                compact_bytes(&request.target_discovery_id)
-            ));
-            lines.push(format!("Group ID: {}", compact_bytes(&request.group_id)));
-            lines.push(format!(
-                "Expires at: {}",
-                format_timestamp_local(request.expires_at)
-            ));
-        }
-        Some(discovery_packet::Body::KeyPackageResponse(response)) => {
-            lines.push("Type: key-package response".to_owned());
-            lines.push(format!(
-                "Request ID: {}",
-                compact_bytes(&response.request_id)
-            ));
-            lines.push(format!(
-                "Key package: {}",
-                compact_bytes(&response.key_package)
-            ));
-            lines.push(format!(
-                "Expires at: {}",
-                format_timestamp_local(response.expires_at)
             ));
         }
         Some(discovery_packet::Body::Invite(invite)) => {
@@ -984,7 +931,6 @@ fn compact_feature_kind(feature: &crate::felrax_message::CompactFeature) -> &'st
 
 fn payload_bytes(envelope: &Envelope) -> usize {
     match envelope.body.as_ref() {
-        Some(envelope::Body::Mls(payload)) => payload.encoded_len(),
         Some(envelope::Body::Discovery(payload)) => payload.encoded_len(),
         Some(envelope::Body::StaticGroup(payload)) => payload.encoded_len(),
         Some(envelope::Body::Transport(payload)) => payload.encoded_len(),
@@ -1098,14 +1044,6 @@ fn discovery_identity_key(envelope: &Envelope) -> Option<String> {
         discovery_packet::Body::Invite(value) => {
             Some(format!("invite:{}", hex_bytes(&value.invite_id)))
         }
-        discovery_packet::Body::KeyPackageRequest(value) => Some(format!(
-            "key-package-request:{}",
-            hex_bytes(&value.request_id)
-        )),
-        discovery_packet::Body::KeyPackageResponse(value) => Some(format!(
-            "key-package-response:{}",
-            hex_bytes(&value.request_id)
-        )),
         discovery_packet::Body::InviteDecision(value) => Some(format!(
             "invite-decision:{}:{}",
             hex_bytes(&value.invite_id),
@@ -1142,8 +1080,8 @@ mod tests {
         envelope::EnvelopeBuilder,
         felrax_discovery::GroupPresence,
         felrax_message::{
-            Command, DiscoveryPayload, MlsMessageKind, Picture, SendPicture, UpdatePli, Version,
-            command::Cmd, envelope::Body,
+            Command, DiscoveryPayload, Picture, SendPicture, StaticGroupPayload, UpdatePli,
+            Version, command::Cmd, envelope::Body,
         },
         group::encode_group_id,
     };
@@ -1152,8 +1090,13 @@ mod tests {
     fn monitor_is_bounded_but_totals_cover_all_events() {
         let monitor = NetworkMonitor::default();
         for index in 0..EVENT_CAPACITY + 10 {
-            let mut envelope =
-                EnvelopeBuilder::mls(7, MlsMessageKind::MlsApplication, 1, vec![index as u8]);
+            let mut envelope = EnvelopeBuilder::static_group(
+                7,
+                StaticGroupPayload {
+                    ciphertext: vec![index as u8],
+                    ..Default::default()
+                },
+            );
             envelope.transport_uid = index.to_be_bytes().to_vec();
             let size = envelope.encoded_len();
             monitor.record_inbound(&envelope, size, NetworkIngressSource::Stream);
@@ -1168,7 +1111,13 @@ mod tests {
     #[test]
     fn stream_echo_of_known_outbound_message_is_marked_self_sent() {
         let monitor = NetworkMonitor::default();
-        let envelope = EnvelopeBuilder::mls(7, MlsMessageKind::MlsApplication, 1, vec![1]);
+        let envelope = EnvelopeBuilder::static_group(
+            7,
+            StaticGroupPayload {
+                ciphertext: vec![1],
+                ..Default::default()
+            },
+        );
         let size = envelope.encoded_len();
         monitor.record_outbound(
             &envelope,
@@ -1184,7 +1133,13 @@ mod tests {
     #[test]
     fn decoded_application_annotation_exposes_specific_type_group_and_content() {
         let monitor = NetworkMonitor::default();
-        let envelope = EnvelopeBuilder::mls(7, MlsMessageKind::MlsApplication, 1, vec![1, 2, 3]);
+        let envelope = EnvelopeBuilder::static_group(
+            7,
+            StaticGroupPayload {
+                ciphertext: vec![1, 2, 3],
+                ..Default::default()
+            },
+        );
         monitor.record_outbound(
             &envelope,
             envelope.encoded_len(),

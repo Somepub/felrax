@@ -29,139 +29,6 @@ impl MapController {
         };
 
         match body {
-            discovery_packet::Body::KeyPackageRequest(request) => {
-                let now = now_ts().seconds.max(0) as u64;
-                match self
-                    .discovery
-                    .key_package_response(&self.profile_store, &request, now)
-                {
-                    Ok(Some(response)) => {
-                        log::trace!(
-                            "Answering targeted MLS key-package request requester={}",
-                            short_binary_id(&request.requester_signing_public_key)
-                        );
-                        self.discovery
-                            .publish_packet(discovery_packet::Body::KeyPackageResponse(response));
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        log::warn!("Unable to create MLS key-package response: {error}");
-                    }
-                }
-                Ok(ControllerResult::unchanged())
-            }
-
-            discovery_packet::Body::KeyPackageResponse(response) => {
-                let now = now_ts().seconds.max(0) as u64;
-                let Some(pending) = self.discovery.take_key_package_response(&response, now) else {
-                    return Ok(ControllerResult::unchanged());
-                };
-
-                let result = self.profile_store.edit(|profile| {
-                    let group = profile
-                        .groups
-                        .entries
-                        .values()
-                        .find(|group| group.id == pending.group_id)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("group no longer exists"))?;
-                    let local_member = group
-                        .members
-                        .get(profile.identity.device_id())
-                        .ok_or_else(|| anyhow::anyhow!("local member metadata is missing"))?;
-                    if !local_member.role.can_manage_members() {
-                        anyhow::bail!("local member cannot invite group members");
-                    }
-
-                    let bundle = mls::prepare_add_member(
-                        &mut profile.identity,
-                        group.id,
-                        &response.key_package,
-                        &pending.device.device_id,
-                    )?;
-                    let state = mls::apply_pending_commit(&mut profile.identity, group.id)?;
-                    let welcome = bundle
-                        .welcomes
-                        .first()
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("MLS add produced no Welcome"))?;
-                    let invite_id = uuid::Uuid::new_v4().to_string();
-                    let invited_member = group::GroupMember {
-                        device_id: pending.device.device_id.clone(),
-                        display_name: pending.device.display_name.clone(),
-                        signing_public_key: pending.device.signing_public_key,
-                        encryption_public_key: pending.device.encryption_public_key,
-                        role: group::MemberRole::Member,
-                        status: group::MemberStatus::Pending,
-                        joined_at: now,
-                        invite_id: Some(invite_id.clone()),
-                        revoked_at: None,
-                        last_seen: None,
-                    };
-                    let (group_name, owner_device_id, members) = {
-                        let group = profile
-                            .groups
-                            .entries
-                            .values_mut()
-                            .find(|group| group.id == pending.group_id)
-                            .ok_or_else(|| anyhow::anyhow!("group no longer exists"))?;
-                        group.key_epoch = state.epoch;
-                        group.add_or_update_member(invited_member);
-                        (
-                            group.name.clone(),
-                            group.owner_device_id.clone(),
-                            group.members.clone(),
-                        )
-                    };
-                    let mut invite = discovery::NearbyInviteRequest {
-                        request_id: invite_id.clone(),
-                        invite_id,
-                        discovery_id: pending.device.discovery_id,
-                        group_id: group.id,
-                        welcome,
-                        group_name,
-                        owner_device_id,
-                        members,
-                        sender_device_id: String::new(),
-                        sender_signing_public_key: [0; 32],
-                        target_signing_public_key: pending.device.signing_public_key,
-                        expires_at: now.saturating_add(600),
-                        protocol: group.protocol,
-                        static_key_packages: Vec::new(),
-                        signature: Vec::new(),
-                    };
-                    invite.sign(&profile.identity);
-                    anyhow::Ok((bundle, invite))
-                });
-
-                match result {
-                    Ok((bundle, invite)) => {
-                        publish(EnvelopeBuilder::mls(
-                            pending.group_id,
-                            MlsMessageKind::MlsCommit,
-                            bundle.epoch,
-                            bundle.commit,
-                        ));
-                        self.discovery.start_outbound_invite(invite, now);
-                        log::debug!(
-                            "Started MLS invite group={} device={}",
-                            display_group_id(pending.group_id),
-                            pending.device.device_id
-                        );
-                    }
-                    Err(error) => {
-                        log::warn!(
-                            "Unable to prepare MLS invite after key-package response: {error}"
-                        );
-                    }
-                }
-
-                Ok(ControllerResult {
-                    map_changed: false,
-                    ui_changed: true,
-                })
-            }
-
             discovery_packet::Body::InviteDecision(decision) => {
                 let now = now_ts().seconds.max(0) as u64;
                 if !discovery::verify_invite_decision(&decision, now) {
@@ -179,7 +46,6 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 };
                 let transition = self.profile_store.edit(|profile| {
-                    let local_device_id = profile.identity.device_id().to_owned();
                     let Some(existing) = profile
                         .groups
                         .entries
@@ -188,7 +54,6 @@ impl MapController {
                     else {
                         return None;
                     };
-                    let local_is_owner = existing.owner_device_id == local_device_id;
                     let Some(member) = existing.members.get_mut(&device_id) else {
                         return None;
                     };
@@ -203,53 +68,30 @@ impl MapController {
                     if decision.accepted {
                         member.status = group::MemberStatus::Active;
                         member.last_seen = Some(decision.decided_at);
-                        Some((true, false))
+                        Some(true)
                     } else {
                         member.status = group::MemberStatus::Revoked;
                         member.revoked_at = Some(decision.decided_at);
-                        Some((true, local_is_owner))
+                        Some(true)
                     }
                 });
 
-                let Some((changed, should_remove_from_mls)) = transition else {
+                let Some(changed) = transition else {
                     return Ok(ControllerResult::unchanged());
                 };
+                if let Err(error) =
+                    discovery::publish_group_roster(&self.profile_store, group_id, now)
+                {
+                    log::debug!(
+                        "Unable to publish group roster after invite decision group={}: {error}",
+                        display_group_id(group_id)
+                    );
+                }
                 if decision.accepted {
                     let identity = self.profile.read().identity.clone();
                     let _ = self
                         .discovery
                         .publish_group_presence(&identity, group_id, now);
-                }
-                if should_remove_from_mls {
-                    let removal = self.profile_store.edit(|profile| {
-                        let bundle = mls::prepare_remove_member(
-                            &mut profile.identity,
-                            group_id,
-                            &device_id,
-                        )?;
-                        let state = mls::apply_pending_commit(&mut profile.identity, group_id)?;
-                        if let Some(group) = profile
-                            .groups
-                            .entries
-                            .values_mut()
-                            .find(|group| group.id == group_id)
-                        {
-                            group.key_epoch = state.epoch;
-                        }
-                        anyhow::Ok(bundle)
-                    });
-                    match removal {
-                        Ok(bundle) => publish(EnvelopeBuilder::mls(
-                            group_id,
-                            MlsMessageKind::MlsCommit,
-                            bundle.epoch,
-                            bundle.commit,
-                        )),
-                        Err(error) => log::warn!(
-                            "Unable to remove declined invite from MLS group={}: {error}",
-                            display_group_id(group_id)
-                        ),
-                    }
                 }
                 Ok(ControllerResult {
                     map_changed: false,
@@ -371,13 +213,7 @@ impl MapController {
                 };
 
                 let group_id = u128::from_be_bytes(group_bytes);
-                if self.profile.read().groups.is_in_group(group_id) {
-                    log::debug!(
-                        "Ignoring discovery invite for a group this device already joined group={}",
-                        display_group_id(group_id)
-                    );
-                    return Ok(ControllerResult::unchanged());
-                }
+                let already_joined = self.profile.read().groups.is_in_group(group_id);
                 let Some(invite_id) = discovery::uuid_string(&invite.invite_id) else {
                     log::warn!("Dropping discovery invite with invalid invite ID");
                     return Ok(ControllerResult::unchanged());
@@ -471,8 +307,13 @@ impl MapController {
                             role,
                             status,
                             joined_at: member.joined_at,
-                            invite_id: (status == group::MemberStatus::Pending)
-                                .then_some(invite_id.clone()),
+                            invite_id: (status == group::MemberStatus::Pending).then(|| {
+                                if member.invite_id.is_empty() {
+                                    invite_id.clone()
+                                } else {
+                                    member.invite_id.clone()
+                                }
+                            }),
                             revoked_at: None,
                             last_seen: None,
                         },
@@ -491,6 +332,14 @@ impl MapController {
                     log::warn!("Dropping discovery invite without exactly one active owner");
                     return Ok(ControllerResult::unchanged());
                 };
+                let protocol = match GroupProtocol::try_from(invite.protocol).ok() {
+                    Some(GroupProtocol::StaticGroupKey) => group::GroupProtocol::StaticGroupKey,
+                    Some(GroupProtocol::TransportOnly) => group::GroupProtocol::TransportOnly,
+                    _ => {
+                        log::warn!("Dropping discovery invite with unsupported group protocol");
+                        return Ok(ControllerResult::unchanged());
+                    }
+                };
                 let request = discovery::NearbyInviteRequest {
                     request_id: invite_id.clone(),
                     invite_id,
@@ -504,18 +353,13 @@ impl MapController {
                     sender_signing_public_key,
                     target_signing_public_key,
                     expires_at: invite.expires_at,
-                    protocol: match GroupProtocol::try_from(invite.protocol)
-                        .unwrap_or(GroupProtocol::StaticGroupKey)
-                    {
-                        GroupProtocol::StaticGroupKey => group::GroupProtocol::StaticGroupKey,
-                        GroupProtocol::TransportOnly => group::GroupProtocol::TransportOnly,
-                        _ => group::GroupProtocol::StaticGroupKey,
-                    },
+                    protocol,
                     static_key_packages: invite
                         .static_key_packages
                         .into_iter()
                         .map(Into::into)
                         .collect(),
+                    roster_sync: invite.roster_sync,
                     signature: invite.signature,
                 };
 
@@ -526,6 +370,63 @@ impl MapController {
                         display_group_id(group_id)
                     );
 
+                    return Ok(ControllerResult::unchanged());
+                }
+
+                if already_joined {
+                    let changed = self.profile_store.edit(|profile| {
+                        let Some(existing) = profile
+                            .groups
+                            .entries
+                            .values_mut()
+                            .find(|group| group.id == group_id)
+                        else {
+                            return false;
+                        };
+                        let sender_authorized = existing
+                            .members
+                            .get(&request.sender_device_id)
+                            .is_some_and(|member| {
+                                member.status == group::MemberStatus::Active
+                                    && member.role.can_manage_members()
+                                    && member.signing_public_key
+                                        == request.sender_signing_public_key
+                            });
+                        if !sender_authorized {
+                            return false;
+                        }
+                        let members = request.members.values().filter(|member| {
+                            request.roster_sync
+                                || member.invite_id.as_deref() == Some(request.invite_id.as_str())
+                        });
+                        for member in members {
+                            existing.add_or_update_member(member.clone());
+                        }
+                        true
+                    });
+                    if changed {
+                        if let Some((resolved_group_id, accepted)) = self
+                            .discovery
+                            .resolved_invite_decision(&request.invite_id, now)
+                        {
+                            let identity = self.profile.read().identity.clone();
+                            self.discovery.publish_invite_decision(
+                                &identity,
+                                &request.invite_id,
+                                resolved_group_id,
+                                accepted,
+                                now,
+                            );
+                        }
+                        log::debug!(
+                            "Updated existing group roster from authorized invite group={}",
+                            display_group_id(group_id)
+                        );
+                        return Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        });
+                    }
                     return Ok(ControllerResult::unchanged());
                 }
 
@@ -558,7 +459,7 @@ impl MapController {
                 });
 
                 log::trace!(
-                    "Staging discovery MLS invite group=\"{}\" id={} \
+                    "Staging discovery invite group=\"{}\" id={} \
                          sender={}",
                     request.group_name,
                     display_group_id(group_id),

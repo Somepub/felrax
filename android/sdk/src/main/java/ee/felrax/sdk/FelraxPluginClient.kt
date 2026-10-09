@@ -90,8 +90,6 @@ class FelraxPluginClient private constructor(
     fun updateGroup(id: String, changes: JSONObject): JSONObject =
         request("updateGroup", JSONObject(changes.toString()).put("id", id)).getJSONObject("group")
     fun removeGroup(id: String) { request("removeGroup", JSONObject().put("id", id)) }
-    fun updateGroupEpoch(id: String): JSONObject =
-        request("updateGroupEpoch", JSONObject().put("id", id)).getJSONObject("group")
     fun listGroupMembers(id: String): JSONArray =
         request("listGroupMembers", JSONObject().put("id", id)).getJSONArray("members")
     fun removeGroupMember(id: String, deviceId: String): JSONObject =

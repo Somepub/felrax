@@ -10,7 +10,6 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-mls = ["felrax-core/mls", "felrax-egui/mls"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 
 [dependencies]

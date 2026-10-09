@@ -4,9 +4,7 @@ use super::{
 };
 use crate::{
     diagnostics::short_binary_id,
-    envelope::EnvelopeBuilder,
-    felrax_message::MlsMessageKind,
-    group::{GroupId, mls},
+    group::{GroupId, MemberStatus},
     network::bus::{PublishDisposition, PublishUpdateKind},
     time::now_ts,
 };
@@ -51,14 +49,6 @@ pub(super) fn coalesce_outbound(messages: Vec<OutboundGroupMessage>) -> Vec<Outb
     result.into_iter().flatten().collect()
 }
 
-fn partition_mls_and_independent(
-    messages: Vec<OutboundGroupMessage>,
-) -> (Vec<OutboundGroupMessage>, Vec<OutboundGroupMessage>) {
-    messages
-        .into_iter()
-        .partition(|message| message.protocol.preserves_order())
-}
-
 impl GroupMessageProcessor {
     pub(super) fn process_outbound(
         &self,
@@ -96,13 +86,19 @@ impl GroupMessageProcessor {
         for message in &mut messages {
             message.content.sequence = self.profile_store.next_sequence();
         }
-        let (mls_messages, independent_messages) = partition_mls_and_independent(messages);
-        for message in independent_messages {
+        for message in messages {
             let result = self.profile_store.edit_without_save(|profile| {
                 let group = profile
                     .groups
                     .send_group(message.group_id)
                     .ok_or_else(|| anyhow::anyhow!("unknown or disabled group"))?;
+                anyhow::ensure!(
+                    group
+                        .members
+                        .get(profile.identity.device_id())
+                        .is_some_and(|member| member.status == MemberStatus::Active),
+                    "local device is not an active group member"
+                );
                 encode_group_envelope(
                     &profile.identity,
                     group.id,
@@ -176,97 +172,6 @@ impl GroupMessageProcessor {
                             message.group_id,
                             PublishUpdateKind::Failed {
                                 reason: error.to_string(),
-                            },
-                        );
-                    }
-                    if message.is_pli {
-                        pli_completed.push((message.group_id, false));
-                    }
-                }
-            }
-        }
-        let encryption_inputs = mls_messages
-            .iter()
-            .map(|message| (message.group_id, message.content.encode_to_vec()))
-            .collect::<Vec<_>>();
-        let encrypted = self.profile_store.edit_without_save(|profile| {
-            mls::encrypt_application_messages(&mut profile.identity, &encryption_inputs)
-        });
-        let encrypted = match encrypted {
-            Ok(encrypted) => encrypted,
-            Err(error) => mls_messages
-                .iter()
-                .map(|_| Err(anyhow::anyhow!("MLS encryption batch failed: {error}")))
-                .collect(),
-        };
-        for (message, encrypted) in mls_messages.into_iter().zip(encrypted) {
-            match encrypted {
-                Ok(ciphertext) => {
-                    let envelope = EnvelopeBuilder::mls(
-                        message.group_id,
-                        MlsMessageKind::MlsApplication,
-                        message.epoch,
-                        ciphertext,
-                    );
-                    let envelope_bytes = envelope.encoded_len();
-                    let transport_uid = envelope.transport_uid.clone();
-                    log::debug!(
-                        "APP TX {} group=\"{}\" message={} sequence={} payload={}B env={}B",
-                        message.summary,
-                        message.group_name,
-                        short_binary_id(&envelope.transport_uid),
-                        message.content.sequence,
-                        message.content.encoded_len(),
-                        envelope_bytes
-                    );
-                    let tracking = message
-                        .publication
-                        .map(|publication| (publication, message.group_id));
-                    let disposition =
-                        self.network
-                            .send_envelope_with_policy(envelope, tracking, message.policy);
-                    if matches!(disposition, PublishDisposition::Failed) {
-                        metrics.failed.fetch_add(1, Ordering::Relaxed);
-                        if message.is_pli {
-                            pli_completed.push((message.group_id, false));
-                        }
-                        log::error!(
-                            "Group-message worker failed to queue MLS group=\"{}\"",
-                            message.group_name
-                        );
-                        continue;
-                    }
-                    self.discovery.observe_local_group_activity(
-                        message.group_id,
-                        now_ts().seconds.max(0) as u64,
-                    );
-                    self.network.monitor().annotate_application(
-                        &transport_uid,
-                        message.group_id,
-                        &message.content,
-                    );
-                    if let Some(object_id) = message.object_id {
-                        completed.push(OutboundObjectUpdate {
-                            object_id,
-                            group_id: message.group_id,
-                            envelope_bytes,
-                        });
-                    }
-                    if message.is_pli {
-                        pli_completed.push((message.group_id, true));
-                    }
-                }
-                Err(error) => {
-                    metrics.failed.fetch_add(1, Ordering::Relaxed);
-                    log::error!(
-                        "Failed to encrypt outbound MLS message group=\"{}\": {error}",
-                        message.group_name
-                    );
-                    if let Some(publication) = message.publication {
-                        publication.update(
-                            message.group_id,
-                            PublishUpdateKind::Failed {
-                                reason: format!("MLS encryption failed: {error}"),
                             },
                         );
                     }

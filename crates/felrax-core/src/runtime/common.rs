@@ -1,7 +1,7 @@
 use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
-use crate::felrax_message::{Envelope, MlsMessageKind, command::Cmd, envelope::Body};
-use crate::group::{GroupId, decode_group_id, mls};
+use crate::felrax_message::{Envelope, command::Cmd, envelope::Body};
+use crate::group::{GroupId, decode_group_id};
 use crate::map::{
     ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness, PliLocationUpdate,
 };
@@ -276,12 +276,6 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let dispatcher = platform.dispatcher.handle();
     let profile = platform.dispatcher.profile();
     let profile = profile.read();
-    let known_groups = profile
-        .groups
-        .entries
-        .values()
-        .map(|group| group.id)
-        .collect::<HashSet<_>>();
     let receive_groups = profile
         .groups
         .active_receive_groups()
@@ -315,8 +309,8 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         let source = inbound.source;
         if matches!(
             env.body,
-            Some(Body::Mls(_)) | Some(Body::StaticGroup(_)) | Some(Body::Transport(_))
-        ) && !should_accept_group_envelope(&env, &known_groups, &receive_groups)
+            Some(Body::StaticGroup(_)) | Some(Body::Transport(_))
+        ) && !should_accept_group_envelope(&env, &receive_groups)
         {
             if source.is_route_history() {
                 platform
@@ -376,10 +370,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
             continue;
         }
-        if matches!(
-            env.body,
-            Some(Body::Mls(_) | Body::StaticGroup(_) | Body::Transport(_))
-        ) {
+        if matches!(env.body, Some(Body::StaticGroup(_) | Body::Transport(_))) {
             if !platform
                 .protocol_worker
                 .handle()
@@ -401,7 +392,6 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             "Runtime draining network message={} body={}",
             short_binary_id(&env.transport_uid),
             match env.body.as_ref() {
-                Some(Body::Mls(_)) => "mls",
                 Some(Body::ReplayStatus(_)) => "replay-status",
                 Some(Body::Discovery(_)) => "discovery",
                 Some(Body::Ack(_)) => "ack",
@@ -798,26 +788,8 @@ fn mark_superseded_history(platform: &PlatformRuntime, result: &GroupMessageWork
         .mark_discarded(&application.envelope.transport_uid, reason);
 }
 
-fn should_accept_group_envelope(
-    envelope: &Envelope,
-    known_groups: &HashSet<GroupId>,
-    receive_groups: &HashSet<GroupId>,
-) -> bool {
+fn should_accept_group_envelope(envelope: &Envelope, receive_groups: &HashSet<GroupId>) -> bool {
     match envelope.body.as_ref() {
-        Some(Body::Mls(payload)) => {
-            let kind =
-                MlsMessageKind::try_from(payload.kind).unwrap_or(MlsMessageKind::Unspecified);
-            let group_id = decode_group_id(&envelope.group_id)
-                .or_else(|| mls::message_group_id(&payload.message).ok());
-            let Some(group_id) = group_id else {
-                return false;
-            };
-            match kind {
-                MlsMessageKind::MlsApplication => receive_groups.contains(&group_id),
-                MlsMessageKind::MlsCommit => known_groups.contains(&group_id),
-                _ => false,
-            }
-        }
         Some(Body::StaticGroup(_)) | Some(Body::Transport(_)) => {
             decode_group_id(&envelope.group_id)
                 .is_some_and(|group_id| receive_groups.contains(&group_id))
@@ -853,42 +825,16 @@ fn update_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::envelope::EnvelopeBuilder;
-    #[cfg(feature = "mls")]
-    use crate::profile::Identity;
+    use crate::felrax_message::envelope::Body;
 
     #[test]
-    #[cfg(feature = "mls")]
-    fn application_is_filtered_before_dispatch_by_receive_group() {
-        let group_id = 42;
-        let mut identity = Identity::generate();
-        mls::create_group(&mut identity, group_id).unwrap();
-        let encrypted =
-            mls::encrypt_application_message(&mut identity, group_id, b"payload").unwrap();
-        let envelope = EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 0, encrypted);
-        let known = HashSet::from([group_id]);
+    fn unknown_group_is_filtered() {
+        let group = Envelope {
+            group_id: 42_u128.to_be_bytes().to_vec(),
+            body: Some(Body::StaticGroup(Default::default())),
+            ..Default::default()
+        };
 
-        assert!(!should_accept_group_envelope(
-            &envelope,
-            &known,
-            &HashSet::new()
-        ));
-        assert!(should_accept_group_envelope(
-            &envelope,
-            &known,
-            &HashSet::from([group_id])
-        ));
-    }
-
-    #[test]
-    fn unknown_commit_is_filtered() {
-        let known = HashSet::new();
-        let commit = EnvelopeBuilder::mls(42, MlsMessageKind::MlsCommit, 1, vec![1]);
-
-        assert!(!should_accept_group_envelope(
-            &commit,
-            &known,
-            &HashSet::new()
-        ));
+        assert!(!should_accept_group_envelope(&group, &HashSet::new()));
     }
 }

@@ -9,7 +9,6 @@ links = "felrax-tauri-plugin"
 
 [features]
 default = []
-mls = []
 transport-only = []
 nexus-sdk = []
 

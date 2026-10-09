@@ -3,15 +3,13 @@ use super::{
     require,
 };
 use crate::{
-    envelope::EnvelopeBuilder,
-    felrax_message::{Command, GroupMemberRole, MlsMessageKind, SetGroupMemberRole, command::Cmd},
     group::{
-        GroupProtocol, MemberRole, MemberStatus,
+        MemberRole, MemberStatus,
         discovery::{self, NearbyDevice},
-        display_group_id, mls,
+        display_group_id,
         presence::GroupPresence,
     },
-    network, profile, time,
+    profile, time,
 };
 use std::collections::BTreeSet;
 
@@ -147,6 +145,13 @@ impl PluginHost {
             return Err(plugin_error("groupNotFound", "group does not exist"));
         };
         self.refresh_groups_with_context(context(plugin_id, request_id));
+        if let Err(error) = discovery::publish_group_roster(
+            &self.profile_store,
+            group_id,
+            time::now_ts().seconds.max(0) as u64,
+        ) {
+            log::warn!("Unable to publish group roster after member removal: {error}");
+        }
         Ok(PluginResult::Group {
             group: (&updated).into(),
         })
@@ -178,49 +183,6 @@ impl PluginHost {
         }
         self.refresh_groups_with_context(context(plugin_id, request_id));
         Ok(PluginResult::Accepted)
-    }
-
-    pub(super) fn update_group_epoch(
-        &self,
-        plugin_id: &str,
-        request_id: &str,
-        capabilities: &BTreeSet<String>,
-        id: String,
-    ) -> Result<PluginResult, PluginError> {
-        require(capabilities, capability::GROUPS_CREDENTIALS_WRITE)?;
-        let group_id = parse_group_id(&id)?;
-        let updated = self.profile_store.edit(|profile| {
-            if !profile
-                .groups
-                .entries
-                .values()
-                .any(|group| group.id == group_id)
-            {
-                return None;
-            }
-            let bundle = mls::prepare_epoch_update(&mut profile.identity, group_id).ok()?;
-            let state = mls::apply_pending_commit(&mut profile.identity, group_id).ok()?;
-            let group = profile
-                .groups
-                .entries
-                .values_mut()
-                .find(|group| group.id == group_id)?;
-            group.key_epoch = state.epoch;
-            Some((group.clone(), bundle))
-        });
-        let Some((updated, bundle)) = updated else {
-            return Err(plugin_error("groupNotFound", "group does not exist"));
-        };
-        network::publish(EnvelopeBuilder::mls(
-            group_id,
-            MlsMessageKind::MlsCommit,
-            bundle.epoch,
-            bundle.commit,
-        ));
-        self.refresh_groups_with_context(context(plugin_id, request_id));
-        Ok(PluginResult::Group {
-            group: (&updated).into(),
-        })
     }
 
     pub(super) fn list_group_members(
@@ -268,48 +230,43 @@ impl PluginHost {
             {
                 return None;
             }
-            if group.protocol != GroupProtocol::Mls {
-                let group = profile
-                    .groups
-                    .entries
-                    .values_mut()
-                    .find(|group| group.id == group_id)?;
-                if let Some(member) = group.members.get_mut(&device_id) {
-                    member.status = MemberStatus::Revoked;
-                    member.revoked_at = Some(time::now_ts().seconds.max(0) as u64);
-                }
-                return Some((group.clone(), None));
-            }
-            let bundle =
-                mls::prepare_remove_member(&mut profile.identity, group_id, &device_id).ok()?;
-            let state = mls::apply_pending_commit(&mut profile.identity, group_id).ok()?;
             let group = profile
                 .groups
                 .entries
                 .values_mut()
                 .find(|group| group.id == group_id)?;
-            group.key_epoch = state.epoch;
-            if let Some(member) = group.members.get_mut(&device_id) {
-                member.status = MemberStatus::Revoked;
-                member.revoked_at = Some(time::now_ts().seconds.max(0) as u64);
+            if group
+                .members
+                .get(&device_id)
+                .is_some_and(|member| member.status == MemberStatus::Pending)
+            {
+                let invite_id = group
+                    .members
+                    .get(&device_id)
+                    .and_then(|member| member.invite_id.clone());
+                group.members.remove(&device_id);
+                if let Some(invite_id) = invite_id {
+                    discovery::complete_outbound_invite(&invite_id);
+                }
+            } else {
+                group.remove_member(&actor, &device_id).ok()?;
             }
-            Some((group.clone(), Some(bundle)))
+            Some(group.clone())
         });
-        let Some((group, bundle)) = updated else {
+        let Some(group) = updated else {
             return Err(plugin_error(
                 "memberRemovalFailed",
                 "member does not exist or the local device is not an administrator",
             ));
         };
-        if let Some(bundle) = bundle {
-            network::publish(EnvelopeBuilder::mls(
-                group_id,
-                MlsMessageKind::MlsCommit,
-                bundle.epoch,
-                bundle.commit,
-            ));
-        }
         self.refresh_groups_with_context(context(plugin_id, request_id));
+        if let Err(error) = discovery::publish_group_roster(
+            &self.profile_store,
+            group_id,
+            time::now_ts().seconds.max(0) as u64,
+        ) {
+            log::warn!("Unable to publish group roster after member removal: {error}");
+        }
         Ok(PluginResult::Group {
             group: (&group).into(),
         })
@@ -326,55 +283,58 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_MEMBERS_MANAGE)?;
         let group_id = parse_group_id(&id)?;
-        let authorized = self.profile_store.edit(|profile| {
-            let actor = profile.identity.device_id().to_owned();
-            let group = profile
-                .groups
-                .entries
-                .values()
-                .find(|group| group.id == group_id)?;
-            let actor = group.members.get(&actor)?;
-            Some(
-                actor.status == MemberStatus::Active
-                    && actor.role == MemberRole::Owner
-                    && group.members.contains_key(&device_id)
-                    && device_id != group.owner_device_id,
-            )
-        });
-        if authorized != Some(true) {
+        if role == MemberRole::Owner {
+            return Err(plugin_error(
+                "memberRoleUpdateFailed",
+                "ownership transfer is not supported",
+            ));
+        }
+        let updated = self
+            .profile_store
+            .edit(|profile| {
+                let actor = profile.identity.device_id().to_owned();
+                let group = profile
+                    .groups
+                    .entries
+                    .values()
+                    .find(|group| group.id == group_id)?;
+                let actor = group.members.get(&actor)?;
+                Some(
+                    actor.status == MemberStatus::Active
+                        && actor.role == MemberRole::Owner
+                        && group.members.contains_key(&device_id)
+                        && device_id != group.owner_device_id,
+                )
+            })
+            .and_then(|authorized| {
+                if !authorized {
+                    return None;
+                }
+                self.profile_store.edit(|profile| {
+                    let actor = profile.identity.device_id().to_owned();
+                    let group = profile
+                        .groups
+                        .entries
+                        .values_mut()
+                        .find(|group| group.id == group_id)?;
+                    group.set_member_role(&actor, &device_id, role).ok()?;
+                    Some(group.clone())
+                })
+            });
+        let Some(_updated) = updated else {
             return Err(plugin_error(
                 "memberRoleUpdateFailed",
                 "only the owner can change this member role",
             ));
-        }
-        let role = match role {
-            MemberRole::Admin => GroupMemberRole::GroupAdmin,
-            MemberRole::Observer => GroupMemberRole::GroupObserver,
-            MemberRole::Member => GroupMemberRole::GroupMember,
-            MemberRole::Owner => {
-                return Err(plugin_error(
-                    "memberRoleUpdateFailed",
-                    "ownership transfer is not supported",
-                ));
-            }
         };
-        network::publish_group_command(
+        self.refresh_groups_with_context(context(plugin_id, request_id));
+        if let Err(error) = discovery::publish_group_roster(
             &self.profile_store,
             group_id,
-            Command {
-                cmd: Some(Cmd::SetGroupMemberRole(SetGroupMemberRole {
-                    device_id,
-                    role: role as i32,
-                })),
-            },
-        )
-        .map_err(|error| {
-            plugin_error(
-                "memberRoleUpdateFailed",
-                format!("unable to publish member role update: {error}"),
-            )
-        })?;
-        self.refresh_groups_with_context(context(plugin_id, request_id));
+            time::now_ts().seconds.max(0) as u64,
+        ) {
+            log::warn!("Unable to publish group roster after role update: {error}");
+        }
         Ok(PluginResult::Accepted)
     }
 

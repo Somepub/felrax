@@ -56,9 +56,8 @@ void felrax_client_close(void* client);
 typedef struct DesktopRuntime FelraxRuntime;
 typedef struct FelraxNativeUi FelraxNativeUi;
 typedef enum FelraxGroupProtocol {
-    FELRAX_GROUP_PROTOCOL_MLS = 0,
-    FELRAX_GROUP_PROTOCOL_STATIC_GROUP_KEY = 1,
-    FELRAX_GROUP_PROTOCOL_TRANSPORT_ONLY = 2
+    FELRAX_GROUP_PROTOCOL_STATIC_GROUP_KEY = 2,
+    FELRAX_GROUP_PROTOCOL_TRANSPORT_ONLY = 3
 } FelraxGroupProtocol;
 typedef struct FelraxBuffer {
     uint8_t* data;

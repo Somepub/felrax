@@ -57,7 +57,6 @@ export class FelraxPlugin extends EventTarget {
   createGroup(name) { return this.request("createGroup", { name }); }
   updateGroup(id, changes) { return this.request("updateGroup", { id, ...changes }); }
   removeGroup(id) { return this.request("removeGroup", { id }); }
-  updateGroupEpoch(id) { return this.request("updateGroupEpoch", { id }); }
   listGroupMembers(id) { return this.request("listGroupMembers", { id }); }
   removeGroupMember(id, deviceId) {
     return this.request("removeGroupMember", { id, deviceId });

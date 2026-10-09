@@ -1,0 +1,10 @@
+[registries."felrax-cargo"]
+index = "sparse+https://nexus.wayren.ee/repository/felrax-cargo/"
+
+[registry]
+global-credential-providers = ["cargo:token"]
+
+[env]
+# mozjpeg-sys enables MSVC bit-scan intrinsics for this target but does not
+# enable its matching <intrin.h> include when cross-compiling with clang-cl.
+"CFLAGS_x86_64-pc-windows-msvc" = { value = "-DHAVE_INTRIN_H", force = true }

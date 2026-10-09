@@ -10,7 +10,7 @@ pub mod discovery;
 pub mod presence;
 mod protocol;
 
-pub use protocol::{GroupProtocol, SharedGroupKey, mls};
+pub use protocol::{GroupProtocol, SharedGroupKey};
 
 pub type GroupId = u128;
 pub const UNSET: GroupId = 0;

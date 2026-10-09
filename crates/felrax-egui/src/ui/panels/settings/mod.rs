@@ -163,7 +163,7 @@ impl SettingsPanel {
             } else {
                 (
                     "Disable server replay cache?",
-                    "Felrax will close after saving this setting. Open it again to fetch server history from cursor zero. The encrypted map snapshot remains available because previously consumed MLS messages cannot be decrypted twice.",
+                    "Felrax will close after saving this setting. Open it again to fetch server history from cursor zero. The encrypted map snapshot remains available because previously consumed encrypted messages cannot be decrypted twice.",
                     "Disable and close",
                     true,
                 )

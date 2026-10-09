@@ -15,7 +15,11 @@ use std::{
     ffi::c_void,
     path::PathBuf,
     ptr::NonNull,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -23,7 +27,7 @@ use std::{
 enum Command {
     SurfaceCreated(usize),
     SurfaceChanged(u32, u32),
-    SurfaceDestroyed,
+    SurfaceDestroyed(mpsc::Sender<()>),
     Touch {
         action: i32,
         id: i32,
@@ -36,6 +40,11 @@ enum Command {
 }
 
 const MAX_COMMANDS_PER_FRAME: usize = 256;
+const MAP_STATUS_STARTING: u8 = 0;
+const MAP_STATUS_SURFACE_READY: u8 = 1;
+const MAP_STATUS_FIRST_FRAME: u8 = 2;
+const MAP_STATUS_FAILED: u8 = 3;
+const MAP_STATUS_STOPPED: u8 = 4;
 
 #[derive(Default)]
 struct FrameDiagnostics {
@@ -93,11 +102,13 @@ impl FrameDiagnostics {
 
 pub struct NativeMapViewHandle {
     sender: mpsc::Sender<Command>,
+    status: Arc<AtomicU8>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Drop for NativeMapViewHandle {
     fn drop(&mut self) {
+        self.status.store(MAP_STATUS_STOPPED, Ordering::Release);
         let _ = self.sender.send(Command::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -132,7 +143,7 @@ impl SurfaceRenderer {
     fn synchronize(&self) {
         if let Err(error) = self.device.poll(wgpu::PollType::Wait {
             submission_index: None,
-            timeout: None,
+            timeout: Some(Duration::from_millis(250)),
         }) {
             log::error!("Unable to synchronize embedded Felrax map GPU: {error}");
         }
@@ -330,8 +341,10 @@ impl SurfaceRenderer {
         self.surface.is_some()
     }
 
-    fn render(&mut self, context: &egui::Context, output: &egui::FullOutput) {
-        let Some(surface) = &self.surface else { return };
+    fn render(&mut self, context: &egui::Context, output: &egui::FullOutput) -> bool {
+        let Some(surface) = &self.surface else {
+            return false;
+        };
         let paint_jobs = context.tessellate(output.shapes.clone(), output.pixels_per_point);
         for (id, delta) in &output.textures_delta.set {
             self.render_state.renderer.write().update_texture(
@@ -370,13 +383,13 @@ impl SurfaceRenderer {
                     | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
                     status => {
                         self.log_surface_status(&status);
-                        return;
+                        return false;
                     }
                 }
             }
             status => {
                 self.log_surface_status(&status);
-                return;
+                return false;
             }
         };
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
@@ -421,6 +434,7 @@ impl SurfaceRenderer {
         for id in &output.textures_delta.free {
             self.render_state.renderer.write().free_texture(id);
         }
+        true
     }
 
     fn log_surface_status(&mut self, status: &wgpu::CurrentSurfaceTexture) {
@@ -545,6 +559,7 @@ fn run_view(
     data_dir: PathBuf,
     pixels_per_point: f32,
     activity: Option<GlobalRef>,
+    status: Arc<AtomicU8>,
 ) {
     let mut renderer = None;
     let mut ui = None;
@@ -612,7 +627,9 @@ fn run_view(
                     pixels_per_point,
                     activity.as_ref(),
                     ui_repaint_sender,
+                    &status,
                 ) {
+                    status.store(MAP_STATUS_STOPPED, Ordering::Release);
                     return;
                 }
             }
@@ -625,7 +642,9 @@ fn run_view(
                 let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
                 let ui_time = ui_started.elapsed();
                 let render_started = Instant::now();
-                renderer.render(&ui.context, &output);
+                if renderer.render(&ui.context, &output) {
+                    status.store(MAP_STATUS_FIRST_FRAME, Ordering::Release);
+                }
                 let render_time = render_started.elapsed();
                 diagnostics.record_frame(ui_time, render_time);
                 let delay = output
@@ -686,15 +705,21 @@ fn apply_command(
     pixels_per_point: f32,
     activity: Option<&GlobalRef>,
     repaint_sender: mpsc::Sender<Command>,
+    status: &Arc<AtomicU8>,
 ) -> bool {
     match command {
         Command::SurfaceCreated(window) => {
+            status.store(MAP_STATUS_STARTING, Ordering::Release);
             if let Some(value) = renderer.as_mut() {
                 match value.attach_surface(window) {
                     Ok(()) => {
                         *size = [value.config.width, value.config.height];
+                        status.store(MAP_STATUS_SURFACE_READY, Ordering::Release);
                     }
-                    Err(error) => log::error!("Unable to reattach embedded Felrax map: {error}"),
+                    Err(error) => {
+                        status.store(MAP_STATUS_FAILED, Ordering::Release);
+                        log::error!("Unable to reattach embedded Felrax map: {error}");
+                    }
                 }
             } else {
                 match SurfaceRenderer::new(window) {
@@ -717,8 +742,12 @@ fn apply_command(
                         }
                         *ui = Some(native_ui);
                         *renderer = Some(value);
+                        status.store(MAP_STATUS_SURFACE_READY, Ordering::Release);
                     }
-                    Err(error) => log::error!("Unable to initialize embedded Felrax map: {error}"),
+                    Err(error) => {
+                        status.store(MAP_STATUS_FAILED, Ordering::Release);
+                        log::error!("Unable to initialize embedded Felrax map: {error}");
+                    }
                 }
             }
         }
@@ -728,10 +757,12 @@ fn apply_command(
                 renderer.resize(size[0], size[1]);
             }
         }
-        Command::SurfaceDestroyed => {
+        Command::SurfaceDestroyed(acknowledgement) => {
+            status.store(MAP_STATUS_STARTING, Ordering::Release);
             if let Some(renderer) = renderer.as_mut() {
                 renderer.detach_surface();
             }
+            let _ = acknowledgement.send(());
         }
         Command::Touch {
             action, id, x, y, ..
@@ -805,10 +836,13 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
         }
     };
     let (sender, receiver) = mpsc::channel();
+    let status = Arc::new(AtomicU8::new(MAP_STATUS_STARTING));
+    let thread_status = status.clone();
     let repaint_sender = sender.clone();
     let thread = thread::Builder::new()
         .name("felrax-android-map".to_owned())
         .spawn(move || {
+            let run_status = thread_status.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let runtime_context = tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(2)
@@ -823,10 +857,12 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
                         data_dir,
                         pixels_per_point,
                         activity,
+                        run_status,
                     )
                 });
             }));
             if let Err(payload) = result {
+                thread_status.store(MAP_STATUS_FAILED, Ordering::Release);
                 let message = payload
                     .downcast_ref::<&str>()
                     .copied()
@@ -839,6 +875,7 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
     let Some(thread) = thread else { return 0 };
     Box::into_raw(Box::new(NativeMapViewHandle {
         sender,
+        status,
         thread: Some(thread),
     })) as usize
 }
@@ -861,7 +898,19 @@ pub fn surface_changed(value: usize, width: u32, height: u32) {
 
 pub fn surface_destroyed(value: usize) {
     if let Some(handle) = unsafe { handle(value) } {
-        let _ = handle.sender.send(Command::SurfaceDestroyed);
+        let (acknowledgement_sender, acknowledgement_receiver) = mpsc::channel();
+        if handle
+            .sender
+            .send(Command::SurfaceDestroyed(acknowledgement_sender))
+            .is_ok()
+        {
+            if acknowledgement_receiver
+                .recv_timeout(Duration::from_millis(750))
+                .is_err()
+            {
+                log::warn!("Timed out waiting for embedded Felrax map surface teardown");
+            }
+        }
     }
 }
 
@@ -875,6 +924,15 @@ pub fn touch(value: usize, action: i32, id: i32, x: f32, y: f32) {
             queued_at: Instant::now(),
         });
     }
+}
+
+pub fn surface_ready(value: usize) -> bool {
+    unsafe { handle(value) }.is_some_and(|handle| {
+        matches!(
+            handle.status.load(Ordering::Acquire),
+            MAP_STATUS_SURFACE_READY | MAP_STATUS_FIRST_FRAME
+        )
+    })
 }
 
 pub unsafe fn destroy(value: usize) {
@@ -948,6 +1006,19 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceDestroy
     handle_value: jni::sys::jlong,
 ) {
     surface_destroyed(handle_value as usize);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceReady(
+    _env: JNIEnv,
+    _view: JObject,
+    handle_value: jni::sys::jlong,
+) -> jni::sys::jboolean {
+    if surface_ready(handle_value as usize) {
+        1
+    } else {
+        0
+    }
 }
 
 #[unsafe(no_mangle)]

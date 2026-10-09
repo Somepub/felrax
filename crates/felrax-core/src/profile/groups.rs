@@ -1,7 +1,6 @@
 use crate::{
     group::{
-        GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, mls, random_group_id,
-        validate_group_name,
+        GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, random_group_id, validate_group_name,
     },
     profile::Identity,
 };
@@ -44,17 +43,7 @@ impl Groups {
         }
         let name = name.into();
         let name = validate_group_name(&name)?.to_owned();
-        let epoch = if protocol.is_mls() {
-            Some(mls::create_group(identity, id)?)
-        } else {
-            None
-        };
         let id = self.add_with_id_and_protocol(id, name.clone(), identity, protocol);
-        if let Some(epoch) = epoch
-            && let Some(group) = self.entries.get_mut(&name)
-        {
-            group.key_epoch = epoch;
-        }
         Ok(id)
     }
 

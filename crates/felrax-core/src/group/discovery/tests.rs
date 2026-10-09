@@ -61,47 +61,6 @@ fn a_new_discovery_id_replaces_the_same_device() {
 }
 
 #[test]
-fn invalid_key_package_response_does_not_consume_pending_request() {
-    let discovery = DiscoveryService::new(Arc::new(NetworkBus::new()));
-    let requester = Identity::generate();
-    let responder = Identity::generate();
-    let device = nearby(&responder, DISCOVERY_A, 200);
-    let request = discovery.request_key_package(&requester, device, 42, 100);
-    let mut response = KeyPackageResponse {
-        request_id: request.request_id.clone(),
-        key_package: vec![1, 2, 3],
-        expires_at: request.expires_at,
-        responder_signing_public_key: Vec::new(),
-        signature: Vec::new(),
-    };
-    sign_key_package_response(&responder, &mut response);
-
-    let mut tampered = response.clone();
-    tampered.key_package.push(4);
-    assert!(
-        discovery
-            .take_key_package_response(&tampered, 101)
-            .is_none()
-    );
-    assert!(
-        discovery
-            .take_key_package_response(&response, 101)
-            .is_some()
-    );
-}
-
-#[test]
-fn key_package_request_is_not_recreated_while_pending() {
-    let discovery = DiscoveryService::new(Arc::new(NetworkBus::new()));
-    let requester = Identity::generate();
-    let responder = Identity::generate();
-    let device = nearby(&responder, "00000000-0000-0000-0000-000000000000", 700);
-    let first = discovery.request_key_package(&requester, device.clone(), 77, 100);
-    let second = discovery.request_key_package(&requester, device, 77, 101);
-    assert_eq!(first.request_id, second.request_id);
-}
-
-#[test]
 fn recurring_announcement_envelope_stays_small() {
     use crate::felrax_discovery::DeviceAnnouncement;
 
@@ -197,40 +156,6 @@ fn presence_batches_are_sorted_deduplicated_and_radio_bounded() {
 }
 
 #[test]
-#[cfg(feature = "mls")]
-fn targeted_key_package_exchange_has_bounded_packets() {
-    let discovery = DiscoveryService::new(Arc::new(NetworkBus::new()));
-    let requester = Identity::generate();
-    let mut responder = Identity::generate();
-    let device = nearby(&responder, "00000000-0000-0000-0000-000000000000", 700);
-    let request = discovery.request_key_package(&requester, device, 42, 100);
-    let key_package = group::mls::generate_key_package(&mut responder).unwrap();
-    let mut response = KeyPackageResponse {
-        request_id: request.request_id.clone(),
-        key_package,
-        expires_at: request.expires_at,
-        responder_signing_public_key: Vec::new(),
-        signature: Vec::new(),
-    };
-    sign_key_package_response(&responder, &mut response);
-
-    let request_sizes = encoded_sizes(discovery_packet::Body::KeyPackageRequest(request));
-    let response_sizes =
-        encoded_sizes(discovery_packet::Body::KeyPackageResponse(response.clone()));
-    println!(
-        "key request packet={} envelope={}; response packet={} envelope={}",
-        request_sizes.0, request_sizes.1, response_sizes.0, response_sizes.1
-    );
-    assert!(request_sizes.1 <= 200);
-    assert!(response_sizes.1 <= 480);
-    assert!(
-        discovery
-            .take_key_package_response(&response, 101)
-            .is_some()
-    );
-}
-
-#[test]
 fn invite_signature_binds_welcome_and_group_metadata() {
     let identity = Identity::generate();
     let invited_identity = Identity::generate();
@@ -256,8 +181,9 @@ fn invite_signature_binds_welcome_and_group_metadata() {
         sender_signing_public_key: [0; 32],
         target_signing_public_key: invited_identity.signing_public_key(),
         expires_at: time::now_ts().seconds.max(0) as u64 + 600,
-        protocol: group::GroupProtocol::Mls,
+        protocol: group::GroupProtocol::StaticGroupKey,
         static_key_packages: Vec::new(),
+        roster_sync: false,
         signature: Vec::new(),
     };
 
@@ -268,6 +194,12 @@ fn invite_signature_binds_welcome_and_group_metadata() {
     assert_eq!(proto.group_id, 42_u128.to_be_bytes());
     assert_eq!(proto.members.len(), 2);
     assert!(proto.members.iter().any(|member| member.role == 1));
+    assert!(
+        proto
+            .members
+            .iter()
+            .any(|member| member.invite_id == INVITE_A)
+    );
 
     invite.request_id = "transport-generated-request".to_owned();
 
@@ -284,6 +216,18 @@ fn invite_signature_binds_welcome_and_group_metadata() {
         .unwrap()
         .display_name = "Forged callsign".to_owned();
     assert!(!tampered.verify());
+
+    let mut roster = invite.clone();
+    roster.roster_sync = true;
+    let member = roster
+        .members
+        .get_mut(invited_identity.device_id())
+        .unwrap();
+    member.status = MemberStatus::Active;
+    member.invite_id = None;
+    roster.sign(&identity);
+    assert!(roster.verify());
+    assert!(roster.to_proto().unwrap().roster_sync);
 
     let mut tampered = invite;
     tampered.expires_at += 1;

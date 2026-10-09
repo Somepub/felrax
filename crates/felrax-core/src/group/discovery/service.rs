@@ -25,8 +25,6 @@ pub(super) struct DiscoveryState {
     pub(super) nearby_devices: DiscoveryRegistry,
     pub(super) inbound_invites: BTreeMap<String, NearbyInviteRequest>,
     pub(super) local_discovery_ids: BTreeSet<String>,
-    pub(super) pending_key_packages: BTreeMap<Vec<u8>, PendingKeyPackageRequest>,
-    pub(super) key_package_responses: BTreeMap<Vec<u8>, KeyPackageResponse>,
     pub(super) outbound_invites: BTreeMap<String, PendingOutboundInvite>,
     pub(super) resolved_inbound_invites: BTreeMap<String, ResolvedInvite>,
     pub(super) local_schedule: LocalDiscoverySchedule,
@@ -112,91 +110,11 @@ impl DiscoveryService {
         self.state.lock().outbound_invites.remove(invite_id);
     }
 
-    pub fn request_key_package(
-        &self,
-        identity: &Identity,
-        device: NearbyDevice,
-        group_id: GroupId,
-        now: u64,
-    ) -> KeyPackageRequest {
-        self.queue_key_package_request(identity, device, group_id, now)
-            .0
-    }
-
-    pub(super) fn queue_key_package_request(
-        &self,
-        identity: &Identity,
-        device: NearbyDevice,
-        group_id: GroupId,
-        now: u64,
-    ) -> (KeyPackageRequest, bool) {
-        let mut state = self.state.lock();
-        let pending = &mut state.pending_key_packages;
-        if let Some(existing) = pending.values().find(|request| {
-            request.request.expires_at >= now
-                && request.group_id == group_id
-                && request.device.device_id == device.device_id
-        }) {
-            return (existing.request.clone(), false);
-        }
-        let request = super::new_key_package_request(identity, &device, group_id, now);
-        pending.insert(
-            request.request_id.clone(),
-            PendingKeyPackageRequest {
-                device,
-                group_id,
-                request: request.clone(),
-                attempts: 1,
-                next_retry_at: now.saturating_add(KEY_PACKAGE_RETRY_DELAYS_SECONDS[0]),
-            },
-        );
-        (request, true)
-    }
-
-    pub fn take_key_package_response(
-        &self,
-        response: &KeyPackageResponse,
-        now: u64,
-    ) -> Option<PendingKeyPackageRequest> {
-        let mut state = self.state.lock();
-        let requests = &mut state.pending_key_packages;
-        let pending = requests.get(&response.request_id)?.clone();
-        if response.expires_at < now
-            || pending.request.expires_at < now
-            || response.expires_at > pending.request.expires_at
-            || response.key_package.is_empty()
-        {
-            return None;
-        }
-        let key: [u8; 32] = response
-            .responder_signing_public_key
-            .as_slice()
-            .try_into()
-            .ok()?;
-        if key != pending.device.signing_public_key {
-            return None;
-        }
-        let verifying = VerifyingKey::from_bytes(&key).ok()?;
-        let signature: [u8; 64] = response.signature.as_slice().try_into().ok()?;
-        let mut unsigned = response.clone();
-        unsigned.signature.clear();
-        verifying
-            .verify(
-                &unsigned.encode_to_vec(),
-                &Signature::from_bytes(&signature),
-            )
-            .ok()?;
-        requests.remove(&response.request_id);
-        Some(pending)
-    }
-
     pub fn publish_packet(&self, body: discovery_packet::Body) -> bool {
         let kind = match &body {
             discovery_packet::Body::Announcement(_) => "announcement",
             discovery_packet::Body::Invite(_) => "invite",
             discovery_packet::Body::Presence(_) => "presence",
-            discovery_packet::Body::KeyPackageRequest(_) => "key-package-request",
-            discovery_packet::Body::KeyPackageResponse(_) => "key-package-response",
             discovery_packet::Body::InviteDecision(_) => "invite-decision",
         };
         let packet = DiscoveryPacket {
@@ -222,49 +140,6 @@ impl DiscoveryService {
             self.network.send_envelope(envelope),
             PublishDisposition::Failed
         )
-    }
-
-    pub fn key_package_response(
-        &self,
-        profile_store: &ProfileStoreHandle,
-        request: &KeyPackageRequest,
-        now: u64,
-    ) -> anyhow::Result<Option<KeyPackageResponse>> {
-        if !uuid_string(&request.target_discovery_id)
-            .is_some_and(|id| self.is_local_discovery_id(&id))
-            || !verify_key_package_request(request, now)
-        {
-            return Ok(None);
-        }
-        {
-            let mut state = self.state.lock();
-            state
-                .key_package_responses
-                .retain(|_, response| response.expires_at >= now);
-            if let Some(response) = state.key_package_responses.get(&request.request_id) {
-                return Ok(Some(response.clone()));
-            }
-        }
-        let response = profile_store.edit(|profile| {
-            let key_package = group::mls::generate_key_package(&mut profile.identity)?;
-            let mut response = KeyPackageResponse {
-                request_id: request.request_id.clone(),
-                key_package,
-                expires_at: request.expires_at,
-                responder_signing_public_key: Vec::new(),
-                signature: Vec::new(),
-            };
-            sign_key_package_response(&profile.identity, &mut response);
-            anyhow::Ok(response)
-        })?;
-        let mut state = self.state.lock();
-        Ok(Some(
-            state
-                .key_package_responses
-                .entry(request.request_id.clone())
-                .or_insert(response)
-                .clone(),
-        ))
     }
 
     pub fn publish_group_presence(&self, identity: &Identity, group_id: GroupId, now: u64) -> bool {
@@ -372,29 +247,6 @@ impl DiscoveryService {
         };
         super::sign_invite_decision(identity, &mut decision);
         self.publish_packet(discovery_packet::Body::InviteDecision(decision));
-    }
-
-    pub fn retry_key_package_requests(&self, now: u64) -> Vec<KeyPackageRequest> {
-        let mut state = self.state.lock();
-        let pending = &mut state.pending_key_packages;
-        pending.retain(|_, request| request.request.expires_at >= now);
-        let mut retries = Vec::new();
-        for request in pending.values_mut() {
-            if request.attempts > KEY_PACKAGE_RETRY_DELAYS_SECONDS.len()
-                || now < request.next_retry_at
-            {
-                continue;
-            }
-            retries.push(request.request.clone());
-            request.attempts += 1;
-            request.next_retry_at = request.next_retry_at.saturating_add(
-                KEY_PACKAGE_RETRY_DELAYS_SECONDS
-                    .get(request.attempts - 1)
-                    .copied()
-                    .unwrap_or(KEY_PACKAGE_REQUEST_TTL_SECONDS),
-            );
-        }
-        retries
     }
 
     pub fn maintain_local(

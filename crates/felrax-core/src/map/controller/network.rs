@@ -2,8 +2,8 @@ use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeError, builder},
     felrax_message::{
-        ApplicationContent, Envelope, Feature, MlsMessageKind, Pli, Point, UpdateFeature,
-        command::Cmd, envelope::Body,
+        ApplicationContent, Envelope, Feature, Pli, Point, UpdateFeature, command::Cmd,
+        envelope::Body,
     },
     group::GroupId,
     map::{
@@ -498,12 +498,6 @@ impl MapController {
 fn body_kind(env: &Envelope) -> &'static str {
     match env.body.as_ref() {
         Some(Body::Ack(_)) => "ack",
-
-        Some(Body::Mls(payload)) => match MlsMessageKind::try_from(payload.kind).ok() {
-            Some(MlsMessageKind::MlsApplication) => "mls-application",
-            Some(MlsMessageKind::MlsCommit) => "mls-commit",
-            _ => "mls-unknown",
-        },
 
         Some(Body::ReplayStatus(_)) => "replay-status",
         Some(Body::Discovery(_)) => "discovery",

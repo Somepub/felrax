@@ -222,7 +222,7 @@ def main() -> None:
     parser.add_argument("--maven-repository", type=Path, default=root / "android/build/repository")
     parser.add_argument("--desktop-root", type=Path, default=root / "target" / version / "desktop")
     parser.add_argument("--third-party-notices", type=Path)
-    parser.add_argument("--output", type=Path, default=root / "target" / f"felrax-sdk-{version}-final.zip")
+    parser.add_argument("--output", type=Path, default=root / "target" / f"felrax-desktop-sdk-{version}-final.zip")
     args = parser.parse_args()
 
     maven_repository = args.maven_repository.resolve()
@@ -233,9 +233,9 @@ def main() -> None:
     if not desktop_root.is_dir():
         raise SystemExit(f"Desktop SDK root does not exist: {desktop_root}")
 
-    with tempfile.TemporaryDirectory(prefix=f"felrax-sdk-{args.version}-", dir=root / "target") as temporary:
+    with tempfile.TemporaryDirectory(prefix=f"felrax-desktop-sdk-{args.version}-", dir=root / "target") as temporary:
         staging_parent = Path(temporary)
-        bundle_root = staging_parent / f"felrax-sdk-{args.version}"
+        bundle_root = staging_parent / f"felrax-desktop-sdk-{args.version}"
         bundle_root.mkdir()
         shutil.copy2(root / "LICENSE", bundle_root / "LICENSE")
         copy_maven_repository(maven_repository, bundle_root, args.version)

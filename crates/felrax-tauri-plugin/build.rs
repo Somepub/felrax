@@ -7,6 +7,7 @@ use std::{
 
 const BINARY_REPOSITORY: &str = "Somepub/felrax-desktop-sdk-binaries";
 const NEXUS_REPOSITORY: &str = "https://nexus.wayren.ee/repository/felrax";
+const NEXUS_ARTIFACT: &str = "felrax-desktop-sdk";
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FELRAX_DESKTOP_SDK_DIR");
@@ -96,7 +97,7 @@ fn sdk_directory(out_dir: &Path, platform: &str, zip_platform: &str) -> PathBuf 
         let version = env!("CARGO_PKG_VERSION");
         let url = env::var("FELRAX_SDK_URL").unwrap_or_else(|_| {
             format!(
-                "{NEXUS_REPOSITORY}/ee/felrax/felrax-sdk/{version}/felrax-sdk-{version}-final.zip"
+                "{NEXUS_REPOSITORY}/ee/felrax/{NEXUS_ARTIFACT}/{version}/{NEXUS_ARTIFACT}-{version}-final.zip"
             )
         });
         return sdk_directory_from_url(out_dir, &url, zip_platform);
@@ -212,10 +213,15 @@ fn sdk_directory_from_url(out_dir: &Path, url: &str, platform: &str) -> PathBuf 
 }
 
 fn local_sdk_zip() -> Option<PathBuf> {
-    let archive_name = format!("felrax-sdk-{}-final.zip", env!("CARGO_PKG_VERSION"));
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidate = manifest_dir.join("../../target").join(archive_name);
-    candidate.is_file().then_some(candidate)
+    let target_dir = manifest_dir.join("../../target");
+    [
+        format!("felrax-desktop-sdk-{}-final.zip", env!("CARGO_PKG_VERSION")),
+        format!("felrax-sdk-{}-final.zip", env!("CARGO_PKG_VERSION")),
+    ]
+    .into_iter()
+    .map(|archive_name| target_dir.join(archive_name))
+    .find(|candidate| candidate.is_file())
 }
 
 fn sdk_directory_from_zip(out_dir: &Path, archive_path: &Path, platform: &str) -> PathBuf {

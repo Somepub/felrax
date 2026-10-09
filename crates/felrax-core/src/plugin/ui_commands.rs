@@ -4,7 +4,7 @@ use super::{
     plugin_error, require,
 };
 use crate::{
-    group::{GroupProtocol, MemberStatus, discovery, display_group_id},
+    group::{MemberStatus, discovery, display_group_id},
     map::{ChatInput, MaintenanceInput},
     platform::{
         gps::{apply_profile_settings, searching_status_for},
@@ -146,27 +146,15 @@ impl PluginHost {
         let group_id = u128::from_str_radix(group.id.trim_start_matches("0x"), 16)
             .map_err(|_| plugin_error("invalidGroup", "created Group ID is invalid"))?;
         let devices = discovery::visible(now_seconds());
-        let profile_handle = self.profile_store.profile();
-        let identity = profile_handle.read().identity.clone();
-        let protocol = group.protocol;
         for device_id in device_ids {
             if let Some(device) = devices.iter().find(|device| device.device_id == device_id) {
-                if protocol == GroupProtocol::Mls {
-                    discovery::begin_key_package_request(
-                        &identity,
-                        device.clone(),
-                        group_id,
-                        now_seconds(),
-                    );
-                } else {
-                    discovery::begin_static_invite(
-                        &self.profile_store,
-                        device.clone(),
-                        group_id,
-                        now_seconds(),
-                    )
-                    .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
-                }
+                discovery::begin_static_invite(
+                    &self.profile_store,
+                    device.clone(),
+                    group_id,
+                    now_seconds(),
+                )
+                .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
             }
         }
         Ok(result)
@@ -222,27 +210,17 @@ impl PluginHost {
                         "the previous invite expired; remove the pending member before inviting again",
                     ));
                 }
+                discovery::OutboundInviteRetry::Failed => {
+                    return Err(plugin_error(
+                        "inviteSendFailed",
+                        "the invite could not be sent; try again",
+                    ));
+                }
             }
         }
-        let protocol = profile
-            .groups
-            .entries
-            .values()
-            .find(|group| group.id == group_id)
-            .map(|group| group.protocol)
-            .unwrap_or(GroupProtocol::StaticGroupKey);
-        if protocol != GroupProtocol::Mls {
-            drop(profile);
-            discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
-                .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
-        } else {
-            discovery::begin_key_package_request(
-                &profile.identity,
-                device,
-                group_id,
-                now_seconds(),
-            );
-        }
+        drop(profile);
+        discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
+            .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
         Ok(PluginResult::Accepted)
     }
 

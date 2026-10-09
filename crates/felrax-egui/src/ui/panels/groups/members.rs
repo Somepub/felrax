@@ -201,8 +201,14 @@ pub(super) fn show_members_view(
                 &member.device_id,
                 member.invite_id.as_deref(),
             );
-            if let MemberRowAction::RetryInvite(device_id) = action {
-                return MemberViewAction::RetryInvite(device_id);
+            match action {
+                MemberRowAction::RetryInvite(device_id) => {
+                    return MemberViewAction::RetryInvite(device_id);
+                }
+                MemberRowAction::Remove(device_id) => {
+                    return MemberViewAction::Remove(device_id);
+                }
+                MemberRowAction::None => {}
             }
             ui.add_space(S6);
         }
@@ -480,14 +486,7 @@ pub(super) fn member_row(
         retry_response
             .clone()
             .on_hover_text("Resend invite when the timeout has elapsed");
-        if retry_response.clicked()
-            && felrax_core::time::now_ts().seconds.max(0) as u64
-                >= felrax_core::group::discovery::outbound_invite_retry_at(
-                    invite_id.unwrap_or_default(),
-                    felrax_core::time::now_ts().seconds.max(0) as u64,
-                )
-                .unwrap_or(u64::MAX)
-        {
+        if retry_response.clicked() && invite_id.is_some() {
             action = MemberRowAction::RetryInvite(device_id.to_owned());
         }
     }

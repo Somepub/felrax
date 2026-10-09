@@ -7,7 +7,6 @@ crate-type = ["cdylib"]
 
 [features]
 default = ["dev-group"]
-mls = ["felrax-core/mls", "felrax-egui/mls"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]

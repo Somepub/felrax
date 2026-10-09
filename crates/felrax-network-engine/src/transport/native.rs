@@ -611,11 +611,7 @@ fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
         item.envelope
             .clone()
             .filter(|envelope| match envelope.body.as_ref() {
-                Some(
-                    envelope::Body::Mls(_)
-                    | envelope::Body::StaticGroup(_)
-                    | envelope::Body::Transport(_),
-                ) => true,
+                Some(envelope::Body::StaticGroup(_) | envelope::Body::Transport(_)) => true,
                 Some(envelope::Body::Discovery(_)) => {
                     !discovery_snapshot_keys(envelope, unix_seconds()).is_empty()
                 }
@@ -751,18 +747,6 @@ fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
             if value.invite_id.len() == 16 && value.expires_at >= now =>
         {
             vec![format!("invite:{}", binary_id(&value.invite_id))]
-        }
-        Some(discovery_packet::Body::KeyPackageRequest(value)) if value.expires_at >= now => {
-            vec![format!(
-                "key-package-request:{}",
-                binary_id(&value.request_id)
-            )]
-        }
-        Some(discovery_packet::Body::KeyPackageResponse(value)) if value.expires_at >= now => {
-            vec![format!(
-                "key-package-response:{}",
-                binary_id(&value.request_id)
-            )]
         }
         Some(discovery_packet::Body::InviteDecision(value)) if value.expires_at >= now => {
             vec![format!(
@@ -1067,55 +1051,8 @@ mod tests {
     use super::*;
     use crate::proto::{
         discovery::{DeviceAnnouncement, GroupPresence},
-        message::{DiscoveryPayload, MlsMessageKind, MlsPayload, Version},
+        message::{DiscoveryPayload, Version},
     };
-
-    #[test]
-    fn replay_preserves_mls_ratchet_order() {
-        let envelopes = (0_u64..450).map(|index| Envelope {
-            version: Version::Version1 as i32,
-            transport_uid: format!("history-{index}").into_bytes(),
-            group_id: vec![7; 16],
-            body: Some(envelope::Body::Mls(MlsPayload {
-                kind: MlsMessageKind::MlsApplication as i32,
-                epoch: 1,
-                message: index.to_le_bytes().to_vec(),
-            })),
-        });
-        let ordered = ordered_replay(envelopes);
-        assert_eq!(ordered.len(), 450);
-        assert_eq!(ordered[0].transport_uid, b"history-0");
-        assert_eq!(ordered[449].transport_uid, b"history-449");
-    }
-
-    #[test]
-    fn replay_deduplicates_exact_echoes_without_dropping_distinct_messages() {
-        let envelope = Envelope {
-            version: Version::Version1 as i32,
-            transport_uid: b"same-id".to_vec(),
-            group_id: vec![7; 16],
-            body: Some(envelope::Body::Mls(MlsPayload {
-                kind: MlsMessageKind::MlsApplication as i32,
-                epoch: 1,
-                message: vec![1, 2, 3],
-            })),
-        };
-        let mut distinct = envelope.clone();
-        if let Some(envelope::Body::Mls(payload)) = distinct.body.as_mut() {
-            payload.message = vec![4, 5, 6];
-        }
-
-        let replay = ordered_replay([envelope.clone(), envelope, distinct]);
-        assert_eq!(replay.len(), 2);
-        let messages: Vec<_> = replay
-            .iter()
-            .filter_map(|envelope| match envelope.body.as_ref() {
-                Some(envelope::Body::Mls(payload)) => Some(payload.message.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(messages, vec![vec![1, 2, 3], vec![4, 5, 6]]);
-    }
 
     #[test]
     fn discovery_snapshot_keeps_latest_live_announcement_per_device() {

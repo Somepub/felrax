@@ -4,9 +4,8 @@ import android.content.Context
 import java.util.concurrent.ConcurrentHashMap
 
 enum class FelraxGroupProtocol(val code: Int, val storageNamespace: String) {
-    MLS(0, "mls"),
-    STATIC_GROUP_KEY(1, "static-group-key"),
-    TRANSPORT_ONLY(2, "transport-only"),
+    STATIC_GROUP_KEY(2, "static-group-key"),
+    TRANSPORT_ONLY(3, "transport-only"),
 }
 
 data class FelraxConfig(
@@ -84,13 +83,7 @@ object FelraxRuntime {
         val appContext = context.applicationContext
         val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
             ?: config.defaultProtocol.storageNamespace
-        val runtimeDataDir = if (
-            config.defaultProtocol == FelraxGroupProtocol.MLS && config.dataNamespace == null
-        ) {
-            appContext.filesDir
-        } else {
-            appContext.filesDir.resolve("protocols").resolve(namespace)
-        }
+        val runtimeDataDir = appContext.filesDir.resolve("protocols").resolve(namespace)
         check(
             FelraxNative.startRuntimeWithProtocol(
                 appContext,

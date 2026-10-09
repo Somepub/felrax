@@ -170,9 +170,6 @@ pub enum PluginCommand {
     RemoveGroup {
         id: String,
     },
-    UpdateGroupEpoch {
-        id: String,
-    },
     ListGroupMembers {
         id: String,
     },

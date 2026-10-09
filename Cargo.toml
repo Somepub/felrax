@@ -28,7 +28,7 @@ exclude = [
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0-beta2"
+version = "0.1.0-beta4"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
@@ -57,8 +57,15 @@ uuid = { version = "1.21.0", features = ["v4"] }
 tokio = { version = "1.35.0" }
 anyhow = "1.0.104"
 
-felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-beta2" }
-felrax-core = { path = "crates/felrax-core", version = "0.1.0-beta2" }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-beta4" }
+felrax-core = { path = "crates/felrax-core", version = "0.1.0-beta4" }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+debug = 0
+strip = "symbols"
 
 [profile.android-dev]
 inherits = "dev"

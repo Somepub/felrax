@@ -213,14 +213,14 @@ struct ProfilerSnapshot {
     location: LocationStatus,
     runtime_work_ms: u64,
     runtime_wait_ms: u64,
-    mls_work_ms: u64,
-    mls_queued: usize,
+    protocol_work_ms: u64,
+    protocol_queued: usize,
     runtime_queued_events: usize,
     persistence_pending: usize,
     persistence_last_flush_ms: u64,
     location_enabled: bool,
     interval_seconds: u32,
-    mls_activity_percent: f32,
+    protocol_activity_percent: f32,
     transport_events: usize,
 }
 
@@ -233,7 +233,7 @@ pub struct PowerProfilerPanel {
     resources: Mutex<ResourceSampler>,
     previous_network: Mutex<Option<(Instant, NetworkTotals)>>,
     network_rate_smoothed: Mutex<f64>,
-    previous_mls: Mutex<Option<(Instant, u64)>>,
+    previous_protocol: Mutex<Option<(Instant, u64)>>,
     last_profiler_log: Mutex<Option<Instant>>,
     battery_calibrations: Mutex<[BatteryCalibration; 2]>,
     battery_calibration_key: Mutex<
@@ -263,7 +263,7 @@ impl PowerProfilerPanel {
             resources: Mutex::new(ResourceSampler::default()),
             previous_network: Mutex::new(None),
             network_rate_smoothed: Mutex::new(0.0),
-            previous_mls: Mutex::new(None),
+            previous_protocol: Mutex::new(None),
             last_profiler_log: Mutex::new(None),
             battery_calibrations: Mutex::new([
                 BatteryCalibration::default(),
@@ -311,7 +311,7 @@ impl PowerProfilerPanel {
         }
         *last = Some(Instant::now());
         log::debug!(
-            "Power profiler activity={} battery={:?}% drain={:?}%/h active={:?}%/h background={:?}%/h calibration_left={:?}s cpu={:?}% gpu={:?}% memory={:?}B network={}B/s location={} fix={} enabled={} satellites={}/{} interval={}s runtime={}ms wait={}ms runtime_q={} mls={}ms mls_q={} mls_activity={:.0}% transport_events={} persistence_pending={} persistence_flush={}ms",
+            "Power profiler activity={} battery={:?}% drain={:?}%/h active={:?}%/h background={:?}%/h calibration_left={:?}s cpu={:?}% gpu={:?}% memory={:?}B network={}B/s location={} fix={} enabled={} satellites={}/{} interval={}s runtime={}ms wait={}ms runtime_q={} protocol={}ms protocol_q={} protocol_activity={:.0}% transport_events={} persistence_pending={} persistence_flush={}ms",
             snapshot.activity_state.label(),
             snapshot.resources.battery_percent,
             snapshot.measured_drain_per_hour,
@@ -331,9 +331,9 @@ impl PowerProfilerPanel {
             snapshot.runtime_work_ms,
             snapshot.runtime_wait_ms,
             snapshot.runtime_queued_events,
-            snapshot.mls_work_ms,
-            snapshot.mls_queued,
-            snapshot.mls_activity_percent,
+            snapshot.protocol_work_ms,
+            snapshot.protocol_queued,
+            snapshot.protocol_activity_percent,
             snapshot.transport_events,
             snapshot.persistence_pending,
             snapshot.persistence_last_flush_ms,
@@ -407,8 +407,8 @@ impl PowerProfilerPanel {
                 event.source == felrax_core::network::monitor::NetworkIngressSource::Stream
             })
             .count();
-        let (mls_activity_percent, mls_recent) = {
-            let mut previous = self.previous_mls.lock();
+        let (protocol_activity_percent, protocol_recent) = {
+            let mut previous = self.previous_protocol.lock();
             let base = (worker.last_work_ms.min(500) as f32 / 500.0 * 100.0).clamp(0.0, 100.0);
             if worker.queued > 0 {
                 *previous = Some((now, worker.processed));
@@ -486,18 +486,18 @@ impl PowerProfilerPanel {
             location,
             runtime_work_ms: runtime.last_work_ms,
             runtime_wait_ms: runtime.last_wait_ms,
-            mls_work_ms: if mls_recent {
+            protocol_work_ms: if protocol_recent {
                 worker.last_work_ms.min(500)
             } else {
                 0
             },
-            mls_queued: worker.queued,
+            protocol_queued: worker.queued,
             runtime_queued_events: runtime.queued_events,
             persistence_pending: runtime.persistence_pending,
             persistence_last_flush_ms: runtime.persistence_last_flush_ms,
             location_enabled,
             interval_seconds,
-            mls_activity_percent,
+            protocol_activity_percent,
             transport_events,
         }
     }
@@ -800,9 +800,12 @@ fn show_task_activity(ui: &mut Ui, theme: UiTheme, snapshot: &ProfilerSnapshot) 
         task_row(
             ui,
             theme,
-            "MLS crypto",
-            snapshot.mls_activity_percent,
-            format!("{} ms · q{}", snapshot.mls_work_ms, snapshot.mls_queued),
+            "group protocol",
+            snapshot.protocol_activity_percent,
+            format!(
+                "{} ms · q{}",
+                snapshot.protocol_work_ms, snapshot.protocol_queued
+            ),
         );
         task_row(
             ui,
