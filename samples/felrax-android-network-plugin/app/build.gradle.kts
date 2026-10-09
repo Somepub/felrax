@@ -39,7 +39,7 @@ android {
 
 dependencies {
     val felraxVersion = project.version
-    implementation("ee.felrax:felrax-android-plugin-api:${felraxVersion.get()}")
+    implementation("io.github.somepub:felrax-android-plugin-api:${felraxVersion.get()}")
 
     implementation("com.google.protobuf:protobuf-javalite:4.36.2")
 }

@@ -3,6 +3,9 @@ import java.nio.file.StandardCopyOption
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
+import org.gradle.api.publish.PublishingExtension
+import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.api.tasks.bundling.Jar
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.ClassWriter
@@ -79,10 +82,62 @@ subprojects {
             }
         }
     }
+
+    plugins.withId("maven-publish") {
+        val artifactTitle = when (name) {
+            "sdk" -> "Felrax Android Plugin API"
+            "ime-glue" -> "Felrax Android IME Glue"
+            "camera" -> "Felrax Android Camera"
+            "runtime" -> "Felrax Android Runtime"
+            "native-host" -> "Felrax Android Native Host"
+            "native-sdk" -> "Felrax Android Full SDK"
+            "webview-runtime" -> "Felrax Android WebView Runtime"
+            else -> "Felrax Android $name"
+        }
+        val centralSourcesJar = tasks.register<Jar>("centralSourcesJar") {
+            archiveClassifier.set("sources")
+            from(rootProject.file("../LICENSE"))
+            from(rootProject.file("../scripts/release/MAVEN_ARTIFACTS_README.md"))
+        }
+        val centralJavadocJar = tasks.register<Jar>("centralJavadocJar") {
+            archiveClassifier.set("javadoc")
+            from(rootProject.file("../scripts/release/MAVEN_ARTIFACTS_README.md"))
+        }
+        extensions.configure<PublishingExtension> {
+            publications.withType<MavenPublication>().configureEach {
+                artifact(centralSourcesJar)
+                artifact(centralJavadocJar)
+                pom {
+                    name.set(artifactTitle)
+                    description.set("$artifactTitle binary component")
+                    url.set("https://github.com/Somepub/felrax")
+                    licenses {
+                        license {
+                            name.set("Felrax Proprietary SDK License")
+                            url.set("https://github.com/Somepub/felrax-maven/blob/main/LICENSE")
+                            distribution.set("repo")
+                        }
+                    }
+                    developers {
+                        developer {
+                            id.set("Somepub")
+                            name.set("Felrax")
+                            url.set("https://github.com/Somepub")
+                        }
+                    }
+                    scm {
+                        connection.set("scm:git:https://github.com/Somepub/felrax.git")
+                        developerConnection.set("scm:git:ssh://git@github.com/Somepub/felrax.git")
+                        url.set("https://github.com/Somepub/felrax")
+                    }
+                }
+            }
+        }
+    }
 }
 
 allprojects {
-    group = "ee.felrax"
+    group = "io.github.somepub"
     version = "0.1.0-beta1"
 }
 

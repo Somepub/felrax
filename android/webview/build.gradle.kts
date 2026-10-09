@@ -27,6 +27,6 @@ android {
 }
 
 dependencies {
-    implementation("ee.felrax:felrax-android-webview:${rootProject.version}")
+    implementation("io.github.somepub:felrax-android-webview:${rootProject.version}")
     implementation(libs.androidx.appcompat)
 }

@@ -42,7 +42,7 @@ android {
             jvmTarget.set(JvmTarget.JVM_17)
         }
     }
-    publishing { singleVariant("release") { withSourcesJar() } }
+    publishing { singleVariant("release") }
 }
 
 protobuf {
@@ -76,7 +76,7 @@ afterEvaluate {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "ee.felrax"
+                groupId = project.group.toString()
                 artifactId = "felrax-android-plugin-api"
                 version = project.version.toString()
             }
