@@ -22,7 +22,7 @@ pub use transport::{IngressSource, Transport, TransportContext, TransportError, 
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;
-/// Group-protocol selector passed across the native SDK ABI.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GroupProtocol {

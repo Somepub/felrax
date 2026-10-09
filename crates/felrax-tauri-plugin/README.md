@@ -1,8 +1,7 @@
 # Felrax Tauri plugin
 
-This crate links to the prebuilt Felrax Desktop SDK. It does not compile the
-Felrax SDK Rust sources and does not pull in the Galileo source submodule. On
-first build, it downloads the matching public binary release for the target
+This crate links to the prebuilt Felrax Desktop SDK.
+On first build, it downloads the matching public binary release for the target
 platform and stages the runtime library under Cargo's build directory.
 
 ## Build and link
@@ -51,5 +50,4 @@ packaged applications, ensure the Tauri bundle includes the matching runtime
 library so the operating-system loader can find it after installation.
 
 The native SDK and this plugin must have matching ABI versions. Use the same
-Felrax release version for both. Features such as `mls` and `transport-only`
-must also match the capabilities compiled into that native SDK binary.
+Felrax release version for both.
