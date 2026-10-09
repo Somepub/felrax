@@ -7,12 +7,18 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 PLATFORMS = {
-    "linux-x86_64": ("libfelrax_desktop_sdk.so", "felrax_sdk.h", "VERSION"),
+    "linux-x86_64": (
+        "x86_64-unknown-linux-gnu",
+        ("libfelrax_desktop_sdk.so", "felrax_sdk.h", "VERSION"),
+    ),
     "windows-x86_64": (
-        "felrax_desktop_sdk.dll",
-        "felrax_desktop_sdk.dll.lib",
-        "felrax_sdk.h",
-        "VERSION",
+        "x86_64-pc-windows-msvc",
+        (
+            "felrax_desktop_sdk.dll",
+            "felrax_desktop_sdk.dll.lib",
+            "felrax_sdk.h",
+            "VERSION",
+        ),
     ),
 }
 
@@ -25,8 +31,8 @@ def main() -> None:
     args = parser.parse_args()
 
     args.output.mkdir(parents=True, exist_ok=True)
-    for platform, filenames in PLATFORMS.items():
-        source_dir = args.desktop_root / platform.split("-", 1)[0] / "full"
+    for platform, (target_triple, filenames) in PLATFORMS.items():
+        source_dir = args.desktop_root / target_triple / "full"
         version = (source_dir / "VERSION").read_text(encoding="utf-8").strip()
         if version != args.version:
             raise SystemExit(
