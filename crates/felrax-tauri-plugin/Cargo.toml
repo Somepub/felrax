@@ -2,6 +2,8 @@
 name = "felrax-tauri-plugin"
 version.workspace = true
 edition.workspace = true
+repository.workspace = true
+description = "Tauri plugin for the Felrax desktop SDK"
 links = "felrax-tauri-plugin"
 
 [features]

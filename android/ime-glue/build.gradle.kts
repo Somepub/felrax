@@ -29,7 +29,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    publishing { singleVariant("release") { withSourcesJar() } }
+    publishing { singleVariant("release") }
 }
 
 kotlin {
@@ -43,7 +43,7 @@ afterEvaluate {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "ee.felrax"
+                groupId = project.group.toString()
                 artifactId = "felrax-android-ime"
                 version = project.version.toString()
             }

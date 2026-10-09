@@ -16,6 +16,10 @@ mkdir -p "${release_dir}/maven" "${release_dir}/desktop"
 
 cp -R "${repo_root}/android/build/repository/." "${release_dir}/maven/"
 cp -R "${repo_root}/target/felrax-dist/desktop/." "${release_dir}/desktop/"
+if [[ -f "${repo_root}/android/build/android-licenses.html" ]]; then
+    cp "${repo_root}/android/build/android-licenses.html" \
+        "${release_dir}/THIRD_PARTY_LICENSES.html"
+fi
 
 (
     cd "${release_dir}"

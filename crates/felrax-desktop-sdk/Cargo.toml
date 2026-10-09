@@ -2,6 +2,8 @@
 name = "felrax-desktop-sdk"
 version.workspace = true
 edition.workspace = true
+repository.workspace = true
+description = "Desktop SDK for Felrax applications"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

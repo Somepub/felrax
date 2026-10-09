@@ -25,7 +25,7 @@ android {
     kotlin.compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
     }
-    publishing { singleVariant("release") { withSourcesJar() } }
+    publishing { singleVariant("release") }
 }
 
 afterEvaluate {
@@ -33,7 +33,7 @@ afterEvaluate {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "ee.felrax"
+                groupId = project.group.toString()
                 artifactId = "felrax-android-runtime"
                 version = project.version.toString()
             }

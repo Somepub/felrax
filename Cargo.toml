@@ -29,6 +29,7 @@ exclude = [
 [workspace.package]
 edition = "2024"
 version = "0.1.0-beta1"
+repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
 galileo = { path = "galileo/galileo", version = "0.2.1" }

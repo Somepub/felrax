@@ -2,6 +2,8 @@
 name = "felrax-egui"
 version.workspace = true
 edition.workspace = true
+repository.workspace = true
+description = "egui integration for the Felrax SDK"
 
 [features]
 default = []

@@ -2,6 +2,8 @@
 name = "felrax-core"
 version.workspace = true
 edition.workspace = true
+repository.workspace = true
+description = "Core runtime for the Felrax SDK"
 
 [features]
 default = ["native"]
