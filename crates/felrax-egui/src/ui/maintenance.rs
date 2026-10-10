@@ -1,0 +1,94 @@
+use super::app::FelraxUi;
+use crate::ui::toast::{Toast, ToastAction};
+use eframe::egui;
+use web_time::{Duration, Instant};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::util::polling;
+#[cfg(not(target_arch = "wasm32"))]
+use sysinfo::{Pid, ProcessesToUpdate, System};
+
+const INVITE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn process_memory_label() -> String {
+    let mut system = System::new();
+    let pid = Pid::from_u32(std::process::id());
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
+    system
+        .process(pid)
+        .map(|process| format!("{}B", process.memory()))
+        .unwrap_or_else(|| "n/a".to_owned())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn process_memory_label() -> String {
+    "n/a".to_owned()
+}
+
+impl FelraxUi {
+    pub(crate) fn run_maintenance(&mut self, ctx: &egui::Context) {
+        self.apply_pending_tile_changes(ctx);
+
+        if self.last_plugin_refresh_at.elapsed() >= Duration::from_secs(1) {
+            self.plugins.refresh_development(&mut self.storage);
+            self.last_plugin_refresh_at = Instant::now();
+        }
+
+        // Memory diagnostics are intentionally trace-only. Avoid constructing and refreshing
+        // a sysinfo process snapshot on normal frames when trace logging is disabled.
+        if self.last_memory_log_at.elapsed() >= Duration::from_secs(5) {
+            self.last_memory_log_at = Instant::now();
+            if log::log_enabled!(log::Level::Trace) {
+                let stats = self.map_state.memory_stats();
+                log::trace!(
+                    "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
+                    process_memory_label(),
+                    stats.layer_count,
+                    stats.raster_layers,
+                    stats.tile_states,
+                    stats.tile_state_capacity,
+                    stats.tile_images,
+                    stats.decoded_image_bytes,
+                    stats.decoded_image_capacity_bytes,
+                    stats.active_tile_loads,
+                    stats.displayed_tiles,
+                    stats.gpu_texture_entries,
+                    stats.gpu_live_texture_entries,
+                    stats.gpu_image_bytes,
+                    stats.gpu_render_target_bytes,
+                    stats.gpu_packed_bundles,
+                    stats.gpu_packed_buffer_bytes,
+                );
+            }
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        polling::poll_and_schedule(ctx, &mut self.camera_feed);
+
+        if self.last_invite_poll_at.elapsed() >= INVITE_POLL_INTERVAL {
+            self.last_invite_poll_at = Instant::now();
+            self.notify_pending_group_invites();
+        }
+    }
+
+    fn notify_pending_group_invites(&mut self) {
+        for invite in felrax_core::group::discovery::pending_inbound_invites() {
+            if self
+                .notified_group_invites
+                .insert(invite.request_id.clone())
+            {
+                let group_name = if invite.group_name.is_empty() {
+                    "unnamed group"
+                } else {
+                    invite.group_name.as_str()
+                };
+                self.toasts.add(
+                    Toast::info(format!("New invite for {group_name}"))
+                        .with_duration_seconds(5.0)
+                        .with_action("Open Groups", ToastAction::OpenGroups),
+                );
+            }
+        }
+    }
+}

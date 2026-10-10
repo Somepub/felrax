@@ -13,7 +13,7 @@ use felrax_core::{
         GpsLocation, GpsOrigin, GpsStateHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
         MIN_ALTITUDE_METERS, MIN_SPEED_METERS_PER_SECOND, within,
     },
-    profile::{CoordinateFormat, Identity},
+    profile::CoordinateFormat,
 };
 
 const GPS_ACQUIRE_TIMEOUT_SECONDS: f64 = 12.0;
@@ -29,7 +29,7 @@ enum GpsFix {
 
 pub struct Info {
     gps: GpsStateHandle,
-    identity: Identity,
+    callsign: String,
     coordinate_format: CoordinateFormat,
     cached: bool,
 }
@@ -37,13 +37,13 @@ pub struct Info {
 impl Info {
     pub fn new(
         gps: GpsStateHandle,
-        identity: Identity,
+        callsign: impl Into<String>,
         coordinate_format: CoordinateFormat,
         cached: bool,
     ) -> Self {
         Self {
             gps,
-            identity,
+            callsign: callsign.into(),
             coordinate_format,
             cached,
         }
@@ -129,7 +129,7 @@ impl Info {
                                 theme,
                                 "CAL",
                                 if location.is_some() {
-                                    &self.identity.callsign
+                                    &self.callsign
                                 } else {
                                     "—"
                                 },
