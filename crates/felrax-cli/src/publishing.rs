@@ -166,10 +166,32 @@ fn credential(value: Option<&str>, environment: &str) -> Option<String> {
 }
 
 fn cargo_index_url(url: &str) -> String {
-    if url.starts_with("sparse+") || url.starts_with("git+") {
-        url.to_owned()
+    let normalized = url.trim_end_matches('/');
+    if normalized.starts_with("sparse+") || normalized.starts_with("git+") {
+        format!("{normalized}/")
     } else {
-        format!("sparse+{}", url.trim_end_matches('/'))
+        format!("sparse+{normalized}/")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cargo_index_url;
+
+    #[test]
+    fn cargo_index_url_always_has_required_trailing_slash() {
+        assert_eq!(
+            cargo_index_url("https://nexus.example/repository/felrax-cargo"),
+            "sparse+https://nexus.example/repository/felrax-cargo/"
+        );
+        assert_eq!(
+            cargo_index_url("sparse+https://nexus.example/repository/felrax-cargo/"),
+            "sparse+https://nexus.example/repository/felrax-cargo/"
+        );
+        assert_eq!(
+            cargo_index_url("git+https://example.com/index"),
+            "git+https://example.com/index/"
+        );
     }
 }
 
