@@ -45,7 +45,7 @@ pub(crate) fn publish_maven(workspace: &Path, args: &MavenPublishArgs) -> Result
 
     let maven_repository = workspace.join("android/build/repository");
     let desktop_root = workspace.join("target/felrax-dist/desktop");
-    let desktop_zip = workspace.join(format!("target/felrax-desktop-sdk-{version}-final.zip"));
+    let desktop_zip = workspace.join(format!("target/felrax-desktop-sdk-{version}.zip"));
     package_bundle(
         workspace,
         &version,

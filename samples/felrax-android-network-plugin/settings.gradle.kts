@@ -5,7 +5,7 @@ fun localSdkZip(): File? {
     val configured = System.getenv("FELRAX_SDK_ZIP")?.let(::File)
     if (configured != null) return configured
     return settingsDir
-        .resolve("../../target/felrax-sdk-0.1.0-beta2-final.zip")
+        .resolve("../../target/felrax-desktop-sdk-0.1.0-beta2.zip")
         .takeIf(File::isFile)
 }
 

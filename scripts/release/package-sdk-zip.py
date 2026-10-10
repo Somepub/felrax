@@ -215,16 +215,7 @@ Maven group is `ee.felrax`.
 
 def copy_notice(root: Path, bundle_root: Path, requested: Path | None, version: str) -> None:
     candidates = [requested] if requested else []
-    candidates.extend(
-        [
-            root / "android" / "build" / "android-licenses.html",
-            root
-            / "target"
-            / "felrax-final-package"
-            / f"felrax-sdk-{version}"
-            / "THIRD_PARTY_LICENSES.html",
-        ]
-    )
+    candidates.append(root / "android" / "build" / "android-licenses.html")
     for candidate in candidates:
         if candidate and candidate.is_file():
             shutil.copy2(candidate, bundle_root / "THIRD_PARTY_LICENSES.html")
@@ -271,7 +262,7 @@ def main() -> None:
         help="Include only this desktop target; repeat for multiple targets",
     )
     parser.add_argument("--third-party-notices", type=Path)
-    parser.add_argument("--output", type=Path, default=root / "target" / f"felrax-desktop-sdk-{version}-final.zip")
+    parser.add_argument("--output", type=Path, default=root / "target" / f"felrax-desktop-sdk-{version}.zip")
     args = parser.parse_args()
 
     maven_repository = args.maven_repository.resolve()

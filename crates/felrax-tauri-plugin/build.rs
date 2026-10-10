@@ -183,10 +183,10 @@ fn sdk_directory_from_url(out_dir: &Path, url: &str, platform: &str) -> PathBuf 
 fn local_sdk_zip() -> Option<PathBuf> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let target_dir = manifest_dir.join("../../target");
-    [
-        format!("felrax-desktop-sdk-{}-final.zip", env!("CARGO_PKG_VERSION")),
-        format!("felrax-sdk-{}-final.zip", env!("CARGO_PKG_VERSION")),
-    ]
+    [format!(
+        "felrax-desktop-sdk-{}.zip",
+        env!("CARGO_PKG_VERSION")
+    )]
     .into_iter()
     .map(|archive_name| target_dir.join(archive_name))
     .find(|candidate| candidate.is_file())
