@@ -10,6 +10,7 @@ pub(super) enum MemberViewAction {
     Remove(String),
     RetryInvite(String),
     Invite(felrax_core::group::discovery::NearbyDevice),
+    SetRole { device_id: String, role: MemberRole },
 }
 
 pub(super) fn short_device_id(device_id: &str) -> String {
@@ -104,6 +105,9 @@ pub(super) fn show_members_view(
     let can_manage = group.members.get(local_device_id).is_some_and(|member| {
         member.status == MemberStatus::Active && member.role.can_manage_members()
     });
+    let can_change_role = group.members.get(local_device_id).is_some_and(|member| {
+        member.status == MemberStatus::Active && member.role == MemberRole::Owner
+    });
     let mut remove = None;
 
     for member in group
@@ -148,11 +152,15 @@ pub(super) fn show_members_view(
             &last_seen_label,
             is_owner_member,
             can_manage,
+            can_change_role,
             &member.device_id,
             None,
         );
         match action {
             MemberRowAction::Remove(id) => remove = Some(id),
+            MemberRowAction::SetRole { device_id, role } => {
+                return MemberViewAction::SetRole { device_id, role };
+            }
             MemberRowAction::RetryInvite(_) | MemberRowAction::None => {}
         }
         ui.add_space(S6);
@@ -198,6 +206,7 @@ pub(super) fn show_members_view(
                 &status,
                 false,
                 can_manage,
+                false,
                 &member.device_id,
                 member.invite_id.as_deref(),
             );
@@ -208,6 +217,7 @@ pub(super) fn show_members_view(
                 MemberRowAction::Remove(device_id) => {
                     return MemberViewAction::Remove(device_id);
                 }
+                MemberRowAction::SetRole { .. } => {}
                 MemberRowAction::None => {}
             }
             ui.add_space(S6);
@@ -301,6 +311,43 @@ pub(super) fn show_members_view(
         }
     }
 
+    if can_manage && !group.audit_log.is_empty() {
+        ui.add_space(S16);
+        ComponentLayout::section_title(ui, theme, "MEMBERSHIP LOG");
+        ui.add_space(S8);
+        for entry in group.audit_log.iter().rev().take(20) {
+            let action = match entry.action {
+                felrax_core::group::GroupAuditAction::MemberInvited => "invited",
+                felrax_core::group::GroupAuditAction::MemberRemoved => "removed",
+                felrax_core::group::GroupAuditAction::MemberRoleChanged => "changed role of",
+            };
+            let target = if entry.target_display_name.is_empty() {
+                short_device_id(&entry.target_device_id)
+            } else {
+                entry.target_display_name.clone()
+            };
+            let role_detail = entry.role.map_or_else(String::new, |role| {
+                format!(
+                    " → {}",
+                    match role {
+                        MemberRole::Owner => "Owner",
+                        MemberRole::Admin => "Admin",
+                        MemberRole::Member => "Member",
+                        MemberRole::Observer => "Observer",
+                    }
+                )
+            });
+            ui.label(
+                RichText::new(format!(
+                    "{} {} {}{}",
+                    entry.actor_display_name, action, target, role_detail
+                ))
+                .size(FS)
+                .color(theme.text_muted),
+            );
+        }
+    }
+
     MemberViewAction::None
 }
 
@@ -308,6 +355,7 @@ pub(super) enum MemberRowAction {
     None,
     Remove(String),
     RetryInvite(String),
+    SetRole { device_id: String, role: MemberRole },
 }
 
 fn draw_status_dot(
@@ -337,6 +385,7 @@ pub(super) fn member_row(
     last_seen_label: &str,
     is_owner: bool,
     can_manage: bool,
+    can_change_role: bool,
     device_id: &str,
     invite_id: Option<&str>,
 ) -> MemberRowAction {
@@ -399,6 +448,16 @@ pub(super) fn member_row(
         ),
         vec2(role_badge_w, 16.0),
     );
+    let role_response = ui.interact(
+        role_badge_rect,
+        ui.id().with(("member_role", device_id)),
+        if can_change_role && !is_owner && status == MemberStatus::Active {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let mut action = MemberRowAction::None;
     let name_rect = Rect::from_min_max(
         pos2(text_left, rect.top() + 8.0),
         pos2(
@@ -438,6 +497,25 @@ pub(super) fn member_row(
         FontId::proportional(9.0),
         role_text_color,
     );
+    if can_change_role && !is_owner && status == MemberStatus::Active {
+        role_response
+            .clone()
+            .on_hover_text(if role == MemberRole::Admin {
+                "Remove member-management role"
+            } else {
+                "Grant member-management role"
+            });
+        if role_response.clicked() {
+            action = MemberRowAction::SetRole {
+                device_id: device_id.to_owned(),
+                role: if role == MemberRole::Admin {
+                    MemberRole::Member
+                } else {
+                    MemberRole::Admin
+                },
+            };
+        }
+    }
 
     let (status_color, glow) = if status == MemberStatus::Pending {
         (Color32::from_rgb(235, 184, 100), false)
@@ -457,8 +535,6 @@ pub(super) fn member_row(
         FontId::proportional(FS),
         status_color,
     );
-
-    let mut action = MemberRowAction::None;
 
     if status == MemberStatus::Pending && can_manage && invite_id.is_some() {
         let retry_rect = Rect::from_min_size(

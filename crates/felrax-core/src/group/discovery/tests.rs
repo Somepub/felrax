@@ -184,6 +184,17 @@ fn invite_signature_binds_welcome_and_group_metadata() {
         protocol: group::GroupProtocol::StaticGroupKey,
         static_key_packages: Vec::new(),
         roster_sync: false,
+        audit_log: vec![group::GroupAuditEntry {
+            id: "audit-1".to_owned(),
+            action: group::GroupAuditAction::MemberInvited,
+            actor_device_id: identity.device_id().to_owned(),
+            actor_display_name: identity.callsign.clone(),
+            target_device_id: invited_identity.device_id().to_owned(),
+            target_display_name: invited_identity.callsign.clone(),
+            previous_role: None,
+            role: None,
+            timestamp: 1,
+        }],
         signature: Vec::new(),
     };
 
@@ -207,6 +218,10 @@ fn invite_signature_binds_welcome_and_group_metadata() {
 
     let mut tampered = invite.clone();
     tampered.group_name = "Tampered".to_owned();
+    assert!(!tampered.verify());
+
+    let mut tampered = invite.clone();
+    tampered.audit_log[0].target_display_name = "Forged callsign".to_owned();
     assert!(!tampered.verify());
 
     let mut tampered = invite.clone();

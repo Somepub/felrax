@@ -339,6 +339,7 @@ impl FelraxUi {
             fps_counter: FpsCounter::default(),
             toasts,
             notified_group_invites: std::collections::BTreeSet::new(),
+            notified_group_events: std::collections::BTreeSet::new(),
             embedded_host,
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,

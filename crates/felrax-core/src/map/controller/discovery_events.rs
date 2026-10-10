@@ -340,6 +340,15 @@ impl MapController {
                         return Ok(ControllerResult::unchanged());
                     }
                 };
+                let Some(audit_log) = invite
+                    .audit_log
+                    .into_iter()
+                    .map(discovery::group_audit_entry_from_proto)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    log::warn!("Dropping discovery invite with invalid group audit entry");
+                    return Ok(ControllerResult::unchanged());
+                };
                 let request = discovery::NearbyInviteRequest {
                     request_id: invite_id.clone(),
                     invite_id,
@@ -360,6 +369,7 @@ impl MapController {
                         .map(Into::into)
                         .collect(),
                     roster_sync: invite.roster_sync,
+                    audit_log,
                     signature: invite.signature,
                 };
 
@@ -374,14 +384,15 @@ impl MapController {
                 }
 
                 if already_joined {
-                    let changed = self.profile_store.edit(|profile| {
+                    let local_device_id = self.profile.read().identity.device_id().to_owned();
+                    let update = self.profile_store.edit(|profile| {
                         let Some(existing) = profile
                             .groups
                             .entries
                             .values_mut()
                             .find(|group| group.id == group_id)
                         else {
-                            return false;
+                            return None;
                         };
                         let sender_authorized = existing
                             .members
@@ -393,8 +404,13 @@ impl MapController {
                                         == request.sender_signing_public_key
                             });
                         if !sender_authorized {
-                            return false;
+                            return None;
                         }
+                        let removed_from_group = request
+                            .members
+                            .get(&local_device_id)
+                            .is_some_and(|member| member.status == group::MemberStatus::Revoked);
+                        let group_name = existing.name.clone();
                         let members = request.members.values().filter(|member| {
                             request.roster_sync
                                 || member.invite_id.as_deref() == Some(request.invite_id.as_str())
@@ -402,8 +418,44 @@ impl MapController {
                         for member in members {
                             existing.add_or_update_member(member.clone());
                         }
-                        true
+                        existing.audit_log = request.audit_log.clone();
+                        if removed_from_group {
+                            profile
+                                .group_notifications
+                                .push(crate::profile::GroupNotification {
+                                    id: uuid::Uuid::new_v4().to_string(),
+                                    group_id: display_group_id(existing.id),
+                                    group_name: group_name.clone(),
+                                    title: "Removed from group".to_owned(),
+                                    body: format!("You were removed from group {group_name}"),
+                                    created_at: now,
+                                    read: false,
+                                });
+                            profile.groups.remove(&group_name);
+                        }
+                        Some((!removed_from_group, group_name, removed_from_group))
                     });
+                    let Some((changed, group_name, removed_from_group)) = update else {
+                        return Ok(ControllerResult::unchanged());
+                    };
+                    if removed_from_group {
+                        if let Some(context) = crate::platform::try_get_platform_context() {
+                            context.notifications.publish(
+                                crate::notifications::NotificationEvent {
+                                    id: format!(
+                                        "group:removed:{}:{now}",
+                                        display_group_id(group_id)
+                                    ),
+                                    title: "Removed from group".to_owned(),
+                                    body: format!("You were removed from group {group_name}"),
+                                },
+                            );
+                        }
+                        return Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        });
+                    }
                     if changed {
                         if let Some((resolved_group_id, accepted)) = self
                             .discovery

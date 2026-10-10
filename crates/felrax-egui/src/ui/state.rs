@@ -77,6 +77,7 @@ pub struct UiState {
     pub show_power_profiler: bool,
     pub show_routes: bool,
     pub show_about: bool,
+    pub unread_group_notifications: usize,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -104,6 +105,7 @@ impl UiState {
             show_power_profiler: false,
             show_routes: false,
             show_about: false,
+            unread_group_notifications: 0,
         }
     }
 

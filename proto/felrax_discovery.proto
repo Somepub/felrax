@@ -37,6 +37,7 @@ message GroupInvite {
   felrax_message.GroupProtocol protocol = 10;
   repeated StaticGroupKeyPackage static_key_packages = 11;
   bool roster_sync = 12;
+  repeated felrax_message.GroupAuditEntry audit_log = 13;
 }
 
 message StaticGroupKeyPackage {

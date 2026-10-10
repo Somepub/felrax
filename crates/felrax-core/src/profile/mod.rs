@@ -54,7 +54,22 @@ pub struct LocalProfile {
     pub settings: Settings,
     pub groups: Groups,
     #[serde(default)]
+    pub group_notifications: Vec<GroupNotification>,
+    #[serde(default)]
     pub map_camera: Option<MapCamera>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupNotification {
+    pub id: String,
+    pub group_id: String,
+    pub group_name: String,
+    pub title: String,
+    pub body: String,
+    pub created_at: u64,
+    #[serde(default)]
+    pub read: bool,
 }
 
 impl Default for LocalProfile {
@@ -65,6 +80,7 @@ impl Default for LocalProfile {
             identity: Identity::generate(),
             settings: Settings::default(),
             groups: Groups::default(),
+            group_notifications: Vec::new(),
             map_camera: None,
         }
     }

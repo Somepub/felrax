@@ -69,6 +69,7 @@ impl FelraxUi {
         if self.last_invite_poll_at.elapsed() >= INVITE_POLL_INTERVAL {
             self.last_invite_poll_at = Instant::now();
             self.notify_pending_group_invites();
+            self.notify_group_events();
         }
     }
 
@@ -86,6 +87,32 @@ impl FelraxUi {
                 self.toasts.add(
                     Toast::info(format!("New invite for {group_name}"))
                         .with_duration_seconds(5.0)
+                        .with_action("Open Groups", ToastAction::OpenGroups),
+                );
+            }
+        }
+    }
+
+    fn notify_group_events(&mut self) {
+        let notifications = self
+            .profile_store
+            .profile()
+            .read()
+            .group_notifications
+            .clone();
+        let unread = notifications.iter().filter(|event| !event.read).count();
+        self.menu_state.write().unread_group_notifications = unread;
+        let known = notifications
+            .iter()
+            .map(|event| event.id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        self.notified_group_events
+            .retain(|event_id| known.contains(event_id.as_str()));
+        for event in notifications.into_iter().filter(|event| !event.read) {
+            if self.notified_group_events.insert(event.id) {
+                self.toasts.add(
+                    Toast::error(event.body)
+                        .with_duration_seconds(8.0)
                         .with_action("Open Groups", ToastAction::OpenGroups),
                 );
             }

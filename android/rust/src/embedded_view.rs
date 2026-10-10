@@ -166,8 +166,27 @@ impl SurfaceRenderer {
     }
 
     fn new(window: usize) -> Result<Self, String> {
+        let mut errors = Vec::new();
+        for backend in [wgpu::Backends::VULKAN, wgpu::Backends::GL] {
+            match Self::new_with_backend(window, backend) {
+                Ok(renderer) => return Ok(renderer),
+                Err(error) => {
+                    log::warn!(
+                        "Unable to initialize embedded Felrax map with {backend:?}: {error}"
+                    );
+                    errors.push(format!("{backend:?}: {error}"));
+                }
+            }
+        }
+        Err(format!(
+            "failed to initialize an Android map renderer: {}",
+            errors.join("; ")
+        ))
+    }
+
+    fn new_with_backend(window: usize, backend: wgpu::Backends) -> Result<Self, String> {
         let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        instance_descriptor.backends = wgpu::Backends::GL;
+        instance_descriptor.backends = backend;
         let instance = wgpu::Instance::new(instance_descriptor);
         let surface = Self::create_surface(&instance, window)?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -454,6 +473,8 @@ struct NativeMapUi {
     last_frame: Instant,
 }
 
+const MAP_RENDER_SCALE: f32 = 0.8;
+
 impl NativeMapUi {
     fn new(
         runtime: RuntimeHandle,
@@ -470,14 +491,28 @@ impl NativeMapUi {
                 let _ = repaint_sender.send(Command::Repaint(Instant::now() + info.delay));
             }
         });
-        let map_state = EguiMapState::new_shared(
+        let initial_logical_size = [
+            renderer.config.width as f64 / pixels_per_point.max(1.0) as f64,
+            renderer.config.height as f64 / pixels_per_point.max(1.0) as f64,
+        ];
+        let initial_physical_size = [
+            (renderer.config.width as f32 * MAP_RENDER_SCALE)
+                .round()
+                .max(1.0) as u32,
+            (renderer.config.height as f32 * MAP_RENDER_SCALE)
+                .round()
+                .max(1.0) as u32,
+        ];
+        let map_state = EguiMapState::new_shared_with_initial_size(
             runtime.map(),
             context.clone(),
             renderer.render_state.clone(),
             create_handlers(&runtime),
             EguiMapOptions::default()
-                .with_render_scale(0.8)
+                .with_render_scale(MAP_RENDER_SCALE)
                 .with_antialiasing(false),
+            initial_logical_size,
+            initial_physical_size,
         );
         let ui = FelraxUi::new_hosted(
             map_state,
@@ -930,9 +965,14 @@ pub fn surface_ready(value: usize) -> bool {
     unsafe { handle(value) }.is_some_and(|handle| {
         matches!(
             handle.status.load(Ordering::Acquire),
-            MAP_STATUS_SURFACE_READY | MAP_STATUS_FIRST_FRAME
+            MAP_STATUS_FIRST_FRAME
         )
     })
+}
+
+pub fn surface_failed(value: usize) -> bool {
+    unsafe { handle(value) }
+        .is_some_and(|handle| handle.status.load(Ordering::Acquire) == MAP_STATUS_FAILED)
 }
 
 pub unsafe fn destroy(value: usize) {
@@ -1015,6 +1055,19 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceReady(
     handle_value: jni::sys::jlong,
 ) -> jni::sys::jboolean {
     if surface_ready(handle_value as usize) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceFailed(
+    _env: JNIEnv,
+    _view: JObject,
+    handle_value: jni::sys::jlong,
+) -> jni::sys::jboolean {
+    if surface_failed(handle_value as usize) {
         1
     } else {
         0
