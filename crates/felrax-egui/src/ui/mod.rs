@@ -2,15 +2,20 @@ mod app;
 mod camera_persistence;
 mod components;
 mod format;
+mod initialization;
+mod maintenance;
 mod map_interaction;
 mod map_render;
+mod map_widgets;
 mod panels;
+mod panel_host;
 mod platform;
 pub use platform::keyboard::{
     KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
     keyboard_editing_active, keyboard_host, keyboard_inset_bottom_px,
 };
 mod state;
+mod tiles;
 mod toast;
 mod widget_margin;
 mod widgets;

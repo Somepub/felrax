@@ -1,0 +1,40 @@
+use super::app::FelraxUi;
+use eframe::egui::Ui;
+
+impl FelraxUi {
+    pub(crate) fn show_panels(&mut self, ui: &mut Ui) {
+        self.feature_tools.show(ui);
+        self.show_tile_switch(ui);
+
+        self.plugins.show(ui, &mut self.storage, &mut self.toasts);
+        if let Some(limit) = self.settings.show(ui) {
+            self.apply_tile_cache_limit(limit);
+        }
+        self.groups.show(ui, &mut self.toasts);
+        if self.groups.is_chat_open() || self.chat.is_open() {
+            self.runtime.context().network.request_chat_history();
+        }
+        let bulk_deleted = self
+            .map_objects
+            .show(ui, &self.runtime, &mut self.map_state);
+        if !bulk_deleted.is_empty() {
+            let dispatcher = self.runtime.dispatcher();
+            for uid in bulk_deleted {
+                self.delete_map_object(&uid, &dispatcher);
+            }
+        }
+        self.object_info.show(ui, &self.runtime);
+        self.network_monitor.show(ui);
+        self.power_profiler.show(ui);
+        self.routes.show(ui);
+        self.about.show(ui);
+
+        if self.chat.is_open() {
+            let mut map = self.map_state.map_mut();
+            self.chat.show(ui, &mut *map);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        self.camera_feed.show(ui);
+    }
+}
