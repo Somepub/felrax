@@ -107,7 +107,7 @@ def main() -> int:
             "felrax",
             "felrax-desktop-sdk",
             args.version,
-            f"felrax-desktop-sdk-{args.version}-final.zip",
+            f"felrax-desktop-sdk-{args.version}.zip",
         )
         upload(desktop_path, args.desktop_zip, args)
     except RuntimeError as error:
