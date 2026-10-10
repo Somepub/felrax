@@ -75,6 +75,7 @@ pub struct FelraxUi {
     pub(super) fps_counter: FpsCounter,
     pub(super) toasts: Toasts,
     pub(super) notified_group_invites: BTreeSet<String>,
+    pub(super) notified_group_events: BTreeSet<String>,
     pub(super) embedded_host: bool,
 }
 

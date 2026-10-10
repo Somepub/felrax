@@ -1,6 +1,6 @@
 use crate::{
     group::{
-        Group, GroupMember, GroupProtocol, MemberRole, MemberStatus,
+        Group, GroupAuditEntry, GroupMember, GroupProtocol, MemberRole, MemberStatus,
         discovery::{NearbyDevice, NearbyInviteRequest},
         display_group_id,
         presence::GroupPresence,
@@ -173,6 +173,9 @@ pub enum PluginCommand {
     ListGroupMembers {
         id: String,
     },
+    ListGroupAudit {
+        id: String,
+    },
     RemoveGroupMember {
         id: String,
         device_id: String,
@@ -279,6 +282,9 @@ pub enum PluginResult {
     },
     GroupMembers {
         members: Vec<GroupMember>,
+    },
+    GroupAudit {
+        entries: Vec<GroupAuditEntry>,
     },
     NearbyDevices {
         devices: Vec<NearbyDevice>,
@@ -451,6 +457,7 @@ pub struct PluginGroupSnapshot {
     #[serde(flatten)]
     pub group: PluginGroup,
     pub members: Vec<GroupMember>,
+    pub audit_log: Vec<GroupAuditEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

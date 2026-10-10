@@ -297,6 +297,7 @@ pub fn begin_static_invite(
             None
         };
         group.add_or_update_member(member);
+        group.record_member_invited(identity.device_id(), &device.device_id);
         let mut request = NearbyInviteRequest {
             request_id: invite_id.clone(),
             invite_id,
@@ -313,6 +314,7 @@ pub fn begin_static_invite(
             protocol: group.protocol,
             static_key_packages: package.into_iter().map(Into::into).collect(),
             roster_sync: false,
+            audit_log: group.audit_log.clone(),
             signature: Vec::new(),
         };
         request.sign(&identity);
@@ -355,6 +357,7 @@ pub fn publish_group_roster(
     let group_name = group.name.clone();
     let owner_device_id = group.owner_device_id.clone();
     let protocol = group.protocol;
+    let audit_log = group.audit_log.clone();
     drop(profile);
 
     for target_signing_public_key in targets {
@@ -375,6 +378,7 @@ pub fn publish_group_roster(
             protocol,
             static_key_packages: Vec::new(),
             roster_sync: true,
+            audit_log: audit_log.clone(),
             signature: Vec::new(),
         };
         request.sign(&identity);
@@ -533,6 +537,7 @@ pub fn accept_invite(
                 Some(SharedGroupKey::unwrap_from(&identity, group_id, &package)?);
         }
         joined.owner_device_id = request.owner_device_id.clone();
+        joined.audit_log = request.audit_log.clone();
 
         joined.enabled = true;
         joined.send = true;

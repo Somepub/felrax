@@ -23,6 +23,7 @@ class FelraxMapView @JvmOverloads constructor(
     private var surfaceReadyChecks = 0
     private var frameRateRequested = false
     private var attachAttempts = 0
+    private var surfaceRecoveryAttempts = 0
     private val retryHandler = Handler(Looper.getMainLooper())
     private val retryRunnable = Runnable { attachSurface() }
     private val pendingMoves = LinkedHashMap<Int, PendingMove>()
@@ -44,6 +45,7 @@ class FelraxMapView @JvmOverloads constructor(
         surfaceReadyChecks = 0
         frameRateRequested = false
         attachAttempts = 0
+        surfaceRecoveryAttempts = 0
         attachSurface()
     }
 
@@ -83,6 +85,7 @@ class FelraxMapView @JvmOverloads constructor(
         removeCallbacks(moveRunnable)
         pendingMoves.clear()
         moveScheduled = false
+        surfaceRecoveryAttempts = 0
         if (surfaceAttached) {
             nativeHandle.takeIf { it != 0L }?.let { nativeSurfaceDestroyed(it) }
             surfaceAttached = false
@@ -178,20 +181,42 @@ class FelraxMapView @JvmOverloads constructor(
             retryHandler.postDelayed(retryRunnable, ATTACH_RETRY_MS)
             return
         }
-        if (!nativeSurfaceReady(nativeHandle)) {
-            surfaceReadyChecks++
-            if (surfaceReadyChecks >= MAX_ATTACH_ATTEMPTS) {
-                Log.e(TAG, "Embedded Felrax map renderer did not become ready; recreating it")
-                val failedHandle = nativeHandle
-                nativeHandle = 0L
-                surfaceAttached = false
-                nativeDestroy(failedHandle)
-                attachSurface(width, height)
-            } else {
-                retryHandler.postDelayed(retryRunnable, ATTACH_RETRY_MS)
+        if (nativeSurfaceFailed(nativeHandle)) {
+            if (surfaceRecoveryAttempts >= MAX_SURFACE_RECOVERY_ATTEMPTS) {
+                Log.e(
+                    TAG,
+                    "Embedded Felrax map renderer failed $surfaceRecoveryAttempts times; " +
+                        "waiting for the next surface recreation",
+                )
+                retryHandler.removeCallbacks(retryRunnable)
+                return
             }
+            surfaceRecoveryAttempts++
+            Log.w(
+                TAG,
+                "Embedded Felrax map renderer failed; recreating it " +
+                    "(attempt $surfaceRecoveryAttempts/$MAX_SURFACE_RECOVERY_ATTEMPTS)",
+            )
+            val failedHandle = nativeHandle
+            nativeHandle = 0L
+            surfaceAttached = false
+            surfaceReadyChecks = 0
+            nativeDestroy(failedHandle)
+            retryHandler.postDelayed(retryRunnable, SURFACE_RECOVERY_DELAY_MS)
             return
         }
+        if (!nativeSurfaceReady(nativeHandle)) {
+            surfaceReadyChecks++
+            if (surfaceReadyChecks == READY_WAIT_WARNING_CHECKS) {
+                Log.w(
+                    TAG,
+                    "Embedded Felrax map renderer is still waiting for its first frame",
+                )
+            }
+            retryHandler.postDelayed(retryRunnable, ATTACH_RETRY_MS)
+            return
+        }
+        surfaceRecoveryAttempts = 0
         nativeSurfaceChanged(nativeHandle, width.coerceAtLeast(1), height.coerceAtLeast(1))
     }
 
@@ -214,13 +239,17 @@ class FelraxMapView @JvmOverloads constructor(
     private external fun nativeSurfaceChanged(handle: Long, width: Int, height: Int)
     private external fun nativeSurfaceDestroyed(handle: Long)
     private external fun nativeSurfaceReady(handle: Long): Boolean
+    private external fun nativeSurfaceFailed(handle: Long): Boolean
     private external fun nativeTouch(handle: Long, action: Int, id: Int, x: Float, y: Float)
     private external fun nativeDestroy(handle: Long)
 
     companion object {
         private const val TAG = "felrax-map-view"
         private const val ATTACH_RETRY_MS = 100L
+        private const val SURFACE_RECOVERY_DELAY_MS = 250L
         private const val MAX_ATTACH_ATTEMPTS = 50
+        private const val MAX_SURFACE_RECOVERY_ATTEMPTS = 3
+        private const val READY_WAIT_WARNING_CHECKS = 50
 
         init {
             System.loadLibrary("felrax_android")

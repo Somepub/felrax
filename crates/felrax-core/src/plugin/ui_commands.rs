@@ -29,9 +29,22 @@ impl PluginHost {
             .groups
             .entries
             .values()
-            .map(|group| PluginGroupSnapshot {
-                group: PluginGroup::from(group),
-                members: group.members.values().cloned().collect(),
+            .map(|group| {
+                let can_view_audit =
+                    group
+                        .members
+                        .get(profile.identity.device_id())
+                        .is_some_and(|member| {
+                            member.status == MemberStatus::Active
+                                && member.role.can_manage_members()
+                        });
+                PluginGroupSnapshot {
+                    group: PluginGroup::from(group),
+                    members: group.members.values().cloned().collect(),
+                    audit_log: can_view_audit
+                        .then(|| group.audit_log.clone())
+                        .unwrap_or_default(),
+                }
             })
             .collect::<Vec<_>>();
         groups.sort_by(|left, right| left.group.name.cmp(&right.group.name));

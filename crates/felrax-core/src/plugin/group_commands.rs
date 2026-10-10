@@ -205,6 +205,35 @@ impl PluginHost {
         })
     }
 
+    pub(super) fn list_group_audit(
+        &self,
+        capabilities: &BTreeSet<String>,
+        id: String,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::GROUPS_MEMBERS_READ)?;
+        let group_id = parse_group_id(&id)?;
+        let profile = self.profile_store.profile();
+        let profile = profile.read();
+        let group = profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+            .ok_or_else(|| plugin_error("groupNotFound", "group does not exist"))?;
+        let device_id = profile.identity.device_id();
+        if !group.members.get(device_id).is_some_and(|member| {
+            member.status == MemberStatus::Active && member.role.can_manage_members()
+        }) {
+            return Err(plugin_error(
+                "groupAuditUnauthorized",
+                "only active group managers can view the membership log",
+            ));
+        }
+        Ok(PluginResult::GroupAudit {
+            entries: group.audit_log.clone(),
+        })
+    }
+
     pub(super) fn remove_group_member(
         &self,
         plugin_id: &str,
@@ -244,7 +273,7 @@ impl PluginHost {
                     .members
                     .get(&device_id)
                     .and_then(|member| member.invite_id.clone());
-                group.members.remove(&device_id);
+                group.remove_pending_member(&actor, &device_id).ok()?;
                 if let Some(invite_id) = invite_id {
                     discovery::complete_outbound_invite(&invite_id);
                 }

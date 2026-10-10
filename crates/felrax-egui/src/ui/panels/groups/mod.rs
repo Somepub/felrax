@@ -113,6 +113,22 @@ impl GroupsPanel {
             return;
         }
 
+        if self
+            .profile_store
+            .profile()
+            .read()
+            .group_notifications
+            .iter()
+            .any(|event| !event.read)
+        {
+            self.profile_store.edit(|profile| {
+                for event in &mut profile.group_notifications {
+                    event.read = true;
+                }
+            });
+        }
+        self.menu_state.write().unread_group_notifications = 0;
+
         let group_count = {
             let profile = self.profile_store.profile();
             profile.read().groups.entries.len()
@@ -226,16 +242,39 @@ impl GroupsPanel {
                             })
                             .and_then(|member| member.invite_id.clone());
                         if pending_invite.is_some() {
-                            group.members.remove(&device_id);
-                            if let Some(invite_id) = pending_invite {
-                                felrax_core::group::discovery::complete_outbound_invite(&invite_id);
+                            match group.remove_pending_member(&local_device_id, &device_id) {
+                                Ok(_) => {
+                                    if let Some(invite_id) = pending_invite {
+                                        felrax_core::group::discovery::complete_outbound_invite(
+                                            &invite_id,
+                                        );
+                                    }
+                                    profile_changed = true;
+                                }
+                                Err(error) => self.join_error = Some(error.to_string()),
                             }
-                            profile_changed = true;
                         } else {
                             match group.remove_member(&local_device_id, &device_id) {
                                 Ok(()) => profile_changed = true,
                                 Err(error) => self.join_error = Some(error.to_string()),
                             }
+                        }
+                    }
+                    MemberViewAction::SetRole { device_id, role } => {
+                        if self.profile_store.is_hosted_view() {
+                            self.profile_store.forward_hosted_command(
+                                PluginCommand::SetGroupMemberRole {
+                                    id: display_group_id(group.id),
+                                    device_id,
+                                    role,
+                                },
+                            );
+                            drop(profile);
+                            return;
+                        }
+                        match group.set_member_role(&local_device_id, &device_id, role) {
+                            Ok(()) => profile_changed = true,
+                            Err(error) => self.join_error = Some(error.to_string()),
                         }
                     }
                     MemberViewAction::RetryInvite(device_id) => {

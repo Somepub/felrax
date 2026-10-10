@@ -149,6 +149,7 @@ impl MenuToolbar {
         let ctx = ui.ctx().clone();
         let active_panel = self.ui_state.read().active_panel();
         let pending_group_invites = felrax_core::group::discovery::pending_inbound_invites().len();
+        let unread_group_notifications = self.ui_state.read().unread_group_notifications;
         let unread_group_messages = {
             let group_ids = self
                 .profile_store
@@ -193,7 +194,9 @@ impl MenuToolbar {
                             for (index, item) in TOOLBAR.iter().enumerate() {
                                 let active = active_panel == Some(item.panel);
                                 let badge_count = if item.panel == Panel::Groups {
-                                    pending_group_invites.saturating_add(unread_group_messages)
+                                    pending_group_invites
+                                        .saturating_add(unread_group_messages)
+                                        .saturating_add(unread_group_notifications)
                                 } else {
                                     #[cfg(not(target_arch = "wasm32"))]
                                     {

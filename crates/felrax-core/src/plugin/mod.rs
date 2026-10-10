@@ -845,6 +845,7 @@ impl PluginHost {
                 self.remove_group(&plugin_id, request_id, &capabilities, id)?
             }
             PluginCommand::ListGroupMembers { id } => self.list_group_members(&capabilities, id)?,
+            PluginCommand::ListGroupAudit { id } => self.list_group_audit(&capabilities, id)?,
             PluginCommand::RemoveGroupMember { id, device_id } => {
                 self.remove_group_member(&plugin_id, request_id, &capabilities, id, device_id)?
             }

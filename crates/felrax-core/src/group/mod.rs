@@ -50,6 +50,30 @@ pub enum MemberStatus {
     Revoked,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupAuditAction {
+    MemberInvited,
+    MemberRemoved,
+    MemberRoleChanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupAuditEntry {
+    pub id: String,
+    pub action: GroupAuditAction,
+    pub actor_device_id: String,
+    pub actor_display_name: String,
+    pub target_device_id: String,
+    pub target_display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_role: Option<MemberRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<MemberRole>,
+    pub timestamp: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupMember {
@@ -116,6 +140,9 @@ pub struct Group {
     #[serde(default)]
     #[zeroize(skip)]
     pub members: BTreeMap<String, GroupMember>,
+    #[serde(default)]
+    #[zeroize(skip)]
+    pub audit_log: Vec<GroupAuditEntry>,
     pub receive: bool,
     pub send: bool,
     pub enabled: bool,
@@ -157,6 +184,7 @@ impl Group {
             static_group_key,
             owner_device_id,
             members: BTreeMap::from([(owner.device_id.clone(), owner)]),
+            audit_log: Vec::new(),
             receive: true,
             send: true,
             enabled: true,
@@ -171,6 +199,16 @@ impl Group {
 
     pub fn add_or_update_member(&mut self, member: GroupMember) {
         self.members.insert(member.device_id.clone(), member);
+    }
+
+    pub fn record_member_invited(&mut self, actor_device_id: &str, target_device_id: &str) {
+        self.record_audit(
+            actor_device_id,
+            target_device_id,
+            GroupAuditAction::MemberInvited,
+            None,
+            None,
+        );
     }
 
     pub fn activate_identity_member(&mut self, identity: &Identity, role: MemberRole) {
@@ -201,9 +239,40 @@ impl Group {
             .members
             .get_mut(member_device_id)
             .ok_or(MembershipError::MemberNotFound)?;
+        let target_role = removed.role;
         removed.status = MemberStatus::Revoked;
         removed.revoked_at = Some(now_ts().seconds.max(0) as u64);
+        self.record_audit(
+            actor_device_id,
+            member_device_id,
+            GroupAuditAction::MemberRemoved,
+            Some(target_role),
+            None,
+        );
         Ok(())
+    }
+
+    pub fn remove_pending_member(
+        &mut self,
+        actor_device_id: &str,
+        member_device_id: &str,
+    ) -> Result<GroupMember, MembershipError> {
+        self.authorize_member_manager(actor_device_id, member_device_id)?;
+        let member = self
+            .members
+            .get(member_device_id)
+            .filter(|member| member.status == MemberStatus::Pending)
+            .cloned()
+            .ok_or(MembershipError::MemberNotFound)?;
+        self.record_audit(
+            actor_device_id,
+            member_device_id,
+            GroupAuditAction::MemberRemoved,
+            Some(member.role),
+            None,
+        );
+        self.members.remove(member_device_id);
+        Ok(member)
     }
 
     pub fn set_member_role(
@@ -229,8 +298,66 @@ impl Group {
         if member.status != MemberStatus::Active {
             return Err(MembershipError::MemberNotFound);
         }
+        let previous_role = member.role;
         member.role = role;
+        self.record_audit(
+            actor_device_id,
+            member_device_id,
+            GroupAuditAction::MemberRoleChanged,
+            Some(previous_role),
+            Some(role),
+        );
         Ok(())
+    }
+
+    fn authorize_member_manager(
+        &self,
+        actor_device_id: &str,
+        member_device_id: &str,
+    ) -> Result<(), MembershipError> {
+        let actor = self
+            .members
+            .get(actor_device_id)
+            .ok_or(MembershipError::NotAuthorized)?;
+        if actor.status != MemberStatus::Active || !actor.role.can_manage_members() {
+            return Err(MembershipError::NotAuthorized);
+        }
+        if member_device_id == self.owner_device_id {
+            return Err(MembershipError::CannotRemoveOwner);
+        }
+        Ok(())
+    }
+
+    fn record_audit(
+        &mut self,
+        actor_device_id: &str,
+        target_device_id: &str,
+        action: GroupAuditAction,
+        previous_role: Option<MemberRole>,
+        role: Option<MemberRole>,
+    ) {
+        let Some(actor) = self.members.get(actor_device_id) else {
+            return;
+        };
+        let Some(target) = self.members.get(target_device_id) else {
+            return;
+        };
+        self.audit_log.push(GroupAuditEntry {
+            id: uuid::Uuid::new_v4().to_string(),
+            action,
+            actor_device_id: actor.device_id.clone(),
+            actor_display_name: actor.display_name.clone(),
+            target_device_id: target.device_id.clone(),
+            target_display_name: target.display_name.clone(),
+            previous_role,
+            role,
+            timestamp: now_ts().seconds.max(0) as u64,
+        });
+        const MAX_AUDIT_ENTRIES: usize = 256;
+        let excess = self.audit_log.len().saturating_sub(MAX_AUDIT_ENTRIES);
+        if excess > 0 {
+            self.audit_log.drain(..excess);
+        }
     }
 }
 
@@ -314,6 +441,56 @@ mod tests {
         assert_eq!(
             group.members[removed.device_id()].status,
             MemberStatus::Revoked
+        );
+        assert_eq!(group.audit_log.len(), 1);
+        assert_eq!(
+            group.audit_log[0].action,
+            GroupAuditAction::MemberRemoved
+        );
+    }
+
+    #[test]
+    fn owner_can_grant_and_revoke_member_management_role() {
+        let owner = Identity::generate();
+        let member = Identity::generate();
+        let mut group = Group::new("Alpha", &owner);
+        group.add_or_update_member(GroupMember::from_identity(&member, MemberRole::Member));
+
+        group
+            .set_member_role(owner.device_id(), member.device_id(), MemberRole::Admin)
+            .unwrap();
+        assert_eq!(group.members[member.device_id()].role, MemberRole::Admin);
+        assert_eq!(group.audit_log.len(), 1);
+        assert_eq!(
+            group.audit_log[0].action,
+            GroupAuditAction::MemberRoleChanged
+        );
+
+        group
+            .set_member_role(owner.device_id(), member.device_id(), MemberRole::Member)
+            .unwrap();
+        assert_eq!(group.members[member.device_id()].role, MemberRole::Member);
+        assert_eq!(group.audit_log.len(), 2);
+    }
+
+    #[test]
+    fn delegated_admin_can_remove_member_but_cannot_change_roles() {
+        let owner = Identity::generate();
+        let admin = Identity::generate();
+        let member = Identity::generate();
+        let mut group = Group::new("Alpha", &owner);
+        group.add_or_update_member(GroupMember::from_identity(&admin, MemberRole::Admin));
+        group.add_or_update_member(GroupMember::from_identity(&member, MemberRole::Member));
+
+        group
+            .remove_member(admin.device_id(), member.device_id())
+            .unwrap();
+        assert_eq!(group.members[member.device_id()].status, MemberStatus::Revoked);
+        assert_eq!(
+            group
+                .set_member_role(admin.device_id(), member.device_id(), MemberRole::Admin)
+                .unwrap_err(),
+            MembershipError::NotAuthorized
         );
     }
 
