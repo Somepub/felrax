@@ -113,6 +113,12 @@ internal class FelraxTransportBinding(
         detail = detail.get(),
     )
 
+    fun requestRouteHistory() {
+        if (active.get()) {
+            transport.requestRouteHistory()
+        }
+    }
+
     private fun pumpEvents() {
         var heartbeatAt = System.nanoTime()
         var failures = 0
