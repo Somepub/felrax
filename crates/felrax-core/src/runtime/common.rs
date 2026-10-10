@@ -125,7 +125,6 @@ pub(crate) fn process_runtime_once(
         }
     };
     let pli_send_due = platform.dispatcher.pli_send_due();
-    let route_history_upload_due = platform.dispatcher.route_history_upload_due();
     let has_queued = platform.dispatcher.has_queued();
     let has_local_restore = platform.dispatcher.has_local_restore();
     if !has_queued
@@ -133,7 +132,6 @@ pub(crate) fn process_runtime_once(
         && !pli_maintenance_due
         && !location_maintenance_due
         && !pli_send_due
-        && !route_history_upload_due
     {
         if network_remaining || group_results_remaining || platform.protocol_worker.has_results() {
             let _ = shared.wake_tx.try_send(());
@@ -229,7 +227,6 @@ pub(crate) fn process_runtime_once(
     if pli_send_due {
         platform.dispatcher.flush_pending_pli();
     }
-    let route_history_sent = platform.dispatcher.flush_pending_route_history();
     if map_work >= SLOW_PASS_THRESHOLD {
         log::warn!(
             "Runtime slow map work wait={}ms work={}ms queued={}",
@@ -263,8 +260,6 @@ pub(crate) fn process_runtime_once(
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
         || platform.dispatcher.pli_send_due()
-        || route_history_sent > 0
-        || platform.dispatcher.route_history_upload_due()
     {
         let _ = shared.wake_tx.try_send(());
         #[cfg(not(target_arch = "wasm32"))]
@@ -640,46 +635,11 @@ fn collect_route_samples(
                     received_at,
                     accuracy: location.accuracy_m,
                     speed_mps: location.speed_mps,
-                    provider: (!location.provider.is_empty()).then(|| location.provider.clone()),
-                    elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
-                        .then_some(location.elapsed_realtime_ns),
+                    provider: None,
+                    elapsed_realtime_ns: None,
                 },
                 source,
             ));
-        }
-        Cmd::TrackHistoryBatch(batch) => {
-            let updates = batch
-                .locations
-                .iter()
-                .filter_map(|location| {
-                    let lat = location.latitude_e7 as f64 / 10_000_000.0;
-                    let lon = location.longitude_e7 as f64 / 10_000_000.0;
-                    (lat.is_finite()
-                        && lon.is_finite()
-                        && (-90.0..=90.0).contains(&lat)
-                        && (-180.0..=180.0).contains(&lon)
-                        && location.ts > 0)
-                        .then(|| PliLocationUpdate {
-                            uid: application.sender_device_id.clone(),
-                            callsign: if location.callsign.is_empty() {
-                                application.sender_device_id.chars().take(10).collect()
-                            } else {
-                                location.callsign.clone()
-                            },
-                            lat,
-                            lon,
-                            ts: location.ts,
-                            received_at,
-                            accuracy: location.accuracy_m,
-                            speed_mps: location.speed_mps,
-                            provider: (!location.provider.is_empty())
-                                .then(|| location.provider.clone()),
-                            elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
-                                .then_some(location.elapsed_realtime_ns),
-                        })
-                })
-                .collect::<Vec<_>>();
-            samples.extend(updates.into_iter().map(|update| (update, source)));
         }
         _ => {}
     }
@@ -732,7 +692,7 @@ fn transient_rank(result: &GroupMessageWorkerResult) -> (u64, u64, u64) {
     (
         fix_timestamp,
         application.content.sent_at,
-        application.content.sequence,
+        application.sequence,
     )
 }
 

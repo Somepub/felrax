@@ -11,8 +11,21 @@ PLATFORMS = {
         "x86_64-unknown-linux-gnu",
         ("libfelrax_desktop_sdk.so", "felrax_sdk.h", "VERSION"),
     ),
+    "linux-aarch64": (
+        "aarch64-unknown-linux-gnu",
+        ("libfelrax_desktop_sdk.so", "felrax_sdk.h", "VERSION"),
+    ),
     "windows-x86_64": (
         "x86_64-pc-windows-msvc",
+        (
+            "felrax_desktop_sdk.dll",
+            "felrax_desktop_sdk.dll.lib",
+            "felrax_sdk.h",
+            "VERSION",
+        ),
+    ),
+    "windows-aarch64": (
+        "aarch64-pc-windows-msvc",
         (
             "felrax_desktop_sdk.dll",
             "felrax_desktop_sdk.dll.lib",

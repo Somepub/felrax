@@ -84,7 +84,7 @@ impl GroupMessageProcessor {
             false
         });
         for message in &mut messages {
-            message.content.sequence = self.profile_store.next_sequence();
+            message.sequence = self.profile_store.next_sequence();
         }
         for message in messages {
             let result = self.profile_store.edit_without_save(|profile| {
@@ -104,7 +104,7 @@ impl GroupMessageProcessor {
                     group.id,
                     message.protocol,
                     group.shared_key(),
-                    message.content.sequence,
+                    message.sequence,
                     &message.content,
                     &message.policy,
                 )
@@ -119,7 +119,7 @@ impl GroupMessageProcessor {
                         message.protocol.label(),
                         message.group_name,
                         short_binary_id(&transport_uid),
-                        message.content.sequence,
+                        message.sequence,
                         message.content.encoded_len(),
                         envelope_bytes,
                     );
@@ -148,6 +148,7 @@ impl GroupMessageProcessor {
                         &transport_uid,
                         message.group_id,
                         &message.content,
+                        message.sequence,
                     );
                     if let Some(object_id) = message.object_id {
                         completed.push(OutboundObjectUpdate {

@@ -12,14 +12,6 @@ import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 
-val felraxNexusUrl = providers.gradleProperty("felraxNexusUrl")
-    .orElse(providers.environmentVariable("FELRAX_NEXUS_URL"))
-    .orElse("https://nexus.wayren.ee/repository/felrax/")
-val felraxNexusUsername = providers.gradleProperty("felraxNexusUsername")
-    .orElse(providers.environmentVariable("FELRAX_NEXUS_USERNAME"))
-val felraxNexusPassword = providers.gradleProperty("felraxNexusPassword")
-    .orElse(providers.environmentVariable("FELRAX_NEXUS_PASSWORD"))
-
 buildscript {
     repositories {
         google()
@@ -112,16 +104,6 @@ subprojects {
             from(rootProject.file("../scripts/release/MAVEN_ARTIFACTS_README.md"))
         }
         extensions.configure<PublishingExtension> {
-            repositories {
-                maven {
-                    name = "nexusFelrax"
-                    url = uri(felraxNexusUrl.get())
-                    credentials {
-                        username = felraxNexusUsername.orNull
-                        password = felraxNexusPassword.orNull
-                    }
-                }
-            }
             publications.withType<MavenPublication>().configureEach {
                 artifact(centralSourcesJar)
                 artifact(centralJavadocJar)
@@ -193,36 +175,6 @@ tasks.register("publishAndroidSdk") {
     group = "felrax sdk"
     description = "Publish the default full native Felrax Android SDK"
     dependsOn("publishAndroidFullSdk")
-}
-
-tasks.register("publishAndroidFullSdkToNexus") {
-    group = "felrax sdk"
-    description = "Build and publish the full Felrax Android SDK to the Nexus felrax repository"
-    dependsOn(
-        ":sdk:publishReleasePublicationToNexusFelraxRepository",
-        ":ime-glue:publishReleasePublicationToNexusFelraxRepository",
-        ":camera:publishReleasePublicationToNexusFelraxRepository",
-        ":runtime:publishReleasePublicationToNexusFelraxRepository",
-        ":native-host:publishReleasePublicationToNexusFelraxRepository",
-        ":native-sdk:publishReleasePublicationToNexusFelraxRepository",
-    )
-}
-
-tasks.register("publishAndroidPluginSdkToNexus") {
-    group = "felrax sdk"
-    description = "Build and publish the plugin-only Felrax Android SDK to Nexus"
-    dependsOn(":sdk:publishReleasePublicationToNexusFelraxRepository")
-}
-
-tasks.register("publishAndroidWebViewSdkToNexus") {
-    group = "felrax sdk"
-    description = "Build and publish the Felrax Android WebView SDK to Nexus"
-    dependsOn(
-        ":sdk:publishReleasePublicationToNexusFelraxRepository",
-        ":ime-glue:publishReleasePublicationToNexusFelraxRepository",
-        ":runtime:publishReleasePublicationToNexusFelraxRepository",
-        ":webview-runtime:publishReleasePublicationToNexusFelraxRepository",
-    )
 }
 
 tasks.register("publishAllAndroidSdks") {

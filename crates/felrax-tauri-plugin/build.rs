@@ -1,83 +1,96 @@
 use std::{
-    env, fs,
-    io::{self, Cursor},
+    env, fs, io,
     path::{Path, PathBuf},
     time::Duration,
 };
-
-const BINARY_REPOSITORY: &str = "Somepub/felrax-desktop-sdk-binaries";
-const NEXUS_REPOSITORY: &str = "https://nexus.wayren.ee/repository/felrax";
-const NEXUS_ARTIFACT: &str = "felrax-desktop-sdk";
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FELRAX_DESKTOP_SDK_DIR");
     println!("cargo:rerun-if-env-changed=FELRAX_SDK_ZIP");
     println!("cargo:rerun-if-env-changed=FELRAX_SDK_URL");
-    println!("cargo:rerun-if-env-changed=FELRAX_NEXUS_USERNAME");
-    println!("cargo:rerun-if-env-changed=FELRAX_NEXUS_PASSWORD");
+    println!("cargo:rerun-if-env-changed=FELRAX_REPOSITORY_USERNAME");
+    println!("cargo:rerun-if-env-changed=FELRAX_REPOSITORY_PASSWORD");
+    println!("cargo:rerun-if-env-changed=FELRAX_REPOSITORY_TOKEN");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    if target_arch != "x86_64" {
-        panic!("felrax-tauri-plugin currently supports x86_64 only, not {target_arch}");
-    }
-    let (asset_platform, zip_platform, library_name) = match target_os.as_str() {
-        "windows" => (
-            "windows-x86_64",
-            "x86_64-pc-windows-msvc",
-            "felrax_desktop_sdk.dll.lib",
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let target = env::var("TARGET").unwrap_or_default();
+    let (zip_platform, link_library_name, runtime_library_name) = match target.as_str() {
+        "x86_64-pc-windows-gnu" => (
+            target.as_str(),
+            "libfelrax_desktop_sdk.dll.a",
+            "felrax_desktop_sdk.dll",
         ),
-        "linux" => (
-            "linux-x86_64",
-            "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc" | "aarch64-pc-windows-msvc" => (
+            target.as_str(),
+            "felrax_desktop_sdk.dll.lib",
+            "felrax_desktop_sdk.dll",
+        ),
+        "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" => (
+            target.as_str(),
+            "libfelrax_desktop_sdk.so",
             "libfelrax_desktop_sdk.so",
         ),
-        other => panic!("felrax-tauri-plugin does not support target OS {other}"),
+        _ => panic!(
+            "felrax-tauri-plugin does not support target {target}; supported targets are x86_64/aarch64 Linux GNU, x86_64 Windows GNU, and x86_64/aarch64 Windows MSVC"
+        ),
     };
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
-    let sdk_dir = sdk_directory(&out_dir, asset_platform, zip_platform);
-    let link_library = sdk_dir.join(library_name);
+    let sdk_dir = sdk_directory(&out_dir, zip_platform);
+    let link_library = sdk_dir.join(link_library_name);
     if !link_library.is_file() {
         panic!(
-            "Felrax Desktop SDK link library not found: {}",
-            link_library.display()
+            "Felrax Desktop SDK link library not found for target {zip_platform}: {}",
+            link_library.display(),
         );
     }
 
     println!("cargo:rerun-if-changed={}", link_library.display());
-    let link_dir = if target_os == "windows" {
-        // Cargo/rustc asks MSVC for `felrax_desktop_sdk.lib`, while the SDK
-        // distribution names its import library `felrax_desktop_sdk.dll.lib`.
-        fs::copy(&link_library, out_dir.join("felrax_desktop_sdk.lib"))
-            .unwrap_or_else(|error| panic!("unable to stage Felrax SDK import library: {error}"));
-        let runtime_library = sdk_dir.join("felrax_desktop_sdk.dll");
-        if !runtime_library.is_file() {
-            panic!(
-                "Felrax Desktop SDK runtime DLL not found: {}",
-                runtime_library.display()
-            );
-        }
-        fs::copy(&runtime_library, out_dir.join("felrax_desktop_sdk.dll"))
-            .unwrap_or_else(|error| panic!("unable to stage Felrax SDK runtime DLL: {error}"));
-        println!("cargo:rerun-if-changed={}", runtime_library.display());
-        out_dir
+    let runtime_library = sdk_dir.join(runtime_library_name);
+    if !runtime_library.is_file() {
+        panic!(
+            "Felrax Desktop SDK runtime library not found for target {zip_platform}: {}",
+            runtime_library.display()
+        );
+    }
+    let staged_link_library = if target_os == "windows" && target_env == "msvc" {
+        out_dir.join("felrax_desktop_sdk.lib")
     } else {
-        let runtime_library = sdk_dir.join("libfelrax_desktop_sdk.so");
-        println!("cargo:rerun-if-changed={}", runtime_library.display());
-        fs::copy(&runtime_library, out_dir.join("libfelrax_desktop_sdk.so"))
-            .unwrap_or_else(|error| panic!("unable to stage Felrax SDK shared library: {error}"));
-        out_dir
+        out_dir.join(link_library_name)
     };
-    println!("cargo:rustc-link-search=native={}", link_dir.display());
+    fs::copy(&link_library, &staged_link_library)
+        .unwrap_or_else(|error| panic!("unable to stage Felrax SDK import library: {error}"));
+    let staged_runtime_library = out_dir.join(runtime_library_name);
+    fs::copy(&runtime_library, &staged_runtime_library)
+        .unwrap_or_else(|error| panic!("unable to stage Felrax SDK runtime library: {error}"));
+    if let Ok(profile) = env::var("PROFILE") {
+        if let Some(profile_dir) = out_dir
+            .ancestors()
+            .find(|path| path.file_name().and_then(|name| name.to_str()) == Some(profile.as_str()))
+        {
+            let runtime_destination = profile_dir.join(runtime_library_name);
+            fs::copy(&runtime_library, &runtime_destination).unwrap_or_else(|error| {
+                panic!(
+                    "unable to stage Felrax SDK runtime library next to the application: {error}"
+                )
+            });
+        }
+    }
+    println!("cargo:rerun-if-changed={}", runtime_library.display());
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=dylib=felrax_desktop_sdk");
 }
 
-fn sdk_directory(out_dir: &Path, platform: &str, zip_platform: &str) -> PathBuf {
+fn sdk_directory(out_dir: &Path, zip_platform: &str) -> PathBuf {
     if let Some(path) = env::var_os("FELRAX_DESKTOP_SDK_DIR") {
         let sdk_dir = PathBuf::from(path);
-        let version = fs::read_to_string(sdk_dir.join("VERSION"))
-            .unwrap_or_else(|error| panic!("read SDK VERSION from {}: {error}", sdk_dir.display()));
+        let version = fs::read_to_string(sdk_dir.join("VERSION")).unwrap_or_else(|error| {
+            panic!(
+                "Felrax Desktop SDK is not prepared at {}: {error}. Run the companion asset preparation step before starting Tauri.",
+                sdk_dir.display()
+            )
+        });
         if version.trim() != env!("CARGO_PKG_VERSION") {
             panic!(
                 "SDK version {} in {} does not match plugin version {}",
@@ -93,20 +106,19 @@ fn sdk_directory(out_dir: &Path, platform: &str, zip_platform: &str) -> PathBuf 
         return sdk_directory_from_zip(out_dir, Path::new(&path), zip_platform);
     }
 
-    if env::var_os("CARGO_FEATURE_NEXUS_SDK").is_some() {
-        let version = env!("CARGO_PKG_VERSION");
-        let url = env::var("FELRAX_SDK_URL").unwrap_or_else(|_| {
-            format!(
-                "{NEXUS_REPOSITORY}/ee/felrax/{NEXUS_ARTIFACT}/{version}/{NEXUS_ARTIFACT}-{version}-final.zip"
-            )
-        });
+    if let Ok(url) = env::var("FELRAX_SDK_URL") {
         return sdk_directory_from_url(out_dir, &url, zip_platform);
     }
 
-    // When this crate is used from the Felrax checkout, prefer the assembled
-    // SDK archive next to the workspace. This keeps consumers independent of
-    // Cargo config files while still making the SDK ZIP the single local
-    // distribution artifact.
+    if let Some(path) = local_sdk_directory(zip_platform) {
+        println!(
+            "cargo:warning=Using local Felrax Desktop SDK directory: {}",
+            path.display()
+        );
+        println!("cargo:rerun-if-changed={}", path.display());
+        return path;
+    }
+
     if let Some(path) = local_sdk_zip() {
         println!(
             "cargo:warning=Using local assembled Felrax SDK ZIP: {}",
@@ -116,64 +128,18 @@ fn sdk_directory(out_dir: &Path, platform: &str, zip_platform: &str) -> PathBuf 
         return sdk_directory_from_zip(out_dir, &path, zip_platform);
     }
 
-    let sdk_dir = out_dir.join("felrax-desktop-sdk");
-    let wanted_version = env!("CARGO_PKG_VERSION");
-    let version_file = sdk_dir.join("VERSION");
-    if fs::read_to_string(&version_file)
-        .map(|version| version.trim() == wanted_version)
-        .unwrap_or(false)
-    {
-        return sdk_dir;
-    }
-
-    fs::create_dir_all(&sdk_dir).expect("create SDK download directory");
-    let archive_name = format!("felrax-desktop-sdk-{wanted_version}-{platform}.zip");
-    let url = format!(
-        "https://github.com/{BINARY_REPOSITORY}/releases/download/v{wanted_version}/{archive_name}"
-    );
-    println!("cargo:warning=Downloading Felrax native SDK {wanted_version} for {platform}");
-    let response = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(300))
-        .build()
-        .expect("create HTTP client")
-        .get(&url)
-        .send()
-        .unwrap_or_else(|error| panic!("download SDK from {url}: {error}"))
-        .error_for_status()
-        .unwrap_or_else(|error| panic!("download SDK from {url}: {error}"));
-    let bytes = response
-        .bytes()
-        .unwrap_or_else(|error| panic!("read SDK archive from {url}: {error}"));
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-        .unwrap_or_else(|error| panic!("invalid SDK archive {archive_name}: {error}"));
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .unwrap_or_else(|error| panic!("read SDK archive entry: {error}"));
-        let entry_path = PathBuf::from(entry.name());
-        if entry_path.components().count() != 1 {
-            panic!("unsafe path in SDK archive: {}", entry.name());
-        }
-        let name = entry_path
-            .file_name()
-            .expect("archive entry is a filename")
-            .to_owned();
-        let destination = sdk_dir.join(name);
-        let mut output = fs::File::create(&destination)
-            .unwrap_or_else(|error| panic!("create {}: {error}", destination.display()));
-        io::copy(&mut entry, &mut output)
-            .unwrap_or_else(|error| panic!("extract {}: {error}", destination.display()));
-    }
-
-    let actual_version = fs::read_to_string(&version_file)
-        .unwrap_or_else(|error| panic!("SDK archive is missing VERSION: {error}"));
-    if actual_version.trim() != wanted_version {
+    if env::var_os("CARGO_FEATURE_REMOTE_SDK").is_some() {
         panic!(
-            "SDK archive version {} does not match plugin version {wanted_version}",
-            actual_version.trim()
+            "remote-sdk is enabled, but FELRAX_SDK_URL is not set; \
+             use a local SDK or provide the repository's SDK artifact URL"
         );
     }
-    sdk_dir
+
+    panic!(
+        "Felrax Desktop SDK was not found locally. Build it with `felrax build desktop` or \
+         prepare the application's native SDK assets, or set FELRAX_DESKTOP_SDK_DIR/FELRAX_SDK_ZIP. For a remote build, set \
+         FELRAX_SDK_URL and enable the remote-sdk feature."
+    );
 }
 
 fn sdk_directory_from_url(out_dir: &Path, url: &str, platform: &str) -> PathBuf {
@@ -187,9 +153,11 @@ fn sdk_directory_from_url(out_dir: &Path, url: &str, platform: &str) -> PathBuf 
             .build()
             .expect("create HTTP client");
         let mut request = client.get(url);
-        if let (Ok(username), Ok(password)) = (
-            env::var("FELRAX_NEXUS_USERNAME"),
-            env::var("FELRAX_NEXUS_PASSWORD"),
+        if let Ok(token) = env::var("FELRAX_REPOSITORY_TOKEN") {
+            request = request.bearer_auth(token);
+        } else if let (Ok(username), Ok(password)) = (
+            env::var("FELRAX_REPOSITORY_USERNAME"),
+            env::var("FELRAX_REPOSITORY_PASSWORD"),
         ) {
             request = request.basic_auth(username, Some(password));
         }
@@ -224,6 +192,29 @@ fn local_sdk_zip() -> Option<PathBuf> {
     .find(|candidate| candidate.is_file())
 }
 
+fn local_sdk_directory(zip_platform: &str) -> Option<PathBuf> {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let target_dir = manifest_dir.join("../../target");
+    let version = env!("CARGO_PKG_VERSION");
+    [
+        target_dir
+            .join("felrax-dist/desktop")
+            .join(zip_platform)
+            .join("full"),
+        target_dir
+            .join(version)
+            .join("desktop")
+            .join(zip_platform)
+            .join("full"),
+    ]
+    .into_iter()
+    .find(|candidate| {
+        candidate.join("VERSION").is_file()
+            && fs::read_to_string(candidate.join("VERSION"))
+                .is_ok_and(|found| found.trim() == version)
+    })
+}
+
 fn sdk_directory_from_zip(out_dir: &Path, archive_path: &Path, platform: &str) -> PathBuf {
     if !archive_path.is_file() {
         panic!(
@@ -245,8 +236,9 @@ fn sdk_directory_from_zip(out_dir: &Path, archive_path: &Path, platform: &str) -
         "libfelrax_desktop_sdk.so",
         "felrax_desktop_sdk.dll",
         "felrax_desktop_sdk.dll.lib",
+        "libfelrax_desktop_sdk.dll.a",
     ];
-    let mut found = [false; 5];
+    let mut found = [false; 6];
 
     for index in 0..archive.len() {
         let mut entry = archive

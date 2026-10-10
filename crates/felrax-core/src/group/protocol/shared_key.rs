@@ -1,6 +1,8 @@
 use crate::{
-    felrax_discovery::StaticGroupKeyPackage, felrax_message::StaticGroupPayload, group::GroupId,
-    profile::Identity,
+    felrax_discovery::StaticGroupKeyPackage,
+    felrax_message::StaticGroupPayload,
+    group::GroupId,
+    profile::{Identity, wire_device_id_from_public_key},
 };
 use aes_gcm::{
     Aes128Gcm, KeyInit, Nonce,
@@ -17,6 +19,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 pub const KEY_LEN: usize = 16;
 pub const NONCE_LEN: usize = 12;
 pub const KEY_ID_LEN: usize = 8;
+pub const STATE_KEY_LEN: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(transparent)]
@@ -39,11 +42,10 @@ impl SharedGroupKey {
     fn encrypt(
         &self,
         group_id: GroupId,
-        sender_device_id: impl Into<String>,
+        sender_device_id: &[u8],
         sequence: u64,
         plaintext: &[u8],
     ) -> anyhow::Result<StaticGroupPayload> {
-        let sender_device_id = sender_device_id.into();
         let mut nonce = [0; NONCE_LEN];
         rand::rng().fill_bytes(&mut nonce);
         let cipher = Aes128Gcm::new_from_slice(self.as_bytes())
@@ -59,13 +61,12 @@ impl SharedGroupKey {
             .map_err(|_| anyhow::anyhow!("static group encryption failed"))?;
         Ok(StaticGroupPayload {
             key_id: self.id().to_vec(),
-            sender_device_id,
+            sender_device_id: sender_device_id.to_vec(),
             sequence,
             nonce: nonce.to_vec(),
             ciphertext,
             signature: Vec::new(),
             state_key: Vec::new(),
-            state_version: 0,
             expires_at: 0,
             state_tombstone: false,
             retain_state_history: false,
@@ -96,9 +97,9 @@ impl SharedGroupKey {
         state_tombstone: bool,
         retain_state_history: bool,
     ) -> anyhow::Result<StaticGroupPayload> {
-        let mut payload = self.encrypt(group_id, identity.device_id(), sequence, plaintext)?;
+        let sender_device_id = wire_device_id_from_public_key(&identity.signing_public_key());
+        let mut payload = self.encrypt(group_id, &sender_device_id, sequence, plaintext)?;
         payload.state_key = state_key.unwrap_or_default();
-        payload.state_version = u64::from(!payload.state_key.is_empty()) * sequence;
         payload.expires_at = expires_at;
         payload.state_tombstone = state_tombstone;
         payload.retain_state_history = retain_state_history;
@@ -115,7 +116,7 @@ impl SharedGroupKey {
         mac.update(b"felrax-state-key-v1");
         mac.update(&group_id.to_be_bytes());
         mac.update(label);
-        Ok(mac.finalize().into_bytes().to_vec())
+        Ok(mac.finalize().into_bytes()[..STATE_KEY_LEN].to_vec())
     }
 
     pub fn decrypt(
@@ -273,11 +274,11 @@ impl SharedGroupKey {
     }
 }
 
-fn aad(group_id: GroupId, sender_device_id: &str, sequence: u64, key: &SharedGroupKey) -> Vec<u8> {
+fn aad(group_id: GroupId, sender_device_id: &[u8], sequence: u64, key: &SharedGroupKey) -> Vec<u8> {
     let mut aad = Vec::with_capacity(16 + 8 + sender_device_id.len() + KEY_ID_LEN);
     aad.extend_from_slice(&group_id.to_be_bytes());
     aad.extend_from_slice(&sequence.to_be_bytes());
-    aad.extend_from_slice(sender_device_id.as_bytes());
+    aad.extend_from_slice(sender_device_id);
     aad.extend_from_slice(&key.id());
     aad
 }
@@ -289,7 +290,6 @@ fn signing_bytes(group_id: GroupId, payload: &StaticGroupPayload) -> Vec<u8> {
     unsigned.signature.clear();
     if !unsigned.state_metadata_signed {
         unsigned.state_key.clear();
-        unsigned.state_version = 0;
         unsigned.expires_at = 0;
         unsigned.state_tombstone = false;
         unsigned.retain_state_history = false;
@@ -341,6 +341,7 @@ mod tests {
             &first,
             &identity.signing_public_key()
         ));
+        assert_eq!(first.sender_device_id.len(), 16);
         assert!(StaticGroupPayload::decode(first.encode_to_vec().as_slice()).is_ok());
     }
 
@@ -379,5 +380,15 @@ mod tests {
             &tampered,
             &identity.signing_public_key()
         ));
+    }
+
+    #[test]
+    fn state_keys_are_compact_but_key_rotation_identity_stays_separate() {
+        let key = SharedGroupKey::generate();
+        let state_key = key.state_key(7, b"pli:device").unwrap();
+
+        assert_eq!(state_key.len(), STATE_KEY_LEN);
+        assert_eq!(key.id().len(), KEY_ID_LEN);
+        assert_ne!(state_key, key.id());
     }
 }

@@ -10,8 +10,7 @@ option java_package = "felrax_message";
 
 message ApplicationContent {
   uint64 sent_at = 1;
-  uint64 sequence = 2;
-  Command command = 3;
+  Command command = 2;
 }
 
 message Command {
@@ -26,7 +25,6 @@ message Command {
     UpdateStream update_stream = 8;
     PublishWebRtcSignal publish_webrtc_signal = 9;
     SetGroupMemberRole set_group_member_role = 10;
-    TrackHistoryBatch track_history_batch = 11;
   }
 }
 
@@ -51,9 +49,15 @@ message Feature {
   }
 }
 
-message AddFeature { CompactFeature feature = 1; }
-message UpdateFeature { CompactFeature feature = 1; }
-message RemoveFeatures { repeated string uids = 1; }
+message AddFeature {
+  CompactFeature feature = 1;
+}
+message UpdateFeature {
+  CompactFeature feature = 1;
+}
+message RemoveFeatures {
+  repeated string uids = 1;
+}
 message MoveFeature {
   string uid = 1;
   sint32 latitude_e7 = 2;
@@ -107,23 +111,29 @@ message Point {
 }
 
 message Dot {}
-message Rectangle { double width_m = 1; double height_m = 2; }
-message Circle { double radius_m = 1; }
-message Text { string value = 1; uint32 size = 2; }
+message Rectangle {
+  double width_m = 1;
+  double height_m = 2;
+}
+message Circle {
+  double radius_m = 1;
+}
+message Text {
+  string value = 1;
+  uint32 size = 2;
+}
 
-message UpdatePli { PliUpdate location = 1; }
-
-message TrackHistoryBatch { repeated PliUpdate locations = 1; }
+message UpdatePli {
+  PliUpdate location = 1;
+}
 
 message PliUpdate {
-  sint32 latitude_e7 = 2;
-  sint32 longitude_e7 = 3;
-  uint64 ts = 4;
-  string callsign = 5;
-  optional double accuracy_m = 6;
-  optional double speed_mps = 7;
-  string provider = 8;
-  uint64 elapsed_realtime_ns = 9;
+  sint32 latitude_e7 = 1;
+  sint32 longitude_e7 = 2;
+  uint64 ts = 3;
+  string callsign = 4;
+  optional double accuracy_m = 5;
+  optional double speed_mps = 6;
 }
 
 message Pli {
@@ -155,10 +165,18 @@ message PhosphorIcon {
   uint32 label_size = 4;
 }
 
-message SendChatMessage { ChatMessage message = 1; }
-message UpdateStream { StreamAnnounce stream = 1; }
-message PublishWebRtcSignal { WebRtcSignal signal = 1; }
-message SendPicture { Picture picture = 1; }
+message SendChatMessage {
+  ChatMessage message = 1;
+}
+message UpdateStream {
+  StreamAnnounce stream = 1;
+}
+message PublishWebRtcSignal {
+  WebRtcSignal signal = 1;
+}
+message SendPicture {
+  Picture picture = 1;
+}
 
 message ChatMessage {
   string uid = 1;

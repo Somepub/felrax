@@ -1,9 +1,9 @@
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{ApplicationContent, Envelope, TransportPayload, envelope::Body},
-    group::{Group, GroupId, GroupMember, GroupProtocol, SharedGroupKey},
+    group::{Group, GroupId, GroupMember, GroupProtocol, STATE_KEY_LEN, SharedGroupKey},
     network::bus::PublishPolicy,
-    profile::Identity,
+    profile::{Identity, wire_device_id_from_public_key},
 };
 use prost::Message as _;
 use sha2::{Digest, Sha256};
@@ -79,7 +79,7 @@ impl IndependentGroupCodec for SharedKeyCodec {
             "group protocol mismatch"
         );
         anyhow::ensure!(
-            payload.sender_device_id == member.device_id,
+            payload.sender_device_id == wire_device_id_from_public_key(&member.signing_public_key),
             "sender identity mismatch"
         );
         let key = group
@@ -113,17 +113,17 @@ impl IndependentGroupCodec for TransportOnlyCodec {
                 hash.update(b"felrax-transport-state-key-v1");
                 hash.update(group_id.to_be_bytes());
                 hash.update(label);
-                hash.finalize().to_vec()
+                hash.finalize()[..STATE_KEY_LEN].to_vec()
             });
+        let sender_device_id = wire_device_id_from_public_key(&identity.signing_public_key());
         Ok(EnvelopeBuilder::transport(
             group_id,
             TransportPayload {
-                sender_device_id: identity.device_id().to_owned(),
+                sender_device_id,
                 sequence,
                 payload: content.encode_to_vec(),
                 signature: Vec::new(),
                 state_key: state_key.clone().unwrap_or_default(),
-                state_version: u64::from(state_key.is_some()) * sequence,
                 expires_at: policy.expires_at,
                 state_tombstone: policy.state_tombstone,
                 retain_state_history: policy.retain_state_history,
@@ -146,7 +146,7 @@ impl IndependentGroupCodec for TransportOnlyCodec {
             "group protocol mismatch"
         );
         anyhow::ensure!(
-            payload.sender_device_id == member.device_id,
+            payload.sender_device_id == wire_device_id_from_public_key(&member.signing_public_key),
             "sender identity mismatch"
         );
         Ok(payload.payload.clone())
@@ -201,12 +201,10 @@ mod tests {
         let member = group.members.get(device_id).unwrap();
         let first = ApplicationContent {
             sent_at: 1,
-            sequence: 1,
             command: None,
         };
         let second = ApplicationContent {
             sent_at: 2,
-            sequence: 2,
             command: None,
         };
         let first_envelope = encode_group_envelope(
@@ -214,7 +212,7 @@ mod tests {
             group.id,
             GroupProtocol::StaticGroupKey,
             group.shared_key(),
-            first.sequence,
+            1,
             &first,
             &PublishPolicy::default(),
         )
@@ -224,7 +222,7 @@ mod tests {
             group.id,
             GroupProtocol::StaticGroupKey,
             group.shared_key(),
-            second.sequence,
+            2,
             &second,
             &PublishPolicy::default(),
         )
@@ -263,7 +261,6 @@ mod tests {
         let member = group.members.get(device_id).unwrap();
         let content = ApplicationContent {
             sent_at: 1,
-            sequence: 9,
             command: None,
         };
         let envelope = encode_group_envelope(
@@ -271,7 +268,7 @@ mod tests {
             group.id,
             GroupProtocol::TransportOnly,
             None,
-            content.sequence,
+            9,
             &content,
             &PublishPolicy::default(),
         )

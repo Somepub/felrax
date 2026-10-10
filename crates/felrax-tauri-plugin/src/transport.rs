@@ -1,6 +1,7 @@
 use crate::{ffi, last_error};
 use anyhow::{Result, anyhow, bail};
 use std::{
+    collections::VecDeque,
     error::Error,
     ffi::{CString, c_void},
     ptr,
@@ -9,7 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub type TransportError = Box<dyn Error + Send + Sync + 'static>;
@@ -28,6 +29,11 @@ pub trait Transport: Send + Sync + 'static {
     fn id(&self) -> &str;
     fn start(&self, context: TransportContext) -> TransportResult;
     fn send(&self, envelope: &[u8]) -> TransportResult;
+
+    fn is_retryable(&self, _error: &TransportError) -> bool {
+        true
+    }
+
     fn stop(&self);
 }
 
@@ -261,12 +267,21 @@ impl HostBinding {
     fn stop(mut self) {
         self.cancel.store(true, Ordering::Release);
         self.transport.stop();
-        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
-            if let Some(worker) = self.worker.take() {
-                let _ = worker.join();
-            }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
     }
+}
+
+const OUTBOUND_POLL: Duration = Duration::from_millis(100);
+const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(250);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(10);
+const MAX_PENDING_OUTBOUND: usize = 1_024;
+
+struct PendingOutbound {
+    envelope: Vec<u8>,
+    attempts: u32,
+    retry_at: Instant,
 }
 
 fn outbound_loop(
@@ -274,24 +289,135 @@ fn outbound_loop(
     context: TransportContext,
     cancel: Arc<AtomicBool>,
 ) {
+    let mut pending: VecDeque<PendingOutbound> = VecDeque::new();
+    let mut connected = true;
+
     while !cancel.load(Ordering::Acquire) {
-        let Some(envelope) = wait_outbound(&context, 250) else {
-            thread::sleep(Duration::from_millis(1));
-            continue;
-        };
-        while !cancel.load(Ordering::Acquire) {
-            match transport.send(&envelope) {
+        if let Some(index) = pending
+            .iter()
+            .position(|item| item.retry_at <= Instant::now())
+        {
+            let mut item = pending
+                .remove(index)
+                .expect("pending outbound index must remain valid");
+            match transport.send(&item.envelope) {
                 Ok(()) => {
-                    let _ = context.set_connected(true, "connected");
-                    break;
+                    set_connection_state(&context, &mut connected, true, "connected");
+                }
+                Err(error) if transport.is_retryable(&error) => {
+                    item.attempts = item.attempts.saturating_add(1);
+                    item.retry_at = Instant::now() + retry_delay(item.attempts);
+                    log_retry_failure(&*transport, &error, item.attempts);
+                    set_connection_state(&context, &mut connected, false, &error.to_string());
+                    pending.push_back(item);
                 }
                 Err(error) => {
-                    log::warn!("Felrax transport {} send failed: {error}", transport.id());
-                    let _ = context.set_connected(false, &error.to_string());
-                    thread::sleep(Duration::from_millis(250));
+                    log::error!(
+                        "Felrax transport {} dropped an outbound envelope after a permanent send failure: {error}",
+                        transport.id()
+                    );
+                    set_connection_state(&context, &mut connected, false, &error.to_string());
                 }
             }
+            continue;
         }
+
+        if pending.len() >= MAX_PENDING_OUTBOUND {
+            wait_for_cancel(&cancel, next_retry_wait(&pending));
+            continue;
+        }
+
+        let timeout = next_retry_wait(&pending).min(OUTBOUND_POLL);
+        let timeout_ms = timeout.as_millis().max(1) as u64;
+        let Some(envelope) = wait_outbound(&context, timeout_ms) else {
+            continue;
+        };
+
+        match transport.send(&envelope) {
+            Ok(()) => {
+                set_connection_state(&context, &mut connected, true, "connected");
+            }
+            Err(error) if transport.is_retryable(&error) => {
+                let attempts = 1;
+                log_retry_failure(&*transport, &error, attempts);
+                set_connection_state(&context, &mut connected, false, &error.to_string());
+                pending.push_back(PendingOutbound {
+                    envelope,
+                    attempts,
+                    retry_at: Instant::now() + retry_delay(attempts),
+                });
+            }
+            Err(error) => {
+                log::error!(
+                    "Felrax transport {} dropped an outbound envelope after a permanent send failure: {error}",
+                    transport.id()
+                );
+                set_connection_state(&context, &mut connected, false, &error.to_string());
+            }
+        }
+    }
+}
+
+fn retry_delay(attempts: u32) -> Duration {
+    let shift = attempts.saturating_sub(1).min(6);
+    let multiplier = 1_u32 << shift;
+    INITIAL_RETRY_DELAY
+        .checked_mul(multiplier)
+        .unwrap_or(MAX_RETRY_DELAY)
+        .min(MAX_RETRY_DELAY)
+}
+
+fn next_retry_wait(pending: &VecDeque<PendingOutbound>) -> Duration {
+    let now = Instant::now();
+    pending
+        .iter()
+        .map(|item| {
+            if item.retry_at <= now {
+                Duration::ZERO
+            } else {
+                item.retry_at.duration_since(now)
+            }
+        })
+        .min()
+        .unwrap_or(OUTBOUND_POLL)
+}
+
+fn wait_for_cancel(cancel: &AtomicBool, duration: Duration) {
+    let deadline = Instant::now() + duration;
+    while !cancel.load(Ordering::Acquire) {
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        thread::sleep((deadline - now).min(Duration::from_millis(25)));
+    }
+}
+
+fn set_connection_state(
+    context: &TransportContext,
+    connected: &mut bool,
+    next: bool,
+    detail: &str,
+) {
+    if *connected == next {
+        return;
+    }
+    if context.set_connected(next, detail).is_ok() {
+        *connected = next;
+    }
+}
+
+fn log_retry_failure(transport: &dyn Transport, error: &TransportError, attempts: u32) {
+    if attempts == 1 || attempts.is_power_of_two() {
+        log::warn!(
+            "Felrax transport {} send failed; retrying attempt {attempts}: {error}",
+            transport.id()
+        );
+    } else {
+        log::debug!(
+            "Felrax transport {} send failed; retrying attempt {attempts}: {error}",
+            transport.id()
+        );
     }
 }
 

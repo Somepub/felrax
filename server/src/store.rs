@@ -30,7 +30,18 @@ impl MessageStore {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(path)?;
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS envelopes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, uid BLOB NOT NULL UNIQUE, received_at INTEGER NOT NULL, group_id BLOB NOT NULL DEFAULT X'', data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS envelopes_received_at ON envelopes(received_at); CREATE TABLE IF NOT EXISTS state_slots (group_id BLOB NOT NULL, state_key BLOB NOT NULL, cursor INTEGER NOT NULL UNIQUE, version INTEGER NOT NULL, expires_at INTEGER NOT NULL, tombstone INTEGER NOT NULL, retain_history INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(group_id,state_key)); CREATE INDEX IF NOT EXISTS state_slots_expires_at ON state_slots(expires_at); CREATE INDEX IF NOT EXISTS state_slots_cursor ON state_slots(cursor);")?;
+        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS envelopes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, uid BLOB NOT NULL UNIQUE, received_at INTEGER NOT NULL, group_id BLOB NOT NULL DEFAULT X'', data BLOB NOT NULL, retained_state_history INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS envelopes_received_at ON envelopes(received_at); CREATE INDEX IF NOT EXISTS envelopes_retained_state_history ON envelopes(retained_state_history); CREATE TABLE IF NOT EXISTS state_slots (group_id BLOB NOT NULL, state_key BLOB NOT NULL, cursor INTEGER NOT NULL UNIQUE, version INTEGER NOT NULL, expires_at INTEGER NOT NULL, tombstone INTEGER NOT NULL, retain_history INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(group_id,state_key)); CREATE INDEX IF NOT EXISTS state_slots_expires_at ON state_slots(expires_at); CREATE INDEX IF NOT EXISTS state_slots_cursor ON state_slots(cursor);")?;
+        let has_retained_state_history = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('envelopes') WHERE name='retained_state_history'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_retained_state_history {
+            connection.execute(
+                "ALTER TABLE envelopes ADD COLUMN retained_state_history INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         let has_retain_history = connection.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('state_slots') WHERE name='retain_history'",
             [],
@@ -80,6 +91,9 @@ impl MessageStore {
 
     pub fn add(&mut self, envelope: &Envelope, received_at: u64) -> anyhow::Result<bool> {
         let metadata = state_metadata(envelope);
+        let retained_state_history = metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.retain_history);
         let transaction = self.connection.transaction()?;
         let previous = if let Some(metadata) = metadata.as_ref() {
             transaction
@@ -98,12 +112,13 @@ impl MessageStore {
             return Ok(false);
         }
         let inserted = transaction.execute(
-            "INSERT OR IGNORE INTO envelopes(uid,received_at,group_id,data) VALUES(?1,?2,?3,?4)",
+            "INSERT OR IGNORE INTO envelopes(uid,received_at,group_id,data,retained_state_history) VALUES(?1,?2,?3,?4,?5)",
             params![
                 &envelope.transport_uid,
                 received_at as i64,
                 &envelope.group_id,
-                envelope.encode_to_vec()
+                envelope.encode_to_vec(),
+                i64::from(retained_state_history),
             ],
         )? == 1;
         if !inserted {
@@ -148,19 +163,16 @@ impl MessageStore {
             [],
             |row| row.get::<_, i64>(0),
         )? as u64;
-        let message_count =
-            self.connection
-                .query_row("SELECT COUNT(*) FROM envelopes", [], |row| {
-                    row.get::<_, i64>(0)
-                })? as u64;
+        let message_count = self.message_count(&request)?;
         let before = if request.before_cursor == 0 {
             high_watermark.saturating_add(1)
         } else {
             request.before_cursor.min(high_watermark.saturating_add(1))
         };
         let order = if request.newest_first { "DESC" } else { "ASC" };
+        let history_filter = history_filter_sql("retained_state_history", &request);
         let sql = format!(
-            "SELECT cursor,data FROM envelopes WHERE cursor>?1 AND cursor<?2 ORDER BY cursor {order} LIMIT ?3"
+            "SELECT cursor,data FROM envelopes WHERE cursor>?1 AND cursor<?2{history_filter} ORDER BY cursor {order} LIMIT ?3"
         );
         let mut statement = self.connection.prepare(&sql)?;
         let rows = statement.query_map(
@@ -226,7 +238,7 @@ impl MessageStore {
             [],
             |row| row.get::<_, i64>(0),
         )? as u64;
-        let message_count = self.authorized_message_count(access)?;
+        let message_count = self.authorized_message_count(access, &request)?;
         let before = if request.before_cursor == 0 {
             high_watermark.saturating_add(1)
         } else {
@@ -243,8 +255,9 @@ impl MessageStore {
             placeholders.push(format!("?{}", values.len()));
         }
         let order = if request.newest_first { "DESC" } else { "ASC" };
+        let history_filter = history_filter_sql("retained_state_history", &request);
         let sql = format!(
-            "SELECT cursor,data FROM envelopes WHERE cursor>?1 AND cursor<?2 AND group_id IN ({}) ORDER BY cursor {order}",
+            "SELECT cursor,data FROM envelopes WHERE cursor>?1 AND cursor<?2{history_filter} AND group_id IN ({}) ORDER BY cursor {order}",
             placeholders.join(",")
         );
         let mut statement = self.connection.prepare(&sql)?;
@@ -326,8 +339,9 @@ impl MessageStore {
         } else {
             String::new()
         };
+        let history_filter = history_filter_sql("s.retain_history", &request);
         let sql = format!(
-            "SELECT s.cursor,e.data FROM state_slots s INDEXED BY state_slots_cursor CROSS JOIN envelopes e ON e.cursor=s.cursor WHERE s.cursor>?1 AND s.cursor<?2{group_filter} ORDER BY s.cursor {order}"
+            "SELECT s.cursor,e.data FROM state_slots s INDEXED BY state_slots_cursor CROSS JOIN envelopes e ON e.cursor=s.cursor WHERE s.cursor>?1 AND s.cursor<?2{group_filter}{history_filter} ORDER BY s.cursor {order}"
         );
         let mut statement = self.connection.prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(values))?;
@@ -359,12 +373,15 @@ impl MessageStore {
         }
         let message_count = if request.before_cursor == 0 {
             match access {
-                Some(access) => self.authorized_message_count(access)?,
-                None => self
-                    .connection
-                    .query_row("SELECT COUNT(*) FROM envelopes", [], |row| {
-                        row.get::<_, i64>(0)
-                    })? as u64,
+                Some(access) => self.authorized_message_count(access, &request)?,
+                None => self.connection.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM envelopes WHERE 1=1{}",
+                        history_filter_sql("retained_state_history", &request)
+                    ),
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )? as u64,
             }
         } else {
             0
@@ -388,14 +405,28 @@ impl MessageStore {
         })
     }
 
-    fn authorized_message_count(&self, access: &SubscriptionAccess) -> anyhow::Result<u64> {
+    fn message_count(&self, request: &FetchRequest) -> anyhow::Result<u64> {
+        let filter = history_filter_sql("retained_state_history", request);
+        Ok(self.connection.query_row(
+            &format!("SELECT COUNT(*) FROM envelopes WHERE 1=1{filter}"),
+            [],
+            |row| row.get::<_, i64>(0),
+        )? as u64)
+    }
+
+    fn authorized_message_count(
+        &self,
+        access: &SubscriptionAccess,
+        request: &FetchRequest,
+    ) -> anyhow::Result<u64> {
         if access.expires_at <= current_timestamp() {
             return Ok(0);
         }
         let mut count = 0u64;
-        let mut statement = self
-            .connection
-            .prepare_cached("SELECT COUNT(*) FROM envelopes WHERE group_id=?1")?;
+        let filter = history_filter_sql("retained_state_history", request);
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT COUNT(*) FROM envelopes WHERE group_id=?1{filter}"
+        ))?;
         for group_id in access.groups.iter().filter(|id| !id.is_empty()) {
             count += statement.query_row([group_id], |row| row.get::<_, i64>(0))? as u64;
         }
@@ -405,7 +436,10 @@ impl MessageStore {
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             if let Ok(envelope) = Envelope::decode(row.get_ref(0)?.as_blob()?) {
-                count += u64::from(access.allows(&envelope));
+                let retained = retains_state_history(&envelope);
+                if history_filter_allows(retained, request) {
+                    count += u64::from(access.allows(&envelope));
+                }
             }
         }
         Ok(count)
@@ -458,6 +492,7 @@ impl MessageStore {
     fn rebuild_state_slots(&mut self) -> anyhow::Result<()> {
         let transaction = self.connection.transaction()?;
         transaction.execute("DELETE FROM state_slots", [])?;
+        transaction.execute("UPDATE envelopes SET retained_state_history=0", [])?;
         let rows = {
             let mut statement =
                 transaction.prepare("SELECT cursor,data FROM envelopes ORDER BY cursor ASC")?;
@@ -474,6 +509,10 @@ impl MessageStore {
             let Some(metadata) = state_metadata(&envelope) else {
                 continue;
             };
+            transaction.execute(
+                "UPDATE envelopes SET retained_state_history=?1 WHERE cursor=?2",
+                params![i64::from(metadata.retain_history), cursor],
+            )?;
             let previous = transaction
                 .query_row(
                     "SELECT cursor,version FROM state_slots WHERE group_id=?1 AND state_key=?2",
@@ -539,7 +578,7 @@ fn state_metadata(envelope: &Envelope) -> Option<StateMetadata> {
             Some(StateMetadata {
                 group_id: envelope.group_id.clone(),
                 key: payload.state_key.clone(),
-                version: payload.state_version,
+                version: payload.sequence,
                 expires_at: payload.expires_at,
                 tombstone: payload.state_tombstone,
                 retain_history: payload.retain_state_history,
@@ -549,7 +588,7 @@ fn state_metadata(envelope: &Envelope) -> Option<StateMetadata> {
             Some(StateMetadata {
                 group_id: envelope.group_id.clone(),
                 key: payload.state_key.clone(),
-                version: payload.state_version,
+                version: payload.sequence,
                 expires_at: payload.expires_at,
                 tombstone: payload.state_tombstone,
                 retain_history: payload.retain_state_history,
@@ -561,6 +600,44 @@ fn state_metadata(envelope: &Envelope) -> Option<StateMetadata> {
         _ => return None,
     };
     metadata.and_then(|metadata| (metadata.version > 0).then_some(metadata))
+}
+
+fn history_filter_sql(column: &str, request: &FetchRequest) -> &'static str {
+    match (
+        request.exclude_retained_state_history,
+        request.retained_state_only,
+    ) {
+        (true, true) => " AND 1=0",
+        (true, false) => match column {
+            "s.retain_history" => " AND s.retain_history=0",
+            _ => " AND retained_state_history=0",
+        },
+        (false, true) => match column {
+            "s.retain_history" => " AND s.retain_history=1",
+            _ => " AND retained_state_history=1",
+        },
+        (false, false) => "",
+    }
+}
+
+fn retains_state_history(envelope: &Envelope) -> bool {
+    match envelope.body.as_ref() {
+        Some(envelope::Body::StaticGroup(payload)) => payload.retain_state_history,
+        Some(envelope::Body::Transport(payload)) => payload.retain_state_history,
+        _ => false,
+    }
+}
+
+fn history_filter_allows(retained: bool, request: &FetchRequest) -> bool {
+    match (
+        request.exclude_retained_state_history,
+        request.retained_state_only,
+    ) {
+        (true, true) => false,
+        (true, false) => !retained,
+        (false, true) => retained,
+        (false, false) => true,
+    }
 }
 
 fn discovery_state_metadata(packet: &DiscoveryPacket) -> Option<StateMetadata> {
@@ -627,7 +704,7 @@ mod tests {
             group_id: vec![7; 16],
             body: Some(envelope::Body::StaticGroup(StaticGroupPayload {
                 state_key: key.to_vec(),
-                state_version: version,
+                sequence: version,
                 expires_at,
                 ..StaticGroupPayload::default()
             })),
@@ -759,6 +836,7 @@ mod tests {
                         max_bytes: 4096,
                         newest_first: false,
                         current_state_only: false,
+                        ..FetchRequest::default()
                     },
                     &access,
                 )
@@ -794,6 +872,7 @@ mod tests {
                     max_bytes: 4096,
                     newest_first: true,
                     current_state_only: false,
+                    ..FetchRequest::default()
                 },
                 &access,
             )
@@ -815,6 +894,7 @@ mod tests {
                     max_bytes: 1,
                     newest_first: true,
                     current_state_only: false,
+                    ..FetchRequest::default()
                 },
                 &access,
             )
@@ -910,6 +990,43 @@ mod tests {
         );
         assert_eq!(snapshot.high_watermark, 3);
         assert_eq!(snapshot.message_count, 3);
+    }
+
+    #[test]
+    fn history_filters_separate_retained_pli_from_normal_replay() {
+        let mut store = MessageStore::open(Path::new(":memory:")).unwrap();
+
+        for version in 1..=2u8 {
+            let mut pli = state_envelope(version, b"pli", version as u64, 0);
+            if let Some(envelope::Body::StaticGroup(payload)) = pli.body.as_mut() {
+                payload.retain_state_history = true;
+            }
+            store.add(&pli, version as u64).unwrap();
+        }
+        store.add(&state_envelope(3, b"feature", 1, 0), 3).unwrap();
+        store.add(&state_envelope(4, b"", 0, 0), 4).unwrap();
+
+        let normal = store
+            .fetch(FetchRequest {
+                exclude_retained_state_history: true,
+                limit: 100,
+                max_bytes: 4096,
+                ..FetchRequest::default()
+            })
+            .unwrap();
+        assert_eq!(normal.items.len(), 2);
+        assert_eq!(normal.message_count, 2);
+
+        let route = store
+            .fetch(FetchRequest {
+                retained_state_only: true,
+                limit: 100,
+                max_bytes: 4096,
+                ..FetchRequest::default()
+            })
+            .unwrap();
+        assert_eq!(route.items.len(), 2);
+        assert_eq!(route.message_count, 2);
     }
 
     #[test]

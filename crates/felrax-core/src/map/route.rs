@@ -2,7 +2,7 @@ use super::pli::PliLocationUpdate;
 use crate::platform::gps::LocationProviderKind;
 use parking_lot::RwLock;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex as StdMutex},
 };
@@ -199,8 +199,6 @@ fn first_raw_index(points: &[RoutePoint], cutoff: u64) -> usize {
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RouteState {
     tracks: HashMap<String, RouteTrack>,
-    #[serde(default)]
-    upload_watermarks: BTreeMap<u128, u64>,
 }
 
 pub type RouteStateHandle = Arc<RwLock<RouteState>>;
@@ -448,21 +446,6 @@ impl RouteState {
 
     pub fn clear(&mut self) {
         self.tracks.clear();
-        self.upload_watermarks.clear();
-    }
-
-    pub fn upload_watermark(&self, group_id: u128) -> u64 {
-        self.upload_watermarks
-            .get(&group_id)
-            .copied()
-            .unwrap_or_default()
-    }
-
-    pub fn set_upload_watermark(&mut self, group_id: u128, timestamp: u64) {
-        self.upload_watermarks
-            .entry(group_id)
-            .and_modify(|current| *current = (*current).max(timestamp))
-            .or_insert(timestamp);
     }
 
     fn normalize(&mut self) {

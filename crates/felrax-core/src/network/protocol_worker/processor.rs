@@ -175,7 +175,6 @@ mod tests {
                 .map(|sequence| {
                     let content = ApplicationContent {
                         sent_at: 1,
-                        sequence,
                         command: None,
                     };
                     encode_group_envelope(

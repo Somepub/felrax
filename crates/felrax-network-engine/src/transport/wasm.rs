@@ -105,6 +105,8 @@ impl TransportClient {
             FETCH_MAX_BYTES,
             newest_first,
             false,
+            true,
+            false,
         )
         .await
     }
@@ -118,6 +120,8 @@ impl TransportClient {
             FETCH_MAX_BYTES,
             true,
             true,
+            false,
+            false,
         )
         .await
     }
@@ -495,6 +499,8 @@ pub async fn fetch_history_page(
             request.max_bytes,
             request.newest_first,
             true,
+            request.exclude_retained_state_history,
+            request.retained_state_only,
         )
         .await;
     }
@@ -701,6 +707,8 @@ async fn call_fetch(
     max_bytes: u32,
     newest_first: bool,
     current_state_only: bool,
+    exclude_retained_state_history: bool,
+    retained_state_only: bool,
 ) -> Result<FetchPage> {
     let request = Object::new();
     set(
@@ -720,6 +728,16 @@ async fn call_fetch(
         &request,
         "currentStateOnly",
         JsValue::from_bool(current_state_only),
+    )?;
+    set(
+        &request,
+        "excludeRetainedStateHistory",
+        JsValue::from_bool(exclude_retained_state_history),
+    )?;
+    set(
+        &request,
+        "retainedStateOnly",
+        JsValue::from_bool(retained_state_only),
     )?;
 
     let result = fetch_fn

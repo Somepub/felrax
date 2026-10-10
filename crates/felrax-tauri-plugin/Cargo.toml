@@ -11,7 +11,7 @@ links = "felrax-tauri-plugin"
 [features]
 default = []
 transport-only = []
-nexus-sdk = []
+remote-sdk = []
 
 [dependencies]
 anyhow = { workspace = true }

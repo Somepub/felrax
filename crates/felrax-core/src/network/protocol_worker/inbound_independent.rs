@@ -8,6 +8,7 @@ use crate::{
     felrax_message::{ApplicationContent, Envelope, envelope::Body},
     group::{GroupId, MemberStatus, display_group_id},
     network::monitor::NetworkIngressSource,
+    profile::wire_device_id_from_public_key,
     time::now_ts,
 };
 use prost::Message as _;
@@ -23,6 +24,11 @@ impl GroupMessageProcessor {
         source: NetworkIngressSource,
         metrics: &GroupWorkerMetrics,
     ) -> InboundOutcome {
+        let sequence = match envelope.body.as_ref() {
+            Some(Body::StaticGroup(payload)) => payload.sequence,
+            Some(Body::Transport(payload)) => payload.sequence,
+            _ => 0,
+        };
         let transaction = self.profile_store.edit_without_save(|profile| {
             let group = profile
                 .groups
@@ -36,15 +42,24 @@ impl GroupMessageProcessor {
                     .is_some_and(|member| member.status == MemberStatus::Active),
                 "local device is not an active group member"
             );
-            let sender_device_id = match envelope.body.as_ref() {
+            let sender_wire_id = match envelope.body.as_ref() {
                 Some(Body::StaticGroup(payload)) => payload.sender_device_id.clone(),
                 Some(Body::Transport(payload)) => payload.sender_device_id.clone(),
                 _ => anyhow::bail!("expected a shared-key or transport-only payload"),
             };
-            let member = group
+            let matching_members = group
                 .members
-                .get(&sender_device_id)
-                .ok_or_else(|| anyhow::anyhow!("sender is not a known group member"))?;
+                .values()
+                .filter(|member| {
+                    wire_device_id_from_public_key(&member.signing_public_key) == sender_wire_id
+                })
+                .collect::<Vec<_>>();
+            anyhow::ensure!(
+                matching_members.len() == 1,
+                "sender is not a unique known group member"
+            );
+            let member = matching_members[0];
+            let sender_device_id = member.device_id.clone();
             if member.status == MemberStatus::Revoked {
                 anyhow::bail!("sender is revoked");
             }
@@ -114,7 +129,7 @@ impl GroupMessageProcessor {
         };
         let replayed = !self
             .replay_guard
-            .accept(group_id, sender_public_key, content.sequence);
+            .accept(group_id, sender_public_key, sequence);
         if replayed && !source.is_history() {
             self.network
                 .monitor()
@@ -125,7 +140,7 @@ impl GroupMessageProcessor {
             log::trace!(
                 "Accepting repeated history sequence for route reconstruction group={} sequence={}",
                 display_group_id(group_id),
-                content.sequence
+                sequence
             );
         }
         if !source.is_route_history() {
@@ -133,6 +148,7 @@ impl GroupMessageProcessor {
                 &envelope.transport_uid,
                 group_id,
                 &content,
+                sequence,
             );
         }
         if self_sender && !source.is_route_history() {
@@ -149,6 +165,7 @@ impl GroupMessageProcessor {
                 group_id,
                 group_name,
                 content,
+                sequence,
                 sender_device_id,
                 sender_public_key,
                 self_sender,

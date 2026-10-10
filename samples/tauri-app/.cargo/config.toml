@@ -1,10 +1,5 @@
-[env]
-# The sample uses the exact locally assembled SDK ZIP when it exists. Set
-# FELRAX_SDK_ZIP to override this path for another archive.
-FELRAX_SDK_ZIP = { value = "../../target/felrax-sdk-0.1.0-beta2-final.zip", relative = true, force = false }
-
-# The SDK ZIP contains a release-built native egui bridge. Keep the consumer's
-# egui layout identical during `tauri dev`, which otherwise enables debug-only
-# fields in egui types passed through the native bridge.
+# The Desktop SDK is release-built. Keep the consumer's egui layout identical
+# during `tauri dev`, which otherwise enables debug-only fields in egui types
+# passed through the native bridge.
 [build]
 rustflags = ["-C", "debug-assertions=no"]

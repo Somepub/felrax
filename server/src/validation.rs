@@ -1,6 +1,8 @@
 use felrax_network_engine::proto::message::{Envelope, Version, envelope};
 use std::time::{Duration, Instant};
 
+const WIRE_DEVICE_ID_LEN: usize = 16;
+
 pub struct RateWindow {
     started: Instant,
     count: u32,
@@ -56,28 +58,41 @@ pub fn envelope(envelope: &Envelope, encoded_len: usize, max_bytes: usize) -> Re
         _ => return Err("envelope body cannot be relayed".to_owned()),
     }
     match envelope.body.as_ref() {
-        Some(envelope::Body::StaticGroup(payload)) => validate_state_metadata(
-            &payload.state_key,
-            payload.state_version,
-            payload.state_tombstone,
-            payload.retain_state_history,
-            payload.state_metadata_signed,
-        )?,
-        Some(envelope::Body::Transport(payload)) => validate_state_metadata(
-            &payload.state_key,
-            payload.state_version,
-            payload.state_tombstone,
-            payload.retain_state_history,
-            true,
-        )?,
+        Some(envelope::Body::StaticGroup(payload)) => {
+            validate_sender_device_id(&payload.sender_device_id)?;
+            validate_state_metadata(
+                &payload.state_key,
+                payload.sequence,
+                payload.state_tombstone,
+                payload.retain_state_history,
+                payload.state_metadata_signed,
+            )?;
+        }
+        Some(envelope::Body::Transport(payload)) => {
+            validate_sender_device_id(&payload.sender_device_id)?;
+            validate_state_metadata(
+                &payload.state_key,
+                payload.sequence,
+                payload.state_tombstone,
+                payload.retain_state_history,
+                true,
+            )?;
+        }
         _ => {}
+    }
+    Ok(())
+}
+
+fn validate_sender_device_id(sender_device_id: &[u8]) -> Result<(), String> {
+    if sender_device_id.len() != WIRE_DEVICE_ID_LEN {
+        return Err("sender device ID must be 16 bytes".to_owned());
     }
     Ok(())
 }
 
 fn validate_state_metadata(
     state_key: &[u8],
-    state_version: u64,
+    sequence: u64,
     state_tombstone: bool,
     retain_history: bool,
     metadata_signed: bool,
@@ -85,11 +100,11 @@ fn validate_state_metadata(
     if state_key.len() > 64 {
         return Err("state key is too large".to_owned());
     }
-    if state_key.is_empty() && (state_version != 0 || state_tombstone) {
+    if state_key.is_empty() && (state_tombstone || retain_history) {
         return Err("state metadata is incomplete".to_owned());
     }
-    if !state_key.is_empty() && state_version == 0 {
-        return Err("state version is missing".to_owned());
+    if !state_key.is_empty() && sequence == 0 {
+        return Err("state sequence is missing".to_owned());
     }
     if retain_history && (state_key.is_empty() || !metadata_signed) {
         return Err("retained state requires signed metadata and a state key".to_owned());

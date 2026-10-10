@@ -233,7 +233,7 @@ impl NetworkMonitor {
         };
         let mut event = (*state.events[slot]).clone();
         event.message_type = application_message_type(content);
-        event.protobuf_detail = application_protobuf_detail(content);
+        event.protobuf_detail = application_protobuf_detail(content, None);
         if let Some(group_id) = group_id {
             event.group_id = Some(group_id);
             event.group_ids = vec![group_id];
@@ -484,10 +484,11 @@ impl NetworkMonitor {
         transport_uid: &[u8],
         group_id: GroupId,
         content: &ApplicationContent,
+        sequence: u64,
     ) {
         let mut state = self.inner.lock();
         let message_type = application_message_type(content);
-        let decoded = application_protobuf_detail(content);
+        let decoded = application_protobuf_detail(content, Some(sequence));
         for event in &mut state.events {
             if event.transport_uid != transport_uid {
                 continue;
@@ -725,7 +726,10 @@ fn envelope_protobuf_detail(envelope: &Envelope) -> String {
         Some(envelope::Body::StaticGroup(payload)) => {
             lines.push("Body: static group".to_owned());
             lines.push(format!("Key ID: {}", compact_bytes(&payload.key_id)));
-            lines.push(format!("Sender: {}", payload.sender_device_id));
+            lines.push(format!(
+                "Sender: {}",
+                compact_bytes(&payload.sender_device_id)
+            ));
             lines.push(format!("Sequence: {}", payload.sequence));
             lines.push(format!(
                 "Ciphertext: {}",
@@ -734,7 +738,10 @@ fn envelope_protobuf_detail(envelope: &Envelope) -> String {
         }
         Some(envelope::Body::Transport(payload)) => {
             lines.push("Body: transport".to_owned());
-            lines.push(format!("Sender: {}", payload.sender_device_id));
+            lines.push(format!(
+                "Sender: {}",
+                compact_bytes(&payload.sender_device_id)
+            ));
             lines.push(format!("Sequence: {}", payload.sequence));
             lines.push(format!("Payload: {}", compact_bytes(&payload.payload)));
         }
@@ -811,11 +818,14 @@ fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
     lines.join("\n")
 }
 
-fn application_protobuf_detail(content: &ApplicationContent) -> String {
-    let mut lines = vec![
-        format!("Sent at: {}", format_timestamp_local(content.sent_at)),
-        format!("Sequence: {}", content.sequence),
-    ];
+fn application_protobuf_detail(content: &ApplicationContent, sequence: Option<u64>) -> String {
+    let mut lines = vec![format!(
+        "Sent at: {}",
+        format_timestamp_local(content.sent_at)
+    )];
+    if let Some(sequence) = sequence {
+        lines.push(format!("Sequence: {sequence}"));
+    }
     let Some(command) = content
         .command
         .as_ref()
@@ -865,12 +875,6 @@ fn application_protobuf_detail(content: &ApplicationContent) -> String {
                 lines.push(format!("Image: {}", compact_bytes(&picture.avif_data)));
             }
         }
-        Cmd::TrackHistoryBatch(batch) => {
-            lines.push(format!(
-                "Command: track history ({} samples)",
-                batch.locations.len()
-            ));
-        }
         _ => lines.push(format!("Command: {}", application_message_type(content))),
     }
     lines.join("\n")
@@ -905,7 +909,6 @@ fn application_message_type(content: &ApplicationContent) -> String {
         Some(Cmd::MoveFeature(_)) => "app/feature/move".to_owned(),
         Some(Cmd::RemoveFeatures(_)) => "app/feature/remove".to_owned(),
         Some(Cmd::UpdatePli(_)) => "app/pli/update".to_owned(),
-        Some(Cmd::TrackHistoryBatch(_)) => "app/track-history/batch".to_owned(),
         Some(Cmd::SendChatMessage(_)) => "app/chat/send".to_owned(),
         Some(Cmd::SendPicture(_)) => "app/picture/send".to_owned(),
         Some(Cmd::UpdateStream(_)) => "app/stream/update".to_owned(),
@@ -1147,12 +1150,11 @@ mod tests {
         );
         let content = ApplicationContent {
             sent_at: 10,
-            sequence: 11,
             command: Some(Command {
                 cmd: Some(Cmd::UpdatePli(UpdatePli { location: None })),
             }),
         };
-        monitor.annotate_application(&envelope.transport_uid, 7, &content);
+        monitor.annotate_application(&envelope.transport_uid, 7, &content, 11);
 
         let snapshot = monitor.snapshot();
         let event = snapshot.events.last().unwrap();
@@ -1210,7 +1212,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let detail = application_protobuf_detail(&content);
+        let detail = application_protobuf_detail(&content, None);
 
         assert!(detail.contains("full title remains visible"));
         assert!(detail.contains("<10000 B · abababab>"));

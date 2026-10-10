@@ -86,6 +86,7 @@ pub fn publish_group_command(
             epoch,
             summary: "action=update kind=group-member".to_owned(),
             content,
+            sequence: 0,
             policy: PublishPolicy::default(),
             publication: None,
             object_id: None,

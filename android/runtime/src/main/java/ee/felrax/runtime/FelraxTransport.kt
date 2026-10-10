@@ -36,6 +36,7 @@ interface FelraxTransport : AutoCloseable {
     val id: String
     fun start(session: FelraxTransportSession)
     fun send(envelope: ByteArray)
+    fun requestRouteHistory() {}
     fun groupsChanged(groups: List<FelraxTransportGroup>) {}
     override fun close()
 }
