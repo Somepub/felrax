@@ -17,6 +17,7 @@ fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
         epoch: 0,
         summary: sequence.to_string(),
         content: ApplicationContent::default(),
+        sequence,
         policy: PublishPolicy {
             coalesce_key: key.map(|key| (vec![7], key.to_vec())),
             persist_state: true,
@@ -58,7 +59,6 @@ fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
     );
     let content = ApplicationContent {
         sent_at: 1,
-        sequence: 1,
         command: None,
     };
     let envelope = super::independent::encode_group_envelope(
@@ -66,7 +66,7 @@ fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
         group.id,
         GroupProtocol::StaticGroupKey,
         group.shared_key(),
-        content.sequence,
+        1,
         &content,
         &PublishPolicy {
             coalesce_key: Some((vec![7], b"pli".to_vec())),
@@ -79,7 +79,6 @@ fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
         panic!("expected static-group envelope");
     };
     assert!(payload.state_key.is_empty());
-    assert_eq!(payload.state_version, 0);
 }
 
 #[test]

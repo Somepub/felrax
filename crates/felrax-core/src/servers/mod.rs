@@ -323,7 +323,7 @@ async fn start_server(
             let progress_server_id = route_server_id.clone();
             let mut last_progress_at = std::time::Instant::now();
             let mut last_progress_scanned = 0usize;
-            let result = felrax_network_engine::transport::sync_history_streaming_with_config(
+            let result = felrax_network_engine::transport::sync_retained_state_history_streaming_with_config(
                 &route_config,
                 route_initial_cache.clone(),
                 move |scanned, total| {

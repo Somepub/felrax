@@ -388,12 +388,9 @@ jobs:
   publish-maven-pages:
     name: Publish Android Maven SDK to public repository
     needs: build-sdk
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.ref_type == 'tag' &&
-      inputs.publish_maven_pages == true &&
-      !failure() && !cancelled() &&
-      (needs.build-sdk.result == 'success' || needs.build-sdk.result == 'skipped')
+    # Publication is intentionally local-only until an explicit repository
+    # publisher is selected and reviewed.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -460,12 +457,9 @@ jobs:
   publish-desktop-binaries:
     name: Publish desktop SDK binaries publicly
     needs: build-sdk
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.ref_type == 'tag' &&
-      inputs.publish_crates == true &&
-      !failure() && !cancelled() &&
-      (needs.build-sdk.result == 'success' || needs.build-sdk.result == 'skipped')
+    # Publication is intentionally local-only until an explicit repository
+    # publisher is selected and reviewed.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -539,12 +533,9 @@ jobs:
   publish-crates:
     name: Publish Tauri plugin crate
     needs: [build-sdk, publish-desktop-binaries]
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.ref_type == 'tag' &&
-      inputs.publish_crates == true &&
-      !failure() && !cancelled() &&
-      (needs.build-sdk.result == 'success' || needs.build-sdk.result == 'skipped')
+    # Publication is intentionally local-only until an explicit repository
+    # publisher is selected and reviewed.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

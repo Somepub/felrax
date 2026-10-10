@@ -24,6 +24,14 @@ const FETCH_MAX_BYTES: u32 = 256 * 1024;
 const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 3;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
+#[derive(Clone, Copy, Debug, Default)]
+pub enum HistoryFilter {
+    #[default]
+    ExcludeRetainedState,
+    RetainedStateOnly,
+    All,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct TransportConfig {
     pub endpoint: String,
@@ -331,8 +339,49 @@ where
 pub async fn sync_history_streaming_with_config<F, P>(
     config: &TransportConfig,
     cached: Option<ReplayCache>,
+    on_progress: P,
+    on_batch: F,
+) -> Result<HistoryBatchSync>
+where
+    F: FnMut(Vec<Envelope>, bool) -> bool + Send,
+    P: FnMut(usize, u64) + Send,
+{
+    sync_history_streaming_with_filter(
+        config,
+        cached,
+        on_progress,
+        on_batch,
+        HistoryFilter::ExcludeRetainedState,
+    )
+    .await
+}
+
+pub async fn sync_retained_state_history_streaming_with_config<F, P>(
+    config: &TransportConfig,
+    cached: Option<ReplayCache>,
+    on_progress: P,
+    on_batch: F,
+) -> Result<HistoryBatchSync>
+where
+    F: FnMut(Vec<Envelope>, bool) -> bool + Send,
+    P: FnMut(usize, u64) + Send,
+{
+    sync_history_streaming_with_filter(
+        config,
+        cached,
+        on_progress,
+        on_batch,
+        HistoryFilter::RetainedStateOnly,
+    )
+    .await
+}
+
+async fn sync_history_streaming_with_filter<F, P>(
+    config: &TransportConfig,
+    cached: Option<ReplayCache>,
     mut on_progress: P,
     mut on_batch: F,
+    filter: HistoryFilter,
 ) -> Result<HistoryBatchSync>
 where
     F: FnMut(Vec<Envelope>, bool) -> bool + Send,
@@ -347,7 +396,8 @@ where
     if let Some(cache) = cached {
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
-        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
+        let first =
+            fetch_page_with_filter(&mut client, config, cache.cursor, 0, false, filter).await?;
         if first.store_id == cache.store_id {
             let cached_delivered = cached_replay.len() as u64;
             if !cached_replay.is_empty() && !on_batch(cached_replay, true) {
@@ -401,12 +451,13 @@ where
                         server_total,
                     });
                 }
-                page = fetch_page(
+                page = fetch_page_with_filter(
                     &mut client,
                     config,
                     after,
                     high_watermark.saturating_add(1),
                     false,
+                    filter,
                 )
                 .await?;
             }
@@ -414,7 +465,7 @@ where
         log::info!("server store changed; rebuilding replay cache");
     }
 
-    let first = fetch_page(&mut client, config, 0, 0, false).await?;
+    let first = fetch_page_with_filter(&mut client, config, 0, 0, false, filter).await?;
     let mut after = 0;
     let mut scanned = 0;
     let store_id = first.store_id.clone();
@@ -464,12 +515,13 @@ where
                 server_total,
             });
         }
-        page = fetch_page(
+        page = fetch_page_with_filter(
             &mut client,
             config,
             after,
             high_watermark.saturating_add(1),
             false,
+            filter,
         )
         .await?;
     }
@@ -497,7 +549,8 @@ where
         .await
         .context("failed to connect for map snapshot")?;
     let mut client = FelraxBusClient::new(channel);
-    let first = fetch_page_with_mode(&mut client, config, 0, 0, true, true).await?;
+    let first =
+        fetch_page_with_mode(&mut client, config, 0, 0, true, true, HistoryFilter::All).await?;
     if !first.current_state_only {
         return sync_history_streaming_with_config(config, None, on_progress, |batch, cache| {
             on_batch(batch, cache, false)
@@ -543,7 +596,16 @@ where
             "map snapshot made no cursor progress"
         );
         snapshot_before = next_before;
-        page = fetch_page_with_mode(&mut client, config, 0, snapshot_before, true, true).await?;
+        page = fetch_page_with_mode(
+            &mut client,
+            config,
+            0,
+            snapshot_before,
+            true,
+            true,
+            HistoryFilter::All,
+        )
+        .await?;
     }
     let state_scanned = scanned;
     let snapshot_ms = started.elapsed().as_millis();
@@ -774,6 +836,25 @@ async fn fetch_page(
     before_cursor: u64,
     newest_first: bool,
 ) -> Result<FetchPage> {
+    fetch_page_with_filter(
+        client,
+        config,
+        after_cursor,
+        before_cursor,
+        newest_first,
+        HistoryFilter::ExcludeRetainedState,
+    )
+    .await
+}
+
+async fn fetch_page_with_filter(
+    client: &mut FelraxBusClient<Channel>,
+    config: &TransportConfig,
+    after_cursor: u64,
+    before_cursor: u64,
+    newest_first: bool,
+    filter: HistoryFilter,
+) -> Result<FetchPage> {
     fetch_page_with_mode(
         client,
         config,
@@ -781,6 +862,7 @@ async fn fetch_page(
         before_cursor,
         newest_first,
         false,
+        filter,
     )
     .await
 }
@@ -792,6 +874,7 @@ async fn fetch_page_with_mode(
     before_cursor: u64,
     newest_first: bool,
     current_state_only: bool,
+    filter: HistoryFilter,
 ) -> Result<FetchPage> {
     let started = std::time::Instant::now();
     let mut request = authenticated_request(
@@ -802,6 +885,8 @@ async fn fetch_page_with_mode(
             newest_first,
             max_bytes: FETCH_MAX_BYTES,
             current_state_only,
+            exclude_retained_state_history: matches!(filter, HistoryFilter::ExcludeRetainedState),
+            retained_state_only: matches!(filter, HistoryFilter::RetainedStateOnly),
         },
         config,
     )?;

@@ -30,6 +30,7 @@ class FelraxRestTransport(
     private val inboundIds = LinkedHashSet<String>()
     private val inboundOrder = ArrayDeque<String>()
     private val connectionGeneration = AtomicLong(0L)
+    private val routeHistoryRequested = AtomicBoolean(false)
     @Volatile private var session: FelraxTransportSession? = null
     @Volatile private var receiveThread: Thread? = null
     @Volatile private var routeHistoryThread: Thread? = null
@@ -50,13 +51,17 @@ class FelraxRestTransport(
             isDaemon = true
             start()
         }
-        if (routeHistoryFile != null) {
-            routeHistoryThread = Thread({ routeHistoryLoop(generation) }, "felrax-route-history").apply {
-                isDaemon = true
-                start()
-            }
-        }
         Log.i(TAG, "REST transport starting endpoint=$endpoint")
+    }
+
+    override fun requestRouteHistory() {
+        if (!active.get() || routeHistoryFile == null) return
+        if (!routeHistoryRequested.compareAndSet(false, true)) return
+        val generation = connectionGeneration.get()
+        routeHistoryThread = Thread({ routeHistoryLoop(generation) }, "felrax-route-history").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     override fun send(envelope: ByteArray) {
@@ -88,6 +93,7 @@ class FelraxRestTransport(
         receiveThread = null
         routeHistoryThread?.interrupt()
         routeHistoryThread = null
+        routeHistoryRequested.set(false)
         session?.disconnected("stopped")
         session = null
         synchronized(outboundIds) {
@@ -121,6 +127,7 @@ class FelraxRestTransport(
                     "limit" to FETCH_LIMIT.toString(),
                     "maxBytes" to MAX_BYTES.toString(),
                     "waitMs" to WAIT_MILLIS.toString(),
+                    "excludeRetainedStateHistory" to history.toString(),
                 )
                 val page = JSONObject(
                     request("GET", "$endpoint/$route?$query").toString(Charsets.UTF_8),
@@ -212,6 +219,7 @@ class FelraxRestTransport(
                     "limit" to FETCH_LIMIT.toString(),
                     "maxBytes" to MAX_BYTES.toString(),
                     "waitMs" to "0",
+                    "retainedStateOnly" to "true",
                 )
                 val page = JSONObject(
                     request("GET", "$endpoint/v1/envelopes?$query").toString(Charsets.UTF_8),

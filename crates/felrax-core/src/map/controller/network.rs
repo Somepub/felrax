@@ -44,6 +44,7 @@ impl GroupApplicationReceiver for MapController {
             group_id,
             group_name,
             content,
+            sequence: _,
             sender_device_id: sender_uid,
             sender_public_key: _,
             self_sender,
@@ -252,7 +253,7 @@ impl GroupApplicationReceiver for MapController {
                         .filter(|name| !name.is_empty())
                         .unwrap_or_else(|| sender_uid.chars().take(10).collect())
                 } else {
-                    advertised_callsign
+                    advertised_callsign.clone()
                 };
                 let location = Pli {
                     uid: sender_uid.clone(),
@@ -264,8 +265,8 @@ impl GroupApplicationReceiver for MapController {
                     ts: update.ts,
                     accuracy_m: update.accuracy_m,
                     speed_mps: update.speed_mps,
-                    provider: update.provider.clone(),
-                    elapsed_realtime_ns: update.elapsed_realtime_ns,
+                    provider: String::new(),
+                    elapsed_realtime_ns: 0,
                 };
                 let Some(pos) = location.pos.as_ref() else {
                     log::warn!("Network PLI ignored: decoded location has no position");
@@ -283,6 +284,33 @@ impl GroupApplicationReceiver for MapController {
                         now.saturating_sub(location.ts)
                     );
                     return Ok(ControllerResult::unchanged());
+                }
+                if !advertised_callsign.is_empty() {
+                    let member_updated = self.profile_store.edit(|profile| {
+                        let Some(group) = profile
+                            .groups
+                            .entries
+                            .values_mut()
+                            .find(|group| group.id == group_id)
+                        else {
+                            return false;
+                        };
+                        let Some(member) = group.members.get_mut(&sender_uid) else {
+                            return false;
+                        };
+                        if member.display_name == advertised_callsign {
+                            return false;
+                        }
+                        member.display_name.clone_from(&advertised_callsign);
+                        true
+                    });
+                    if member_updated {
+                        log::info!(
+                            "Updated group member callsign from authenticated PLI sender={} callsign={:?}",
+                            short_id(&sender_uid),
+                            advertised_callsign
+                        );
+                    }
                 }
                 if self.object_is_newer(&location.uid, location.ts) {
                     let group_added = self
@@ -331,33 +359,6 @@ impl GroupApplicationReceiver for MapController {
                         ui_changed: true,
                     });
                 }
-                if !update.callsign.trim().is_empty() {
-                    let member_updated = self.profile_store.edit(|profile| {
-                        let Some(group) = profile
-                            .groups
-                            .entries
-                            .values_mut()
-                            .find(|group| group.id == group_id)
-                        else {
-                            return false;
-                        };
-                        let Some(member) = group.members.get_mut(&sender_uid) else {
-                            return false;
-                        };
-                        if member.display_name == callsign {
-                            return false;
-                        }
-                        member.display_name.clone_from(&callsign);
-                        true
-                    });
-                    if member_updated {
-                        log::info!(
-                            "Updated group member callsign from authenticated PLI sender={} callsign={:?}",
-                            short_id(&sender_uid),
-                            callsign
-                        );
-                    }
-                }
                 self.discard_pending_local(&location.uid);
 
                 self.map_state
@@ -391,10 +392,8 @@ impl GroupApplicationReceiver for MapController {
                         received_at: now,
                         accuracy: location.accuracy_m,
                         speed_mps: location.speed_mps,
-                        provider: (!location.provider.is_empty())
-                            .then(|| location.provider.clone()),
-                        elapsed_realtime_ns: (location.elapsed_realtime_ns > 0)
-                            .then_some(location.elapsed_realtime_ns),
+                        provider: None,
+                        elapsed_realtime_ns: None,
                     }),
                 )?;
 
@@ -415,8 +414,6 @@ impl GroupApplicationReceiver for MapController {
                     ui_changed: render.map_changed,
                 })
             }
-
-            Some(Cmd::TrackHistoryBatch(_)) => Ok(ControllerResult::unchanged()),
 
             Some(Cmd::SendChatMessage(cmd)) => {
                 let message = cmd.message.ok_or(EnvelopeError::InvalidCommand)?;

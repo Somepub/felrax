@@ -15,6 +15,8 @@ pub struct Identity {
     pub(crate) sequence_reservation: u64,
 }
 
+pub(crate) const WIRE_DEVICE_ID_LEN: usize = 16;
+
 impl Identity {
     pub fn generate() -> Self {
         let signing_secret = generate_signing_secret();
@@ -107,6 +109,10 @@ pub(crate) fn uid_for_public_key(public_key: &[u8; 32]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+pub(crate) fn wire_device_id_from_public_key(public_key: &[u8; 32]) -> Vec<u8> {
+    public_key[..WIRE_DEVICE_ID_LEN].to_vec()
 }
 
 #[cfg(test)]

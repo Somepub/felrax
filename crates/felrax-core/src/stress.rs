@@ -140,7 +140,6 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                     let group_id = groups.first().copied().unwrap_or_default();
                     let content = ApplicationContent {
                         sent_at: 1_700_000_000 + index as u64,
-                        sequence: index as u64,
                         command: Some(Command {
                             cmd: Some(Cmd::AddFeature(AddFeature {
                                 feature: Some(compact_feature(feature.clone())),
@@ -156,6 +155,7 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                             group_id,
                             group_name: "Stress test".to_owned(),
                             content,
+                            sequence: index as u64,
                             sender_device_id: "stress-history".to_owned(),
                             sender_public_key: [0; 32],
                             self_sender: false,
@@ -629,14 +629,12 @@ fn synthetic_envelope(sequence: u64, group: GroupId) -> (Envelope, Vec<u8>) {
     let longitude_e7 = 246_000_000 + (sequence % 10_000) as i32;
     let content = ApplicationContent {
         sent_at: 1_700_000_000 + sequence,
-        sequence,
         command: Some(Command {
             cmd: Some(Cmd::UpdatePli(UpdatePli {
                 location: Some(PliUpdate {
                     latitude_e7,
                     longitude_e7,
                     ts: 1_700_000_000 + sequence,
-                    callsign: String::new(),
                     ..Default::default()
                 }),
             })),

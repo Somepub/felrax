@@ -19,8 +19,8 @@ use crate::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
         ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, GroupProtocol, Pli, PliUpdate, StreamAnnounce, StreamTransport,
-        WebRtcSignal, command::Cmd,
+        GroupMemberStatus, GroupProtocol, Pli, StreamAnnounce, StreamTransport, WebRtcSignal,
+        command::Cmd,
     },
     group::{
         self, GroupId, MemberStatus, discovery, display_group_id,
@@ -58,8 +58,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 const PLI_GROUP_SPACING: web_time::Duration = web_time::Duration::from_millis(300);
-const ROUTE_HISTORY_BATCH_SIZE: usize = 256;
-const ROUTE_HISTORY_MIN_INTERVAL_SECONDS: u64 = 5;
 const EARTH_RADIUS_METERS: f64 = 6_371_000.0;
 
 fn distance_meters(a: &GpsLocation, b: &GpsLocation) -> f64 {
@@ -121,9 +119,6 @@ pub struct MapController {
     last_pli_origin: Option<GpsOrigin>,
     last_pli_location: Option<GpsLocation>,
     pending_pli: BTreeMap<GroupId, GpsLocation>,
-    route_history_upload_dirty: bool,
-    last_route_history_batch_at: Option<web_time::Instant>,
-    last_route_history_probe_at: Option<web_time::Instant>,
     pli_in_flight: BTreeMap<GroupId, GpsLocation>,
     next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
@@ -209,9 +204,6 @@ impl MapController {
             last_pli_origin: None,
             last_pli_location: None,
             pending_pli: BTreeMap::new(),
-            route_history_upload_dirty: true,
-            last_route_history_batch_at: None,
-            last_route_history_probe_at: None,
             pli_in_flight: BTreeMap::new(),
             next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),

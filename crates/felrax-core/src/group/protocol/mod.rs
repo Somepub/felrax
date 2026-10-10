@@ -1,7 +1,7 @@
 mod shared_key;
 
 use serde::{Deserialize, Serialize};
-pub use shared_key::SharedGroupKey;
+pub use shared_key::{KEY_ID_LEN, STATE_KEY_LEN, SharedGroupKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,15 +20,15 @@ impl GroupProtocol {
 
     pub const fn code(self) -> u32 {
         match self {
-            Self::StaticGroupKey => 2,
-            Self::TransportOnly => 3,
+            Self::StaticGroupKey => 1,
+            Self::TransportOnly => 2,
         }
     }
 
     pub const fn from_code(code: u32) -> Option<Self> {
         match code {
-            2 => Some(Self::StaticGroupKey),
-            3 => Some(Self::TransportOnly),
+            1 => Some(Self::StaticGroupKey),
+            2 => Some(Self::TransportOnly),
             _ => None,
         }
     }
@@ -84,14 +84,14 @@ mod tests {
     #[test]
     fn protocol_codes_and_masks_are_stable() {
         assert_eq!(
-            GroupProtocol::from_code(2),
+            GroupProtocol::from_code(1),
             Some(GroupProtocol::StaticGroupKey)
         );
         assert_eq!(
-            GroupProtocol::from_code(3),
+            GroupProtocol::from_code(2),
             Some(GroupProtocol::TransportOnly)
         );
-        assert_eq!(GroupProtocol::from_code(1), None);
+        assert_eq!(GroupProtocol::from_code(3), None);
         assert_eq!(GroupProtocol::default(), GroupProtocol::StaticGroupKey);
     }
 }

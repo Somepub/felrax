@@ -237,6 +237,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 epoch,
                 summary: "action=send kind=webrtc-signal".to_owned(),
                 content,
+                sequence: 0,
                 policy: PublishPolicy::default(),
                 publication: None,
                 object_id: None,

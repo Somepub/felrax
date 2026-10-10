@@ -4,9 +4,8 @@ use crate::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
         CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MoveFeature, PliUpdate,
         Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage, StaticGroupPayload,
-        StreamAnnounce, Style, TrackHistoryBatch, TransportPayload, UpdateFeature, UpdatePli,
-        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
-        feature::Geom,
+        StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli, UpdateStream, Version,
+        WebRtcSignal, command::Cmd, compact_feature, envelope::Body, feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeaturePhosphorIcon, FeatureStroke},
@@ -36,10 +35,9 @@ impl EnvelopeBuilder {
         }
     }
 
-    fn application_content(sequence: u64, command: Command) -> ApplicationContent {
+    fn application_content(_sequence: u64, command: Command) -> ApplicationContent {
         ApplicationContent {
             sent_at: now_ts().seconds.max(0) as u64,
-            sequence,
             command: Some(command),
         }
     }
@@ -153,17 +151,15 @@ impl EnvelopeBuilder {
         )
     }
 
-    fn pli_location(location: &GpsLocation) -> PliUpdate {
+    fn pli_location(identity: &Identity, location: &GpsLocation) -> PliUpdate {
         PliUpdate {
             latitude_e7: coordinate_e7(location.latitude),
             longitude_e7: coordinate_e7(location.longitude),
             ts: location.timestamp,
-            callsign: String::new(),
+            callsign: identity.callsign.clone(),
             accuracy_m: (location.accuracy.is_finite() && location.accuracy > 0.0)
                 .then_some(location.accuracy),
             speed_mps: location.speed,
-            provider: location.provider.label().to_owned(),
-            elapsed_realtime_ns: location.elapsed_realtime_ns.unwrap_or_default(),
         }
     }
 
@@ -173,29 +169,13 @@ impl EnvelopeBuilder {
         sequence: u64,
         location: &GpsLocation,
     ) -> ApplicationContent {
-        let mut location = Self::pli_location(location);
-        location.callsign = identity.callsign.clone();
         Self::command_cmd(
             identity,
             group,
             sequence,
             Cmd::UpdatePli(UpdatePli {
-                location: Some(location),
+                location: Some(Self::pli_location(identity, location)),
             }),
-        )
-    }
-
-    pub fn track_history_batch_command(
-        identity: &Identity,
-        group: GroupId,
-        sequence: u64,
-        locations: Vec<PliUpdate>,
-    ) -> ApplicationContent {
-        Self::command_cmd(
-            identity,
-            group,
-            sequence,
-            Cmd::TrackHistoryBatch(TrackHistoryBatch { locations }),
         )
     }
 

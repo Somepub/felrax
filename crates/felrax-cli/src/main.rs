@@ -1,3 +1,4 @@
+mod publishing;
 mod versioning;
 
 use anyhow::{Context as _, Result, bail};
@@ -226,6 +227,19 @@ enum ReleaseCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(
+        subcommand,
+        about = "Build and publish artifacts to a supplied repository"
+    )]
+    Publish(PublishCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum PublishCommand {
+    #[command(about = "Build and publish Android Maven artifacts and the Desktop SDK")]
+    Maven(publishing::MavenPublishArgs),
+    #[command(about = "Publish the Felrax Tauri plugin to a Cargo registry")]
+    Cargo(publishing::CargoPublishArgs),
 }
 
 fn main() -> Result<()> {
@@ -266,6 +280,12 @@ fn main() -> Result<()> {
                 options.push("--dry-run".to_owned());
             }
             versioning::run_release_command(&workspace, &options)
+        }
+        CliCommand::Release(ReleaseCommand::Publish(PublishCommand::Maven(args))) => {
+            publishing::publish_maven(&workspace, &args)
+        }
+        CliCommand::Release(ReleaseCommand::Publish(PublishCommand::Cargo(args))) => {
+            publishing::publish_cargo(&workspace, &args)
         }
     }
 }
@@ -577,7 +597,7 @@ fn copy_required(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
+pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     let mut release = false;
     let mut target = None::<String>;
     let mut build_webview = false;
@@ -610,10 +630,8 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         build_wasm(workspace, &[])?;
     }
 
-    let cross_windows_msvc = target
-        .as_deref()
-        .is_some_and(|value| value.ends_with("-pc-windows-msvc"))
-        && !cfg!(windows);
+    let target_triple = target.clone().map(Ok).unwrap_or_else(rust_host_target)?;
+    let cross_windows_msvc = target_triple.ends_with("-pc-windows-msvc") && !cfg!(windows);
     let mut cargo = Command::new("cargo");
     if cross_windows_msvc {
         cargo.args(["xwin", "build"]);
@@ -631,7 +649,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     run_step("Building Felrax Desktop SDK", &mut cargo)?;
 
     let profile = if release { "release" } else { "debug" };
-    let target_name = target.as_deref().unwrap_or(env::consts::ARCH);
+    let target_name = target_triple.as_str();
     let library_stem = "felrax_desktop_sdk";
     let filename = if target_name.contains("windows") || (target.is_none() && cfg!(windows)) {
         format!("{library_stem}.dll")
@@ -641,8 +659,8 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
         format!("lib{library_stem}.so")
     };
     let mut build_dir = workspace.join("target");
-    if let Some(target) = &target {
-        build_dir.push(target);
+    if target.is_some() {
+        build_dir.push(&target_triple);
     }
     build_dir.push(profile);
     let library = build_dir.join(&filename);
@@ -661,7 +679,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
 
     let stage = workspace
         .join("target/felrax-dist/desktop")
-        .join(target.as_deref().unwrap_or(env::consts::OS))
+        .join(&target_triple)
         .join("full");
     if stage.is_dir() {
         fs::remove_dir_all(&stage)
@@ -677,6 +695,7 @@ fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     )?;
     for auxiliary in [
         format!("{library_stem}.dll.lib"),
+        format!("lib{library_stem}.dll.a"),
         format!("{library_stem}.lib"),
     ] {
         let source = build_dir.join(&auxiliary);
@@ -738,7 +757,7 @@ fn build_web_canvas(workspace: &Path) -> Result<PathBuf> {
     Ok(dist)
 }
 
-fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
+pub(crate) fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
     let mut product = AndroidProduct::Full;
     for option in options {
         match option.as_str() {
@@ -763,7 +782,7 @@ fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
     let version = versioning::workspace_version(workspace)?;
     let artifact = product.artifact();
     let aar = android.join(format!(
-        "build/repository/ee/wayren/felrax/{artifact}/{version}/{artifact}-{version}.aar"
+        "build/repository/ee/felrax/{artifact}/{version}/{artifact}-{version}.aar"
     ));
     if !aar.is_file() {
         bail!(
@@ -1005,6 +1024,24 @@ fn gradle(directory: &Path) -> Result<Command> {
     Ok(command)
 }
 
+pub(crate) fn rust_host_target() -> Result<String> {
+    let output = Command::new("rustc")
+        .args(["-vV"])
+        .output()
+        .context("failed to query the Rust host target")?;
+    if !output.status.success() {
+        bail!(
+            "rustc -vV failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    String::from_utf8(output.stdout)
+        .context("rustc -vV returned invalid UTF-8")?
+        .lines()
+        .find_map(|line| line.strip_prefix("host: ").map(str::to_owned))
+        .context("rustc -vV did not report a host target")
+}
+
 fn run_checked(command: &mut Command) -> Result<()> {
     let display = format!("{command:?}");
     let status: ExitStatus = command
@@ -1028,7 +1065,7 @@ fn configure_development_environment(command: &mut Command) {
     }
 }
 
-fn run_step(label: &str, command: &mut Command) -> Result<()> {
+pub(crate) fn run_step(label: &str, command: &mut Command) -> Result<()> {
     println!("{label}...");
     run_checked(command).with_context(|| format!("{label} failed"))?;
     println!("{label}: successful");

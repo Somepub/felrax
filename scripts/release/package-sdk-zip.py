@@ -30,11 +30,28 @@ DESKTOP_PLATFORMS = {
         "felrax_sdk.h",
         "libfelrax_desktop_sdk.so",
     ),
+    "aarch64-unknown-linux-gnu": (
+        "VERSION",
+        "felrax_sdk.h",
+        "libfelrax_desktop_sdk.so",
+    ),
     "x86_64-pc-windows-msvc": (
         "VERSION",
         "felrax_sdk.h",
         "felrax_desktop_sdk.dll",
         "felrax_desktop_sdk.dll.lib",
+    ),
+    "aarch64-pc-windows-msvc": (
+        "VERSION",
+        "felrax_sdk.h",
+        "felrax_desktop_sdk.dll",
+        "felrax_desktop_sdk.dll.lib",
+    ),
+    "x86_64-pc-windows-gnu": (
+        "VERSION",
+        "felrax_sdk.h",
+        "felrax_desktop_sdk.dll",
+        "libfelrax_desktop_sdk.dll.a",
     ),
 }
 
@@ -72,8 +89,29 @@ def copy_maven_repository(source_root: Path, bundle_root: Path, version: str) ->
             shutil.copy2(metadata, destination_module / metadata.name)
 
 
-def copy_desktop_sdk(source_root: Path, bundle_root: Path, version: str) -> None:
-    for platform, required_files in DESKTOP_PLATFORMS.items():
+def copy_desktop_sdk(
+    source_root: Path,
+    bundle_root: Path,
+    version: str,
+    requested_platforms: list[str] | None,
+) -> None:
+    platforms = requested_platforms or [
+        platform
+        for platform in DESKTOP_PLATFORMS
+        if (source_root / platform / "full" / "VERSION").is_file()
+        and (source_root / platform / "full" / "VERSION")
+        .read_text(encoding="utf-8")
+        .strip()
+        == version
+    ]
+    if not platforms:
+        raise SystemExit(
+            f"No desktop SDK platforms found under {source_root}. "
+            "Run `felrax build desktop` first."
+        )
+
+    for platform in platforms:
+        required_files = DESKTOP_PLATFORMS[platform]
         source_full = source_root / platform / "full"
         if not source_full.is_dir():
             raise SystemExit(
@@ -156,7 +194,10 @@ export FELRAX_DESKTOP_SDK_DIR="$PWD/desktop/x86_64-unknown-linux-gnu/full"
 cargo build --manifest-path cargo/felrax-tauri-plugin/Cargo.toml
 ```
 
-Use `desktop/x86_64-pc-windows-msvc/full` on Windows.
+Use `desktop/x86_64-pc-windows-gnu/full` for Windows GNU builds or
+`desktop/x86_64-pc-windows-msvc/full` for Windows MSVC builds. ARM64 builds
+use `desktop/aarch64-unknown-linux-gnu/full` on Linux or
+`desktop/aarch64-pc-windows-msvc/full` on Windows.
 
 ## Gradle / Maven
 
@@ -220,7 +261,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=version)
     parser.add_argument("--maven-repository", type=Path, default=root / "android/build/repository")
-    parser.add_argument("--desktop-root", type=Path, default=root / "target" / version / "desktop")
+    parser.add_argument(
+        "--desktop-root", type=Path, default=root / "target" / "felrax-dist" / "desktop"
+    )
+    parser.add_argument(
+        "--platform",
+        action="append",
+        choices=sorted(DESKTOP_PLATFORMS),
+        help="Include only this desktop target; repeat for multiple targets",
+    )
     parser.add_argument("--third-party-notices", type=Path)
     parser.add_argument("--output", type=Path, default=root / "target" / f"felrax-desktop-sdk-{version}-final.zip")
     args = parser.parse_args()
@@ -239,7 +288,7 @@ def main() -> None:
         bundle_root.mkdir()
         shutil.copy2(root / "LICENSE", bundle_root / "LICENSE")
         copy_maven_repository(maven_repository, bundle_root, args.version)
-        copy_desktop_sdk(desktop_root, bundle_root, args.version)
+        copy_desktop_sdk(desktop_root, bundle_root, args.version, args.platform)
         package_tauri_plugin(root, bundle_root, args.version)
         write_readme(bundle_root, args.version)
         copy_notice(root, bundle_root, args.third_party_notices, args.version)

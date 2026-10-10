@@ -1,32 +1,6 @@
 use super::*;
 
 impl MapController {
-    fn route_history_batch_interval(&self) -> web_time::Duration {
-        let seconds = self
-            .profile
-            .read()
-            .settings
-            .location_interval_seconds()
-            .max(ROUTE_HISTORY_MIN_INTERVAL_SECONDS as u32) as u64;
-        web_time::Duration::from_secs(seconds)
-    }
-
-    pub(crate) fn route_history_upload_due(&self) -> bool {
-        if self.profile_store.is_hosted_view() {
-            return false;
-        }
-        let now = web_time::Instant::now();
-        let interval = self.route_history_batch_interval();
-        let interval_elapsed = self
-            .last_route_history_batch_at
-            .is_none_or(|last| now.duration_since(last) >= interval);
-        interval_elapsed
-            && (self.route_history_upload_dirty
-                || self
-                    .last_route_history_probe_at
-                    .is_none_or(|last| now.duration_since(last) >= interval))
-    }
-
     pub(crate) fn send_tak(&self, cot: Option<String>) {
         let Some(cot) = cot else {
             return;
@@ -290,125 +264,6 @@ impl MapController {
         }
     }
 
-    pub(crate) fn queue_route_history_sample(&mut self, gps: &GpsLocation) {
-        if self.profile_store.is_hosted_view() {
-            return;
-        }
-        let _ = gps;
-        self.route_history_upload_dirty = true;
-    }
-
-    pub(crate) fn flush_pending_route_history(&mut self) -> usize {
-        if self.profile_store.is_hosted_view() {
-            return 0;
-        }
-        let now = web_time::Instant::now();
-        let interval = self.route_history_batch_interval();
-        if !self.route_history_upload_due() {
-            return 0;
-        }
-        if !self.route_history_upload_dirty
-            && self
-                .last_route_history_probe_at
-                .is_some_and(|last| now.duration_since(last) < interval)
-        {
-            return 0;
-        }
-        let groups = self
-            .profile
-            .read()
-            .groups
-            .active_location_groups()
-            .into_iter()
-            .map(|group| group.id)
-            .collect::<Vec<_>>();
-        if groups.is_empty() {
-            self.route_history_upload_dirty = false;
-            self.last_route_history_probe_at = Some(now);
-            return 0;
-        }
-        let mut samples_by_group = BTreeMap::new();
-        {
-            let state = self.map_state.read();
-            let routes = state.routes.read();
-            for group in &groups {
-                let watermark = routes.upload_watermark(*group);
-                let mut samples = routes
-                    .tracks()
-                    .flat_map(|track| {
-                        track
-                            .raw_points()
-                            .iter()
-                            .filter(|point| {
-                                point.source == crate::map::RoutePointSource::Local
-                                    && point.timestamp > watermark
-                            })
-                            .map(|point| PliUpdate {
-                                latitude_e7: builder::coordinate_e7(point.latitude),
-                                longitude_e7: builder::coordinate_e7(point.longitude),
-                                ts: point.timestamp,
-                                callsign: track.callsign.clone(),
-                                accuracy_m: point.accuracy,
-                                speed_mps: point.speed_mps,
-                                provider: point.provider.label().to_owned(),
-                                elapsed_realtime_ns: point.elapsed_realtime_ns.unwrap_or_default(),
-                            })
-                    })
-                    .collect::<Vec<_>>();
-                samples.sort_by_key(|sample| sample.ts);
-                samples.truncate(ROUTE_HISTORY_BATCH_SIZE);
-                if !samples.is_empty() {
-                    samples_by_group.insert(*group, samples);
-                }
-            }
-        }
-        if samples_by_group.is_empty() {
-            self.route_history_upload_dirty = false;
-            self.last_route_history_probe_at = Some(now);
-            return 0;
-        }
-        let destination_groups = samples_by_group.keys().copied().collect::<Vec<_>>();
-        let samples_for_send = samples_by_group.clone();
-        let (_, queued) = self.broadcast_to_tracked_status_kind(
-            &destination_groups,
-            None,
-            false,
-            move |identity, group, sequence| {
-                let mut samples = samples_for_send.get(&group).cloned().unwrap_or_default();
-                for sample in &mut samples {
-                    if sample.callsign.is_empty() {
-                        sample.callsign.clone_from(&identity.callsign);
-                    }
-                }
-                EnvelopeBuilder::track_history_batch_command(identity, group, sequence, samples)
-            },
-        );
-        if !queued {
-            return 0;
-        }
-        let mut sent = 0;
-        {
-            let state = self.map_state.read();
-            let mut routes = state.routes.write();
-            for (group, samples) in &samples_by_group {
-                if let Some(last) = samples.last() {
-                    routes.set_upload_watermark(*group, last.ts);
-                    sent += samples.len();
-                }
-            }
-        }
-        self.map_state.read().route_history.queue();
-        self.route_history_upload_dirty = true;
-        self.last_route_history_batch_at = Some(now);
-        log::debug!(
-            "Queued route history batch samples={} groups={} interval={}s",
-            sent,
-            samples_by_group.len(),
-            interval.as_secs()
-        );
-        sent
-    }
-
     pub fn pli_send_due(&self) -> bool {
         !self.pending_pli.is_empty()
             && self
@@ -615,6 +470,7 @@ impl MapController {
                         epoch,
                         summary,
                         content,
+                        sequence: 0,
                         policy,
                         publication: publication.cloned(),
                         object_id,

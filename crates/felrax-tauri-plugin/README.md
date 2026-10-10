@@ -1,53 +1,54 @@
 # Felrax Tauri plugin
 
-This crate links to the prebuilt Felrax Desktop SDK.
-On first build, it downloads the matching public binary release for the target
-platform and stages the runtime library under Cargo's build directory.
+This crate provides the Rust/Tauri wrapper for the native Felrax Desktop SDK.
+The native SDK is a separate platform-specific shared library.
 
-## Build and link
+## Local builds
 
-The `nexus-sdk` feature downloads the SDK version matching the plugin crate from
-the Nexus Maven ZIP artifact at
-`https://nexus.wayren.ee/repository/felrax/ee/felrax/felrax-desktop-sdk/<version>/felrax-desktop-sdk-<version>-final.zip`.
-The desktop companion enables this feature by default. Override the URL with
-`FELRAX_SDK_URL`; private Nexus repositories may also use
-`FELRAX_NEXUS_USERNAME` and `FELRAX_NEXUS_PASSWORD`.
-
-Without `nexus-sdk`, builds download the SDK version matching the plugin crate
-from the public
-[`felrax-desktop-sdk-binaries` releases](https://github.com/Somepub/felrax-desktop-sdk-binaries/releases).
-When this crate is used without `nexus-sdk` as a path dependency from a Felrax
-checkout, the build script automatically uses
-`target/felrax-desktop-sdk-<version>-final.zip` when that assembled archive exists, so a
-consumer does not need a `.cargo/config.toml` file.
-For offline builds or a locally built SDK, set `FELRAX_DESKTOP_SDK_DIR` to its
-`desktop/<platform>/full` directory before building:
-
-```powershell
-$env:FELRAX_DESKTOP_SDK_DIR = 'C:\path\to\felrax\desktop\windows\full'
-cargo tauri build
-```
+Local SDKs are the default. Build the SDK first with:
 
 ```bash
-export FELRAX_DESKTOP_SDK_DIR=/path/to/felrax/desktop/linux/full
-cargo tauri build
+felrax build desktop --release
 ```
 
-To test the complete assembled SDK ZIP locally, set `FELRAX_SDK_ZIP`. This
-explicit override takes precedence over Nexus and the public release download.
-The build
-script extracts only the matching desktop platform from the archive:
+When this crate is used from the Felrax workspace, the build script finds the
+matching staged SDK automatically. For another local checkout, set the exact
+platform directory explicitly:
 
 ```bash
-export FELRAX_SDK_ZIP=/path/to/felrax-desktop-sdk-0.1.0-beta4-final.zip
+export FELRAX_DESKTOP_SDK_DIR=/path/to/desktop/x86_64-unknown-linux-gnu/full
+cargo tauri dev
 ```
 
-Windows builds require both `felrax_desktop_sdk.dll.lib` and
-`felrax_desktop_sdk.dll`; Linux builds require `libfelrax_desktop_sdk.so`.
-The build script links to the import/shared library and stages the runtime
-DLL/SO alongside Cargo's build outputs so local Cargo runs can load it. For
-packaged applications, ensure the Tauri bundle includes the matching runtime
-library so the operating-system loader can find it after installation.
+For ARM64, use `aarch64-unknown-linux-gnu` on Linux or
+`aarch64-pc-windows-msvc` on Windows.
 
-The native SDK and this plugin must have matching ABI versions. Use the same
-Felrax release version for both.
+An assembled SDK ZIP can also be selected explicitly:
+
+```bash
+export FELRAX_SDK_ZIP=/path/to/felrax-desktop-sdk-0.1.0.zip
+```
+
+The build script never contacts a remote repository unless a URL is explicitly
+provided. For a remote consumer build, enable `remote-sdk` and set:
+
+```bash
+export FELRAX_SDK_URL=https://packages.example.invalid/ee/felrax/felrax-desktop-sdk/0.1.0/felrax-desktop-sdk-0.1.0.zip
+```
+
+Use `FELRAX_REPOSITORY_TOKEN` for bearer authentication, or
+`FELRAX_REPOSITORY_USERNAME` and `FELRAX_REPOSITORY_PASSWORD` for basic
+authentication.
+
+## Native files
+
+Windows MSVC builds require both `felrax_desktop_sdk.dll.lib` and
+`felrax_desktop_sdk.dll`. Windows GNU builds require
+`libfelrax_desktop_sdk.dll.a` and `felrax_desktop_sdk.dll`. Linux builds
+require `libfelrax_desktop_sdk.so`. The same file layout is used for x86_64
+and ARM64; the files must be built for the selected target architecture.
+The build script stages the matching runtime library under Cargo's build
+directory and links the Rust wrapper to it. Packaged applications must include
+the runtime library in their Tauri bundle.
+
+The native SDK and this plugin must use the same Felrax release version.

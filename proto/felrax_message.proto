@@ -32,29 +32,27 @@ message DiscoveryPayload {
 
 message StaticGroupPayload {
   bytes key_id = 1;
-  string sender_device_id = 2;
+  bytes sender_device_id = 2;
   uint64 sequence = 3;
   bytes nonce = 4;
   bytes ciphertext = 5;
   bytes signature = 6;
   bytes state_key = 7;
-  uint64 state_version = 8;
-  uint64 expires_at = 9;
-  bool state_tombstone = 10;
-  bool retain_state_history = 11;
-  bool state_metadata_signed = 12;
+  uint64 expires_at = 8;
+  bool state_tombstone = 9;
+  bool retain_state_history = 10;
+  bool state_metadata_signed = 11;
 }
 
 message TransportPayload {
-  string sender_device_id = 1;
+  bytes sender_device_id = 1;
   uint64 sequence = 2;
   bytes payload = 3;
   bytes signature = 4;
   bytes state_key = 5;
-  uint64 state_version = 6;
-  uint64 expires_at = 7;
-  bool state_tombstone = 8;
-  bool retain_state_history = 9;
+  uint64 expires_at = 6;
+  bool state_tombstone = 7;
+  bool retain_state_history = 8;
 }
 
 message Ack {
@@ -76,6 +74,8 @@ message FetchRequest {
   bool newest_first = 4;
   uint32 max_bytes = 5;
   bool current_state_only = 6;
+  bool exclude_retained_state_history = 7;
+  bool retained_state_only = 8;
 }
 
 message StoredEnvelope {

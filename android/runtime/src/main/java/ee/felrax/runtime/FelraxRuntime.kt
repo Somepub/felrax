@@ -4,8 +4,8 @@ import android.content.Context
 import java.util.concurrent.ConcurrentHashMap
 
 enum class FelraxGroupProtocol(val code: Int, val storageNamespace: String) {
-    STATIC_GROUP_KEY(2, "static-group-key"),
-    TRANSPORT_ONLY(3, "transport-only"),
+    STATIC_GROUP_KEY(1, "static-group-key"),
+    TRANSPORT_ONLY(2, "transport-only"),
 }
 
 data class FelraxConfig(
@@ -48,6 +48,10 @@ class FelraxRuntimeHandle internal constructor(
 
     fun stopLocation() {
         LocationProvider.stop()
+    }
+
+    fun requestRouteHistory() {
+        transports.values.forEach { it.requestRouteHistory() }
     }
 
     fun setUiVisible(visible: Boolean) {

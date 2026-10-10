@@ -286,14 +286,6 @@ impl Dispatcher {
         self.controller.flush_pending_pli()
     }
 
-    pub fn flush_pending_route_history(&mut self) -> usize {
-        self.controller.flush_pending_route_history()
-    }
-
-    pub fn route_history_upload_due(&self) -> bool {
-        self.controller.route_history_upload_due()
-    }
-
     pub fn restore_local_page(
         &mut self,
         map: &mut Map,

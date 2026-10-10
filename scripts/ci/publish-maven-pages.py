@@ -51,8 +51,8 @@ def main() -> None:
     parser.add_argument("--license", type=Path, required=True)
     args = parser.parse_args()
 
-    source_group = args.artifact_root / "maven/ee/wayren/felrax"
-    target_group = args.repository / "ee/wayren/felrax"
+    source_group = args.artifact_root / "maven/ee/felrax"
+    target_group = args.repository / "ee/felrax"
     notice = args.artifact_root / "THIRD_PARTY_LICENSES.html"
     if not notice.is_file() or not args.license.is_file():
         parser.error("license or third-party notice file is missing")

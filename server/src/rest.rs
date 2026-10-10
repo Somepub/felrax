@@ -36,6 +36,10 @@ struct FetchQuery {
     newest_first: bool,
     #[serde(default)]
     current_state_only: bool,
+    #[serde(default)]
+    exclude_retained_state_history: bool,
+    #[serde(default)]
+    retained_state_only: bool,
     #[serde(default = "default_bytes")]
     max_bytes: u32,
     #[serde(default = "default_wait")]
@@ -157,6 +161,8 @@ async fn page(
                 limit: query.limit,
                 newest_first: query.newest_first,
                 current_state_only: query.current_state_only,
+                exclude_retained_state_history: query.exclude_retained_state_history,
+                retained_state_only: query.retained_state_only,
                 max_bytes: query.max_bytes,
             },
             Some(access),
@@ -178,6 +184,8 @@ async fn page_unfiltered(
             limit: query.limit,
             newest_first: query.newest_first,
             current_state_only: query.current_state_only,
+            exclude_retained_state_history: query.exclude_retained_state_history,
+            retained_state_only: query.retained_state_only,
             max_bytes: query.max_bytes,
         })
         .await
