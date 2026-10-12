@@ -20,6 +20,9 @@ galileo = { workspace = true }
 galileo-egui = { workspace = true }
 eframe = { workspace = true, features = ["wgpu"] }
 egui-wgpu = { workspace = true }
+ecolor = { workspace = true }
+emath = { workspace = true }
+epaint = { workspace = true }
 
 prost = { workspace = true }
 prost-types = { workspace = true }
@@ -29,6 +32,7 @@ uuid = { workspace = true }
 crossbeam-channel = "0.5"
 log = "0.4"
 env_logger = "0.11.8"
+raw-window-handle = "0.6.2"
 serde_json = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 base64 = "0.22"
@@ -37,3 +41,16 @@ sysinfo = "0.37"
 
 [target.'cfg(windows)'.dependencies]
 named_pipe = "0.4"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = {
+    version = "0.30.13",
+    default-features = false,
+    features = ["rwh_06", "x11", "wayland"],
+}
+x11-dl = "2.21.0"

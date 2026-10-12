@@ -52,6 +52,7 @@ pub struct MapRenderer {
     pub pli: PliRenderer,
     pub registry: FeatureRegistry,
     pub draft_points: DraftPointRenderer,
+    display_scale: Option<f32>,
 }
 
 pub type RendererHandle = Arc<RwLock<MapRenderer>>;
@@ -77,6 +78,7 @@ impl MapRenderer {
             pli: PliRenderer::new(),
             registry: FeatureRegistry::new(),
             draft_points: DraftPointRenderer::default(),
+            display_scale: None,
         }
     }
 
@@ -201,9 +203,28 @@ impl MapRenderer {
             milsymbols.len()
         );
 
+        self.display_scale = Some(map.view().dpi_scale_factor());
+
         Ok(RenderResult {
             map_changed: changed,
         })
+    }
+
+    fn refresh_display_scale_if_needed(
+        &mut self,
+        map: &mut Map,
+        map_state: &MapStateHandle,
+    ) -> Result<RenderResult, MapError> {
+        let dpi = map.view().dpi_scale_factor();
+        let changed = self
+            .display_scale
+            .is_none_or(|previous| (previous - dpi).abs() > 0.01);
+
+        if changed {
+            self.refresh_display_scale(map, map_state)
+        } else {
+            Ok(RenderResult::unchanged())
+        }
     }
 
     fn render_self_location(
@@ -595,7 +616,13 @@ impl RenderReceiver for MapRenderer {
         map_state: &MapStateHandle,
         event: RenderEvent,
     ) -> Result<RenderResult, MapError> {
-        match event {
+        let mut result = if matches!(&event, RenderEvent::RefreshDisplayScale) {
+            RenderResult::unchanged()
+        } else {
+            self.refresh_display_scale_if_needed(map, map_state)?
+        };
+
+        let current = match event {
             RenderEvent::InitLayers => self.init_layers(map),
 
             RenderEvent::RefreshDisplayScale => self.refresh_display_scale(map, map_state),
@@ -649,6 +676,9 @@ impl RenderReceiver for MapRenderer {
                     map_changed: changed,
                 })
             }
-        }
+        }?;
+
+        result.map_changed |= current.map_changed;
+        Ok(result)
     }
 }

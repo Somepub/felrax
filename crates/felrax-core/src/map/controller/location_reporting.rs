@@ -13,6 +13,7 @@ impl MapController {
         group_id: GroupId,
         device_id: &str,
         signing_public_key: [u8; 32],
+        display_name: Option<&str>,
         seen_at: u64,
     ) -> Option<bool> {
         let member_state = self
@@ -30,7 +31,7 @@ impl MapController {
         }
 
         if member_state.0 == MemberStatus::Active {
-            if let Some(member) = self
+            let changed = if let Some(member) = self
                 .profile
                 .write()
                 .groups
@@ -39,9 +40,21 @@ impl MapController {
                 .find(|group| group.id == group_id)
                 .and_then(|group| group.members.get_mut(device_id))
             {
+                let callsign_changed = display_name
+                    .filter(|display_name| !display_name.is_empty())
+                    .is_some_and(|display_name| member.display_name != display_name);
+                if let Some(display_name) =
+                    display_name.filter(|display_name| !display_name.is_empty())
+                {
+                    member.display_name = display_name.to_owned();
+                }
+                let changed = callsign_changed || member.last_seen != Some(seen_at);
                 member.last_seen = Some(seen_at);
-            }
-            return Some(false);
+                changed
+            } else {
+                false
+            };
+            return Some(changed);
         }
 
         let invite_id = self.profile_store.edit(|profile| {

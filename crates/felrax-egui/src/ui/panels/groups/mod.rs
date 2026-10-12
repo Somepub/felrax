@@ -20,6 +20,7 @@ use eframe::egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
+use felrax_core::felrax_discovery::{GroupEvent, GroupEventType};
 use felrax_core::group::{
     GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
 };
@@ -221,6 +222,7 @@ impl GroupsPanel {
                 let action = show_members_view(ui, theme, group, &local_device_id);
                 let mut profile_changed = false;
                 let mut pending_invite = None;
+                let mut removed_member = None;
                 match action {
                     MemberViewAction::Back => self.member_group_id = None,
                     MemberViewAction::Remove(device_id) => {
@@ -255,7 +257,10 @@ impl GroupsPanel {
                             }
                         } else {
                             match group.remove_member(&local_device_id, &device_id) {
-                                Ok(()) => profile_changed = true,
+                                Ok(()) => {
+                                    removed_member = Some(device_id);
+                                    profile_changed = true;
+                                }
                                 Err(error) => self.join_error = Some(error.to_string()),
                             }
                         }
@@ -322,16 +327,20 @@ impl GroupsPanel {
                     }
                     MemberViewAction::Invite(device) => {
                         if self.profile_store.is_hosted_view() {
-                            self.profile_store.forward_hosted_command(
+                            let queued = self.profile_store.forward_hosted_command(
                                 PluginCommand::InviteGroupMember {
                                     id: display_group_id(group.id),
                                     device_id: device.device_id.clone(),
                                 },
                             );
-                            toasts.add(Toast::success(format!(
-                                "Secure invite requested from {}",
-                                device.display_name
-                            )));
+                            if queued {
+                                toasts.add(Toast::info(format!(
+                                    "Invite request sent for {}",
+                                    device.display_name
+                                )));
+                            } else {
+                                toasts.add(Toast::error("Unable to send invite request"));
+                            }
                             drop(profile);
                             return;
                         }
@@ -342,26 +351,43 @@ impl GroupsPanel {
                 let changed_group_id = group.id;
                 drop(profile);
                 if let Some((device, invite_group_id, _invite_protocol)) = pending_invite {
-                    if let Err(error) = felrax_core::group::discovery::begin_static_invite(
+                    match felrax_core::group::discovery::begin_static_invite(
                         &self.profile_store,
                         device.clone(),
                         invite_group_id,
                         felrax_core::time::now_ts().seconds.max(0) as u64,
                     ) {
-                        self.join_error = Some(format!("Unable to invite member: {error}"));
+                        Ok(()) => {
+                            toasts.add(Toast::success(format!(
+                                "Secure invite requested from {}",
+                                device.display_name
+                            )));
+                        }
+                        Err(error) => {
+                            self.join_error = Some(format!("Unable to invite member: {error}"));
+                            toasts.add(Toast::error("Invite was not sent"));
+                        }
                     }
-                    toasts.add(Toast::success(format!(
-                        "Secure invite requested from {}",
-                        device.display_name
-                    )));
                 }
                 if profile_changed {
+                    let now = felrax_core::time::now_ts().seconds.max(0) as u64;
                     if let Err(error) = felrax_core::group::discovery::publish_group_roster(
                         &self.profile_store,
                         changed_group_id,
-                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                        now,
                     ) {
                         log::warn!("Unable to publish group roster after member change: {error}");
+                    }
+                    if let Some(removed_device_id) = removed_member
+                        && let Err(error) = GroupEvent::member_removed(
+                            &self.profile_store,
+                            changed_group_id,
+                            &removed_device_id,
+                        )
+                    {
+                        log::warn!(
+                            "Unable to notify removed group member {removed_device_id}: {error}"
+                        );
                     }
                     finish_group_changes(&self.profile_store, hosted_groups_before);
                     self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
@@ -638,6 +664,7 @@ impl GroupsPanel {
         }
 
         let mut names: Vec<String> = groups.entries.keys().cloned().collect();
+        let mut group_events = Vec::new();
 
         names.sort_by_key(|name| name.to_lowercase());
 
@@ -809,6 +836,25 @@ impl GroupsPanel {
                     Some(ConfirmationResult::Confirmed) => {
                         if bulk {
                             for selected in std::mem::take(&mut self.selected_for_delete) {
+                                if hosted_groups_before.is_none()
+                                    && let Some(group) = groups.entries.get(&selected)
+                                {
+                                    let event_type = if group.owner_device_id
+                                        == identity.device_id()
+                                    {
+                                        GroupEventType::GroupDeleted
+                                    } else {
+                                        GroupEventType::GroupMemberLeft
+                                    };
+                                    group_events.push(GroupEvent::signed(
+                                        &identity,
+                                        group.id,
+                                        event_type,
+                                        None,
+                                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                                        None,
+                                    ));
+                                }
                                 groups.remove(&selected);
                             }
                             self.delete_mode = false;
@@ -823,6 +869,23 @@ impl GroupsPanel {
                 }
             }
             if let Some(name) = to_delete {
+                if hosted_groups_before.is_none()
+                    && let Some(group) = groups.entries.get(&name)
+                {
+                    let event_type = if group.owner_device_id == identity.device_id() {
+                        GroupEventType::GroupDeleted
+                    } else {
+                        GroupEventType::GroupMemberLeft
+                    };
+                    group_events.push(GroupEvent::signed(
+                        &identity,
+                        group.id,
+                        event_type,
+                        None,
+                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                        None,
+                    ));
+                }
                 groups.remove(&name);
                 changed = true;
             }
@@ -830,6 +893,11 @@ impl GroupsPanel {
 
         if changed {
             drop(profile);
+            for event in group_events {
+                if let Err(error) = event.publish() {
+                    log::warn!("Unable to publish group deletion event: {error}");
+                }
+            }
             finish_group_changes(&self.profile_store, hosted_groups_before);
         }
     }

@@ -293,7 +293,7 @@ impl FelraxUi {
             menu_state.clone(),
         );
 
-        let last_map_dpi = map_state.map().view().dpi_scale_factor();
+        let last_map_dpi = 0.0;
         dispatcher.dispatch_maintenance(felrax_core::map::MaintenanceInput::RefreshDisplayScale);
 
         log::info!("UI initialized");

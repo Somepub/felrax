@@ -159,7 +159,7 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                             sender_device_id: "stress-history".to_owned(),
                             sender_public_key: [0; 32],
                             self_sender: false,
-                            member_activated: true,
+                            member_activity_changed: true,
                             transport_size: 0,
                             source: NetworkIngressSource::History,
                         },

@@ -48,7 +48,7 @@ impl GroupApplicationReceiver for MapController {
             sender_device_id: sender_uid,
             sender_public_key: _,
             self_sender,
-            member_activated,
+            member_activity_changed,
             transport_size,
             source,
         } = application;
@@ -285,8 +285,8 @@ impl GroupApplicationReceiver for MapController {
                     );
                     return Ok(ControllerResult::unchanged());
                 }
-                if !advertised_callsign.is_empty() {
-                    let member_updated = self.profile_store.edit(|profile| {
+                let callsign_updated = if !advertised_callsign.is_empty() {
+                    self.profile_store.edit(|profile| {
                         let Some(group) = profile
                             .groups
                             .entries
@@ -303,15 +303,33 @@ impl GroupApplicationReceiver for MapController {
                         }
                         member.display_name.clone_from(&advertised_callsign);
                         true
-                    });
-                    if member_updated {
-                        log::info!(
-                            "Updated group member callsign from authenticated PLI sender={} callsign={:?}",
-                            short_id(&sender_uid),
-                            advertised_callsign
-                        );
-                    }
+                    })
+                } else {
+                    false
+                };
+                if callsign_updated {
+                    log::info!(
+                        "Updated group member callsign from authenticated PLI sender={} callsign={:?}",
+                        short_id(&sender_uid),
+                        advertised_callsign
+                    );
                 }
+                let activity_updated = {
+                    let mut profile = self.profile.write();
+                    profile
+                        .groups
+                        .entries
+                        .values_mut()
+                        .find(|group| group.id == group_id)
+                        .and_then(|group| group.members.get_mut(&sender_uid))
+                        .map(|member| {
+                            let changed = member.last_seen != Some(now);
+                            member.last_seen = Some(now);
+                            changed
+                        })
+                        .unwrap_or(false)
+                };
+                let member_updated = callsign_updated || activity_updated;
                 if self.object_is_newer(&location.uid, location.ts) {
                     let group_added = self
                         .map_state
@@ -331,7 +349,10 @@ impl GroupApplicationReceiver for MapController {
                             ui_changed: true,
                         });
                     }
-                    return Ok(ControllerResult::unchanged());
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: member_updated,
+                    });
                 }
                 let duplicate = self
                     .map_state
@@ -411,7 +432,7 @@ impl GroupApplicationReceiver for MapController {
 
                 Ok(ControllerResult {
                     map_changed: render.map_changed,
-                    ui_changed: render.map_changed,
+                    ui_changed: render.map_changed || member_updated,
                 })
             }
 
@@ -457,7 +478,7 @@ impl GroupApplicationReceiver for MapController {
                 Err(EnvelopeError::InvalidCommand.into())
             }
         }?;
-        result.ui_changed |= member_activated;
+        result.ui_changed |= member_activity_changed;
         Ok(result)
     }
 }

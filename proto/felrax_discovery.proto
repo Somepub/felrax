@@ -11,7 +11,27 @@ message DiscoveryPacket {
     GroupPresence presence = 3;
     GroupInvite invite = 6;
     InviteDecision invite_decision = 7;
+    GroupEvent group_event = 8;
   }
+}
+
+enum GroupEventType {
+  GROUP_EVENT_UNSPECIFIED = 0;
+  GROUP_JOINED = 1;
+  GROUP_MEMBER_LEFT = 2;
+  GROUP_DELETED = 3;
+  GROUP_MEMBER_REMOVED = 4;
+}
+
+message GroupEvent {
+  bytes group_id = 1;
+  GroupEventType event_type = 2;
+  bytes sender_signing_public_key = 3;
+  uint64 occurred_at = 4;
+  uint64 expires_at = 5;
+  bytes signature = 6;
+  bytes invite_id = 7;
+  bytes target_signing_public_key = 8;
 }
 
 message DeviceAnnouncement {
@@ -58,6 +78,7 @@ message GroupMemberSnapshot {
   uint64 joined_at = 5;
   felrax_message.GroupMemberStatus status = 6;
   string invite_id = 7;
+  uint64 last_seen = 8;
 }
 
 message InviteDecision {
@@ -76,4 +97,5 @@ message GroupPresence {
   uint64 observed_at = 3;
   uint64 expires_at = 4;
   bytes signature = 5;
+  string display_name = 6;
 }

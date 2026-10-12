@@ -3,6 +3,7 @@ use eframe::egui;
 use egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, wgpu};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
+use galileo::SharedMap;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
     JNIEnv,
@@ -167,7 +168,7 @@ impl SurfaceRenderer {
 
     fn new(window: usize) -> Result<Self, String> {
         let mut errors = Vec::new();
-        for backend in [wgpu::Backends::VULKAN, wgpu::Backends::GL] {
+        for backend in [wgpu::Backends::GL, wgpu::Backends::VULKAN] {
             match Self::new_with_backend(window, backend) {
                 Ok(renderer) => return Ok(renderer),
                 Err(error) => {
@@ -468,6 +469,7 @@ impl SurfaceRenderer {
 struct NativeMapUi {
     context: egui::Context,
     ui: FelraxUi,
+    map: SharedMap,
     started: Instant,
     pixels_per_point: f32,
     last_frame: Instant,
@@ -503,8 +505,10 @@ impl NativeMapUi {
                 .round()
                 .max(1.0) as u32,
         ];
+        let map = runtime.map();
+        map.write().reset_renderer_cache();
         let map_state = EguiMapState::new_shared_with_initial_size(
-            runtime.map(),
+            map.clone(),
             context.clone(),
             renderer.render_state.clone(),
             create_handlers(&runtime),
@@ -524,6 +528,7 @@ impl NativeMapUi {
         Self {
             context,
             ui,
+            map,
             started: Instant::now(),
             pixels_per_point,
             last_frame: Instant::now(),
@@ -584,6 +589,12 @@ impl NativeMapUi {
             ..Default::default()
         };
         self.context.run_ui(input, |root| self.ui.show_ui(root))
+    }
+}
+
+impl Drop for NativeMapUi {
+    fn drop(&mut self) {
+        self.map.write().reset_renderer_cache();
     }
 }
 
@@ -794,6 +805,8 @@ fn apply_command(
         }
         Command::SurfaceDestroyed(acknowledgement) => {
             status.store(MAP_STATUS_STARTING, Ordering::Release);
+            events.clear();
+            *primary_touch_id = None;
             if let Some(renderer) = renderer.as_mut() {
                 renderer.detach_surface();
             }

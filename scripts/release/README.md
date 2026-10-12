@@ -55,13 +55,14 @@ felrax release publish cargo \
   --token "$FELRAX_REPOSITORY_TOKEN"
 ```
 
-The command builds the local Desktop SDK first so Cargo can verify the plugin
-package without contacting a remote SDK repository. `--allow-dirty` is
+The command builds and stages the local Desktop SDK first so Cargo can verify
+the plugin package without contacting any SDK repository. `--allow-dirty` is
 available when publishing from uncommitted local changes.
 
-Remote consumers must configure their own Maven repository and Cargo registry.
-For the Tauri plugin, set `FELRAX_SDK_URL` explicitly if the consumer should
-download its matching Desktop SDK from the hosted Maven repository.
+Consumers must stage the matching native SDK for their target before compiling
+the plugin. The plugin package contains no repository URL and does not download
+the SDK. In the companion build this is handled by the asset preparation step,
+which places the library under `assets/common/felrax/lib/<target>/`.
 
 ## CI
 

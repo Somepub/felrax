@@ -13,7 +13,6 @@ pub(crate) fn get_id_from_tao_id<T: UserEvent>(
 ) -> Option<WindowId> {
     context.window_id_map.get(tao_id)
 }
-
 pub(crate) fn get_label_from_tao_id<T: UserEvent>(
     tao_id: &TaoWindowId,
     context: &EventLoopIterationContext<'_, T>,

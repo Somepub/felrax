@@ -27,13 +27,17 @@ use std::{
     sync::Arc,
 };
 
+mod group_events;
 mod invites;
 mod models;
 mod presence;
 mod registry;
 mod service;
 pub use invites::*;
-pub use presence::*;
+pub(crate) use presence::{
+    decode_presence_group_ids, group_presence_packets, member_fingerprint,
+    observe_remote_announcement, verify_group_presence,
+};
 pub use service::{DiscoveryService, DiscoveryServiceHandle};
 use service::{ResolvedInvite, active_service};
 

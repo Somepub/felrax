@@ -183,6 +183,17 @@ impl ShapeFeatureBuilder {
                 )
                 .ok_or(FeatureError::InvalidSymbol)?;
 
+                log::debug!(
+                    "Milsymbol rasterized sidc={} dpi={:.2} target={:.1} logical={}x{} raster={}x{}",
+                    ms.sidc,
+                    map.view().dpi_scale_factor(),
+                    size_px,
+                    width,
+                    height,
+                    image.width(),
+                    image.height(),
+                );
+
                 let (anchor_x, anchor_y) = symbol.anchor();
 
                 Ok(ShapeFeature {

@@ -63,6 +63,7 @@ pub unsafe extern "C" fn felrax_native_ui_create(
         let egui_context = unsafe { &*(egui_context.cast::<egui::Context>()) };
         let render_state = unsafe { &*(render_state.cast::<egui_wgpu::RenderState>()) };
         egui_context.add_plugin(egui::text_selection::LabelSelectionState::default());
+        egui_context.add_plugin(egui::DragAndDrop::default());
         let runtime_handle = runtime.runtime_handle();
         let map_state = EguiMapState::new_shared(
             runtime_handle.map(),

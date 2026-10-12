@@ -67,7 +67,7 @@ impl GroupMessageProcessor {
             let content = ApplicationContent::decode(plaintext.as_slice())?;
             let sender_public_key = member.signing_public_key;
             let seen_at = now_ts().seconds.max(0) as u64;
-            let mut member_activated = false;
+            let mut member_activity_changed = false;
             if let Some(member) = profile
                 .groups
                 .entries
@@ -75,15 +75,17 @@ impl GroupMessageProcessor {
                 .find(|g| g.id == group_id)
                 .and_then(|g| g.members.get_mut(&sender_device_id))
             {
+                let previous_last_seen = member.last_seen;
                 if member.status == MemberStatus::Pending {
                     if let Some(invite_id) = member.invite_id.take() {
                         self.discovery.complete_outbound_invite(&invite_id);
                     }
                     member.status = MemberStatus::Active;
                     member.revoked_at = None;
-                    member_activated = true;
+                    member_activity_changed = true;
                 }
                 member.last_seen = Some(seen_at);
+                member_activity_changed |= previous_last_seen != member.last_seen;
             }
             let self_sender = sender_device_id == profile.identity.device_id();
             anyhow::Ok((
@@ -92,7 +94,7 @@ impl GroupMessageProcessor {
                 sender_public_key,
                 content,
                 self_sender,
-                member_activated,
+                member_activity_changed,
             ))
         });
         let (
@@ -101,7 +103,7 @@ impl GroupMessageProcessor {
             sender_public_key,
             content,
             self_sender,
-            member_activated,
+            member_activity_changed,
         ) = match transaction {
             Ok(value) => value,
             Err(error) => {
@@ -169,7 +171,7 @@ impl GroupMessageProcessor {
                 sender_device_id,
                 sender_public_key,
                 self_sender,
-                member_activated,
+                member_activity_changed,
                 transport_size,
                 source,
             },

@@ -7,7 +7,6 @@ pub struct Renderer {
     gpu: Gpu,
     egui_renderer: Arc<RwLock<egui_wgpu::Renderer>>,
 }
-
 impl Renderer {
     pub async fn new(
         window: impl Into<wgpu::SurfaceTarget<'static>>,

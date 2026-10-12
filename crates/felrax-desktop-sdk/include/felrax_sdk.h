@@ -162,6 +162,8 @@ void felrax_buffer_free(FelraxBuffer buffer);
 const char* felrax_runtime_last_error(void);
 void felrax_runtime_stop(FelraxRuntime* runtime);
 
+#define FELRAX_NATIVE_UI_ABI_VERSION 1
+
 uint32_t felrax_native_ui_abi_version(void);
 FelraxNativeUi* felrax_native_ui_create(
     FelraxRuntime* runtime,
