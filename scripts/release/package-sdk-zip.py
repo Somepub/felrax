@@ -98,8 +98,8 @@ def copy_desktop_sdk(
     platforms = requested_platforms or [
         platform
         for platform in DESKTOP_PLATFORMS
-        if (source_root / platform / "full" / "VERSION").is_file()
-        and (source_root / platform / "full" / "VERSION")
+        if (source_root / platform / "VERSION").is_file()
+        and (source_root / platform / "VERSION")
         .read_text(encoding="utf-8")
         .strip()
         == version
@@ -112,26 +112,26 @@ def copy_desktop_sdk(
 
     for platform in platforms:
         required_files = DESKTOP_PLATFORMS[platform]
-        source_full = source_root / platform / "full"
-        if not source_full.is_dir():
+        source_dir = source_root / platform
+        if not source_dir.is_dir():
             raise SystemExit(
-                f"Missing desktop SDK directory: {source_full}\n"
+                f"Missing desktop SDK directory: {source_dir}\n"
                 "Build or stage that platform, or pass --desktop-root."
             )
-        actual_version = (source_full / "VERSION").read_text(encoding="utf-8").strip()
+        actual_version = (source_dir / "VERSION").read_text(encoding="utf-8").strip()
         if actual_version != version:
             raise SystemExit(
-                f"Desktop SDK at {source_full} is {actual_version}, expected {version}"
+                f"Desktop SDK at {source_dir} is {actual_version}, expected {version}"
             )
         for filename in required_files:
-            if not (source_full / filename).is_file():
-                raise SystemExit(f"Missing desktop SDK file: {source_full / filename}")
+            if not (source_dir / filename).is_file():
+                raise SystemExit(f"Missing desktop SDK file: {source_dir / filename}")
 
-        destination_full = bundle_root / "desktop" / platform / "full"
-        destination_full.mkdir(parents=True, exist_ok=True)
-        for source_file in source_full.iterdir():
+        destination_dir = bundle_root / "desktop" / platform
+        destination_dir.mkdir(parents=True, exist_ok=True)
+        for source_file in source_dir.iterdir():
             if source_file.is_file():
-                shutil.copy2(source_file, destination_full / source_file.name)
+                shutil.copy2(source_file, destination_dir / source_file.name)
 
 
 def extract_crate(crate_path: Path, destination: Path) -> None:
@@ -190,7 +190,7 @@ crate is in `cargo/felrax-tauri-plugin/`.
 For a local build, point the plugin at the native SDK directory:
 
 ```sh
-export FELRAX_DESKTOP_SDK_DIR="$PWD/desktop/x86_64-unknown-linux-gnu/full"
+export FELRAX_DESKTOP_SDK_DIR="$PWD/desktop/x86_64-unknown-linux-gnu"
 cargo build --manifest-path cargo/felrax-tauri-plugin/Cargo.toml
 ```
 
@@ -198,13 +198,13 @@ You can also point `FELRAX_DESKTOP_SDK_DIR` at `desktop/`; the plugin will
 select the matching target directory automatically.
 
 For a consuming workspace, the build script also discovers the standard
-`assets/common/felrax/lib/<target>/full` layout by walking up from the Cargo
+`assets/common/felrax/lib/<target>` layout by walking up from the Cargo
 working directory.
 
-Use `desktop/x86_64-pc-windows-gnu/full` for Windows GNU builds or
-`desktop/x86_64-pc-windows-msvc/full` for Windows MSVC builds. ARM64 builds
-use `desktop/aarch64-unknown-linux-gnu/full` on Linux or
-`desktop/aarch64-pc-windows-msvc/full` on Windows.
+Use `desktop/x86_64-pc-windows-gnu` for Windows GNU builds or
+`desktop/x86_64-pc-windows-msvc` for Windows MSVC builds. ARM64 builds
+use `desktop/aarch64-unknown-linux-gnu` on Linux or
+`desktop/aarch64-pc-windows-msvc` on Windows.
 
 ## Gradle / Maven
 

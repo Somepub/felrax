@@ -103,8 +103,7 @@ pub(crate) fn publish_cargo(workspace: &Path, args: &CargoPublishArgs) -> Result
     let target = super::rust_host_target()?;
     let sdk_dir = workspace
         .join("target/felrax-dist/desktop")
-        .join(&target)
-        .join("full");
+        .join(&target);
     if !sdk_dir.join("VERSION").is_file() {
         bail!(
             "local Desktop SDK is missing at {}; run `felrax build desktop --release`",

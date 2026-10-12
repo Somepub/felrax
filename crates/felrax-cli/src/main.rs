@@ -679,8 +679,7 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
 
     let stage = workspace
         .join("target/felrax-dist/desktop")
-        .join(&target_triple)
-        .join("full");
+        .join(&target_triple);
     if stage.is_dir() {
         fs::remove_dir_all(&stage)
             .with_context(|| format!("remove previous Desktop SDK output {}", stage.display()))?;
@@ -715,7 +714,7 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
         .map(|metadata| metadata.len())
         .unwrap_or_default();
     println!(
-        "Felrax Desktop Full SDK: {} ({:.1} MiB)",
+        "Felrax Desktop SDK: {} ({:.1} MiB)",
         library.display(),
         bytes as f64 / (1024.0 * 1024.0)
     );

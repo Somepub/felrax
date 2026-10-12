@@ -45,7 +45,7 @@ def main() -> None:
 
     args.output.mkdir(parents=True, exist_ok=True)
     for platform, (target_triple, filenames) in PLATFORMS.items():
-        source_dir = args.desktop_root / target_triple / "full"
+        source_dir = args.desktop_root / target_triple
         version = (source_dir / "VERSION").read_text(encoding="utf-8").strip()
         if version != args.version:
             raise SystemExit(
