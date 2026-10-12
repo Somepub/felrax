@@ -62,16 +62,15 @@ impl MapController {
                     ui_changed: render.map_changed,
                 })
             }
-            MaintenanceInput::RefreshPliSymbol => {
-                let settings = self.profile.read().settings.pli_symbol.clone();
-                let render = self.renderer.write().render(
-                    map,
-                    &self.map_state,
-                    RenderEvent::SetPliSymbol(settings),
-                )?;
+            MaintenanceInput::PublishPliAppearance => {
+                let gps = self.map_state.read().current_gps.read().clone();
+                if let Some(gps) = gps {
+                    self.last_pli_location = None;
+                    self.queue_pli(&gps);
+                }
                 Ok(ControllerResult {
-                    map_changed: render.map_changed,
-                    ui_changed: render.map_changed,
+                    map_changed: false,
+                    ui_changed: true,
                 })
             }
         }

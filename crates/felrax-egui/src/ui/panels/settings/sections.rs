@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::panels::paint_pli_symbol_preview;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::ui::components::InputWidth;
@@ -20,6 +21,7 @@ impl SettingsPanel {
 
         let callsign_draft = &mut self.callsign_draft;
         let pli_icon_search = &mut self.pli_icon_search;
+        let pli_settings_open = &mut self.pli_settings_open;
         let mut callsign_saved = false;
 
         collapsible_card(
@@ -88,11 +90,21 @@ impl SettingsPanel {
                 }
 
                 ui.add_space(S16);
-                changed |= pli_symbol_settings(
+                collapsible_subsection(
                     ui,
                     theme,
-                    &mut profile.settings.pli_symbol,
-                    pli_icon_search,
+                    pli_settings_open,
+                    UiIcon::MapPin,
+                    "PLI SYMBOL",
+                    profile.settings.pli_symbol.style.label(),
+                    |ui| {
+                        changed |= pli_symbol_settings(
+                            ui,
+                            theme,
+                            &mut profile.settings.pli_symbol,
+                            pli_icon_search,
+                        );
+                    },
                 );
             },
         );
@@ -828,7 +840,7 @@ impl SettingsPanel {
 
             if pli_symbol_changed {
                 self.dispatcher
-                    .dispatch_maintenance(MaintenanceInput::RefreshPliSymbol);
+                    .dispatch_maintenance(MaintenanceInput::PublishPliAppearance);
             }
 
             self.profile_store.save();
@@ -892,6 +904,45 @@ fn pli_symbol_settings(
         });
         ui.add_space(S8);
     }
+
+    ComponentLayout::card(ui, theme, |ui| {
+        ui.horizontal(|ui| {
+            let (preview, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+            ui.painter().rect_filled(preview, 8.0, theme.secondary);
+            ui.painter().rect_stroke(
+                preview,
+                8.0,
+                Stroke::new(1.0, theme.border),
+                StrokeKind::Inside,
+            );
+            paint_pli_symbol_preview(
+                ui,
+                theme,
+                preview.shrink(3.0),
+                settings.style,
+                &settings.milsymbol_builder.to_sidc(),
+                &settings.phosphor_icon,
+            );
+            ui.add_space(S8);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("PLI preview")
+                        .size(FS)
+                        .strong()
+                        .color(theme.text),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "{} · shown to other devices",
+                        settings.style.label()
+                    ))
+                    .size(11.0)
+                    .color(theme.text_muted),
+                );
+            });
+        });
+    });
+    ui.add_space(S8);
 
     match settings.style {
         PliSymbolStyle::Milsymbol => {

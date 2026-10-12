@@ -1,3 +1,7 @@
+use crate::{
+    felrax_message::PliSymbolKind,
+    profile::{PliSymbolSettings, PliSymbolStyle},
+};
 use parking_lot::RwLock;
 use std::{collections::HashMap, sync::Arc};
 use web_time::{SystemTime, UNIX_EPOCH};
@@ -34,6 +38,62 @@ pub struct PliLocationUpdate {
     pub speed_mps: Option<f64>,
     pub provider: Option<String>,
     pub elapsed_realtime_ns: Option<u64>,
+    pub symbol: Option<PliSymbolAppearance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PliSymbolAppearance {
+    pub style: PliSymbolStyle,
+    pub milsymbol_sidc: String,
+    pub phosphor_icon: String,
+}
+
+impl From<&PliSymbolSettings> for PliSymbolAppearance {
+    fn from(settings: &PliSymbolSettings) -> Self {
+        Self {
+            style: settings.style,
+            milsymbol_sidc: settings.milsymbol_builder.to_sidc(),
+            phosphor_icon: settings.phosphor_icon.clone(),
+        }
+    }
+}
+
+impl PliSymbolAppearance {
+    pub fn from_wire(
+        style: i32,
+        milsymbol_sidc: Option<String>,
+        phosphor_icon: Option<String>,
+    ) -> Self {
+        Self {
+            style: PliSymbolKind::try_from(style)
+                .map(PliSymbolStyle::from)
+                .unwrap_or_default(),
+            milsymbol_sidc: milsymbol_sidc.unwrap_or_default(),
+            phosphor_icon: phosphor_icon.unwrap_or_default(),
+        }
+    }
+}
+
+impl From<PliSymbolKind> for PliSymbolStyle {
+    fn from(style: PliSymbolKind) -> Self {
+        match style {
+            PliSymbolKind::Hexagon => Self::Hexagon,
+            PliSymbolKind::Milsymbol => Self::Milsymbol,
+            PliSymbolKind::Dot => Self::Dot,
+            PliSymbolKind::PhosphorIcon => Self::PhosphorIcon,
+        }
+    }
+}
+
+impl From<PliSymbolStyle> for PliSymbolKind {
+    fn from(style: PliSymbolStyle) -> Self {
+        match style {
+            PliSymbolStyle::Hexagon => Self::Hexagon,
+            PliSymbolStyle::Milsymbol => Self::Milsymbol,
+            PliSymbolStyle::Dot => Self::Dot,
+            PliSymbolStyle::PhosphorIcon => Self::PhosphorIcon,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -1,7 +1,4 @@
-use crate::{
-    felrax_message::Feature, map::pli::PliLocationUpdate, platform::gps::GpsLocation,
-    profile::PliSymbolSettings,
-};
+use crate::{felrax_message::Feature, map::pli::PliLocationUpdate, platform::gps::GpsLocation};
 use galileo_types::cartesian::Point2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +28,6 @@ pub enum RenderEvent {
         unread: bool,
     },
     TickPli,
-    SetPliSymbol(PliSymbolSettings),
     SetDraftPoints {
         points: Vec<Point2>,
         draft_graphic_sidc: Option<String>,

@@ -1,14 +1,14 @@
 use super::{android_state, create_handlers};
 use eframe::egui;
-use egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, wgpu};
+use egui_wgpu::{wgpu, RenderState, RendererOptions, ScreenDescriptor};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::SharedMap;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
-    JNIEnv,
     objects::{GlobalRef, JObject, JString},
     sys::jint,
+    JNIEnv,
 };
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
@@ -17,9 +17,8 @@ use std::{
     path::PathBuf,
     ptr::NonNull,
     sync::{
-        Arc,
         atomic::{AtomicU8, Ordering},
-        mpsc,
+        mpsc, Arc,
     },
     thread,
     time::{Duration, Instant},

@@ -62,6 +62,7 @@ pub struct SettingsPanel {
     open_sections: u8,
     callsign_draft: Option<String>,
     pli_icon_search: String,
+    pli_settings_open: bool,
 }
 
 impl SettingsPanel {
@@ -92,6 +93,7 @@ impl SettingsPanel {
             open_sections,
             callsign_draft: None,
             pli_icon_search: String::new(),
+            pli_settings_open: true,
         }
     }
 

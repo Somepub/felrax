@@ -68,7 +68,7 @@ pub enum FeatureInput {
 pub enum MaintenanceInput {
     ClearLocalMapObjects,
     RefreshDisplayScale,
-    RefreshPliSymbol,
+    PublishPliAppearance,
 }
 
 #[derive(Debug, Clone)]

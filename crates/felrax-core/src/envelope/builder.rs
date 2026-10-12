@@ -2,15 +2,16 @@ use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{
         Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
-        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MoveFeature, PliUpdate,
-        Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage, StaticGroupPayload,
-        StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli, UpdateStream, Version,
-        WebRtcSignal, command::Cmd, compact_feature, envelope::Body, feature::Geom,
+        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MoveFeature, PliSymbolKind,
+        PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
+        StaticGroupPayload, StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli,
+        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
+        feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
     map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeaturePhosphorIcon, FeatureStroke},
     platform::gps::GpsLocation,
-    profile::Identity,
+    profile::{Identity, PliSymbolSettings},
     time::now_ts,
 };
 
@@ -151,7 +152,11 @@ impl EnvelopeBuilder {
         )
     }
 
-    fn pli_location(identity: &Identity, location: &GpsLocation) -> PliUpdate {
+    fn pli_location(
+        identity: &Identity,
+        location: &GpsLocation,
+        symbol: &PliSymbolSettings,
+    ) -> PliUpdate {
         PliUpdate {
             latitude_e7: coordinate_e7(location.latitude),
             longitude_e7: coordinate_e7(location.longitude),
@@ -160,6 +165,9 @@ impl EnvelopeBuilder {
             accuracy_m: (location.accuracy.is_finite() && location.accuracy > 0.0)
                 .then_some(location.accuracy),
             speed_mps: location.speed,
+            symbol_style: PliSymbolKind::from(symbol.style) as i32,
+            symbol_sidc: Some(symbol.milsymbol_builder.to_sidc()),
+            symbol_icon: Some(symbol.phosphor_icon.clone()),
         }
     }
 
@@ -168,13 +176,14 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         location: &GpsLocation,
+        symbol: &PliSymbolSettings,
     ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
             sequence,
             Cmd::UpdatePli(UpdatePli {
-                location: Some(Self::pli_location(identity, location)),
+                location: Some(Self::pli_location(identity, location, symbol)),
             }),
         )
     }

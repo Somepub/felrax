@@ -267,6 +267,9 @@ impl GroupApplicationReceiver for MapController {
                     speed_mps: update.speed_mps,
                     provider: String::new(),
                     elapsed_realtime_ns: 0,
+                    symbol_style: update.symbol_style,
+                    symbol_sidc: update.symbol_sidc.clone(),
+                    symbol_icon: update.symbol_icon.clone(),
                 };
                 let Some(pos) = location.pos.as_ref() else {
                     log::warn!("Network PLI ignored: decoded location has no position");
@@ -415,6 +418,11 @@ impl GroupApplicationReceiver for MapController {
                         speed_mps: location.speed_mps,
                         provider: None,
                         elapsed_realtime_ns: None,
+                        symbol: Some(crate::map::pli::PliSymbolAppearance::from_wire(
+                            update.symbol_style,
+                            update.symbol_sidc,
+                            update.symbol_icon,
+                        )),
                     }),
                 )?;
 

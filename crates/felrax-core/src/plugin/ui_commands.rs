@@ -133,7 +133,7 @@ impl PluginHost {
         }
         if pli_symbol_changed {
             self.dispatcher
-                .dispatch_maintenance(crate::map::MaintenanceInput::RefreshPliSymbol);
+                .dispatch_maintenance(crate::map::MaintenanceInput::PublishPliAppearance);
         }
         if let Some(platform) = try_get_platform_context()
             && let Some(gps) = &platform.gps

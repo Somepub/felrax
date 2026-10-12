@@ -8,15 +8,15 @@ use felrax_core::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
-    platform::{init_platform, PlatformConfig},
+    platform::{PlatformConfig, init_platform},
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
+    Map, MapBuilder,
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
-    Map, MapBuilder,
 };
 use std::{error::Error, path::PathBuf, sync::Arc};
 

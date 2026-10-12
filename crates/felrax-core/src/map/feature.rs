@@ -7,14 +7,16 @@ use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Feature as FeatureProto, Rgba, Style, feature as proto_feature},
     map::{
-        MapError, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator, rasterize_symbol_svg,
-        renderer::{LayerType, ShapeFeature, ShapeStyle, rasterize_phosphor_icon},
+        MapError, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator,
+        renderer::{
+            LayerType, ShapeFeature, ShapeStyle, rasterize_milsymbol, rasterize_phosphor_icon,
+        },
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap};
 use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2, Size, Vector2},
+    cartesian::{CartesianPoint2d as _, Point2},
     geometry::Geom,
     impls::{ClosedContour, Polygon},
 };
@@ -168,43 +170,31 @@ impl ShapeFeatureBuilder {
 
                 let symbol = MilSymbol::with_options(&ms.sidc, opts);
 
-                let width = symbol.width().ceil() as u32;
-                let height = symbol.height().ceil() as u32;
-
-                if width == 0 || height == 0 {
+                if symbol.width() <= 0.0 || symbol.height() <= 0.0 {
                     return Err(FeatureError::MissingSymbol.into());
                 }
 
-                let image = rasterize_symbol_svg(
-                    symbol.as_svg(),
-                    width,
-                    height,
-                    MapSymbolSize::FeatureMilSymbol.raster_scale(map),
-                )
-                .ok_or(FeatureError::InvalidSymbol)?;
+                let rendered =
+                    rasterize_milsymbol(&symbol, MapSymbolSize::FeatureMilSymbol.raster_scale(map))
+                        .ok_or(FeatureError::InvalidSymbol)?;
 
                 log::debug!(
                     "Milsymbol rasterized sidc={} dpi={:.2} target={:.1} logical={}x{} raster={}x{}",
                     ms.sidc,
                     map.view().dpi_scale_factor(),
                     size_px,
-                    width,
-                    height,
-                    image.width(),
-                    image.height(),
+                    rendered.size.width(),
+                    rendered.size.height(),
+                    rendered.image.width(),
+                    rendered.image.height(),
                 );
-
-                let (anchor_x, anchor_y) = symbol.anchor();
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
                     style: ShapeStyle::ScreenImage {
-                        image,
-                        anchor: Vector2::new(
-                            anchor_x as f32 / width as f32,
-                            anchor_y as f32 / height as f32,
-                        ),
-                        size_px: Size::new(width, height),
+                        image: rendered.image,
+                        anchor: rendered.anchor,
+                        size_px: rendered.size,
                     },
                 })
             }

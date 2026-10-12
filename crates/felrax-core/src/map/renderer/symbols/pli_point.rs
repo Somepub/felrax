@@ -1,11 +1,12 @@
 use crate::text::usvg_fontdb;
 use crate::{
+    map::pli::PliSymbolAppearance,
     map::renderer::{
-        pli::PliRenderFeature, rasterize_phosphor_badge, rasterize_phosphor_icon,
-        rasterize_symbol_svg,
+        RasterizedMilSymbol, pli::PliRenderFeature, rasterize_milsymbol_with_outline,
+        rasterize_phosphor_badge, rasterize_phosphor_icon_with_outline,
     },
-    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
-    profile::{PliSymbolSettings, PliSymbolStyle},
+    milsymbol::{MilSymbol, MilSymbolOptions},
+    profile::PliSymbolStyle,
 };
 use galileo::Color;
 use galileo::decoded_image::DecodedImage;
@@ -16,7 +17,7 @@ use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Point3, Size, Vect
 use galileo_types::contour::Contour as _;
 use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::Mutex;
 use resvg::usvg::Tree;
 use resvg::{render, usvg};
 use std::{collections::HashMap, sync::Arc};
@@ -31,22 +32,28 @@ struct PliLabelImage {
 pub struct PliArrowSymbol {
     shape_pts: Vec<(f32, f32)>,
     dot_shape_pts: Vec<(f32, f32)>,
-    symbol_size_px: f32,
+    hexagon_size_px: f32,
+    dot_size_px: f32,
+    milsymbol_size_px: f32,
+    milsymbol_raster_scale: f32,
+    icon_size_px: f32,
     label_size_px: f32,
     label_outline_px: f32,
     label_cache: Mutex<HashMap<String, PliLabelImage>>,
-    symbol_cache: Mutex<HashMap<(PliSymbolSettings, bool), Arc<DecodedImage>>>,
-    settings: Arc<RwLock<PliSymbolSettings>>,
+    symbol_cache: Mutex<HashMap<(PliSymbolAppearance, bool), RasterizedMilSymbol>>,
     chat_image: Option<Arc<DecodedImage>>,
 }
 
 impl PliArrowSymbol {
     pub fn new(
-        symbol_size_px: f32,
+        hexagon_size_px: f32,
+        dot_size_px: f32,
+        milsymbol_size_px: f32,
+        milsymbol_raster_scale: f32,
+        icon_size_px: f32,
         chat_size_px: f32,
         label_size_px: f32,
         label_outline_px: f32,
-        settings: Arc<RwLock<PliSymbolSettings>>,
     ) -> Self {
         let shape_pts = contour_points(pli_arrow_contour());
         let dot_shape_pts = contour_points(pli_circle_contour());
@@ -54,12 +61,15 @@ impl PliArrowSymbol {
         Self {
             shape_pts,
             dot_shape_pts,
-            symbol_size_px,
+            hexagon_size_px,
+            dot_size_px,
+            milsymbol_size_px,
+            milsymbol_raster_scale,
+            icon_size_px,
             label_size_px,
             label_outline_px,
             label_cache: Mutex::new(HashMap::new()),
             symbol_cache: Mutex::new(HashMap::new()),
-            settings,
             chat_image: rasterize_phosphor_badge(
                 "chat-circle-text",
                 chat_size_px.ceil().max(1.0) as u32,
@@ -80,19 +90,22 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             return;
         };
 
-        let settings = self.settings.read().clone();
-        match settings.style {
+        let symbol = feature.symbol.as_ref();
+        let style = symbol.map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style);
+        let display_size = self.display_size(style);
+        match style {
             PliSymbolStyle::Hexagon => self.draw_hexagon(p, feature.stale, bundle),
             PliSymbolStyle::Dot => self.draw_dot(p, feature.stale, bundle),
             PliSymbolStyle::Milsymbol | PliSymbolStyle::PhosphorIcon => {
-                if let Some(image) = self.symbol_image(&settings, feature.stale) {
-                    let size = self.symbol_size_px.ceil().max(1.0) as u32;
+                if let Some(image) =
+                    symbol.and_then(|symbol| self.symbol_image(symbol, feature.stale))
+                {
                     bundle.add_marker(
                         p,
                         &MarkerStyle::Image {
-                            image,
-                            anchor: Vector2::new(0.5, 0.5),
-                            size: Some(Size::new(size, size)),
+                            image: image.image,
+                            anchor: image.anchor,
+                            size: Some(image.size),
                         },
                     );
                 } else {
@@ -102,9 +115,11 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
         }
 
         {
-            let margin_px = (self.symbol_size_px * 0.15).clamp(2.0, 10.0);
-            let label_offset_y = (self.symbol_size_px * 2.0) + margin_px;
+            let label_gap = (self.label_size_px * 0.22).clamp(3.0, 8.0);
             if let Some(label) = self.label_image(&feature.callsign) {
+                let label_offset_y = self.symbol_top_extent(style, symbol, feature.stale)
+                    + label_gap
+                    + label.size.height() as f32;
                 let anchor_y = label_offset_y / label.size.height() as f32;
                 bundle.add_marker(
                     p,
@@ -123,7 +138,7 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             };
             let chat_size = chat_image.size();
             let badge_size = chat_size.width().max(chat_size.height()) as f32;
-            let offset = (self.symbol_size_px + badge_size) * 0.5 + 8.0;
+            let offset = (display_size + badge_size) * 0.5 + 8.0;
             bundle.add_marker(
                 p,
                 &MarkerStyle::Image {
@@ -140,6 +155,31 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
 }
 
 impl PliArrowSymbol {
+    fn display_size(&self, style: PliSymbolStyle) -> f32 {
+        match style {
+            PliSymbolStyle::Hexagon => self.hexagon_size_px,
+            PliSymbolStyle::Dot => self.dot_size_px,
+            PliSymbolStyle::Milsymbol => self.milsymbol_size_px,
+            PliSymbolStyle::PhosphorIcon => self.icon_size_px,
+        }
+    }
+
+    fn symbol_top_extent(
+        &self,
+        style: PliSymbolStyle,
+        symbol: Option<&PliSymbolAppearance>,
+        stale: bool,
+    ) -> f32 {
+        match style {
+            PliSymbolStyle::Hexagon => self.hexagon_size_px * 0.866_025_4,
+            PliSymbolStyle::Dot => self.dot_size_px,
+            PliSymbolStyle::Milsymbol | PliSymbolStyle::PhosphorIcon => symbol
+                .and_then(|symbol| self.symbol_image(symbol, stale))
+                .map(|image| image.size.height() as f32 * image.anchor.dy())
+                .unwrap_or_else(|| self.display_size(style) * 0.5),
+        }
+    }
+
     fn draw_hexagon(&self, point: &Point3, stale: bool, bundle: &mut RenderBundle) {
         let fill = if stale {
             rgba8(Color::rgba(160, 160, 160, 200))
@@ -149,9 +189,9 @@ impl PliArrowSymbol {
         bundle.add_screen_shape(
             point,
             &self.shape_pts,
-            self.symbol_size_px,
+            self.hexagon_size_px,
             fill,
-            Some((3.0, rgba8(Color::WHITE))),
+            Some((3.0, rgba8(Color::rgba(205, 244, 255, 235)))),
             Vector2::new(0.0, 0.0),
             false,
         );
@@ -166,30 +206,37 @@ impl PliArrowSymbol {
         bundle.add_screen_shape(
             point,
             &self.dot_shape_pts,
-            self.symbol_size_px * 0.9,
+            self.dot_size_px,
             fill,
-            Some((2.0, rgba8(Color::WHITE))),
+            Some((2.0, rgba8(Color::rgba(205, 244, 255, 235)))),
             Vector2::new(0.0, 0.0),
             false,
         );
     }
 
-    fn symbol_image(&self, settings: &PliSymbolSettings, stale: bool) -> Option<Arc<DecodedImage>> {
-        let key = (settings.clone(), stale);
+    fn symbol_image(
+        &self,
+        symbol: &PliSymbolAppearance,
+        stale: bool,
+    ) -> Option<RasterizedMilSymbol> {
+        let key = (symbol.clone(), stale);
         if let Some(image) = self.symbol_cache.lock().get(&key).cloned() {
             return Some(image);
         }
-        let image_size = self.symbol_size_px.ceil().max(32.0) as u32;
-        let image = match settings.style {
+        let image = match symbol.style {
             PliSymbolStyle::Milsymbol => {
-                let builder = &settings.milsymbol_builder;
-                let options = MilSymbolOptions {
-                    standard: builder.standard,
-                    text_fields: TextFields::from(&builder.text),
-                    ..MilSymbolOptions::default()
-                };
-                let svg = MilSymbol::with_options(&builder.to_sidc(), options).into_svg();
-                rasterize_symbol_svg(&svg, image_size, image_size, 1.0)
+                let milsymbol = MilSymbol::with_options(
+                    &symbol.milsymbol_sidc,
+                    MilSymbolOptions {
+                        size: self.milsymbol_size_px as f64,
+                        ..MilSymbolOptions::default()
+                    },
+                );
+                rasterize_milsymbol_with_outline(
+                    &milsymbol,
+                    self.milsymbol_raster_scale,
+                    [205, 244, 255, 235],
+                )
             }
             PliSymbolStyle::PhosphorIcon => {
                 let color = if stale {
@@ -197,7 +244,13 @@ impl PliArrowSymbol {
                 } else {
                     Color::rgba(37, 204, 247, 255)
                 };
-                rasterize_phosphor_icon(settings.phosphor_icon.trim(), color, image_size)
+                let size = self.icon_size_px.ceil().max(1.0) as u32;
+                rasterize_phosphor_icon_with_outline(
+                    symbol.phosphor_icon.trim(),
+                    color,
+                    size,
+                    [205, 244, 255, 235],
+                )
             }
             PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => None,
         }?;

@@ -1,5 +1,101 @@
 use super::*;
 
+pub(crate) fn paint_pli_symbol_preview(
+    ui: &mut Ui,
+    theme: UiTheme,
+    rect: Rect,
+    style: felrax_core::profile::PliSymbolStyle,
+    sidc: &str,
+    phosphor_icon: &str,
+) {
+    let center = rect.center();
+    let radius = rect.width().min(rect.height()) * 0.24;
+    match style {
+        felrax_core::profile::PliSymbolStyle::Hexagon => {
+            let points = (0..6)
+                .map(|index| {
+                    let angle = index as f32 * std::f32::consts::TAU / 6.0;
+                    center + vec2(angle.cos(), angle.sin()) * radius
+                })
+                .collect();
+            ui.painter().add(Shape::convex_polygon(
+                points,
+                Color32::from_rgb(37, 204, 247),
+                Stroke::new(1.5, Color32::from_rgb(205, 244, 255)),
+            ));
+        }
+        felrax_core::profile::PliSymbolStyle::Dot => {
+            ui.painter()
+                .circle_filled(center, radius * 0.65, theme.primary);
+            ui.painter()
+                .circle_stroke(
+                    center,
+                    radius * 0.65,
+                    Stroke::new(1.5, Color32::from_rgb(205, 244, 255)),
+                );
+        }
+        felrax_core::profile::PliSymbolStyle::Milsymbol => {
+            let symbol = MilSymbol::with_options(
+                sidc,
+                MilSymbolOptions {
+                    size: 52.0,
+                    ..MilSymbolOptions::default()
+                },
+            );
+            let svg = symbol.as_svg();
+            let cache_id = Id::new(("pli_symbol_preview", &svg));
+            let texture = ui
+                .ctx()
+                .data(|data| data.get_temp::<TextureHandle>(cache_id));
+            let texture = texture.or_else(|| {
+                let width = symbol.width().ceil().max(1.0) as u32;
+                let height = symbol.height().ceil().max(1.0) as u32;
+                let image = rasterize_symbol_rgba_with_outline(
+                    &svg,
+                    width,
+                    height,
+                    ui.ctx().pixels_per_point(),
+                    1.25,
+                    [205, 244, 255, 235],
+                )?;
+                let color_image =
+                    ComponentMedia::color_image_from_rgba(image.width, image.height, &image.rgba);
+                let texture = ui.ctx().load_texture(
+                    "pli_symbol_preview",
+                    color_image,
+                    TextureOptions::LINEAR,
+                );
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+                Some(texture)
+            });
+            if let Some(texture) = texture {
+                let texture_size = texture.size_vec2();
+                let scale = (rect.width() * 0.62 / texture_size.x)
+                    .min(rect.height() * 0.62 / texture_size.y)
+                    .max(0.0);
+                let size = texture_size * scale;
+                ui.painter().image(
+                    texture.id(),
+                    Rect::from_center_size(center, size),
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+        }
+        felrax_core::profile::PliSymbolStyle::PhosphorIcon => {
+            paint_named_phosphor_icon(
+                ui,
+                center,
+                phosphor_icon,
+                Color32::from_rgb(205, 244, 255),
+                radius * 2.0 + 2.5,
+            );
+            paint_named_phosphor_icon(ui, center, phosphor_icon, theme.primary, radius * 2.0);
+        }
+    }
+}
+
 pub(crate) fn paint_object_preview(
     ui: &mut Ui,
     theme: UiTheme,
@@ -47,21 +143,23 @@ pub(crate) fn paint_object_preview(
             }
         }
         MapObjectPayload::Pli(pli) => {
-            let radius = (canvas.width().min(canvas.height()) * 0.22).clamp(7.0, 34.0);
-            let points = (0..6)
-                .map(|index| {
-                    let angle = index as f32 * std::f32::consts::TAU / 6.0;
-                    rect.center() + vec2(angle.cos(), angle.sin()) * radius
-                })
-                .collect::<Vec<_>>();
-            ui.painter().add(Shape::convex_polygon(
-                points,
-                Color32::from_rgb(37, 204, 247),
-                Stroke::new(1.5, Color32::WHITE),
-            ));
+            let style = felrax_core::felrax_message::PliSymbolKind::try_from(pli.symbol_style)
+                .map(felrax_core::profile::PliSymbolStyle::from)
+                .unwrap_or_default();
+            paint_pli_symbol_preview(
+                ui,
+                theme,
+                canvas.shrink(4.0),
+                style,
+                pli.symbol_sidc.as_deref().unwrap_or_default(),
+                pli.symbol_icon.as_deref().unwrap_or_default(),
+            );
             if canvas.height() >= 72.0 && !pli.callsign.is_empty() {
                 ui.painter().text(
-                    pos2(rect.center().x, rect.center().y + radius + 14.0),
+                    pos2(
+                        rect.center().x,
+                        rect.center().y + canvas.height() * 0.25 + 14.0,
+                    ),
                     Align2::CENTER_CENTER,
                     &pli.callsign,
                     FontId::proportional(11.0),

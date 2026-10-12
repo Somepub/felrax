@@ -18,13 +18,6 @@ impl MapController {
         self.renderer
             .write()
             .render(map, &self.map_state, RenderEvent::InitLayers)?;
-        let pli_symbol = self.profile.read().settings.pli_symbol.clone();
-        self.renderer.write().render(
-            map,
-            &self.map_state,
-            RenderEvent::SetPliSymbol(pli_symbol),
-        )?;
-
         if let Some(location) = self.last_known_location.location() {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(location.clone());
@@ -195,6 +188,11 @@ impl MapController {
                         provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
                         elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
                             .then_some(pli.elapsed_realtime_ns),
+                        symbol: Some(crate::map::pli::PliSymbolAppearance::from_wire(
+                            pli.symbol_style,
+                            pli.symbol_sidc.clone(),
+                            pli.symbol_icon.clone(),
+                        )),
                     }),
                 )?;
             }
@@ -262,6 +260,11 @@ impl MapController {
                         provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
                         elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
                             .then_some(pli.elapsed_realtime_ns),
+                        symbol: Some(crate::map::pli::PliSymbolAppearance::from_wire(
+                            pli.symbol_style,
+                            pli.symbol_sidc.clone(),
+                            pli.symbol_icon.clone(),
+                        )),
                     }),
                 )?
             }

@@ -78,9 +78,7 @@ fn main() {
             .find(|path| path.file_name().and_then(|name| name.to_str()) == Some(profile.as_str()))
         {
             fs::copy(&runtime_library, profile_dir.join(runtime_name)).unwrap_or_else(|error| {
-                panic!(
-                    "unable to stage Felrax Desktop SDK runtime next to application: {error}"
-                )
+                panic!("unable to stage Felrax Desktop SDK runtime next to application: {error}")
             });
         }
     }
@@ -109,13 +107,9 @@ fn runtime_library_name(target: &str) -> &'static str {
 
 fn link_library_name(target: &str) -> &'static str {
     match target {
-        "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" => {
-            "libfelrax_desktop_sdk.so"
-        }
+        "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" => "libfelrax_desktop_sdk.so",
         "x86_64-pc-windows-gnu" => "libfelrax_desktop_sdk.dll.a",
-        "x86_64-pc-windows-msvc" | "aarch64-pc-windows-msvc" => {
-            "felrax_desktop_sdk.dll.lib"
-        }
+        "x86_64-pc-windows-msvc" | "aarch64-pc-windows-msvc" => "felrax_desktop_sdk.dll.lib",
         _ => panic!(
             "felrax-tauri-plugin does not support target {target}; supported targets are x86_64/aarch64 Linux GNU, x86_64 Windows GNU, and x86_64/aarch64 Windows MSVC"
         ),
