@@ -1,3 +1,4 @@
+use crate::milsymbol::MilSymbolBuilderState;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -300,8 +301,8 @@ impl PliSymbolStyle {
 pub struct PliSymbolSettings {
     #[serde(default)]
     pub style: PliSymbolStyle,
-    #[serde(default = "default_pli_milsymbol_sidc")]
-    pub milsymbol_sidc: String,
+    #[serde(default)]
+    pub milsymbol_builder: MilSymbolBuilderState,
     #[serde(default = "default_pli_phosphor_icon")]
     pub phosphor_icon: String,
 }
@@ -310,14 +311,10 @@ impl Default for PliSymbolSettings {
     fn default() -> Self {
         Self {
             style: PliSymbolStyle::default(),
-            milsymbol_sidc: default_pli_milsymbol_sidc(),
+            milsymbol_builder: MilSymbolBuilderState::default(),
             phosphor_icon: default_pli_phosphor_icon(),
         }
     }
-}
-
-fn default_pli_milsymbol_sidc() -> String {
-    "10031000000000000000".to_owned()
 }
 
 fn default_pli_phosphor_icon() -> String {
