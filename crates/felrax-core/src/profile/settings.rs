@@ -1,3 +1,4 @@
+use crate::milsymbol::MilSymbolBuilderState;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -268,6 +269,58 @@ impl LocationPowerMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PliSymbolStyle {
+    #[default]
+    Hexagon,
+    Milsymbol,
+    Dot,
+    PhosphorIcon,
+}
+
+impl PliSymbolStyle {
+    pub const ALL: &'static [Self] = &[
+        Self::Hexagon,
+        Self::Milsymbol,
+        Self::Dot,
+        Self::PhosphorIcon,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hexagon => "Hexagon",
+            Self::Milsymbol => "Milsymbol",
+            Self::Dot => "Dot",
+            Self::PhosphorIcon => "Phosphor icon",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PliSymbolSettings {
+    #[serde(default)]
+    pub style: PliSymbolStyle,
+    #[serde(default)]
+    pub milsymbol_builder: MilSymbolBuilderState,
+    #[serde(default = "default_pli_phosphor_icon")]
+    pub phosphor_icon: String,
+}
+
+impl Default for PliSymbolSettings {
+    fn default() -> Self {
+        Self {
+            style: PliSymbolStyle::default(),
+            milsymbol_builder: MilSymbolBuilderState::default(),
+            phosphor_icon: default_pli_phosphor_icon(),
+        }
+    }
+}
+
+fn default_pli_phosphor_icon() -> String {
+    "map-pin".to_owned()
+}
+
 impl ReportingRate {
     pub const ALL: &'static [ReportingRate] = &[
         ReportingRate::Realtime,
@@ -425,6 +478,9 @@ pub struct Settings {
     #[serde(default)]
     pub location_smart_movement: bool,
 
+    #[serde(default)]
+    pub pli_symbol: PliSymbolSettings,
+
     #[serde(default = "default_manual_interval")]
     pub manual_interval_seconds: u32,
 
@@ -500,6 +556,7 @@ impl Default for Settings {
             reporting_rate: ReportingRate::Default,
             location_power_mode: LocationPowerMode::Adaptive,
             location_smart_movement: false,
+            pli_symbol: PliSymbolSettings::default(),
             manual_interval_seconds: 30,
             manual_interval_unit: ManualIntervalUnit::Seconds,
             coordinate_format: CoordinateFormat::DecimalDegrees,

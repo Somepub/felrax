@@ -666,6 +666,7 @@ fn discovery_state_metadata(packet: &DiscoveryPacket) -> Option<StateMetadata> {
             value.decided_at,
             value.expires_at,
         ),
+        discovery_packet::Body::GroupEvent(_) => return None,
     };
     if identity.is_empty() || version == 0 {
         return None;

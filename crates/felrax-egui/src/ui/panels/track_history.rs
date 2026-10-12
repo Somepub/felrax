@@ -300,13 +300,13 @@ impl TrackHistoryPanel {
                 (position.x / 8.0).floor() as i32,
                 (position.y / 8.0).floor() as i32,
             );
-            let response = hit_cells
-                .insert(point_id)
-                .then(|| ui.interact(
+            let response = hit_cells.insert(point_id).then(|| {
+                ui.interact(
                     hit_rect,
                     Id::new(("track_history_route_point", point_id)),
                     Sense::click(),
-                ));
+                )
+            });
             if response.as_ref().is_some_and(|response| response.clicked()) {
                 self.selected_point = Some((point.timestamp, point.received_at));
                 self.cursor_at = Some(point.timestamp);
@@ -319,11 +319,7 @@ impl TrackHistoryPanel {
                 color_end,
                 self.time_filter,
             );
-            if response
-                .as_ref()
-                .is_some_and(|response| response.hovered())
-                || selected
-            {
+            if response.as_ref().is_some_and(|response| response.hovered()) || selected {
                 painter.circle_stroke(
                     position,
                     radius + 4.0,

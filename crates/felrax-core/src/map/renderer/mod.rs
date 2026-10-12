@@ -29,8 +29,10 @@ pub use layers::LayerRegistry;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
 pub use raster::{
-    rasterize_phosphor_badge, rasterize_phosphor_icon, rasterize_symbol_rgba,
-    rasterize_symbol_rgba_contained, rasterize_symbol_svg,
+    RasterizedMilSymbol, rasterize_milsymbol, rasterize_milsymbol_with_outline,
+    rasterize_phosphor_badge, rasterize_phosphor_icon, rasterize_phosphor_icon_with_outline,
+    rasterize_symbol_rgba, rasterize_symbol_rgba_contained, rasterize_symbol_rgba_with_outline,
+    rasterize_symbol_svg,
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
@@ -190,7 +192,7 @@ impl MapRenderer {
                 .collect::<Vec<_>>()
         };
 
-        let mut changed = false;
+        let mut changed = self.pli.refresh_display_scale(map);
         for feature in milsymbols.iter().cloned() {
             changed |= self
                 .render_feature(map, feature, FeatureSource::Remote)?

@@ -152,7 +152,7 @@ impl FelraxUi {
             {
                 positions.push((
                     self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
-                    MapSymbolSize::PliMarker.points() * 1.5,
+                    MapSymbolSize::PliHexagon.points() * 1.5,
                 ));
             }
         }

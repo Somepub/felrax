@@ -334,7 +334,7 @@ impl MainIconThumbKey {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MilSymbolTextState {
     pub quantity: String,
     pub reinforced_reduced: String,
@@ -577,7 +577,7 @@ impl DStandard {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MilSymbolBuilderState {
     pub standard: DStandard,
     pub context: char,
@@ -586,6 +586,7 @@ pub struct MilSymbolBuilderState {
     pub status: char,
     pub hq_tf_dummy: char,
     pub echelon_mobility: String,
+    #[serde(skip)]
     pub main_icon_search: String,
     pub main_icon_code6: String,
 

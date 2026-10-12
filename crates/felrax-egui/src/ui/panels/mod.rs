@@ -22,7 +22,7 @@ pub use feature_tools::{FeatureToolsPanel, FeatureToolsPickerResult};
 pub(crate) use feature_tools::{add_map_action_color, paint_add_map_action_preview};
 pub use groups::GroupsPanel;
 pub use map_objects::MapObjectsPanel;
-pub(crate) use map_objects::paint_object_preview;
+pub(crate) use map_objects::{paint_object_preview, paint_pli_symbol_preview};
 pub use network_monitor::NetworkMonitorPanel;
 pub use object_info::ObjectInfoPanel;
 pub use plugins::PluginsPanel;

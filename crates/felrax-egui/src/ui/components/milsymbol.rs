@@ -74,50 +74,63 @@ impl BuilderColors {
 }
 
 pub struct MilSymbolBuilder {
-    marker_meta: MarkerStateHandle,
+    marker_meta: Option<MarkerStateHandle>,
 }
 
 impl MilSymbolBuilder {
     pub fn new(marker_meta: MarkerStateHandle) -> Self {
-        Self { marker_meta }
+        Self {
+            marker_meta: Some(marker_meta),
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        let Some(marker_meta) = self.marker_meta.clone() else {
+            return;
+        };
+        let mut state = marker_meta
+            .read()
+            .milsymbol_builder
+            .clone()
+            .unwrap_or_default();
+        if self.show_state_contents(ui, &mut state, true) {
+            let sidc = state.to_sidc();
+            let mut meta = marker_meta.write();
+            meta.milsymbol_builder = Some(state);
+            meta.sidc = Some(sidc);
+        }
+    }
+
+    pub fn show_symbol_state(ui: &mut Ui, state: &mut MilSymbolBuilderState) -> bool {
+        let mut builder = Self { marker_meta: None };
+        builder.show_state_contents(ui, state, false)
+    }
+
+    fn show_state_contents(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut MilSymbolBuilderState,
+        show_text_amplifiers: bool,
+    ) -> bool {
         ui.ctx().data_mut(|data| {
             data.insert_temp(Id::new("ms_thumb_budget"), 0usize);
         });
 
         let colors = BuilderColors::v0();
-
-        let mut state = self
-            .marker_meta
-            .read()
-            .milsymbol_builder
-            .clone()
-            .unwrap_or_default();
-
         let mut changed = false;
 
-        changed |= self.show_symbol_definition_card(ui, &mut state, colors);
+        changed |= self.show_symbol_definition_card(ui, state, colors);
 
-        ui.add_space(14.0);
-
-        changed |= self.show_text_amplifiers_card(ui, &mut state, colors);
-
-        ui.add_space(14.0);
-
-        let sidc = state.to_sidc();
-
-        if changed {
-            let mut meta = self.marker_meta.write();
-
-            meta.milsymbol_builder = Some(state.clone());
-            meta.sidc = Some(sidc.clone());
+        if show_text_amplifiers {
+            ui.add_space(14.0);
+            changed |= self.show_text_amplifiers_card(ui, state, colors);
+            ui.add_space(14.0);
         }
 
-        let label = selected_main_icon_label(&state);
-
+        let sidc = state.to_sidc();
+        let label = selected_main_icon_label(state);
         self.show_preview_card(ui, &sidc, &state.text, state.standard, &label, colors);
+        changed
     }
 
     fn show_symbol_definition_card(
