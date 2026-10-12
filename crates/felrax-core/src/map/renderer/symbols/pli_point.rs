@@ -4,7 +4,7 @@ use crate::{
         pli::PliRenderFeature, rasterize_phosphor_badge, rasterize_phosphor_icon,
         rasterize_symbol_svg,
     },
-    milsymbol::MilSymbol,
+    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
     profile::{PliSymbolSettings, PliSymbolStyle},
 };
 use galileo::Color;
@@ -182,7 +182,13 @@ impl PliArrowSymbol {
         let image_size = self.symbol_size_px.ceil().max(32.0) as u32;
         let image = match settings.style {
             PliSymbolStyle::Milsymbol => {
-                let svg = MilSymbol::new(settings.milsymbol_sidc.trim()).into_svg();
+                let builder = &settings.milsymbol_builder;
+                let options = MilSymbolOptions {
+                    standard: builder.standard,
+                    text_fields: TextFields::from(&builder.text),
+                    ..MilSymbolOptions::default()
+                };
+                let svg = MilSymbol::with_options(&builder.to_sidc(), options).into_svg();
                 rasterize_symbol_svg(&svg, image_size, image_size, 1.0)
             }
             PliSymbolStyle::PhosphorIcon => {

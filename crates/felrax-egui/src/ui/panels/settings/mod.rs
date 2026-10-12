@@ -5,15 +5,16 @@ mod sections;
 
 use crate::ui::{
     components::{
-        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, ComponentRows,
-        PanelShell, TextInputSpec, UiIcon, UiTheme,
+        ChoiceChip, ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout,
+        ComponentRows, ComponentSelection, MilSymbolBuilder, PanelShell, TextInputSpec, UiIcon,
+        UiTheme, paint_named_phosphor_icon,
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
 };
 use controls::*;
 use eframe::egui::{
-    Align, Align2, Button, ComboBox, DragValue, FontId, Id, Rect, RichText, Sense, Stroke,
+    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, ScrollArea, Sense, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
 use egui_phosphor_icons::Icon;
@@ -60,6 +61,7 @@ pub struct SettingsPanel {
     pending_server_replay_cache_enabled: Option<bool>,
     open_sections: u8,
     callsign_draft: Option<String>,
+    pli_icon_search: String,
 }
 
 impl SettingsPanel {
@@ -89,6 +91,7 @@ impl SettingsPanel {
             pending_server_replay_cache_enabled: None,
             open_sections,
             callsign_draft: None,
+            pli_icon_search: String::new(),
         }
     }
 

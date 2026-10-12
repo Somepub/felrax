@@ -19,6 +19,7 @@ impl SettingsPanel {
         let previous_pli_symbol = profile.settings.pli_symbol.clone();
 
         let callsign_draft = &mut self.callsign_draft;
+        let pli_icon_search = &mut self.pli_icon_search;
         let mut callsign_saved = false;
 
         collapsible_card(
@@ -27,7 +28,7 @@ impl SettingsPanel {
             &mut open_sections,
             SECTION_DEVICE,
             UiIcon::Radio,
-            "DEVICE",
+            "GENERAL",
             |ui| {
                 ui.label(RichText::new("Callsign").size(FS).color(theme.text_muted));
 
@@ -85,6 +86,14 @@ impl SettingsPanel {
                         draft.clone_from(&profile.identity.callsign);
                     }
                 }
+
+                ui.add_space(S16);
+                changed |= pli_symbol_settings(
+                    ui,
+                    theme,
+                    &mut profile.settings.pli_symbol,
+                    pli_icon_search,
+                );
             },
         );
 
@@ -602,79 +611,6 @@ impl SettingsPanel {
 
                 ui.add_space(S4);
                 ui.label(
-                    RichText::new("PLI symbol")
-                        .size(FS)
-                        .strong()
-                        .color(theme.text),
-                );
-                ui.add_space(S6);
-                let symbol_width = ((ui.available_width() - S8) / 2.0).max(120.0);
-                for row in PliSymbolStyle::ALL.chunks(2) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = S8;
-                        for style in row {
-                            if location_option_card(
-                                ui,
-                                theme,
-                                symbol_width,
-                                profile.settings.pli_symbol.style == *style,
-                                true,
-                                style.label(),
-                                "",
-                                "",
-                            ) && profile.settings.pli_symbol.style != *style
-                            {
-                                profile.settings.pli_symbol.style = *style;
-                                changed = true;
-                            }
-                        }
-                    });
-                    ui.add_space(S8);
-                }
-
-                match profile.settings.pli_symbol.style {
-                    PliSymbolStyle::Milsymbol => {
-                        ui.label(
-                            RichText::new("Milsymbol SIDC")
-                                .size(FS)
-                                .color(theme.text_muted),
-                        );
-                        ui.add_space(S6);
-                        changed |= ComponentInputs::text_input(
-                            ui,
-                            theme,
-                            TextInputSpec::text("settings.pli_milsymbol_sidc", "20-digit SIDC")
-                                .max_chars(20),
-                            &mut profile.settings.pli_symbol.milsymbol_sidc,
-                        );
-                    }
-                    PliSymbolStyle::PhosphorIcon => {
-                        ui.label(
-                            RichText::new("Phosphor icon")
-                                .size(FS)
-                                .color(theme.text_muted),
-                        );
-                        ui.add_space(S6);
-                        let selected_icon = profile.settings.pli_symbol.phosphor_icon.clone();
-                        ComboBox::from_id_salt("settings_pli_phosphor_icon")
-                            .selected_text(&selected_icon)
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                for name in all_phosphor_icons() {
-                                    ui.selectable_value(
-                                        &mut profile.settings.pli_symbol.phosphor_icon,
-                                        (*name).to_owned(),
-                                        *name,
-                                    );
-                                }
-                            });
-                        changed |= profile.settings.pli_symbol.phosphor_icon != selected_icon;
-                    }
-                    PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => {}
-                }
-
-                ui.add_space(S4);
-                ui.label(
                     RichText::new("Tile cache")
                         .size(FS)
                         .strong()
@@ -915,6 +851,168 @@ fn setting_toggle_card(
     ComponentRows::toggle_card(ui, theme, label, description, value, 58.0, false)
 }
 
+fn pli_symbol_settings(
+    ui: &mut Ui,
+    theme: UiTheme,
+    settings: &mut felrax_core::profile::PliSymbolSettings,
+    icon_search: &mut String,
+) -> bool {
+    ComponentLayout::section_title(ui, theme, "PLI SYMBOL");
+    ui.add_space(S10);
+
+    let mut changed = false;
+    let width = ((ui.available_width() - S8) / 2.0).max(1.0);
+    for row in PliSymbolStyle::ALL.chunks(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = S8;
+            for style in row {
+                let icon = match style {
+                    PliSymbolStyle::Hexagon => UiIcon::Hexagon,
+                    PliSymbolStyle::Milsymbol => UiIcon::MilSymbolInfantry,
+                    PliSymbolStyle::Dot => UiIcon::Circle,
+                    PliSymbolStyle::PhosphorIcon => UiIcon::Star,
+                };
+                if ComponentSelection::choice_chip(
+                    ui,
+                    theme,
+                    ("settings_pli_symbol", *style),
+                    ChoiceChip {
+                        width,
+                        height: 48.0,
+                    },
+                    style.label(),
+                    icon,
+                    settings.style == *style,
+                ) && settings.style != *style
+                {
+                    settings.style = *style;
+                    changed = true;
+                }
+            }
+        });
+        ui.add_space(S8);
+    }
+
+    match settings.style {
+        PliSymbolStyle::Milsymbol => {
+            changed |= MilSymbolBuilder::show_symbol_state(ui, &mut settings.milsymbol_builder);
+        }
+        PliSymbolStyle::PhosphorIcon => {
+            ComponentLayout::card(ui, theme, |ui| {
+                let selected = settings.phosphor_icon.clone();
+                ui.horizontal(|ui| {
+                    let (preview, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
+                    ui.painter().rect_filled(preview, 8.0, theme.secondary);
+                    ui.painter().rect_stroke(
+                        preview,
+                        8.0,
+                        Stroke::new(1.0, theme.border),
+                        StrokeKind::Inside,
+                    );
+                    paint_named_phosphor_icon(ui, preview.center(), &selected, theme.text, 24.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&selected).size(FS).strong().color(theme.text));
+                        ui.label(
+                            RichText::new("Choose an icon for map PLI")
+                                .size(11.0)
+                                .color(theme.text_muted),
+                        );
+                    });
+                });
+                ui.add_space(S8);
+                ComponentInputs::text_input(
+                    ui,
+                    theme,
+                    TextInputSpec::text("settings.pli_icon_search", "Search all icons…"),
+                    icon_search,
+                );
+                ui.add_space(S8);
+
+                let query = icon_search.trim().to_ascii_lowercase();
+                let names = matching_phosphor_icons(&query);
+                if names.is_empty() {
+                    ui.label(
+                        RichText::new("No matching icons")
+                            .size(13.0)
+                            .color(theme.text_muted),
+                    );
+                    return;
+                }
+
+                let cell_width = 52.0;
+                let columns = (ui.available_width() / cell_width).floor().max(1.0) as usize;
+                let row_count = names.len().div_ceil(columns);
+                ScrollArea::vertical()
+                    .id_salt("settings_pli_phosphor_results")
+                    .max_height(150.0)
+                    .auto_shrink([false, false])
+                    .show_rows(ui, 52.0, row_count, |ui, range| {
+                        for row in range {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for column in 0..columns {
+                                    let index = row * columns + column;
+                                    let Some(name) = names.get(index).copied() else {
+                                        break;
+                                    };
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
+                                    let response = ui.interact(
+                                        rect,
+                                        ui.id().with(("settings_pli_phosphor_option", name)),
+                                        Sense::click(),
+                                    );
+                                    let selected = settings.phosphor_icon == name;
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        7.0,
+                                        if selected {
+                                            theme.primary_soft
+                                        } else if response.hovered() {
+                                            theme.secondary_hover
+                                        } else {
+                                            theme.secondary
+                                        },
+                                    );
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        7.0,
+                                        Stroke::new(
+                                            1.0,
+                                            if selected {
+                                                theme.primary
+                                            } else {
+                                                theme.border
+                                            },
+                                        ),
+                                        StrokeKind::Inside,
+                                    );
+                                    paint_named_phosphor_icon(
+                                        ui,
+                                        rect.center(),
+                                        name,
+                                        if selected { theme.primary } else { theme.text },
+                                        24.0,
+                                    );
+                                    if response.clicked() && !selected {
+                                        settings.phosphor_icon = name.to_owned();
+                                        changed = true;
+                                    }
+                                }
+                            });
+                            if row + 1 < row_count {
+                                ui.add_space(4.0);
+                            }
+                        }
+                    });
+            });
+        }
+        PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => {}
+    }
+
+    changed
+}
+
 fn all_phosphor_icons() -> &'static [&'static str] {
     static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
     NAMES
@@ -924,6 +1022,14 @@ fn all_phosphor_icons() -> &'static [&'static str] {
             names
         })
         .as_slice()
+}
+
+fn matching_phosphor_icons(query: &str) -> Vec<&'static str> {
+    all_phosphor_icons()
+        .iter()
+        .copied()
+        .filter(|name| query.is_empty() || name.contains(query))
+        .collect()
 }
 
 fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool {

@@ -52,6 +52,16 @@ impl SubscriptionAccess {
                 invite.target_signing_public_key.is_empty()
                     || invite.target_signing_public_key == self.device_signing_public_key
             }
+            Some(discovery_packet::Body::GroupEvent(event)) => {
+                if event.group_id.is_empty() {
+                    return false;
+                }
+                if event.target_signing_public_key.is_empty() {
+                    self.groups.contains(&event.group_id)
+                } else {
+                    event.target_signing_public_key == self.device_signing_public_key
+                }
+            }
             Some(discovery_packet::Body::Announcement(_))
             | Some(discovery_packet::Body::Presence(_))
             | Some(discovery_packet::Body::InviteDecision(_))
