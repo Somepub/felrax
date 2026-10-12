@@ -206,6 +206,11 @@ class FelraxMapView @JvmOverloads constructor(
             return
         }
         if (!nativeSurfaceReady(nativeHandle)) {
+            nativeSurfaceChanged(
+                nativeHandle,
+                width.coerceAtLeast(1),
+                height.coerceAtLeast(1),
+            )
             surfaceReadyChecks++
             if (surfaceReadyChecks == READY_WAIT_WARNING_CHECKS) {
                 Log.w(

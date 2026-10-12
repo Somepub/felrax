@@ -41,6 +41,7 @@ enum Command {
 }
 
 const MAX_COMMANDS_PER_FRAME: usize = 256;
+const SURFACE_SETTLE_DELAY: Duration = Duration::from_millis(120);
 const MAP_STATUS_STARTING: u8 = 0;
 const MAP_STATUS_SURFACE_READY: u8 = 1;
 const MAP_STATUS_FIRST_FRAME: u8 = 2;
@@ -128,6 +129,9 @@ struct SurfaceRenderer {
     _window: Option<NativeWindow>,
     presented_frames: u64,
     last_surface_status: Option<String>,
+    pending_resize: Option<[u32; 2]>,
+    resize_ready_at: Option<Instant>,
+    surface_size_confirmed: bool,
 }
 
 struct NativeWindow(usize);
@@ -283,16 +287,47 @@ impl SurfaceRenderer {
             _window: Some(NativeWindow(window)),
             presented_frames: 0,
             last_surface_status: None,
+            pending_resize: None,
+            resize_ready_at: None,
+            surface_size_confirmed: false,
         })
     }
 
     fn resize(&mut self, width: u32, height: u32) {
+        let size = [width.max(1), height.max(1)];
+        if self.surface_size_confirmed
+            && (self.pending_resize == Some(size)
+                || (self.pending_resize.is_none()
+                    && [self.config.width, self.config.height] == size))
+        {
+            return;
+        }
+        self.pending_resize = Some(size);
+        self.resize_ready_at = Some(Instant::now() + SURFACE_SETTLE_DELAY);
+        self.surface_size_confirmed = true;
+    }
+
+    fn prepare_for_render(&mut self) -> bool {
+        if !self.surface_size_confirmed {
+            return false;
+        }
+        if self
+            .resize_ready_at
+            .is_some_and(|ready_at| Instant::now() < ready_at)
+        {
+            return false;
+        }
+        self.resize_ready_at = None;
+        let Some([width, height]) = self.pending_resize.take() else {
+            return true;
+        };
         self.synchronize();
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
+        self.config.width = width;
+        self.config.height = height;
         if let Some(surface) = &self.surface {
             surface.configure(&self.device, &self.config);
         }
+        true
     }
 
     fn attach_surface(&mut self, window: usize) -> Result<(), String> {
@@ -348,6 +383,9 @@ impl SurfaceRenderer {
         self._window = Some(native_window);
         self.presented_frames = 0;
         self.last_surface_status = None;
+        self.pending_resize = None;
+        self.resize_ready_at = None;
+        self.surface_size_confirmed = false;
         Ok(())
     }
 
@@ -355,6 +393,9 @@ impl SurfaceRenderer {
         self.synchronize();
         self.surface = None;
         self._window = None;
+        self.pending_resize = None;
+        self.resize_ready_at = None;
+        self.surface_size_confirmed = false;
     }
 
     fn has_surface(&self) -> bool {
@@ -682,32 +723,43 @@ fn run_view(
         }
 
         let due = dirty || next_repaint.is_some_and(|at| Instant::now() >= at);
+        let mut retry_render = false;
         match (renderer.as_mut(), ui.as_mut()) {
             (Some(renderer), Some(ui)) if due && renderer.has_surface() => {
-                let ui_started = Instant::now();
-                let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
-                let ui_time = ui_started.elapsed();
-                let render_started = Instant::now();
-                if renderer.render(&ui.context, &output) {
-                    status.store(MAP_STATUS_FIRST_FRAME, Ordering::Release);
-                }
-                let render_time = render_started.elapsed();
-                diagnostics.record_frame(ui_time, render_time);
-                let delay = output
-                    .viewport_output
-                    .values()
-                    .map(|viewport| viewport.repaint_delay)
-                    .min()
-                    .unwrap_or(Duration::ZERO);
-                next_repaint = if delay == Duration::MAX {
-                    None
+                if !renderer.prepare_for_render() {
+                    retry_render = true;
                 } else {
-                    Some(Instant::now() + delay)
-                };
+                    let ui_started = Instant::now();
+                    let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
+                    let ui_time = ui_started.elapsed();
+                    let render_started = Instant::now();
+                    let rendered = renderer.render(&ui.context, &output);
+                    if rendered {
+                        status.store(MAP_STATUS_FIRST_FRAME, Ordering::Release);
+                    } else {
+                        retry_render = true;
+                    }
+                    let render_time = render_started.elapsed();
+                    diagnostics.record_frame(ui_time, render_time);
+                    let delay = output
+                        .viewport_output
+                        .values()
+                        .map(|viewport| viewport.repaint_delay)
+                        .min()
+                        .unwrap_or(Duration::ZERO);
+                    next_repaint = if delay == Duration::MAX {
+                        None
+                    } else {
+                        Some(Instant::now() + delay)
+                    };
+                }
             }
             _ => {}
         }
         dirty = false;
+        if retry_render {
+            next_repaint = Some(Instant::now() + Duration::from_millis(16));
+        }
         diagnostics.log_if_due();
     }
 }
