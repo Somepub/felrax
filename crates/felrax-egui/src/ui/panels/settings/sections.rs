@@ -16,6 +16,7 @@ impl SettingsPanel {
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
         let previous_tile_cache_limit = profile.settings.tile_cache_limit;
+        let previous_pli_symbol = profile.settings.pli_symbol.clone();
 
         let callsign_draft = &mut self.callsign_draft;
         let mut callsign_saved = false;
@@ -601,6 +602,79 @@ impl SettingsPanel {
 
                 ui.add_space(S4);
                 ui.label(
+                    RichText::new("PLI symbol")
+                        .size(FS)
+                        .strong()
+                        .color(theme.text),
+                );
+                ui.add_space(S6);
+                let symbol_width = ((ui.available_width() - S8) / 2.0).max(120.0);
+                for row in PliSymbolStyle::ALL.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = S8;
+                        for style in row {
+                            if location_option_card(
+                                ui,
+                                theme,
+                                symbol_width,
+                                profile.settings.pli_symbol.style == *style,
+                                true,
+                                style.label(),
+                                "",
+                                "",
+                            ) && profile.settings.pli_symbol.style != *style
+                            {
+                                profile.settings.pli_symbol.style = *style;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.add_space(S8);
+                }
+
+                match profile.settings.pli_symbol.style {
+                    PliSymbolStyle::Milsymbol => {
+                        ui.label(
+                            RichText::new("Milsymbol SIDC")
+                                .size(FS)
+                                .color(theme.text_muted),
+                        );
+                        ui.add_space(S6);
+                        changed |= ComponentInputs::text_input(
+                            ui,
+                            theme,
+                            TextInputSpec::text("settings.pli_milsymbol_sidc", "20-digit SIDC")
+                                .max_chars(20),
+                            &mut profile.settings.pli_symbol.milsymbol_sidc,
+                        );
+                    }
+                    PliSymbolStyle::PhosphorIcon => {
+                        ui.label(
+                            RichText::new("Phosphor icon")
+                                .size(FS)
+                                .color(theme.text_muted),
+                        );
+                        ui.add_space(S6);
+                        let selected_icon = profile.settings.pli_symbol.phosphor_icon.clone();
+                        ComboBox::from_id_salt("settings_pli_phosphor_icon")
+                            .selected_text(&selected_icon)
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for name in all_phosphor_icons() {
+                                    ui.selectable_value(
+                                        &mut profile.settings.pli_symbol.phosphor_icon,
+                                        (*name).to_owned(),
+                                        *name,
+                                    );
+                                }
+                            });
+                        changed |= profile.settings.pli_symbol.phosphor_icon != selected_icon;
+                    }
+                    PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => {}
+                }
+
+                ui.add_space(S4);
+                ui.label(
                     RichText::new("Tile cache")
                         .size(FS)
                         .strong()
@@ -774,6 +848,7 @@ impl SettingsPanel {
         if changed {
             let callsign = profile.identity.callsign.clone();
             let location_settings = profile.settings.clone();
+            let pli_symbol_changed = location_settings.pli_symbol != previous_pli_symbol;
             let map_camera = profile.map_camera;
             let callsign_group_ids = callsign_saved
                 .then(|| {
@@ -815,6 +890,11 @@ impl SettingsPanel {
             }
             self.apply_location_settings(&location_settings);
 
+            if pli_symbol_changed {
+                self.dispatcher
+                    .dispatch_maintenance(MaintenanceInput::RefreshPliSymbol);
+            }
+
             self.profile_store.save();
             self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
             return (location_settings.tile_cache_limit != previous_tile_cache_limit)
@@ -833,6 +913,17 @@ fn setting_toggle_card(
     value: &mut bool,
 ) -> bool {
     ComponentRows::toggle_card(ui, theme, label, description, value, 58.0, false)
+}
+
+fn all_phosphor_icons() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            let mut names = Icon::names().collect::<Vec<_>>();
+            names.sort_unstable();
+            names
+        })
+        .as_slice()
 }
 
 fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool {

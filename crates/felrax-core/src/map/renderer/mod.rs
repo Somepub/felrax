@@ -17,6 +17,7 @@ use crate::{
         state::MapStateHandle,
     },
     platform::gps::GpsLocation,
+    profile::PliSymbolSettings,
 };
 pub use draft_points::DraftPointRenderer;
 pub use events::{FeatureSource, RenderEvent, RenderResult};
@@ -75,7 +76,7 @@ impl MapRenderer {
         Self {
             layers: LayerRegistry::new(),
             self_marker: SelfMarkerRenderer::new(),
-            pli: PliRenderer::new(),
+            pli: PliRenderer::new(Arc::new(RwLock::new(PliSymbolSettings::default()))),
             registry: FeatureRegistry::new(),
             draft_points: DraftPointRenderer::default(),
             display_scale: None,
@@ -644,6 +645,10 @@ impl RenderReceiver for MapRenderer {
             }
 
             RenderEvent::TickPli => self.tick_pli(map_state),
+
+            RenderEvent::SetPliSymbol(settings) => Ok(RenderResult {
+                map_changed: self.pli.set_symbol_settings(settings),
+            }),
 
             RenderEvent::SetDraftPoints {
                 points,
