@@ -7,8 +7,8 @@ mod maintenance;
 mod map_interaction;
 mod map_render;
 mod map_widgets;
-mod panels;
 mod panel_host;
+mod panels;
 mod platform;
 pub use platform::keyboard::{
     KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,

@@ -443,10 +443,7 @@ mod tests {
             MemberStatus::Revoked
         );
         assert_eq!(group.audit_log.len(), 1);
-        assert_eq!(
-            group.audit_log[0].action,
-            GroupAuditAction::MemberRemoved
-        );
+        assert_eq!(group.audit_log[0].action, GroupAuditAction::MemberRemoved);
     }
 
     #[test]
@@ -485,7 +482,10 @@ mod tests {
         group
             .remove_member(admin.device_id(), member.device_id())
             .unwrap();
-        assert_eq!(group.members[member.device_id()].status, MemberStatus::Revoked);
+        assert_eq!(
+            group.members[member.device_id()].status,
+            MemberStatus::Revoked
+        );
         assert_eq!(
             group
                 .set_member_role(admin.device_id(), member.device_id(), MemberRole::Admin)

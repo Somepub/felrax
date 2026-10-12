@@ -637,6 +637,7 @@ fn collect_route_samples(
                     speed_mps: location.speed_mps,
                     provider: None,
                     elapsed_realtime_ns: None,
+                    symbol: None,
                 },
                 source,
             ));

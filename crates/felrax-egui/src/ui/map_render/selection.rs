@@ -7,6 +7,7 @@ use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
+    profile::PliSymbolStyle,
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
 #[cfg(feature = "milgraphics")]
@@ -89,14 +90,72 @@ impl FelraxUi {
                     if let Some(pos) = &pli.pos
                         && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
                     {
-                        let size = MapSymbolSize::PliMarker.points() * marker_outline_scale;
-                        let points = (0..6)
-                            .map(|index| {
-                                let angle = index as f32 * std::f32::consts::TAU / 6.0;
-                                center + vec2(angle.cos(), angle.sin()) * size
-                            })
-                            .collect::<Vec<_>>();
-                        paint_selected_marker_polygon(ui, &points, theme);
+                        let style =
+                            felrax_core::felrax_message::PliSymbolKind::try_from(pli.symbol_style)
+                                .map(PliSymbolStyle::from)
+                                .unwrap_or_default();
+                        match style {
+                            PliSymbolStyle::Hexagon => {
+                                let size = MapSymbolSize::PliHexagon.points() * marker_outline_scale;
+                                let points = (0..6)
+                                    .map(|index| {
+                                        let angle = index as f32 * std::f32::consts::TAU / 6.0;
+                                        center + vec2(angle.cos(), angle.sin()) * size
+                                    })
+                                    .collect::<Vec<_>>();
+                                paint_selected_marker_polygon(ui, &points, theme);
+                            }
+                            PliSymbolStyle::Dot => {
+                                let radius = MapSymbolSize::PliDot.points() * marker_outline_scale;
+                                ui.painter().circle_stroke(
+                                    center,
+                                    radius,
+                                    Stroke::new(
+                                        MAP_POINT_SELECTION_HALO_W,
+                                        theme.map.selection_halo,
+                                    ),
+                                );
+                                ui.painter().circle_stroke(
+                                    center,
+                                    radius,
+                                    Stroke::new(MAP_POINT_SELECTION_STROKE_W, accent),
+                                );
+                            }
+                            PliSymbolStyle::Milsymbol => {
+                                let dpi = map.view().dpi_scale_factor().max(1.0);
+                                let symbol = MilSymbol::with_options(
+                                    pli.symbol_sidc.as_deref().unwrap_or_default(),
+                                    MilSymbolOptions {
+                                        size: MapSymbolSize::PliMilSymbol.physical_pixels(&map)
+                                            as f64,
+                                        ..Default::default()
+                                    },
+                                );
+                                let size = vec2(
+                                    symbol.width().ceil() as f32 / dpi,
+                                    symbol.height().ceil() as f32 / dpi,
+                                );
+                                let (anchor_x, anchor_y) = symbol.anchor();
+                                let anchor = vec2(
+                                    anchor_x as f32 / symbol.width().max(1.0) as f32,
+                                    anchor_y as f32 / symbol.height().max(1.0) as f32,
+                                );
+                                paint_selected_frame(
+                                    ui,
+                                    Rect::from_min_size(center - anchor * size, size),
+                                    theme,
+                                );
+                            }
+                            PliSymbolStyle::PhosphorIcon => {
+                                let size = MapSymbolSize::FeaturePhosphorIcon.points()
+                                    * marker_outline_scale;
+                                paint_selected_frame(
+                                    ui,
+                                    Rect::from_center_size(center, vec2(size, size)),
+                                    theme,
+                                );
+                            }
+                        }
                     }
                 }
                 MapObjectPayload::Feature(feature) => match feature.geom.as_ref() {

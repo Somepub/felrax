@@ -62,6 +62,17 @@ impl MapController {
                     ui_changed: render.map_changed,
                 })
             }
+            MaintenanceInput::PublishPliAppearance => {
+                let gps = self.map_state.read().current_gps.read().clone();
+                if let Some(gps) = gps {
+                    self.last_pli_location = None;
+                    self.queue_pli(&gps);
+                }
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
         }
     }
 }

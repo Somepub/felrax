@@ -5,17 +5,19 @@ mod sections;
 
 use crate::ui::{
     components::{
-        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, ComponentRows,
-        PanelShell, TextInputSpec, UiIcon, UiTheme,
+        ChoiceChip, ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout,
+        ComponentRows, ComponentSelection, MilSymbolBuilder, PanelShell, TextInputSpec, UiIcon,
+        UiTheme, paint_named_phosphor_icon,
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
 };
 use controls::*;
 use eframe::egui::{
-    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
+use egui_phosphor_icons::Icon;
 use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
 use felrax_core::map::{MaintenanceInput, MapStateHandle};
 use felrax_core::platform::gps::{
@@ -25,10 +27,10 @@ use felrax_core::platform::gps::{
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
     CoordinateFormat, LocationMode, LocationPowerMode, ManualIntervalUnit, NativeLocationPlatform,
-    ProfileStoreHandle, ReportingRate, TileCacheLimit,
+    PliSymbolStyle, ProfileStoreHandle, ReportingRate, TileCacheLimit,
 };
 use felrax_core::time::format_device_last_report;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const SECTION_DEVICE: u8 = 1 << 0;
 const SECTION_LOCATION: u8 = 1 << 1;
@@ -59,6 +61,8 @@ pub struct SettingsPanel {
     pending_server_replay_cache_enabled: Option<bool>,
     open_sections: u8,
     callsign_draft: Option<String>,
+    pli_icon_search: String,
+    pli_settings_open: bool,
 }
 
 impl SettingsPanel {
@@ -88,6 +92,8 @@ impl SettingsPanel {
             pending_server_replay_cache_enabled: None,
             open_sections,
             callsign_draft: None,
+            pli_icon_search: String::new(),
+            pli_settings_open: true,
         }
     }
 
