@@ -7,7 +7,7 @@ description = "Network plugin integration for the Felrax SDK"
 
 [dependencies]
 anyhow = { workspace = true }
-felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta6" }
+felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta7" }
 log = { workspace = true }
 tokio = { version = "1.49.0", features = ["sync", "time"] }
 uuid = { workspace = true, features = ["js"] }
