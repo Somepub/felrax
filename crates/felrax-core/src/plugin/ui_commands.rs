@@ -114,20 +114,26 @@ impl PluginHost {
                 "callsign must contain 1 to 64 bytes",
             ));
         }
-        let (location_source_changed, callsign_changed) = self.profile_store.edit(|profile| {
-            let changed = profile.settings.location_mode != settings.location_mode;
-            let callsign_changed = profile.identity.callsign != callsign;
-            profile.identity.callsign = callsign.to_owned();
-            profile.settings = settings.clone();
-            profile.map_camera = map_camera;
-            (changed, callsign_changed)
-        });
+        let (location_source_changed, callsign_changed, pli_symbol_changed) =
+            self.profile_store.edit(|profile| {
+                let changed = profile.settings.location_mode != settings.location_mode;
+                let callsign_changed = profile.identity.callsign != callsign;
+                let pli_symbol_changed = profile.settings.pli_symbol != settings.pli_symbol;
+                profile.identity.callsign = callsign.to_owned();
+                profile.settings = settings.clone();
+                profile.map_camera = map_camera;
+                (changed, callsign_changed, pli_symbol_changed)
+            });
         if location_source_changed {
             let map_state = self.map_state.read();
             *map_state.current_gps.write() = None;
             map_state.set_current_gps_cached(false);
             *map_state.location_status.write() =
                 searching_status_for(settings.location_mode, settings.native_location_platform);
+        }
+        if pli_symbol_changed {
+            self.dispatcher
+                .dispatch_maintenance(crate::map::MaintenanceInput::RefreshPliSymbol);
         }
         if let Some(platform) = try_get_platform_context()
             && let Some(gps) = &platform.gps

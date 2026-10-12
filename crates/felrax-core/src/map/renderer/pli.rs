@@ -7,6 +7,7 @@ use crate::map::{
         symbols::pli_point::PliArrowSymbol,
     },
 };
+use crate::profile::PliSymbolSettings;
 use egui::ahash::{HashMap, HashMapExt as _};
 use galileo::{
     Map as GalileoMap,
@@ -16,6 +17,8 @@ use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geometry::Geom,
 };
+use parking_lot::RwLock;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
@@ -39,16 +42,18 @@ pub struct PliRenderer {
     layer: Option<PliLayer>,
     features: HashMap<String, FeatureId>,
     playback_positions: HashMap<String, Geom<Point2>>,
+    symbol_settings: Arc<RwLock<PliSymbolSettings>>,
 }
 
 const MIN_VISIBLE_MOVEMENT_PX: f64 = 0.5;
 
 impl PliRenderer {
-    pub fn new() -> Self {
+    pub fn new(symbol_settings: Arc<RwLock<PliSymbolSettings>>) -> Self {
         Self {
             layer: None,
             features: HashMap::new(),
             playback_positions: HashMap::new(),
+            symbol_settings,
         }
     }
 
@@ -61,13 +66,37 @@ impl PliRenderer {
         let chat_size_px = MapSymbolSize::PliChatBadge.physical_pixels(map);
         let label_size_px = MapSymbolSize::PliLabel.physical_pixels(map);
         let label_outline_px = MapSymbolSize::PliLabelOutline.physical_pixels(map);
-        let symbol = PliArrowSymbol::new(size_px, chat_size_px, label_size_px, label_outline_px);
+        let symbol = PliArrowSymbol::new(
+            size_px,
+            chat_size_px,
+            label_size_px,
+            label_outline_px,
+            self.symbol_settings.clone(),
+        );
 
         let layer = layers.ensure_pli_layer(map, symbol);
 
         self.layer = Some(layer);
 
         true
+    }
+
+    pub fn set_symbol_settings(&mut self, settings: PliSymbolSettings) -> bool {
+        {
+            let mut current = self.symbol_settings.write();
+            if *current == settings {
+                return false;
+            }
+            *current = settings;
+        }
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let layer = layer.write();
+        for id in self.features.values().copied() {
+            layer.update_feature(id);
+        }
+        !self.features.is_empty()
     }
 
     pub fn upsert_location(

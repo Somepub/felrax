@@ -62,6 +62,18 @@ impl MapController {
                     ui_changed: render.map_changed,
                 })
             }
+            MaintenanceInput::RefreshPliSymbol => {
+                let settings = self.profile.read().settings.pli_symbol.clone();
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::SetPliSymbol(settings),
+                )?;
+                Ok(ControllerResult {
+                    map_changed: render.map_changed,
+                    ui_changed: render.map_changed,
+                })
+            }
         }
     }
 }

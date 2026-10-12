@@ -18,6 +18,12 @@ impl MapController {
         self.renderer
             .write()
             .render(map, &self.map_state, RenderEvent::InitLayers)?;
+        let pli_symbol = self.profile.read().settings.pli_symbol.clone();
+        self.renderer.write().render(
+            map,
+            &self.map_state,
+            RenderEvent::SetPliSymbol(pli_symbol),
+        )?;
 
         if let Some(location) = self.last_known_location.location() {
             let state = self.map_state.read();
