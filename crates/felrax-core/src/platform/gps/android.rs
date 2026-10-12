@@ -229,7 +229,9 @@ impl AndroidGpsManager {
                 return false;
             }
         }
-        let accepted = self.dispatcher.dispatch(DispatcherEvent::Gps(location.clone()));
+        let accepted = self
+            .dispatcher
+            .dispatch(DispatcherEvent::Gps(location.clone()));
         if accepted {
             *self.last_location.lock() = Some(location);
         }
@@ -271,8 +273,9 @@ fn plausible_successor(previous: &GpsLocation, current: &GpsLocation) -> bool {
         (Some(previous), Some(current)) if current >= previous => {
             (current - previous) as f64 / 1_000_000_000.0
         }
-        _ if current.timestamp >= previous.timestamp =>
-            (current.timestamp - previous.timestamp) as f64,
+        _ if current.timestamp >= previous.timestamp => {
+            (current.timestamp - previous.timestamp) as f64
+        }
         _ => return true,
     };
     if elapsed_seconds >= 120.0 {
@@ -294,8 +297,7 @@ fn distance_meters(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
     let lat2 = b_lat.to_radians();
     let dlat = lat2 - lat1;
     let dlon = (b_lon - a_lon).to_radians();
-    let h = (dlat / 2.0).sin().powi(2)
-        + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
+    let h = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
     6_371_000.0 * (2.0 * h.sqrt().atan2((1.0 - h).sqrt()))
 }
 

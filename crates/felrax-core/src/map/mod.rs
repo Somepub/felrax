@@ -37,7 +37,7 @@ pub use pli::{PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness, PliLoca
 pub use query::{FeatureHit, FeatureQuery};
 pub use renderer::{
     MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
-    rasterize_symbol_svg,
+    rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
 };
 pub use route::{
     RouteHistoryStore, RoutePoint, RoutePointSource, RoutePointStatus, RouteState,

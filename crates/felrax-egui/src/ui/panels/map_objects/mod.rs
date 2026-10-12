@@ -23,7 +23,7 @@ use felrax_core::{
     felrax_message::{MilSymbol as FeatureMilSymbol, feature::Geom},
     map::{
         MapFocusViewport, MapObjectInfo, MapObjectLayer, MapObjectPayload, focus_map_object,
-        rasterize_symbol_rgba,
+        rasterize_symbol_rgba, rasterize_symbol_rgba_with_outline,
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
     time::format_device_last_report,
@@ -33,7 +33,7 @@ use galileo_egui::EguiMapState;
 use galileo_types::cartesian::CartesianPoint2d as _;
 use layers::*;
 use preview::paint_layer_text;
-pub(crate) use preview::{milsymbol_texture, paint_object_preview};
+pub(crate) use preview::{milsymbol_texture, paint_object_preview, paint_pli_symbol_preview};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,

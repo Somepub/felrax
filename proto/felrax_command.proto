@@ -128,15 +128,22 @@ message UpdatePli {
 }
 
 message PliUpdate {
+  reserved 10;
+
   sint32 latitude_e7 = 1;
   sint32 longitude_e7 = 2;
   uint64 ts = 3;
   string callsign = 4;
   optional double accuracy_m = 5;
   optional double speed_mps = 6;
+  PliSymbolKind symbol_style = 7;
+  optional string symbol_sidc = 8;
+  optional string symbol_icon = 9;
 }
 
 message Pli {
+  reserved 12;
+
   string uid = 1;
   string callsign = 2;
   Point pos = 3;
@@ -145,6 +152,16 @@ message Pli {
   optional double speed_mps = 6;
   string provider = 7;
   uint64 elapsed_realtime_ns = 8;
+  PliSymbolKind symbol_style = 9;
+  optional string symbol_sidc = 10;
+  optional string symbol_icon = 11;
+}
+
+enum PliSymbolKind {
+  PLI_SYMBOL_KIND_HEXAGON = 0;
+  PLI_SYMBOL_KIND_MILSYMBOL = 1;
+  PLI_SYMBOL_KIND_DOT = 2;
+  PLI_SYMBOL_KIND_PHOSPHOR_ICON = 3;
 }
 
 message MilSymbol {

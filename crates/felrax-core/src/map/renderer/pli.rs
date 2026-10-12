@@ -1,3 +1,4 @@
+use crate::map::pli::PliSymbolAppearance;
 use crate::map::{
     MapSymbolSize,
     pli::{PliLocationUpdate, PliRecord, display_callsign},
@@ -7,7 +8,8 @@ use crate::map::{
         symbols::pli_point::PliArrowSymbol,
     },
 };
-use crate::profile::PliSymbolSettings;
+use crate::milsymbol::{MilSymbol, MilSymbolOptions};
+use crate::profile::PliSymbolStyle;
 use egui::ahash::{HashMap, HashMapExt as _};
 use galileo::{
     Map as GalileoMap,
@@ -17,9 +19,6 @@ use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geometry::Geom,
 };
-use parking_lot::RwLock;
-use std::sync::Arc;
-
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
     pub uid: String,
@@ -28,6 +27,7 @@ pub struct PliRenderFeature {
     pub stale: bool,
     pub ts: u64,
     pub has_unread: bool,
+    pub symbol: Option<PliSymbolAppearance>,
 }
 
 impl Feature for PliRenderFeature {
@@ -42,18 +42,16 @@ pub struct PliRenderer {
     layer: Option<PliLayer>,
     features: HashMap<String, FeatureId>,
     playback_positions: HashMap<String, Geom<Point2>>,
-    symbol_settings: Arc<RwLock<PliSymbolSettings>>,
 }
 
 const MIN_VISIBLE_MOVEMENT_PX: f64 = 0.5;
 
 impl PliRenderer {
-    pub fn new(symbol_settings: Arc<RwLock<PliSymbolSettings>>) -> Self {
+    pub fn new() -> Self {
         Self {
             layer: None,
             features: HashMap::new(),
             playback_positions: HashMap::new(),
-            symbol_settings,
         }
     }
 
@@ -62,18 +60,7 @@ impl PliRenderer {
             return false;
         }
 
-        let size_px = MapSymbolSize::PliMarker.physical_pixels(map);
-        let chat_size_px = MapSymbolSize::PliChatBadge.physical_pixels(map);
-        let label_size_px = MapSymbolSize::PliLabel.physical_pixels(map);
-        let label_outline_px = MapSymbolSize::PliLabelOutline.physical_pixels(map);
-        let symbol = PliArrowSymbol::new(
-            size_px,
-            chat_size_px,
-            label_size_px,
-            label_outline_px,
-            self.symbol_settings.clone(),
-        );
-
+        let symbol = Self::symbol_for_map(map);
         let layer = layers.ensure_pli_layer(map, symbol);
 
         self.layer = Some(layer);
@@ -81,22 +68,34 @@ impl PliRenderer {
         true
     }
 
-    pub fn set_symbol_settings(&mut self, settings: PliSymbolSettings) -> bool {
-        {
-            let mut current = self.symbol_settings.write();
-            if *current == settings {
-                return false;
-            }
-            *current = settings;
-        }
+    pub fn refresh_display_scale(&mut self, map: &GalileoMap) -> bool {
         let Some(layer) = &self.layer else {
             return false;
         };
-        let layer = layer.write();
-        for id in self.features.values().copied() {
-            layer.update_feature(id);
-        }
-        !self.features.is_empty()
+
+        layer.write().set_symbol(Self::symbol_for_map(map));
+        true
+    }
+
+    fn symbol_for_map(map: &GalileoMap) -> PliArrowSymbol {
+        let size_px = MapSymbolSize::PliHexagon.physical_pixels(map);
+        let dot_size_px = MapSymbolSize::PliDot.physical_pixels(map);
+        let milsymbol_size_px = MapSymbolSize::PliMilSymbol.physical_pixels(map);
+        let milsymbol_raster_scale = MapSymbolSize::PliMilSymbol.raster_scale(map);
+        let icon_size_px = MapSymbolSize::FeaturePhosphorIcon.physical_pixels(map);
+        let chat_size_px = MapSymbolSize::PliChatBadge.physical_pixels(map);
+        let label_size_px = MapSymbolSize::PliLabel.physical_pixels(map);
+        let label_outline_px = MapSymbolSize::PliLabelOutline.physical_pixels(map);
+        PliArrowSymbol::new(
+            size_px,
+            dot_size_px,
+            milsymbol_size_px,
+            milsymbol_raster_scale,
+            icon_size_px,
+            chat_size_px,
+            label_size_px,
+            label_outline_px,
+        )
     }
 
     pub fn upsert_location(
@@ -126,7 +125,8 @@ impl PliRenderer {
                     let visual_changed = position_changed
                         || feature.callsign != callsign
                         || feature.stale != record.stale
-                        || feature.has_unread != record.unread;
+                        || feature.has_unread != record.unread
+                        || feature.symbol != update.symbol;
                     if position_changed {
                         feature.geom = geom;
                     }
@@ -134,6 +134,7 @@ impl PliRenderer {
                     feature.stale = record.stale;
                     feature.ts = record.ts;
                     feature.has_unread = record.unread;
+                    feature.symbol.clone_from(&update.symbol);
 
                     if !visual_changed {
                         return false;
@@ -153,6 +154,7 @@ impl PliRenderer {
                     stale: record.stale,
                     ts: record.ts,
                     has_unread: record.unread,
+                    symbol: update.symbol.clone(),
                 });
 
                 layer.update_feature(id);
@@ -301,7 +303,6 @@ impl PliRenderer {
         };
 
         let layer = layer.read();
-        let marker_size = MapSymbolSize::PliMarker.points() as f64;
         let mut closest: Option<(&str, Point2, f64)> = None;
         let mut hits = Vec::new();
 
@@ -317,36 +318,68 @@ impl PliRenderer {
             let Some(screen_anchor) = map.view().map_to_screen(point) else {
                 continue;
             };
-
             let dx = screen_pos.x() - screen_anchor.x();
             let dy = screen_pos.y() - screen_anchor.y();
-            let distance = (dx * dx + dy * dy).sqrt();
-            let marker_polygon = [
-                Point2::new(screen_anchor.x() + marker_size, screen_anchor.y()),
-                Point2::new(
-                    screen_anchor.x() + marker_size * 0.5,
-                    screen_anchor.y() + marker_size * 0.866_025_4,
-                ),
-                Point2::new(
-                    screen_anchor.x() - marker_size * 0.5,
-                    screen_anchor.y() + marker_size * 0.866_025_4,
-                ),
-                Point2::new(screen_anchor.x() - marker_size, screen_anchor.y()),
-                Point2::new(
-                    screen_anchor.x() - marker_size * 0.5,
-                    screen_anchor.y() - marker_size * 0.866_025_4,
-                ),
-                Point2::new(
-                    screen_anchor.x() + marker_size * 0.5,
-                    screen_anchor.y() - marker_size * 0.866_025_4,
-                ),
-            ];
-            let marker_distance = distance_to_screen_polygon(screen_pos, &marker_polygon);
+            let center_distance = (dx * dx + dy * dy).sqrt();
+            let symbol = feature.symbol.as_ref();
+            let style = symbol.map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style);
+            let marker_size = match style {
+                PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.physical_pixels(map),
+                PliSymbolStyle::Dot => MapSymbolSize::PliDot.physical_pixels(map),
+                PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.physical_pixels(map),
+                PliSymbolStyle::PhosphorIcon => {
+                    MapSymbolSize::FeaturePhosphorIcon.physical_pixels(map)
+                }
+            } as f64;
 
-            let label_size = MapSymbolSize::PliLabel.points() as f64;
-            let label_width = feature.callsign.chars().count() as f64 * label_size * 0.68 + 10.0;
+            let marker_distance = match style {
+                PliSymbolStyle::Dot => {
+                    let dx = screen_pos.x() - screen_anchor.x();
+                    let dy = screen_pos.y() - screen_anchor.y();
+                    ((dx * dx + dy * dy).sqrt() - marker_size).max(0.0)
+                }
+                PliSymbolStyle::Hexagon => {
+                    let marker_polygon = hexagon_polygon(screen_anchor, marker_size);
+                    distance_to_screen_polygon(screen_pos, &marker_polygon)
+                }
+                PliSymbolStyle::Milsymbol => {
+                    let milsymbol = symbol.map(|symbol| {
+                        MilSymbol::with_options(
+                            &symbol.milsymbol_sidc,
+                            MilSymbolOptions {
+                                size: marker_size,
+                                ..MilSymbolOptions::default()
+                            },
+                        )
+                    });
+                    milsymbol.map_or(marker_size, |symbol| {
+                        let width = symbol.width().ceil().max(1.0);
+                        let height = symbol.height().ceil().max(1.0);
+                        let (anchor_x, anchor_y) = symbol.anchor();
+                        distance_to_rect(
+                            screen_pos,
+                            screen_anchor.x() - anchor_x,
+                            screen_anchor.y() - anchor_y,
+                            screen_anchor.x() - anchor_x + width,
+                            screen_anchor.y() - anchor_y + height,
+                        )
+                    })
+                }
+                PliSymbolStyle::PhosphorIcon => distance_to_rect(
+                    screen_pos,
+                    screen_anchor.x() - marker_size * 0.5,
+                    screen_anchor.y() - marker_size * 0.5,
+                    screen_anchor.x() + marker_size * 0.5,
+                    screen_anchor.y() + marker_size * 0.5,
+                ),
+            };
+
+            let label_size = MapSymbolSize::PliLabel.physical_pixels(map) as f64;
+            let label_width = feature.callsign.chars().count() as f64 * label_size + 12.0;
             let label_height = label_size * 1.5;
-            let label_offset = marker_size * 2.0 + (marker_size * 0.15).clamp(2.0, 10.0);
+            let label_gap = (label_size * 0.22).clamp(3.0, 8.0);
+            let label_offset =
+                pli_symbol_top_extent(map, feature, marker_size) + label_gap + label_height;
             let label_distance = distance_to_rect(
                 screen_pos,
                 screen_anchor.x() - label_width * 0.5 - 1.0,
@@ -364,9 +397,9 @@ impl PliRenderer {
 
             if closest
                 .as_ref()
-                .is_none_or(|(_, _, closest_distance)| distance < *closest_distance)
+                .is_none_or(|(_, _, closest_distance)| center_distance < *closest_distance)
             {
-                closest = Some((uid, screen_anchor, distance));
+                closest = Some((uid, screen_anchor, center_distance));
             }
         }
 
@@ -415,6 +448,43 @@ fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64)
         0.0
     };
     (dx * dx + dy * dy).sqrt()
+}
+
+fn pli_symbol_top_extent(map: &GalileoMap, feature: &PliRenderFeature, marker_size: f64) -> f64 {
+    match feature
+        .symbol
+        .as_ref()
+        .map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style)
+    {
+        PliSymbolStyle::Hexagon => marker_size * 0.866_025_4,
+        PliSymbolStyle::Dot => marker_size,
+        PliSymbolStyle::PhosphorIcon => marker_size * 0.5,
+        PliSymbolStyle::Milsymbol => feature
+            .symbol
+            .as_ref()
+            .map(|symbol| {
+                let image = MilSymbol::with_options(
+                    &symbol.milsymbol_sidc,
+                    MilSymbolOptions {
+                        size: MapSymbolSize::PliMilSymbol.physical_pixels(map) as f64,
+                        ..MilSymbolOptions::default()
+                    },
+                );
+                image.anchor().1
+            })
+            .unwrap_or(marker_size * 0.5),
+    }
+}
+
+fn hexagon_polygon(center: Point2, radius: f64) -> [Point2; 6] {
+    [
+        Point2::new(center.x() + radius, center.y()),
+        Point2::new(center.x() + radius * 0.5, center.y() + radius * 0.866_025_4),
+        Point2::new(center.x() - radius * 0.5, center.y() + radius * 0.866_025_4),
+        Point2::new(center.x() - radius, center.y()),
+        Point2::new(center.x() - radius * 0.5, center.y() - radius * 0.866_025_4),
+        Point2::new(center.x() + radius * 0.5, center.y() - radius * 0.866_025_4),
+    ]
 }
 
 fn project_location(lat: f64, lon: f64) -> Geom<Point2> {
