@@ -5,8 +5,8 @@ Felrax runtime, egui UI, map renderer, and wgpu state remain inside the
 target-specific `libfelrax_desktop_sdk.so` or `felrax_desktop_sdk.dll`.
 
 Before compiling the consuming application, stage the matching SDK directory
-and set `FELRAX_DESKTOP_SDK_DIR` to either the target's `full` directory or the
-asset root containing `<target>/full`. For example:
+and set `FELRAX_DESKTOP_SDK_DIR` to either the target directory or the asset
+root containing `<target>`. For example:
 
 ```bash
 export FELRAX_DESKTOP_SDK_DIR="$PWD/assets/common/felrax/lib"
@@ -27,10 +27,9 @@ The SDK library is searched in this order:
 
 1. `FELRAX_DESKTOP_SDK_LIBRARY`
 2. `FELRAX_DESKTOP_SDK_DIR/<target-library>` or
-   `FELRAX_DESKTOP_SDK_DIR/<target>/full/<target-library>`
+   `FELRAX_DESKTOP_SDK_DIR/<target>/<target-library>`
 3. the library staged by Cargo during development
-4. the Tauri resource directory, including the target-specific `full`
-   directory
+4. the Tauri resource directory, including the target-specific directory
 5. the executable directory and its `resources/` directory
 
 For a release build, the consuming application must bundle the matching

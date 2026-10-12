@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, PhysicalSize};
+use tauri::{AppHandle, Manager, PhysicalSize, Window, Wry};
 use tauri_runtime::UserEvent;
 use tauri_runtime::window::CursorIcon;
 use tauri_runtime_wry::tao::event::{
@@ -318,6 +318,7 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
 }
 
 struct EguiWindow {
+    window: Window<Wry>,
     context: egui::Context,
     renderer: Renderer,
     clipboard: Option<arboard::Clipboard>,
@@ -342,6 +343,24 @@ unsafe impl Send for EguiWindow {}
 unsafe impl Sync for EguiWindow {}
 
 impl EguiWindow {
+    fn refresh_pointer_position(&mut self) {
+        if self.pointer_pos.is_some() {
+            return;
+        }
+
+        let Ok(cursor) = self.window.cursor_position() else {
+            return;
+        };
+        let Ok(origin) = self.window.outer_position() else {
+            return;
+        };
+        let scale_factor = f64::from(self.scale_factor.max(1.0));
+        self.pointer_pos = Some(egui::Pos2::new(
+            ((cursor.x - f64::from(origin.x)) / scale_factor) as f32,
+            ((cursor.y - f64::from(origin.y)) / scale_factor) as f32,
+        ));
+    }
+
     fn handle_event(&mut self, event: &TaoWindowEvent) -> bool {
         match event {
             TaoWindowEvent::CursorMoved { position, .. } => {
@@ -375,6 +394,7 @@ impl EguiWindow {
                 true
             }
             TaoWindowEvent::MouseInput { state, button, .. } => {
+                self.refresh_pointer_position();
                 if self
                     .pointer_pos
                     .is_some_and(|position| position.y < self.pointer_passthrough_top)
@@ -402,7 +422,6 @@ impl EguiWindow {
                 true
             }
             TaoWindowEvent::CursorLeft { .. } => {
-                self.pointer_pos = None;
                 self.egui_input.events.push(egui::Event::PointerGone);
                 true
             }
@@ -962,6 +981,7 @@ impl AppHandleExt for AppHandle {
         managed_windows.insert(
             label.to_string(),
             EguiWindow {
+                window,
                 context,
                 renderer,
                 clipboard: arboard::Clipboard::new().ok(),
