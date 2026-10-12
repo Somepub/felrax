@@ -114,7 +114,7 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             }
         }
 
-        {
+        if !feature.hide_callsign {
             let label_gap = (self.label_size_px * 0.22).clamp(3.0, 8.0);
             if let Some(label) = self.label_image(&feature.callsign) {
                 let label_offset_y = self.symbol_top_extent(style, symbol, feature.stale)

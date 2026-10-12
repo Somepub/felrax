@@ -193,6 +193,11 @@ impl MapRenderer {
         };
 
         let mut changed = self.pli.refresh_display_scale(map);
+        if let Some(gps) = map_state.read().current_gps.read().clone() {
+            changed |= self
+                .pli
+                .update_self_marker_overlap(map, gps.latitude, gps.longitude);
+        }
         for feature in milsymbols.iter().cloned() {
             changed |= self
                 .render_feature(map, feature, FeatureSource::Remote)?
@@ -240,15 +245,18 @@ impl MapRenderer {
             gps.longitude
         );
 
-        let changed = self.self_marker.update_position(
+        let marker_changed = self.self_marker.update_position(
             map,
             gps.latitude,
             gps.longitude,
             gps.heading_deg.map(f64::to_radians),
         );
+        let labels_changed = self
+            .pli
+            .update_self_marker_overlap(map, gps.latitude, gps.longitude);
 
         Ok(RenderResult {
-            map_changed: changed,
+            map_changed: marker_changed || labels_changed,
         })
     }
 
@@ -295,7 +303,12 @@ impl MapRenderer {
 
         overlay.read().record_route(&update);
 
-        let changed = self.pli.upsert_location(map, &update, &record);
+        let mut changed = self.pli.upsert_location(map, &update, &record);
+        if let Some(gps) = overlay.read().current_gps.read().clone() {
+            changed |= self
+                .pli
+                .update_self_marker_overlap(map, gps.latitude, gps.longitude);
+        }
 
         Ok(RenderResult {
             map_changed: changed,

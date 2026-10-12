@@ -24,6 +24,7 @@ pub struct PliRenderFeature {
     pub uid: String,
     pub callsign: String,
     pub geom: Geom<Point2>,
+    pub hide_callsign: bool,
     pub stale: bool,
     pub ts: u64,
     pub has_unread: bool,
@@ -151,6 +152,7 @@ impl PliRenderer {
                     uid: record.uid.clone(),
                     callsign,
                     geom,
+                    hide_callsign: false,
                     stale: record.stale,
                     ts: record.ts,
                     has_unread: record.unread,
@@ -165,6 +167,89 @@ impl PliRenderer {
         }
 
         true
+    }
+
+    pub fn update_self_marker_overlap(
+        &mut self,
+        map: &GalileoMap,
+        latitude: f64,
+        longitude: f64,
+    ) -> bool {
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(self_position) = map
+            .view()
+            .map_to_screen(crate::map::lat_lon_to_web_mercator(latitude, longitude))
+        else {
+            return false;
+        };
+        let marker_radius = MapSymbolSize::GpsMarker.physical_pixels(map) as f64 * 1.5;
+        let release_margin = 8.0_f64;
+        let label_size = MapSymbolSize::PliLabel.physical_pixels(map) as f64;
+        let label_height = label_size * 1.5;
+        let label_gap = (label_size * 0.22).clamp(3.0, 8.0);
+        let mut layer = layer.write();
+
+        let updates = self
+            .features
+            .values()
+            .filter_map(|id| {
+                let feature = layer.features().get(*id)?;
+                if feature.callsign.is_empty() {
+                    return Some((*id, false));
+                }
+                let Geom::Point(point) = feature.geom else {
+                    return Some((*id, false));
+                };
+                let Some(anchor) = map.view().map_to_screen(point) else {
+                    return Some((*id, false));
+                };
+                let marker_size = match feature
+                    .symbol
+                    .as_ref()
+                    .map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style)
+                {
+                    PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.physical_pixels(map),
+                    PliSymbolStyle::Dot => MapSymbolSize::PliDot.physical_pixels(map),
+                    PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.physical_pixels(map),
+                    PliSymbolStyle::PhosphorIcon => {
+                        MapSymbolSize::FeaturePhosphorIcon.physical_pixels(map)
+                    }
+                } as f64;
+                let top_extent = pli_symbol_top_extent(map, feature, marker_size);
+                let label_width = feature.callsign.chars().count() as f64 * label_size + 12.0;
+                let label_offset = top_extent + label_gap + label_height;
+                let label_distance = distance_to_rect(
+                    self_position,
+                    anchor.x() - label_width * 0.5 - 1.0,
+                    anchor.y() - label_offset - 1.0,
+                    anchor.x() + label_width * 0.5 + 1.0,
+                    anchor.y() - label_offset + label_height + 1.0,
+                );
+                let threshold = marker_radius
+                    + if feature.hide_callsign {
+                        release_margin
+                    } else {
+                        0.0
+                    };
+                Some((*id, label_distance <= threshold))
+            })
+            .collect::<Vec<_>>();
+
+        let mut changed = false;
+        for (id, hide_callsign) in updates {
+            let Some(feature) = layer.features_mut().get_mut(id) else {
+                continue;
+            };
+            if feature.hide_callsign == hide_callsign {
+                continue;
+            }
+            feature.hide_callsign = hide_callsign;
+            layer.update_feature(id);
+            changed = true;
+        }
+        changed
     }
 
     pub fn set_unread(&mut self, uid: &str, unread: bool) -> bool {
