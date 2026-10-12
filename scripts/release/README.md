@@ -11,7 +11,7 @@ felrax build desktop --release
 ```
 
 Android artifacts are written to `android/build/repository`. Desktop artifacts
-are staged under `target/felrax-dist/desktop/<target>/full`.
+are staged under `target/felrax-dist/desktop/<target>`.
 
 Create the combined release bundle with:
 

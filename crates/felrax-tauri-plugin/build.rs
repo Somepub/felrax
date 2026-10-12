@@ -118,17 +118,36 @@ fn link_library_name(target: &str) -> &'static str {
 
 fn sdk_directory(target: &str) -> PathBuf {
     if let Some(path) = env::var_os("FELRAX_DESKTOP_SDK_DIR") {
-        let path = PathBuf::from(path);
-        if path.join("VERSION").is_file() {
-            return path;
+        let configured = PathBuf::from(path);
+        let mut candidates = vec![configured.clone()];
+        if configured.is_relative() {
+            if let Ok(current_dir) = env::current_dir() {
+                candidates.extend(
+                    current_dir
+                        .ancestors()
+                        .map(|ancestor| ancestor.join(&configured)),
+                );
+            }
+            if let Some(out_dir) = env::var_os("OUT_DIR") {
+                candidates.extend(
+                    PathBuf::from(out_dir)
+                        .ancestors()
+                        .map(|ancestor| ancestor.join(&configured)),
+                );
+            }
         }
-        let nested = path.join(target).join("full");
-        if nested.join("VERSION").is_file() {
-            return nested;
+        for candidate in candidates {
+            if candidate.join("VERSION").is_file() {
+                return candidate;
+            }
+            let target_directory = candidate.join(target);
+            if target_directory.join("VERSION").is_file() {
+                return target_directory;
+            }
         }
         panic!(
             "FELRAX_DESKTOP_SDK_DIR is not a prepared SDK directory: {}",
-            path.display()
+            configured.display()
         );
     }
 
@@ -137,14 +156,12 @@ fn sdk_directory(target: &str) -> PathBuf {
     let mut candidates = vec![
         manifest_dir
             .join("../../target/felrax-dist/desktop")
-            .join(target)
-            .join("full"),
+            .join(target),
         manifest_dir
             .join("../../target")
             .join(version)
             .join("desktop")
-            .join(target)
-            .join("full"),
+            .join(target),
     ];
 
     let mut roots = vec![manifest_dir];
@@ -154,7 +171,7 @@ fn sdk_directory(target: &str) -> PathBuf {
     for root in roots {
         for ancestor in root.ancestors() {
             let asset_root = ancestor.join("assets/common/felrax/lib");
-            candidates.push(asset_root.join(target).join("full"));
+            candidates.push(asset_root.join(target));
             candidates.push(asset_root.join(target));
             candidates.push(asset_root);
         }

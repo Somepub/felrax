@@ -82,7 +82,7 @@ jobs:
         run: cargo test --locked --package felrax-network-engine --package felrax-network-plugin
 
   build-sdk:
-    name: Build Android, Linux and Windows plugin/full SDKs
+    name: Build Android, Linux and Windows SDKs
     if: github.event_name != 'pull_request' && inputs.reuse_build_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -336,7 +336,7 @@ jobs:
             target/debug
           df -h /
 
-      - name: Build Linux desktop full SDK
+      - name: Build Linux desktop SDK
         run: >-
           target/release/felrax build desktop --release
           --target x86_64-unknown-linux-gnu
@@ -347,7 +347,7 @@ jobs:
           rm -rf target/x86_64-unknown-linux-gnu
           df -h /
 
-      - name: Build Windows desktop full SDK
+      - name: Build Windows desktop SDK
         env:
           CFLAGS: -DHAVE_BUILTIN_CTZL=1
         run: >-
