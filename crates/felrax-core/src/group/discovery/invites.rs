@@ -1,3 +1,4 @@
+use super::presence::publish_packet;
 use super::*;
 
 pub fn publish_invite_decision(
@@ -26,54 +27,53 @@ pub fn publish_invite_decision(
         signing_public_key: identity.signing_public_key().to_vec(),
         signature: Vec::new(),
     };
-    sign_invite_decision(identity, &mut decision);
+    decision.sign(identity);
     publish_packet(discovery_packet::Body::InviteDecision(decision));
 }
 
-pub(super) fn sign_invite_decision(identity: &Identity, decision: &mut InviteDecision) {
-    decision.signing_public_key = identity.signing_public_key().to_vec();
-    decision.signature.clear();
-    decision.signature = identity.sign_bytes(&decision.encode_to_vec()).to_vec();
-}
-
-pub fn verify_invite_decision(decision: &InviteDecision, now: u64) -> bool {
-    if decision.invite_id.len() != 16
-        || decision.group_id.len() != group::GROUP_ID_LEN
-        || decision.decided_at > now.saturating_add(30)
-        || decision.expires_at < now
-        || decision.expires_at
-            > decision
-                .decided_at
-                .saturating_add(INVITE_DECISION_TTL_SECONDS)
-    {
-        return false;
+impl InviteDecision {
+    pub fn sign(&mut self, identity: &Identity) {
+        self.signing_public_key = identity.signing_public_key().to_vec();
+        self.signature.clear();
+        self.signature = identity.sign_bytes(&self.encode_to_vec()).to_vec();
     }
-    let Ok(key): Result<[u8; 32], _> = decision.signing_public_key.as_slice().try_into() else {
-        return false;
-    };
-    let Ok(verifying) = VerifyingKey::from_bytes(&key) else {
-        return false;
-    };
-    let Ok(signature): Result<[u8; 64], _> = decision.signature.as_slice().try_into() else {
-        return false;
-    };
-    let mut unsigned = decision.clone();
-    unsigned.signature.clear();
-    verifying
-        .verify(
-            &unsigned.encode_to_vec(),
-            &Signature::from_bytes(&signature),
-        )
-        .is_ok()
-}
 
-pub fn invite_decision_id(decision: &InviteDecision) -> Option<String> {
-    uuid_string(&decision.invite_id)
-}
+    pub fn verify(&self, now: u64) -> bool {
+        if self.invite_id.len() != 16
+            || self.group_id.len() != group::GROUP_ID_LEN
+            || self.decided_at > now.saturating_add(30)
+            || self.expires_at < now
+            || self.expires_at > self.decided_at.saturating_add(INVITE_DECISION_TTL_SECONDS)
+        {
+            return false;
+        }
+        let Ok(key): Result<[u8; 32], _> = self.signing_public_key.as_slice().try_into() else {
+            return false;
+        };
+        let Ok(verifying) = VerifyingKey::from_bytes(&key) else {
+            return false;
+        };
+        let Ok(signature): Result<[u8; 64], _> = self.signature.as_slice().try_into() else {
+            return false;
+        };
+        let mut unsigned = self.clone();
+        unsigned.signature.clear();
+        verifying
+            .verify(
+                &unsigned.encode_to_vec(),
+                &Signature::from_bytes(&signature),
+            )
+            .is_ok()
+    }
 
-pub fn invite_decision_device_id(decision: &InviteDecision) -> Option<String> {
-    let key: [u8; 32] = decision.signing_public_key.as_slice().try_into().ok()?;
-    Some(uid_for_public_key(&key))
+    pub fn invite_id(&self) -> Option<String> {
+        uuid_string(&self.invite_id)
+    }
+
+    pub fn sender_device_id(&self) -> Option<String> {
+        let key: [u8; 32] = self.signing_public_key.as_slice().try_into().ok()?;
+        Some(uid_for_public_key(&key))
+    }
 }
 
 pub fn complete_outbound_invite(invite_id: &str) {
@@ -298,6 +298,20 @@ pub fn begin_static_invite(
         };
         group.add_or_update_member(member);
         group.record_member_invited(identity.device_id(), &device.device_id);
+        let members = [
+            group.owner_device_id.as_str(),
+            identity.device_id(),
+            device.device_id.as_str(),
+        ]
+        .into_iter()
+        .filter_map(|device_id| {
+            group
+                .members
+                .get(device_id)
+                .cloned()
+                .map(|member| (device_id.to_owned(), member))
+        })
+        .collect();
         let mut request = NearbyInviteRequest {
             request_id: invite_id.clone(),
             invite_id,
@@ -306,7 +320,7 @@ pub fn begin_static_invite(
             welcome: Vec::new(),
             group_name: group.name.clone(),
             owner_device_id: group.owner_device_id.clone(),
-            members: group.members.clone(),
+            members,
             sender_device_id: String::new(),
             sender_signing_public_key: [0; 32],
             target_signing_public_key: device.signing_public_key,
@@ -314,7 +328,7 @@ pub fn begin_static_invite(
             protocol: group.protocol,
             static_key_packages: package.into_iter().map(Into::into).collect(),
             roster_sync: false,
-            audit_log: group.audit_log.clone(),
+            audit_log: Vec::new(),
             signature: Vec::new(),
         };
         request.sign(&identity);
@@ -335,6 +349,17 @@ pub fn publish_group_roster(
     group_id: GroupId,
     now: u64,
 ) -> anyhow::Result<()> {
+    publish_group_roster_to_targets(profile_store, group_id, now, |member| {
+        member.status == MemberStatus::Active
+    })
+}
+
+fn publish_group_roster_to_targets(
+    profile_store: &ProfileStoreHandle,
+    group_id: GroupId,
+    now: u64,
+    include_target: impl Fn(&GroupMember) -> bool,
+) -> anyhow::Result<()> {
     let profile = profile_store.profile();
     let profile = profile.read();
     let identity = profile.identity.clone();
@@ -348,12 +373,15 @@ pub fn publish_group_roster(
     let targets = group
         .members
         .values()
-        .filter(|member| {
-            member.status != MemberStatus::Pending && member.device_id != identity.device_id()
-        })
+        .filter(|member| include_target(member) && member.device_id != identity.device_id())
         .map(|member| member.signing_public_key)
         .collect::<Vec<_>>();
-    let snapshot = group.members.clone();
+    let mut snapshot = group.members.clone();
+    if let Some(local_member) = snapshot.get_mut(identity.device_id())
+        && local_member.status == MemberStatus::Active
+    {
+        local_member.last_seen = Some(now);
+    }
     let group_name = group.name.clone();
     let owner_device_id = group.owner_device_id.clone();
     let protocol = group.protocol;
@@ -560,14 +588,20 @@ pub fn accept_invite(
                 group::display_group_id(group_id),
                 epoch
             );
-            publish_invite_decision(
-                &identity,
-                &request.invite_id,
+            if let Err(error) = crate::felrax_discovery::GroupEvent::member_joined(
+                profile_store,
                 group_id,
-                true,
-                time::now_ts().seconds.max(0) as u64,
-            );
-            publish_group_presence(&identity, group_id, time::now_ts().seconds.max(0) as u64);
+                &request.invite_id,
+            ) {
+                log::warn!("Unable to publish group joined event: {error}");
+            }
+            if let Some(service) = active_service() {
+                service.publish_group_presence(
+                    &identity,
+                    group_id,
+                    time::now_ts().seconds.max(0) as u64,
+                );
+            }
 
             Ok(group_id)
         }

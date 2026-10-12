@@ -775,6 +775,16 @@ impl SettingsPanel {
             let callsign = profile.identity.callsign.clone();
             let location_settings = profile.settings.clone();
             let map_camera = profile.map_camera;
+            let callsign_group_ids = callsign_saved
+                .then(|| {
+                    profile
+                        .groups
+                        .entries
+                        .values()
+                        .map(|group| group.id)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
 
             drop(profile);
 
@@ -788,6 +798,20 @@ impl SettingsPanel {
                 self.open_sections = open_sections;
                 return (location_settings.tile_cache_limit != previous_tile_cache_limit)
                     .then_some(location_settings.tile_cache_limit);
+            }
+            if callsign_saved {
+                let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+                for group_id in callsign_group_ids {
+                    if let Err(error) = felrax_core::group::discovery::publish_group_roster(
+                        &self.profile_store,
+                        group_id,
+                        now,
+                    ) {
+                        log::warn!(
+                            "Unable to publish group roster after callsign change group={group_id}: {error}"
+                        );
+                    }
+                }
             }
             self.apply_location_settings(&location_settings);
 

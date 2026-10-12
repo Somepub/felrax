@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "felrax"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "clap",
@@ -2896,7 +2896,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-android-network-engine"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "felrax-network-engine",
  "felrax-network-plugin",
@@ -2908,7 +2908,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-core"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "aes-gcm",
  "android-activity",
@@ -2977,7 +2977,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-desktop"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "ctrlc",
  "dioxus-devtools",
@@ -2997,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-desktop-network-plugin"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3016,13 +3016,16 @@ dependencies = [
 
 [[package]]
 name = "felrax-desktop-sdk"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
+ "ecolor",
  "eframe",
  "egui-wgpu",
+ "emath",
  "env_logger",
+ "epaint",
  "felrax-core",
  "felrax-egui",
  "galileo",
@@ -3032,16 +3035,20 @@ dependencies = [
  "parking_lot 0.12.5",
  "prost 0.14.3",
  "prost-types 0.14.3",
+ "raw-window-handle",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sysinfo",
  "uuid",
+ "windows-sys 0.61.2",
+ "winit",
+ "x11-dl",
 ]
 
 [[package]]
 name = "felrax-egui"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3092,7 +3099,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-network-engine"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -3110,7 +3117,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-network-plugin"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "felrax-network-engine",
@@ -3126,7 +3133,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-server"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "axum",
@@ -3163,7 +3170,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-tauri-plugin"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3171,19 +3178,17 @@ dependencies = [
  "egui-wgpu",
  "gtk",
  "log",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",
  "tauri-runtime",
  "tauri-runtime-wry",
  "wgpu",
- "zip",
 ]
 
 [[package]]
 name = "felrax-wasm-sdk"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",

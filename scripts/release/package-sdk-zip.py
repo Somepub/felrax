@@ -194,6 +194,13 @@ export FELRAX_DESKTOP_SDK_DIR="$PWD/desktop/x86_64-unknown-linux-gnu/full"
 cargo build --manifest-path cargo/felrax-tauri-plugin/Cargo.toml
 ```
 
+You can also point `FELRAX_DESKTOP_SDK_DIR` at `desktop/`; the plugin will
+select the matching target directory automatically.
+
+For a consuming workspace, the build script also discovers the standard
+`assets/common/felrax/lib/<target>/full` layout by walking up from the Cargo
+working directory.
+
 Use `desktop/x86_64-pc-windows-gnu/full` for Windows GNU builds or
 `desktop/x86_64-pc-windows-msvc/full` for Windows MSVC builds. ARM64 builds
 use `desktop/aarch64-unknown-linux-gnu/full` on Linux or

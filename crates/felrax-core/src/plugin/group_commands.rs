@@ -3,6 +3,7 @@ use super::{
     require,
 };
 use crate::{
+    felrax_discovery::{GroupEvent, GroupEventType},
     group::{
         MemberRole, MemberStatus,
         discovery::{self, NearbyDevice},
@@ -166,20 +167,37 @@ impl PluginHost {
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::GROUPS_DELETE)?;
         let group_id = parse_group_id(&id)?;
-        let removed = self.profile_store.edit(|profile| {
-            let name = profile
+        let event = self.profile_store.edit(|profile| {
+            let entry = profile
                 .groups
                 .entries
                 .iter()
                 .find(|(_, group)| group.id == group_id)
-                .map(|(name, _)| name.clone());
-            if let Some(name) = name.as_deref() {
+                .map(|(name, group)| (name.clone(), group.owner_device_id.clone()));
+            let event = entry.as_ref().map(|(_, owner_device_id)| {
+                GroupEvent::signed(
+                    &profile.identity,
+                    group_id,
+                    if owner_device_id == profile.identity.device_id() {
+                        GroupEventType::GroupDeleted
+                    } else {
+                        GroupEventType::GroupMemberLeft
+                    },
+                    None,
+                    time::now_ts().seconds.max(0) as u64,
+                    None,
+                )
+            });
+            if let Some((name, _)) = entry.as_ref() {
                 profile.groups.remove(name);
             }
-            name.is_some()
+            event
         });
-        if !removed {
+        let Some(event) = event else {
             return Err(plugin_error("groupNotFound", "group does not exist"));
+        };
+        if let Err(error) = event.publish() {
+            log::warn!("Unable to publish group deletion event: {error}");
         }
         self.refresh_groups_with_context(context(plugin_id, request_id));
         Ok(PluginResult::Accepted)
@@ -295,6 +313,9 @@ impl PluginHost {
             time::now_ts().seconds.max(0) as u64,
         ) {
             log::warn!("Unable to publish group roster after member removal: {error}");
+        }
+        if let Err(error) = GroupEvent::member_removed(&self.profile_store, group_id, &device_id) {
+            log::warn!("Unable to notify removed group member: {error}");
         }
         Ok(PluginResult::Group {
             group: (&group).into(),

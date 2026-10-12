@@ -688,6 +688,11 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                                 group_ids = group_id.into_iter().collect();
                                 "discovery/invite-decision"
                             }
+                            Some(discovery_packet::Body::GroupEvent(event)) => {
+                                group_id = decode_group_id(&event.group_id);
+                                group_ids = group_id.into_iter().collect();
+                                "discovery/group-event"
+                            }
                             None => "discovery/unknown",
                         }
                         .to_owned()
@@ -811,6 +816,15 @@ fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
             lines.push(format!(
                 "Decided at: {}",
                 format_timestamp_local(decision.decided_at)
+            ));
+        }
+        Some(discovery_packet::Body::GroupEvent(event)) => {
+            lines.push("Type: group event".to_owned());
+            lines.push(format!("Group ID: {}", compact_bytes(&event.group_id)));
+            lines.push(format!("Event: {:?}", event.event_type));
+            lines.push(format!(
+                "Occurred at: {}",
+                format_timestamp_local(event.occurred_at)
             ));
         }
         None => lines.push("Type: none".to_owned()),
@@ -1051,6 +1065,12 @@ fn discovery_identity_key(envelope: &Envelope) -> Option<String> {
             "invite-decision:{}:{}",
             hex_bytes(&value.invite_id),
             hex_bytes(&value.signing_public_key)
+        )),
+        discovery_packet::Body::GroupEvent(value) => Some(format!(
+            "group-event:{}:{}:{}",
+            hex_bytes(&value.group_id),
+            value.event_type,
+            hex_bytes(&value.sender_signing_public_key)
         )),
     }
 }

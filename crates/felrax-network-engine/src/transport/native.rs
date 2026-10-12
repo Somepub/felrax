@@ -817,6 +817,14 @@ fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
                 binary_id(&value.signing_public_key)
             )]
         }
+        Some(discovery_packet::Body::GroupEvent(value)) if value.expires_at >= now => {
+            vec![format!(
+                "group-event:{}:{}:{}",
+                binary_id(&value.group_id),
+                value.event_type,
+                binary_id(&value.sender_signing_public_key)
+            )]
+        }
         _ => Vec::new(),
     }
 }
@@ -1192,6 +1200,7 @@ mod tests {
                     member_id: vec![9; 8],
                     observed_at: now,
                     expires_at: now + 600,
+                    display_name: String::new(),
                     signature: vec![3; 64],
                 })),
             };

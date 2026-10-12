@@ -265,6 +265,7 @@ impl NearbyInviteRequest {
                     .into(),
                     joined_at: member.joined_at,
                     invite_id: member.invite_id.clone().unwrap_or_default(),
+                    last_seen: member.last_seen.unwrap_or_default(),
                     status: match member.status {
                         MemberStatus::Pending => GroupMemberStatus::GroupPending,
                         MemberStatus::Active => GroupMemberStatus::GroupActive,

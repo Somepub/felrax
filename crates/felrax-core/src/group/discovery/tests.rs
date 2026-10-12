@@ -1,3 +1,4 @@
+use super::presence::presence_signing_bytes;
 use super::*;
 
 const DISCOVERY_A: &str = "00000000-0000-0000-0000-000000000001";
@@ -61,6 +62,23 @@ fn a_new_discovery_id_replaces_the_same_device() {
 }
 
 #[test]
+fn an_older_announcement_cannot_restore_a_stale_callsign() {
+    let mut identity = Identity::generate();
+    identity.callsign = "A4".to_owned();
+    let mut registry = DiscoveryRegistry::default();
+
+    registry.announce(nearby(&identity, DISCOVERY_B, 300));
+
+    identity.callsign = "MkAndroid".to_owned();
+    registry.announce(nearby(&identity, DISCOVERY_A, 200));
+
+    let visible = registry.visible(100);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].discovery_id, DISCOVERY_B);
+    assert_eq!(visible[0].display_name, "A4");
+}
+
+#[test]
 fn recurring_announcement_envelope_stays_small() {
     use crate::felrax_discovery::DeviceAnnouncement;
 
@@ -93,6 +111,7 @@ fn fallback_presence_envelope_stays_radio_small() {
         member_id: member_fingerprint(&identity.signing_public_key()).to_vec(),
         observed_at: 700,
         expires_at: 880,
+        display_name: identity.callsign.clone(),
         signature: Vec::new(),
     };
     presence.signature = identity
@@ -261,13 +280,43 @@ fn invite_decision_is_small_and_binds_the_result() {
         signing_public_key: Vec::new(),
         signature: Vec::new(),
     };
-    sign_invite_decision(&identity, &mut decision);
+    decision.sign(&identity);
 
-    assert!(verify_invite_decision(&decision, 101));
+    assert!(decision.verify(101));
     let (_, envelope_size) =
         encoded_sizes(discovery_packet::Body::InviteDecision(decision.clone()));
     assert!(envelope_size <= 320);
 
     decision.accepted = false;
-    assert!(!verify_invite_decision(&decision, 101));
+    assert!(!decision.verify(101));
+}
+
+#[test]
+fn group_event_is_compact_signed_and_tamper_evident() {
+    use crate::felrax_discovery::{GroupEvent, GroupEventType};
+
+    let identity = Identity::generate();
+    let now = time::now_ts().seconds.max(0) as u64;
+    let event = GroupEvent::signed(
+        &identity,
+        42,
+        GroupEventType::GroupMemberLeft,
+        None,
+        now,
+        None,
+    );
+
+    assert_eq!(
+        event.verify(now),
+        Some((42, identity.device_id().to_owned()))
+    );
+    let (_, envelope_size) = encoded_sizes(discovery_packet::Body::GroupEvent(event.clone()));
+    assert!(
+        envelope_size <= 180,
+        "group event was {envelope_size} bytes"
+    );
+
+    let mut tampered = event;
+    tampered.event_type = GroupEventType::GroupDeleted.into();
+    assert!(tampered.verify(now).is_none());
 }

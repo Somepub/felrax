@@ -114,12 +114,13 @@ impl PluginHost {
                 "callsign must contain 1 to 64 bytes",
             ));
         }
-        let location_source_changed = self.profile_store.edit(|profile| {
+        let (location_source_changed, callsign_changed) = self.profile_store.edit(|profile| {
             let changed = profile.settings.location_mode != settings.location_mode;
+            let callsign_changed = profile.identity.callsign != callsign;
             profile.identity.callsign = callsign.to_owned();
             profile.settings = settings.clone();
             profile.map_camera = map_camera;
-            changed
+            (changed, callsign_changed)
         });
         if location_source_changed {
             let map_state = self.map_state.read();
@@ -135,6 +136,28 @@ impl PluginHost {
             log::warn!("Unable to apply hosted location settings: {error}");
         }
         self.refresh_ui_profile();
+        if callsign_changed {
+            self.refresh_groups();
+            let group_ids = self
+                .profile_store
+                .profile()
+                .read()
+                .groups
+                .entries
+                .values()
+                .map(|group| group.id)
+                .collect::<Vec<_>>();
+            let now = now_seconds();
+            for group_id in group_ids {
+                if let Err(error) =
+                    discovery::publish_group_roster(&self.profile_store, group_id, now)
+                {
+                    log::warn!(
+                        "Unable to publish group roster after callsign change group={group_id}: {error}"
+                    );
+                }
+            }
+        }
         self.dispatcher
             .dispatch(super::DispatcherEvent::ProfileChanged);
         if location_source_changed {
@@ -170,6 +193,11 @@ impl PluginHost {
                 .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
             }
         }
+        self.refresh_groups_with_context(super::PluginEventContext {
+            cause: "group-create".to_owned(),
+            plugin_id: Some(plugin_id.to_owned()),
+            request_id: Some(request_id.to_owned()),
+        });
         Ok(result)
     }
 
@@ -189,10 +217,27 @@ impl PluginHost {
             .ok_or_else(|| plugin_error("deviceUnavailable", "device is no longer discovered"))?;
         let profile = self.profile_store.profile();
         let profile = profile.read();
-        if !profile.groups.is_in_group(group_id) {
+        let Some(group) = profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+        else {
             return Err(plugin_error(
                 "groupNotFound",
                 format!("Group {} does not exist", display_group_id(group_id)),
+            ));
+        };
+        let authorized = group
+            .members
+            .get(profile.identity.device_id())
+            .is_some_and(|member| {
+                member.status == MemberStatus::Active && member.role.can_manage_members()
+            });
+        if !authorized {
+            return Err(plugin_error(
+                "groupInviteUnauthorized",
+                "only active group administrators can invite members",
             ));
         }
 
@@ -234,6 +279,7 @@ impl PluginHost {
         drop(profile);
         discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
             .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
+        self.refresh_groups();
         Ok(PluginResult::Accepted)
     }
 

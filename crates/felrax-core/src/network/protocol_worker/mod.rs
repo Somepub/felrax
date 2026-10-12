@@ -33,7 +33,7 @@ pub struct DecodedGroupApplication {
     pub sender_device_id: String,
     pub sender_public_key: [u8; 32],
     pub self_sender: bool,
-    pub member_activated: bool,
+    pub member_activity_changed: bool,
     pub transport_size: usize,
     pub source: NetworkIngressSource,
 }

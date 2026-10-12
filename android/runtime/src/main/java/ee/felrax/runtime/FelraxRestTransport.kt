@@ -361,6 +361,13 @@ class FelraxRestTransport(
                 "invite-decision:${hexId(packet.inviteDecision.inviteId.toByteArray())}:" +
                     hexId(packet.inviteDecision.signingPublicKey.toByteArray()),
             )
+            FelraxDiscovery.DiscoveryPacket.BodyCase.GROUP_EVENT -> listOf(
+                "group-event:${hexId(packet.groupEvent.groupId.toByteArray())}:" +
+                    "${packet.groupEvent.eventTypeValue}:" +
+                    hexId(packet.groupEvent.senderSigningPublicKey.toByteArray()) + ":" +
+                    "${packet.groupEvent.occurredAt}:" +
+                    hexId(packet.groupEvent.signature.toByteArray()),
+            )
             FelraxDiscovery.DiscoveryPacket.BodyCase.BODY_NOT_SET -> emptyList()
         }
     }.getOrDefault(emptyList())
@@ -451,6 +458,7 @@ class FelraxRestTransport(
             FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE -> packet.invite.expiresAt
             FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE_DECISION ->
                 packet.inviteDecision.expiresAt
+            FelraxDiscovery.DiscoveryPacket.BodyCase.GROUP_EVENT -> packet.groupEvent.expiresAt
             FelraxDiscovery.DiscoveryPacket.BodyCase.BODY_NOT_SET -> return@runCatching false
         }
         expiresAt >= System.currentTimeMillis() / 1_000

@@ -227,87 +227,96 @@ pub(super) fn show_members_view(
     if let Some(device_id) = remove {
         return MemberViewAction::Remove(device_id);
     }
-    ui.add_space(S16);
-    ComponentLayout::section_title(ui, theme, "DISCOVERED DEVICES");
-    ui.add_space(S8);
+    if can_manage {
+        ui.add_space(S16);
+        ComponentLayout::section_title(ui, theme, "DISCOVERED DEVICES");
+        ui.add_space(S8);
 
-    let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-    let discovered: Vec<_> = felrax_core::group::discovery::visible(now)
-        .into_iter()
-        .filter(|device| {
-            device.device_id != local_device_id
-                && !group
-                    .members
-                    .get(&device.device_id)
-                    .is_some_and(|member| member.status != MemberStatus::Revoked)
-        })
-        .collect();
-
-    if discovered.is_empty() {
-        let empty_width = ui.available_width();
-        let empty_h = 48.0;
-        let (empty_rect, _) = ui.allocate_exact_size(vec2(empty_width, empty_h), Sense::hover());
-        ui.painter().rect_filled(empty_rect, R10, theme.card);
-        ui.painter().rect_stroke(
-            empty_rect,
-            R10,
-            Stroke::new(1.0, theme.border),
-            StrokeKind::Inside,
-        );
-        ui.painter().text(
-            empty_rect.center(),
-            Align2::CENTER_CENTER,
-            "No discovered devices are currently available.",
-            FontId::proportional(FS),
-            theme.text_muted,
-        );
-    } else {
-        let mut invite = None;
         let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-        let workflow = felrax_core::group::discovery::invite_workflow_snapshot(group.id, now);
-        for device in &discovered {
-            if workflow.is_pending(&device.discovery_id) {
-                let width = ui.available_width();
-                let (rect, _) = ui.allocate_exact_size(vec2(width, 58.0), Sense::hover());
-                ui.painter().rect_filled(rect, R10, theme.card);
-                ui.painter().rect_stroke(
-                    rect,
-                    R10,
-                    Stroke::new(SW, theme.border),
-                    StrokeKind::Inside,
-                );
+        let discovered: Vec<_> = felrax_core::group::discovery::visible(now)
+            .into_iter()
+            .filter(|device| {
+                device.device_id != local_device_id
+                    && !group
+                        .members
+                        .get(&device.device_id)
+                        .is_some_and(|member| member.status != MemberStatus::Revoked)
+            })
+            .collect();
 
-                let avatar_center = pos2(rect.left() + 24.0, rect.center().y);
-                let avatar_bg = Color32::from_rgba_unmultiplied(255, 255, 255, 15);
-                ui.painter().circle_filled(avatar_center, 18.0, avatar_bg);
-                ui.painter()
-                    .circle_stroke(avatar_center, 18.0, Stroke::new(SW, theme.border));
-                ComponentIcons::paint(ui, avatar_center, UiIcon::WifiHigh, theme.text_muted, 14.0);
+        if discovered.is_empty() {
+            let empty_width = ui.available_width();
+            let empty_h = 48.0;
+            let (empty_rect, _) =
+                ui.allocate_exact_size(vec2(empty_width, empty_h), Sense::hover());
+            ui.painter().rect_filled(empty_rect, R10, theme.card);
+            ui.painter().rect_stroke(
+                empty_rect,
+                R10,
+                Stroke::new(1.0, theme.border),
+                StrokeKind::Inside,
+            );
+            ui.painter().text(
+                empty_rect.center(),
+                Align2::CENTER_CENTER,
+                "No discovered devices are currently available.",
+                FontId::proportional(FS),
+                theme.text_muted,
+            );
+        } else {
+            let mut invite = None;
+            let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+            let workflow = felrax_core::group::discovery::invite_workflow_snapshot(group.id, now);
+            for device in &discovered {
+                if workflow.is_pending(&device.discovery_id) {
+                    let width = ui.available_width();
+                    let (rect, _) = ui.allocate_exact_size(vec2(width, 58.0), Sense::hover());
+                    ui.painter().rect_filled(rect, R10, theme.card);
+                    ui.painter().rect_stroke(
+                        rect,
+                        R10,
+                        Stroke::new(SW, theme.border),
+                        StrokeKind::Inside,
+                    );
 
-                let text_left = rect.left() + 52.0;
-                ui.painter().text(
-                    pos2(text_left, rect.top() + 19.0),
-                    Align2::LEFT_CENTER,
-                    &device.display_name,
-                    FontId::proportional(FM),
-                    theme.text,
-                );
-                ui.painter().text(
-                    pos2(text_left, rect.top() + 40.0),
-                    Align2::LEFT_CENTER,
-                    "Inviting…",
-                    FontId::proportional(FS),
-                    theme.text_muted,
-                );
-            } else {
-                if discovered_device_row(ui, theme, device) {
-                    invite = Some(device.clone());
+                    let avatar_center = pos2(rect.left() + 24.0, rect.center().y);
+                    let avatar_bg = Color32::from_rgba_unmultiplied(255, 255, 255, 15);
+                    ui.painter().circle_filled(avatar_center, 18.0, avatar_bg);
+                    ui.painter()
+                        .circle_stroke(avatar_center, 18.0, Stroke::new(SW, theme.border));
+                    ComponentIcons::paint(
+                        ui,
+                        avatar_center,
+                        UiIcon::WifiHigh,
+                        theme.text_muted,
+                        14.0,
+                    );
+
+                    let text_left = rect.left() + 52.0;
+                    ui.painter().text(
+                        pos2(text_left, rect.top() + 19.0),
+                        Align2::LEFT_CENTER,
+                        &device.display_name,
+                        FontId::proportional(FM),
+                        theme.text,
+                    );
+                    ui.painter().text(
+                        pos2(text_left, rect.top() + 40.0),
+                        Align2::LEFT_CENTER,
+                        "Inviting…",
+                        FontId::proportional(FS),
+                        theme.text_muted,
+                    );
+                } else {
+                    if discovered_device_row(ui, theme, device) {
+                        invite = Some(device.clone());
+                    }
                 }
+                ui.add_space(S6);
             }
-            ui.add_space(S6);
-        }
-        if let Some(device) = invite {
-            return MemberViewAction::Invite(device);
+            if let Some(device) = invite {
+                return MemberViewAction::Invite(device);
+            }
         }
     }
 

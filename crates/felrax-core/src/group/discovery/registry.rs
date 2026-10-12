@@ -7,6 +7,11 @@ pub struct DiscoveryRegistry {
 
 impl DiscoveryRegistry {
     pub fn announce(&mut self, device: NearbyDevice) {
+        if self.devices.values().any(|existing| {
+            existing.device_id == device.device_id && existing.expires_at >= device.expires_at
+        }) {
+            return;
+        }
         self.devices.retain(|discovery_id, existing| {
             discovery_id == &device.discovery_id || existing.device_id != device.device_id
         });

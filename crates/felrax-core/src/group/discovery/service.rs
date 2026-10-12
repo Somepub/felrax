@@ -116,6 +116,7 @@ impl DiscoveryService {
             discovery_packet::Body::Invite(_) => "invite",
             discovery_packet::Body::Presence(_) => "presence",
             discovery_packet::Body::InviteDecision(_) => "invite-decision",
+            discovery_packet::Body::GroupEvent(_) => "group-event",
         };
         let packet = DiscoveryPacket {
             version: 1,
@@ -245,7 +246,7 @@ impl DiscoveryService {
             signing_public_key: identity.signing_public_key().to_vec(),
             signature: Vec::new(),
         };
-        super::sign_invite_decision(identity, &mut decision);
+        decision.sign(identity);
         self.publish_packet(discovery_packet::Body::InviteDecision(decision));
     }
 
@@ -253,7 +254,7 @@ impl DiscoveryService {
         &self,
         identity: &Identity,
         groups: &Groups,
-        location_reporting_enabled: bool,
+        _location_reporting_enabled: bool,
         now: u64,
     ) {
         let (announcement, presence_groups, presence_due, response_due) = {
@@ -269,8 +270,8 @@ impl DiscoveryService {
             let announcement_due = identity_changed
                 || now.saturating_sub(schedule.last_announcement_at)
                     >= ANNOUNCEMENT_INTERVAL_SECONDS;
-            let presence_due =
-                now.saturating_sub(schedule.last_presence_at) >= PRESENCE_REFRESH_INTERVAL_SECS;
+            let presence_due = identity_changed
+                || now.saturating_sub(schedule.last_presence_at) >= PRESENCE_REFRESH_INTERVAL_SECS;
             let response_due =
                 schedule.response_pending && now.saturating_sub(schedule.last_response_at) >= 2;
             if !(announcement_due || response_due || presence_due) {
@@ -287,19 +288,15 @@ impl DiscoveryService {
                     .values()
                     .filter_map(|group| {
                         let member = group.members.get(identity.device_id())?;
-                        if member.status != MemberStatus::Active
-                            || (location_reporting_enabled && group.enabled && group.location_send)
-                            || schedule.last_group_activity.get(&group.id).is_some_and(
-                                |observed_at| {
-                                    now.saturating_sub(*observed_at)
-                                        < PRESENCE_REFRESH_INTERVAL_SECS
-                                },
-                            )
-                        {
-                            None
-                        } else {
-                            Some(group.id)
-                        }
+                        (member.status == MemberStatus::Active
+                            && (identity_changed
+                                || !schedule.last_group_activity.get(&group.id).is_some_and(
+                                    |observed_at| {
+                                        now.saturating_sub(*observed_at)
+                                            < PRESENCE_REFRESH_INTERVAL_SECS
+                                    },
+                                )))
+                        .then_some(group.id)
                     })
                     .collect()
             } else {

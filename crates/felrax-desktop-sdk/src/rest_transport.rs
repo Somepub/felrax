@@ -584,6 +584,7 @@ fn is_live_history_envelope(envelope: &Envelope) -> bool {
         Some(discovery_packet::Body::Presence(value)) => value.expires_at,
         Some(discovery_packet::Body::Invite(value)) => value.expires_at,
         Some(discovery_packet::Body::InviteDecision(value)) => value.expires_at,
+        Some(discovery_packet::Body::GroupEvent(value)) => value.expires_at,
         None => return false,
     };
     expires_at
@@ -643,6 +644,12 @@ fn discovery_snapshot_keys(envelope: &Envelope) -> Vec<String> {
             "invite-decision:{}:{}",
             hex_id(&value.invite_id),
             hex_id(&value.signing_public_key)
+        )],
+        Some(discovery_packet::Body::GroupEvent(value)) => vec![format!(
+            "group-event:{}:{}:{}",
+            hex_id(&value.group_id),
+            value.event_type,
+            hex_id(&value.sender_signing_public_key)
         )],
         None => Vec::new(),
     }
