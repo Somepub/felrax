@@ -338,9 +338,13 @@ fn ensure_android_runtime(
         .get_or_init(|| StdMutex::new(()))
         .lock()
         .map_err(|_| "Android runtime initialization lock poisoned".to_owned())?;
-    if let Ok(state) = android_state().lock() {
-        if let Some(runtime) = &state.runtime {
-            return Ok(runtime.clone());
+    if let Ok(mut state) = android_state().lock() {
+        if let Some(runtime) = state.runtime.as_ref() {
+            if runtime.is_running() {
+                return Ok(runtime.clone());
+            }
+            log::warn!("Discarding stopped Android runtime before restart");
+            state.runtime = None;
         }
     }
 

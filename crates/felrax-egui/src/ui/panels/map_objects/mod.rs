@@ -85,6 +85,7 @@ pub struct MapObjectsPanel {
     deleting: bool,
     selected_for_delete: HashSet<String>,
     pending_bulk_delete: Option<Vec<String>>,
+    pending_focus: Option<MapObjectInfo>,
 }
 
 impl MapObjectsPanel {
@@ -99,6 +100,7 @@ impl MapObjectsPanel {
             deleting: false,
             selected_for_delete: HashSet::new(),
             pending_bulk_delete: None,
+            pending_focus: None,
         }
     }
 
@@ -112,6 +114,7 @@ impl MapObjectsPanel {
         runtime: &UiRuntime,
         map_state: &mut EguiMapState,
     ) -> Vec<String> {
+        self.apply_pending_focus(map_state, ui);
         self.apply_visibility(runtime, map_state);
 
         if !self.menu_state.read().is_open(Panel::MapObjects) {
@@ -300,6 +303,7 @@ impl MapObjectsPanel {
                         map_state,
                         deleting.get(),
                         &mut selected,
+                        &mut self.pending_focus,
                     );
                     ui.add_space(8.0);
 
@@ -315,6 +319,7 @@ impl MapObjectsPanel {
                         map_state,
                         deleting.get(),
                         &mut selected,
+                        &mut self.pending_focus,
                     );
 
                     if !query.is_empty() && total_items == 0 {
@@ -386,9 +391,15 @@ impl MapObjectsPanel {
             return;
         }
 
-        let mut map = map_state.map_mut();
+        let Some(mut map) = map_state.try_map_mut() else {
+            map_state.request_redraw();
+            return;
+        };
         let renderer = runtime.renderer();
-        let mut renderer = renderer.write();
+        let Some(mut renderer) = renderer.try_write() else {
+            map_state.request_redraw();
+            return;
+        };
         renderer.set_object_layer_visible(&mut map, MapObjectLayer::Pli, self.visibility.pli);
         renderer.set_object_layer_visible(
             &mut map,
@@ -401,6 +412,19 @@ impl MapObjectsPanel {
             self.visibility.drawings,
         );
         self.applied_visibility = Some(self.visibility);
+    }
+
+    fn apply_pending_focus(&mut self, map_state: &mut EguiMapState, ui: &Ui) {
+        let Some(info) = self.pending_focus.clone() else {
+            return;
+        };
+        let Some(mut map) = map_state.try_map_mut() else {
+            map_state.request_redraw();
+            ui.ctx().request_repaint();
+            return;
+        };
+        focus_map_object(&mut map, &info, Some(16.0), MapFocusViewport::Panel);
+        self.pending_focus = None;
     }
 }
 

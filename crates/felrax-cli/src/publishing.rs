@@ -101,9 +101,7 @@ pub(crate) fn publish_cargo(workspace: &Path, args: &CargoPublishArgs) -> Result
     let token = credential(args.token.as_deref(), "FELRAX_REPOSITORY_TOKEN")
         .context("Cargo publishing requires --token or FELRAX_REPOSITORY_TOKEN")?;
     let target = super::rust_host_target()?;
-    let sdk_dir = workspace
-        .join("target/felrax-dist/desktop")
-        .join(&target);
+    let sdk_dir = workspace.join("target/felrax-dist/desktop").join(&target);
     if !sdk_dir.join("VERSION").is_file() {
         bail!(
             "local Desktop SDK is missing at {}; run `felrax build desktop --release`",
@@ -127,6 +125,7 @@ pub(crate) fn publish_cargo(workspace: &Path, args: &CargoPublishArgs) -> Result
         .env("CARGO_REGISTRIES_FELRAX_TOKEN", token)
         .env("FELRAX_DESKTOP_SDK_DIR", &sdk_dir)
         .current_dir(workspace);
+    super::append_rustflag(&mut command, "-C debug-assertions=no");
     if args.allow_dirty {
         command.arg("--allow-dirty");
     }

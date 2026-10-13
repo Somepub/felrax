@@ -87,6 +87,7 @@ unsafe extern "C" {
     pub fn felrax_buffer_free(buffer: Buffer);
     pub fn felrax_free(data: *mut u8, len: usize);
     pub fn felrax_native_ui_abi_version() -> u32;
+    pub fn felrax_native_ui_abi_fingerprint() -> *const c_char;
     pub fn felrax_native_ui_create(
         runtime: *mut c_void,
         egui_context: *const c_void,

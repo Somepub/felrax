@@ -27,12 +27,11 @@ pub(crate) fn paint_pli_symbol_preview(
         felrax_core::profile::PliSymbolStyle::Dot => {
             ui.painter()
                 .circle_filled(center, radius * 0.65, theme.primary);
-            ui.painter()
-                .circle_stroke(
-                    center,
-                    radius * 0.65,
-                    Stroke::new(1.5, Color32::from_rgb(205, 244, 255)),
-                );
+            ui.painter().circle_stroke(
+                center,
+                radius * 0.65,
+                Stroke::new(1.5, Color32::from_rgb(205, 244, 255)),
+            );
         }
         felrax_core::profile::PliSymbolStyle::Milsymbol => {
             let symbol = MilSymbol::with_options(

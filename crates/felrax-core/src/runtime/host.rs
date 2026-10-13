@@ -5,6 +5,7 @@ use crate::{
 use galileo::{Map, SharedMap};
 use parking_lot::RwLock;
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -212,15 +213,41 @@ fn run_runtime_loop(
             }
 
             recv(shared.wake_rx) -> _ => {
-                process_runtime_once(&mut platform, &map, &shared);
+                if !process_runtime_once_safely(&mut platform, &map, &shared, &thread_name) {
+                    shared.running.store(false, Ordering::SeqCst);
+                    break;
+                }
             }
 
             default(idle_tick) => {
-                process_runtime_once(&mut platform, &map, &shared);
+                if !process_runtime_once_safely(&mut platform, &map, &shared, &thread_name) {
+                    shared.running.store(false, Ordering::SeqCst);
+                    break;
+                }
             }
         }
     }
 
     platform.protocol_worker.shutdown();
     log::debug!("{thread_name} stopped");
+}
+
+fn process_runtime_once_safely(
+    platform: &mut PlatformRuntime,
+    map: &SharedMap,
+    shared: &RuntimeShared,
+    thread_name: &str,
+) -> bool {
+    match catch_unwind(AssertUnwindSafe(|| process_runtime_once(platform, map, shared))) {
+        Ok(()) => true,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic payload");
+            log::error!("{thread_name} stopped after a runtime panic: {message}");
+            false
+        }
+    }
 }

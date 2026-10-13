@@ -10,9 +10,15 @@ use felrax_core::{
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::control::UserEventHandler;
 use galileo_egui::{EguiMapOptions, EguiMapState};
-use std::{ffi::c_void, panic::AssertUnwindSafe, ptr};
+use std::{
+    ffi::{c_char, c_void},
+    panic::AssertUnwindSafe,
+    ptr,
+};
 
 const NATIVE_UI_ABI_VERSION: u32 = 1;
+const NATIVE_UI_ABI_FINGERPRINT: &[u8] =
+    b"felrax-native-ui-v1;assertions=off;egui=0.34.1;egui-wgpu=0.34.1;wgpu=29.0.4;wgpu-core=29.0.4;wgpu-hal=29.0.4;wgpu-types=29.0.4\0";
 
 pub struct FelraxNativeUi {
     ui: FelraxUi,
@@ -45,6 +51,11 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
 #[unsafe(no_mangle)]
 pub extern "C" fn felrax_native_ui_abi_version() -> u32 {
     NATIVE_UI_ABI_VERSION
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn felrax_native_ui_abi_fingerprint() -> *const c_char {
+    NATIVE_UI_ABI_FINGERPRINT.as_ptr().cast()
 }
 
 #[unsafe(no_mangle)]

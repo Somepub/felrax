@@ -13,6 +13,7 @@ pub(super) fn top_layer(
     map_state: &mut EguiMapState,
     deleting: bool,
     selected: &mut HashSet<String>,
+    pending_focus: &mut Option<MapObjectInfo>,
 ) {
     layer_row(ui, theme, id, label, icon, objects.len(), visible, expanded);
     if deleting {
@@ -20,7 +21,16 @@ pub(super) fn top_layer(
     }
     if expanded.contains(id) && !objects.is_empty() {
         ui.add_space(4.0);
-        object_list_card(ui, theme, objects, *visible, map_state, deleting, selected);
+        object_list_card(
+            ui,
+            theme,
+            objects,
+            *visible,
+            map_state,
+            deleting,
+            selected,
+            pending_focus,
+        );
     }
 }
 
@@ -36,6 +46,7 @@ pub(super) fn map_objects_group(
     map_state: &mut EguiMapState,
     deleting: bool,
     selected: &mut HashSet<String>,
+    pending_focus: &mut Option<MapObjectInfo>,
 ) {
     let mut parent_visible = visibility.markers || visibility.drawings;
     layer_row(
@@ -76,6 +87,7 @@ pub(super) fn map_objects_group(
                 map_state,
                 deleting,
                 selected,
+                pending_focus,
             );
             sub_layer(
                 ui,
@@ -89,6 +101,7 @@ pub(super) fn map_objects_group(
                 map_state,
                 deleting,
                 selected,
+                pending_focus,
             );
         });
 }
@@ -178,6 +191,7 @@ pub(super) fn sub_layer(
     map_state: &mut EguiMapState,
     deleting: bool,
     selected: &mut HashSet<String>,
+    pending_focus: &mut Option<MapObjectInfo>,
 ) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
     if response.hovered() {
@@ -259,7 +273,15 @@ pub(super) fn sub_layer(
     if expanded.contains(id) && !objects.is_empty() {
         for info in objects {
             object_row(
-                ui, theme, info, *visible, map_state, 18.0, deleting, selected,
+                ui,
+                theme,
+                info,
+                *visible,
+                map_state,
+                18.0,
+                deleting,
+                selected,
+                pending_focus,
             );
         }
     }
@@ -306,6 +328,7 @@ pub(super) fn object_list_card(
     map_state: &mut EguiMapState,
     deleting: bool,
     selected: &mut HashSet<String>,
+    pending_focus: &mut Option<MapObjectInfo>,
 ) {
     Frame::new()
         .fill(theme.card)
@@ -315,7 +338,17 @@ pub(super) fn object_list_card(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             for info in objects {
-                object_row(ui, theme, info, visible, map_state, 6.0, deleting, selected);
+                object_row(
+                    ui,
+                    theme,
+                    info,
+                    visible,
+                    map_state,
+                    6.0,
+                    deleting,
+                    selected,
+                    pending_focus,
+                );
             }
         });
 }
@@ -329,6 +362,7 @@ pub(super) fn object_row(
     indent: f32,
     deleting: bool,
     selected: &mut HashSet<String>,
+    pending_focus: &mut Option<MapObjectInfo>,
 ) {
     let (age, repaint_after) = format_device_last_report(info.last_report_at());
     ui.ctx().request_repaint_after(repaint_after);
@@ -412,8 +446,8 @@ pub(super) fn object_row(
             selected.remove(&info.object_id);
         }
     } else if visible && response.clicked() && object_position(info).is_some() {
-        let mut map = map_state.map_mut();
-        focus_map_object(&mut map, info, Some(16.0), MapFocusViewport::Panel);
+        *pending_focus = Some(info.clone());
+        map_state.request_redraw();
     }
 }
 

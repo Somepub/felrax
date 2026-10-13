@@ -197,15 +197,21 @@ impl FelraxUi {
             .show(ui, loading_text.as_deref(), loading_progress);
 
         if settings.show_scale_bar {
-            let map = self.map_state.map();
-            ScaleBar::show(ui, &*map, panel_open);
+            if let Some(map) = self.map_state.shared_map().try_read() {
+                ScaleBar::show(ui, &map, panel_open);
+            } else {
+                ui.ctx().request_repaint();
+            }
         }
 
         let routes_open = self.menu_state.read().is_open(Panel::Routes);
         if settings.show_map_controls && !routes_open {
             let gps = current_gps.read().clone();
-            let mut map = self.map_state.map_mut();
-            MapControls::show(ui, &mut map, gps.as_ref(), panel_open);
+            if let Some(mut map) = self.map_state.try_map_mut() {
+                MapControls::show(ui, &mut map, gps.as_ref(), panel_open);
+            } else {
+                ui.ctx().request_repaint();
+            }
         }
 
         if !settings.show_favorites && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
@@ -226,14 +232,15 @@ impl FelraxUi {
                 screen_position,
             }) => {
                 let context = {
-                    let map = self.map_state.map();
-                    map.view().screen_to_map(screen_position).map(|position| {
-                        let (latitude, longitude) = web_mercator_to_lat_lon(position);
-                        MapClickContext {
-                            screen_position,
-                            latitude,
-                            longitude,
-                        }
+                    self.map_state.shared_map().try_read().and_then(|map| {
+                        map.view().screen_to_map(screen_position).map(|position| {
+                            let (latitude, longitude) = web_mercator_to_lat_lon(position);
+                            MapClickContext {
+                                screen_position,
+                                latitude,
+                                longitude,
+                            }
+                        })
                     })
                 };
                 if let Some(context) = context {

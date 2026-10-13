@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, PhysicalSize, Window, Wry};
+use tauri::{AppHandle, Manager, PhysicalSize};
 use tauri_runtime::UserEvent;
 use tauri_runtime::window::CursorIcon;
 use tauri_runtime_wry::tao::event::{
@@ -175,137 +175,151 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
             }
             Event::RedrawRequested(window_id) => {
                 if let Some(label) = get_label_from_tao_id(window_id, &context) {
-                    let Ok(mut windows) = self.windows.lock() else {
-                        log::error!("Felrax egui window state is poisoned");
-                        return false;
+                    let egui_win = match self.windows.lock() {
+                        Ok(mut windows) => windows.remove(&label),
+                        Err(_) => {
+                            log::error!("Felrax egui window state is poisoned");
+                            None
+                        }
                     };
-                    if let Some(egui_win) = windows.get_mut(&label) {
+                    if let Some(mut egui_win) = egui_win {
                         if !egui_win.active.load(Ordering::Acquire) {
                             egui_win.renderer.clear_transparent();
                             egui_win.rendered_while_active = false;
-                            return false;
-                        }
-                        let frame_started = Instant::now();
-                        if let Some(requested_at) = egui_win.redraw_requested_at.take() {
-                            let wait = requested_at.elapsed();
-                            if wait >= Duration::from_millis(100) {
+                        } else {
+                            let frame_started = Instant::now();
+                            if let Some(requested_at) = egui_win.redraw_requested_at.take() {
+                                let wait = requested_at.elapsed();
+                                if wait >= Duration::from_millis(100) {
+                                    log::warn!(
+                                        "Felrax egui redraw delayed label={} wait_ms={}",
+                                        label,
+                                        wait.as_millis()
+                                    );
+                                }
+                            }
+                            if let Some(last_frame_at) = egui_win.last_frame_at {
+                                let gap = last_frame_at.elapsed();
+                                if gap >= Duration::from_millis(250) {
+                                    log::debug!(
+                                        "Felrax egui frame gap label={} gap_ms={}",
+                                        label,
+                                        gap.as_millis()
+                                    );
+                                }
+                            }
+                            egui_win.rendered_while_active = true;
+                            if !egui_win.repaint_callback_set {
+                                if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
+                                    let repaint_proxy = proxy.clone();
+                                    egui_win.context.set_request_repaint_callback(move |_| {
+                                        repaint_proxy
+                                            .send_event(Message::Window(
+                                                win_id,
+                                                WindowMessage::RequestRedraw,
+                                            ))
+                                            .ok();
+                                    });
+                                    egui_win.repaint_callback_set = true;
+                                }
+                            }
+                            let raw_input = egui_win.take_egui_input();
+
+                            let render_state = egui_win.renderer.render_state();
+                            let egui_context = egui_win.context.clone();
+
+                            let ui_started = Instant::now();
+                            let egui::FullOutput {
+                                textures_delta,
+                                shapes,
+                                pixels_per_point,
+                                platform_output,
+                                ..
+                            } = egui_context.run_ui(raw_input, |ctx| {
+                                (egui_win.ui_fn)(ctx, &render_state);
+                            });
+                            let ui_elapsed = ui_started.elapsed();
+                            if ui_elapsed >= Duration::from_millis(100) {
                                 log::warn!(
-                                    "Felrax egui redraw delayed label={} wait_ms={}",
+                                    "Felrax egui UI render slow label={} duration_ms={}",
                                     label,
-                                    wait.as_millis()
+                                    ui_elapsed.as_millis()
                                 );
                             }
-                        }
-                        if let Some(last_frame_at) = egui_win.last_frame_at {
-                            let gap = last_frame_at.elapsed();
-                            if gap >= Duration::from_millis(250) {
-                                log::debug!(
-                                    "Felrax egui frame gap label={} gap_ms={}",
-                                    label,
-                                    gap.as_millis()
-                                );
-                            }
-                        }
-                        egui_win.rendered_while_active = true;
-                        if !egui_win.repaint_callback_set {
+
                             if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
-                                let repaint_proxy = proxy.clone();
-                                egui_win.context.set_request_repaint_callback(move |_| {
-                                    repaint_proxy
+                                if let Err(e) = egui_win.handle_platform_output(
+                                    &platform_output,
+                                    win_id,
+                                    &proxy,
+                                ) {
+                                    eprintln!("Error handling platform output: {}", e);
+                                }
+                            }
+
+                            let paint_jobs = egui_win.context.tessellate(shapes, pixels_per_point);
+
+                            let width = egui_win.size.width;
+                            let height = egui_win.size.height;
+
+                            let screen_descriptor = egui_wgpu::ScreenDescriptor {
+                                size_in_pixels: [width, height],
+                                pixels_per_point: pixels_per_point,
+                            };
+
+                            let renderer_started = Instant::now();
+                            let rendered = egui_win.renderer.render_frame(
+                                screen_descriptor,
+                                paint_jobs,
+                                textures_delta,
+                            );
+                            let renderer_elapsed = renderer_started.elapsed();
+                            if renderer_elapsed >= Duration::from_millis(100) {
+                                log::warn!(
+                                    "Felrax egui GPU render slow label={} duration_ms={}",
+                                    label,
+                                    renderer_elapsed.as_millis()
+                                );
+                            }
+
+                            if !rendered {
+                                if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
+                                    proxy
                                         .send_event(Message::Window(
                                             win_id,
                                             WindowMessage::RequestRedraw,
                                         ))
                                         .ok();
-                                });
-                                egui_win.repaint_callback_set = true;
+                                }
                             }
-                        }
-                        let raw_input = egui_win.take_egui_input();
 
-                        let render_state = egui_win.renderer.render_state();
-                        let egui_context = egui_win.context.clone();
+                            egui_win.last_frame_at = Some(Instant::now());
+                            let frame_elapsed = frame_started.elapsed();
+                            if frame_elapsed >= Duration::from_millis(100) {
+                                log::warn!(
+                                    "Felrax egui frame slow label={} duration_ms={}",
+                                    label,
+                                    frame_elapsed.as_millis()
+                                );
+                            }
 
-                        let ui_started = Instant::now();
-                        let egui::FullOutput {
-                            textures_delta,
-                            shapes,
-                            pixels_per_point,
-                            platform_output,
-                            ..
-                        } = egui_context.run_ui(raw_input, |ctx| {
-                            (egui_win.ui_fn)(ctx, &render_state);
-                        });
-                        let ui_elapsed = ui_started.elapsed();
-                        if ui_elapsed >= Duration::from_millis(100) {
-                            log::warn!(
-                                "Felrax egui UI render slow label={} duration_ms={}",
-                                label,
-                                ui_elapsed.as_millis()
-                            );
-                        }
-
-                        if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
-                            if let Err(e) =
-                                egui_win.handle_platform_output(&platform_output, win_id, &proxy)
-                            {
-                                eprintln!("Error handling platform output: {}", e);
+                            if egui_win.context.has_requested_repaint() {
+                                let win_id = get_id_from_tao_id(window_id, &context);
+                                if let Some(id) = win_id {
+                                    proxy
+                                        .send_event(Message::Window(
+                                            id,
+                                            WindowMessage::RequestRedraw,
+                                        ))
+                                        .ok();
+                                }
                             }
                         }
 
-                        let paint_jobs = egui_win.context.tessellate(shapes, pixels_per_point);
-
-                        let width = egui_win.size.width;
-                        let height = egui_win.size.height;
-
-                        let screen_descriptor = egui_wgpu::ScreenDescriptor {
-                            size_in_pixels: [width, height],
-                            pixels_per_point: pixels_per_point,
-                        };
-
-                        let renderer_started = Instant::now();
-                        let rendered = egui_win.renderer.render_frame(
-                            screen_descriptor,
-                            paint_jobs,
-                            textures_delta,
-                        );
-                        let renderer_elapsed = renderer_started.elapsed();
-                        if renderer_elapsed >= Duration::from_millis(100) {
-                            log::warn!(
-                                "Felrax egui GPU render slow label={} duration_ms={}",
-                                label,
-                                renderer_elapsed.as_millis()
-                            );
-                        }
-
-                        if !rendered {
-                            if let Some(win_id) = get_id_from_tao_id(window_id, &context) {
-                                proxy
-                                    .send_event(Message::Window(
-                                        win_id,
-                                        WindowMessage::RequestRedraw,
-                                    ))
-                                    .ok();
-                            }
-                        }
-
-                        egui_win.last_frame_at = Some(Instant::now());
-                        let frame_elapsed = frame_started.elapsed();
-                        if frame_elapsed >= Duration::from_millis(100) {
-                            log::warn!(
-                                "Felrax egui frame slow label={} duration_ms={}",
-                                label,
-                                frame_elapsed.as_millis()
-                            );
-                        }
-
-                        if egui_win.context.has_requested_repaint() {
-                            let win_id = get_id_from_tao_id(window_id, &context);
-                            if let Some(id) = win_id {
-                                proxy
-                                    .send_event(Message::Window(id, WindowMessage::RequestRedraw))
-                                    .ok();
-                            }
+                        if let Ok(mut windows) = self.windows.lock() {
+                            windows.insert(label, egui_win);
+                        } else {
+                            log::error!("Felrax egui window state is poisoned after render");
                         }
                     }
                 }
@@ -318,7 +332,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
 }
 
 struct EguiWindow {
-    window: Window<Wry>,
     context: egui::Context,
     renderer: Renderer,
     clipboard: Option<arboard::Clipboard>,
@@ -343,24 +356,6 @@ unsafe impl Send for EguiWindow {}
 unsafe impl Sync for EguiWindow {}
 
 impl EguiWindow {
-    fn refresh_pointer_position(&mut self) {
-        if self.pointer_pos.is_some() {
-            return;
-        }
-
-        let Ok(cursor) = self.window.cursor_position() else {
-            return;
-        };
-        let Ok(origin) = self.window.outer_position() else {
-            return;
-        };
-        let scale_factor = f64::from(self.scale_factor.max(1.0));
-        self.pointer_pos = Some(egui::Pos2::new(
-            ((cursor.x - f64::from(origin.x)) / scale_factor) as f32,
-            ((cursor.y - f64::from(origin.y)) / scale_factor) as f32,
-        ));
-    }
-
     fn handle_event(&mut self, event: &TaoWindowEvent) -> bool {
         match event {
             TaoWindowEvent::CursorMoved { position, .. } => {
@@ -394,7 +389,6 @@ impl EguiWindow {
                 true
             }
             TaoWindowEvent::MouseInput { state, button, .. } => {
-                self.refresh_pointer_position();
                 if self
                     .pointer_pos
                     .is_some_and(|position| position.y < self.pointer_passthrough_top)
@@ -981,7 +975,6 @@ impl AppHandleExt for AppHandle {
         managed_windows.insert(
             label.to_string(),
             EguiWindow {
-                window,
                 context,
                 renderer,
                 clipboard: arboard::Clipboard::new().ok(),

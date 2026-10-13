@@ -154,7 +154,8 @@ impl FelraxUi {
 
         let desired = object_position
             .and_then(|(lat, lon)| {
-                let map = self.map_state.map();
+                let shared_map = self.map_state.shared_map();
+                let map = shared_map.try_read()?;
                 map.view()
                     .map_to_screen(lat_lon_to_web_mercator(lat, lon))
                     .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))

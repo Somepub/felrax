@@ -85,8 +85,8 @@ ffmpeg-sidecar = "2.5"
 nokhwa = "0.10.11"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta7" }
-felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-beta7" }
+felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta8" }
+felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-beta8" }
 socket2 = "0.5"
 rust_h264 = "0.4"
 iroh = "1.0.0-rc.0"

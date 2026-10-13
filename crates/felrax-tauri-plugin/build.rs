@@ -1,4 +1,7 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FELRAX_DESKTOP_SDK_DIR");
@@ -72,15 +75,14 @@ fn main() {
         });
     }
 
-    if let Ok(profile) = env::var("PROFILE") {
-        if let Some(profile_dir) = out_dir
+    if let Ok(profile) = env::var("PROFILE")
+        && let Some(profile_dir) = out_dir
             .ancestors()
             .find(|path| path.file_name().and_then(|name| name.to_str()) == Some(profile.as_str()))
-        {
-            fs::copy(&runtime_library, profile_dir.join(runtime_name)).unwrap_or_else(|error| {
-                panic!("unable to stage Felrax Desktop SDK runtime next to application: {error}")
-            });
-        }
+    {
+        fs::copy(&runtime_library, profile_dir.join(runtime_name)).unwrap_or_else(|error| {
+            panic!("unable to stage Felrax Desktop SDK runtime next to application: {error}")
+        });
     }
 
     println!("cargo:rerun-if-changed={}", link_library.display());
@@ -129,11 +131,15 @@ fn sdk_directory(target: &str) -> PathBuf {
                 );
             }
             if let Some(out_dir) = env::var_os("OUT_DIR") {
+                let out_dir = PathBuf::from(out_dir);
                 candidates.extend(
-                    PathBuf::from(out_dir)
+                    out_dir
                         .ancestors()
                         .map(|ancestor| ancestor.join(&configured)),
                 );
+                if let Some(project_root) = target_directory_parent(&out_dir) {
+                    candidates.push(project_root.join(&configured));
+                }
             }
         }
         for candidate in candidates {
@@ -169,11 +175,13 @@ fn sdk_directory(target: &str) -> PathBuf {
         roots.push(current_dir);
     }
     for root in roots {
-        for ancestor in root.ancestors() {
-            let asset_root = ancestor.join("assets/common/felrax/lib");
-            candidates.push(asset_root.join(target));
-            candidates.push(asset_root.join(target));
-            candidates.push(asset_root);
+        append_asset_candidates(&mut candidates, &root, target);
+    }
+    if let Some(out_dir) = env::var_os("OUT_DIR") {
+        let out_dir = PathBuf::from(out_dir);
+        append_asset_candidates(&mut candidates, &out_dir, target);
+        if let Some(project_root) = target_directory_parent(&out_dir) {
+            append_asset_candidates(&mut candidates, project_root, target);
         }
     }
 
@@ -185,4 +193,25 @@ fn sdk_directory(target: &str) -> PathBuf {
                 "Felrax Desktop SDK was not prepared for {target}. Set FELRAX_DESKTOP_SDK_DIR to the target SDK directory."
             )
         })
+}
+
+fn append_asset_candidates(candidates: &mut Vec<PathBuf>, root: &Path, target: &str) {
+    for ancestor in root.ancestors() {
+        let asset_root = ancestor.join("assets/common/felrax/lib");
+        candidates.push(asset_root.join(target));
+        candidates.push(asset_root);
+        if ancestor.file_name().and_then(|name| name.to_str()) == Some("target")
+            && let Some(project_root) = ancestor.parent()
+        {
+            let asset_root = project_root.join("assets/common/felrax/lib");
+            candidates.push(asset_root.join(target));
+            candidates.push(asset_root);
+        }
+    }
+}
+
+fn target_directory_parent(path: &Path) -> Option<&Path> {
+    path.ancestors()
+        .find(|ancestor| ancestor.file_name().and_then(|name| name.to_str()) == Some("target"))
+        .and_then(Path::parent)
 }
