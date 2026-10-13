@@ -114,22 +114,20 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             }
         }
 
-        {
-            let label_gap = (self.label_size_px * 0.22).clamp(3.0, 8.0);
-            if let Some(label) = self.label_image(&feature.callsign) {
-                let label_offset_y = self.symbol_top_extent(style, symbol, feature.stale)
-                    + label_gap
-                    + label.size.height() as f32;
-                let anchor_y = label_offset_y / label.size.height() as f32;
-                bundle.add_marker(
-                    p,
-                    &MarkerStyle::Image {
-                        image: label.image,
-                        anchor: Vector2::new(0.5, anchor_y),
-                        size: Some(label.size),
-                    },
-                );
-            }
+        let label_gap = (self.label_size_px * 0.22).clamp(3.0, 8.0);
+        if let Some(label) = self.label_image(&feature.callsign) {
+            let label_offset_y = self.symbol_top_extent(style, symbol, feature.stale)
+                + label_gap
+                + label.size.height() as f32;
+            let anchor_y = label_offset_y / label.size.height() as f32;
+            bundle.add_marker(
+                p,
+                &MarkerStyle::Image {
+                    image: label.image,
+                    anchor: Vector2::new(0.5, anchor_y),
+                    size: Some(label.size),
+                },
+            );
         }
 
         if feature.has_unread {

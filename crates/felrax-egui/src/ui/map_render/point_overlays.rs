@@ -1,10 +1,14 @@
 use crate::ui::{app::FelraxUi, components::UiTheme};
-use eframe::egui::{Align2, Color32, FontId, Pos2, Ui, vec2};
+use eframe::egui::{Align2, Color32, FontId, Id, Pos2, Ui, vec2};
 use felrax_core::{
     felrax_message::feature::Geom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
+use std::collections::HashSet;
+
+const SELF_LABEL_HIDE_STATE: &str = "map_point_overlay_self_label_hide_state";
+const SELF_LABEL_HIDE_RELEASE_PX: f32 = 8.0;
 
 impl FelraxUi {
     pub(crate) fn paint_point_overlays(&self, ui: &mut Ui) {
@@ -46,6 +50,7 @@ impl FelraxUi {
                                 None
                             } else {
                                 Some(PointOverlay::Text {
+                                    object_id: info.object_id.clone(),
                                     latitude: position.lat,
                                     longitude: position.lon,
                                     value: icon.label.clone(),
@@ -60,6 +65,7 @@ impl FelraxUi {
                             }
                         }
                         Geom::Text(text) => Some(PointOverlay::Text {
+                            object_id: info.object_id.clone(),
                             latitude: position.lat,
                             longitude: position.lon,
                             value: text.value.clone(),
@@ -84,7 +90,13 @@ impl FelraxUi {
             .hide_overlapping_map_objects;
         let map = self.map_state.map();
         let priority_marker_positions = self.priority_marker_positions(&map);
+        let previous_self_hidden = ui.ctx().data(|data| {
+            data.get_temp::<HashSet<String>>(Id::new(SELF_LABEL_HIDE_STATE))
+                .unwrap_or_default()
+        });
+        let mut current_self_hidden = HashSet::new();
         for overlay in overlays {
+            let object_id = overlay.object_id().to_owned();
             let (latitude, longitude) = overlay.position();
             let Some(screen) = map
                 .view()
@@ -96,38 +108,67 @@ impl FelraxUi {
             if !self.map_rect.contains(center) {
                 continue;
             }
+            let display = felrax_core::text::ellipsize(
+                overlay.value(),
+                felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
+            );
+            let font = FontId::proportional(overlay.size().points());
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(display.clone(), font.clone(), overlay.color());
+            let label_anchor = center + vec2(0.0, overlay.offset_y());
+            let label_rect = eframe::egui::Rect::from_min_size(
+                Pos2::new(
+                    label_anchor.x - galley.size().x * 0.5,
+                    label_anchor.y - galley.size().y,
+                ),
+                galley.size(),
+            );
+            let self_marker_overlap = priority_marker_positions
+                .iter()
+                .find(|(_, _, is_self)| *is_self)
+                .is_some_and(|(position, radius, _)| {
+                    let distance = distance_to_rect(*position, label_rect);
+                    let was_hidden = previous_self_hidden.contains(&object_id);
+                    let overlaps = if was_hidden {
+                        distance <= radius + SELF_LABEL_HIDE_RELEASE_PX
+                    } else {
+                        distance <= *radius
+                    };
+                    if overlaps {
+                        current_self_hidden.insert(object_id.clone());
+                    }
+                    overlaps
+                });
+            if self_marker_overlap {
+                continue;
+            }
             let overlaps_priority_marker = priority_marker_positions
                 .iter()
-                .any(|(position, radius)| center.distance(*position) <= *radius);
+                .filter(|(_, _, is_self)| !is_self)
+                .any(|(position, radius, _)| distance_to_rect(*position, label_rect) <= *radius);
             if hide_overlapping_map_objects && overlaps_priority_marker {
                 continue;
             }
             match overlay {
-                PointOverlay::Text {
-                    value,
-                    color,
-                    size,
-                    offset_y,
-                    ..
-                } if !value.trim().is_empty() => {
-                    let display = felrax_core::text::ellipsize(
-                        &value,
-                        felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-                    );
+                PointOverlay::Text { offset_y, .. } if !display.trim().is_empty() => {
                     paint_outlined_text(
                         ui,
                         center + vec2(0.0, offset_y),
                         &display,
-                        color,
-                        size.points(),
+                        overlay.color(),
+                        overlay.size().points(),
                     );
                 }
                 PointOverlay::Text { .. } => {}
             }
         }
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(Id::new(SELF_LABEL_HIDE_STATE), current_self_hidden);
+        });
     }
 
-    fn priority_marker_positions(&self, map: &galileo::Map) -> Vec<(Pos2, f32)> {
+    fn priority_marker_positions(&self, map: &galileo::Map) -> Vec<(Pos2, f32, bool)> {
         let (pli_records, current_gps) = {
             let state = self.runtime.map_state();
             let state = state.read();
@@ -153,6 +194,7 @@ impl FelraxUi {
                 positions.push((
                     self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
                     MapSymbolSize::PliHexagon.points() * 1.5,
+                    false,
                 ));
             }
         }
@@ -165,6 +207,7 @@ impl FelraxUi {
             positions.push((
                 self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
                 MapSymbolSize::GpsMarker.points() * 1.5,
+                true,
             ));
         }
 
@@ -174,6 +217,7 @@ impl FelraxUi {
 
 enum PointOverlay {
     Text {
+        object_id: String,
         latitude: f64,
         longitude: f64,
         value: String,
@@ -184,6 +228,36 @@ enum PointOverlay {
 }
 
 impl PointOverlay {
+    fn object_id(&self) -> &str {
+        match self {
+            Self::Text { object_id, .. } => object_id,
+        }
+    }
+
+    fn value(&self) -> &str {
+        match self {
+            Self::Text { value, .. } => value,
+        }
+    }
+
+    fn size(&self) -> MarkerLabelSize {
+        match self {
+            Self::Text { size, .. } => *size,
+        }
+    }
+
+    fn color(&self) -> Color32 {
+        match self {
+            Self::Text { color, .. } => *color,
+        }
+    }
+
+    fn offset_y(&self) -> f32 {
+        match self {
+            Self::Text { offset_y, .. } => *offset_y,
+        }
+    }
+
     fn position(&self) -> (f64, f64) {
         match self {
             Self::Text {
@@ -193,6 +267,14 @@ impl PointOverlay {
             } => (*latitude, *longitude),
         }
     }
+}
+
+fn distance_to_rect(center: Pos2, rect: eframe::egui::Rect) -> f32 {
+    let nearest = Pos2::new(
+        center.x.clamp(rect.left(), rect.right()),
+        center.y.clamp(rect.top(), rect.bottom()),
+    );
+    center.distance(nearest)
 }
 
 fn rgba_color(rgba: &felrax_core::felrax_message::Rgba) -> Color32 {
