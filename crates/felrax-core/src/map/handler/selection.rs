@@ -95,13 +95,11 @@ impl UserEventHandler for SelectionHandler {
         let uids = {
             let Some(profile) = self.profile.try_read() else {
                 log::debug!("Map selection deferred while profile is busy");
-                map.redraw();
                 return EventPropagation::Propagate;
             };
             let self_uid = profile.identity.uid.clone();
             let Some(renderer) = self.renderer.try_read() else {
                 log::debug!("Map selection deferred while renderer is busy");
-                map.redraw();
                 return EventPropagation::Propagate;
             };
             renderer.features_at_screen_position(map, click.screen_pointer_position, &self_uid)

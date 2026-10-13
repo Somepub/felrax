@@ -240,15 +240,14 @@ impl MapRenderer {
             gps.longitude
         );
 
-        let changed = self.self_marker.update_position(
+        let marker_changed = self.self_marker.update_position(
             map,
             gps.latitude,
             gps.longitude,
             gps.heading_deg.map(f64::to_radians),
         );
-
         Ok(RenderResult {
-            map_changed: changed,
+            map_changed: marker_changed,
         })
     }
 

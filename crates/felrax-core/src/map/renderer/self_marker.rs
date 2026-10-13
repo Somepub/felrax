@@ -19,6 +19,8 @@ use std::sync::{
     atomic::{AtomicU16, Ordering},
 };
 
+const MIN_VISIBLE_MOVEMENT_PX: f64 = 0.5;
+
 #[derive(Debug, Clone)]
 pub struct SelfMarkerFeature {
     pub geom: Geom<Point2>,
@@ -66,7 +68,7 @@ impl SelfMarkerRenderer {
 
     pub fn update_position(
         &mut self,
-        _map: &GalileoMap,
+        map: &GalileoMap,
         lat: f64,
         lon: f64,
         heading_rad: Option<f64>,
@@ -95,8 +97,11 @@ impl SelfMarkerRenderer {
                     let Some(feature) = layer.features_mut().get_mut(id) else {
                         return false;
                     };
-                    let changed = feature.geom != geom;
-                    feature.geom = geom.clone();
+                    let changed =
+                        feature.geom != geom && visible_movement(map, &feature.geom, &geom);
+                    if changed {
+                        feature.geom = geom.clone();
+                    }
                     changed
                 };
 
@@ -215,4 +220,19 @@ impl SelfMarkerRenderer {
             false
         }
     }
+}
+
+fn visible_movement(map: &GalileoMap, old: &Geom<Point2>, new: &Geom<Point2>) -> bool {
+    let (Geom::Point(old), Geom::Point(new)) = (old, new) else {
+        return true;
+    };
+    let Some(old) = map.view().map_to_screen(*old) else {
+        return true;
+    };
+    let Some(new) = map.view().map_to_screen(*new) else {
+        return true;
+    };
+    let dx = old.x() - new.x();
+    let dy = old.y() - new.y();
+    (dx * dx + dy * dy).sqrt() >= MIN_VISIBLE_MOVEMENT_PX
 }
