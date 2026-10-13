@@ -47,11 +47,13 @@ impl UserEventHandler for SelectionHandler {
             .screen_to_map(click.screen_pointer_position)
             .map(web_mercator_to_lat_lon);
 
-        let manual_location_click = if compact_ui() {
-            self.map_state.read().is_manual_location_mode()
-        } else {
-            *_button == MouseButton::Left && self.map_state.read().is_manual_location_mode()
-        };
+        let manual_location_click = self
+            .map_state
+            .try_read()
+            .is_some_and(|state| {
+                state.is_manual_location_mode()
+                    && (compact_ui() || *_button == MouseButton::Left)
+            });
 
         if manual_location_click {
             if let Some((latitude, longitude)) = coordinates {
@@ -91,8 +93,17 @@ impl UserEventHandler for SelectionHandler {
         );
 
         let uids = {
-            let self_uid = self.profile.read().identity.uid.clone();
-            let renderer = self.renderer.read();
+            let Some(profile) = self.profile.try_read() else {
+                log::debug!("Map selection deferred while profile is busy");
+                map.redraw();
+                return EventPropagation::Propagate;
+            };
+            let self_uid = profile.identity.uid.clone();
+            let Some(renderer) = self.renderer.try_read() else {
+                log::debug!("Map selection deferred while renderer is busy");
+                map.redraw();
+                return EventPropagation::Propagate;
+            };
             renderer.features_at_screen_position(map, click.screen_pointer_position, &self_uid)
         };
 

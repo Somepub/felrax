@@ -639,6 +639,7 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
         cargo.arg("build");
     }
     cargo.args(["-p", "felrax-desktop-sdk"]);
+    append_rustflag(&mut cargo, "-C debug-assertions=no");
     if release {
         cargo.arg("--release");
     }
@@ -1062,6 +1063,15 @@ fn configure_development_environment(command: &mut Command) {
     if env::var_os("RUST_BACKTRACE").is_none() {
         command.env("RUST_BACKTRACE", "1");
     }
+}
+
+pub(crate) fn append_rustflag(command: &mut Command, flag: &str) {
+    let mut rustflags = env::var("RUSTFLAGS").unwrap_or_default();
+    if !rustflags.is_empty() {
+        rustflags.push(' ');
+    }
+    rustflags.push_str(flag);
+    command.env("RUSTFLAGS", rustflags);
 }
 
 pub(crate) fn run_step(label: &str, command: &mut Command) -> Result<()> {

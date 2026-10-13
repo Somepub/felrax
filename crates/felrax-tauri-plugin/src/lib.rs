@@ -12,9 +12,8 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 use tauri::{App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry};
 use transport::RuntimeTransport;
@@ -22,6 +21,7 @@ pub use transport::{IngressSource, Transport, TransportContext, TransportError, 
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;
+const NATIVE_UI_ABI_FINGERPRINT: &str = "felrax-native-ui-v1;assertions=off;egui=0.34.1;egui-wgpu=0.34.1;wgpu=29.0.4;wgpu-core=29.0.4;wgpu-hal=29.0.4;wgpu-types=29.0.4";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -250,6 +250,18 @@ impl FelraxRuntime {
                 "incompatible Felrax native UI ABI: expected {NATIVE_UI_ABI_VERSION}, got {ui_version}"
             );
         }
+        let ui_fingerprint = unsafe { ffi::felrax_native_ui_abi_fingerprint() };
+        if ui_fingerprint.is_null() {
+            bail!("Felrax SDK does not expose the native UI ABI fingerprint");
+        }
+        let ui_fingerprint = unsafe { CStr::from_ptr(ui_fingerprint) }
+            .to_str()
+            .map_err(|error| anyhow!("Felrax SDK native UI ABI fingerprint is invalid: {error}"))?;
+        if ui_fingerprint != NATIVE_UI_ABI_FINGERPRINT {
+            bail!(
+                "incompatible Felrax native UI dependency graph: expected {NATIVE_UI_ABI_FINGERPRINT}, got {ui_fingerprint}"
+            );
+        }
         let data_dir = CString::new(data_dir.to_string_lossy().as_bytes())?;
         let namespace = CString::new(namespace)?;
         let raw = unsafe {
@@ -326,18 +338,11 @@ impl Drop for FelraxRuntime {
 struct FelraxSurface {
     visible: Arc<AtomicBool>,
     context: Arc<Mutex<Option<egui::Context>>>,
-    overlay_sync: Arc<OverlaySyncState>,
     overlay_window: Option<Window<Wry>>,
     host_window: Option<Window<Wry>>,
     overlay_inset: f32,
     app: AppHandle<Wry>,
     window_label: String,
-}
-
-#[derive(Default)]
-struct OverlaySyncState {
-    pending: AtomicBool,
-    generation: AtomicU64,
 }
 
 impl FelraxSurface {
@@ -352,7 +357,6 @@ impl FelraxSurface {
     ) -> Result<Self> {
         let visibility = Arc::new(AtomicBool::new(visible));
         let context = Arc::new(Mutex::new(None));
-        let overlay_sync = Arc::new(OverlaySyncState::default());
         let overlay_window = overlay_host_label
             .map(|_| {
                 app.get_window(label)
@@ -369,7 +373,6 @@ impl FelraxSurface {
             let overlay_for_events = overlay.clone();
             let host_for_events = host.clone();
             let visibility_for_events = visibility.clone();
-            let overlay_sync_for_events = overlay_sync.clone();
             host.on_window_event(move |event| {
                 if matches!(
                     event,
@@ -378,20 +381,20 @@ impl FelraxSurface {
                         | WindowEvent::Moved(_)
                         | WindowEvent::Focused(_)
                 ) {
-                    schedule_overlay_geometry_sync(
+                    if let Err(error) = sync_overlay_geometry(
                         &host_for_events,
                         &overlay_for_events,
                         overlay_inset,
-                        &visibility_for_events,
-                        &overlay_sync_for_events,
-                    );
+                        visibility_for_events.load(Ordering::Acquire),
+                    ) {
+                        log::debug!("Unable to synchronize Felrax overlay geometry: {error}");
+                    }
                 }
             });
         }
         let surface = Self {
             visible: visibility.clone(),
             context: context.clone(),
-            overlay_sync: overlay_sync.clone(),
             overlay_window: overlay_window.clone(),
             host_window: host_window.clone(),
             overlay_inset,
@@ -457,21 +460,16 @@ impl FelraxSurface {
         }
         if let Some(overlay) = self.overlay_window.as_ref() {
             if let Some(host) = self.host_window.as_ref() {
-                if let Err(error) =
-                    sync_overlay_geometry(host, overlay, self.overlay_inset, visible)
-                {
-                    log::error!("Unable to update Felrax overlay geometry: {error}");
-                }
-                schedule_overlay_geometry_sync(
-                    host,
-                    overlay,
-                    self.overlay_inset,
-                    &self.visible,
-                    &self.overlay_sync,
-                );
+                schedule_overlay_geometry_sync(host, overlay, self.overlay_inset, visible);
             } else {
-                if let Err(error) = set_overlay_visibility(overlay, visible) {
-                    log::error!("Unable to update Felrax overlay visibility: {error}");
+                let overlay_for_call = overlay.clone();
+                let overlay_for_task = overlay.clone();
+                if let Err(error) = overlay_for_call.run_on_main_thread(move || {
+                    if let Err(error) = set_overlay_visibility(&overlay_for_task, visible) {
+                        log::error!("Unable to update Felrax overlay visibility: {error}");
+                    }
+                }) {
+                    log::error!("Unable to schedule Felrax overlay visibility: {error}");
                 }
             }
             if visible {
@@ -540,42 +538,20 @@ fn schedule_overlay_geometry_sync(
     host: &Window<Wry>,
     overlay: &Window<Wry>,
     top_inset: f32,
-    visibility: &Arc<AtomicBool>,
-    state: &Arc<OverlaySyncState>,
+    requested_visible: bool,
 ) {
-    state.generation.fetch_add(1, Ordering::AcqRel);
-    if state.pending.swap(true, Ordering::AcqRel) {
-        return;
-    }
-
     let host = host.clone();
-    let overlay = overlay.clone();
-    let visibility = visibility.clone();
-    let state = state.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        loop {
-            let generation = state.generation.load(Ordering::Acquire);
-            std::thread::sleep(Duration::from_millis(16));
-            let _ = sync_overlay_geometry(
-                &host,
-                &overlay,
-                top_inset,
-                visibility.load(Ordering::Acquire),
-            );
-
-            if state.generation.load(Ordering::Acquire) != generation {
-                continue;
-            }
-
-            state.pending.store(false, Ordering::Release);
-            if state.generation.load(Ordering::Acquire) == generation {
-                break;
-            }
-            if state.pending.swap(true, Ordering::AcqRel) {
-                break;
-            }
+    let overlay_for_call = overlay.clone();
+    let overlay_for_task = overlay.clone();
+    if let Err(error) = overlay_for_call.run_on_main_thread(move || {
+        if let Err(error) =
+            sync_overlay_geometry(&host, &overlay_for_task, top_inset, requested_visible)
+        {
+            log::debug!("Unable to synchronize Felrax overlay geometry: {error}");
         }
-    });
+    }) {
+        log::debug!("Unable to schedule Felrax overlay geometry: {error}");
+    }
 }
 
 struct NativeUi(*mut c_void);

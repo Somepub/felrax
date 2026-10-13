@@ -427,9 +427,10 @@ impl GroupApplicationReceiver for MapController {
                 )?;
 
                 let pli_uid = location.uid.clone();
+                let created_at = location.ts;
                 let info = MapObjectInfo::pli(
                     location,
-                    now,
+                    created_at,
                     sender_uid.clone(),
                     vec![group_id],
                     sender_uid == own_uid,

@@ -55,6 +55,18 @@ class FelraxRuntimeService : Service() {
             enqueueRuntimeStart()
         }
     }
+    private val runtimeHealthCheck = object : Runnable {
+        override fun run() {
+            if (serviceDestroyed.get() || exitRequested.get()) return
+            val current = runtime
+            if (current != null && !runCatching { current.isRunning }.getOrDefault(false)) {
+                Log.e(TAG, "Felrax runtime stopped unexpectedly; scheduling a restart")
+                runtime = null
+                enqueueRuntimeStart()
+            }
+            lifecycleHandler.postDelayed(this, RUNTIME_HEALTH_INTERVAL_MS)
+        }
+    }
     private val subscriptions = ConcurrentHashMap<IBinder, RuntimeSubscription>()
     private val uiLeases = ConcurrentHashMap<IBinder, IBinder.DeathRecipient>()
     private val visibleUiLeases = ConcurrentHashMap<IBinder, Boolean>()
@@ -152,6 +164,7 @@ class FelraxRuntimeService : Service() {
         super.onCreate()
         ensureNotificationChannel()
         acquireRuntimeWakeLock()
+        lifecycleHandler.postDelayed(runtimeHealthCheck, RUNTIME_HEALTH_INTERVAL_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -206,6 +219,7 @@ class FelraxRuntimeService : Service() {
         serviceDestroyed.set(true)
         LocationProvider.setForegroundActive(false)
         lifecycleHandler.removeCallbacks(backgroundFallback)
+        lifecycleHandler.removeCallbacks(runtimeHealthCheck)
         uiLeases.forEach { (token, recipient) ->
             runCatching { token.unlinkToDeath(recipient, 0) }
         }
@@ -531,6 +545,7 @@ class FelraxRuntimeService : Service() {
         private const val CHANNEL_ID = "felrax_runtime"
         private const val EVENT_CHANNEL_ID = "felrax_events"
         private const val NOTIFICATION_ID = 20_001
+        private const val RUNTIME_HEALTH_INTERVAL_MS = 5_000L
         private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5L * 60L * 1000L
     }

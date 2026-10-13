@@ -452,9 +452,10 @@ impl FelraxUi {
 
             if object_center.is_some() {
                 let map = self.runtime.map();
-                let map = map.read();
-                let view_size = map.view().size();
-                radial_position = Point2::new(view_size.half_width(), view_size.half_height());
+                if let Some(map) = map.try_read() {
+                    let view_size = map.view().size();
+                    radial_position = Point2::new(view_size.half_width(), view_size.half_height());
+                }
             }
 
             dispatcher.dispatch_interaction(InteractionInput::Select {

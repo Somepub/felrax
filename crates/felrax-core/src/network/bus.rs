@@ -26,6 +26,7 @@ const CONTROL_INBOUND_CAPACITY: usize = 512;
 const TRANSPORT_CAPACITY: usize = 4_096;
 const OUTBOX_CAPACITY: usize = 4_096;
 const INBOUND_DEDUP_CAPACITY: usize = 65_536;
+const HISTORY_QUEUE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransportStatus {
@@ -276,7 +277,7 @@ impl NetworkBus {
         ) {
             self.inner
                 .tx_control_inbound
-                .send_timeout(inbound, std::time::Duration::from_secs(30))
+                .send_timeout(inbound, HISTORY_QUEUE_WAIT)
                 .map_err(|error| match error {
                     crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
                     crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
@@ -429,7 +430,7 @@ impl NetworkBus {
             match self
                 .inner
                 .tx_inbound
-                .send_timeout(inbound, std::time::Duration::from_secs(30))
+                .send_timeout(inbound, HISTORY_QUEUE_WAIT)
             {
                 Ok(()) => {
                     self.wake();
@@ -465,7 +466,7 @@ impl NetworkBus {
             match self
                 .inner
                 .tx_inbound
-                .send_timeout(inbound, std::time::Duration::from_secs(30))
+                .send_timeout(inbound, HISTORY_QUEUE_WAIT)
             {
                 Ok(()) => {
                     self.wake();

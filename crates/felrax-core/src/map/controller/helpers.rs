@@ -157,11 +157,15 @@ pub(super) fn prepare_local_restore(
     let mut plis = Vec::new();
     let mut features = Vec::new();
 
-    for info in objects {
+    for mut info in objects {
         match &info.payload {
             MapObjectPayload::Pli(pli)
                 if pli.uid != own_uid && PliFreshness::at(pli.ts, now) != PliFreshness::Expired =>
             {
+                if info.created_at > info.updated_at {
+                    info.created_at = info.updated_at;
+                    store.upsert(info.clone());
+                }
                 plis.push(info);
             }
             MapObjectPayload::Feature(_) => features.push(info),

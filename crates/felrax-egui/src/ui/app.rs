@@ -175,8 +175,11 @@ impl FelraxUi {
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }
-                self.routes
-                    .paint_overlay(ui, &self.map_state.map(), self.map_rect);
+                if let Some(map) = self.map_state.shared_map().try_read() {
+                    self.routes.paint_overlay(ui, &map, self.map_rect);
+                } else {
+                    ui.ctx().request_repaint();
+                }
                 self.paint_internal_feature_markers(ui);
                 self.paint_point_overlays(ui);
                 self.paint_selection_highlights(ui);
@@ -205,7 +208,12 @@ impl FelraxUi {
     fn show_map(&mut self, ui: &mut Ui) {
         self.map_rect = ui.available_rect_before_wrap();
         EguiMap::new(&mut self.map_state).show_ui(ui);
-        let dpi = self.map_state.map().view().dpi_scale_factor();
+        let shared_map = self.map_state.shared_map();
+        let Some(map) = shared_map.try_read() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        let dpi = map.view().dpi_scale_factor();
         if display_scale_changed(self.last_map_dpi, dpi) {
             self.last_map_dpi = dpi;
             self.runtime

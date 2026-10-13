@@ -84,6 +84,10 @@ object FelraxRuntime {
             config.transport?.let(existing::attachTransport)
             return existing
         }
+        handle?.let { stale ->
+            runCatching { stale.stop() }
+            handle = null
+        }
         val appContext = context.applicationContext
         val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
             ?: config.defaultProtocol.storageNamespace
