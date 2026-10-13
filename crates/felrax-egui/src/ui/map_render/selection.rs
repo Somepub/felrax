@@ -6,7 +6,6 @@ use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
 use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
-    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
     profile::PliSymbolStyle,
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
@@ -43,7 +42,11 @@ impl FelraxUi {
             return;
         }
 
-        let map = self.map_state.map();
+        let shared_map = self.map_state.shared_map();
+        let Some(map) = shared_map.try_read() else {
+            ui.ctx().request_repaint();
+            return;
+        };
         let theme = UiTheme::tactical_dark();
         let accent = theme.map.selection;
         let map_point_to_screen = |point: galileo_types::cartesian::Point2| {
@@ -96,7 +99,8 @@ impl FelraxUi {
                                 .unwrap_or_default();
                         match style {
                             PliSymbolStyle::Hexagon => {
-                                let size = MapSymbolSize::PliHexagon.points() * marker_outline_scale;
+                                let size =
+                                    MapSymbolSize::PliHexagon.points() * marker_outline_scale;
                                 let points = (0..6)
                                     .map(|index| {
                                         let angle = index as f32 * std::f32::consts::TAU / 6.0;
@@ -122,27 +126,11 @@ impl FelraxUi {
                                 );
                             }
                             PliSymbolStyle::Milsymbol => {
-                                let dpi = map.view().dpi_scale_factor().max(1.0);
-                                let symbol = MilSymbol::with_options(
-                                    pli.symbol_sidc.as_deref().unwrap_or_default(),
-                                    MilSymbolOptions {
-                                        size: MapSymbolSize::PliMilSymbol.physical_pixels(&map)
-                                            as f64,
-                                        ..Default::default()
-                                    },
-                                );
-                                let size = vec2(
-                                    symbol.width().ceil() as f32 / dpi,
-                                    symbol.height().ceil() as f32 / dpi,
-                                );
-                                let (anchor_x, anchor_y) = symbol.anchor();
-                                let anchor = vec2(
-                                    anchor_x as f32 / symbol.width().max(1.0) as f32,
-                                    anchor_y as f32 / symbol.height().max(1.0) as f32,
-                                );
+                                let size =
+                                    MapSymbolSize::PliMilSymbol.points() * marker_outline_scale;
                                 paint_selected_frame(
                                     ui,
-                                    Rect::from_min_size(center - anchor * size, size),
+                                    Rect::from_center_size(center, vec2(size, size)),
                                     theme,
                                 );
                             }
@@ -252,30 +240,15 @@ impl FelraxUi {
                             );
                         }
                     }
-                    Some(FeatureGeom::Milsymbol(symbol)) => {
+                    Some(FeatureGeom::Milsymbol(_)) => {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let options = MilSymbolOptions {
-                                size: MapSymbolSize::FeatureMilSymbol.physical_pixels(&map) as f64,
-                                standard: DStandard::from_wire_value(symbol.standard),
-                                text_fields: TextFields::from_map(&symbol.text_fields),
-                                ..Default::default()
-                            };
-                            let rendered = MilSymbol::with_options(&symbol.sidc, options);
-                            let dpi = map.view().dpi_scale_factor().max(1.0);
-                            let size = vec2(
-                                rendered.width().ceil() as f32 / dpi,
-                                rendered.height().ceil() as f32 / dpi,
-                            );
-                            let (anchor_x, anchor_y) = rendered.anchor();
-                            let anchor = vec2(
-                                anchor_x as f32 / rendered.width().max(1.0) as f32,
-                                anchor_y as f32 / rendered.height().max(1.0) as f32,
-                            );
+                            let size =
+                                MapSymbolSize::FeatureMilSymbol.points() * marker_outline_scale;
                             paint_selected_frame(
                                 ui,
-                                Rect::from_min_size(center - anchor * size, size),
+                                Rect::from_center_size(center, vec2(size, size)),
                                 theme,
                             );
                         }

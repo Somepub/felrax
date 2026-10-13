@@ -292,6 +292,7 @@ mod tests {
             speed_mps: None,
             provider: None,
             elapsed_realtime_ns: None,
+            symbol: None,
         }
     }
 

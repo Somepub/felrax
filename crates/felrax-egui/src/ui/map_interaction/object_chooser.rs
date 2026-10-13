@@ -2,7 +2,6 @@ use crate::ui::app::FelraxUi;
 use crate::ui::{
     components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
     format::short_object_id,
-    panels::paint_object_preview,
 };
 use eframe::egui::{
     Align2, Area, Color32, FontId, Frame as EguiFrame, Id, Margin, Order, Rect, ScrollArea, Sense,
@@ -28,7 +27,10 @@ impl FelraxUi {
         let theme = UiTheme::tactical_dark();
         let group_names = {
             let profile = self.runtime.profile();
-            let profile = profile.read();
+            let Some(profile) = profile.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
             profile
                 .groups
                 .entries
@@ -37,8 +39,14 @@ impl FelraxUi {
                 .collect::<Vec<_>>()
         };
         let choices = {
-            let state = map_state.read();
-            let info = state.object_info.read();
+            let Some(state) = map_state.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            let Some(info) = state.object_info.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
             uids.iter()
                 .map(|uid| {
                     let entry = info.get(uid);
@@ -130,7 +138,6 @@ impl FelraxUi {
                         is_mine,
                         icon,
                         accent,
-                        entry.cloned(),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -268,7 +275,6 @@ impl FelraxUi {
                                                 is_mine,
                                                 icon,
                                                 accent,
-                                                preview,
                                             ) in &choices
                                             {
                                                 let (rect, response) = ui.allocate_exact_size(
@@ -294,38 +300,32 @@ impl FelraxUi {
                                                     pos2(rect.left() + 33.0, rect.center().y),
                                                     Vec2::splat(MAP_CHOOSER_PREVIEW_SIZE),
                                                 );
-                                                if let Some(preview) = preview {
-                                                    paint_object_preview(
-                                                        ui, theme, type_icon, preview, true,
-                                                    );
-                                                } else {
-                                                    ui.painter().rect_filled(
-                                                        type_icon,
-                                                        9.0,
-                                                        Color32::from_rgba_unmultiplied(
-                                                            accent.r(),
-                                                            accent.g(),
-                                                            accent.b(),
-                                                            38,
-                                                        ),
-                                                    );
-                                                    ui.painter().rect_stroke(
-                                                        type_icon,
-                                                        9.0,
-                                                        Stroke::new(
-                                                            MAP_CHOOSER_PREVIEW_BORDER_W,
-                                                            *accent,
-                                                        ),
-                                                        eframe::egui::StrokeKind::Inside,
-                                                    );
-                                                    ComponentIcons::paint(
-                                                        ui,
-                                                        type_icon.center(),
-                                                        *icon,
+                                                ui.painter().rect_filled(
+                                                    type_icon,
+                                                    9.0,
+                                                    Color32::from_rgba_unmultiplied(
+                                                        accent.r(),
+                                                        accent.g(),
+                                                        accent.b(),
+                                                        38,
+                                                    ),
+                                                );
+                                                ui.painter().rect_stroke(
+                                                    type_icon,
+                                                    9.0,
+                                                    Stroke::new(
+                                                        MAP_CHOOSER_PREVIEW_BORDER_W,
                                                         *accent,
-                                                        22.0,
-                                                    );
-                                                }
+                                                    ),
+                                                    eframe::egui::StrokeKind::Inside,
+                                                );
+                                                ComponentIcons::paint(
+                                                    ui,
+                                                    type_icon.center(),
+                                                    *icon,
+                                                    *accent,
+                                                    22.0,
+                                                );
                                                 let text_x = rect.left() + 63.0;
                                                 let badge_rect = is_mine.then(|| {
                                                     Rect::from_min_size(
