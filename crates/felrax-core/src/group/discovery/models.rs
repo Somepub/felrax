@@ -1,4 +1,5 @@
 use super::*;
+use crate::felrax_message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -299,20 +300,18 @@ impl NearbyInviteRequest {
     }
 }
 
-fn group_audit_entry_to_proto(
-    entry: &group::GroupAuditEntry,
-) -> crate::felrax_message::GroupAuditEntry {
-    crate::felrax_message::GroupAuditEntry {
+fn group_audit_entry_to_proto(entry: &group::GroupAuditEntry) -> felrax_message::GroupAuditEntry {
+    felrax_message::GroupAuditEntry {
         id: entry.id.clone(),
         action: match entry.action {
             group::GroupAuditAction::MemberInvited => {
-                crate::felrax_message::GroupAuditAction::GroupMemberInvited.into()
+                felrax_message::GroupAuditAction::GroupMemberInvited.into()
             }
             group::GroupAuditAction::MemberRemoved => {
-                crate::felrax_message::GroupAuditAction::GroupMemberRemoved.into()
+                felrax_message::GroupAuditAction::GroupMemberRemoved.into()
             }
             group::GroupAuditAction::MemberRoleChanged => {
-                crate::felrax_message::GroupAuditAction::GroupMemberRoleChanged.into()
+                felrax_message::GroupAuditAction::GroupMemberRoleChanged.into()
             }
         },
         actor_device_id: entry.actor_device_id.clone(),
@@ -333,29 +332,29 @@ fn group_audit_entry_to_proto(
     }
 }
 
-fn member_role_to_proto(role: group::MemberRole) -> crate::felrax_message::GroupMemberRole {
+fn member_role_to_proto(role: group::MemberRole) -> felrax_message::GroupMemberRole {
     match role {
-        group::MemberRole::Owner => crate::felrax_message::GroupMemberRole::GroupOwner,
-        group::MemberRole::Admin => crate::felrax_message::GroupMemberRole::GroupAdmin,
-        group::MemberRole::Member => crate::felrax_message::GroupMemberRole::GroupMember,
-        group::MemberRole::Observer => crate::felrax_message::GroupMemberRole::GroupObserver,
+        group::MemberRole::Owner => felrax_message::GroupMemberRole::GroupOwner,
+        group::MemberRole::Admin => felrax_message::GroupMemberRole::GroupAdmin,
+        group::MemberRole::Member => felrax_message::GroupMemberRole::GroupMember,
+        group::MemberRole::Observer => felrax_message::GroupMemberRole::GroupObserver,
     }
 }
 
 pub(crate) fn group_audit_entry_from_proto(
-    entry: crate::felrax_message::GroupAuditEntry,
+    entry: felrax_message::GroupAuditEntry,
 ) -> Option<group::GroupAuditEntry> {
-    let action = match crate::felrax_message::GroupAuditAction::try_from(entry.action).ok()? {
-        crate::felrax_message::GroupAuditAction::GroupMemberInvited => {
+    let action = match felrax_message::GroupAuditAction::try_from(entry.action).ok()? {
+        felrax_message::GroupAuditAction::GroupMemberInvited => {
             group::GroupAuditAction::MemberInvited
         }
-        crate::felrax_message::GroupAuditAction::GroupMemberRemoved => {
+        felrax_message::GroupAuditAction::GroupMemberRemoved => {
             group::GroupAuditAction::MemberRemoved
         }
-        crate::felrax_message::GroupAuditAction::GroupMemberRoleChanged => {
+        felrax_message::GroupAuditAction::GroupMemberRoleChanged => {
             group::GroupAuditAction::MemberRoleChanged
         }
-        crate::felrax_message::GroupAuditAction::Unspecified => return None,
+        felrax_message::GroupAuditAction::Unspecified => return None,
     };
     let previous_role = if entry.previous_role == 0 {
         None
@@ -381,12 +380,12 @@ pub(crate) fn group_audit_entry_from_proto(
 }
 
 fn member_role_from_proto(value: i32) -> Option<group::MemberRole> {
-    match crate::felrax_message::GroupMemberRole::try_from(value).ok()? {
-        crate::felrax_message::GroupMemberRole::GroupOwner => Some(group::MemberRole::Owner),
-        crate::felrax_message::GroupMemberRole::GroupAdmin => Some(group::MemberRole::Admin),
-        crate::felrax_message::GroupMemberRole::GroupMember => Some(group::MemberRole::Member),
-        crate::felrax_message::GroupMemberRole::GroupObserver => Some(group::MemberRole::Observer),
-        crate::felrax_message::GroupMemberRole::Unspecified => None,
+    match felrax_message::GroupMemberRole::try_from(value).ok()? {
+        felrax_message::GroupMemberRole::GroupOwner => Some(group::MemberRole::Owner),
+        felrax_message::GroupMemberRole::GroupAdmin => Some(group::MemberRole::Admin),
+        felrax_message::GroupMemberRole::GroupMember => Some(group::MemberRole::Member),
+        felrax_message::GroupMemberRole::GroupObserver => Some(group::MemberRole::Observer),
+        felrax_message::GroupMemberRole::Unspecified => None,
     }
 }
 

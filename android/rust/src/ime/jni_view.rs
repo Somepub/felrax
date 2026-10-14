@@ -2,7 +2,7 @@ use super::callbacks::*;
 use jni::objects::*;
 use jni::signature::{Primitive, ReturnType};
 use jni::{JNIEnv, JavaVM, NativeMethod};
-use parking_lot::{const_mutex, Mutex};
+use parking_lot::{Mutex, const_mutex};
 use std::ops::Range;
 use std::os::raw::c_void;
 use std::sync::Arc;
@@ -119,6 +119,20 @@ impl JImeView {
         }
         Ok(())
     }
+
+    pub fn ime_inset_bottom_px(&self) -> anyhow::Result<u32> {
+        let mut env = self.jni.java_vm.attach_current_thread()?;
+        let value = unsafe {
+            env.call_method_unchecked(
+                &self.object,
+                self.jni.m_ime_inset_bottom,
+                ReturnType::Primitive(Primitive::Int),
+                &[],
+            )?
+        }
+        .i()?;
+        Ok(value.max(0) as u32)
+    }
 }
 
 struct JImeViewJni {
@@ -130,6 +144,7 @@ struct JImeViewJni {
     m_update_selection: JMethodID,
     m_hide_keyboard: JMethodID,
     m_show_keyboard: JMethodID,
+    m_ime_inset_bottom: JMethodID,
 }
 
 impl JImeViewJni {
@@ -175,6 +190,7 @@ impl JImeViewJni {
         let m_update_selection = env.get_method_id(&c_ImeView, "updateSelection", "(JIIII)V")?;
         let m_hide_keyboard = env.get_method_id(&c_ImeView, "hideKeyboard", "()V")?;
         let m_show_keyboard = env.get_method_id(&c_ImeView, "showKeyboard", "()V")?;
+        let m_ime_inset_bottom = env.get_method_id(&c_ImeView, "getImeInsetBottom", "()I")?;
 
         let this = Self {
             java_vm: env.get_java_vm()?,
@@ -185,6 +201,7 @@ impl JImeViewJni {
             m_update_selection,
             m_hide_keyboard,
             m_show_keyboard,
+            m_ime_inset_bottom,
         };
 
         Ok(lock.insert(Arc::new(this)).clone())
@@ -206,6 +223,11 @@ impl JImeViewJni {
                 "nativeConnectionClosed",
                 "(J)V",
                 Java_ee_felrax_rust_ime_glue_ImeView_nativeConnectionClosed
+            ),
+            native_method!(
+                "nativeViewportChanged",
+                "()V",
+                Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged
             ),
             native_method!(
                 "nativeSendKeyEvent",

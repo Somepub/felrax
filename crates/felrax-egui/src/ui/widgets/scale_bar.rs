@@ -7,6 +7,7 @@ use eframe::egui::{
     Align2, Area, FontId, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::map::web_mercator_zoom_for_resolution;
+use felrax_core::ui_profile;
 use galileo::Map;
 
 pub struct ScaleBar;
@@ -24,7 +25,7 @@ impl ScaleBar {
         let margins = MapWidget::Scale.margins(ui.ctx());
         let theme = UiTheme::tactical_dark();
         let content = ui.ctx().content_rect();
-        let compact = felrax_core::platform::ui_profile::compact_ui();
+        let compact = ui_profile::compact_ui();
         let portrait_panel = panel_open && content.height() > content.width();
         let panel_bottom = if portrait_panel {
             content.height() * default_portrait_height_fraction()

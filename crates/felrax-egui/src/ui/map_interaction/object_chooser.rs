@@ -7,6 +7,7 @@ use eframe::egui::{
     Align2, Area, Color32, FontId, Frame as EguiFrame, Id, Margin, Order, Rect, ScrollArea, Sense,
     Stroke, Ui, Vec2, pos2, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{InteractionInput, MapClickContext, MapObjectInfo, MapObjectPayload},
@@ -147,7 +148,7 @@ impl FelraxUi {
             .request_repaint_after(web_time::Duration::from_secs(1));
         let width = (self.map_rect.width() - S12 * 2.0).clamp(MAP_CHOOSER_MIN_W, MAP_CHOOSER_MAX_W);
 
-        let visible_choice_count = if felrax_core::platform::ui_profile::compact_ui() {
+        let visible_choice_count = if ui_profile::compact_ui() {
             choices.len() + 1
         } else {
             choices.len()
@@ -162,7 +163,7 @@ impl FelraxUi {
         let mut close = false;
         let mut chosen_uid = None;
 
-        let mut add_here = if felrax_core::platform::ui_profile::compact_ui() {
+        let mut add_here = if ui_profile::compact_ui() {
             false
         } else {
             false
@@ -389,7 +390,7 @@ impl FelraxUi {
                                                 ui.add_space(8.0);
                                             }
 
-                                            if felrax_core::platform::ui_profile::compact_ui() {
+                                            if ui_profile::compact_ui() {
                                                 let (rect, response) = ui.allocate_exact_size(
                                                     vec2(
                                                         ui.available_width(),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tak;
 use crate::text::{self, normalize_feature_text};
 
 impl MapController {
@@ -278,7 +279,7 @@ impl MapController {
             Some(MapObjectPayload::Feature(_)) => {
                 let owned = info.as_ref().is_some_and(|info| info.sender_uid == own_uid);
                 if owned {
-                    self.send_tak(Some(crate::tak::encode_remove(&uid)));
+                    self.send_tak(Some(tak::encode_remove(&uid)));
                     let groups = info
                         .as_ref()
                         .map(|info| info.groups.as_slice())

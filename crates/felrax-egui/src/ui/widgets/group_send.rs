@@ -9,6 +9,7 @@ use eframe::egui::{
     Align, Align2, Area, Color32, Frame, Id, Layout, Order, RichText, Sense, Stroke, StrokeKind,
     Ui, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, feature::Geom},
@@ -148,12 +149,11 @@ impl GroupSendWidget {
                                     ui.add_space(S12);
                                 });
                             } else {
-                                let group_list_max_h =
-                                    if felrax_core::platform::ui_profile::compact_ui() {
-                                        (screen.height() * 0.34).clamp(132.0, 280.0)
-                                    } else {
-                                        (screen.height() * 0.48).clamp(176.0, 420.0)
-                                    };
+                                let group_list_max_h = if ui_profile::compact_ui() {
+                                    (screen.height() * 0.34).clamp(132.0, 280.0)
+                                } else {
+                                    (screen.height() * 0.48).clamp(176.0, 420.0)
+                                };
 
                                 eframe::egui::ScrollArea::vertical()
                                     .id_salt("group_send_groups")

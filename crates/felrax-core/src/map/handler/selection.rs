@@ -4,8 +4,8 @@ use crate::{
         MapClickContext, MapStateHandle, controller::InteractionInput, renderer::RendererHandle,
         web_mercator_to_lat_lon,
     },
-    platform::ui_profile::compact_ui,
     profile::ProfileHandle,
+    ui_profile::compact_ui,
 };
 use galileo::control::MouseButton;
 use galileo::{
@@ -47,13 +47,9 @@ impl UserEventHandler for SelectionHandler {
             .screen_to_map(click.screen_pointer_position)
             .map(web_mercator_to_lat_lon);
 
-        let manual_location_click = self
-            .map_state
-            .try_read()
-            .is_some_and(|state| {
-                state.is_manual_location_mode()
-                    && (compact_ui() || *_button == MouseButton::Left)
-            });
+        let manual_location_click = self.map_state.try_read().is_some_and(|state| {
+            state.is_manual_location_mode() && (compact_ui() || *_button == MouseButton::Left)
+        });
 
         if manual_location_click {
             if let Some((latitude, longitude)) = coordinates {

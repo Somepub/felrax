@@ -7,6 +7,8 @@ const REGULAR: u8 = 2;
 static OVERRIDE: AtomicU8 = AtomicU8::new(UNSET);
 static EMBEDDED_HOST: AtomicU8 = AtomicU8::new(0);
 
+pub const EMBEDDED_MAP_RENDER_SCALE: f32 = 0.8;
+
 #[cfg(target_os = "android")]
 const PLATFORM_DEFAULT_COMPACT: bool = true;
 
@@ -35,6 +37,14 @@ pub fn reset_compact_ui() {
 
 pub fn embedded_host() -> bool {
     EMBEDDED_HOST.load(Ordering::Relaxed) != 0
+}
+
+pub fn embedded_map_render_scale() -> f32 {
+    if embedded_host() {
+        EMBEDDED_MAP_RENDER_SCALE
+    } else {
+        1.0
+    }
 }
 
 pub fn set_embedded_host(embedded: bool) {

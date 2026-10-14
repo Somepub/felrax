@@ -1,3 +1,4 @@
+use crate::network;
 use crate::{
     map::LocalMapCheckpointStore,
     network::{bus::NetworkBus, monitor::NetworkIngressSource},
@@ -364,7 +365,7 @@ async fn start_server(
                 Ok(sync) => {
                     route_network.update_server_replay(
                         route_server_id.clone(),
-                        crate::network::bus::ServerReplayDiagnostics {
+                        network::bus::ServerReplayDiagnostics {
                             scanned: sync.scanned as u64,
                             total: sync.total,
                             server_total: sync.server_total,
@@ -497,7 +498,7 @@ impl RuntimeSink for ServerSink {
             self.network
                 .stage_server_checkpoint(self.id.clone(), cache.encode_to_vec());
         }
-        let diagnostics = crate::network::bus::ServerReplayDiagnostics {
+        let diagnostics = network::bus::ServerReplayDiagnostics {
             scanned: stats.scanned,
             total: stats.total,
             server_total: stats.server_total,

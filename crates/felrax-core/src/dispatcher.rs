@@ -12,6 +12,7 @@ use crate::{
     profile::ProfileHandle,
     tak::{TakCotObject, TakCotParser},
 };
+use crate::{group, map};
 use crossbeam_channel::{Receiver, Sender};
 use galileo::Map;
 use parking_lot::RwLock;
@@ -256,17 +257,15 @@ impl Dispatcher {
         self.controller.local_restore_total()
     }
 
-    pub(crate) fn take_local_restore_events(&mut self) -> Vec<crate::map::RestoredMapObject> {
+    pub(crate) fn take_local_restore_events(&mut self) -> Vec<map::RestoredMapObject> {
         self.controller.take_local_restore_events()
     }
 
-    pub(crate) fn take_local_restore_watermarks(
-        &mut self,
-    ) -> Vec<(crate::group::GroupId, String, u64)> {
+    pub(crate) fn take_local_restore_watermarks(&mut self) -> Vec<(group::GroupId, String, u64)> {
         self.controller.take_local_restore_watermarks()
     }
 
-    pub fn local_persistence_snapshot(&self) -> crate::map::LocalPersistenceSnapshot {
+    pub fn local_persistence_snapshot(&self) -> map::LocalPersistenceSnapshot {
         self.controller.local_persistence_snapshot()
     }
 

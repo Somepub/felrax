@@ -1,4 +1,5 @@
 use super::*;
+use crate::{felrax_message, tak};
 
 impl MapController {
     pub(crate) fn send_tak(&self, cot: Option<String>) {
@@ -11,10 +12,7 @@ impl MapController {
     }
 
     pub(crate) fn send_tak_feature(&self, feature: &Feature) {
-        self.send_tak(crate::tak::encode_feature(
-            feature,
-            now_ts().seconds.max(0) as u64,
-        ));
+        self.send_tak(tak::encode_feature(feature, now_ts().seconds.max(0) as u64));
     }
 
     pub(super) fn send_tak_pli_if_due(&mut self, gps: &GpsLocation) {
@@ -42,7 +40,7 @@ impl MapController {
         let pli = Pli {
             uid: profile.identity.uid.clone(),
             callsign: profile.identity.callsign.clone(),
-            pos: Some(crate::felrax_message::Point {
+            pos: Some(felrax_message::Point {
                 lat: gps.latitude,
                 lon: gps.longitude,
             }),
@@ -51,13 +49,12 @@ impl MapController {
             speed_mps: gps.speed,
             provider: gps.provider.label().to_owned(),
             elapsed_realtime_ns: gps.elapsed_realtime_ns.unwrap_or_default(),
-            symbol_style: crate::felrax_message::PliSymbolKind::from(
-                profile.settings.pli_symbol.style,
-            ) as i32,
+            symbol_style: felrax_message::PliSymbolKind::from(profile.settings.pli_symbol.style)
+                as i32,
             symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
             symbol_icon: Some(profile.settings.pli_symbol.phosphor_icon.clone()),
         };
-        let Some(cot) = crate::tak::encode_pli(&pli) else {
+        let Some(cot) = tak::encode_pli(&pli) else {
             return;
         };
         if forwarder.send(cot).is_ok() {
@@ -349,7 +346,7 @@ impl MapController {
     pub fn broadcast_chat_message(&self, to_uid: String, text: String, message_uid: String) {
         let groups = self.profile.read().groups.active_send_groups();
         let identity = self.profile.read().identity.clone();
-        self.send_tak(Some(crate::tak::encode_chat(
+        self.send_tak(Some(tak::encode_chat(
             &identity.uid,
             &identity.callsign,
             &to_uid,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::map;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RestoredMapObject {
@@ -188,7 +189,7 @@ impl MapController {
                         provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
                         elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
                             .then_some(pli.elapsed_realtime_ns),
-                        symbol: Some(crate::map::pli::PliSymbolAppearance::from_wire(
+                        symbol: Some(map::pli::PliSymbolAppearance::from_wire(
                             pli.symbol_style,
                             pli.symbol_sidc.clone(),
                             pli.symbol_icon.clone(),
@@ -260,7 +261,7 @@ impl MapController {
                         provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
                         elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
                             .then_some(pli.elapsed_realtime_ns),
-                        symbol: Some(crate::map::pli::PliSymbolAppearance::from_wire(
+                        symbol: Some(map::pli::PliSymbolAppearance::from_wire(
                             pli.symbol_style,
                             pli.symbol_sidc.clone(),
                             pli.symbol_icon.clone(),
@@ -298,7 +299,7 @@ impl MapController {
                     &self.map_state,
                     RenderEvent::SelfLocation(gps),
                 )?;
-                crate::map::renderer::RenderResult {
+                map::renderer::RenderResult {
                     map_changed: stale_pli.map_changed || self_marker.map_changed,
                 }
             }

@@ -1,6 +1,7 @@
 use crate::rest_transport::RestTransport;
 use crate::{
-    DesktopTransport, HostTransport, HostTransportHandle, transport::DesktopTransportBinding,
+    DesktopTransport, DesktopTransportStatus, FELRAX_ERR, FELRAX_NO_MSG, FELRAX_OK, HostTransport,
+    HostTransportHandle, transport::DesktopTransportBinding,
 };
 use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::{
@@ -158,7 +159,7 @@ impl DesktopRuntime {
         self.default_protocol
     }
 
-    pub fn transport_status(&self) -> Option<crate::DesktopTransportStatus> {
+    pub fn transport_status(&self) -> Option<DesktopTransportStatus> {
         self.transport
             .lock()
             .as_ref()
@@ -544,7 +545,7 @@ pub unsafe extern "C" fn felrax_runtime_wait_outbound(
 ) -> i32 {
     if out_ptr.is_null() || out_len.is_null() {
         set_last_error("out_ptr and out_len are required");
-        return crate::FELRAX_ERR;
+        return FELRAX_ERR;
     }
     unsafe {
         *out_ptr = ptr::null_mut();
@@ -552,18 +553,18 @@ pub unsafe extern "C" fn felrax_runtime_wait_outbound(
     }
     let Some(runtime) = (unsafe { runtime.as_ref() }) else {
         set_last_error("runtime is required");
-        return crate::FELRAX_ERR;
+        return FELRAX_ERR;
     };
     let Some(bytes) = runtime.wait_host_outbound(Duration::from_millis(timeout_ms.min(30_000)))
     else {
-        return crate::FELRAX_NO_MSG;
+        return FELRAX_NO_MSG;
     };
     let buffer = FelraxBuffer::from_vec(bytes);
     unsafe {
         *out_ptr = buffer.data;
         *out_len = buffer.len;
     }
-    crate::FELRAX_OK
+    FELRAX_OK
 }
 
 #[unsafe(no_mangle)]

@@ -1,3 +1,4 @@
+use crate::hosted;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use felrax_core::{
     network::monitor::NetworkIngressSource,
@@ -116,7 +117,7 @@ impl NetworkHandle {
 
 #[wasm_bindgen(js_name = startNetwork)]
 pub async fn start_network(transport: JsValue) -> Result<NetworkHandle, JsValue> {
-    if crate::hosted::is_installed() {
+    if hosted::is_installed() {
         return Err(JsValue::from_str(
             "Hosted Felrax uses the native host transport; startNetwork is only available in a standalone browser",
         ));

@@ -10,6 +10,7 @@ use eframe::egui::{
     Align, Align2, Color32, FontId, Frame, Label, Layout, Margin, Rect, RichText, ScrollArea,
     Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{
     group::{GroupId, display_group_id},
     network::{
@@ -37,27 +38,15 @@ const HISTORY_BURST_MIN_EVENTS: usize = 6;
 const CACHE_BURST_WINDOW_MS: u64 = 2_000;
 const PAGE_SIZE: usize = 120;
 fn total_row_height() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        24.0
-    } else {
-        30.0
-    }
+    if ui_profile::compact_ui() { 24.0 } else { 30.0 }
 }
 
 fn total_label_font() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        F8
-    } else {
-        F9
-    }
+    if ui_profile::compact_ui() { F8 } else { F9 }
 }
 
 fn total_value_font() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        F8
-    } else {
-        F10
-    }
+    if ui_profile::compact_ui() { F8 } else { F10 }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -191,16 +180,12 @@ impl NetworkMonitorPanel {
             worker.failed
         );
 
-        let header_actions_width = if felrax_core::platform::ui_profile::compact_ui() {
+        let header_actions_width = if ui_profile::compact_ui() {
             128.0
         } else {
             88.0
         };
-        let footer_height = if felrax_core::platform::ui_profile::compact_ui() {
-            42.0
-        } else {
-            52.0
-        };
+        let footer_height = if ui_profile::compact_ui() { 42.0 } else { 52.0 };
 
         let response = PanelShell::new("network_monitor_panel")
             .title("Network monitor")
@@ -214,7 +199,7 @@ impl NetworkMonitorPanel {
                 ui,
                 chrome_visible,
                 |ui, theme| {
-                    if felrax_core::platform::ui_profile::compact_ui()
+                    if ui_profile::compact_ui()
                         && ComponentPanelControls::button_without_tooltip(
                             ui,
                             theme,

@@ -5,7 +5,7 @@ use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
     felrax_message::{Dot, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom},
     map::{MapSymbolSize, controller::FeatureInput},
-    platform::ui_profile::compact_ui,
+    ui_profile::compact_ui,
 };
 use egui::Color32;
 use galileo::control::MouseButton;

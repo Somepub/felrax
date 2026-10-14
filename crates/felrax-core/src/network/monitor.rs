@@ -1,3 +1,4 @@
+use crate::felrax_message;
 use crate::{
     diagnostics::short_binary_id,
     felrax_discovery::{DiscoveryPacket, discovery_packet},
@@ -932,7 +933,7 @@ fn application_message_type(content: &ApplicationContent) -> String {
     }
 }
 
-fn compact_feature_kind(feature: &crate::felrax_message::CompactFeature) -> &'static str {
+fn compact_feature_kind(feature: &felrax_message::CompactFeature) -> &'static str {
     use crate::felrax_message::compact_feature::Geom;
     match feature.geom.as_ref() {
         Some(Geom::Dot(_)) => "marker",

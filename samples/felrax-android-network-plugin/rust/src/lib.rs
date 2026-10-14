@@ -42,29 +42,50 @@ impl Callback {
         let Ok(mut env) = self.vm.attach_current_thread_as_daemon() else {
             return false;
         };
-        let Ok(value) = env.byte_array_from_slice(&bytes) else {
-            return false;
-        };
-        let value = JObject::from(value);
-        env.call_method(
-            self.object.as_obj(),
-            "onInbound",
-            "([BI)V",
-            &[JValue::Object(&value), JValue::Int(source as i32)],
-        )
-        .is_ok()
+        let result = env.with_local_frame(8, |env| {
+            let value = env.byte_array_from_slice(&bytes)?;
+            let value = JObject::from(value);
+            match env.call_method(
+                self.object.as_obj(),
+                "onInbound",
+                "([BI)V",
+                &[JValue::Object(&value), JValue::Int(source as i32)],
+            ) {
+                Ok(_) => Ok(true),
+                Err(error) => {
+                    if env.exception_check().unwrap_or(false) {
+                        let _ = env.exception_clear();
+                    }
+                    Err(error)
+                }
+            }
+        });
+        if result.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        result.unwrap_or(false)
     }
 
     fn call_generation(&self, method: &str, generation: u64) {
         let Ok(mut env) = self.vm.attach_current_thread_as_daemon() else {
             return;
         };
-        let _ = env.call_method(
-            self.object.as_obj(),
-            method,
-            "(J)V",
-            &[JValue::Long(generation as i64)],
-        );
+        let _ = env.with_local_frame(8, |env| {
+            match env.call_method(
+                self.object.as_obj(),
+                method,
+                "(J)V",
+                &[JValue::Long(generation as i64)],
+            ) {
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    if env.exception_check().unwrap_or(false) {
+                        let _ = env.exception_clear();
+                    }
+                    Err(error)
+                }
+            }
+        });
     }
 }
 

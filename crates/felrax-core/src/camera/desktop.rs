@@ -1,3 +1,4 @@
+use crate::platform;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::query;
 use nokhwa::utils::{ApiBackend, CameraIndex, RequestedFormat, RequestedFormatType};
@@ -112,19 +113,19 @@ impl Drop for DesktopCamera {
 }
 
 pub fn start_capture(idx: usize, w: u32, h: u32, fps: u32) {
-    if let Some(context) = crate::platform::try_get_platform_context() {
+    if let Some(context) = platform::try_get_platform_context() {
         context.desktop_camera.start_capture(idx, w, h, fps);
     }
 }
 
 pub fn stop_capture() {
-    if let Some(context) = crate::platform::try_get_platform_context() {
+    if let Some(context) = platform::try_get_platform_context() {
         context.desktop_camera.stop_capture();
     }
 }
 
 pub fn grab_frame() -> Option<(u32, u32, Vec<u8>)> {
-    crate::platform::try_get_platform_context()?
+    platform::try_get_platform_context()?
         .desktop_camera
         .grab_frame()
 }

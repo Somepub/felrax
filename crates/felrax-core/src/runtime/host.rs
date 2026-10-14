@@ -2,6 +2,7 @@ use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{
     group::GroupProtocol, platform::PlatformRuntime, runtime::common::process_runtime_once,
 };
+use crate::{servers, tak};
 use galileo::{Map, SharedMap};
 use parking_lot::RwLock;
 use std::{
@@ -119,7 +120,7 @@ impl RuntimeHost {
         let renderer = platform.dispatcher.renderer();
         let profile = platform.dispatcher.profile();
         let context = platform.context.clone();
-        let tak_servers = Arc::new(crate::tak::TakServerManager::start(
+        let tak_servers = Arc::new(tak::TakServerManager::start(
             profile.clone(),
             dispatcher_handle.clone(),
         ));
@@ -127,7 +128,7 @@ impl RuntimeHost {
         if !replay_cache_enabled {
             log::info!("Server replay cache disabled; history will start from cursor zero");
         }
-        let felrax_servers = Arc::new(crate::servers::FelraxServerManager::start(
+        let felrax_servers = Arc::new(servers::FelraxServerManager::start(
             profile.clone(),
             context.network.clone(),
             Some(context.map_checkpoints.clone()),
@@ -238,7 +239,9 @@ fn process_runtime_once_safely(
     shared: &RuntimeShared,
     thread_name: &str,
 ) -> bool {
-    match catch_unwind(AssertUnwindSafe(|| process_runtime_once(platform, map, shared))) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        process_runtime_once(platform, map, shared)
+    })) {
         Ok(()) => true,
         Err(payload) => {
             let message = payload

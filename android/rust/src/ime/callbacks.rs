@@ -1,9 +1,10 @@
 use super::connection::{AndroidImeConnectionHandler, AndroidImeConnectionRegistry};
 use super::editable::AndroidImeEditableState;
+use super::manager::with_ime;
 use super::text::*;
-use jni::objects::*;
-use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
+use jni::objects::*;
+use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jstring};
 use parking_lot::RwLock;
 use std::borrow::Cow;
 use std::sync::Weak;
@@ -276,6 +277,14 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeConnectionClosed<'a
     id: jlong,
 ) {
     with_handler_t(id, (), |h| Ok(h.connection_closed()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged<'a>(
+    _env: JNIEnv<'a>,
+    _object: JObject<'a>,
+) {
+    with_ime(|ime| ime.viewport_changed());
 }
 
 #[unsafe(no_mangle)]

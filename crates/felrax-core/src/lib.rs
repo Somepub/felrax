@@ -20,6 +20,7 @@ pub mod milsymbol;
 pub mod network;
 pub mod notifications;
 pub mod platform;
+pub use crate::platform::ui_profile;
 pub mod plugin;
 pub mod profile;
 pub mod runtime;

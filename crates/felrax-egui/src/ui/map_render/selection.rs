@@ -3,6 +3,7 @@ use crate::ui::components::{UiTheme, tokens::*};
 use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
+use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
@@ -57,7 +58,7 @@ impl FelraxUi {
         let lat_lon_to_screen =
             |lat: f64, lon: f64| map_point_to_screen(lat_lon_to_web_mercator(lat, lon));
 
-        let marker_outline_scale = if felrax_core::platform::ui_profile::compact_ui() {
+        let marker_outline_scale = if ui_profile::compact_ui() {
             1.0 / map.view().dpi_scale_factor().max(1.0)
         } else {
             1.0
@@ -340,7 +341,7 @@ fn paint_selected_marker_polygon(ui: &Ui, points: &[eframe::egui::Pos2], theme: 
         return;
     }
 
-    let (halo_width, accent_width) = if felrax_core::platform::ui_profile::compact_ui() {
+    let (halo_width, accent_width) = if ui_profile::compact_ui() {
         (2.0, 1.0)
     } else {
         (5.0, 2.0)

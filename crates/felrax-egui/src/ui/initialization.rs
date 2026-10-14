@@ -22,6 +22,7 @@ use eframe::{
     CreationContext,
     egui::{self, Align2, Id, Rect, pos2},
 };
+use felrax_core::ui_profile;
 use felrax_core::{
     map::FeatureInput, platform::plugins::PluginManager, profile::MapTilePreference,
 };
@@ -89,7 +90,7 @@ impl FelraxUi {
         embedded_host: bool,
         embedded_layout: bool,
     ) -> Self {
-        felrax_core::platform::ui_profile::set_embedded_host(embedded_layout);
+        ui_profile::set_embedded_host(embedded_layout);
         log::info!("Starting Felrax UI");
         register_shutdown_context(egui_ctx.clone());
 
@@ -161,7 +162,7 @@ impl FelraxUi {
 
         let toast_top = if embedded_layout {
             16.0
-        } else if felrax_core::platform::ui_profile::compact_ui() {
+        } else if ui_profile::compact_ui() {
             112.0
         } else {
             16.0

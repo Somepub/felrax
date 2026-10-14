@@ -1,3 +1,4 @@
+use crate::time;
 use crate::{
     felrax_message::{Circle, Dot, Feature, MilGraphic, MilSymbol, Pli, Point, Rectangle, feature},
     map::{MapObjectInfo, MapObjectPayload},
@@ -171,7 +172,7 @@ pub fn encode_map_object(info: &MapObjectInfo) -> Option<String> {
 }
 
 pub fn encode_remove(uid: &str) -> String {
-    let timestamp = cot_timestamp(crate::time::now_ts().seconds.max(0) as u64);
+    let timestamp = cot_timestamp(time::now_ts().seconds.max(0) as u64);
     format!(
         "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='t-x-d-d' time='{timestamp}' start='{timestamp}' stale='{timestamp}' how='m-g'><point lat='0' lon='0' hae='0' ce='9999999' le='9999999'/><detail><link uid='{}' relation='none'/></detail></event>",
         xml_escape(&format!("felrax-remove:{uid}")),
@@ -255,7 +256,7 @@ pub fn encode_chat(
     message_uid: &str,
     text: &str,
 ) -> String {
-    let timestamp = cot_timestamp(crate::time::now_ts().seconds.max(0) as u64);
+    let timestamp = cot_timestamp(time::now_ts().seconds.max(0) as u64);
     format!(
         "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='GeoChat.{}.{}' type='b-t-f' time='{timestamp}' start='{timestamp}' stale='{timestamp}' how='h-g-i-g-o'><point lat='0' lon='0' hae='0' ce='9999999' le='9999999'/><detail><__chat id='{}' chatroom='All Chat Rooms' senderCallsign='{}' messageId='{}'/><link uid='{}' relation='p-p'/><remarks source='{}' to='{}'>{}</remarks></detail></event>",
         xml_escape(sender_uid),

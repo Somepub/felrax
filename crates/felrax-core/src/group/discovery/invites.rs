@@ -1,5 +1,6 @@
 use super::presence::publish_packet;
 use super::*;
+use crate::felrax_discovery;
 
 pub fn publish_invite_decision(
     identity: &Identity,
@@ -588,7 +589,7 @@ pub fn accept_invite(
                 group::display_group_id(group_id),
                 epoch
             );
-            if let Err(error) = crate::felrax_discovery::GroupEvent::member_joined(
+            if let Err(error) = felrax_discovery::GroupEvent::member_joined(
                 profile_store,
                 group_id,
                 &request.invite_id,

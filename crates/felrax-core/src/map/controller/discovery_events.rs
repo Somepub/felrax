@@ -1,4 +1,5 @@
 use super::*;
+use crate::{felrax_discovery, notifications, platform, profile};
 
 impl MapController {
     pub(super) fn receive_discovery(
@@ -35,12 +36,11 @@ impl MapController {
                     log::warn!("Dropping invalid or expired group event");
                     return Ok(ControllerResult::unchanged());
                 };
-                let Ok(event_type) =
-                    crate::felrax_discovery::GroupEventType::try_from(event.event_type)
+                let Ok(event_type) = felrax_discovery::GroupEventType::try_from(event.event_type)
                 else {
                     return Ok(ControllerResult::unchanged());
                 };
-                if event_type == crate::felrax_discovery::GroupEventType::GroupJoined
+                if event_type == felrax_discovery::GroupEventType::GroupJoined
                     && let Some(invite_id) = discovery::uuid_string(&event.invite_id)
                 {
                     self.discovery.complete_outbound_invite(&invite_id);
@@ -63,7 +63,7 @@ impl MapController {
                         return None;
                     }
                     match event_type {
-                        crate::felrax_discovery::GroupEventType::GroupJoined => {
+                        felrax_discovery::GroupEventType::GroupJoined => {
                             let invite_id = discovery::uuid_string(&event.invite_id)?;
                             let member = existing.members.get_mut(&sender_device_id)?;
                             if member.status != group::MemberStatus::Pending
@@ -76,7 +76,7 @@ impl MapController {
                             member.last_seen = Some(event.occurred_at);
                             Some((false, false, existing.name.clone()))
                         }
-                        crate::felrax_discovery::GroupEventType::GroupMemberLeft => {
+                        felrax_discovery::GroupEventType::GroupMemberLeft => {
                             if sender.status != group::MemberStatus::Active
                                 || sender_device_id == existing.owner_device_id
                             {
@@ -87,7 +87,7 @@ impl MapController {
                             member.revoked_at = Some(event.occurred_at);
                             Some((false, false, existing.name.clone()))
                         }
-                        crate::felrax_discovery::GroupEventType::GroupMemberRemoved => {
+                        felrax_discovery::GroupEventType::GroupMemberRemoved => {
                             if sender.status != group::MemberStatus::Active
                                 || !sender.role.can_manage_members()
                             {
@@ -95,7 +95,7 @@ impl MapController {
                             }
                             let target_key: [u8; 32] =
                                 event.target_signing_public_key.as_slice().try_into().ok()?;
-                            let target_device_id = crate::profile::uid_for_public_key(&target_key);
+                            let target_device_id = profile::uid_for_public_key(&target_key);
                             let group_name = existing.name.clone();
                             if target_device_id == existing.owner_device_id {
                                 return None;
@@ -104,8 +104,9 @@ impl MapController {
                             target.status = group::MemberStatus::Revoked;
                             target.revoked_at = Some(event.occurred_at);
                             if target_device_id == profile.identity.device_id() {
-                                profile.group_notifications.push(
-                                    crate::profile::GroupNotification {
+                                profile
+                                    .group_notifications
+                                    .push(profile::GroupNotification {
                                         id: uuid::Uuid::new_v4().to_string(),
                                         group_id: display_group_id(group_id),
                                         group_name: group_name.clone(),
@@ -113,15 +114,14 @@ impl MapController {
                                         body: format!("You were removed from group {group_name}"),
                                         created_at: now,
                                         read: false,
-                                    },
-                                );
+                                    });
                                 profile.groups.remove(&group_name);
                                 Some((true, false, group_name))
                             } else {
                                 Some((false, false, group_name))
                             }
                         }
-                        crate::felrax_discovery::GroupEventType::GroupDeleted => {
+                        felrax_discovery::GroupEventType::GroupDeleted => {
                             if sender.status != group::MemberStatus::Active
                                 || sender_device_id != existing.owner_device_id
                             {
@@ -130,7 +130,7 @@ impl MapController {
                             let group_name = existing.name.clone();
                             profile
                                 .group_notifications
-                                .push(crate::profile::GroupNotification {
+                                .push(profile::GroupNotification {
                                     id: uuid::Uuid::new_v4().to_string(),
                                     group_id: display_group_id(group_id),
                                     group_name: group_name.clone(),
@@ -142,15 +142,13 @@ impl MapController {
                             profile.groups.remove(&group_name);
                             Some((true, true, group_name))
                         }
-                        crate::felrax_discovery::GroupEventType::GroupEventUnspecified => None,
+                        felrax_discovery::GroupEventType::GroupEventUnspecified => None,
                     }
                 });
                 let Some((remove_local_group, group_deleted, group_name)) = changed else {
                     return Ok(ControllerResult::unchanged());
                 };
-                if remove_local_group
-                    && let Some(context) = crate::platform::try_get_platform_context()
-                {
+                if remove_local_group && let Some(context) = platform::try_get_platform_context() {
                     let title = if group_deleted {
                         "Group deleted"
                     } else {
@@ -163,7 +161,7 @@ impl MapController {
                     };
                     context
                         .notifications
-                        .publish(crate::notifications::NotificationEvent {
+                        .publish(notifications::NotificationEvent {
                             id: format!("group:event:{}:{now}", display_group_id(group_id)),
                             title: title.to_owned(),
                             body,
@@ -189,7 +187,7 @@ impl MapController {
                         })
                         == Some(profile.identity.device_id())
                 };
-                if event_type == crate::felrax_discovery::GroupEventType::GroupJoined
+                if event_type == felrax_discovery::GroupEventType::GroupJoined
                     && local_is_roster_publisher
                     && let Err(error) =
                         discovery::publish_group_roster(&self.profile_store, group_id, now)
@@ -608,7 +606,7 @@ impl MapController {
                         if removed_from_group {
                             profile
                                 .group_notifications
-                                .push(crate::profile::GroupNotification {
+                                .push(profile::GroupNotification {
                                     id: uuid::Uuid::new_v4().to_string(),
                                     group_id: display_group_id(existing.id),
                                     group_name: group_name.clone(),
@@ -625,17 +623,17 @@ impl MapController {
                         return Ok(ControllerResult::unchanged());
                     };
                     if removed_from_group {
-                        if let Some(context) = crate::platform::try_get_platform_context() {
-                            context.notifications.publish(
-                                crate::notifications::NotificationEvent {
+                        if let Some(context) = platform::try_get_platform_context() {
+                            context
+                                .notifications
+                                .publish(notifications::NotificationEvent {
                                     id: format!(
                                         "group:removed:{}:{now}",
                                         display_group_id(group_id)
                                     ),
                                     title: "Removed from group".to_owned(),
                                     body: format!("You were removed from group {group_name}"),
-                                },
-                            );
+                                });
                         }
                         return Ok(ControllerResult {
                             map_changed: false,

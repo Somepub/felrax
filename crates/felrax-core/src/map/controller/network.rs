@@ -1,3 +1,4 @@
+use crate::map;
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeError, builder},
@@ -418,7 +419,7 @@ impl GroupApplicationReceiver for MapController {
                         speed_mps: location.speed_mps,
                         provider: None,
                         elapsed_realtime_ns: None,
-                        symbol: Some(crate::map::pli::PliSymbolAppearance::from_wire(
+                        symbol: Some(map::pli::PliSymbolAppearance::from_wire(
                             update.symbol_style,
                             update.symbol_sidc,
                             update.symbol_icon,

@@ -1,17 +1,19 @@
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
+use crate::ui as ui_module;
 use crate::ui::platform::margin::keyboard_safe_rect;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
     Stroke, Ui, UiBuilder, pos2, vec2,
 };
+use felrax_core::ui_profile;
 
 pub const DEFAULT_PANEL_W: f32 = 572.0;
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
 
 pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
     let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
-    if felrax_core::platform::ui_profile::compact_ui() {
+    if ui_profile::compact_ui() {
         screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
     } else {
         DEFAULT_PANEL_W.min(screen.width())
@@ -19,27 +21,15 @@ pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
 }
 
 pub fn default_header_h() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        62.0
-    } else {
-        76.0
-    }
+    if ui_profile::compact_ui() { 62.0 } else { 76.0 }
 }
 
 pub fn default_portrait_height_fraction() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        0.50
-    } else {
-        0.55
-    }
+    if ui_profile::compact_ui() { 0.50 } else { 0.55 }
 }
 
 pub fn default_footer_h() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        56.0
-    } else {
-        64.0
-    }
+    if ui_profile::compact_ui() { 56.0 } else { 64.0 }
 }
 pub const DEFAULT_RIGHT_MARGIN: i8 = 12;
 
@@ -86,7 +76,7 @@ pub(crate) fn show_panel_header<H>(
 where
     H: FnOnce(&mut Ui, UiTheme),
 {
-    let (icon_box, icon_size, close_size) = if felrax_core::platform::ui_profile::compact_ui() {
+    let (icon_box, icon_size, close_size) = if ui_profile::compact_ui() {
         (28.0, 13.0, 32.0)
     } else {
         (ICON_BOX, HEADER_ICON, 36.0)
@@ -126,7 +116,7 @@ where
         icon_size,
     );
 
-    let subtitle = if felrax_core::platform::ui_profile::compact_ui() {
+    let subtitle = if ui_profile::compact_ui() {
         ""
     } else {
         spec.subtitle
@@ -517,7 +507,7 @@ impl PanelShell {
                             add_body(ui, theme);
                             #[cfg(target_os = "android")]
                             {
-                                if crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0
+                                if ui_module::platform::keyboard::keyboard_inset_bottom_px() > 0
                                     && let Some(focused_id) = ui.memory(|memory| memory.focused())
                                     && let Some(focused) = ui.ctx().read_response(focused_id)
                                     && ui.min_rect().intersects(focused.rect)
@@ -617,7 +607,16 @@ impl ResponsivePanel {
     pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, ResponsivePanelContext)) {
         let ctx = ui.ctx().clone();
         let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
-        let portrait = screen.height() > screen.width();
+        let orientation_id = self.id.with("stable-portrait-orientation");
+        let keyboard_visible = ui_module::platform::keyboard::keyboard_inset_bottom_px() > 0;
+        let portrait = if keyboard_visible {
+            ctx.data(|data| data.get_temp::<bool>(orientation_id))
+                .unwrap_or_else(|| screen.height() > screen.width())
+        } else {
+            let portrait = screen.height() > screen.width();
+            ctx.data_mut(|data| data.insert_temp(orientation_id, portrait));
+            portrait
+        };
         let theme = UiTheme::tactical_dark();
 
         let panel_rect = self.panel_rect(screen, portrait);
@@ -662,7 +661,7 @@ impl ResponsivePanel {
                 pos2(screen.right(), screen.bottom()),
             )
         } else {
-            let width = if felrax_core::platform::ui_profile::compact_ui() {
+            let width = if ui_profile::compact_ui() {
                 screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
             } else {
                 self.width.min(screen.width())

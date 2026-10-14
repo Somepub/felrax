@@ -1,14 +1,16 @@
 use super::{android_state, create_handlers};
+use crate::init_ime_for_embedded_activity;
 use eframe::egui;
-use egui_wgpu::{wgpu, RenderState, RendererOptions, ScreenDescriptor};
+use egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, wgpu};
 use felrax_core::runtime::RuntimeHandle;
+use felrax_core::ui_profile;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::SharedMap;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
+    JNIEnv,
     objects::{GlobalRef, JObject, JString},
     sys::jint,
-    JNIEnv,
 };
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
@@ -17,8 +19,9 @@ use std::{
     path::PathBuf,
     ptr::NonNull,
     sync::{
+        Arc,
         atomic::{AtomicU8, Ordering},
-        mpsc, Arc,
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -515,7 +518,7 @@ struct NativeMapUi {
     last_frame: Instant,
 }
 
-const MAP_RENDER_SCALE: f32 = 0.8;
+const MAP_RENDER_SCALE: f32 = ui_profile::EMBEDDED_MAP_RENDER_SCALE;
 
 impl NativeMapUi {
     fn new(
@@ -525,6 +528,7 @@ impl NativeMapUi {
         pixels_per_point: f32,
         repaint_sender: mpsc::Sender<Command>,
     ) -> Self {
+        ui_profile::set_embedded_host(true);
         let context = egui::Context::default();
         context.set_pixels_per_point(pixels_per_point);
         context.add_plugin(egui::text_selection::LabelSelectionState::default());
@@ -635,6 +639,7 @@ impl NativeMapUi {
 impl Drop for NativeMapUi {
     fn drop(&mut self) {
         self.map.write().reset_renderer_cache();
+        ui_profile::set_embedded_host(false);
     }
 }
 
@@ -830,10 +835,9 @@ fn apply_command(
                             repaint_sender,
                         );
                         if let Some(activity) = activity {
-                            if let Err(error) = crate::init_ime_for_embedded_activity(
-                                native_ui.context.clone(),
-                                activity,
-                            ) {
+                            if let Err(error) =
+                                init_ime_for_embedded_activity(native_ui.context.clone(), activity)
+                            {
                                 log::error!("Unable to initialize embedded Android IME: {error}");
                             }
                         }

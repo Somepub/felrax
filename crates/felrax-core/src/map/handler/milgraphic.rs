@@ -7,7 +7,7 @@ use crate::{
         web_mercator_to_lat_lon,
     },
     milgraphics::MilGraphicBuilderState,
-    platform::ui_profile::compact_ui,
+    ui_profile::compact_ui,
 };
 use galileo::control::MouseButton;
 use galileo::{

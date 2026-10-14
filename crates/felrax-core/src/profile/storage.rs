@@ -2,6 +2,8 @@ use super::{
     LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION,
     settings::default_location_api_url,
 };
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
@@ -140,7 +142,7 @@ impl ProfileStore {
         let stored = if storage == WasmProfileStorage::Memory {
             None
         } else {
-            match crate::platform::web_store::load(&key).await {
+            match platform::web_store::load(&key).await {
                 Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
                     Ok(profile) => {
                         log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
@@ -361,7 +363,7 @@ impl ProfileStore {
                     group_count,
                     epoch_count
                 );
-                crate::platform::web_store::queue_save(key, json);
+                platform::web_store::queue_save(key, json);
             }
 
             #[cfg(target_arch = "wasm32")]

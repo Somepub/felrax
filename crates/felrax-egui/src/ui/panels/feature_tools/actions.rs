@@ -1,4 +1,5 @@
 use super::*;
+use felrax_core::ui_profile;
 
 impl FeatureToolsPanel {
     pub(super) fn subtitle(&self, tab: FeatureType) -> String {
@@ -286,7 +287,7 @@ impl FeatureToolsPanel {
             return;
         }
 
-        if felrax_core::platform::ui_profile::compact_ui() {
+        if ui_profile::compact_ui() {
             ui.scroll_to_rect(
                 Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 1.0)),
                 Some(Align::Max),

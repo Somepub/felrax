@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,6 +13,8 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 import android.view.inputmethod.CompletionInfo;
 import android.view.inputmethod.CorrectionInfo;
 import android.view.inputmethod.EditorInfo;
@@ -32,6 +35,8 @@ public class ImeView extends View {
     private static final String TAG = "ImeView";
 
     private native void nativeConnectionClosed(long id);
+
+    private native void nativeViewportChanged();
 
     private native boolean nativeSendKeyEvent(long id, int keyCode);
 
@@ -95,6 +100,10 @@ public class ImeView extends View {
 
     private final Activity activity;
     private final InputMethodManager imm;
+    private final ViewTreeObserver.OnGlobalLayoutListener viewportLayoutListener =
+        this::updateImeInsetBottom;
+    private volatile int imeInsetBottom;
+    private boolean viewportListenerInstalled;
     private InnerInputConnection activeConnection;
 
     private ImeView(Activity context) {
@@ -113,11 +122,14 @@ public class ImeView extends View {
             for (int index = 0; index < decorView.getChildCount(); index++) {
                 View view = decorView.getChildAt(index);
                 if (view instanceof ImeView) {
-                    return (ImeView) view;
+                    ImeView imeView = (ImeView) view;
+                    imeView.installViewportListener(decorView);
+                    return imeView;
                 }
             }
             ImeView view = new ImeView(activity);
             decorView.addView(view, 0);
+            view.installViewportListener(decorView);
             return view;
         }
 
@@ -129,12 +141,15 @@ public class ImeView extends View {
             for (int index = 0; index < decorView.getChildCount(); index++) {
                 View view = decorView.getChildAt(index);
                 if (view instanceof ImeView) {
-                    future.complete((ImeView) view);
+                    ImeView imeView = (ImeView) view;
+                    imeView.installViewportListener(decorView);
+                    future.complete(imeView);
                     return;
                 }
             }
             ImeView view = new ImeView(activity);
             decorView.addView(view, 0);
+            view.installViewportListener(decorView);
             future.complete(view);
         });
         try {
@@ -143,6 +158,34 @@ public class ImeView extends View {
             throw new RuntimeException("Timed out creating IME view during activity transition", e);
         } catch (Exception e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    public int getImeInsetBottom() {
+        return imeInsetBottom;
+    }
+
+    private void installViewportListener(View decorView) {
+        if (viewportListenerInstalled) return;
+        viewportListenerInstalled = true;
+        decorView.getViewTreeObserver().addOnGlobalLayoutListener(viewportLayoutListener);
+        decorView.post(this::updateImeInsetBottom);
+    }
+
+    private void updateImeInsetBottom() {
+        View decorView = activity.getWindow().getDecorView();
+        int inset;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsets insets = decorView.getRootWindowInsets();
+            inset = insets == null ? 0 : insets.getInsets(WindowInsets.Type.ime()).bottom;
+        } else {
+            Rect visible = new Rect();
+            decorView.getWindowVisibleDisplayFrame(visible);
+            inset = Math.max(0, decorView.getRootView().getHeight() - visible.bottom);
+        }
+        if (imeInsetBottom != inset) {
+            imeInsetBottom = inset;
+            nativeViewportChanged();
         }
     }
 

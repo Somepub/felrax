@@ -1,3 +1,4 @@
+use crate::felrax_message;
 use crate::{
     felrax_message::{Pli, Point},
     map::{
@@ -141,9 +142,8 @@ impl GpsReceiver for MapController {
                 speed_mps: gps.speed,
                 provider: gps.provider.label().to_owned(),
                 elapsed_realtime_ns: gps.elapsed_realtime_ns.unwrap_or_default(),
-                symbol_style: crate::felrax_message::PliSymbolKind::from(
-                    profile.settings.pli_symbol.style,
-                ) as i32,
+                symbol_style: felrax_message::PliSymbolKind::from(profile.settings.pli_symbol.style)
+                    as i32,
                 symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
                 symbol_icon: Some(profile.settings.pli_symbol.phosphor_icon.clone()),
             };

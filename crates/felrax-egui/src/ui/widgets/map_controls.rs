@@ -6,6 +6,7 @@ use crate::ui::{
 use eframe::egui::{
     Align2, Area, CornerRadius, FontId, Frame, Id, Margin, Sense, Stroke, Ui, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{
     map::{
         MAX_MAP_ZOOM, MIN_MAP_ZOOM, MapFocusViewport, focus_map_position,
@@ -38,7 +39,7 @@ struct ControlMetrics {
 
 impl ControlMetrics {
     fn current() -> Self {
-        if felrax_core::platform::ui_profile::compact_ui() {
+        if ui_profile::compact_ui() {
             Self {
                 button: 30.0,
                 zoom_label: 20.0,
@@ -64,7 +65,7 @@ impl MapControls {
     pub fn show(ui: &mut Ui, map: &mut Map, gps: Option<&GpsLocation>, panel_open: bool) {
         let theme = UiTheme::tactical_dark();
         let metrics = ControlMetrics::current();
-        let compact = felrax_core::platform::ui_profile::compact_ui();
+        let compact = ui_profile::compact_ui();
         let margins = MapWidget::MapControls.margins(ui.ctx());
         let (safe_top, _, safe_left, _) = safe_insets();
         let rotation_degrees = map.view().rotation_z().to_degrees().rem_euclid(360.0);
