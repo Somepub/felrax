@@ -6,7 +6,7 @@ use crate::{
         controller::{FeatureInput, InteractionInput},
         web_mercator_to_lat_lon,
     },
-    platform::ui_profile::compact_ui,
+    ui_profile::compact_ui,
 };
 use egui::Color32;
 use galileo::{

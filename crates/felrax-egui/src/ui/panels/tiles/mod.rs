@@ -1,3 +1,4 @@
+use crate::map;
 use crate::ui::components::tokens::*;
 
 mod form;
@@ -276,7 +277,7 @@ where
         let pending_id = Id::new(("tiles_panel_cache_stats_pending", tile));
         let cached = ui
             .ctx()
-            .data(|data| data.get_temp::<(f64, crate::map::TileCacheStats)>(stats_id));
+            .data(|data| data.get_temp::<(f64, map::TileCacheStats)>(stats_id));
         let pending = ui
             .ctx()
             .data(|data| data.get_temp::<bool>(pending_id).unwrap_or(false));
@@ -288,8 +289,8 @@ where
             });
             std::thread::spawn(move || {
                 let stats = tile
-                    .map(|tile| crate::map::tile_cache_stats_for_tile(&path, tile))
-                    .unwrap_or_else(|| crate::map::tile_cache_stats(&path));
+                    .map(|tile| map::tile_cache_stats_for_tile(&path, tile))
+                    .unwrap_or_else(|| map::tile_cache_stats(&path));
                 ctx.data_mut(|data| {
                     data.insert_temp(stats_id, (now, stats));
                     data.insert_temp(pending_id, false);

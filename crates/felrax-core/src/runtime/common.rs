@@ -2,6 +2,7 @@ use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, command::Cmd, envelope::Body};
 use crate::group::{GroupId, decode_group_id};
+use crate::map;
 use crate::map::{
     ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness, PliLocationUpdate,
 };
@@ -600,7 +601,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 
 fn collect_route_samples(
     application: &DecodedGroupApplication,
-    samples: &mut Vec<(PliLocationUpdate, crate::map::RoutePointSource)>,
+    samples: &mut Vec<(PliLocationUpdate, map::RoutePointSource)>,
 ) {
     let Some(command) = application
         .content
@@ -614,10 +615,10 @@ fn collect_route_samples(
         NetworkIngressSource::History
         | NetworkIngressSource::RouteHistory
         | NetworkIngressSource::Snapshot
-        | NetworkIngressSource::Archive => crate::map::RoutePointSource::History,
-        NetworkIngressSource::Cache => crate::map::RoutePointSource::Cache,
-        _ if application.self_sender => crate::map::RoutePointSource::Local,
-        _ => crate::map::RoutePointSource::Live,
+        | NetworkIngressSource::Archive => map::RoutePointSource::History,
+        NetworkIngressSource::Cache => map::RoutePointSource::Cache,
+        _ if application.self_sender => map::RoutePointSource::Local,
+        _ => map::RoutePointSource::Live,
     };
     let received_at = now_ts().seconds.max(0) as u64;
     match command {
@@ -648,17 +649,17 @@ fn collect_route_samples(
 
 fn record_route_samples(
     platform: &PlatformRuntime,
-    samples: Vec<(PliLocationUpdate, crate::map::RoutePointSource)>,
+    samples: Vec<(PliLocationUpdate, map::RoutePointSource)>,
 ) {
     if samples.is_empty() {
         return;
     }
     let map_state = platform.dispatcher.map_state();
     for source in [
-        crate::map::RoutePointSource::Local,
-        crate::map::RoutePointSource::Live,
-        crate::map::RoutePointSource::History,
-        crate::map::RoutePointSource::Cache,
+        map::RoutePointSource::Local,
+        map::RoutePointSource::Live,
+        map::RoutePointSource::History,
+        map::RoutePointSource::Cache,
     ] {
         let updates = samples
             .iter()

@@ -1,3 +1,6 @@
+use crate::map;
+#[cfg(not(target_os = "android"))]
+use crate::platform;
 use crate::platform::gps::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
@@ -63,13 +66,13 @@ pub struct PlatformContext {
     pub profile_store: ProfileStoreHandle,
     pub profile: ProfileHandle,
     pub network: Arc<NetworkBus>,
-    pub(crate) map_checkpoints: crate::map::LocalMapCheckpointStore,
+    pub(crate) map_checkpoints: map::LocalMapCheckpointStore,
     #[cfg(not(target_arch = "wasm32"))]
     pub camera: camera::CameraServiceHandle,
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
     pub desktop_camera: camera::desktop::DesktopCameraServiceHandle,
     #[cfg(not(target_os = "android"))]
-    pub desktop_plugins: crate::platform::plugins::DesktopPluginRegistryHandle,
+    pub desktop_plugins: platform::plugins::DesktopPluginRegistryHandle,
     pub discovery: group::discovery::DiscoveryServiceHandle,
     pub protocol_worker: GroupMessageWorkerHandle,
     pub plugins: Arc<PluginHost>,
@@ -156,7 +159,7 @@ fn init_platform_with_store(
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
     let desktop_camera = Arc::new(camera::desktop::DesktopCameraService::new());
     #[cfg(not(target_os = "android"))]
-    let desktop_plugins = Arc::new(crate::platform::plugins::DesktopPluginRegistry::new());
+    let desktop_plugins = Arc::new(platform::plugins::DesktopPluginRegistry::new());
     let protocol_worker = GroupMessageWorker::start_with_discovery(
         profile_store.clone(),
         network.clone(),

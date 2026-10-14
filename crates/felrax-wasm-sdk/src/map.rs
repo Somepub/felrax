@@ -1,3 +1,5 @@
+use crate::{hosted, logging, web_store};
+use felrax_core::ui_profile;
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
@@ -57,14 +59,14 @@ fn start_runtime_loop(
         runtime_for_loop.borrow_mut().tick();
         if let Some(receiver) = forwarded_for_loop.as_ref() {
             while let Ok(event) = receiver.try_recv() {
-                if let Err(error) = crate::hosted::forward_feature(event) {
+                if let Err(error) = hosted::forward_feature(event) {
                     log::error!("Unable to forward hosted canvas command: {error:?}");
                 }
             }
         }
         if let Some(receiver) = commands_for_loop.as_ref() {
             while let Ok(command) = receiver.try_recv() {
-                if let Err(error) = crate::hosted::forward_command(command) {
+                if let Err(error) = hosted::forward_command(command) {
                     log::error!("Unable to forward hosted UI command: {error:?}");
                 }
             }
@@ -122,7 +124,7 @@ fn configure_touch_surface() -> Result<(), JsValue> {
 
 #[wasm_bindgen(js_name = setCompactUi)]
 pub fn set_compact_ui(compact: bool) {
-    felrax_core::platform::ui_profile::set_compact_ui(compact);
+    ui_profile::set_compact_ui(compact);
 }
 
 #[wasm_bindgen]
@@ -148,9 +150,9 @@ pub async fn start_hosted_map() -> Result<(), JsValue> {
 }
 
 async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(), JsValue> {
-    crate::web_store::install();
+    web_store::install();
     console_error_panic_hook::set_once();
-    crate::logging::init();
+    logging::init();
     configure_touch_surface()?;
 
     let _ = init_fonts();
@@ -197,7 +199,7 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
     let profile = handle.profile();
 
     if hosted {
-        crate::hosted::install(
+        hosted::install(
             dispatcher_handle.clone(),
             handle.profile(),
             core_state.clone(),

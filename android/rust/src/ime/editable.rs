@@ -82,6 +82,10 @@ impl AndroidImeEditable {
         };
         state.context.view.deactivate(conn.id())
     }
+
+    pub(super) fn notify_viewport_changed(&self) {
+        self.state.read().handler.viewport_changed();
+    }
 }
 
 pub(super) struct AndroidImeEditableState {
@@ -177,6 +181,10 @@ impl Drop for AndroidImeEditableMut<'_> {
 
 pub trait AndroidImeEditableHandler: 'static + Send + Sync {
     fn text_updated(&self);
+
+    fn viewport_changed(&self) {
+        self.text_updated();
+    }
 
     fn send_key_event(&self, _key_code: i32) -> bool {
         false

@@ -1,3 +1,4 @@
+use crate::request_shutdown;
 use crate::ui::components::tokens::*;
 
 mod controls;
@@ -188,7 +189,7 @@ impl SettingsPanel {
                         profile.settings.server_replay_cache_enabled = enabled;
                     });
                     self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
-                    crate::request_shutdown();
+                    request_shutdown();
                     self.pending_server_replay_cache_enabled = None;
                 }
                 Some(ConfirmationResult::Cancelled) => {
@@ -244,7 +245,7 @@ impl SettingsPanel {
             }).show(ui.ctx()) {
                 Some(ConfirmationResult::Confirmed) => {
                     self.remove_data_file("profile.enc");
-                    crate::request_shutdown();
+                    request_shutdown();
                     self.confirm_reset_profile = false;
                 }
                 Some(ConfirmationResult::Cancelled) => self.confirm_reset_profile = false,
@@ -262,7 +263,7 @@ impl SettingsPanel {
             .show(ui.ctx())
             {
                 Some(ConfirmationResult::Confirmed) => {
-                    crate::request_shutdown();
+                    request_shutdown();
                     self.remove_all_local_data();
                     self.confirm_delete_all_local_data = false;
                 }

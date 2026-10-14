@@ -1,4 +1,6 @@
 use super::GpsLocation;
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
@@ -87,7 +89,7 @@ impl LastKnownLocationStore {
     #[cfg(target_arch = "wasm32")]
     pub async fn open_wasm(persistent: bool) -> Self {
         let location = if persistent {
-            crate::platform::web_store::load(WEB_RECORD_ID)
+            platform::web_store::load(WEB_RECORD_ID)
                 .await
                 .and_then(|bytes| serde_json::from_slice::<GpsLocation>(&bytes).ok())
                 .and_then(|location| location.sanitized())
@@ -125,7 +127,7 @@ impl LastKnownLocationStore {
         #[cfg(target_arch = "wasm32")]
         if self.persistent {
             if let Ok(bytes) = serde_json::to_vec(location) {
-                crate::platform::web_store::queue_save_bytes(WEB_RECORD_ID, bytes);
+                platform::web_store::queue_save_bytes(WEB_RECORD_ID, bytes);
             }
         }
     }

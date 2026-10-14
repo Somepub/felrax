@@ -9,6 +9,7 @@ use eframe::egui::{
     self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Popup, Rect, RectAlign, Sense,
     Stroke, Ui, pos2, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{group::display_group_id, map::MapStateHandle, profile::ProfileStoreHandle};
 
 #[derive(Clone, Copy, Debug)]
@@ -106,7 +107,7 @@ struct ToolbarMetrics {
 
 impl ToolbarMetrics {
     fn current() -> Self {
-        let compact = felrax_core::platform::ui_profile::compact_ui();
+        let compact = ui_profile::compact_ui();
         Self {
             button: if compact { 32.0 } else { 44.0 },
             icon: 20.0,

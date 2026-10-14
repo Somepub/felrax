@@ -10,16 +10,17 @@ import android.util.AttributeSet
 import android.util.Log
 import android.view.MotionEvent
 import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.graphics.SurfaceTexture
+import android.view.TextureView
 
 class FelraxMapView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-) : SurfaceView(context, attrs), SurfaceHolder.Callback {
+) : TextureView(context, attrs), TextureView.SurfaceTextureListener {
     private var nativeHandle = 0L
     private var destroyed = false
     private var surfaceAttached = false
+    private var mapSurface: Surface? = null
     private var surfaceReadyChecks = 0
     private var frameRateRequested = false
     private var attachAttempts = 0
@@ -34,32 +35,32 @@ class FelraxMapView @JvmOverloads constructor(
     }
 
     init {
-        holder.addCallback(this)
+        surfaceTextureListener = this
         isFocusable = true
         isFocusableInTouchMode = true
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
+    override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
         destroyed = false
         surfaceAttached = false
         surfaceReadyChecks = 0
         frameRateRequested = false
         attachAttempts = 0
         surfaceRecoveryAttempts = 0
-        attachSurface()
-    }
-
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        destroyed = false
-        requestDisplayFrameRate(holder)
+        mapSurface = Surface(surfaceTexture)
+        requestDisplayFrameRate()
         attachSurface(width, height)
     }
 
+    override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+        destroyed = false
+        attachSurface(width, height)
+    }
 
-    private fun requestDisplayFrameRate(holder: SurfaceHolder) {
+    private fun requestDisplayFrameRate() {
         if (frameRateRequested) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val surface = holder.surface?.takeIf { it.isValid } ?: return
+        val surface = mapSurface?.takeIf { it.isValid } ?: return
         val target = 60f
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -78,7 +79,7 @@ class FelraxMapView @JvmOverloads constructor(
         }
     }
 
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
+    override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
         destroyed = true
         frameRateRequested = false
         retryHandler.removeCallbacks(retryRunnable)
@@ -90,7 +91,12 @@ class FelraxMapView @JvmOverloads constructor(
             nativeHandle.takeIf { it != 0L }?.let { nativeSurfaceDestroyed(it) }
             surfaceAttached = false
         }
+        mapSurface?.release()
+        mapSurface = null
+        return true
     }
+
+    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val handle = nativeHandle
@@ -131,6 +137,7 @@ class FelraxMapView @JvmOverloads constructor(
     }
 
     fun close() {
+        destroyed = true
         retryHandler.removeCallbacks(retryRunnable)
         removeCallbacks(moveRunnable)
         pendingMoves.clear()
@@ -142,11 +149,13 @@ class FelraxMapView @JvmOverloads constructor(
             surfaceAttached = false
             nativeDestroy(handle)
         }
+        mapSurface?.release()
+        mapSurface = null
     }
 
     private fun attachSurface(width: Int = this.width, height: Int = this.height) {
         if (destroyed) return
-        val surface = holder.surface?.takeIf { it.isValid } ?: return
+        val surface = mapSurface?.takeIf { it.isValid } ?: return
         if (nativeHandle == 0L) {
             val activity = context.findActivity()
             if (activity == null) {

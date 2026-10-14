@@ -1,3 +1,4 @@
+use crate::{servers, tak};
 pub mod common;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,9 +56,9 @@ pub struct RuntimeHandle {
     pub(crate) map: SharedMap,
     pub(crate) dispatcher: DispatcherHandle,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) tak_servers: Arc<crate::tak::TakServerManager>,
+    pub(crate) tak_servers: Arc<tak::TakServerManager>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) felrax_servers: Arc<crate::servers::FelraxServerManager>,
+    pub(crate) felrax_servers: Arc<servers::FelraxServerManager>,
     pub(crate) map_state: MapStateHandle,
     pub(crate) renderer: RendererHandle,
     pub(crate) profile: ProfileHandle,

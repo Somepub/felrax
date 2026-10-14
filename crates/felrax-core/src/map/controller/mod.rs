@@ -1,3 +1,4 @@
+use crate::map;
 mod camera;
 mod chat;
 mod discovery_events;
@@ -181,7 +182,7 @@ impl MapController {
         let chat_history =
             ChatHistoryStore::open(profile_store.data_dir(), profile_store.is_persistent());
         let map_state = MapStateHandle::default();
-        let route_history = crate::map::route::RouteHistoryStore::open(
+        let route_history = map::route::RouteHistoryStore::open(
             profile_store.data_dir(),
             profile_store.is_persistent(),
             map_state.read().routes.clone(),

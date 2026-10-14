@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ResolvedInvite {
@@ -351,5 +352,5 @@ impl DiscoveryService {
 }
 
 pub(super) fn active_service() -> Option<DiscoveryServiceHandle> {
-    crate::platform::try_get_platform_context().map(|context| context.discovery.clone())
+    platform::try_get_platform_context().map(|context| context.discovery.clone())
 }

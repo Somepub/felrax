@@ -1,3 +1,4 @@
+use crate::map;
 use crate::map::pli::PliSymbolAppearance;
 use crate::map::{
     MapSymbolSize,
@@ -324,12 +325,10 @@ impl PliRenderer {
             let symbol = feature.symbol.as_ref();
             let style = symbol.map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style);
             let marker_size = match style {
-                PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.physical_pixels(map),
-                PliSymbolStyle::Dot => MapSymbolSize::PliDot.physical_pixels(map),
-                PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.physical_pixels(map),
-                PliSymbolStyle::PhosphorIcon => {
-                    MapSymbolSize::FeaturePhosphorIcon.physical_pixels(map)
-                }
+                PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.points(),
+                PliSymbolStyle::Dot => MapSymbolSize::PliDot.points(),
+                PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.points(),
+                PliSymbolStyle::PhosphorIcon => MapSymbolSize::FeaturePhosphorIcon.points(),
             } as f64;
 
             let marker_distance = match style {
@@ -374,12 +373,12 @@ impl PliRenderer {
                 ),
             };
 
-            let label_size = MapSymbolSize::PliLabel.physical_pixels(map) as f64;
+            let label_size = MapSymbolSize::PliLabel.points() as f64;
             let label_width = feature.callsign.chars().count() as f64 * label_size + 12.0;
             let label_height = label_size * 1.5;
             let label_gap = (label_size * 0.22).clamp(3.0, 8.0);
             let label_offset =
-                pli_symbol_top_extent(map, feature, marker_size) + label_gap + label_height;
+                pli_symbol_top_extent(feature, marker_size) + label_gap + label_height;
             let label_distance = distance_to_rect(
                 screen_pos,
                 screen_anchor.x() - label_width * 0.5 - 1.0,
@@ -450,7 +449,7 @@ fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64)
     (dx * dx + dy * dy).sqrt()
 }
 
-fn pli_symbol_top_extent(map: &GalileoMap, feature: &PliRenderFeature, marker_size: f64) -> f64 {
+fn pli_symbol_top_extent(feature: &PliRenderFeature, marker_size: f64) -> f64 {
     match feature
         .symbol
         .as_ref()
@@ -466,7 +465,7 @@ fn pli_symbol_top_extent(map: &GalileoMap, feature: &PliRenderFeature, marker_si
                 let image = MilSymbol::with_options(
                     &symbol.milsymbol_sidc,
                     MilSymbolOptions {
-                        size: MapSymbolSize::PliMilSymbol.physical_pixels(map) as f64,
+                        size: MapSymbolSize::PliMilSymbol.points() as f64,
                         ..MilSymbolOptions::default()
                     },
                 );
@@ -488,7 +487,7 @@ fn hexagon_polygon(center: Point2, radius: f64) -> [Point2; 6] {
 }
 
 fn project_location(lat: f64, lon: f64) -> Geom<Point2> {
-    Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon))
+    Geom::Point(map::lat_lon_to_web_mercator(lat, lon))
 }
 
 fn visible_movement(map: &GalileoMap, old: &Geom<Point2>, new: &Geom<Point2>) -> bool {

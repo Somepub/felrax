@@ -3,6 +3,7 @@ use crate::ui::components::ComponentMedia;
 use crate::ui::components::paint_named_phosphor_icon;
 use eframe::egui::{Id, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
 use felrax_core::map::MarkerStateHandle;
+use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::MilSymbol as FeatureMilSymbol,
     map::{MapSymbolSize, rasterize_symbol_rgba},
@@ -20,7 +21,7 @@ use felrax_core::map::MarkerMode;
 
 impl FelraxUi {
     pub(crate) fn paint_marker_cursor_preview(&self, ui: &mut Ui, marker_meta: &MarkerStateHandle) {
-        if felrax_core::platform::ui_profile::compact_ui() {
+        if ui_profile::compact_ui() {
             return;
         }
 

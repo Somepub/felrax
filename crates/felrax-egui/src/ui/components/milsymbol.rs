@@ -5,6 +5,7 @@ use eframe::egui::{
     Rect, RichText, Sense, Spinner, Stroke, TextureHandle, TextureOptions, Ui, UiBuilder, load,
     pos2, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{
     map::{MarkerStateHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained},
     milsymbol::{
@@ -702,7 +703,7 @@ fn section_title(ui: &mut Ui, title: &str, colors: BuilderColors) {
 }
 
 fn field_row(ui: &mut Ui, label: &str, colors: BuilderColors, add_field: impl FnOnce(&mut Ui)) {
-    if felrax_core::platform::ui_profile::compact_ui() {
+    if ui_profile::compact_ui() {
         ui.vertical(|ui| {
             ui.label(RichText::new(label).size(FM).color(colors.muted));
             ui.add_space(4.0);
@@ -755,7 +756,7 @@ fn styled_combo(
 ) {
     let id = Id::new(id);
     let button_id = ui.make_persistent_id(id);
-    let popup_height = if felrax_core::platform::ui_profile::compact_ui() {
+    let popup_height = if ui_profile::compact_ui() {
         (ui.ctx().content_rect().height() * 0.5).clamp(140.0, 280.0)
     } else {
         320.0
@@ -789,7 +790,7 @@ fn styled_combo(
             .height(popup_height)
             .show_ui(ui, add_contents);
 
-        if felrax_core::platform::ui_profile::compact_ui()
+        if ui_profile::compact_ui()
             && ComboBox::is_open(ui.ctx(), button_id)
             && ui.input(|input| {
                 input.pointer.is_decidedly_dragging()
@@ -977,7 +978,7 @@ fn text_field_pair(
 ) -> bool {
     let mut changed = false;
 
-    if felrax_core::platform::ui_profile::compact_ui() {
+    if ui_profile::compact_ui() {
         changed |= text_field(ui, left_id, left_label, left_value, colors);
         ui.add_space(10.0);
         changed |= text_field(ui, right_id, right_label, right_value, colors);

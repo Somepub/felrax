@@ -1,3 +1,4 @@
+use crate::map;
 use crate::{
     felrax_message::{Feature, StreamAnnounce, WebRtcSignal},
     group::GroupId,
@@ -115,14 +116,14 @@ impl MapState {
         self.route_history = history;
     }
 
-    pub fn record_route(&self, update: &crate::map::pli::PliLocationUpdate) {
-        self.record_route_with_source(update, crate::map::route::RoutePointSource::Live);
+    pub fn record_route(&self, update: &map::pli::PliLocationUpdate) {
+        self.record_route_with_source(update, map::route::RoutePointSource::Live);
     }
 
     pub fn record_route_with_source(
         &self,
-        update: &crate::map::pli::PliLocationUpdate,
-        source: crate::map::route::RoutePointSource,
+        update: &map::pli::PliLocationUpdate,
+        source: map::route::RoutePointSource,
     ) {
         self.routes.write().record_with_source(update, source);
         self.route_history.queue();
@@ -130,8 +131,8 @@ impl MapState {
 
     pub fn record_routes_with_source(
         &self,
-        updates: &[crate::map::pli::PliLocationUpdate],
-        source: crate::map::route::RoutePointSource,
+        updates: &[map::pli::PliLocationUpdate],
+        source: map::route::RoutePointSource,
     ) {
         if updates.is_empty() {
             return;

@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+use crate::ui as ui_module;
 use crate::ui::components::tokens::*;
 mod actions;
 mod lines;
@@ -278,7 +280,7 @@ impl FeatureToolsPanel {
         let add_map_picker = self.is_picker();
         #[cfg(target_os = "android")]
         let keyboard_compact = rect.width() > rect.height()
-            && crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0;
+            && ui_module::platform::keyboard::keyboard_inset_bottom_px() > 0;
         #[cfg(not(target_os = "android"))]
         let keyboard_compact = false;
 
@@ -534,7 +536,7 @@ impl FeatureToolsPanel {
 
                                 #[cfg(target_os = "android")]
                                 {
-                                    if crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0
+                                    if ui_module::platform::keyboard::keyboard_inset_bottom_px() > 0
                                         && let Some(focused_id) =
                                             ui.memory(|memory| memory.focused())
                                         && let Some(focused) = ui.ctx().read_response(focused_id)

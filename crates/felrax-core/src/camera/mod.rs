@@ -1,3 +1,4 @@
+use crate::platform;
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -105,7 +106,7 @@ impl Default for CameraService {
 }
 
 pub fn start_preview() -> crossbeam_channel::Receiver<Vec<u8>> {
-    crate::platform::try_get_platform_context()
+    platform::try_get_platform_context()
         .map(|context| context.camera.start_preview())
         .unwrap_or_else(|| {
             let (_tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(1);
@@ -114,13 +115,13 @@ pub fn start_preview() -> crossbeam_channel::Receiver<Vec<u8>> {
 }
 
 pub fn stop_preview() {
-    if let Some(context) = crate::platform::try_get_platform_context() {
+    if let Some(context) = platform::try_get_platform_context() {
         context.camera.stop_preview();
     }
 }
 
 pub fn push_preview_nal(nal: Vec<u8>) {
-    if let Some(context) = crate::platform::try_get_platform_context() {
+    if let Some(context) = platform::try_get_platform_context() {
         context.camera.push_preview_nal(nal);
     }
 }

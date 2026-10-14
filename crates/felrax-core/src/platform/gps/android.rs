@@ -1,3 +1,4 @@
+use crate::platform;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     platform::gps::{
@@ -17,7 +18,7 @@ pub struct AndroidGpsManager {
     runtime_settings: Mutex<GpsSettings>,
     coordinator: Arc<Mutex<LocationCoordinator>>,
     transition: Arc<Mutex<()>>,
-    last_status: Mutex<Option<crate::platform::gps::LocationStatus>>,
+    last_status: Mutex<Option<platform::gps::LocationStatus>>,
     last_location: Mutex<Option<GpsLocation>>,
     stop_tx: Mutex<Option<mpsc::Sender<()>>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
@@ -64,7 +65,7 @@ impl AndroidGpsManager {
                 };
                 if let Some(action) = action {
                     log::info!("Android Auto location provider transition: {:?}", action);
-                    if let Some(context) = crate::platform::try_get_platform_context() {
+                    if let Some(context) = platform::try_get_platform_context() {
                         if let Some(manager) = context.gps.as_ref() {
                             manager.apply_provider_action(action);
                         }

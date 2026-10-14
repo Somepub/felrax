@@ -1,3 +1,4 @@
+use crate::platform;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     platform::gps::{
@@ -372,7 +373,7 @@ fn run_network_location(
             (settings.enabled, settings.interval_ms)
         };
         if enabled {
-            match crate::platform::gps::fetch_location_api(&url) {
+            match platform::gps::fetch_location_api(&url) {
                 Ok(location) => {
                     dispatcher.dispatch(DispatcherEvent::Gps(location));
                     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(

@@ -1,3 +1,4 @@
+use crate::map;
 use crate::ui_runtime::UiRuntime;
 use crate::{
     shutdown_requested,
@@ -37,7 +38,7 @@ pub struct FelraxUi {
     pub(super) storage: UiSessionState,
     pub(super) menu_state: UiStateHandle,
     pub(super) tile_cache_dir: PathBuf,
-    pub(super) base_tile: crate::map::BaseTile,
+    pub(super) base_tile: map::BaseTile,
     pub(super) active_local_tile: Option<String>,
     pub(super) map_rect: Rect,
     pub(super) radial_menu_uid: Option<String>,

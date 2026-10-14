@@ -9,6 +9,7 @@ pub use felrax_core::camera::decode;
 use felrax_core::camera::iroh::IrohStream;
 use felrax_core::camera::rtp::RtpStream;
 use felrax_core::camera::viewer::StreamViewer;
+use felrax_core::ui_profile;
 use std::collections::{HashMap, HashSet};
 use web_time::Instant;
 
@@ -317,7 +318,7 @@ impl StreamPanel {
                 Frame::dark_canvas(ui.style()).show(ui, |ui| {
                     ui.set_min_size(screen.size());
 
-                    if felrax_core::platform::ui_profile::compact_ui() {
+                    if ui_profile::compact_ui() {
                         ui.add_space(32.0);
                     }
 

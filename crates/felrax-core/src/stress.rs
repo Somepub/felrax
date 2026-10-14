@@ -8,6 +8,7 @@ use crate::{
     map::{LocalMapStore, MapObjectInfo, MapObjectInfoStore, MapObjectPayload},
     network::monitor::{NetworkIngressSource, NetworkMonitor},
 };
+use crate::{felrax_message, map};
 use galileo_types::cartesian::CartesianPoint2d as _;
 use prost::Message as _;
 use serde::Serialize;
@@ -549,10 +550,10 @@ fn camera_scenario(steps: usize, seed: u64) -> StressScenarioReport {
     for _ in 0..steps {
         let latitude = -85.0 + rng.next_f64() * 170.0;
         let longitude = -180.0 + rng.next_f64() * 360.0;
-        let projected = crate::map::lat_lon_to_web_mercator(latitude, longitude);
+        let projected = map::lat_lon_to_web_mercator(latitude, longitude);
         let zoom = 1.0 + rng.next_f64() * 20.0;
-        let resolution = crate::map::web_mercator_resolution_for_zoom(zoom, 1.0);
-        let round_trip = crate::map::web_mercator_zoom_for_resolution(resolution, 1.0);
+        let resolution = map::web_mercator_resolution_for_zoom(zoom, 1.0);
+        let round_trip = map::web_mercator_zoom_for_resolution(resolution, 1.0);
         if projected.x().is_finite() && projected.y().is_finite() && round_trip.is_finite() {
             valid += 1;
         }
@@ -654,7 +655,7 @@ fn synthetic_envelope(sequence: u64, group: GroupId) -> (Envelope, Vec<u8>) {
 fn synthetic_object(index: usize, seed: u64) -> MapObjectInfo {
     let latitude = 59.30 + ((index as u64 ^ seed) % 2_000_000) as f64 / 10_000_000.0;
     let longitude = 24.55 + ((index as u64 * 31 ^ seed) % 4_000_000) as f64 / 10_000_000.0;
-    let feature = crate::felrax_message::Feature {
+    let feature = felrax_message::Feature {
         uid: format!("object-{index}"),
         pos: Some(Point {
             lat: latitude,

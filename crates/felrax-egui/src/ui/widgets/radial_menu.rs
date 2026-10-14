@@ -3,6 +3,7 @@ use eframe::egui::{
     Align2, Area, Color32, FontId, Id, Key, Order, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
     Vec2, pos2, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{coordinates::format_coordinates, profile::CoordinateFormat};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -257,12 +258,11 @@ pub struct RadialMenuStyle {
 impl Default for RadialMenuStyle {
     fn default() -> Self {
         let theme = UiTheme::tactical_dark();
-        let (inner_radius, outer_radius, icon_size) =
-            if felrax_core::platform::ui_profile::compact_ui() {
-                (34.0, 72.0, 18.0)
-            } else {
-                (48.0, 98.0, 22.0)
-            };
+        let (inner_radius, outer_radius, icon_size) = if ui_profile::compact_ui() {
+            (34.0, 72.0, 18.0)
+        } else {
+            (48.0, 98.0, 22.0)
+        };
 
         Self {
             inner_radius,

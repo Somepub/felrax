@@ -5,6 +5,7 @@ use crate::{
     network::bus::PublishPolicy,
     profile::load_profile_store,
 };
+use crate::{group, profile};
 use prost::Message as _;
 use std::time::Duration;
 
@@ -50,13 +51,9 @@ fn coalescing_keeps_the_latest_transient_message_and_all_durable_messages() {
 
 #[test]
 fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
-    let identity = crate::profile::Identity::generate();
-    let group = crate::group::Group::new_with_protocol(
-        7,
-        "shared",
-        &identity,
-        GroupProtocol::StaticGroupKey,
-    );
+    let identity = profile::Identity::generate();
+    let group =
+        group::Group::new_with_protocol(7, "shared", &identity, GroupProtocol::StaticGroupKey);
     let content = ApplicationContent {
         sent_at: 1,
         command: None,

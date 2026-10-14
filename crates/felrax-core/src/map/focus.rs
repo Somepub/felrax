@@ -1,5 +1,5 @@
 use super::{MapObjectInfo, web_mercator_resolution_for_zoom, web_mercator_to_lat_lon};
-use crate::platform::ui_profile::compact_ui;
+use crate::ui_profile::compact_ui;
 use galileo::Map;
 use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},

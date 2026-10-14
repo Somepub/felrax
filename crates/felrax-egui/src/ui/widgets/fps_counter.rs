@@ -1,6 +1,7 @@
 use crate::ui::components::{UiTheme, landscape_panel_width, tokens::*};
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{Align2, Area, CornerRadius, Frame, Id, Margin, Order, RichText, Ui};
+use felrax_core::ui_profile;
 
 pub struct FpsCounter {
     last_time: f64,
@@ -54,17 +55,16 @@ impl FpsCounter {
 
         let text = format!("{} fps", self.current_fps);
 
-        let (min_width, font_size, horizontal_padding, radius) =
-            if felrax_core::platform::ui_profile::compact_ui() {
-                (
-                    FPS_MIN_W_COMPACT,
-                    FPS_FONT_COMPACT,
-                    FPS_PADDING_COMPACT,
-                    FPS_RADIUS_COMPACT,
-                )
-            } else {
-                (FPS_MIN_W, FS, FPS_PADDING, FPS_RADIUS)
-            };
+        let (min_width, font_size, horizontal_padding, radius) = if ui_profile::compact_ui() {
+            (
+                FPS_MIN_W_COMPACT,
+                FPS_FONT_COMPACT,
+                FPS_PADDING_COMPACT,
+                FPS_RADIUS_COMPACT,
+            )
+        } else {
+            (FPS_MIN_W, FS, FPS_PADDING, FPS_RADIUS)
+        };
 
         ui.ctx().request_repaint();
 

@@ -1,3 +1,4 @@
+use crate::map;
 use crate::map::{
     MapSymbolSize,
     renderer::{
@@ -87,7 +88,7 @@ impl SelfMarkerRenderer {
         let geom = self
             .playback_position
             .clone()
-            .unwrap_or_else(|| Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon)));
+            .unwrap_or_else(|| Geom::Point(map::lat_lon_to_web_mercator(lat, lon)));
 
         let mut layer = layer.write();
 
@@ -137,7 +138,7 @@ impl SelfMarkerRenderer {
     }
 
     pub fn set_position_if_present(&mut self, lat: f64, lon: f64) -> bool {
-        let geom = Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon));
+        let geom = Geom::Point(map::lat_lon_to_web_mercator(lat, lon));
         self.playback_position = Some(geom.clone());
         let Some(layer) = &self.layer else {
             return false;
@@ -172,7 +173,7 @@ impl SelfMarkerRenderer {
         let geom = self
             .playback_position
             .clone()
-            .unwrap_or_else(|| Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon)));
+            .unwrap_or_else(|| Geom::Point(map::lat_lon_to_web_mercator(lat, lon)));
         if feature.geom == geom {
             return false;
         }

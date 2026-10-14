@@ -3,6 +3,7 @@ use super::{
     PluginManagedPlugin, PluginManagedState, PluginResult, PluginUiSnapshot, capability,
     plugin_error, require,
 };
+use crate::map;
 use crate::{
     group::{MemberStatus, discovery, display_group_id},
     map::{ChatInput, MaintenanceInput},
@@ -133,7 +134,7 @@ impl PluginHost {
         }
         if pli_symbol_changed {
             self.dispatcher
-                .dispatch_maintenance(crate::map::MaintenanceInput::PublishPliAppearance);
+                .dispatch_maintenance(map::MaintenanceInput::PublishPliAppearance);
         }
         if let Some(platform) = try_get_platform_context()
             && let Some(gps) = &platform.gps

@@ -7,6 +7,7 @@ use eframe::egui::{
     Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Sense, Stroke,
     Ui, pos2, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
     platform::gps::{
@@ -65,7 +66,7 @@ impl Info {
         let margins = MapWidget::Info.margins(ui.ctx());
         let content = ui.ctx().content_rect();
         let portrait = content.height() > content.width();
-        let compact = felrax_core::platform::ui_profile::compact_ui();
+        let compact = ui_profile::compact_ui();
         let (panel_right, panel_bottom) = if panel_open {
             if portrait {
                 (0.0, content.height() * default_portrait_height_fraction())

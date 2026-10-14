@@ -1,4 +1,5 @@
 use eframe::egui::Context;
+use felrax_core::ui_profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapWidget {
@@ -39,7 +40,7 @@ impl MapWidget {
 
 impl MapWidgetLayout {
     pub fn current(ctx: &Context) -> Self {
-        if felrax_core::platform::ui_profile::compact_ui() {
+        if ui_profile::compact_ui() {
             let content = ctx.content_rect();
             if content.height() > content.width() {
                 Self::AndroidPortrait

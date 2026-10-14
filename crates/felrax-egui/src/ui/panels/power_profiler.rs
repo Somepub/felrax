@@ -4,6 +4,7 @@ use crate::ui::{
 };
 use crate::ui_runtime::UiRuntime;
 use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, vec2};
+use felrax_core::ui_profile;
 use felrax_core::{
     map::MapStateHandle,
     network::{
@@ -708,7 +709,7 @@ fn show_resource_load(ui: &mut Ui, theme: UiTheme, snapshot: &ProfilerSnapshot) 
             .cpu_percent
             .map(|value| value.clamp(0.0, 100.0));
         let memory = snapshot.resources.memory_bytes;
-        let memory_cap = if felrax_core::platform::ui_profile::compact_ui() {
+        let memory_cap = if ui_profile::compact_ui() {
             1.5 * 1024.0 * 1024.0 * 1024.0
         } else {
             2.0 * 1024.0 * 1024.0 * 1024.0
@@ -844,11 +845,7 @@ fn show_task_activity(ui: &mut Ui, theme: UiTheme, snapshot: &ProfilerSnapshot) 
 }
 
 fn card(ui: &mut Ui, theme: UiTheme, add: impl FnOnce(&mut Ui)) {
-    let margin = if felrax_core::platform::ui_profile::compact_ui() {
-        10.0
-    } else {
-        16.0
-    };
+    let margin = if ui_profile::compact_ui() { 10.0 } else { 16.0 };
     let content_width = (ui.available_width() - margin * 2.0).max(0.0);
     Frame::new()
         .fill(theme.card)
@@ -888,7 +885,7 @@ fn resource_row(
     text: String,
     _base_color: eframe::egui::Color32,
 ) {
-    let compact = felrax_core::platform::ui_profile::compact_ui();
+    let compact = ui_profile::compact_ui();
     let label_width = if compact { 62.0 } else { 78.0 };
     let value_width = if compact { 76.0 } else { 92.0 };
     let row_width = ui.available_width().max(0.0);
@@ -925,7 +922,7 @@ fn resource_row(
 }
 
 fn task_row(ui: &mut Ui, theme: UiTheme, label: &str, value: f32, text: String) {
-    let compact = felrax_core::platform::ui_profile::compact_ui();
+    let compact = ui_profile::compact_ui();
     let label_width = if compact { 70.0 } else { 92.0 };
     let value_width = if compact { 78.0 } else { 100.0 };
     let row_width = ui.available_width().max(0.0);

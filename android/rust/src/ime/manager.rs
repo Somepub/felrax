@@ -1,9 +1,8 @@
 use super::connection::AndroidImeConnectionRegistry;
 use super::editable::{AndroidImeEditable, AndroidImeEditableHandler};
 use super::jni_view::JImeView;
-use felrax_core::platform::jni::with_activity;
-use jni::objects::JObject;
 use jni::JNIEnv;
+use jni::objects::JObject;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -26,16 +25,7 @@ pub fn with_ime<R>(f: impl FnOnce(&mut ImeManager) -> R) -> Option<R> {
 }
 
 pub fn keyboard_inset_bottom_px() -> u32 {
-    with_activity(|env, activity| {
-        env.call_method(activity, "imeInsetBottom", "()I", &[])
-            .map_err(|error| format!("FelraxActivity.imeInsetBottom failed: {error:?}"))?
-            .i()
-            .map(|value| value.max(0) as u32)
-            .map_err(|error| {
-                format!("FelraxActivity.imeInsetBottom returned invalid data: {error:?}")
-            })
-    })
-    .unwrap_or(0)
+    with_ime(|ime| ime.ctx.view.ime_inset_bottom_px().unwrap_or(0)).unwrap_or(0)
 }
 
 pub fn keyboard_editing_active() -> bool {
@@ -105,6 +95,12 @@ impl ImeManager {
 
     pub fn active_key(&self) -> Option<&'static str> {
         self.active
+    }
+
+    pub fn viewport_changed(&self) {
+        if let Some(active) = self.active.and_then(|key| self.editables.get(key)) {
+            active.notify_viewport_changed();
+        }
     }
 
     pub fn hide_keyboard(&mut self, _key: &'static str) {
